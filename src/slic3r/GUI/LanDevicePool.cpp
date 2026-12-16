@@ -440,6 +440,10 @@ std::optional<int> LanDevicePool::start_print(const std::string& dev_id, PrintPa
         connection = it->second.connection;
         device     = it->second.device;
     }
+    // Such an agent takes this as a directory the user typed, which this page has no field for, not as
+    // the printer model's own folder
+    if (connection->agent->supports_upload_directories())
+        params.ftp_folder.clear();
     BOOST_LOG_TRIVIAL(info) << "LanDevicePool: printing " << params.filename << " on " << dev_id << " through " << device.agent_id;
     return connection->agent->start_local_print(lan_print_params(device, std::move(params)), std::move(update_fn), std::move(cancel_fn));
 }

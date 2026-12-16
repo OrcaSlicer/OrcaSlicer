@@ -50,7 +50,8 @@ public:
         ++disconnects;
         return 0;
     }
-    int start_local_print(PrintParams params, OnUpdateStatusFn, WasCancelledFn) override
+    bool supports_upload_directories() const override { return upload_directories; }
+    int  start_local_print(PrintParams params, OnUpdateStatusFn, WasCancelledFn) override
     {
         printed.push_back(std::move(params));
         return 0;
@@ -64,6 +65,7 @@ public:
     std::vector<PrinterConnectionParams> connected;
     std::vector<PrintParams>             printed;
     int                                  disconnects{0};
+    bool                                 upload_directories{false};
     OnPrinterConnectedFn                 on_connected;
 };
 
@@ -212,6 +214,25 @@ TEST_CASE("A print to a Multi-device LAN printer goes through its own agent, or 
     CHECK(f.agents[0]->disconnects == 1);
     CHECK(f.print(left.dev_id) == BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED);
     CHECK(f.agents[0]->printed.size() == 1);
+}
+
+TEST_CASE("A Multi-device print keeps the model's upload folder from agents that take a directory", "[LanDevicePool]")
+{
+    PoolFixture f;
+    const LanDevice left = device("Left", "192.0.2.30");
+    f.pool->sync({left}, {left.dev_id});
+    REQUIRE(f.agents.size() == 1);
+
+    PrintParams params{};
+    params.dev_id     = left.dev_id;
+    params.ftp_folder = "sdcard/";
+    CHECK(f.pool->start_print(left.dev_id, params, nullptr, nullptr) == 0);
+    f.agents[0]->upload_directories = true;
+    CHECK(f.pool->start_print(left.dev_id, params, nullptr, nullptr) == 0);
+
+    REQUIRE(f.agents[0]->printed.size() == 2);
+    CHECK(f.agents[0]->printed[0].ftp_folder == "sdcard/");
+    CHECK(f.agents[0]->printed[1].ftp_folder.empty());
 }
 
 TEST_CASE("A Multi-device printer whose agent cannot be made does not fall back to the live agent", "[LanDevicePool]")
