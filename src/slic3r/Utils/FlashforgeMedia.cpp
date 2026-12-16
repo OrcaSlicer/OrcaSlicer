@@ -1074,6 +1074,15 @@ void PrintLog::observe(const json &status, const json &progress, int64_t held_si
     if (in_job) {
         if (!m_active.is_null() && !file.empty() && m_active.value("file", std::string()) != file)
             finish("replaced"); // a different job started without us seeing the end of the last one
+        // The same file again, after a gap in which OrcaSlicer did not watch, with less progress than
+        // last seen: a new print of that file, not the old job continuing (finish() then ends the old
+        // job at its last sighting as "unobserved").
+        if (!m_active.is_null() && now - m_active.value("last_seen", now) > 90) {
+            const bool layer_back = layer > 0 && layer + 1 < m_active.value("layer", 0);
+            const bool pct_back   = pct + 2 < m_active.value("pct", 0);
+            if (layer_back || pct_back)
+                finish("restarted");
+        }
         if (m_active.is_null()) {
             // A job counts from its start only if we see it at its very beginning.
             const bool from_start = pct <= 1 && layer <= 1;
