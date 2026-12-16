@@ -554,25 +554,33 @@ void wxMediaCtrl3::PlayThread()
             if (error == 0)
                 error = Bambu_GetStreamInfo(tunnel, 0, &info);
             AVVideoDecoder decoder;
-            if (error == 0) {
+            size_t         capacity = 1;
+            const bool     opened   = error == 0;
+            if (opened) {
                 decoder.open(info);
                 m_video_size = { info.format.video.width, info.format.video.height };
                 adjust_frame_size(m_frame_size, m_video_size, GetSize());
                 NotifyStopped();
                 // Hold at most ~300 ms of frames (at least one), which bounds how far behind the picture can fall.
                 const int    frame_rate = std::max(info.format.video.frame_rate, 1);
-                const size_t capacity   = static_cast<size_t>(std::max(300 * frame_rate / 1000, 1));
+                capacity                = static_cast<size_t>(std::max(300 * frame_rate / 1000, 1));
                 m_frame_queue.clear();
                 m_frame_queue.set_capacity(capacity);
                 m_display_exit.store(false);
                 m_display_thread = std::thread([this, url, frame_rate, capacity] { DisplayThread(url, frame_rate, capacity); });
             }
             Bambu_Sample sample;
-            while (error == 0) {
+            if (error == 0) {
                 lk.unlock();
                 error = Bambu_ReadSample(tunnel, &sample);
                 lk.lock();
-                while (error == int(Bambu_would_block)) {
+            }
+            // Bound for how long a backlog may hold the picture still while it is decoded.
+            const auto max_hold = 300ms;
+            auto       last_shown = std::chrono::steady_clock::now();
+            size_t     ready_in_a_row = 0;
+            while (opened && (error == 0 || error == int(Bambu_would_block))) {
+                if (error == int(Bambu_would_block)) {
                     // Poll often enough that frames arrive one by one rather than in bursts.
                     m_cond.wait_for(lk, 10ms);
                     if (m_url != url) {
@@ -582,27 +590,37 @@ void wxMediaCtrl3::PlayThread()
                     lk.unlock();
                     error = Bambu_ReadSample(tunnel, &sample);
                     lk.lock();
+                    continue;
                 }
-                if (error == 0) {
-                    auto frame_size = m_frame_size;
-                    lk.unlock();
-                    decoder.decode(sample);
-                    auto frame = std::make_unique<Frame>();
+                auto frame_size = m_frame_size;
+                lk.unlock();
+                decoder.decode(sample);
+                // Never wait here: the tunnel must be drained as fast as frames arrive, or they
+                // queue up inside it and the picture falls further behind for good. More samples
+                // already waiting in a row than the queue holds means the stream is behind, after a
+                // stall or while the app was in the background, not a burst the pacer can smooth:
+                // every frame must still be decoded, but only the newest is converted and shown,
+                // so the picture jumps back to live instead of playing the backlog fast.
+                error          = Bambu_ReadSample(tunnel, &sample);
+                ready_in_a_row = error == 0 ? ready_in_a_row + 1 : 0;
+                std::unique_ptr<Frame> frame;
+                const auto now = std::chrono::steady_clock::now();
+                if (ready_in_a_row <= capacity || now - last_shown >= max_hold) {
+                    frame = std::make_unique<Frame>();
 #ifdef _WIN32
                     decoder.toWxBitmap(*frame, frame_size);
 #else
                     decoder.toWxImage(*frame, frame_size);
 #endif
-                    lk.lock();
-                    if (m_url != url) {
-                        error = 1;
-                        break;
-                    }
-                    // Never wait here: the tunnel must be drained as fast as frames arrive, or
-                    // they queue up inside it and the picture falls further behind for good.
-                    if (frame->IsOk())
-                        m_frame_queue.push(std::move(frame));
+                    last_shown = now;
                 }
+                lk.lock();
+                if (m_url != url) {
+                    error = 1;
+                    break;
+                }
+                if (frame && frame->IsOk())
+                    m_frame_queue.push(std::move(frame));
             }
             if (m_display_thread.joinable()) {
                 lk.unlock();
