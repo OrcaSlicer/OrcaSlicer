@@ -300,6 +300,19 @@ std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_confi
 // grouping can compare them with the nozzle list: the filament list and the printer sync store "0.60",
 // the nozzle list holds "0.6". Empty entries (no size chosen) and multi-size entries ("0.4;0.6") stay as is.
 std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map);
+// One hotend a rack printer reports, as the rack sync places it.
+struct ReportedRackHotend
+{
+    bool               on_toolhead = false; // the hotend mounted on the toolhead
+    int                nozzle_id   = -1;    // the printer's id, the rack position of a hotend in the rack
+    std::optional<int> addr_id;             // the address the printer reports, if it reports one
+};
+// The rack position of each reported hotend in a rack of `slot_count` positions: for each position,
+// the index into `hotends` of the hotend there, or -1 when it is empty. A hotend sits at the address
+// the printer reports. Without one, a hotend in the rack sits at its id and the toolhead's hotend
+// takes the first vacant position. The toolhead's hotend wins a position a rack hotend also claims.
+// Same placement as Bambu Studio's placed_nozzles().
+std::vector<int> place_rack_hotends(const std::vector<ReportedRackHotend> &hotends, int slot_count);
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map,
                                           const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map);
 // Load nozzle infos from a gcode.3mf, handling backward compatibility with older 3mf that did not
