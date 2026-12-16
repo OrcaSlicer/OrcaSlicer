@@ -818,3 +818,28 @@ TEST_CASE("Imported vertex colors paint every face that touches another filament
         CHECK(volume.mmu_segmentation_facets.get_triangle_as_string(int(i)).empty() == ! touches_corner);
     }
 }
+
+TEST_CASE("Moving filament slots past the last paintable one clears their paint and skips the slots past it", "[Model]")
+{
+    // Slots 31, 32 and 33 move up by one, as when a filament is added ahead of three mixed slots.
+    Model model;
+    ModelObject *object = model.add_object();
+    ModelVolume *volume = object->add_volume(make_cube(10, 10, 10), ModelVolumeType::MODEL_PART, false);
+    const auto slot = [](int n) { return EnforcerBlockerType(n); };
+    TriangleSelector selector(volume->mesh());
+    for (int facet_idx = 0; facet_idx < 4; ++facet_idx)
+        selector.set_facet(facet_idx, slot(31));
+    for (int facet_idx = 4; facet_idx < 8; ++facet_idx)
+        selector.set_facet(facet_idx, slot(32));
+    volume->mmu_segmentation_facets.set(selector);
+
+    remap_model_filament_slots(model, {{30, 31}, {31, 32}, {32, 33}});
+
+    const FacetsAnnotation &paint = volume->mmu_segmentation_facets;
+    CHECK(paint.get_facets_strict(*volume, slot(31)).indices.empty());
+    // Slot 31's paint moves to slot 32; slot 32's has no slot 33 to move to and is cleared.
+    CHECK(paint.get_facets_strict(*volume, slot(32)).indices.size() == 4);
+    CHECK(paint.get_facets_strict(*volume, EnforcerBlockerType::NONE).indices.size() == 8);
+    // Reading the paint back drops a state past the last slot; the stored paint must not hold one either.
+    CHECK_FALSE(TriangleSelector::has_facets(paint.get_data(), slot(33)));
+}

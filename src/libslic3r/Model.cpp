@@ -4677,10 +4677,14 @@ void remap_model_filament_slots(Model &model, const std::map<int, int> &slot_rel
     EnforcerBlockerStateMap paint_state_map;
     for (size_t state = 0; state < paint_state_map.size(); ++state)
         paint_state_map[state] = EnforcerBlockerType(state);
+    // Paint holds slots up to ExtruderMax only: a slot past it carries no paint, and paint moved past it
+    // has no state to take, so it is cleared.
     for (const auto &[from, to] : slot_relocations) {
-        assert(from >= 0 && size_t(from + 1) < paint_state_map.size());
-        assert(to >= 0 && size_t(to + 1) < paint_state_map.size());
-        paint_state_map[size_t(from + 1)] = EnforcerBlockerType(to + 1);
+        assert(from >= 0 && to >= 0);
+        const size_t from_state = static_cast<size_t>(from) + 1;
+        const size_t to_state   = static_cast<size_t>(to) + 1;
+        if (from_state < paint_state_map.size())
+            paint_state_map[from_state] = to_state < paint_state_map.size() ? EnforcerBlockerType(to_state) : EnforcerBlockerType::NONE;
     }
     for (ModelObject *object : model.objects)
         for (ModelVolume *volume : object->volumes)
