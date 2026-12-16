@@ -93,8 +93,8 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def_readwrite("plate_index", &PrintParams::plate_index,
                        "1-based number of the plate to print, whose G-code is inside filename.")
         .def_readwrite("ftp_folder", &PrintParams::ftp_folder,
-                       "Folder on the printer's storage to upload into, from the printer model's profile; empty when\n"
-                       "the model defines none.")
+                       "For agents opting into supports_upload_directories(), the relative directory from the user's job name;\n"
+                       "empty means the storage root. Otherwise, the printer model's configured folder, if any.")
         .def_readwrite("ftp_file", &PrintParams::ftp_file, "The host leaves it empty.")
         .def_readwrite("ftp_file_md5", &PrintParams::ftp_file_md5, "The host leaves it empty.")
         .def_readwrite("nozzle_mapping", &PrintParams::nozzle_mapping,
@@ -285,6 +285,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
              py::arg("update_fn"), py::arg("cancel_fn"),
              "Required. Upload the job to a printer in LAN-only mode and start it. params is a PrintParams; see\n"
              "start_print() for the callables and the return value.")
+        .def("supports_upload_directories", &PrinterAgentPluginCapability::supports_upload_directories,
+             "Optional. Return True to accept the user-selected directory in PrintParams.ftp_folder for print and send.\n"
+             "The directory is relative to the storage root; empty means the root. Default: False.")
         .def("get_filament_sync_mode", &PrinterAgentPluginCapability::get_filament_sync_mode,
              "Return the FilamentSyncMode saying how the host gets the printer's filament data. The default is\n"
              "FilamentSyncMode.None_.")
@@ -299,6 +302,9 @@ void PrinterAgentPluginCapability::RegisterBindings(pybind11::module_& module)
         .def("get_camera_url", &PrinterAgentPluginCapability::get_camera_url,
              "Return the camera URL of the connected printer, played as get_camera_stream_mode() says. The\n"
              "default returns \"\".")
+        .def("get_printer_web_url", &PrinterAgentPluginCapability::get_printer_web_url, py::arg("dev_id"),
+             "Return the web interface URL of the printer with device id dev_id, such as \"http://192.168.0.2\",\n"
+             "or \"\" when no web interface is available. The default returns \"\".")
         .def("check_cert", &PrinterAgentPluginCapability::check_cert,
              "Return 0 when the user's certificate for the printer is valid. The host does not call it.")
         .def("install_device_cert", &PrinterAgentPluginCapability::install_device_cert, py::arg("dev_id"),

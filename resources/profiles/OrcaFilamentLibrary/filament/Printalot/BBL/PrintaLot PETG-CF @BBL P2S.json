@@ -1,0 +1,36 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PETG-CF @BBL P2S",
+	"inherits": "PrintaLot PETG-CF @base",
+	"from": "system",
+	"setting_id": "hlGEbg0F3bVQY8Bl",
+	"instantiation": "true",
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"fan_max_speed": [
+		"40",
+		"40",
+		"40"
+	],
+	"fan_min_speed": [
+		"5",
+		"5",
+		"5"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow"
+	],
+	"filament_max_volumetric_speed": [
+		"11.5",
+		"11.5",
+		"11.5"
+	],
+	"compatible_printers": [
+		"Bambu Lab P2S 0.4 nozzle",
+		"Bambu Lab P2S 0.6 nozzle",
+		"Bambu Lab P2S 0.8 nozzle"
+	]
+}

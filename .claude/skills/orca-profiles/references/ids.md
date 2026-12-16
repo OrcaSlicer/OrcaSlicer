@@ -1,27 +1,29 @@
-# `setting_id` and `filament_id`
+# `setting_id`, `filament_id` and `model_id`
 
 Orca-generated ids are deterministic hashes of identity. **Never invent an id or copy a sibling's
 `setting_id`.**
-Use `scripts/orca_profile_tool.py`; the two special cases are
-[a wrongly inherited filament id](#what-generate-id-does-and-does-not-fix) and
-[BBL's authoritative setting ids](#bbls-exception-precisely).
+Use `scripts/orca_profile_tool.py`; the special cases are
+[a wrongly inherited filament id](#what-generate-id-does-and-does-not-fix),
+[BBL's authoritative setting ids](#bbls-exception-precisely), and BBL's printer model codes.
 
 `docs/HLSD/filament_id.md` is the authoritative design document for `filament_id`: the id landscape,
 the checks CI runs, and the Bambu catalog map. This page is the tooling half.
 
-| | `setting_id` | `filament_id` |
-| --- | --- | --- |
-| Identifies | one selectable preset | one filament **product** |
-| Key hashed | `<vendor folder>/<type>/<name>` | `filament_product/<filament_vendor>/<filament_type>/<alias>`, using the resolved (inherited) first values and the name up to the first `@`, right-trimmed |
-| Shape | 16 base62 characters | `OF` + 6 base62 characters |
-| Required on | every `instantiation: "true"` preset | every **instantiated** filament, own or inherited |
-| Forbidden on | bases (`instantiation` not `"true"`) | — (a product's root base is exactly where it belongs) |
-| Scope | unique across the whole tree | shared by every preset of the product, in every bundle |
+| | `setting_id` | `filament_id` | `model_id` |
+| --- | --- | --- | --- |
+| Identifies | one selectable preset | one filament **product** | one printer model |
+| Derived from | hash of `<vendor folder>/<type>/<name>` | hash of `filament_product/<filament_vendor>/<filament_type>/<alias>`, using the resolved (inherited) first values and the name up to the first `@`, right-trimmed | `<vendor folder>` and the model `name`, each lower-cased with words joined by `-`, then joined by `-` ([rules](machine-profiles.md#model_id)) |
+| Shape | 16 base62 characters | `OF` + 6 base62 characters | readable: `prusa-prusa-mk4s` |
+| Required on | every `instantiation: "true"` preset | every **instantiated** filament, own or inherited | every `machine_model` |
+| Forbidden on | bases (`instantiation` not `"true"`) | — (a product's root base is exactly where it belongs) | — |
+| Scope | unique across the whole tree | shared by every preset of the product, in every bundle | unique across the whole tree, ignoring case |
 
 `<type>` is `machine`, `process` or `filament`, and the vendor is the **folder** name (`BBL`), not the
 display name (`Bambulab`). Renaming a preset changes its `setting_id`; renaming a filament's alias, or
 editing its `filament_vendor` or `filament_type`, also changes its `filament_id`, and the old id is not
-forwarded.
+forwarded. Renaming a printer model, or moving it to another bundle, changes its `model_id` the same
+way. BBL's models are the exception: they keep the codes their printers report (`N1`), which the tool
+never writes.
 
 ## The tool
 
@@ -30,7 +32,7 @@ forwarded.
 | Command | Does |
 | --- | --- |
 | `check` | everything CI's `profile_tool` step runs; see [validation.md](validation.md#orca_profile_toolpy-check) |
-| `generate-id` | writes `setting_id` and `filament_id` |
+| `generate-id` | writes `setting_id`, `filament_id` and `model_id` |
 | `normalize` | rewrites profile files into their canonical shape |
 | `trim` | deletes profile files no `<Vendor>.json` list references |
 | `update-index` | rebuilds the `*_list` sections from the files on disk |
@@ -50,12 +52,12 @@ until it is registered; its `setting_id` is written regardless.
 
 - `--dry-run` works on every writing command (`generate-id`, `normalize`, `trim`, `update-index`) and
   writes nothing.
-- `--filament-id` / `--setting-id` narrow `generate-id` to one pass; they exclude each other, and
-  passing neither writes both.
+- `--filament-id` / `--setting-id` / `--model-id` narrow `generate-id` to one pass; they exclude each
+  other, and passing none writes all three.
 - `--vendor` is repeatable and narrows **only what is written**: an id is a function of its own key
   alone, so a narrowed run writes exactly what a full run would. An unknown vendor exits 1 before any
-  write. `--vendor` on `check` narrows the per-vendor checks only; the `setting_id` and `filament_id`
-  passes stay tree-wide.
+  write. `--vendor` on `check` narrows the per-vendor checks only; the `setting_id`, `filament_id` and
+  `model_id` passes stay tree-wide.
 - `--profiles DIR` points any command at another tree; see
   [Checking a copy of the tree](validation.md#checking-a-copy-of-the-tree).
 - `--profile-type` narrows `normalize`, `trim` and `update-index` to `machine_model`, `process`,

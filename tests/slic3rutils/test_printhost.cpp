@@ -4,9 +4,22 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/address.hpp>
+#include <boost/asio/ip/tcp.hpp>
+#include <boost/beast/core/error.hpp>
+#include <boost/beast/core/flat_buffer.hpp>
+#include <boost/beast/http/message.hpp>
+#include <boost/beast/http/read.hpp>
+#include <boost/beast/http/status.hpp>
+#include <boost/beast/http/string_body.hpp>
+#include <boost/beast/http/verb.hpp>
+#include <boost/beast/http/write.hpp>
+#include <boost/filesystem/fstream.hpp>
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 
@@ -19,11 +32,14 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/LifecycleEvents.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
 #include "slic3r/GUI/Operations/PrinterOps.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "slic3r/Utils/Flashforge.hpp"
 #include "slic3r/Utils/Http.hpp"
+#include "slic3r/Utils/Moonraker.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 
@@ -110,7 +126,139 @@ const std::vector<std::string> non_json_replies = {
     "{\"detail\":{\"matlStationInfo\":{\"slotInfos\":[{\"slotId\":1,",
 };
 
+namespace http = boost::beast::http;
+using boost::asio::ip::tcp;
+
+// Exercise the Print Host over loopback, including its preflight and both POSTs.
+struct MoonrakerUpload
+{
+    http::status upload_status = http::status::created;
+    http::status start_status  = http::status::ok;
+    std::string  upload_reply  = "{}";
+    std::string  multipart;
+    std::vector<std::string> starts;
+    std::vector<std::string> errors;
+
+    bool send(const std::string& plate, PrintHostPostUploadAction action = PrintHostPostUploadAction::StartPrint)
+    {
+        boost::asio::io_context io;
+        tcp::acceptor acceptor(io, {boost::asio::ip::make_address("127.0.0.1"), 0});
+        DynamicPrintConfig config;
+        config.set_key_value("print_host", new ConfigOptionString("http://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port())));
+        config.set_key_value("printhost_apikey", new ConfigOptionString(""));
+        config.set_key_value("printhost_cafile", new ConfigOptionString(""));
+        config.set_key_value("printhost_ssl_ignore_revoke", new ConfigOptionBool(false));
+
+        PrintHostUpload data;
+        data.use_3mf = !plate.empty();
+        if (data.use_3mf)
+            data.extended_info["plateindex"] = plate;
+        data.upload_path = data.use_3mf ? "job.gcode.3mf" : "job.gcode";
+        data.post_action = action;
+        const ScopedTemporaryFile file;
+        boost::filesystem::ofstream(file.path()) << "; test upload\n";
+        data.source_path = file.path();
+
+        accept_next(acceptor);
+        std::thread server([&] { io.run(); });
+        const ScopeGuard stop([&] {
+            io.stop();
+            server.join();
+        });
+        return Moonraker(&config).upload(std::move(data), [](Http::Progress, bool&) {},
+                                        [&](wxString error) { errors.push_back(error.ToStdString()); }, [](wxString, wxString) {});
+    }
+
+private:
+    void accept_next(tcp::acceptor& acceptor)
+    {
+        acceptor.async_accept([this, &acceptor](boost::beast::error_code ec, tcp::socket socket) {
+            if (ec)
+                return;
+            accept_next(acceptor);
+            boost::beast::flat_buffer buffer;
+            http::request<http::string_body> request;
+            http::read(socket, buffer, request, ec);
+            if (ec)
+                return;
+            http::response<http::string_body> reply{http::status::not_found, request.version()};
+            if (request.target() == "/server/info") {
+                reply.result(http::status::ok);
+                reply.body() = R"({"result":{"klippy_state":"ready"}})";
+            } else if (request.method() == http::verb::post && request.target() == "/server/files/upload") {
+                multipart = request.body();
+                reply.result(upload_status);
+                reply.body() = upload_reply;
+            } else if (request.method() == http::verb::post && request.target() == "/printer/print/start") {
+                starts.push_back(request.body());
+                reply.result(start_status);
+                reply.body() = start_status == http::status::ok ? R"({"result":"ok"})" : "start rejected";
+            }
+            reply.keep_alive(false);
+            reply.prepare_payload();
+            http::write(socket, reply, ec);
+        });
+    }
+};
+
 } // namespace
+
+TEST_CASE("The Moonraker print host starts the selected 3MF plate at the stored path", "[PrintHost][Moonraker][Regression]")
+{
+    const std::string plate = GENERATE("1", "7");
+    CAPTURE(plate);
+    MoonrakerUpload job;
+    job.upload_reply = R"({"item":{"path":"folder/renamed job.gcode.3mf"},"print_started":false,"print_queued":false})";
+    REQUIRE(job.send(plate));
+    CHECK(job.errors.empty());
+    CHECK_THAT(job.multipart, Catch::Matchers::ContainsSubstring("name=\"plateindex\"\r\n\r\n" + plate + "\r\n"));
+    REQUIRE(job.starts.size() == 1);
+    CHECK(nlohmann::json::parse(job.starts.front()) == nlohmann::json{{"filename", "folder/renamed job.gcode.3mf"}, {"plateindex", plate}});
+}
+
+TEST_CASE("The Moonraker print host starts plain G-code by filename alone", "[PrintHost][Moonraker]")
+{
+    MoonrakerUpload job;
+    REQUIRE(job.send(""));
+    CHECK_THAT(job.multipart, !Catch::Matchers::ContainsSubstring("plateindex"));
+    REQUIRE(job.starts.size() == 1);
+    CHECK(nlohmann::json::parse(job.starts.front()) == nlohmann::json{{"filename", "job.gcode"}});
+}
+
+TEST_CASE("The Moonraker print host only uploads when no print is requested", "[PrintHost][Moonraker]")
+{
+    MoonrakerUpload job;
+    REQUIRE(job.send("7", PrintHostPostUploadAction::None));
+    CHECK_THAT(job.multipart, Catch::Matchers::ContainsSubstring("name=\"print\"\r\n\r\nfalse\r\n"));
+    CHECK(job.starts.empty());
+}
+
+TEST_CASE("The Moonraker print host skips a separate start for started or queued jobs", "[PrintHost][Moonraker]")
+{
+    MoonrakerUpload job;
+    job.upload_reply = GENERATE(R"({"print_started":true})", R"({"print_queued":true})");
+    REQUIRE(job.send("7"));
+    CHECK_THAT(job.multipart, Catch::Matchers::ContainsSubstring("name=\"print\"\r\n\r\ntrue\r\n"));
+    CHECK(job.starts.empty());
+}
+
+TEST_CASE("The Moonraker print host reports upload and fallback start failures", "[PrintHost][Moonraker]")
+{
+    MoonrakerUpload job;
+    SECTION("upload rejected") {
+        job.upload_status = http::status::forbidden;
+        job.upload_reply  = "upload rejected";
+        CHECK_FALSE(job.send("7"));
+        CHECK(job.starts.empty());
+        CHECK(job.errors == std::vector<std::string>{"HTTP 403: upload rejected"});
+    }
+    SECTION("start rejected") {
+        job.start_status = http::status::bad_request;
+        CHECK_FALSE(job.send("7"));
+        CHECK(job.starts.size() == 1);
+        CHECK(job.errors == std::vector<std::string>{"HTTP 400: start rejected"});
+    }
+}
 
 TEST_CASE("A Klipper upload error shows its reason instead of a Python traceback", "[PrintHost][Regression]")
 {

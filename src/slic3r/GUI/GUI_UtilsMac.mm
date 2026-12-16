@@ -28,10 +28,27 @@ void staticbox_remove_margin(wxStaticBox* sb) {
     [nativeBox setBorderWidth:0];
 }
 
-void textctrl_disable_text_replacement(wxTextCtrl* ctrl) {
+// A multiline wxTextCtrl's peer is an NSTextView inside an NSScrollView, so GetHandle() returns
+// the scroll view; a single-line control's handle is not one, so this returns nil.
+static NSTextView* textctrl_text_view(wxTextCtrl* ctrl) {
     NSScrollView* scrollview = (NSScrollView*) ctrl->GetHandle();
-    if ([scrollview isKindOfClass:[NSScrollView class]])
-        [(NSTextView*) scrollview.documentView setAutomaticTextReplacementEnabled:NO];
+    if (![scrollview isKindOfClass:[NSScrollView class]])
+        return nil;
+    NSView* document = scrollview.documentView;
+    return [document isKindOfClass:[NSTextView class]] ? (NSTextView*) document : nil;
+}
+
+// Every property is set on every call, because TextCtrl::BUILD hands out controls from a pool
+// shared by all multiline fields, so one last used for G-code reaches a prose field with a code
+// field's settings still on it.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code) {
+    NSTextView* textview = textctrl_text_view(ctrl);
+    [textview setAutomaticTextReplacementEnabled:NO];
+    [textview setAutomaticQuoteSubstitutionEnabled:NO];
+    [textview setAutomaticDashSubstitutionEnabled:NO];
+    [textview setContinuousSpellCheckingEnabled:NO];
+    [textview setAutomaticSpellingCorrectionEnabled:NO];
+    [textview setSmartInsertDeleteEnabled:!is_code];
 }
 
 // wxOSX SetShape only clears the window background; it cannot clip to a region. Clipping the
