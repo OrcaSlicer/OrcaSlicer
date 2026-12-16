@@ -1,4 +1,6 @@
 #include "StatusPanel.hpp"
+#include "CameraView.hpp"
+#include "format.hpp"
 #include "I18N.hpp"
 #include "IPrinterAgent.hpp"
 #include "Widgets/Label.hpp"
@@ -1419,11 +1421,13 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 
     bSizer_status_below->Add(m_panel_separotor_left, 0, wxEXPAND | wxALL, 0);
 
+    auto* columns = new wxBoxSizer(wxHORIZONTAL);
+    bSizer_status_below->Add(columns, 1, wxEXPAND);
     wxBoxSizer *bSizer_left = new wxBoxSizer(wxVERTICAL);
 
     // The sizers are nested here so each step only appends to its own.
-    add_build_step([this, bSizer_left] {
-        auto m_monitoring_sizer = create_monitoring_page();
+    add_build_step([this, bSizer_left, columns] {
+        auto m_monitoring_sizer = create_monitoring_page(*columns);
         bSizer_left->Add(m_monitoring_sizer, 1, wxEXPAND | wxALL, 0);
 
         auto m_panel_separotor1 = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL);
@@ -1442,13 +1446,13 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 //    m_panel_separotor2->SetMinSize(wxSize(-1, PAGE_SPACING));
 //    bSizer_left->Add(m_panel_separotor2, 1, wxEXPAND, 0);
 
-    bSizer_status_below->Add(bSizer_left, 1, wxALL | wxEXPAND, 0);
+    columns->Add(bSizer_left, 1, wxALL | wxEXPAND, 0);
 
     auto m_panel_separator_middle = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE | wxTAB_TRAVERSAL);
     m_panel_separator_middle->SetBackgroundColour(STATUS_PANEL_BG);
-    m_panel_separator_middle->SetMinSize(wxSize(PAGE_SPACING, -1));
+    m_panel_separator_middle->SetMinSize(wxSize(PAGE_SPACING, PAGE_SPACING));
 
-    bSizer_status_below->Add(m_panel_separator_middle, 0, wxEXPAND | wxALL, 0);
+    columns->Add(m_panel_separator_middle, 0, wxEXPAND | wxALL, 0);
 
     m_machine_ctrl_panel = new wxPanel(this);
     m_machine_ctrl_panel->SetBackgroundColour(*wxWHITE);
@@ -1460,7 +1464,7 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
         m_machine_control->Fit(m_machine_ctrl_panel);
     });
 
-    bSizer_status_below->Add(m_machine_ctrl_panel, 0, wxALL, 0);
+    columns->Add(m_machine_ctrl_panel, 0, wxALL, 0);
 
     m_panel_separator_right = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxSize(PAGE_SPACING, -1), wxTAB_TRAVERSAL);
     m_panel_separator_right->SetBackgroundColour(STATUS_PANEL_BG);
@@ -1474,8 +1478,8 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 
     bSizer_status->Add(m_panel_separotor_bottom, 0, wxEXPAND | wxALL, 0);
     this->SetSizer(bSizer_status);
-    add_build_step([this, bSizer_status] {
-        bSizer_status->SetSizeHints(this);
+    add_build_step([this] {
+        FitInside();
         this->Layout();
     });
 }
@@ -1489,6 +1493,7 @@ StatusBasePanel::~StatusBasePanel()
     if (m_top_window)
         m_top_window->Unbind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
 
+    m_camera_view.reset();
     delete m_media_play_ctrl;
 
     if (m_custom_camera_view) {
@@ -1532,7 +1537,13 @@ void StatusBasePanel::init_bitmaps()
 
 }
 
-wxBoxSizer *StatusBasePanel::create_monitoring_page()
+wxString StatusBasePanel::camera_window_title() const
+{
+    // TRN %1% is the printer name shown in the camera window title.
+    return obj ? format_wxstr(_L("Camera (%1%)"), from_u8(obj->get_dev_name())) : _L_CONTEXT("Camera", "Printer camera");
+}
+
+wxBoxSizer *StatusBasePanel::create_monitoring_page(wxBoxSizer& columns)
 {
     wxBoxSizer *sizer = new wxBoxSizer(wxVERTICAL);
 
@@ -1626,30 +1637,75 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     m_panel_monitoring_title->SetSizer(bSizer_monitoring_title);
     m_panel_monitoring_title->Layout();
     bSizer_monitoring_title->Fit(m_panel_monitoring_title);
-    sizer->Add(m_panel_monitoring_title, 0, wxEXPAND | wxALL, 0);
+    auto* header = new wxBoxSizer(wxHORIZONTAL);
+    header->Add(m_panel_monitoring_title, 1, wxEXPAND);
+    const auto add_camera_button = [this, header](const wxString& icon, const wxString& label) {
+        auto* button = new Button(this, wxEmptyString, icon, 0, 18);
+        button->SetName(label);
+        button->SetToolTip(label);
+        button->SetStyle(ButtonStyle::Regular, ButtonType::Compact);
+        header->Add(button, 0, wxALIGN_CENTER_VERTICAL);
+        return button;
+    };
+    auto* pop_out = add_camera_button("camera_pop_out", _L("Pop out"));
+    auto* view = add_camera_button("camera_theatre", _L("Theatre mode"));
+    sizer->Add(header, 0, wxEXPAND);
+
+    pop_out->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        m_camera_view->toggle_pop_out(camera_window_title());
+    });
+    view->Bind(wxEVT_BUTTON, [this, view](wxCommandEvent&) {
+        m_camera_view->toggle_theatre();
+        view->SetIcon(m_camera_view->theatre() ? "camera_exit_theatre" : "camera_theatre");
+        view->SetName(m_camera_view->theatre() ? _L("Exit theatre mode") : _L("Theatre mode"));
+        view->SetToolTip(view->GetName());
+    });
 
 //    media_ctrl_panel              = new wxPanel(this, wxID_ANY, wxDefaultPosition, wxDefaultSize);
 //    media_ctrl_panel->SetBackgroundColour(*wxBLACK);
 //    wxBoxSizer *bSizer_monitoring = new wxBoxSizer(wxVERTICAL);
-    m_media_ctrl = new wxMediaCtrl3(this);
-    m_media_ctrl->SetMinSize(wxSize(PAGE_MIN_WIDTH, FromDIP(288)));
+    media_ctrl_panel = new wxPanel(this);
+    media_ctrl_panel->SetBackgroundColour(*wxBLACK);
+    media_ctrl_panel->SetMinSize(wxSize(-1, FromDIP(328)));
+    m_media_ctrl = new wxMediaCtrl3(media_ctrl_panel);
 
-    m_custom_camera_view = WebView::CreateWebView(this, wxEmptyString);
+    m_custom_camera_view = WebView::CreateWebView(media_ctrl_panel, wxEmptyString);
     m_custom_camera_view->EnableContextMenu(false);
     m_web_media_controller = std::make_unique<WebMediaController>(m_custom_camera_view);
 
-    m_media_play_ctrl = new MediaPlayCtrl(this, m_media_ctrl, wxDefaultPosition, wxSize(-1, FromDIP(40)));
+    m_media_play_ctrl = new MediaPlayCtrl(media_ctrl_panel, this, m_media_ctrl, wxDefaultPosition, wxSize(-1, FromDIP(40)));
     m_media_play_ctrl->SetWebMediaController(m_web_media_controller.get());
     m_custom_camera_view->Hide();
 
-    sizer->Add(m_media_ctrl, 1, wxEXPAND | wxALL, 0);
-    sizer->Add(m_custom_camera_view, 1, wxEXPAND | wxALL, 0);
-    sizer->Add(m_media_play_ctrl, 0, wxEXPAND | wxALL, 0);
+    auto* player = new wxBoxSizer(wxVERTICAL);
+    player->Add(m_media_ctrl, 1, wxEXPAND);
+    player->Add(m_custom_camera_view, 1, wxEXPAND);
+    player->Add(m_media_play_ctrl, 0, wxEXPAND);
+    media_ctrl_panel->SetSizer(player);
+    auto* slot = new wxBoxSizer(wxVERTICAL);
+    slot->Add(media_ctrl_panel, 1, wxEXPAND);
+    auto* camera_slot = sizer->Add(slot, 1, wxEXPAND);
+    m_camera_view = std::make_unique<CameraView>(*this, columns, *slot, *media_ctrl_panel,
+        [this] { return CameraView::create_frame(this); }, [this, pop_out, view, camera_slot](bool detached) {
+        camera_slot->SetProportion(detached ? 0 : 1);
+        view->Show(!detached);
+        pop_out->SetIcon(detached ? "camera_dock" : "camera_pop_out");
+        pop_out->SetName(detached ? _L("Dock camera") : _L("Pop out"));
+        pop_out->SetToolTip(pop_out->GetName());
+        if (!detached && !IsShownOnScreen())
+            m_media_play_ctrl->StopPlayback();
+        // During destruction reset() docks the player after the handlers are unbound.
+        if (m_camera_view) {
+            bind_camera_window();
+            refresh_custom_camera_load();
+        }
+    });
 //    media_ctrl_panel->SetSizer(bSizer_monitoring);
 //    media_ctrl_panel->Layout();
 //
 //    sizer->Add(media_ctrl_panel, 1, wxEXPAND | wxALL, 1);
 
+    bind_camera_window();
     if (const std::string url = CameraPopup::custom_source_url(); !url.empty())
         apply_custom_camera_source(url);
 
@@ -1657,11 +1713,17 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
     if (wxWindow* parent = GetParent(); parent != nullptr && (m_device_page = parent->GetParent()) != nullptr)
         m_device_page->Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
-    // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
-    if ((m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this))) != nullptr)
-        m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
-
     return sizer;
+}
+
+void StatusBasePanel::bind_camera_window()
+{
+    if (m_top_window)
+        m_top_window->Unbind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+    // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
+    m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(media_ctrl_panel));
+    if (m_top_window)
+        m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
 }
 
 // An empty URL means no custom source: the printer's own stream is shown again.
@@ -1725,7 +1787,7 @@ void StatusBasePanel::on_custom_camera_iconize(wxIconizeEvent& event)
 
 bool StatusBasePanel::custom_camera_on_screen() const
 {
-    return IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
+    return media_ctrl_panel->IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
 }
 
 void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)
@@ -2487,6 +2549,8 @@ void StatusPanel::update_camera_state(MachineObject* obj)
 {
     if (!obj) return;
 
+    if (m_camera_view->detached())
+        m_camera_view->set_title(camera_window_title());
     auto agent = wxGetApp().getAgent();
     const auto camera_mode = agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
     const bool use_webview = camera_mode == CameraStreamMode::http_snapshot;
@@ -5366,6 +5430,10 @@ void StatusPanel::set_default()
         m_media_play_ctrl->StopWebStream();
     }
     obj                  = nullptr;
+    if (m_camera_view->detached()) {
+        m_media_play_ctrl->SetMachineObject(nullptr);
+        m_camera_view->set_title(camera_window_title());
+    }
     last_subtask         = nullptr;
     last_tray_exist_bits = -1;
     speed_lvl         = 1;
