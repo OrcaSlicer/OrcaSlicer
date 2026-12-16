@@ -1196,7 +1196,9 @@ BedType Preset::get_default_bed_type(PresetBundle* preset_bundle)
         }
     }
 
-    std::string model_id = this->get_printer_type(preset_bundle);
+    //ORCA: this preset's model, not the edited one's: the CLI asks about a printer it is
+    //      loading, which is not the printer a previous GUI session left selected.
+    std::string model_id = this->get_current_printer_type(preset_bundle);
     if (model_id == "BL-P001" || model_id == "BL-P002" || model_id == "C13") {
         return BedType::btPC;
     } else if (model_id == "C11") {
