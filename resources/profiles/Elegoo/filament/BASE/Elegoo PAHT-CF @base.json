@@ -11,9 +11,6 @@
 	"filament_max_volumetric_speed": [
 		"16"
 	],
-	"cool_plate_temp": [
-		"0"
-	],
 	"eng_plate_temp": [
 		"0"
 	],
@@ -24,9 +21,6 @@
 		"0"
 	],
 	"textured_cool_plate_temp": [
-		"0"
-	],
-	"cool_plate_temp_initial_layer": [
 		"0"
 	],
 	"eng_plate_temp_initial_layer": [
@@ -76,12 +70,6 @@
 	],
 	"fan_min_speed": [
 		"50"
-	],
-	"hot_plate_temp": [
-		"100"
-	],
-	"hot_plate_temp_initial_layer": [
-		"100"
 	],
 	"slow_down_layer_time": [
 		"8"
