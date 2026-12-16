@@ -1,0 +1,71 @@
+#version 430
+
+// Single-pass 3x3 edge-aware filter over the accumulated FILAMENT_LAYERS mixed albedo cache,
+// run once at the transition from Phase 1 (Kubelka-Munk walk) to Phase 2 (cache reuse).
+// Averages neighboring pixels that share the exact same top filament color, normal and depth
+// (e.g. along the same extrusion bead) without bleeding across color boundaries or grooves.
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+uniform sampler2D layer_albedo_tex;
+uniform sampler2D normal_depth_tex;
+uniform sampler2D albedo_tex;
+
+layout(rgba16f, binding = 0) writeonly uniform image2D out_image;
+
+uniform ivec2 image_size;
+
+const float CLASS_OPAQUE = 2.0 / 3.0;
+
+void main()
+{
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, image_size)))
+        return;
+
+    vec4 center = texelFetch(layer_albedo_tex, p, 0);
+    vec4 alb_p = texelFetch(albedo_tex, p, 0);
+    if (center.a < 0.5 || abs(alb_p.a - CLASS_OPAQUE) > 0.17) {
+        imageStore(out_image, p, center);
+        return;
+    }
+
+    vec4 nd_p = texelFetch(normal_depth_tex, p, 0);
+    float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
+    vec3 n_p = n_p_len2 > 1e-6 ? nd_p.xyz * inversesqrt(n_p_len2) : vec3(0.0);
+    float depth_scale = 0.01 * nd_p.w + 1e-3;
+
+    vec3 sum = vec3(0.0);
+    float w_sum = 0.0;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            ivec2 q = p + ivec2(dx, dy);
+            if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, image_size)))
+                continue;
+            vec4 sample_q = texelFetch(layer_albedo_tex, q, 0);
+            if (sample_q.a < 0.5)
+                continue;
+            vec4 alb_q = texelFetch(albedo_tex, q, 0);
+            if (abs(alb_q.a - alb_p.a) > 0.17)
+                continue;
+            vec4 nd_q = texelFetch(normal_depth_tex, q, 0);
+
+            float w = (dx == 0 && dy == 0) ? 1.0 : ((dx == 0 || dy == 0) ? 0.5 : 0.25);
+            if (n_p_len2 > 1e-6) {
+                float n_q_len2 = dot(nd_q.xyz, nd_q.xyz);
+                vec3 n_q = n_q_len2 > 1e-6 ? nd_q.xyz * inversesqrt(n_q_len2) : n_p;
+                w *= pow(max(0.0, dot(n_p, n_q)), 32.0);
+            }
+            w *= exp(-abs(nd_p.w - nd_q.w) / depth_scale);
+            vec3 d_alb = alb_p.rgb - alb_q.rgb;
+            w *= exp(-dot(d_alb, d_alb) * 120.0);
+            w *= min(sample_q.a, 32.0);
+
+            sum += w * sample_q.rgb;
+            w_sum += w;
+        }
+    }
+
+    vec3 filtered = w_sum > 1e-6 ? sum / w_sum : center.rgb;
+    imageStore(out_image, p, vec4(filtered, center.a));
+}

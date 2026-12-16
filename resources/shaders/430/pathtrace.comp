@@ -68,6 +68,14 @@ layout(std430, binding = 2) readonly buffer InstanceBuffer { Instance instances[
 layout(std430, binding = 3) readonly buffer MaterialIndexBuffer { uint material_indices[]; };
 layout(std430, binding = 4) readonly buffer TlasBuffer { BvhNode tlas_nodes[]; };
 layout(std430, binding = 6) readonly buffer MaterialBuffer { vec4 materials[]; };
+#ifdef FILAMENT_LAYERS
+struct KmEntry
+{
+    vec4 c_and_pad;
+    vec4 k_eff_and_pad;
+};
+layout(std430, binding = 7) readonly buffer KmPaletteBuffer { KmEntry km_entries[]; };
+#endif
 // The traversal stacks of the threads of a work group, entry i of thread t at i * STACK_THREADS + t, so
 // that neighboring threads use neighboring banks. Local arrays would give each entry a vec4 slot of
 // local memory in NVIDIA's intermediate code, at about an eighth more GPU time in Preview and a third
@@ -90,6 +98,14 @@ layout(rgba8, binding = 3) uniform image2D aux_albedo_image;
 // Sums over the samples of the squared luminance of the radiance (r), with the sum of the luminance
 // the variance the denoiser follows, and of the bed term (g), for adaptive sampling.
 layout(rg32f, binding = 4) uniform image2D moment_image;
+#if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ)
+// Per-pixel running mean of Kubelka-Munk mixed albedo (rgb) and layer-walk sample count (a).
+layout(rgba16f, binding = 5) uniform image2D layer_albedo_image;
+#endif
+#ifdef FILAMENT_LAYERS
+// 0: off/interactive, 1: walk & accumulate into layer_albedo_image, 2: read cached mixed albedo.
+uniform int layer_cache_mode;
+#endif
 
 uniform ivec2 image_size;
 // Progressive passes trace all tiles of a frame in one dispatch: work group z traces tile
@@ -288,6 +304,9 @@ bool g_layer_march = false;
 // The walk has found a bead it starts inside of: it first goes on to where that ends, whatever other
 // bead it enters on its way, or the plastic up to there would go uncounted.
 bool g_layer_inside = false;
+#if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ)
+ivec2 g_pixel = ivec2(0);
+#endif
 bool g_interactive = false;
 // Distances along the current ray between which the section view keeps geometry.
 float g_clip_near = 0.0;
@@ -574,30 +593,26 @@ float saunderson_inside_f(float observed) { return observed / ((1.0 - SAUNDERSON
 vec3 saunderson_inside(vec3 observed) { return observed / ((1.0 - SAUNDERSON_OUTSIDE) * (1.0 - SAUNDERSON_INSIDE) + SAUNDERSON_INSIDE * observed); }
 vec3 saunderson_observed(vec3 inside) { return (1.0 - SAUNDERSON_OUTSIDE) * (1.0 - SAUNDERSON_INSIDE) * inside / (1.0 - SAUNDERSON_INSIDE * inside); }
 
-// Reflectance and transmittance inside a layer of opaque filament, by Kubelka-Munk. Its reflectance when
-// thick is the filament color, which so stays exact on a thick stack. Its luminance is down to
-// LAYER_RESIDUAL at the transmission distance, the thickness at which a filament stops showing what
-// lies behind it, estimated from the brightness of the color. That gives the scattering, which is
-// the same for all channels: the channels the filament reflects little of then die out much sooner,
-// so that layers filter each other's light as pigments do, and yellow and blue make green. A channel
-// that dies out at once would leave no pale tints in a thin layer, so its extinction is limited.
-void filament_layer(vec3 color, float thickness, out vec3 reflectance, out vec3 transmittance)
+#ifdef FILAMENT_LAYERS
+// Precomputed Kubelka-Munk constants for greyed-out layers (sRGB 64, linear 0.0512695).
+const vec3 GREY_KM_C = vec3(0.1236120);
+const vec3 GREY_KM_K = vec3(3.329719);
+
+// Reflectance and transmittance inside a layer of opaque filament, by Kubelka-Munk, from
+// precomputed Saunderson internal reflectance c and effective extinction k_eff = min(b * S, 16).
+// Because a + b = 1 / c and a - b = c, the sinh/cosh equations simplify to one exp(-y) without
+// hyperbolic overflow.
+void filament_layer_km(vec3 c, vec3 k_eff, float thickness, out vec3 reflectance, out vec3 transmittance)
 {
-    float observed_l = clamp(dot(color, vec3(0.2126, 0.7152, 0.0722)), 0.005, 0.995);
-    float transmission_distance = mix(0.6, 3.5, sqrt(observed_l));
-    vec3 c = clamp(saunderson_inside(color), vec3(0.005), vec3(0.995));
-    float l = clamp(saunderson_inside_f(observed_l), 0.005, 0.995);
-    float a_l = 1.0 + (1.0 - l) * (1.0 - l) / (2.0 * l);
-    float b_l = sqrt(a_l * a_l - 1.0);
-    // The denominator below is sinh(y + atanh(b / a)), which gives the y of the transmission distance.
-    float scattering = (asinh(b_l / LAYER_RESIDUAL) - atanh(b_l / a_l)) / (b_l * transmission_distance);
-    vec3 a = 1.0 + (1.0 - c) * (1.0 - c) / (2.0 * c);
-    vec3 b = sqrt(a * a - 1.0);
-    vec3 y = min(min(b * scattering, vec3(LAYER_MAX_EXTINCTION)) * thickness, vec3(20.0));
-    vec3 d = a * sinh(y) + b * cosh(y);
-    reflectance = sinh(y) / d;
-    transmittance = b / d;
+    vec3 y = min(k_eff * thickness, vec3(20.0));
+    vec3 e1 = exp(-y);
+    vec3 e2 = e1 * e1;
+    vec3 c2 = c * c;
+    vec3 inv_d = 1.0 / (1.0 - c2 * e2);
+    reflectance = c * (1.0 - e2) * inv_d;
+    transmittance = (1.0 - c2) * e1 * inv_d;
 }
+#endif
 
 vec4 read_shading_vec4(uint i) { return materials[material_indices[i]]; }
 bool shading_is_marker(vec4 sh) { return sh.w >= 7.5; }
@@ -1684,7 +1699,8 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             continue;
         }
 
-        if (filament_layers && !layers_started && depth == 0 && has_hit && hit.bead && hit.front_face &&
+#ifdef FILAMENT_LAYERS
+        if (layer_cache_mode != 2 && !layers_started && depth == 0 && has_hit && hit.bead && hit.front_face &&
             hit.opacity >= OPAQUE_OPACITY && !shading_is_marker(read_shading_vec4(hit.tri_index))) {
             layers_started = true;
             layers_marching = true;
@@ -1715,16 +1731,24 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 // From inside a bead overlapping the last one, only the rest of it counts.
                 float thickness = hit.front_face ? hit.chord : hit.distance;
                 advance = hit.front_face ? hit.distance + hit.chord : hit.distance;
-                vec3 layer_color = read_shading_vec4(hit.tri_index).rgb;
-                layer_shading(layer_color, triangles[hit.tri_index].vertex_id);
+                uint mat_id = material_indices[hit.tri_index];
+                bool greyed = false;
+                if (layer_dim < 0.0 && grey_below_move > 0) {
+                    int move = int(triangles[hit.tri_index].vertex_id);
+                    greyed = move < grey_below_move && move != kept_vertex &&
+                             !(move >= lit_layer_moves.x && move <= lit_layer_moves.y) &&
+                             !(move >= lit_layer_moves.z && move <= lit_layer_moves.w);
+                }
+                vec3 km_c = greyed ? GREY_KM_C : km_entries[mat_id].c_and_pad.xyz;
                 vec3 layer_reflect;
                 vec3 layer_through;
 #ifdef PT_OPAQUE_ONLY
-                filament_layer(layer_color, thickness * layers_cos, layer_reflect, layer_through);
+                filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, thickness * layers_cos, layer_reflect, layer_through);
 #else
                 if (hit.opacity >= OPAQUE_OPACITY) {
-                    filament_layer(layer_color, thickness * layers_cos, layer_reflect, layer_through);
+                    filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, thickness * layers_cos, layer_reflect, layer_through);
                 } else {
+                    vec3 layer_color = greyed ? vec3(0.0512695) : materials[mat_id].rgb;
                     float straight = exp(-straight_extinction(hit.opacity) * thickness);
                     layer_reflect = saunderson_inside((1.0 - straight) * diffuse_reflect_share(hit.opacity) * layer_color);
                     layer_through = wall_transmittance(layer_color, hit.opacity, thickness);
@@ -1742,7 +1766,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 int layer_limit = (g_interactive || quality_preset == 0) ? 12 : 32;
                 if (through * through < layer_cutoff || ++layers_count >= layer_limit) {
                     stop = true;
-                    base = saunderson_inside(layer_color);
+                    base = km_c;
                 }
             }
             if (stop) {
@@ -1756,6 +1780,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             --step;
             continue;
         }
+#endif
 
         // Translucent beads are fused where they overlap: a face inside another bead is no surface.
         // The closest hit lies inside a bead only if the ray started inside that bead, as that
@@ -1852,10 +1877,28 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         // The filament of the surface guides the denoiser and the reprojection: what the walk adds up
         // differs from sample to sample.
         vec3 guide_albedo = albedo;
+#ifdef FILAMENT_LAYERS
         if (layers_ready) {
             albedo = saunderson_observed(layers_reflect);
             layers_ready = false;
+            if (layer_cache_mode == 1) {
+                vec4 ld = imageLoad(layer_albedo_image, g_pixel);
+                float ln = ld.a + 1.0;
+                imageStore(layer_albedo_image, g_pixel, vec4(mix(ld.rgb, albedo, 1.0 / ln), ln));
+            }
+        } else if (layer_cache_mode == 2 && depth == 0 && trans == 0 && hit.bead && hit.front_face &&
+                   hit.opacity >= OPAQUE_OPACITY && !marker) {
+            vec4 ld = imageLoad(layer_albedo_image, g_pixel);
+            if (ld.a >= 0.5)
+                albedo = ld.rgb;
         }
+#elif defined(PT_LAYER_CACHE_READ)
+        if (depth == 0 && trans == 0 && hit.bead && hit.front_face && hit.opacity >= OPAQUE_OPACITY && !marker) {
+            vec4 ld = imageLoad(layer_albedo_image, g_pixel);
+            if (ld.a >= 0.5)
+                albedo = ld.rgb;
+        }
+#endif
         int sss = shading_sss_mode(sh);
         float roughness = shading_roughness(sh, sss);
         float alpha = max(roughness * roughness, alpha_floor);
@@ -2347,6 +2390,13 @@ void main()
         if (s_unconverged == 0u)
             return;
     }
+#if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ)
+    g_pixel = pixel;
+#endif
+#ifdef FILAMENT_LAYERS
+    if (layer_cache_mode == 1 && sample_start <= 1 && inside)
+        imageStore(layer_albedo_image, pixel, vec4(0.0));
+#endif
     if (!inside)
         return;
     float aspect = float(image_size.x) / float(image_size.y);

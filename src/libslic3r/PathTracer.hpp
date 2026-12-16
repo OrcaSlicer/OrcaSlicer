@@ -109,6 +109,17 @@ struct alignas(16) PathTraceGpuShading
 };
 static_assert(sizeof(PathTraceGpuShading) == 32, "PathTraceGpuShading must be 32 bytes");
 
+// Precomputed Kubelka-Munk constants for one material palette entry (FILAMENT_LAYERS).
+// c: clamped Saunderson internal reflectance; k_eff: min(b * scattering, LAYER_MAX_EXTINCTION).
+struct alignas(16) PathTraceGpuKmEntry
+{
+    std::array<float, 4> c{};
+    std::array<float, 4> k_eff{};
+};
+static_assert(sizeof(PathTraceGpuKmEntry) == 32, "PathTraceGpuKmEntry must be 32 bytes");
+
+PathTraceGpuKmEntry compute_path_trace_km_entry(float r, float g, float b);
+
 struct alignas(16) PathTraceGpuNode
 {
     std::array<float, 3> bounds_min{};

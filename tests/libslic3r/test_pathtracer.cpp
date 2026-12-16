@@ -514,3 +514,59 @@ TEST_CASE("Path tracer parallel BVH build preserves invariants across large tria
         REQUIRE(scene.normals.empty());
     }
 }
+
+TEST_CASE("Path tracer precomputed Kubelka-Munk palette matches analytic sinh/cosh formulation", "[PathTracer]")
+{
+    constexpr double LAYER_RESIDUAL = 0.015;
+    constexpr double LAYER_MAX_EXTINCTION = 16.0;
+    constexpr double SAUNDERSON_OUTSIDE = 0.04;
+    constexpr double SAUNDERSON_INSIDE = 0.6;
+
+    const auto saunderson_in = [](double x) {
+        return x / ((1.0 - SAUNDERSON_OUTSIDE) * (1.0 - SAUNDERSON_INSIDE) + SAUNDERSON_INSIDE * x);
+    };
+
+    const std::vector<Vec3f> colors = {
+        {0.005f, 0.005f, 0.005f},
+        {0.0512695f, 0.0512695f, 0.0512695f}, // greyed layer
+        {0.95f, 0.95f, 0.95f},
+        {0.85f, 0.72f, 0.04f}, // yellow
+        {0.03f, 0.14f, 0.78f}, // blue
+        {0.75f, 0.06f, 0.05f}, // red
+        {0.25f, 0.55f, 0.35f},
+    };
+    const std::vector<float> thicknesses = {0.02f, 0.066f, 0.2f, 0.6f, 2.0f, 5.0f};
+
+    for (const Vec3f& col : colors) {
+        const PathTraceGpuKmEntry km = compute_path_trace_km_entry(col.x(), col.y(), col.z());
+        const double obs_l = std::clamp(0.2126 * double(col.x()) + 0.7152 * double(col.y()) + 0.0722 * double(col.z()), 0.005, 0.995);
+        const double td = 0.6 + (3.5 - 0.6) * std::sqrt(obs_l);
+        const double l = std::clamp(saunderson_in(obs_l), 0.005, 0.995);
+        const double a_l = 1.0 + (1.0 - l) * (1.0 - l) / (2.0 * l);
+        const double b_l = std::sqrt(a_l * a_l - 1.0);
+        const double scattering = (std::asinh(b_l / LAYER_RESIDUAL) - std::atanh(b_l / a_l)) / (b_l * td);
+
+        for (float thick : thicknesses) {
+            for (size_t ch = 0; ch < 3; ++ch) {
+                const double c = std::clamp(saunderson_in(double(col[Eigen::Index(ch)])), 0.005, 0.995);
+                const double a = 1.0 + (1.0 - c) * (1.0 - c) / (2.0 * c);
+                const double b = std::sqrt(a * a - 1.0);
+                const double y = std::min(std::min(b * scattering, LAYER_MAX_EXTINCTION) * double(thick), 20.0);
+                const double denom = a * std::sinh(y) + b * std::cosh(y);
+                const double ref_r = std::sinh(y) / denom;
+                const double ref_t = b / denom;
+
+                const float y_fast = std::min(km.k_eff[ch] * thick, 20.0f);
+                const float e1 = std::exp(-y_fast);
+                const float e2 = e1 * e1;
+                const float c2 = km.c[ch] * km.c[ch];
+                const float inv_d = 1.0f / (1.0f - c2 * e2);
+                const float fast_r = km.c[ch] * (1.0f - e2) * inv_d;
+                const float fast_t = (1.0f - c2) * e1 * inv_d;
+
+                REQUIRE_THAT(double(fast_r), Catch::Matchers::WithinAbs(ref_r, 2e-5));
+                REQUIRE_THAT(double(fast_t), Catch::Matchers::WithinAbs(ref_t, 2e-5));
+            }
+        }
+    }
+}

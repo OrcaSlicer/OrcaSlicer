@@ -239,6 +239,19 @@ bool upload_storage_buffer(unsigned int& buffer, size_t size, const void* data, 
     return gl_allocates([&]() { ::glBufferData(GL_SHADER_STORAGE_BUFFER, GLsizeiptr(size), data, usage); });
 }
 
+bool upload_km_palette_buffer(unsigned int& buffer, const std::vector<std::array<float, 4>>& materials)
+{
+    std::vector<PathTraceGpuKmEntry> km;
+    km.reserve(std::max<size_t>(materials.size(), 1));
+    if (materials.empty()) {
+        km.push_back(compute_path_trace_km_entry(0.72f, 0.72f, 0.72f));
+    } else {
+        for (const std::array<float, 4>& m : materials)
+            km.push_back(compute_path_trace_km_entry(m[0], m[1], m[2]));
+    }
+    return upload_storage_buffer(buffer, km.size() * sizeof(PathTraceGpuKmEntry), km.data(), GL_DYNAMIC_DRAW);
+}
+
 struct PackedMaterialKey {
     uint32_t r{0};
     uint32_t g{0};
@@ -549,6 +562,8 @@ struct SharedImagePool {
     unsigned int aux_normal_depth_image{0};
     unsigned int aux_albedo_image{0};
     unsigned int moment_image{0};
+    unsigned int layer_albedo_image{0};
+    std::array<unsigned int, 2> layer_cache_size{0, 0};
     std::array<unsigned int, 4> denoise_images{0, 0, 0, 0};
     std::array<unsigned int, 2> full_size{0, 0};
 
@@ -561,8 +576,18 @@ struct SharedImagePool {
     std::vector<PathTraceRenderer*> renderers;
     std::vector<const PathTraceRenderer*> active_users;
 
+    void release_layer_cache_gl_resources()
+    {
+        if (layer_albedo_image != 0) {
+            glsafe(::glDeleteTextures(1, &layer_albedo_image));
+            layer_albedo_image = 0;
+        }
+        layer_cache_size = {0, 0};
+    }
+
     void release_full_gl_resources()
     {
+        release_layer_cache_gl_resources();
         for (unsigned int* tex : { &accumulation_image, &trans_accumulation_image,
                                    &aux_normal_depth_image, &aux_albedo_image, &moment_image,
                                    &denoise_images[0], &denoise_images[1],
@@ -657,8 +682,9 @@ bool allocate_texture_2d(unsigned int& tex, uint32_t width, uint32_t height, GLi
     glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter));
     glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    const GLenum format = (internal_format == GL_R32F) ? GL_RED : (internal_format == GL_RG32F ? GL_RG : GL_RGBA);
     return gl_allocates([&]() {
-        ::glTexImage2D(GL_TEXTURE_2D, 0, internal_format, GLsizei(width), GLsizei(height), 0, GL_RGBA, type, nullptr);
+        ::glTexImage2D(GL_TEXTURE_2D, 0, internal_format, GLsizei(width), GLsizei(height), 0, format, type, nullptr);
     });
 }
 
@@ -778,6 +804,9 @@ PathTraceRenderer::~PathTraceRenderer()
     (void) m_filament_layers_shader.release();
     (void) m_opaque_shader.release();
     (void) m_opaque_filament_layers_shader.release();
+    (void) m_layer_cache_read_shader.release();
+    (void) m_opaque_layer_cache_read_shader.release();
+    (void) m_layer_cache_filter_shader.release();
 }
 
 // The program is built the first time the preference asks for it, which takes the driver seconds where it
@@ -843,14 +872,107 @@ GLShaderProgram* PathTraceRenderer::opaque_shader(bool is_preview, bool filament
     return slot.get();
 }
 
+GLShaderProgram* PathTraceRenderer::layer_cache_read_shader(bool opaque_only)
+{
+    auto& slot = opaque_only ? m_opaque_layer_cache_read_shader : m_layer_cache_read_shader;
+    auto& failed = opaque_only ? m_opaque_layer_cache_read_shader_failed : m_layer_cache_read_shader_failed;
+    if (slot == nullptr && !failed) {
+        GLShaderProgram::ShaderFilenames filenames{};
+        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
+        auto shader = std::make_unique<GLShaderProgram>();
+        const bool started = opaque_only
+            ? shader->start_init_from_files("pathtrace_compute_preview_layer_cache_opaque", filenames, { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"), std::string_view("PT_OPAQUE_ONLY") })
+            : shader->start_init_from_files("pathtrace_compute_preview_layer_cache", filenames, { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ") });
+        if (started) {
+            slot = std::move(shader);
+        } else {
+            failed = true;
+        }
+    }
+    if (slot != nullptr && slot->is_building()) {
+        if (!slot->poll_build()) {
+            m_canvas.schedule_extra_frame(100);
+            return nullptr;
+        }
+        if (slot->get_id() == 0) {
+            slot.reset();
+            failed = true;
+        }
+    }
+    return slot.get();
+}
+
+GLShaderProgram* PathTraceRenderer::layer_cache_filter_shader()
+{
+    if (m_layer_cache_filter_shader == nullptr && !m_layer_cache_filter_shader_failed) {
+        GLShaderProgram::ShaderFilenames filenames{};
+        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace_layer_filter.comp";
+        auto shader = std::make_unique<GLShaderProgram>();
+        if (shader->start_init_from_files("pathtrace_layer_filter", filenames)) {
+            m_layer_cache_filter_shader = std::move(shader);
+        } else {
+            m_layer_cache_filter_shader_failed = true;
+        }
+    }
+    if (m_layer_cache_filter_shader != nullptr && m_layer_cache_filter_shader->is_building()) {
+        if (!m_layer_cache_filter_shader->poll_build())
+            return nullptr;
+        if (m_layer_cache_filter_shader->get_id() == 0) {
+            m_layer_cache_filter_shader.reset();
+            m_layer_cache_filter_shader_failed = true;
+        }
+    }
+    return m_layer_cache_filter_shader.get();
+}
+
+void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t height)
+{
+    SharedImagePool* pool = find_shared_pool(m_shared_pool_key);
+    GLShaderProgram* shader = layer_cache_filter_shader();
+    if (pool == nullptr || shader == nullptr || pool->layer_albedo_image == 0 || pool->denoise_images[0] == 0)
+        return;
+
+    shader->start_using();
+    shader->set_uniform("image_size", std::array<int, 2>{int(width), int(height)});
+    shader->set_uniform("layer_albedo_tex", 0);
+    shader->set_uniform("normal_depth_tex", 1);
+    shader->set_uniform("albedo_tex", 2);
+
+    glsafe(::glActiveTexture(GL_TEXTURE0));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, pool->layer_albedo_image));
+    glsafe(::glActiveTexture(GL_TEXTURE1));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, pool->aux_normal_depth_image));
+    glsafe(::glActiveTexture(GL_TEXTURE2));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, pool->aux_albedo_image));
+    glsafe(::glBindImageTexture(0, pool->denoise_images[0], 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F));
+
+    glsafe(::glDispatchCompute((width + 7u) / 8u, (height + 7u) / 8u, 1));
+    glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_UPDATE_BARRIER_BIT));
+
+    glsafe(::glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA16F));
+    for (int i = 2; i >= 0; --i) {
+        glsafe(::glActiveTexture(GL_TEXTURE0 + GLenum(i)));
+        glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+    }
+    shader->stop_using();
+
+    glsafe(::glCopyImageSubData(pool->denoise_images[0], GL_TEXTURE_2D, 0, 0, 0, 0,
+                                pool->layer_albedo_image, GL_TEXTURE_2D, 0, 0, 0, 0,
+                                GLsizei(width), GLsizei(height), 1));
+    glsafe(::glMemoryBarrier(GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT));
+    m_layer_cache_filtered = true;
+}
+
 bool PathTraceRenderer::has_gpu_resources() const
 {
     return m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
-           m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_normal_buffer != 0 ||
+           m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 || m_gpu_normal_buffer != 0 ||
            m_gpu_instance_buffer != 0 || m_gpu_tlas_buffer != 0 ||
            m_gpu_display_image != 0 || m_gpu_trans_display_image != 0 ||
            m_gpu_timer_queries[0] != 0 || m_filament_layers_shader != nullptr ||
-           m_opaque_shader != nullptr || m_opaque_filament_layers_shader != nullptr;
+           m_opaque_shader != nullptr || m_opaque_filament_layers_shader != nullptr ||
+           m_layer_cache_read_shader != nullptr || m_opaque_layer_cache_read_shader != nullptr ||
+           m_layer_cache_filter_shader != nullptr;
 }
 
 void PathTraceRenderer::release_gl_resources()
@@ -863,24 +985,33 @@ void PathTraceRenderer::release_gl_resources()
     m_opaque_shader_failed = false;
     m_opaque_filament_layers_shader.reset();
     m_opaque_filament_layers_shader_failed = false;
+    m_layer_cache_read_shader.reset();
+    m_layer_cache_read_shader_failed = false;
+    m_opaque_layer_cache_read_shader.reset();
+    m_opaque_layer_cache_read_shader_failed = false;
+    m_layer_cache_filter_shader.reset();
+    m_layer_cache_filter_shader_failed = false;
+    m_layer_cache_filtered = false;
     if (m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
-        m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 ||
+        m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 ||
         m_gpu_instance_buffer != 0 || m_gpu_tlas_buffer != 0 || m_gpu_normal_buffer != 0) {
         const unsigned int buffers[] = {
             m_gpu_node_buffer,
             m_gpu_triangle_buffer,
             m_gpu_shading_buffer,
             m_gpu_material_buffer,
+            m_gpu_km_buffer,
             m_gpu_instance_buffer,
             m_gpu_tlas_buffer,
             m_gpu_normal_buffer
         };
-        glsafe(::glDeleteBuffers(7, buffers));
+        glsafe(::glDeleteBuffers(8, buffers));
         m_gpu_normal_buffer = 0;
         m_gpu_node_buffer = 0;
         m_gpu_triangle_buffer = 0;
         m_gpu_shading_buffer = 0;
         m_gpu_material_buffer = 0;
+        m_gpu_km_buffer = 0;
         m_gpu_instance_buffer = 0;
         m_gpu_tlas_buffer = 0;
     }
@@ -1028,6 +1159,7 @@ void PathTraceRenderer::reset_accumulation()
     // The full resolution display image no longer shows this view.
     m_gpu_display_size = {0, 0};
     m_just_resolved_in_step = false;
+    m_layer_cache_filtered = false;
 }
 
 void PathTraceRenderer::render_fps_overlay(ImGuiWrapper& imgui) const
@@ -2324,6 +2456,9 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
     float min_orbit_scale = 0.18f;
     float max_orbit_scale = 0.65f;
     float adaptive_error = 2.0f;
+    // Power-of-2 Owen-Sobol sample count for the Kubelka-Munk FILAMENT_LAYERS walk before
+    // subsequent progressive samples reuse the accumulated mixed albedo.
+    int layer_cache_samples = 16;
     // Measured on an RTX 4090 in a dense toolpath view, a sample at the full render size took 18 ms on
     // Medium and 150 ms on High with light through filament layers.
     float auto_sample_ms = 60.0f;
@@ -2338,6 +2473,7 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
         min_orbit_scale = 0.15f;
         max_orbit_scale = 0.50f;
         adaptive_error = 4.0f;
+        layer_cache_samples = 16;
         auto_sample_ms = 40.0f;
     } else if (pt_quality == "high") {
         cfg_max_samples = 256u;
@@ -2349,6 +2485,7 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
         min_orbit_scale = 0.20f;
         max_orbit_scale = 0.75f;
         adaptive_error = 1.0f;
+        layer_cache_samples = 32;
         auto_sample_ms = 120.0f;
     } else {
         // Bounce rays start inside dense toolpaths and run incoherent, at several times the cost of
@@ -2357,7 +2494,7 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
         // view, for 0.7 steps of 8 bit sRGB on average. High keeps it.
         cfg_bounces = 1;
     }
-    return { cfg_max_samples, cfg_bounces, max_trans_bounces, shadow_max_hits, quality_preset, tile_budget_ms, min_orbit_scale, max_orbit_scale, adaptive_error, resolution_scale, auto_sample_ms };
+    return { cfg_max_samples, cfg_bounces, max_trans_bounces, shadow_max_hits, quality_preset, tile_budget_ms, min_orbit_scale, max_orbit_scale, adaptive_error, layer_cache_samples, resolution_scale, auto_sample_ms };
 }
 
 // A scene this GPU cannot hold leaves an empty one at its signature: the rasterizer stands in until
@@ -2422,6 +2559,8 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
                                       m_gpu_materials.empty() ? no_mat.data() : m_gpu_materials.front().data(),
                                       GL_DYNAMIC_DRAW));
             }
+            if (m_gpu_km_buffer != 0)
+                upload_km_palette_buffer(m_gpu_km_buffer, m_gpu_materials);
             if (any_opacity_changed && m_gpu_triangle_buffer != 0) {
                 glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_triangle_buffer));
                 glsafe(::glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
@@ -2512,6 +2651,8 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
                                   m_gpu_materials.empty() ? no_mat.data() : m_gpu_materials.front().data(),
                                   GL_DYNAMIC_DRAW));
         }
+        if (m_gpu_km_buffer != 0)
+            upload_km_palette_buffer(m_gpu_km_buffer, m_gpu_materials);
         if (any_opacity_changed && m_gpu_triangle_buffer != 0) {
             glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, m_gpu_triangle_buffer));
             glsafe(::glBufferSubData(GL_SHADER_STORAGE_BUFFER, 0,
@@ -2544,6 +2685,7 @@ bool PathTraceRenderer::upload_scene(size_t geom_signature)
             upload_storage_buffer(m_gpu_shading_buffer, bytes(m_gpu_material_indices), m_gpu_material_indices.data(), GL_DYNAMIC_DRAW) &&
             upload_storage_buffer(m_gpu_material_buffer, std::max(bytes(m_gpu_materials), sizeof(no_mat)),
                                   m_gpu_materials.empty() ? no_mat.data() : m_gpu_materials.front().data(), GL_DYNAMIC_DRAW) &&
+            upload_km_palette_buffer(m_gpu_km_buffer, m_gpu_materials) &&
             upload_storage_buffer(m_gpu_normal_buffer, std::max(bytes(scene.normals), sizeof(PathTraceGpuNormals)),
                                   scene.normals.empty() ? no_normals.data() : scene.normals.front().data(), GL_STATIC_DRAW);
         glsafe(::glBindBuffer(GL_SHADER_STORAGE_BUFFER, 0));
@@ -2583,7 +2725,7 @@ bool PathTraceRenderer::allocate_display_images(uint32_t full_width, uint32_t fu
 
 bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full_height,
                                               uint32_t max_interactive_width, uint32_t max_interactive_height,
-                                              size_t geom_signature)
+                                              size_t geom_signature, bool need_layer_cache)
 {
     if (m_shared_pool_key == nullptr && m_canvas.m_context != nullptr)
         m_shared_pool_key = m_canvas.m_context;
@@ -2598,15 +2740,17 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
     const bool need_full = (pool->accumulation_image == 0 || pool_needs_realloc(pool->full_size, full_width, full_height));
     const bool need_interactive = (pool->interactive_display_image == 0 ||
                                    pool_needs_realloc(pool->interactive_size, max_interactive_width, max_interactive_height));
-    if (need_full || need_interactive) {
-        const uint32_t alloc_full_w = need_full ? std::max(full_width, pool->full_size[0]) : pool->full_size[0];
-        const uint32_t alloc_full_h = need_full ? std::max(full_height, pool->full_size[1]) : pool->full_size[1];
-        // When shrinking (>25% smaller), use the requested dimensions instead of keeping the oversized max.
-        const uint32_t target_full_w = (pool->full_size[0] > full_width + full_width / 4u || pool->full_size[1] > full_height + full_height / 4u)
-            ? full_width : alloc_full_w;
-        const uint32_t target_full_h = (pool->full_size[0] > full_width + full_width / 4u || pool->full_size[1] > full_height + full_height / 4u)
-            ? full_height : alloc_full_h;
-
+    const uint32_t alloc_full_w = need_full ? std::max(full_width, pool->full_size[0]) : pool->full_size[0];
+    const uint32_t alloc_full_h = need_full ? std::max(full_height, pool->full_size[1]) : pool->full_size[1];
+    // When shrinking (>25% smaller), use the requested dimensions instead of keeping the oversized max.
+    const uint32_t target_full_w = (pool->full_size[0] > full_width + full_width / 4u || pool->full_size[1] > full_height + full_height / 4u)
+        ? full_width : alloc_full_w;
+    const uint32_t target_full_h = (pool->full_size[0] > full_width + full_width / 4u || pool->full_size[1] > full_height + full_height / 4u)
+        ? full_height : alloc_full_h;
+    const bool need_layer_alloc = need_layer_cache &&
+        (pool->layer_albedo_image == 0 ||
+         pool->layer_cache_size[0] != target_full_w || pool->layer_cache_size[1] != target_full_h);
+    if (need_full || need_interactive || need_layer_alloc) {
         const bool shrink_inter = pool->interactive_size[0] > max_interactive_width + max_interactive_width / 4u ||
                                   pool->interactive_size[1] > max_interactive_height + max_interactive_height / 4u;
         const uint32_t target_inter_w = shrink_inter ? max_interactive_width : std::max(max_interactive_width, pool->interactive_size[0]);
@@ -2616,6 +2760,8 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
             bool ok = true;
             glsafe(::glActiveTexture(GL_TEXTURE0));
             if (need_full) {
+                if (!need_layer_cache)
+                    pool->release_layer_cache_gl_resources();
                 ok = ok &&
                      allocate_texture_2d(pool->accumulation_image, target_full_w, target_full_h, GL_RGBA32F, GL_FLOAT, GL_NEAREST) &&
                      allocate_texture_2d(pool->trans_accumulation_image, target_full_w, target_full_h, GL_RGBA32F, GL_FLOAT, GL_NEAREST) &&
@@ -2624,6 +2770,10 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
                      allocate_texture_2d(pool->moment_image, target_full_w, target_full_h, GL_RG32F, GL_FLOAT, GL_NEAREST);
                 for (unsigned int& tex : pool->denoise_images)
                     ok = ok && allocate_texture_2d(tex, target_full_w, target_full_h, GL_RGBA16F, GL_FLOAT, GL_NEAREST);
+            }
+            if (need_layer_alloc) {
+                ok = ok &&
+                     allocate_texture_2d(pool->layer_albedo_image, target_full_w, target_full_h, GL_RGBA16F, GL_FLOAT, GL_NEAREST);
             }
             if (need_interactive) {
                 ok = ok &&
@@ -2652,6 +2802,8 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
             m_tile_cursor = 0;
             m_last_resolved_samples = 0;
         }
+        if (need_layer_alloc)
+            pool->layer_cache_size = {target_full_w, target_full_h};
         if (need_interactive) {
             pool->interactive_size = {target_inter_w, target_inter_h};
             m_history.valid = false;
@@ -3183,7 +3335,25 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     // All baseline variants are built, see is_selected(). Use PT_OPAQUE_ONLY once compiled when
     // no translucent material is present, without delaying frames while it compiles.
     const bool is_preview = (m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview);
-    GLShaderProgram* compute_shader = !m_scene_has_translucent ? opaque_shader(is_preview, filament_layers) : nullptr;
+    // In progressive FILAMENT_LAYERS passes past layer_cache_samples, switch to the lean cache-reader
+    // shader (no Kubelka-Munk walk code in the kernel) once compiled, falling back to mode 2 in the
+    // FILAMENT_LAYERS shader while compiling.
+    const bool use_layer_cache_phase2 = filament_layers && !interactive && quality.layer_cache_samples > 0 &&
+                                        m_gpu_samples > uint32_t(quality.layer_cache_samples);
+    if (filament_layers) {
+        (void) layer_cache_read_shader(!m_scene_has_translucent);
+        (void) layer_cache_filter_shader();
+    }
+    GLShaderProgram* compute_shader = nullptr;
+    bool using_lean_layer_cache_shader = false;
+    if (use_layer_cache_phase2) {
+        compute_shader = layer_cache_read_shader(!m_scene_has_translucent);
+        if (compute_shader == nullptr && !m_scene_has_translucent)
+            compute_shader = layer_cache_read_shader(false);
+        using_lean_layer_cache_shader = (compute_shader != nullptr);
+    }
+    if (compute_shader == nullptr && !m_scene_has_translucent)
+        compute_shader = opaque_shader(is_preview, filament_layers);
     if (compute_shader == nullptr)
         compute_shader = filament_layers ? filament_layers_shader() : wxGetApp().get_shader(is_preview ? "pathtrace_compute_preview" : "pathtrace_compute_prepare");
     GLShaderProgram* denoise_shader = wxGetApp().get_shader("pathtrace_denoise");
@@ -3275,13 +3445,16 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                                     m_gpu_samples > 0 && m_gpu_display_image != 0 && m_gpu_display_size[0] > 0;
     bool resolve_interactive = false;
     bool resolve_full = false;
+    bool filter_layer_cache = false;
+    uint32_t filter_layer_w = 0;
+    uint32_t filter_layer_h = 0;
     bool traced_step = false;
     bool interactive_history = false;
     int interactive_resolve_set = 0;
     bool close_interactive_timer = false;
     int interactive_timer_idx = 0;
     if (!skip_resolved_step && m_gpu_samples < target_max_samples) {
-        if (!acquire_shared_images(full_width, full_height, max_interactive_width, max_interactive_height, geom_signature))
+        if (!acquire_shared_images(full_width, full_height, max_interactive_width, max_interactive_height, geom_signature, filament_layers))
             return false;
         pool = find_shared_pool(m_shared_pool_key);
         if (pool == nullptr)
@@ -3318,6 +3491,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             glsafe(::glBindImageTexture(3, pool->history_images[3], 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA8));
         }
         glsafe(::glBindImageTexture(4, pool->moment_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RG32F));
+        if (filament_layers)
+            glsafe(::glBindImageTexture(5, pool->layer_albedo_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
 
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, m_gpu_node_buffer));
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, m_gpu_triangle_buffer));
@@ -3326,6 +3501,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, m_gpu_normal_buffer));
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, m_gpu_tlas_buffer));
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, m_gpu_material_buffer));
+        if (filament_layers && !using_lean_layer_cache_shader)
+            glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, m_gpu_km_buffer));
 
         if (m_gpu_timer_queries[0] == 0) {
             glsafe(::glGenQueries(GLsizei(m_gpu_timer_queries.size()), m_gpu_timer_queries.data()));
@@ -3404,6 +3581,12 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         // A pixel's variance is too rough an estimate before an eighth of its samples.
         compute_shader->set_uniform("adaptive_error", quality.adaptive_error);
         compute_shader->set_uniform("adaptive_min_samples", int(quality.cfg_max_samples / 8u));
+        if (filament_layers && !using_lean_layer_cache_shader) {
+            const int layer_cache_mode = (interactive_pass || quality.layer_cache_samples <= 0)
+                ? 0
+                : (use_layer_cache_phase2 ? 2 : 1);
+            compute_shader->set_uniform("layer_cache_mode", layer_cache_mode);
+        }
 
         m_gpu_timer_is_interactive[write_query_idx] = interactive_pass;
         m_gpu_timer_res[write_query_idx] = {render_width, render_height};
@@ -3527,6 +3710,11 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 const uint32_t adaptive_start = quality.cfg_max_samples / 8u + 1u;
                 if (quality.adaptive_error > 0.0f && m_gpu_samples < adaptive_start)
                     sample_count = std::min(sample_count, adaptive_start - m_gpu_samples);
+                if (filament_layers && quality.layer_cache_samples > 0) {
+                    const uint32_t layer_phase2_start = uint32_t(quality.layer_cache_samples) + 1u;
+                    if (m_gpu_samples < layer_phase2_start)
+                        sample_count = std::min(sample_count, layer_phase2_start - m_gpu_samples);
+                }
             }
 
             compute_shader->set_uniform("is_interactive_pass", false);
@@ -3557,6 +3745,12 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
                 m_tile_cursor = 0;
                 m_gpu_samples += sample_count;
                 const uint32_t completed_samples = m_gpu_samples - 1u;
+                if (filament_layers && !m_layer_cache_filtered && quality.layer_cache_samples > 0 &&
+                    completed_samples == uint32_t(quality.layer_cache_samples)) {
+                    filter_layer_cache = true;
+                    filter_layer_w = render_width;
+                    filter_layer_h = render_height;
+                }
                 // Denoise every sample early for responsiveness, then throttle as variance stabilizes
                 // so later samples refresh every 2 or 4 spp while always resolving the final sample.
                 const uint32_t resolve_interval = (completed_samples <= 16u) ? 1u
@@ -3580,6 +3774,11 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 4, 0));
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 5, 0));
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 6, 0));
+        if (filament_layers) {
+            if (!using_lean_layer_cache_shader)
+                glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 7, 0));
+            glsafe(::glBindImageTexture(5, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
+        }
         glsafe(::glBindImageTexture(0, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
         glsafe(::glBindImageTexture(1, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
         glsafe(::glBindImageTexture(2, 0, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
@@ -3600,6 +3799,8 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
 
     if (!step_only)
         m_canvas.m_frame_profiler.mark("pt trace");
+    if (filter_layer_cache)
+        filter_layer_albedo_cache(filter_layer_w, filter_layer_h);
     if (!skip_resolved_step) {
         if (resolve_interactive) {
             // Blended with its history, an interactive frame holds a few samples per pixel.

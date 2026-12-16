@@ -987,4 +987,36 @@ PathTraceGpuScene build_path_trace_gpu_scene(const std::vector<PathTraceBead>& b
     }, with_shadings);
 }
 
+PathTraceGpuKmEntry compute_path_trace_km_entry(float r, float g, float b)
+{
+    constexpr double LAYER_RESIDUAL = 0.015;
+    constexpr double LAYER_MAX_EXTINCTION = 16.0;
+    constexpr double SAUNDERSON_OUTSIDE = 0.04;
+    constexpr double SAUNDERSON_INSIDE = 0.6;
+    constexpr double SAUNDERSON_DENOM_BASE = (1.0 - SAUNDERSON_OUTSIDE) * (1.0 - SAUNDERSON_INSIDE);
+
+    const auto saunderson_inside = [](double observed) {
+        return observed / (SAUNDERSON_DENOM_BASE + SAUNDERSON_INSIDE * observed);
+    };
+
+    const double observed_l = std::clamp(0.2126 * double(r) + 0.7152 * double(g) + 0.0722 * double(b), 0.005, 0.995);
+    const double transmission_distance = 0.6 + (3.5 - 0.6) * std::sqrt(observed_l);
+    const double l = std::clamp(saunderson_inside(observed_l), 0.005, 0.995);
+    const double a_l = 1.0 + (1.0 - l) * (1.0 - l) / (2.0 * l);
+    const double b_l = (1.0 - l * l) / (2.0 * l);
+    const double scattering = (std::asinh(b_l / LAYER_RESIDUAL) - std::atanh(b_l / a_l)) / (b_l * transmission_distance);
+
+    PathTraceGpuKmEntry entry;
+    const std::array<double, 3> rgb{double(r), double(g), double(b)};
+    for (size_t ch = 0; ch < 3; ++ch) {
+        const double c = std::clamp(saunderson_inside(rgb[ch]), 0.005, 0.995);
+        const double b_ch = (1.0 - c * c) / (2.0 * c);
+        entry.c[ch] = float(c);
+        entry.k_eff[ch] = float(std::min(b_ch * scattering, LAYER_MAX_EXTINCTION));
+    }
+    entry.c[3] = 0.0f;
+    entry.k_eff[3] = 0.0f;
+    return entry;
+}
+
 } // namespace Slic3r

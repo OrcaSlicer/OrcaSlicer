@@ -93,6 +93,9 @@ private:
         // Adaptive sampling: the error of a pixel's average, in steps of 8 bit sRGB, below which it stops
         // taking samples, see adaptive_error in pathtrace.comp.
         float adaptive_error;
+        // Stratified FILAMENT_LAYERS albedo cache: number of power-of-2 Owen-Sobol samples that run
+        // the full Kubelka-Munk layer walk before reusing the accumulated mixed albedo.
+        int layer_cache_samples;
         // The share of the full render size the progressive passes take on each side, or 0 to choose it
         // from the measured cost, see choose_progressive_scale().
         float resolution_scale;
@@ -121,6 +124,7 @@ private:
     unsigned int m_gpu_triangle_buffer{0};
     unsigned int m_gpu_shading_buffer{0};
     unsigned int m_gpu_material_buffer{0};
+    unsigned int m_gpu_km_buffer{0};
     // Shading normals of the triangles, Prepare only: toolpaths have their own bead normals.
     unsigned int m_gpu_normal_buffer{0};
     unsigned int m_gpu_instance_buffer{0};
@@ -132,6 +136,13 @@ private:
     bool m_opaque_shader_failed{false};
     std::unique_ptr<GLShaderProgram> m_opaque_filament_layers_shader;
     bool m_opaque_filament_layers_shader_failed{false};
+    std::unique_ptr<GLShaderProgram> m_layer_cache_read_shader;
+    bool m_layer_cache_read_shader_failed{false};
+    std::unique_ptr<GLShaderProgram> m_opaque_layer_cache_read_shader;
+    bool m_opaque_layer_cache_read_shader_failed{false};
+    std::unique_ptr<GLShaderProgram> m_layer_cache_filter_shader;
+    bool m_layer_cache_filter_shader_failed{false};
+    bool m_layer_cache_filtered{false};
     // Path tracing is the shading model of this canvas, which waits for the path tracer's shaders to be
     // built, see poll_shaders().
     bool m_waiting_for_shaders{false};
@@ -338,7 +349,7 @@ private:
     bool allocate_display_images(uint32_t full_width, uint32_t full_height, size_t geom_signature);
     bool acquire_shared_images(uint32_t full_width, uint32_t full_height,
                                uint32_t max_interactive_width, uint32_t max_interactive_height,
-                               size_t geom_signature);
+                               size_t geom_signature, bool need_layer_cache);
     void update_instances_and_tlas(size_t transform_signature);
     void read_back_gpu_times(int write_query_idx, uint32_t full_width, float min_orbit_scale, float max_orbit_scale, float tile_budget_ms);
     // Picks the automatic scale of the progressive passes once the GPU time of their tiles is known, and
@@ -353,6 +364,11 @@ private:
     // Compile-time opaque-only shader specialization (without translucent path/shadow branches),
     // built asynchronously when needed while the eager shader renders without stalling.
     GLShaderProgram* opaque_shader(bool is_preview, bool filament_layers);
+    // Lean Preview shader that reads the accumulated FILAMENT_LAYERS albedo cache without
+    // compiling the Kubelka-Munk walk loop into the kernel (avoids its register pressure in Phase 2).
+    GLShaderProgram* layer_cache_read_shader(bool opaque_only);
+    GLShaderProgram* layer_cache_filter_shader();
+    void filter_layer_albedo_cache(uint32_t width, uint32_t height);
     // Composites the path traced display images over the rasterized bed and what draw_under draws.
     void render_composite(const std::function<void()>& draw_under);
 };
