@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <vector>
 #include <cstddef>
+#include <optional>
 
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
