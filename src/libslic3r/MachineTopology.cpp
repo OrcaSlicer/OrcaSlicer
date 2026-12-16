@@ -95,6 +95,14 @@ bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_gro
     return vendor_groups_filaments || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping;
 }
 
+bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping)
+{
+    PrintConfig config;
+    config.apply(printer_config, true);
+    // The filament switcher changes only the material units, which the predicate does not read.
+    return filament_map_assigns_tools(describe_topology(config, false), vendor_groups_filaments, takes_filament_mapping);
+}
+
 NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id)
 {
     int tool = filament_id - 1;

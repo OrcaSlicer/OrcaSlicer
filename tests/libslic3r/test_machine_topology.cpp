@@ -236,6 +236,19 @@ TEST_CASE("filament_map assigns the tools where the vendor, a rack or the printe
     CHECK(filament_map_assigns_tools(u1, false, true));
 }
 
+TEST_CASE("A printer config that no print has applied answers from the topology it describes", "[MachineTopology]")
+{
+    DynamicPrintConfig toolchanger;
+    toolchanger.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}});
+    DynamicPrintConfig rack;
+    rack.set_deserialize_strict({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "9"}});
+
+    CHECK_FALSE(filament_map_assigns_tools(toolchanger, false, false));
+    CHECK(filament_map_assigns_tools(toolchanger, true, false));
+    CHECK(filament_map_assigns_tools(toolchanger, false, true));
+    CHECK(filament_map_assigns_tools(rack, false, false));
+}
+
 TEST_CASE("A filament's nozzle is its mapped tool's where the map assigns tools", "[MachineTopology]")
 {
     PrintConfig config = h2d_config();

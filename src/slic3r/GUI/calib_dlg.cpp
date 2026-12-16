@@ -49,6 +49,7 @@
 #include "libslic3r/Utils.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -127,7 +128,9 @@ int calib_filament_extruder(size_t filament_id)
     PresetBundle&       bundle  = *wxGetApp().preset_bundle;
     Plater&             plater  = *wxGetApp().plater();
     const auto*         nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
-    const bool          assigns_tools = plater.get_partplate_list().get_current_fff_print().filament_map_assigns_tools();
+    // Asks about the selected printer, since the print takes a printer switch only at the next Print::apply().
+    const bool          assigns_tools = filament_map_assigns_tools(bundle.printers.get_edited_preset().config, bundle.is_bbl_vendor(),
+                                                                   plater.get_partplate_list().get_current_fff_print().takes_filament_mapping());
     return bed_exclusion_extruder_for_filament(filament_id, plater.get_global_filament_map(), plater.get_global_filament_map_mode(),
                                                assigns_tools, false, nozzles != nullptr ? nozzles->size() : 1);
 }

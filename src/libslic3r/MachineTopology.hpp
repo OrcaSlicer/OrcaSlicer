@@ -89,6 +89,9 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 // print starts.
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
 
+// The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
+bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping);
+
 // The diameter and flow type of a nozzle.
 struct NozzleKind
 {
