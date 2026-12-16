@@ -3948,22 +3948,28 @@ int CLI::run(int argc, char **argv)
         const size_t padded   = std::max(loaded_mixed_flags.size(), diameters ? diameters->values.size() : size_t(0));
         resize_mixed_filament_metadata(m_print_config, loaded_mixed_flags.size(), padded);
     }
-    // A short palette takes white for the filaments without a colour, and their colour packs with it, as the
-    // padding below gives a palette it finds short; the cardinality would copy the first colour onto them.
-    for (const char *key : { "filament_colour", "filament_multi_colour" })
-        if (auto *colours = m_print_config.option<ConfigOptionStrings>(key);
-            colours != nullptr && colours->values.size() < static_cast<size_t>(filament_count))
-            colours->values.resize(filament_count, "#FFFFFF");
+    // Filament presets carry no colour, so loading filaments can leave the palette shorter than the
+    // filament count. The flush matrix is then rebuilt from the colours below; the padding here would hide it.
+    const size_t filaments = static_cast<size_t>(std::max(filament_count, 0));
+    auto *colours = m_print_config.option<ConfigOptionStrings>("filament_colour");
+    const bool filament_colors_grown = filaments > 0 && (colours == nullptr || colours->values.size() < filaments);
+    // A short palette takes white for the filaments without a colour, as the padding below does; a short
+    // colour pack takes the slot's own colour and a short colour type list a single colour, as the bundle
+    // seeds a new slot. The cardinality would copy the first filament's values onto them.
+    if (filament_colors_grown && colours != nullptr)
+        colours->values.resize(filaments, "#FFFFFF");
+    if (auto *types = m_print_config.option<ConfigOptionStrings>("filament_colour_type"); types != nullptr && types->values.size() < filaments)
+        types->values.resize(filaments, "1");
+    if (auto *packs = m_print_config.option<ConfigOptionStrings>("filament_multi_colour"); packs != nullptr)
+        for (size_t i = packs->values.size(); i < filaments; ++i)
+            packs->values.push_back(colours != nullptr && i < colours->values.size() ? colours->values[i] : "#FFFFFF");
     m_print_config.enforce_cardinality();
 
     //compute the flush volume
     ConfigOptionStrings *selected_filament_colors_option = m_extra_config.option<ConfigOptionStrings>("filament_colour");
     ConfigOptionStrings *project_filament_colors_option = m_print_config.option<ConfigOptionStrings>("filament_colour");
-    // Filament presets carry no colour, so loading filaments can leave the palette shorter than the
-    // filament count. Tool ordering sizes its per-filament tables from filament_colour, so a short
-    // palette makes every later filament index read out of bounds. Grow it and rebuild the flush matrix.
-    const bool filament_colors_grown = filament_count > 0 &&
-        (!project_filament_colors_option || project_filament_colors_option->values.size() < size_t(filament_count));
+    // Tool ordering sizes its per-filament tables from filament_colour, so a short palette makes every
+    // later filament index read out of bounds. Grow it and rebuild the flush matrix.
     if (filament_colors_grown)
     {
         BOOST_LOG_TRIVIAL(info) << boost::format("project filament_colour is shorter than the %1% filaments, padding it") % filament_count;

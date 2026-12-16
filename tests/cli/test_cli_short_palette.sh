@@ -2,9 +2,11 @@
 # End-to-end check that the CLI sizes a project's per-filament arrays to its filament count before it
 # uses them. A two-filament project whose filament_colour holds a single entry and whose flush matrix
 # was written for three filaments, with the second filament used for the outer walls, must slice; the
-# exported project must carry one colour per filament and the flush pairs the project had. Standalone
-# filament presets that leave out filament_diameter, or carry it only on the first one, must keep their
-# own per-filament values. A palette shorter than the filaments is padded with white.
+# exported project must carry one colour per filament and a flush matrix rebuilt from those colours, as
+# for any palette shorter than the filaments. Standalone filament presets that leave out
+# filament_diameter, or carry it only on the first one, must keep their own per-filament values. A
+# palette shorter than the filaments is padded with white; a short colour pack or colour type list is
+# padded from the slot's own colour and with a single colour.
 #
 # usage: test_cli_short_palette.sh <orca-slicer binary> <python3> <resources/profiles/BBL>
 set -u
@@ -81,7 +83,7 @@ with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED
             config["filament_colour_type"] = ["1"]
             config["filament_multi_colour"] = ["#FF0000"]
             config["outer_wall_filament"] = "2"
-            # A three-filament matrix on a two-filament project: the pairs it has must survive the resize.
+            # A three-filament matrix on a two-filament project: the short palette rebuilds it from the colours.
             config["flush_volumes_matrix"] = ["0", "123", "999", "456", "0", "999", "999", "999", "0"]
             config["flush_multiplier"] = ["1"]
             data = json.dumps(config, indent=4)
@@ -110,15 +112,19 @@ for key in ("filament_colour", "filament_multi_colour"):
 extruders = len(config["nozzle_diameter"])
 if len(config["flush_volumes_matrix"]) != filaments * filaments * extruders:
     errors.append("flush_volumes_matrix has %d entries for %d filaments" % (len(config["flush_volumes_matrix"]), filaments))
-elif [float(v) for v in config["flush_volumes_matrix"][:4]] != [0, 123, 456, 0]:
-    errors.append("flush_volumes_matrix lost the authored pairs: %r" % config["flush_volumes_matrix"][:4])
+else:
+    # Rebuilt from red and white: not the authored pairs, and not the same both ways.
+    matrix = [float(v) for v in config["flush_volumes_matrix"][:4]]
+    if matrix[1:3] == [123, 456] or matrix[1] == matrix[2] or matrix[0] != 0 or matrix[3] != 0:
+        errors.append("flush_volumes_matrix was not rebuilt from the colours: %r" % matrix)
 if not any(n.startswith("Metadata/plate_1.gcode") for n in names):
     errors.append("no G-code in the exported project")
 for e in errors:
     print("FAIL: " + e)
 sys.exit(1 if errors else 0)
 EOF2
-# A one-filament project given two filaments: the loaded count wins and the matrix follows it.
+# A one-filament project given two filaments: the loaded count wins, and its short palette rebuilds the
+# matrix from the colours rather than growing the one-filament matrix.
 slice one "$WORK/cube.stl" \
     --load-settings "$PROFILES/machine/Bambu Lab P1S 0.4 nozzle.json;$PROFILES/process/0.20mm Standard @BBL X1C.json" \
     --load-filaments "$PROFILES/filament/Bambu PLA Basic @BBL P1S 0.4 nozzle.json"
@@ -144,6 +150,39 @@ elif config["filament_colour"][1] != "#FFFFFF":
 extruders = len(config["nozzle_diameter"])
 if len(config["flush_volumes_matrix"]) != 4 * extruders:
     errors.append("flush_volumes_matrix has %d entries for 2 filaments" % len(config["flush_volumes_matrix"]))
+elif float(config["flush_volumes_matrix"][1]) == float(config["flush_volumes_matrix"][2]):
+    errors.append("flush_volumes_matrix was not rebuilt from the two colours: %r" % config["flush_volumes_matrix"][:4])
+for e in errors:
+    print("FAIL: " + e)
+sys.exit(1 if errors else 0)
+EOF2
+# A full palette with a short colour pack and colour type list: the pack takes the slot's own colour and
+# the type a single colour, not the first filament's values.
+"$PY" - "$WORK/base/out.3mf" "$WORK/packs.3mf" <<'EOF2' || exit $?
+import json, sys, zipfile
+src, dst = sys.argv[1], sys.argv[2]
+with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+    for item in zin.infolist():
+        data = zin.read(item.filename)
+        if item.filename == "Metadata/project_settings.config":
+            config = json.loads(data)
+            config["filament_colour"] = ["#FF0000", "#00FF00"]
+            config["filament_colour_type"] = ["0"]
+            config["filament_multi_colour"] = ["#FF0000 #0000FF"]
+            data = json.dumps(config, indent=4)
+        zout.writestr(item, data)
+EOF2
+slice packs "$WORK/packs.3mf"
+"$PY" - "$WORK/packs/out.3mf" <<'EOF2' || { tail -n 40 "$WORK/packs/log"; exit 1; }
+import json, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z:
+    config = json.loads(z.read("Metadata/project_settings.config"))
+errors = []
+expected = {"filament_colour": ["#FF0000", "#00FF00"], "filament_colour_type": ["0", "1"],
+            "filament_multi_colour": ["#FF0000 #0000FF", "#00FF00"]}
+for key, values in expected.items():
+    if config.get(key) != values:
+        errors.append("%s is %r, not %r" % (key, config.get(key), values))
 for e in errors:
     print("FAIL: " + e)
 sys.exit(1 if errors else 0)

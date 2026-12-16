@@ -124,7 +124,7 @@ single count sizes it. `resize_flush_volumes_matrix` (PrintConfig.cpp) brings it
 filament and nozzle count while keeping the cells of the pairs and nozzles the old
 layout shares with the new one; a new cell is the sum of the pair's per-filament flush
 volumes. `update_multi_material_filament_presets()` and the CLI both use it, so a project's authored pairs
-survive whichever way it is opened.
+survive whichever way it is opened, except where the CLI rebuilds the matrix from the colours (below).
 
 ## CLI
 
@@ -140,9 +140,14 @@ first slot is not replicated, and their loaded length still feeds the "mixed slo
 without a filament" check. A second `enforce_cardinality()` runs after the defaults
 merge, because an option no preset or project defined arrives there as a single value
 and the exported project must hold every array at its full length whichever way it was
-assembled. A palette shorter than the filaments, and its colour packs, are padded with
-white before the first pass, so the cardinality does not copy the first colour onto the
-filaments without one; a project's flush pairs are then kept and the new ones summed.
+assembled. Before the first pass a palette shorter than the filaments is padded with
+white, a short `filament_multi_colour` from each slot's own colour and a short
+`filament_colour_type` with a single colour, as the bundle seeds a new slot, so the
+cardinality does not copy the first filament's values onto the others. A palette that
+was short also has the flush matrix rebuilt from the padded colours, as do
+`--filament-colour`, the colours of a coloured OBJ, a missing matrix and a changed
+extruder count or nozzle volume type; otherwise the project's matrix is resized,
+keeping its pairs.
 
 ## Tool addressing
 
@@ -192,5 +197,6 @@ count independence does not change those rules.
   the mixed-slot and published-3MF flows on top of the same operations.
 - `cli_short_palette` (`tests/cli/test_cli_short_palette.sh`): a two-filament project
   carrying one colour and a three-filament matrix slices on the CLI and exports one
-  colour per filament with the matrix pairs it had; a one-filament project given two
-  filaments slices with two.
+  colour per filament with the matrix rebuilt from them; a one-filament project given two
+  filaments slices with two and a matrix rebuilt from both colours; a short colour pack
+  and colour type list take the slot's own colour and a single colour.
