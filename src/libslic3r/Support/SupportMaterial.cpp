@@ -49,6 +49,8 @@
 #include <arm_neon.h>
 #endif
 
+#include "SupportGridInternal.hpp"
+
 #define SUPPORT_USE_AGG_RASTERIZER
 
 #ifdef SUPPORT_USE_AGG_RASTERIZER
@@ -237,7 +239,7 @@ static std::vector<unsigned char> rasterize_polygons(const Vec2i32 &grid_size, c
     return data;
 }
 // Grid has to have the boundary pixels unset.
-static Polygons contours_simplified(const Vec2i32 &grid_size, const double pixel_size, Point left_bottom, const std::vector<unsigned char> &grid, coord_t offset, bool fill_holes)
+Polygons SupportGridInternal::contours_simplified(const Vec2i32 &grid_size, const double pixel_size, Point left_bottom, const std::vector<unsigned char> &grid, coord_t offset, bool fill_holes)
 {
     assert(std::abs(2 * offset) < pixel_size - 10);
 
@@ -440,7 +442,7 @@ static Polygons contours_simplified(const Vec2i32 &grid_size, const double pixel
                 p(1) += (v(0) < 0) ? - offset : offset;
                 p(0) += (v(1) > 0) ? - offset : offset;
                 pts.push_back(p);
-            } 
+            }
         }
         poly.points = std::move(pts);
     }
@@ -858,8 +860,8 @@ public:
             assert(m_grid_size.y() >= grid_size_raw.y());
             m_grid2 = rasterize_polygons(m_grid_size, m_pixel_size, m_bbox.min, *m_support_polygons);
 
-            seed_fill_block(m_grid2, m_grid_size,
-                dilate_trimming_region(rasterize_polygons(m_grid_size, m_pixel_size, m_bbox.min, *m_trimming_polygons), m_grid_size),
+            SupportGridInternal::seed_fill_block(m_grid2, m_grid_size,
+                SupportGridInternal::dilate_trimming_region(rasterize_polygons(m_grid_size, m_pixel_size, m_bbox.min, *m_trimming_polygons), m_grid_size),
                 grid_blocks, oversampling);
 
     #ifdef SLIC3R_DEBUG
@@ -918,7 +920,7 @@ public:
         case smsGrid:
         {
     #ifdef SUPPORT_USE_AGG_RASTERIZER
-            Polygons support_polygons_simplified = contours_simplified(m_grid_size, m_pixel_size, m_bbox.min, m_grid2, offset_in_grid, fill_holes);
+            Polygons support_polygons_simplified = SupportGridInternal::contours_simplified(m_grid_size, m_pixel_size, m_bbox.min, m_grid2, offset_in_grid, fill_holes);
     #else // SUPPORT_USE_AGG_RASTERIZER
             // Generate islands, so each island may be tested for overlap with island_samples.
             assert(std::abs(2 * offset_in_grid) < m_grid.resolution());
@@ -1140,9 +1142,95 @@ private:
     SupportGridPattern() {}
     SupportGridPattern& operator=(const SupportGridPattern &rhs);
 
+#if 0
+    // Get some internal point of an expolygon, to be used as a representative
+    // sample to test, whether this island is inside another island.
+    //FIXME this was quick, but not sufficiently robust.
+    static Point island_sample(const ExPolygon &expoly)
+    {
+        // Find the lowest point lexicographically.
+        const Point *pt_min = &expoly.contour.points.front();
+        for (size_t i = 1; i < expoly.contour.points.size(); ++ i)
+            if (expoly.contour.points[i] < *pt_min)
+                pt_min = &expoly.contour.points[i];
+
+        // Lowest corner will always be convex, in worst case denegenerate with zero angle.
+        const Point &p1 = (pt_min == &expoly.contour.points.front()) ? expoly.contour.points.back() : *(pt_min - 1);
+        const Point &p2 = *pt_min;
+        const Point &p3 = (pt_min == &expoly.contour.points.back()) ? expoly.contour.points.front() : *(pt_min + 1);
+
+        Vector v  = (p3 - p2) + (p1 - p2);
+        double l2 = double(v(0))*double(v(0))+double(v(1))*double(v(1));
+        if (l2 == 0.)
+            return p2;
+        double coef = 20. / sqrt(l2);
+        return Point(p2(0) + coef * v(0), p2(1) + coef * v(1));
+    }
+#endif
+
+    // Sample one internal point per expolygon.
+    // FIXME this is quite an overkill to calculate a complete offset just to get a single point, but at least it is robust.
+    static Points island_samples(const ExPolygons &expolygons)
+    {
+        Points pts;
+        pts.reserve(expolygons.size());
+        for (const ExPolygon &expoly : expolygons)
+            if (expoly.contour.points.size() > 2) {
+                #if 0
+                    pts.push_back(island_sample(expoly));
+                #else
+                    Polygons polygons = offset(expoly, - 20.f);
+                    for (const Polygon &poly : polygons)
+                        if (! poly.points.empty()) {
+                            // Take a small fixed number of samples of this polygon for robustness.
+                            int num_points  = int(poly.points.size());
+                            int num_samples = std::min(num_points, 4);
+                            int stride = num_points / num_samples;
+                            for (int i = 0; i < num_points; i += stride)
+                                pts.push_back(poly.points[i]);
+                            break;
+                        }
+                #endif
+            }
+        // Sort the points lexicographically, so a binary search could be used to locate points inside a bounding box.
+        std::sort(pts.begin(), pts.end());
+        return pts;
+    }
+
+    SupportMaterialStyle    m_style;
+    const Polygons         *m_support_polygons;
+    const Polygons         *m_trimming_polygons;
+    Polygons                m_support_polygons_rotated;
+    Polygons                m_trimming_polygons_rotated;
+    // Angle in radians, by which the whole support is rotated.
+    coordf_t                m_support_angle;
+    // X spacing of the support lines parallel with the Y axis.
+    coordf_t                m_support_spacing;
+    coordf_t                m_extrusion_width;
+    // For snug supports: Morphological closing of support areas.
+    coordf_t                m_support_material_closing_radius;
+
 #ifdef SUPPORT_USE_AGG_RASTERIZER
+    Vec2i32                       m_grid_size;
+    double                      m_pixel_size;
+    BoundingBox                 m_bbox;
+    std::vector<unsigned char>  m_grid2;
+#else // SUPPORT_USE_AGG_RASTERIZER
+    Slic3r::EdgeGrid::Grid      m_grid;
+#endif // SUPPORT_USE_AGG_RASTERIZER
+
+#ifdef SLIC3R_DEBUG
+    // support for deserialization of m_support_polygons, m_trimming_polygons
+    Polygons                m_support_polygons_deserialized;
+    Polygons                m_trimming_polygons_deserialized;
+#endif /* SLIC3R_DEBUG */
+};
+
+#ifdef SUPPORT_USE_AGG_RASTERIZER
+namespace SupportGridInternal {
+
     // Dilate the trimming region (unmask the boundary pixels) via separable 3-tap H+V erosion.
-    static std::vector<unsigned char> dilate_trimming_region(const std::vector<unsigned char> &trimming, const Vec2i32 &grid_size)
+    std::vector<unsigned char> dilate_trimming_region(const std::vector<unsigned char> &trimming, const Vec2i32 &grid_size)
     {
         const int W = grid_size.x();
         const int H = grid_size.y();
@@ -1203,8 +1291,11 @@ private:
     }
 
     // Seed fill each of the (oversampling x oversampling) block up to the dilated trimming region.
-    static void seed_fill_block(std::vector<unsigned char> &grid, Vec2i32 grid_size, const std::vector<unsigned char> &trimming,const Vec2i32 &grid_blocks, int oversampling)
+    void seed_fill_block(std::vector<unsigned char> &grid, Vec2i32 grid_size, const std::vector<unsigned char> &trimming, const Vec2i32 &grid_blocks, int oversampling)
     {
+        if (oversampling == 1)
+            return; // A single pixel has no neighbors within its block.
+
         int size      = oversampling;
         int stride    = grid_size.x();
         for (int block_r = 0; block_r < grid_blocks.y(); ++ block_r)
@@ -1262,91 +1353,9 @@ private:
                 #undef PROPAGATION_STEP
             }
     }
-#endif // SUPPORT_USE_AGG_RASTERIZER
 
-#if 0
-    // Get some internal point of an expolygon, to be used as a representative
-    // sample to test, whether this island is inside another island.
-    //FIXME this was quick, but not sufficiently robust.
-    static Point island_sample(const ExPolygon &expoly)
-    {
-        // Find the lowest point lexicographically.
-        const Point *pt_min = &expoly.contour.points.front();
-        for (size_t i = 1; i < expoly.contour.points.size(); ++ i)
-            if (expoly.contour.points[i] < *pt_min)
-                pt_min = &expoly.contour.points[i];
-
-        // Lowest corner will always be convex, in worst case denegenerate with zero angle.
-        const Point &p1 = (pt_min == &expoly.contour.points.front()) ? expoly.contour.points.back() : *(pt_min - 1);
-        const Point &p2 = *pt_min;
-        const Point &p3 = (pt_min == &expoly.contour.points.back()) ? expoly.contour.points.front() : *(pt_min + 1);
-
-        Vector v  = (p3 - p2) + (p1 - p2);
-        double l2 = double(v(0))*double(v(0))+double(v(1))*double(v(1));
-        if (l2 == 0.)
-            return p2;
-        double coef = 20. / sqrt(l2);
-        return Point(p2(0) + coef * v(0), p2(1) + coef * v(1));
-    }
+} // namespace SupportGridInternal
 #endif
-
-    // Sample one internal point per expolygon.
-    // FIXME this is quite an overkill to calculate a complete offset just to get a single point, but at least it is robust.
-    static Points island_samples(const ExPolygons &expolygons)
-    {
-        Points pts;
-        pts.reserve(expolygons.size());
-        for (const ExPolygon &expoly : expolygons)
-            if (expoly.contour.points.size() > 2) {
-                #if 0
-                    pts.push_back(island_sample(expoly));
-                #else 
-                    Polygons polygons = offset(expoly, - 20.f);
-                    for (const Polygon &poly : polygons)
-                        if (! poly.points.empty()) {
-                            // Take a small fixed number of samples of this polygon for robustness.
-                            int num_points  = int(poly.points.size());
-                            int num_samples = std::min(num_points, 4);
-                            int stride = num_points / num_samples;
-                            for (int i = 0; i < num_points; i += stride)
-                                pts.push_back(poly.points[i]);
-                            break;
-                        }
-                #endif
-            }
-        // Sort the points lexicographically, so a binary search could be used to locate points inside a bounding box.
-        std::sort(pts.begin(), pts.end());
-        return pts;
-    } 
-
-    SupportMaterialStyle    m_style;
-    const Polygons         *m_support_polygons;
-    const Polygons         *m_trimming_polygons;
-    Polygons                m_support_polygons_rotated;
-    Polygons                m_trimming_polygons_rotated;
-    // Angle in radians, by which the whole support is rotated.
-    coordf_t                m_support_angle;
-    // X spacing of the support lines parallel with the Y axis.
-    coordf_t                m_support_spacing;
-    coordf_t                m_extrusion_width;
-    // For snug supports: Morphological closing of support areas.
-    coordf_t                m_support_material_closing_radius;
-
-#ifdef SUPPORT_USE_AGG_RASTERIZER
-    Vec2i32                       m_grid_size;
-    double                      m_pixel_size;
-    BoundingBox                 m_bbox;
-    std::vector<unsigned char>  m_grid2;
-#else // SUPPORT_USE_AGG_RASTERIZER
-    Slic3r::EdgeGrid::Grid      m_grid;
-#endif // SUPPORT_USE_AGG_RASTERIZER
-
-#ifdef SLIC3R_DEBUG
-    // support for deserialization of m_support_polygons, m_trimming_polygons
-    Polygons                m_support_polygons_deserialized;
-    Polygons                m_trimming_polygons_deserialized;
-#endif /* SLIC3R_DEBUG */
-};
 
 namespace SupportMaterialInternal {
     static inline bool has_bridging_perimeters(const ExtrusionLoop &loop)
