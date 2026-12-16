@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PC @Namma ANA 600X 0.4 nozzle",
+  "renamed_from": "Namma N-PC @Namma ANA 600 0.4 nozzle",
+  "inherits": "Namma N-PC @Namma ANA 600X",
+  "from": "system",
+  "setting_id": "2i4d5WsfrZEQr8Hq",
+  "filament_id": "OFoydAUq",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 600X 0.4 nozzle", "Namma ANA 600X 0.4 nozzle - COPY MODE", "Namma ANA 600X 0.4 nozzle - MIRROR MODE"],
+  "pressure_advance": ["0.035"]
+}

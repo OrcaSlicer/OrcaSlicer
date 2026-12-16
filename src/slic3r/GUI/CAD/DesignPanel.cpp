@@ -35,6 +35,7 @@
 #include <cstdio>
 #include "libslic3r/CAD/SketchEngine.hpp"
 #include "libslic3r/CAD/CadDocument.hpp"
+#include "libslic3r/CAD/Quotes.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
 #include <exception>
@@ -3509,6 +3510,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
     auto* view_col = new wxPanel(body_panel, wxID_ANY);   // the centre pane: sketch banner over the viewport
     view_col->SetBackgroundColour(dp_panel_bg());
     m_viewport = new DesignCanvas(view_col);
+    m_viewport->quote_overlay().quotes = [this]() -> const std::vector<Quotes::Quote>& { return quotes_for_view(); };
     build_phase("3D canvas");
 
     m_viewport->set_on_sketch_commit([this](const SketchProfile& prof, const SketchPlane& plane) {
@@ -3543,6 +3545,7 @@ DesignPanel::DesignPanel(wxWindow* parent)
                 edited.entities           = ents;
                 edited.entity_constraints = cons;
                 edited.plane              = plane;
+                CadDocument::carry_dimensions(m_doc.features[m_edit_index], edited);
                 if (m_doc.replace_feature(m_edit_index, edited)) {
                     if (!cons.empty()) m_doc.solve_sketch_feature(m_edit_index);
                     m_doc.recompute();
@@ -6606,6 +6609,36 @@ void DesignPanel::run_offer_action(const char* action)
         it->second();
 }
 
+const std::vector<Quotes::Quote>& DesignPanel::quotes_for_view()
+{
+    if (m_quote_gen != m_doc.topo_generation || m_quote_body != m_sel_solid_body || m_quote_nbodies != m_doc.bodies.size()) {
+        m_quote_cache.clear();
+        for (size_t b = 0; b < m_doc.bodies.size(); ++b) {
+            if (m_sel_solid_body >= 0 && int(b) != m_sel_solid_body) continue;
+            try {
+                std::vector<Quotes::Quote> q = Quotes::compute(m_doc.bodies[b].shape, int(b));
+                Quotes::link_features(q, m_doc);
+                for (Quotes::Quote& one : q) m_quote_cache.push_back(std::move(one));
+            } catch (...) {   // OCCT's exceptions are not std::exception; a shape it cannot read just has no dimensions
+            }
+        }
+        m_quote_gen     = m_doc.topo_generation;
+        m_quote_body    = m_sel_solid_body;
+        m_quote_nbodies = m_doc.bodies.size();
+    }
+    return m_quote_cache;
+}
+
+bool DesignPanel::mcp_show_dimensions(bool show, std::string& why, int* count)
+{
+    why.clear();
+    if (!m_viewport) { why = "the Design tab has no view"; return false; }
+    if (show && m_doc.bodies.empty()) { why = "there is no body to dimension yet"; return false; }
+    m_viewport->set_quotes_on(show);
+    if (count != nullptr) *count = show ? int(quotes_for_view().size()) : 0;
+    return true;
+}
+
 // Look a verb up by its id and dispatch it, as a Design command with no arguments does (a Speed
 // Dial action, or an agent's call). Unknown ids and entries whose handler is null (no GUI route)
 // return false without touching anything.
@@ -7529,6 +7562,7 @@ void DesignPanel::on_add_draft()
 // The Feature tree's per-type row icon, by family.
 const char* DesignPanel::tree_icon_for(CadFeatureType t)
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (t) {
     case CadFeatureType::Sketch:
     case CadFeatureType::Plane:
@@ -7562,7 +7596,11 @@ const char* DesignPanel::tree_icon_for(CadFeatureType t)
     case CadFeatureType::SurfaceFill:
     case CadFeatureType::ThickenSurface:
     case CadFeatureType::SurfaceOffset:  return "design_extrude";   // solids and surfaces
+    case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
+    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
+        break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
     return "design_sketch";
 }
 
@@ -7833,7 +7871,7 @@ void DesignPanel::refresh_tree()
     // every add, delete, reorder, rename and suppression ends here to redraw the tree. Putting
     // the sync in recompute_guarded instead tied it to "a solid was built", and CadDocument::
     // recompute() returns FALSE for a document that has no solid ("no solid-producing features",
-    // CadDocument.cpp) — which is precisely a document the user has only drawn sketches in. So
+    // CadDocumentRecompute.cpp) — which is precisely a document the user has only drawn sketches in. So
     // drawing a profile, pressing Confirm and saving wrote a 3MF with no orca_cad.bin in it
     // at all, and the app reported success: the whole design was gone on reopen (mtav).
     // The three sites that say "a lone sketch yields an empty body; that is expected" call
@@ -9164,7 +9202,11 @@ void DesignPanel::delete_constraint(int idx)
     if (idx < 0 || idx >= int(feat.entity_constraints.size()))
         return;
     m_doc.checkpoint();   // undo boundary: deleting a constraint
-    feat.entity_constraints.erase(feat.entity_constraints.begin() + idx);
+    CadFeature next = feat;
+    for (int i = 0; i < int(next.entity_constraints.size()); ++i) next.entity_constraints[i].origin = i;
+    next.entity_constraints.erase(next.entity_constraints.begin() + idx);
+    CadDocument::carry_dimensions(feat, next);
+    feat = std::move(next);
     // Re-solve the remaining system (deleting a constraint can only free DoF, so it
     // cannot fail for over-constraint; ignore the bool and refresh either way).
     m_doc.solve_sketch_feature(m_constrain_feat);
@@ -10027,6 +10069,7 @@ int DesignPanel::resolve_extrude_sketch() const
 
 void DesignPanel::load_feature_into_dialog(const CadFeature& f)
 {
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case CadFeatureType::Sketch:
         m_shape->SetSelection(f.shape == SketchShape::Circle ? 1 : 0);
@@ -10351,8 +10394,12 @@ void DesignPanel::load_feature_into_dialog(const CadFeature& f)
         m_mate_angle->SetValue(f.mate_angle);
         m_mate_flip->SetValue(f.mate_flip);
         break;
+    case CadFeatureType::Import: case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase:
+    case CadFeatureType::SmEdgeFlange: case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold:
+    case CadFeatureType::SmRefold:
     default: break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
 }
 
 void DesignPanel::on_edit_feature()
@@ -10365,6 +10412,7 @@ void DesignPanel::on_edit_feature()
     const CadFeature& f = m_doc.features[sel];
     reset_edit_state();
 
+    CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case CadFeatureType::Sketch:
         // Text reopens its dialog: change the words, the font or the height in place.
@@ -10558,12 +10606,14 @@ void DesignPanel::on_edit_feature()
         // re-editable; it arrives as a Sketch feature with imported_regions, handled above.)
         set_status(StatusKind::Info, _L("An imported solid has no parameters — use Transform to move or rotate it"));
         break;
+    case CadFeatureType::Sketch3D: case CadFeatureType::SmRule: case CadFeatureType::SmBase: case CadFeatureType::SmEdgeFlange:
+    case CadFeatureType::SmContourFlange: case CadFeatureType::SmHem: case CadFeatureType::SmUnfold: case CadFeatureType::SmRefold:
     default:
-        // Every CadFeatureType now has a case. Kept as a guard so a type added later
-        // announces itself instead of silently swallowing the Edit click.
+        // The types with no card to reopen, and any value this build does not know.
         set_status(StatusKind::Info, _L("This feature type can't be edited yet"));
         break;
     }
+    CAD_EVERY_FEATURE_TYPE_END
     // A card that edits a feature picks faces, edges and bodies in the model before it, where the feature reads
     // them. A Plane's, an Axis's and a Coordinate system's card picks in the finished model, where theirs are read.
     if (m_edit_index == sel && m_active != Tool::None && m_active != Tool::Sketch && m_active != Tool::Insert &&
@@ -10670,6 +10720,15 @@ bool DesignPanel::begin_sketch_edit(int feature, std::string* why)
     if (m_viewport) {
         m_viewport->set_display_sketches({});
         m_viewport->edit_sketch(f.entities, f.entity_constraints, f.plane);
+        // What a dimension is called, or bound to, shows in its place while "show dimension names" is on.
+        std::map<int, std::pair<std::string, double>> labels;
+        for (int k = 0; k < int(f.entity_constraints.size()); ++k) {
+            const auto named = f.dim_names.find(k);
+            const auto bound = f.expr.find("dim:" + std::to_string(k));
+            if (named != f.dim_names.end()) labels[k] = {named->second, f.entity_constraints[k].value};
+            else if (bound != f.expr.end() && !bound->second.empty()) labels[k] = {bound->second, f.entity_constraints[k].value};
+        }
+        m_viewport->mcp_sketch_tool().set_dim_labels(std::move(labels));
     }
     // After the session opens, as a new sketch does (start_sketch_on_target): the mode change fills the sidebar's
     // Constraints card from the live session.
