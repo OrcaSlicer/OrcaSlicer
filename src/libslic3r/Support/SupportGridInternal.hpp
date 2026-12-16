@@ -1,5 +1,9 @@
 #pragma once
 
+#include <vector>
+
+#include "../libslic3r.h"
+#include "../Point.hpp"
 #include "../Polygon.hpp"
 
 namespace Slic3r::SupportGridInternal {
