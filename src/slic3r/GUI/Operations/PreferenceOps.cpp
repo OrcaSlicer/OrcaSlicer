@@ -678,6 +678,12 @@ GLCanvas3D* preview_canvas()
     return plater != nullptr ? plater->get_preview_canvas3D() : nullptr;
 }
 
+GLCanvas3D* view3d_canvas()
+{
+    Plater* plater = wxGetApp().plater();
+    return plater != nullptr ? plater->get_view3D_canvas3D() : nullptr;
+}
+
 // Draws the loaded preview again with the change just made to its viewer.
 void redraw_preview(GLCanvas3D& canvas)
 {
@@ -855,11 +861,14 @@ void apply_preference(const std::string& key)
         if (GLCanvas3D* canvas = preview_canvas())
             canvas->apply_preview_reduced_detail_mode(config.get(key));
     } else if (key == "thumbnails_with_bed_gui") {
-        // ORCA: the plate selector toolbar thumbnails show the bed as the setting says
+        // ORCA: the plate selector toolbar and the Focus mode plate switcher thumbnails show the bed as the setting says
         if (Plater* plater = app.plater()) {
             plater->force_update_all_plate_thumbnails();
             if (GLCanvas3D* canvas = preview_canvas())
                 canvas->force_toolbar_render_update();
+            if (app.focus_mode())
+                if (GLCanvas3D* canvas = view3d_canvas())
+                    canvas->set_as_dirty();
         }
 #ifdef __WXMSW__
     } else if (key == "associate_3mf" || key == "associate_drc" || key == "associate_stl" || key == "associate_step") {
