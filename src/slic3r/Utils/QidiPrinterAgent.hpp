@@ -30,8 +30,6 @@ public:
                                     nlohmann::json&    variables,
                                     std::string&       error);
 
-    FilamentSyncMode get_filament_sync_mode() const override;
-
     // Builds the SAVE_VARIABLE lines that make each T<n> macro load the Box slot picked for filament n
     static std::string build_tool_slot_script(const std::string& ams_mapping);
     // Builds the body of Moonraker's print start for an uploaded file, naming the plate to print when it is a 3MF
