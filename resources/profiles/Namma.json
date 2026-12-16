@@ -17,12 +17,36 @@
 			"sub_path": "machine/Namma ANA 300X.json"
 		},
 		{
+			"name": "Namma ANA 300X COPY MODE",
+			"sub_path": "machine/Namma ANA 300X COPY MODE.json"
+		},
+		{
+			"name": "Namma ANA 300X MIRROR MODE",
+			"sub_path": "machine/Namma ANA 300X MIRROR MODE.json"
+		},
+		{
 			"name": "Namma ANA 300X V2",
 			"sub_path": "machine/Namma ANA 300X V2.json"
 		},
 		{
+			"name": "Namma ANA 300X V2 COPY MODE",
+			"sub_path": "machine/Namma ANA 300X V2 COPY MODE.json"
+		},
+		{
+			"name": "Namma ANA 300X V2 MIRROR MODE",
+			"sub_path": "machine/Namma ANA 300X V2 MIRROR MODE.json"
+		},
+		{
 			"name": "Namma ANA 600X",
 			"sub_path": "machine/Namma ANA 600X.json"
+		},
+		{
+			"name": "Namma ANA 600X COPY MODE",
+			"sub_path": "machine/Namma ANA 600X COPY MODE.json"
+		},
+		{
+			"name": "Namma ANA 600X MIRROR MODE",
+			"sub_path": "machine/Namma ANA 600X MIRROR MODE.json"
 		},
 		{
 			"name": "Namma EVA 1000 - 3DF05",

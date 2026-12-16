@@ -6,5 +6,11 @@
   "from": "system",
   "setting_id": "DtoY64V8hJk0rkHW",
   "instantiation": "true",
+  "travel_speed": "150",
+  "travel_acceleration": "1500",
+  "internal_solid_infill_acceleration": "1500",
+  "sparse_infill_acceleration": "1500",
+  "inner_wall_acceleration": "1500",
+  "default_acceleration": "1500",
   "compatible_printers": ["Namma ANA 300X 0.6 nozzle", "Namma ANA 300X 0.6 nozzle - COPY MODE", "Namma ANA 300X 0.6 nozzle - MIRROR MODE"]
 }

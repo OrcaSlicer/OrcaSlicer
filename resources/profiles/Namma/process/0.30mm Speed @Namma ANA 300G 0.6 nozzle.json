@@ -5,5 +5,11 @@
   "from": "system",
   "setting_id": "l7yDouBtXhZDcaaH",
   "instantiation": "true",
+  "travel_speed": "150",
+  "travel_acceleration": "1500",
+  "internal_solid_infill_acceleration": "1500",
+  "sparse_infill_acceleration": "1500",
+  "inner_wall_acceleration": "1500",
+  "default_acceleration": "1500",
   "compatible_printers": ["Namma ANA 300G 0.6 nozzle"]
 }
