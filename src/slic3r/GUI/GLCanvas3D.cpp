@@ -12118,7 +12118,14 @@ void GLCanvas3D::_render_plate_switcher()
                                ImGui::GetColorU32(current ? (hovered ? ImGuiWrapper::COL_ORCA_HOVER : ImGuiWrapper::COL_ORCA) : hover),
                                rounding + border * .5f, 0, border);
         }
-        draw_list->AddText(pos + ImVec2(4.f, 2.f) * sc, ImGui::GetColorU32(plate->empty() ? empty_color : text_color), std::to_string(i + 1).c_str());
+        // ORCA draw the number with a colored background box, as in the Preview plate toolbar, since the text can blend into the thumbnail
+        const std::string thumb_text = std::to_string(i + 1);
+        const ImVec2      text_pos   = pos + ImVec2(4.f, 2.f) * sc;
+        const ImVec2      text_size  = ImGui::CalcTextSize(thumb_text.c_str());
+        const float       pad        = 1.f * sc;
+        const ImU32       box_color  = m_is_dark ? IM_COL32(66, 66, 71, 191) : IM_COL32(238, 238, 238, 191);
+        draw_list->AddRectFilled(text_pos - ImVec2(pad, pad), text_pos + text_size + ImVec2(pad, pad), box_color, 3.f * sc);
+        draw_list->AddText(text_pos, ImGui::GetColorU32(plate->empty() ? empty_color : text_color), thumb_text.c_str());
 
         if (clicked && !current)
             plater->CallAfter([i]() {
