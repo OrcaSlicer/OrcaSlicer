@@ -615,6 +615,8 @@ TEST_CASE("A machine with a full status stays filament ready without a snapshot"
 
     CHECK(obj->is_info_ready());
     CHECK(obj->is_filament_info_ready());
+    // Only a pull agent's snapshot sets this flag, so the sync keeps judging a push printer by its pushes.
+    CHECK_FALSE(obj->is_filament_snapshot_ready());
 }
 
 namespace {

@@ -55,6 +55,10 @@ struct Publish
 
 std::optional<Publish> parse_publish(const Packet& p);
 
+// The connect timeout for the next resolved address: an equal share of the time left, rounded up to whole milliseconds,
+// so the last address gets all of it and time an earlier one did not use carries over. nullopt once the time is up.
+std::optional<std::chrono::milliseconds> connect_attempt_timeout(std::chrono::steady_clock::duration time_left, std::size_t endpoints_left);
+
 } // namespace Slic3r::Mqtt
 
 namespace Slic3r {

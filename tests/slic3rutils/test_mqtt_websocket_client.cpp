@@ -149,6 +149,43 @@ TEST_CASE("The decoder accepts one MiB of buffered data and fails above it", "[M
     CHECK_FALSE(decoder.next());
 }
 
+TEST_CASE("A single address gets all the time left", "[MqttWebSocketClient]")
+{
+    using std::chrono::milliseconds;
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(1000), 1) == milliseconds(1000));
+}
+
+TEST_CASE("Time an address that fails at once leaves carries over to the next", "[MqttWebSocketClient]")
+{
+    using std::chrono::milliseconds;
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(1000), 2) == milliseconds(500));
+    // The first address refused after 1 ms: the last one gets the whole remainder, not half of the start.
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(999), 1) == milliseconds(999));
+}
+
+TEST_CASE("An address that uses up its share leaves the rest to the next", "[MqttWebSocketClient]")
+{
+    using std::chrono::milliseconds;
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(900), 3) == milliseconds(300));
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(600), 2) == milliseconds(300));
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(300), 1) == milliseconds(300));
+}
+
+TEST_CASE("A share is rounded up to whole milliseconds and is never zero", "[MqttWebSocketClient]")
+{
+    using std::chrono::milliseconds;
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(1), 2) == milliseconds(1));
+    CHECK(Mqtt::connect_attempt_timeout(milliseconds(1000), 3) == milliseconds(334));
+    CHECK(Mqtt::connect_attempt_timeout(std::chrono::microseconds(1), 1) == milliseconds(1));
+}
+
+TEST_CASE("No address is tried once the deadline has passed", "[MqttWebSocketClient]")
+{
+    using std::chrono::milliseconds;
+    CHECK_FALSE(Mqtt::connect_attempt_timeout(milliseconds(0), 1).has_value());
+    CHECK_FALSE(Mqtt::connect_attempt_timeout(milliseconds(-5), 2).has_value());
+}
+
 namespace {
 using mqtt_test::FakeMqttBroker;
 using Session = FakeMqttBroker::Session;

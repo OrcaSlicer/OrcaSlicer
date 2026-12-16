@@ -1027,7 +1027,7 @@ TEST_CASE("A printer without a connected CANVAS unit gives a ready, empty filame
     FilamentTestCollection filaments;
     CHECK(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, no_canvas_result, nullptr, filaments) == Error::None);
 
-    // The printer answered, so the sync says it has no filament system rather than that it is unreachable.
+    // The empty CANVAS snapshot is ready without any status push, so the sync treats the printer as reachable, not as unconnected.
     CHECK(machine.obj->is_filament_snapshot_ready());
     CHECK(machine.obj->m_push_count == 0);
     CHECK(system->GetAmsById("0") == nullptr);
@@ -1038,9 +1038,22 @@ TEST_CASE("A malformed CANVAS answer publishes nothing", "[ElegooCC2PrinterAgent
     LocalMachine machine("cc2-bad-canvas");
     REQUIRE(machine.obj != nullptr);
 
+    // A unit from an earlier read, which a malformed answer must leave alone.
+    auto doc = Slic3r::FilamentSync::build_ams_print_json(
+        {{Slic3r::FilamentSync::AmsSlot{true, "PLA", "000000FF", "OFkhhUS0", 230}, {}, {}, {}}});
+    // ParseV1_0 resolves these fields through wxGetApp().preset_bundle, even for empty trays.
+    for (auto& tray : doc.at("ams").at("ams").at(0).at("tray")) {
+        tray.erase("tray_info_idx");
+        tray.erase("tray_type");
+    }
+    const auto system = machine.obj->GetFilaSystem();
+    Slic3r::DevFilaSystemParser::ParseV1_0(doc, machine.obj, system.get(), false);
+    REQUIRE(system->GetAmsById("0") != nullptr);
+
     FilamentTestCollection filaments;
     CHECK(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, {{"error_code", 0}}, nullptr, filaments) == Error::BadResponse);
     CHECK_FALSE(machine.obj->is_filament_snapshot_ready());
+    CHECK(system->GetAmsById("0") != nullptr);
 }
 
 TEST_CASE("Without a CANVAS the external spool fills the Ext tray with its matching preset", "[ElegooCC2PrinterAgent]")

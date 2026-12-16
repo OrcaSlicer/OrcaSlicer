@@ -3,6 +3,7 @@
 #include "AsioUtils.hpp"
 
 #include <boost/asio/buffer.hpp>
+#include <boost/asio/error.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
@@ -200,6 +201,14 @@ std::optional<Publish> parse_publish(const Packet& p)
                    packet_id};
 }
 
+std::optional<std::chrono::milliseconds> connect_attempt_timeout(std::chrono::steady_clock::duration time_left, std::size_t endpoints_left)
+{
+    if (time_left <= std::chrono::steady_clock::duration::zero())
+        return std::nullopt;
+    const auto share = time_left / static_cast<std::chrono::steady_clock::duration::rep>(std::max<std::size_t>(endpoints_left, 1));
+    return std::max(std::chrono::ceil<std::chrono::milliseconds>(share), std::chrono::milliseconds(1));
+}
+
 } // namespace Slic3r::Mqtt
 
 namespace Slic3r {
@@ -360,10 +369,22 @@ MqttWebSocketClient::Status MqttWebSocketClient::connect(const std::string& host
     Impl::Results endpoints;
     if (auto result = session.resolve(host, port, endpoints); result != Status::Ok)
         return result;
-    const auto remaining = std::chrono::ceil<std::chrono::milliseconds>(session.timer.expiry() - Impl::Clock::now());
-    // Each address gets an equal share of the time left, so one that does not answer leaves time to try the next.
-    const auto per_address = remaining / static_cast<std::chrono::milliseconds::rep>(std::max<std::size_t>(endpoints.size(), 1));
-    auto ec                = connect_until_done(session.ioc, session.ws.next_layer(), endpoints, per_address, session.timed_out);
+    // Each address gets an equal share of the time left when its turn comes, so one that does not answer leaves time to try
+    // the next, and time a quick refusal did not use carries over. connect_until_done would fix one timeout for all of them.
+    auto& stream               = session.ws.next_layer();
+    beast::error_code ec       = net::error::host_not_found;
+    std::size_t endpoints_left = endpoints.size();
+    for (const auto& entry : endpoints) {
+        const auto timeout = Mqtt::connect_attempt_timeout(session.timer.expiry() - Impl::Clock::now(), endpoints_left--);
+        if (!timeout)
+            return session.fail(Status::Timeout);
+        beast::error_code ignored;
+        stream.socket().close(ignored); // The socket stays open after a failed attempt
+        stream.expires_after(*timeout);
+        ec = run_until_done(session.ioc, session.timed_out, [&](auto&& handler) { stream.async_connect(entry.endpoint(), handler); });
+        if (!ec || session.timed_out)
+            break;
+    }
     if (auto result = session.status(ec, Status::ConnectFailed); result != Status::Ok)
         return result;
 
