@@ -173,9 +173,16 @@ template<class V, class F> void cad_fields_of_all_groups(V& v, F& f)
 template<class Archive> struct CadSaveVisitor {
     Archive& ar;
     bool for_key = false;   // true: a solid without what meshing changes in it (replay-cache keys)
+    // The feature being written, so the key path can reuse its memoised BRep text instead of
+    // serialising an imported solid again. Never used for a saved recipe (for_key is false there).
+    const CadFeature* feature = nullptr;
     template<class T> void operator()(const T& x) { ar(x); }
     template<class T> void ref(const T& x)        { ar(x); }
-    void brep(const TopoDS_Shape& s)              { ar(brep_to_string(s, for_key)); }
+    void brep(const TopoDS_Shape& s)
+    {
+        if (for_key && feature) ar(feature->imported_key_text());
+        else                    ar(brep_to_string(s, for_key));
+    }
 };
 template<class Archive> struct CadLoadVisitor {
     Archive& ar;
@@ -198,6 +205,7 @@ inline std::string cad_group_bytes(uint16_t id, const CadFeature& f, bool for_ke
     {
         cereal::BinaryOutputArchive a(o);
         CadSaveVisitor<cereal::BinaryOutputArchive> v{a, for_key};
+        v.feature = &f;
         cad_fields_of_group(id, v, f);
     }
     return o.str();
