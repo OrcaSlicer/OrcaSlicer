@@ -100,8 +100,6 @@ public:
                                      const nlohmann::json& canvas_result,
                                      const nlohmann::json& spool_result,
                                      const PresetCollection& filaments);
-    // Sets the Ext tray to the external spool, or to the machine's empty default without one.
-    static void apply_external_spool(MachineObject& obj, const std::optional<CanvasTray>& spool, const PresetCollection& filaments);
     // Publishes a complete CANVAS read into the machine.
     static void apply_snapshot(MachineObject& obj, const std::vector<std::array<FilamentSync::AmsSlot, 4>>& slots);
     static void mark_snapshot_ready(MachineObject& obj);

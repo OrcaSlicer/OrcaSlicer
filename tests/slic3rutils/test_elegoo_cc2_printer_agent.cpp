@@ -29,6 +29,8 @@
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 
+#include <boost/asio/error.hpp>
+#include <boost/system/system_error.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -593,7 +595,7 @@ struct BrokerScript
 {
     std::uint8_t connack_code  = 0;
     std::string register_error = "ok";
-    std::vector<nlohmann::json> responses;
+    std::map<int, std::vector<nlohmann::json>> responses; // By request method; a method with none is left unanswered
 };
 
 // What the broker saw, written by its thread and read after join().
@@ -649,7 +651,15 @@ std::function<void(Session&)> cc2_broker(const BrokerScript& script, BrokerLog& 
 
         const std::string prefix = "elegoo/TESTSN01/" + log.client_id + "/";
         for (;;) {
-            const auto packet = session.read_packet();
+            Slic3r::Mqtt::Packet packet;
+            try {
+                packet = session.read_packet();
+            } catch (const boost::system::system_error& error) {
+                // A client past its deadline closes the connection without DISCONNECT. Any other error still fails the test.
+                if (error.code() != boost::asio::error::eof)
+                    throw;
+                return;
+            }
             if (packet.type == 14) {
                 log.disconnected = true;
                 return;
@@ -662,8 +672,10 @@ std::function<void(Session&)> cc2_broker(const BrokerScript& script, BrokerLog& 
                 const nlohmann::json answer = {{"client_id", log.client_id}, {"error", script.register_error}};
                 session.send(Slic3r::Mqtt::encode_publish(prefix + "register_response", answer.dump()));
             } else if (ends_with(publish->topic, "/api_request")) {
-                for (const auto& response : script.responses)
-                    session.send(Slic3r::Mqtt::encode_publish(prefix + "api_response", response.dump()));
+                const auto method = nlohmann::json::parse(publish->payload, nullptr, false).value("method", 0);
+                if (const auto it = script.responses.find(method); it != script.responses.end())
+                    for (const auto& response : it->second)
+                        session.send(Slic3r::Mqtt::encode_publish(prefix + "api_response", response.dump()));
             }
         }
     };
@@ -817,7 +829,7 @@ TEST_CASE("The query registers, reads CANVAS, then disconnects", "[ElegooCC2Prin
 {
     BrokerLog log;
     BrokerScript script;
-    script.responses = {canvas_response(1, 2005)};
+    script.responses[2005] = {canvas_response(1, 2005)};
     FakeMqttBroker broker(cc2_broker(script, log));
 
     nlohmann::json result;
@@ -852,7 +864,7 @@ TEST_CASE("Already registered is accepted", "[ElegooCC2PrinterAgent]")
     BrokerLog log;
     BrokerScript script;
     script.register_error = "already registered";
-    script.responses      = {canvas_response(1, 2005)};
+    script.responses[2005] = {canvas_response(1, 2005)};
     FakeMqttBroker broker(cc2_broker(script, log));
 
     nlohmann::json result;
@@ -867,7 +879,7 @@ TEST_CASE("A too-many-clients answer fails without retrying", "[ElegooCC2Printer
     BrokerLog log;
     BrokerScript script;
     script.register_error = "too many clients";
-    script.responses      = {canvas_response(1, 2005)};
+    script.responses[2005] = {canvas_response(1, 2005)};
     FakeMqttBroker broker(cc2_broker(script, log));
 
     nlohmann::json result;
@@ -883,7 +895,7 @@ TEST_CASE("A response with another id or method is ignored until the right one a
     BrokerScript script;
     auto expected                = canvas_response(1, 2005);
     expected["result"]["marker"] = "expected";
-    script.responses             = {canvas_response(7, 2005), canvas_response(1, 2004), expected};
+    script.responses[2005]       = {canvas_response(7, 2005), canvas_response(1, 2004), expected};
     FakeMqttBroker broker(cc2_broker(script, log));
 
     nlohmann::json result;
@@ -926,10 +938,8 @@ TEST_CASE("Without a CANVAS the query also reads the external spool in the same 
 {
     BrokerLog log;
     BrokerScript script;
-    script.responses = {
-        {{"id", 1}, {"method", 2005}, {"result", no_canvas_result}},
-        {{"id", 2}, {"method", 1061}, {"result", nlohmann::json::parse(cc2_spool_result_fixture)}},
-    };
+    script.responses[2005] = {{{"id", 1}, {"method", 2005}, {"result", no_canvas_result}}};
+    script.responses[1061] = {{{"id", 2}, {"method", 1061}, {"result", nlohmann::json::parse(cc2_spool_result_fixture)}}};
     FakeMqttBroker broker(cc2_broker(script, log));
 
     nlohmann::json result;
@@ -950,7 +960,7 @@ TEST_CASE("An unanswered external spool read leaves the spool unknown and the qu
 {
     BrokerLog log;
     BrokerScript script;
-    script.responses = {{{"id", 1}, {"method", 2005}, {"result", no_canvas_result}}};
+    script.responses[2005] = {{{"id", 1}, {"method", 2005}, {"result", no_canvas_result}}};
     FakeMqttBroker broker(cc2_broker(script, log));
 
     nlohmann::json result;
@@ -958,10 +968,34 @@ TEST_CASE("An unanswered external spool read leaves the spool unknown and the qu
     const auto start     = Clock::now();
     CHECK(query(broker, "orcaabc123", result, spool, 500ms) == Error::None);
     CHECK(Clock::now() - start < 1500ms);
-    // No join: the session ends at the deadline without a DISCONNECT, which the broker sees as an error.
+    broker.join();
 
     CHECK(result == no_canvas_result);
     CHECK(spool.is_null());
+    REQUIRE(log.payloads.size() == 3);
+    CHECK(nlohmann::json::parse(log.payloads[2]) == nlohmann::json{{"id", 2}, {"method", 1061}});
+}
+
+TEST_CASE("A refused external spool read leaves the spool unknown and the CANVAS answer intact", "[ElegooCC2PrinterAgent]")
+{
+    const nlohmann::json refusal = GENERATE(nlohmann::json{{"error_code", 1}},
+                                            nlohmann::json{{"mono_filament_info",
+                                                            nlohmann::json::parse(cc2_spool_result_fixture).at("mono_filament_info")}});
+    CAPTURE(refusal);
+    BrokerLog log;
+    BrokerScript script;
+    script.responses[2005] = {{{"id", 1}, {"method", 2005}, {"result", no_canvas_result}}};
+    script.responses[1061] = {{{"id", 2}, {"method", 1061}, {"result", refusal}}};
+    FakeMqttBroker broker(cc2_broker(script, log));
+
+    nlohmann::json result;
+    nlohmann::json spool;
+    CHECK(query(broker, "orcaabc123", result, spool) == Error::None);
+    broker.join();
+
+    CHECK(result == no_canvas_result);
+    CHECK(spool.is_null());
+    CHECK(log.payloads.size() == 3);
 }
 
 TEST_CASE("A snapshot makes the machine ready for filament sync without status data", "[ElegooCC2PrinterAgent]")
@@ -1100,7 +1134,7 @@ TEST_CASE("Without a CANVAS a TPU set for the external spool fills the Ext tray 
     CHECK_FALSE(ext.is_slot_placeholder);
 }
 
-TEST_CASE("An external spool no preset matches keeps its type and colour as a placeholder", "[ElegooCC2PrinterAgent]")
+TEST_CASE("An external spool no preset matches keeps its type and colour without a preset or a placeholder", "[ElegooCC2PrinterAgent]")
 {
     LocalMachine machine("cc2-ext-unknown");
     REQUIRE(machine.obj != nullptr);
@@ -1116,7 +1150,7 @@ TEST_CASE("An external spool no preset matches keeps its type and colour as a pl
     CHECK(ext.setting_id.empty());
     CHECK(ext.m_fila_type == "TPU");
     CHECK(ext.color == "FF0000FF");
-    CHECK(ext.is_slot_placeholder);
+    CHECK_FALSE(ext.is_slot_placeholder);
 }
 
 TEST_CASE("Without a CANVAS or a spool set on the printer the Ext tray stays empty", "[ElegooCC2PrinterAgent]")
@@ -1136,19 +1170,35 @@ TEST_CASE("Without a CANVAS or a spool set on the printer the Ext tray stays emp
     CHECK(machine.obj->is_filament_snapshot_ready());
 }
 
-// A connected CANVAS cannot go through apply_canvas_result here: ParseV1_0 reaches wxGetApp() for every tray.
-// apply_canvas_result passes no spool to apply_external_spool when a CANVAS is connected.
-TEST_CASE("A filled Ext tray is emptied again once a CANVAS is back", "[ElegooCC2PrinterAgent]")
+TEST_CASE("A filled Ext tray is emptied again once a CANVAS is back, whatever the spool answer", "[ElegooCC2PrinterAgent]")
 {
     LocalMachine machine("cc2-ext-replug");
     REQUIRE(machine.obj != nullptr);
     FilamentTestCollection filaments;
     populate(filaments, ecc2_filaments);
-    REQUIRE(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, no_canvas_result, nlohmann::json::parse(cc2_spool_result_fixture),
-                                                       filaments) == Error::None);
+    const nlohmann::json spool = nlohmann::json::parse(cc2_spool_result_fixture);
+    REQUIRE(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, no_canvas_result, spool, filaments) == Error::None);
     REQUIRE(machine.obj->vt_slot.at(0).setting_id == "OFvgE0Zh");
 
-    ElegooCC2PrinterAgent::apply_external_spool(*machine.obj, std::nullopt, filaments);
+    // The CANVAS unit that comes back. ParseV1_0 reaches wxGetApp() for every tray it updates, so its trays are held: the
+    // test covers the Ext tray, not the CANVAS slots.
+    auto doc = Slic3r::FilamentSync::build_ams_print_json(
+        {{Slic3r::FilamentSync::AmsSlot{true, "PLA", "000000FF", "OFkhhUS0", 230}, {}, {}, {}}});
+    for (auto& tray : doc.at("ams").at("ams").at(0).at("tray")) {
+        tray.erase("tray_info_idx");
+        tray.erase("tray_type");
+    }
+    const auto system = machine.obj->GetFilaSystem();
+    Slic3r::DevFilaSystemParser::ParseV1_0(doc, machine.obj, system.get(), false);
+    const auto* unit = system->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    REQUIRE(unit->GetTrays().size() == 4);
+    for (const auto& tray : unit->GetTrays())
+        tray.second->set_hold_count();
+
+    // A valid spool answer, as a stale one would be, must not count with a CANVAS connected.
+    CHECK(ElegooCC2PrinterAgent::apply_canvas_result(*machine.obj, nlohmann::json::parse(cc2_canvas_result_fixture), spool, filaments) ==
+          Error::None);
 
     REQUIRE(machine.obj->vt_slot.size() == 1);
     const auto& ext = machine.obj->vt_slot[0];

@@ -412,10 +412,11 @@ ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::query_canvas(const std::stri
         if (const Error canvas_error = request(canvas_request_id, canvas_method, canvas_result); canvas_error != Error::None)
             return canvas_error;
 
-        // Without a CANVAS the printer feeds from its external spool. That read is extra: a failed one leaves the spool unknown.
+        // Without a CANVAS the printer feeds from its external spool. That read is extra: a failed one, or a refusal (error_code
+        // missing or not 0), leaves the spool unknown.
         std::vector<CanvasUnit> units;
         if (parse_canvas_info(canvas_result, units) == Error::NoCanvas &&
-            request(spool_request_id, spool_method, spool_result) != Error::None)
+            (request(spool_request_id, spool_method, spool_result) != Error::None || read_int(spool_result, "error_code") != 0))
             spool_result = nullptr;
         return Error::None;
     }();
@@ -433,7 +434,24 @@ ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::apply_canvas_result(MachineO
     if (error != Error::None && error != Error::NoCanvas)
         return error;
     // The external spool counts only without a CANVAS; with one the Ext tray goes back to the machine's empty default.
-    apply_external_spool(obj, error == Error::NoCanvas ? parse_external_spool(spool_result) : std::nullopt, filaments);
+    if (!obj.vt_slot.empty()) {
+        DevAmsTray ext(std::to_string(VIRTUAL_TRAY_MAIN_ID));
+        if (const auto spool = error == Error::NoCanvas ? parse_external_spool(spool_result) : std::nullopt) {
+            CanvasUnit unit{};
+            unit[0]                          = *spool;
+            const FilamentSync::AmsSlot slot = to_ams_slots({unit}, filaments)[0][0];
+            // Field by field: MachineObject::parse_vt_tray looks the type up through the running application. An unmatched
+            // spool keeps its type and colour without a placeholder, like an unrecognised CANVAS slot.
+            ext.setting_id  = slot.filament_id;
+            ext.m_fila_type = slot.type;
+            ext.UpdateColorFromStr(slot.color_rgba);
+            ext.cols  = {slot.color_rgba};
+            ext.ctype = 1;
+            if (slot.nozzle_temp_max > 0)
+                ext.nozzle_temp_max = std::to_string(slot.nozzle_temp_max);
+        }
+        obj.vt_slot[0] = std::move(ext);
+    }
     apply_snapshot(obj, to_ams_slots(units, filaments));
     return Error::None;
 }
@@ -459,30 +477,6 @@ std::optional<ElegooCC2PrinterAgent::CanvasTray> ElegooCC2PrinterAgent::parse_ex
     const int max_nozzle_temp = read_int(*info, "max_nozzle_temp").value_or(0);
     tray.max_nozzle_temp      = max_nozzle_temp > 500 ? max_nozzle_temp / 10 : std::max(max_nozzle_temp, 0);
     return tray;
-}
-
-void ElegooCC2PrinterAgent::apply_external_spool(MachineObject& obj,
-                                                 const std::optional<CanvasTray>& spool,
-                                                 const PresetCollection& filaments)
-{
-    if (obj.vt_slot.empty())
-        return;
-    DevAmsTray ext(std::to_string(VIRTUAL_TRAY_MAIN_ID));
-    if (spool) {
-        CanvasUnit unit{};
-        unit[0]                          = *spool;
-        const FilamentSync::AmsSlot slot = to_ams_slots({unit}, filaments)[0][0];
-        // Field by field: MachineObject::parse_vt_tray looks the type up through the running application.
-        ext.setting_id  = slot.filament_id;
-        ext.m_fila_type = slot.type;
-        ext.UpdateColorFromStr(slot.color_rgba);
-        ext.cols                = {slot.color_rgba};
-        ext.ctype               = 1;
-        ext.is_slot_placeholder = slot.filament_id.empty();
-        if (slot.nozzle_temp_max > 0)
-            ext.nozzle_temp_max = std::to_string(slot.nozzle_temp_max);
-    }
-    obj.vt_slot[0] = std::move(ext);
 }
 
 void ElegooCC2PrinterAgent::apply_snapshot(MachineObject& obj, const std::vector<std::array<FilamentSync::AmsSlot, 4>>& slots)
