@@ -2911,12 +2911,9 @@ void ObjectList::load_mesh_object(const std::vector<std::pair<const TriangleMesh
 
         Vec2d target_xy = plate_center;
         if (GLCanvas3D *canvas = plater->canvas3D(); canvas != nullptr && bbox.defined) {
-            const float spacing = canvas->get_placement_spacing();
-            const Vec2f object_size(static_cast<float>(bbox.size()(0)),
-                                    static_cast<float>(bbox.size()(1)));
-            const Vec2f start_2d(static_cast<float>(plate_center.x()), static_cast<float>(plate_center.y()));
-            const Vec2f empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {instance}).value_or(start_2d);
-            target_xy = Vec2d(empty_cell.x(), empty_cell.y());
+            const double spacing = canvas->get_placement_spacing();
+            const Vec2d object_size = to_2d(bbox.size());
+            target_xy = canvas->get_nearest_empty_cell(plate_center, object_size, spacing, {instance}).value_or(plate_center);
         }
 
         instance->set_offset(to_3d(target_xy + point_offset, -new_object->origin_translation.z()));

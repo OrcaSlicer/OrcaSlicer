@@ -7129,14 +7129,31 @@ double GLCanvas3D::get_size_proportional_to_max_bed_size(double factor) const
 
 namespace {
 
-std::vector<BoundingBoxf> collect_occupied_boxes(const Model *model,
-                                                 const std::vector<const ModelInstance*>& excluded_instances,
-                                                 const std::optional<BoundingBoxf>& clip_bounds = std::nullopt)
+std::optional<BoundingBoxf> get_plate_bounds_2d(PartPlate *target_plate)
+{
+    PartPlate *plate = target_plate != nullptr
+        ? target_plate
+        : wxGetApp().plater()->get_partplate_list().get_curr_plate();
+    if (plate == nullptr)
+        return std::nullopt;
+
+    const BoundingBoxf3 build_volume = plate->get_build_volume();
+    return BoundingBoxf(Vec2d(build_volume.min.x(), build_volume.min.y()),
+                        Vec2d(build_volume.max.x(), build_volume.max.y()));
+}
+
+// Collect 2D footprints of existing model instances, expanded by the required spacing
+// so any candidate placed outside them keeps full clearance.
+std::vector<BoundingBoxf> collect_occupied_boxes_with_spacing(const Model *model,
+                                                              const double spacing,
+                                                              const std::vector<const ModelInstance*>& excluded_instances,
+                                                              const std::optional<BoundingBoxf>& clip_bounds = std::nullopt)
 {
     std::vector<BoundingBoxf> occupied_boxes;
     if (model == nullptr)
         return occupied_boxes;
 
+    const Vec2d spacing_margin(spacing, spacing);
     for (const ModelObject *model_object : model->objects) {
         for (const ModelInstance *instance : model_object->instances) {
             if (std::find(excluded_instances.begin(), excluded_instances.end(), instance) != excluded_instances.end())
@@ -7144,150 +7161,286 @@ std::vector<BoundingBoxf> collect_occupied_boxes(const Model *model,
             const BoundingBoxf3 inst_bb3 = model_object->instance_convex_hull_bounding_box(instance);
             if (!inst_bb3.defined)
                 continue;
-            const BoundingBoxf inst_bb2(Vec2d(inst_bb3.min.x(), inst_bb3.min.y()),
-                                        Vec2d(inst_bb3.max.x(), inst_bb3.max.y()));
-            if (!clip_bounds || inst_bb2.overlap(*clip_bounds))
-                occupied_boxes.push_back(inst_bb2);
+            const BoundingBoxf expanded_bbox(Vec2d(inst_bb3.min.x(), inst_bb3.min.y()) - spacing_margin,
+                                             Vec2d(inst_bb3.max.x(), inst_bb3.max.y()) + spacing_margin);
+            if (!clip_bounds || expanded_bbox.overlap(*clip_bounds))
+                occupied_boxes.push_back(expanded_bbox);
         }
     }
     return occupied_boxes;
 }
 
-std::vector<BoundingBoxf> build_footprints_with_margins(const Vec2f object_size,
-                                                  const float spacing,
-                                                  const std::vector<BoundingBoxf>& raw_footprints)
+// Unlike BoundingBoxf::overlap, touching edges (exact spacing or flush with a plate edge) are allowed.
+bool boxes_overlap_interior(const BoundingBoxf &a, const BoundingBoxf &b)
 {
-    const Vec2d margin(0.5 * spacing, 0.5 * spacing);
-    if (raw_footprints.empty()) {
-        const Vec2d half(0.5 * object_size(0) + margin.x(), 0.5 * object_size(1) + margin.y());
-        return { BoundingBoxf(-half, half) };
-    }
-
-    std::vector<BoundingBoxf> with_margins;
-    with_margins.reserve(raw_footprints.size());
-    for (const BoundingBoxf &fp : raw_footprints)
-        with_margins.emplace_back(fp.min - margin, fp.max + margin);
-    return with_margins;
+    constexpr double eps = 1e-4;
+    return a.max.x() > b.min.x() + eps && a.min.x() + eps < b.max.x() &&
+           a.max.y() > b.min.y() + eps && a.min.y() + eps < b.max.y();
 }
 
-bool position_overlaps(const Vec2d& pos,
-                       const std::vector<BoundingBoxf>& footprints_with_margins,
-                       const std::vector<BoundingBoxf>& occupied_boxes)
+bool collides_with_occupied(const Vec2d& candidate_pos,
+                            const std::vector<BoundingBoxf>& object_footprints,
+                            const std::vector<BoundingBoxf>& occupied_boxes)
 {
-    return std::any_of(footprints_with_margins.begin(), footprints_with_margins.end(), [&](const BoundingBoxf &part) {
-        const BoundingBoxf cell_bb(part.min + pos, part.max + pos);
+    return std::any_of(object_footprints.begin(), object_footprints.end(), [&](const BoundingBoxf &part) {
+        const BoundingBoxf placed_part(part.min + candidate_pos, part.max + candidate_pos);
         return std::any_of(occupied_boxes.begin(), occupied_boxes.end(),
-                           [&cell_bb](const BoundingBoxf &box) { return box.overlap(cell_bb); });
+                           [&placed_part](const BoundingBoxf &occupied) { return boxes_overlap_interior(occupied, placed_part); });
     });
+}
+
+// Inclusive grid index bounds (relative to start_point) whose object footprint stays within the plate.
+struct PlateGridRange
+{
+    int min_x;
+    int max_x;
+    int min_y;
+    int max_y;
+};
+
+bool object_fits_on_plate(const BoundingBoxf &plate_bbox, const Vec2d &object_size)
+{
+    return object_size.x() <= plate_bbox.size().x() && object_size.y() <= plate_bbox.size().y();
+}
+
+std::optional<PlateGridRange> compute_plate_grid_range(const BoundingBoxf &plate_bbox,
+                                                       const Vec2d &start_point,
+                                                       const Vec2d &object_size,
+                                                       const Vec2d &stride)
+{
+    if (!object_fits_on_plate(plate_bbox, object_size))
+        return std::nullopt;
+
+    // Plate edges do not need extra spacing, test with only half the object's own size.
+    const Vec2d half_object      = 0.5 * object_size;
+    const Vec2d valid_center_min = plate_bbox.min + half_object;
+    const Vec2d valid_center_max = plate_bbox.max - half_object;
+
+    const int min_x = static_cast<int>(std::ceil((valid_center_min.x() - start_point.x()) / stride.x()));
+    const int max_x = static_cast<int>(std::floor((valid_center_max.x() - start_point.x()) / stride.x()));
+    const int min_y = static_cast<int>(std::ceil((valid_center_min.y() - start_point.y()) / stride.y()));
+    const int max_y = static_cast<int>(std::floor((valid_center_max.y() - start_point.y()) / stride.y()));
+    if (min_x > max_x || min_y > max_y)
+        return std::nullopt;
+
+    return PlateGridRange{min_x, max_x, min_y, max_y};
+}
+
+struct PlacementCell
+{
+    Vec2d  position;
+    double dist_sq;
+    int    grid_x;
+    int    grid_y;
+};
+
+// Returns true if cell `a` should be picked before cell `b`:
+// closer to start_point first, then same row before other rows, then +Y before -Y, then +X before -X.
+bool is_preferred_cell(const PlacementCell &a, const PlacementCell &b)
+{
+    if (a.dist_sq != b.dist_sq)
+        return a.dist_sq < b.dist_sq;
+    if (std::abs(a.grid_y) != std::abs(b.grid_y))
+        return std::abs(a.grid_y) < std::abs(b.grid_y);
+    if (a.grid_y != b.grid_y)
+        return a.grid_y > b.grid_y;
+    return a.grid_x > b.grid_x;
+}
+
+int steps_from_origin_to_range(const int min_idx, const int max_idx)
+{
+    if (min_idx > 0)
+        return min_idx;
+    if (max_idx < 0)
+        return -max_idx;
+    return 0;
+}
+
+// Expands outward from start_point in square grid rings and returns up to max_count collision-free cells,
+// ordered by is_preferred_cell. When plate_range is nullopt, searches unbounded space starting at ring 1.
+std::vector<Vec2d> find_empty_cells_in_rings(const Vec2d &start_point,
+                                             const Vec2d &stride,
+                                             const size_t max_count,
+                                             const Vec2d &object_size,
+                                             const std::vector<BoundingBoxf> &footprints,
+                                             const std::vector<BoundingBoxf> &occupied_boxes,
+                                             const std::optional<PlateGridRange> &plate_range)
+{
+    if (max_count == 0)
+        return {};
+
+    const std::vector<BoundingBoxf> fallback_footprint = footprints.empty()
+        ? std::vector<BoundingBoxf>{ BoundingBoxf(-0.5 * object_size, 0.5 * object_size) }
+        : std::vector<BoundingBoxf>{};
+    const std::vector<BoundingBoxf> &object_footprints = footprints.empty() ? fallback_footprint : footprints;
+
+    // Kept as a max-heap by is_preferred_cell so best_cells.front() is always the worst kept cell.
+    // This allows to reject farther cells before running overlap checks and stop early once no later ring can beat it.
+    std::vector<PlacementCell> best_cells;
+
+    auto consider_cell = [&](int grid_x, int grid_y) {
+        const Vec2d offset(grid_x * stride.x(), grid_y * stride.y());
+        const PlacementCell cell{start_point + offset, offset.squaredNorm(), grid_x, grid_y};
+
+        const bool heap_full = best_cells.size() == max_count;
+        if (heap_full && !is_preferred_cell(cell, best_cells.front()))
+            return;
+        if (collides_with_occupied(cell.position, object_footprints, occupied_boxes))
+            return;
+
+        if (!heap_full) {
+            best_cells.push_back(cell);
+            std::push_heap(best_cells.begin(), best_cells.end(), is_preferred_cell);
+        } else {
+            std::pop_heap(best_cells.begin(), best_cells.end(), is_preferred_cell);
+            best_cells.back() = cell;
+            std::push_heap(best_cells.begin(), best_cells.end(), is_preferred_cell);
+        }
+    };
+
+    // Unbounded search skips ring 0 (the source object itself); bounded search starts at the closest ring touching the plate.
+    const int first_ring = plate_range
+        ? std::max(steps_from_origin_to_range(plate_range->min_x, plate_range->max_x),
+                   steps_from_origin_to_range(plate_range->min_y, plate_range->max_y))
+        : 1;
+    const int last_ring = plate_range
+        ? std::max({std::abs(plate_range->min_x), std::abs(plate_range->max_x),
+                    std::abs(plate_range->min_y), std::abs(plate_range->max_y)})
+        : std::numeric_limits<int>::max();
+
+    const double min_stride = std::min(stride.x(), stride.y());
+    for (int ring = first_ring; ring <= last_ring; ++ring) {
+        // Every cell in this ring or beyond is at least (ring * min_stride) from start_point.
+        const double min_possible_ring_dist_sq = (ring * min_stride) * (ring * min_stride);
+        if (best_cells.size() == max_count && best_cells.front().dist_sq < min_possible_ring_dist_sq)
+            break;
+
+        if (ring == 0) {
+            consider_cell(0, 0);
+            continue;
+        }
+
+        const int horiz_min_x = plate_range ? std::max(-ring, plate_range->min_x)     : -ring;
+        const int horiz_max_x = plate_range ? std::min(ring, plate_range->max_x)      :  ring;
+        const int vert_min_y  = plate_range ? std::max(-ring + 1, plate_range->min_y) : -ring + 1;
+        const int vert_max_y  = plate_range ? std::min(ring - 1, plate_range->max_y)  :  ring - 1;
+
+        // Top and bottom edges of the square ring (including corners).
+        for (int grid_y : {-ring, ring}) {
+            if (plate_range && (grid_y < plate_range->min_y || grid_y > plate_range->max_y))
+                continue;
+            for (int grid_x = horiz_min_x; grid_x <= horiz_max_x; ++grid_x)
+                consider_cell(grid_x, grid_y);
+        }
+
+        // Left and right edges of the square ring (excluding corners already visited above).
+        for (int grid_x : {-ring, ring}) {
+            if (plate_range && (grid_x < plate_range->min_x || grid_x > plate_range->max_x))
+                continue;
+            for (int grid_y = vert_min_y; grid_y <= vert_max_y; ++grid_y)
+                consider_cell(grid_x, grid_y);
+        }
+    }
+
+    // Turn the max-heap into ascending preference order (best cell first).
+    std::sort_heap(best_cells.begin(), best_cells.end(), is_preferred_cell);
+
+    std::vector<Vec2d> result;
+    result.reserve(best_cells.size());
+    for (const PlacementCell &cell : best_cells)
+        result.push_back(cell.position);
+    return result;
 }
 
 } // namespace
 
-float GLCanvas3D::get_placement_spacing()
+double GLCanvas3D::get_placement_spacing()
 {
-    const float arrange_spacing = get_arrange_settings().distance;
-    return arrange_spacing > 0.0f ? arrange_spacing : 1.0f;
+    const double arrange_spacing = get_arrange_settings().distance;
+    return arrange_spacing > 0.0 ? arrange_spacing : 1.0;
 }
 
-std::vector<Vec2f> GLCanvas3D::get_empty_cells(const Vec2f start_point,
-                                               const Vec2f object_size,
-                                               const float spacing,
-                                               const Vec2f grid_stride,
+std::vector<Vec2d> GLCanvas3D::get_empty_cells(const Vec2d& start_point,
+                                               const Vec2d& object_size,
+                                               const double spacing,
+                                               const size_t max_count,
                                                const std::vector<const ModelInstance*>& excluded_instances,
                                                const std::vector<BoundingBoxf>& footprints,
                                                PartPlate *target_plate)
 {
-    if (object_size(0) <= 0.0f || object_size(1) <= 0.0f)
+    if (max_count == 0 || object_size.x() <= 0.0 || object_size.y() <= 0.0)
         return {};
 
-    const float safe_spacing = std::max(0.0f, spacing);
-    const Vec2f coarse_stride(object_size(0) + safe_spacing, object_size(1) + safe_spacing);
-    const Vec2f stride(grid_stride(0) > 0.0f ? grid_stride(0) : coarse_stride(0),
-                       grid_stride(1) > 0.0f ? grid_stride(1) : coarse_stride(1));
-
-    PartPlate *plate = target_plate != nullptr
-        ? target_plate
-        : wxGetApp().plater()->get_partplate_list().get_curr_plate();
-    if (plate == nullptr)
+    const std::optional<BoundingBoxf> plate_bbox = get_plate_bounds_2d(target_plate);
+    if (!plate_bbox)
         return {};
 
-    const BoundingBoxf3 build_volume = plate->get_build_volume();
-    const BoundingBoxf plate_bbox(Vec2d(build_volume.min.x(), build_volume.min.y()),
-                                  Vec2d(build_volume.max.x(), build_volume.max.y()));
-
-    const double bound_half_x = object_size(0) * 0.5;
-    const double bound_half_y = object_size(1) * 0.5;
-    if (plate_bbox.min.x() + bound_half_x > plate_bbox.max.x() - bound_half_x ||
-        plate_bbox.min.y() + bound_half_y > plate_bbox.max.y() - bound_half_y)
+    const double safe_spacing = std::max(0.0, spacing);
+    const Vec2d stride(object_size.x() + safe_spacing, object_size.y() + safe_spacing);
+    const std::optional<PlateGridRange> plate_range = compute_plate_grid_range(*plate_bbox, start_point, object_size, stride);
+    if (!plate_range)
         return {};
 
-    const int min_ix = static_cast<int>(std::ceil((plate_bbox.min.x() + bound_half_x - start_point.x()) / stride(0)));
-    const int max_ix = static_cast<int>(std::floor((plate_bbox.max.x() - bound_half_x - start_point.x()) / stride(0)));
-    const int min_iy = static_cast<int>(std::ceil((plate_bbox.min.y() + bound_half_y - start_point.y()) / stride(1)));
-    const int max_iy = static_cast<int>(std::floor((plate_bbox.max.y() - bound_half_y - start_point.y()) / stride(1)));
-    if (min_ix > max_ix || min_iy > max_iy)
-        return {};
-
-    const std::vector<BoundingBoxf> occupied_boxes    = collect_occupied_boxes(m_model, excluded_instances, plate_bbox);
-    const std::vector<BoundingBoxf> footprints_with_margins = build_footprints_with_margins(object_size, safe_spacing, footprints);
-
-    std::vector<Vec2f> cells;
-    for (int ix = min_ix; ix <= max_ix; ++ix) {
-        const double x = start_point.x() + ix * static_cast<double>(stride(0));
-        for (int iy = min_iy; iy <= max_iy; ++iy) {
-            const double y = start_point.y() + iy * static_cast<double>(stride(1));
-            if (!position_overlaps(Vec2d(x, y), footprints_with_margins, occupied_boxes))
-                cells.emplace_back(static_cast<float>(x), static_cast<float>(y));
-        }
-    }
-
-    std::sort(cells.begin(), cells.end(), [start_point](const Vec2f &cell1, const Vec2f &cell2) {
-        return (cell1 - start_point).squaredNorm() < (cell2 - start_point).squaredNorm();
-    });
-
-    return cells;
+    const std::vector<BoundingBoxf> occupied_boxes = collect_occupied_boxes_with_spacing(m_model, safe_spacing, excluded_instances, plate_bbox);
+    return find_empty_cells_in_rings(start_point, stride, max_count, object_size, footprints, occupied_boxes, plate_range);
 }
 
-std::optional<Vec2f> GLCanvas3D::get_nearest_empty_cell(const Vec2f start_point,
-                                                        const Vec2f object_size,
-                                                        const float spacing,
+std::optional<Vec2d> GLCanvas3D::get_nearest_empty_cell(const Vec2d& start_point,
+                                                        const Vec2d& object_size,
+                                                        const double spacing,
                                                         const std::vector<const ModelInstance*>& excluded_instances,
                                                         const std::vector<BoundingBoxf>& footprints,
                                                         PartPlate *target_plate)
 {
-    std::vector<Vec2f> empty_cells = get_empty_cells(start_point, object_size, spacing, {0, 0}, excluded_instances, footprints, target_plate);
-    if (empty_cells.empty()) {
-        const float safe_spacing = std::max(0.0f, spacing);
-        const Vec2f coarse_stride_2d(object_size(0) + safe_spacing, object_size(1) + safe_spacing);
-        const float fine_stride = std::max(5.0f, static_cast<float>(get_size_proportional_to_max_bed_size(0.02)));
-        if (coarse_stride_2d(0) > fine_stride || coarse_stride_2d(1) > fine_stride) {
-            const Vec2f fine_stride_2d(std::max(1.0f, std::min(coarse_stride_2d(0), fine_stride)),
-                                       std::max(1.0f, std::min(coarse_stride_2d(1), fine_stride)));
-            empty_cells = get_empty_cells(start_point, object_size, spacing, fine_stride_2d, excluded_instances, footprints, target_plate);
-        }
-    }
-    if (!empty_cells.empty())
-        return empty_cells.front();
+    if (object_size.x() <= 0.0 || object_size.y() <= 0.0)
+        return std::nullopt;
 
+    const std::optional<BoundingBoxf> plate_bbox = get_plate_bounds_2d(target_plate);
+    if (!plate_bbox || !object_fits_on_plate(*plate_bbox, object_size))
+        return std::nullopt;
+
+    const double safe_spacing = std::max(0.0, spacing);
+    const std::vector<BoundingBoxf> occupied_boxes = collect_occupied_boxes_with_spacing(m_model, safe_spacing, excluded_instances, plate_bbox);
+
+    const Vec2d coarse_stride(object_size.x() + safe_spacing, object_size.y() + safe_spacing);
+    if (const std::optional<PlateGridRange> coarse_range = compute_plate_grid_range(*plate_bbox, start_point, object_size, coarse_stride)) {
+        const std::vector<Vec2d> cells = find_empty_cells_in_rings(start_point, coarse_stride, 1, object_size, footprints, occupied_boxes, coarse_range);
+        if (!cells.empty())
+            return cells.front();
+    }
+
+    // Coarse grid found no free cell (e.g. an existing object is shifted off-grid); retry on a finer grid.
+    const double fine_step = std::max(5.0, get_size_proportional_to_max_bed_size(0.02));
+    if (coarse_stride.x() <= fine_step && coarse_stride.y() <= fine_step)
+        return std::nullopt;
+
+    const Vec2d fine_stride(std::max(1.0, std::min(coarse_stride.x(), fine_step)),
+                            std::max(1.0, std::min(coarse_stride.y(), fine_step)));
+    if (const std::optional<PlateGridRange> fine_range = compute_plate_grid_range(*plate_bbox, start_point, object_size, fine_stride)) {
+        const std::vector<Vec2d> cells = find_empty_cells_in_rings(start_point, fine_stride, 1, object_size, footprints, occupied_boxes, fine_range);
+        if (!cells.empty())
+            return cells.front();
+    }
     return std::nullopt;
 }
 
-std::vector<Vec2f> GLCanvas3D::get_empty_cells_around(const Vec2f start_point,
-                                                      const Vec2f object_size,
-                                                      const float spacing,
+std::vector<Vec2d> GLCanvas3D::get_empty_cells_around(const Vec2d& start_point,
+                                                      const Vec2d& object_size,
+                                                      const double spacing,
                                                       const size_t max_count,
                                                       const std::vector<const ModelInstance*>& excluded_instances,
                                                       const std::vector<BoundingBoxf>& footprints,
                                                       const bool avoid_plates)
 {
-    if (max_count == 0 || object_size(0) <= 0.0f || object_size(1) <= 0.0f)
+    if (max_count == 0 || object_size.x() <= 0.0 || object_size.y() <= 0.0)
         return {};
 
-    const float safe_spacing = std::max(0.0f, spacing);
-    const Vec2f stride_2d(object_size(0) + safe_spacing, object_size(1) + safe_spacing);
+    const double safe_spacing = std::max(0.0, spacing);
+    const Vec2d stride(object_size.x() + safe_spacing, object_size.y() + safe_spacing);
 
-    std::vector<BoundingBoxf> occupied_boxes = collect_occupied_boxes(m_model, excluded_instances);
+    std::vector<BoundingBoxf> occupied_boxes = collect_occupied_boxes_with_spacing(m_model, safe_spacing, excluded_instances);
     if (avoid_plates) {
+        // Plate boundaries do not get spacing margin, so off-plate objects may sit flush outside a plate.
         PartPlateList& plates = wxGetApp().plater()->get_partplate_list();
         for (int i = 0; i < plates.get_plate_count(); ++i) {
             if (PartPlate *plate = plates.get_plate(i)) {
@@ -7297,33 +7450,7 @@ std::vector<Vec2f> GLCanvas3D::get_empty_cells_around(const Vec2f start_point,
         }
     }
 
-    const std::vector<BoundingBoxf> footprints_with_margins = build_footprints_with_margins(object_size, safe_spacing, footprints);
-
-    std::vector<Vec2f> cells;
-    cells.reserve(max_count);
-    for (int radius = 1; cells.size() < max_count; ++radius) {
-        std::vector<Vec2f> ring;
-        for (int ix = -radius; ix <= radius; ++ix) {
-            for (int iy = -radius; iy <= radius; ++iy) {
-                if (std::abs(ix) != radius && std::abs(iy) != radius)
-                    continue;
-                const double x = start_point.x() + ix * static_cast<double>(stride_2d(0));
-                const double y = start_point.y() + iy * static_cast<double>(stride_2d(1));
-                if (!position_overlaps(Vec2d(x, y), footprints_with_margins, occupied_boxes))
-                    ring.emplace_back(static_cast<float>(x), static_cast<float>(y));
-            }
-        }
-        std::sort(ring.begin(), ring.end(), [start_point](const Vec2f &a, const Vec2f &b) {
-            return (a - start_point).squaredNorm() < (b - start_point).squaredNorm();
-        });
-        for (const Vec2f &cell : ring) {
-            cells.push_back(cell);
-            if (cells.size() == max_count)
-                break;
-        }
-    }
-
-    return cells;
+    return find_empty_cells_in_rings(start_point, stride, max_count, object_size, footprints, occupied_boxes, std::nullopt);
 }
 
 void GLCanvas3D::set_cursor(ECursorType type)

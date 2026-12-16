@@ -26,6 +26,7 @@
 #include <memory>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "GLToolbar.hpp"
@@ -1567,34 +1568,34 @@ public:
 
     double get_size_proportional_to_max_bed_size(double factor) const;
 
-    float get_placement_spacing();
+    double get_placement_spacing();
 
-    // ORCA: Get empty cells on target_plate (or the current plate if null) sorted by distance from start_point.
-    // step is the unscaled x,y footprint of the object/group to place.
-    // grid_stride defaults to step so returned cells are mutually non-overlapping.
+    // ORCA: Get up to max_count empty cells on target_plate (or the current plate if null),
+    // sorted by distance from start_point.
+    // object_size is the x,y footprint of the object/group to place.
     // When footprints is non-empty, each box (relative to the group center) is tested individually
-    // instead of treating the full step rectangle as solid.
-    std::vector<Vec2f> get_empty_cells(const Vec2f start_point,
-                                       const Vec2f object_size = {10, 10},
-                                       float spacing = 1.0f,
-                                       const Vec2f grid_stride = {0, 0},
+    // instead of treating the full object_size rectangle as solid.
+    std::vector<Vec2d> get_empty_cells(const Vec2d& start_point,
+                                       const Vec2d& object_size = {10., 10.},
+                                       double spacing = 1.0,
+                                       size_t max_count = std::numeric_limits<size_t>::max(),
                                        const std::vector<const ModelInstance*>& excluded_instances = {},
                                        const std::vector<BoundingBoxf>& footprints = {},
                                        PartPlate *target_plate = nullptr);
     
     // Get the nearest empty cell on target_plate (or the current plate if null)
-    std::optional<Vec2f> get_nearest_empty_cell(const Vec2f start_point,
-                                                const Vec2f object_size = {10, 10},
-                                                float spacing = 1.0f,
+    std::optional<Vec2d> get_nearest_empty_cell(const Vec2d& start_point,
+                                                const Vec2d& object_size = {10., 10.},
+                                                double spacing = 1.0,
                                                 const std::vector<const ModelInstance*>& excluded_instances = {},
                                                 const std::vector<BoundingBoxf>& footprints = {},
                                                 PartPlate *target_plate = nullptr);
 
     // ORCA: Get empty cells around start_point, sorted by distance from it, up to max_count.
     // Not restricted to plates, intended to be used to place objects outside of plates.
-    std::vector<Vec2f> get_empty_cells_around(const Vec2f start_point,
-                                              const Vec2f object_size,
-                                              float spacing,
+    std::vector<Vec2d> get_empty_cells_around(const Vec2d& start_point,
+                                              const Vec2d& object_size,
+                                              double spacing,
                                               size_t max_count = 1,
                                               const std::vector<const ModelInstance*>& excluded_instances = {},
                                               const std::vector<BoundingBoxf>& footprints = {},

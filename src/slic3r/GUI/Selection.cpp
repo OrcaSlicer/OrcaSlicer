@@ -3397,27 +3397,27 @@ void Selection::paste_objects_from_clipboard(PasteObjectMode mode)
     } else {
         // Determine placement values relative to bbox_all.center()
         GLCanvas3D* canvas = wxGetApp().plater()->canvas3D();
-        const float spacing = canvas->get_placement_spacing();
-        const Vec2f object_size(bbox_all.size()(0), bbox_all.size()(1));
+        const double spacing = canvas->get_placement_spacing();
+        const Vec2d object_size(bbox_all.size()(0), bbox_all.size()(1));
         const Vec2d center_2d(bbox_all.center().x(), bbox_all.center().y());
         for (BoundingBoxf &fp : footprints) {
             fp.min -= center_2d;
             fp.max -= center_2d;
         }
 
-        const Vec2f start_2d(start_point.x(), start_point.y());
-        Vec2f target_2d = start_2d;
+        const Vec2d start_2d(start_point.x(), start_point.y());
+        Vec2d target_2d = start_2d;
 
         if (target_plate == nullptr) {
-            const std::vector<Vec2f> cells = canvas->get_empty_cells_around(start_2d, object_size, spacing, 1, {}, footprints);
+            const std::vector<Vec2d> cells = canvas->get_empty_cells_around(start_2d, object_size, spacing, 1, {}, footprints);
             if (!cells.empty())
                 target_2d = cells.front();
-        } else if (const std::optional<Vec2f> empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {}, footprints, target_plate)) {
+        } else if (const std::optional<Vec2d> empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, {}, footprints, target_plate)) {
             target_2d = *empty_cell;
         } else {
             const int step_idx = m_clipboard.next_fallback_step(target_plate_idx);
-            const float offset = static_cast<float>(canvas->get_size_proportional_to_max_bed_size(0.1)) * step_idx;
-            target_2d = start_2d + Vec2f(offset, offset);
+            const double offset = canvas->get_size_proportional_to_max_bed_size(0.1) * step_idx;
+            target_2d = start_2d + Vec2d(offset, offset);
         }
 
         delta = Vec3d(target_2d.x() - bbox_all.center().x(),

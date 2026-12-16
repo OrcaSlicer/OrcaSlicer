@@ -10943,7 +10943,7 @@ std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& mode
             ? to_2d(plate->get_build_volume().center())
             : this->bed.build_volume().bed_center();
         GLCanvas3D *canvas = view3D != nullptr ? view3D->get_canvas3d() : nullptr;
-        const float spacing = canvas != nullptr ? canvas->get_placement_spacing() : 1.0f;
+        const double spacing = canvas != nullptr ? canvas->get_placement_spacing() : 1.0;
 
         for (size_t i = 0; i < new_instances.size(); ++i) {
             ModelInstance *instance = new_instances[i];
@@ -10953,12 +10953,9 @@ std::vector<size_t> Plater::priv::load_model_objects(const ModelObjectPtrs& mode
 
             Vec2d target_xy = plate_center;
             if (canvas != nullptr && bbox.defined) {
-                const Vec2f object_size(static_cast<float>(bbox.size()(0)),
-                                        static_cast<float>(bbox.size()(1)));
+                const Vec2d object_size = to_2d(bbox.size());
                 const std::vector<const ModelInstance *> unplaced(new_instances.begin() + i, new_instances.end());
-                const Vec2f start_2d(static_cast<float>(plate_center.x()), static_cast<float>(plate_center.y()));
-                const Vec2f empty_cell = canvas->get_nearest_empty_cell(start_2d, object_size, spacing, unplaced).value_or(start_2d);
-                target_xy = Vec2d(empty_cell.x(), empty_cell.y());
+                target_xy = canvas->get_nearest_empty_cell(plate_center, object_size, spacing, unplaced).value_or(plate_center);
             }
 
             instance->set_offset({target_xy.x() + point_offset.x(),
@@ -20252,32 +20249,33 @@ void Plater::increase_instances(size_t num)
     int obj_idx = p->get_selected_object_idx();
 
     ModelObject* model_object = p->model.objects[obj_idx];
-    ModelInstance* model_instance = model_object->instances.back();
+    ModelInstance* model_instance = model_object->instances.front();
 
     bool was_one_instance = model_object->instances.size()==1;
 
-    // ORCA: calculate nearest empty cell on the instance's own plate (or around it if off-plate)
+    // ORCA: calculate nearest empty cell on the first instance's plate (or around it if off-plate)
     BoundingBoxf3 bbox = model_object->instance_convex_hull_bounding_box(model_instance);
-    int plate_idx = p->partplate_list.find_instance(obj_idx, static_cast<int>(model_object->instances.size()) - 1);
+    int plate_idx = p->partplate_list.find_instance(obj_idx, 0);
     if (plate_idx < 0 && bbox.defined)
         plate_idx = p->partplate_list.find_instance(bbox);
 
     PartPlate *plate = plate_idx >= 0 ? p->partplate_list.get_plate(plate_idx) : nullptr;
 
-    const Vec3d base_offset  = model_instance->get_offset();
-    const Vec3d point_offset = base_offset - bbox.center();
-    const Vec2f start_point(bbox.center().x(), bbox.center().y());
+    const Vec3d base_offset          = model_instance->get_offset();
+    const Vec3d fallback_base_offset = model_object->instances.back()->get_offset();
+    const Vec3d point_offset         = base_offset - bbox.center();
+    const Vec2d start_point          = to_2d(bbox.center());
 
     GLCanvas3D *canvas = canvas3D();
-    const float spacing = canvas->get_placement_spacing();
-    const Vec2f object_size(bbox.size()(0), bbox.size()(1));
+    const double spacing = canvas->get_placement_spacing();
+    const Vec2d object_size = to_2d(bbox.size());
     const double fallback_step = canvas->get_size_proportional_to_max_bed_size(0.1);
 
-    std::vector<Vec2f> empty_cells;
+    std::vector<Vec2d> empty_cells;
     if (plate == nullptr) {
         empty_cells = canvas->get_empty_cells_around(start_point, object_size, spacing, num);
     } else {
-        empty_cells = canvas->get_empty_cells(start_point, object_size, spacing, {0, 0}, {}, {}, plate);
+        empty_cells = canvas->get_empty_cells(start_point, object_size, spacing, num, {}, {}, plate);
     }
 
     for (size_t i = 0; i < num; i++) {
@@ -20289,7 +20287,7 @@ void Plater::increase_instances(size_t num)
                                base_offset(2));
         } else { // fallback (no free cell left)
             const double offset = fallback_step * ((i - empty_cells.size()) + 1);
-            offset_vec = base_offset + Vec3d(offset, offset, 0.0);
+            offset_vec = fallback_base_offset + Vec3d(offset, offset, 0.0);
         }
 
         // ORCA: Copy the whole transformation. Rebuilt from scale, rotation and mirror it loses a skew.
