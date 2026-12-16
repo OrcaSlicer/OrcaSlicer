@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-ASA @Namma ANA 600X",
+  "renamed_from": "Namma N-ASA @Namma ANA 600",
+  "inherits": "fdm_filament_asa",
+  "from": "system",
+  "setting_id": "513YIZkMMNQ6AEq1",
+  "filament_id": "OFWyeybP",
+  "instantiation": "true",
+  "pressure_advance": ["0.01"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}
