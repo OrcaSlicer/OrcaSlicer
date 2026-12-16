@@ -5260,8 +5260,8 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     if (extruder_num < 2)
         return physical_unprintables;
 
-    // A filament's line widths come from the nozzle filament_nozzle() gives it before grouping, so grouping may only
-    // move it to a tool with a nozzle of that diameter.
+    // A filament's line widths come from the diameter nozzle_diameter_for_filament() gives it before grouping, so
+    // grouping may only move it to a tool with a nozzle of that diameter.
     const std::shared_ptr<const MachineTopology> topology = this->topology();
     const bool keeps_diameter = this->filament_map_assigns_tools() && !topology->nozzles.empty();
     auto tool_has_diameter = [&topology](int tool, double diameter) {

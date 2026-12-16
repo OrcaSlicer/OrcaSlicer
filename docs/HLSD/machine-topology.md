@@ -154,7 +154,7 @@ The topology holds what the printer is, not what a print does with it or how lon
   builds its nozzle list. It has the same one-entry-per-nozzle shape, so it can sit beside them as live state.
 - The settings hold one nozzle diameter and flow type per tool, so every nozzle on a rack gets the tool's.
 - Every nozzle on a tool prints the filament the tool holds. A rack whose nozzles keep their own filament, such as
-  the H3C's, has no description yet, so its capacity is per tool.
+  the H3C's, is described as one tool, so its capacity is per tool.
 - `filament_printable` has one bit per extruder. A value with no bit past the second, such as the default 3, leaves
   every extruder past the second printable.
 - The per-layer regroup (`is_dynamic_group_reorder()`) is written for two extruders, and only Bambu printers take

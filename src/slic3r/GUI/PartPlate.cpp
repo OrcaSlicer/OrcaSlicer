@@ -3544,7 +3544,7 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
 
     const std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
-    // The print the slicing uses answers for every plate, as they share the printer.
+    // All plates share one printer, so the current plate's print gives the same result as this plate's.
     const bool assigns_tools =
         m_plater != nullptr && m_plater->get_partplate_list().get_current_fff_print().filament_map_assigns_tools();
     const bool automatic = is_auto_filament_map_mode(map_mode);

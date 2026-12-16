@@ -1408,7 +1408,8 @@ public:
     {
         return takes_filament_mapping() && !m_config.single_extruder_multi_material.value && topology()->tools.size() > 1;
     }
-    // The diameter and flow type of the nozzle that prints a filament (1-based), with the diameter the line widths use.
+    // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
+    // nozzle_diameter_for_filament(), which the line widths use.
     NozzleKind filament_nozzle(int filament_id) const
     {
         const bool assigns_tools = filament_map_assigns_tools();

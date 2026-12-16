@@ -175,7 +175,7 @@ std::string slice_fixture(const GroupingFixture &fixture, Print &print, const Re
     bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = flush_matrix(fixture.filaments, extruders);
     bundle.extruder_ams_counts.assign(size_t(extruders), fixture.ams_units ? std::map<int, int>{{1, 0}, {4, 1}} : std::map<int, int>{});
 
-    // As the plater does: Print::apply() applies the extruders itself.
+    // Leaves the extruders to Print::apply(), as the plater does.
     DynamicPrintConfig config = bundle.full_config(false);
     // The prime tower goes in the front left corner, clear of the objects.
     const BoundingBoxf bed = BoundingBoxf(config.option<ConfigOptionPoints>("printable_area")->values);
