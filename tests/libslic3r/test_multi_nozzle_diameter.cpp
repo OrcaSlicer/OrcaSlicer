@@ -171,3 +171,37 @@ TEST_CASE("A synced rack reports the filament sizes no installed hotend has", "[
     CHECK(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {1}).empty());
     REQUIRE(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {0, 1}).size() == 1);
 }
+
+TEST_CASE("A synced rack puts each hotend at the address the printer reports", "[MultiNozzle]")
+{
+    using Hotend = MultiNozzleUtils::ReportedRackHotend;
+
+    SECTION("an H3C with two empty docks keeps every hotend at its address") {
+        // As an H3C reports it: the toolhead's hotend at address 0, the docks at 1..8. Docks 2 and 5 are empty.
+        std::vector<Hotend> hotends;
+        for (int dock : {1, 3, 4, 6, 7, 8})
+            hotends.push_back({false, dock, dock});
+        hotends.push_back({true, 0, 0});
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
+        CHECK(placed == std::vector<int>{6, 0, -1, 1, 2, -1, 3, 4, 5});
+    }
+
+    SECTION("a reported address wins over the hotend id") {
+        // The rack hotend with id 3 reports address 6, and the toolhead's hotend reports address 4.
+        std::vector<Hotend> hotends = {{false, 1, 1}, {false, 3, 6}, {true, 0, 4}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
+        CHECK(placed == std::vector<int>{-1, 0, -1, -1, 2, -1, 1, -1, -1});
+    }
+
+    SECTION("without addresses the toolhead's hotend takes the first vacant dock") {
+        std::vector<Hotend> hotends = {{false, 1, std::nullopt}, {false, 3, std::nullopt}, {true, 0, std::nullopt}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 4);
+        CHECK(placed == std::vector<int>{2, 0, -1, 1});
+    }
+
+    SECTION("hotends outside the rack are left out") {
+        std::vector<Hotend> hotends = {{false, 12, std::nullopt}, {true, 0, 9}, {false, 1, 1}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 3);
+        CHECK(placed == std::vector<int>{1, 2, -1});
+    }
+}

@@ -2378,32 +2378,38 @@ void Sidebar::priv::update_extruder_separator_icon(bool show, bool ready)
         m_panel_printer_content->Refresh();
 }
 
-// The hotends installed in a printer's rack, as per-slot rack keys. Rack nozzles sit at their rack
-// position; the hotend on the toolhead takes the first vacant position, the one it was picked from.
-// Slots the printer reports no size for count as empty. Empty when the printer has no rack.
+// The hotends installed in a printer's rack, as per-slot rack keys. Each hotend sits at the address
+// the printer reports (on the H3C 0 for the toolhead, 1..8 for the docks), as in Bambu Studio.
+// Printers that report no address keep the rack nozzle id, and the toolhead's hotend takes the first
+// vacant position. Slots the printer reports no size for count as empty. Empty when the printer has
+// no rack.
 static MultiNozzleRackSlots collect_multi_nozzle_rack_from_machine(MachineObject *obj, int slot_count)
 {
     MultiNozzleRackSlots rack;
     if (obj == nullptr || obj->GetNozzleSystem() == nullptr || slot_count < 2)
         return rack;
     const DevNozzleSystem *nozzle_system = obj->GetNozzleSystem();
-    std::vector<std::optional<DevNozzle>> placed(static_cast<size_t>(slot_count));
-    for (const auto &[id, nozzle] : nozzle_system->GetRackNozzles())
-        if (!nozzle.IsEmpty() && nozzle.GetNozzleId() >= 0 && nozzle.GetNozzleId() < slot_count)
-            placed[size_t(nozzle.GetNozzleId())] = nozzle;
     if (nozzle_system->GetRackNozzles().empty())
         return rack;
-    for (const auto &[id, nozzle] : nozzle_system->GetExtNozzles()) {
+    std::vector<DevNozzle>                            reported;
+    std::vector<MultiNozzleUtils::ReportedRackHotend> hotends;
+    const auto report = [&reported, &hotends](const DevNozzle &nozzle, bool on_toolhead) {
         if (nozzle.IsEmpty())
-            continue;
-        auto vacant = std::find_if(placed.begin(), placed.end(), [](const std::optional<DevNozzle> &slot) { return !slot.has_value(); });
-        if (vacant != placed.end())
-            *vacant = nozzle;
-    }
+            return;
+        reported.emplace_back(nozzle);
+        hotends.push_back({on_toolhead, nozzle.GetNozzleId(), nozzle.GetAddrId()});
+    };
+    for (const auto &[id, nozzle] : nozzle_system->GetRackNozzles())
+        report(nozzle, false);
+    for (const auto &[id, nozzle] : nozzle_system->GetExtNozzles())
+        report(nozzle, true);
+    const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, slot_count);
     int installed = 0;
     for (size_t slot = 0; slot < placed.size(); ++slot) {
-        const std::optional<DevNozzle> &nozzle = placed[slot];
-        if (!nozzle || nozzle->GetNozzleDiameter() <= 0.f || nozzle->IsUnknown() || !nozzle->IsNormal())
+        if (placed[slot] < 0)
+            continue;
+        const DevNozzle *nozzle = &reported[size_t(placed[slot])];
+        if (nozzle->GetNozzleDiameter() <= 0.f || nozzle->IsUnknown() || !nozzle->IsNormal())
             continue;
         rack.volume_types.emplace_back(int(DevNozzle::ToNozzleVolumeType(nozzle->GetNozzleFlowType())));
         rack.diameters.emplace_back(std::round(double(nozzle->GetNozzleDiameter()) * 100.) / 100.);
