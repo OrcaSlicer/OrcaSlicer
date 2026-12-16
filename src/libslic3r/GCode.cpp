@@ -4787,12 +4787,13 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
                 m_wipe_tower->set_wipe_tower_bbx(print.get_wipe_tower_bbx());
                 m_wipe_tower->set_rib_offset(print.get_rib_offset());
                 const bool prime_extruders = wipe_tower_type == WipeTowerType::Type2 && print.config().single_extruder_multi_material_priming;
-                const std::vector<WipeTower::ToolChangeResult> &priming = *print.wipe_tower_data().priming;
+                // Only the Type 2 tower fills priming; the Type 1 tower leaves it null.
+                const std::vector<WipeTower::ToolChangeResult> *priming = print.wipe_tower_data().priming.get();
                 // Orca: travel to the priming area at the height the start G-code left the head, then lower.
                 // Lowering first dragged the nozzle across the bed, through any start G-code purge line.
-                if (prime_extruders && !priming.empty()) {
+                if (prime_extruders && priming != nullptr && !priming->empty()) {
                     const Vec3d plate_origin = print.get_plate_origin();
-                    file.write(m_writer.travel_to_xy(priming.front().tool_change_start_pos.cast<double>() + Vec2d(plate_origin.x(), plate_origin.y()),
+                    file.write(m_writer.travel_to_xy(priming->front().tool_change_start_pos.cast<double>() + Vec2d(plate_origin.x(), plate_origin.y()),
                                                      "Move to the priming start"));
                 }
                 //BBS
