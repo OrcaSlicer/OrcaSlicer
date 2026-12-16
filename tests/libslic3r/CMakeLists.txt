@@ -33,12 +33,16 @@ add_executable(${_TEST_NAME}_tests
     test_cut.cpp
     test_config.cpp
     test_config_variant_expansion.cpp
+    test_fuzzy_skin.cpp
     test_locales_utils.cpp
     test_drc.cpp
+    test_drop_oldest_queue.cpp
+    test_frame_pacer.cpp
     test_gcodereader.cpp
     test_toolordering_nozzle_group.cpp
     test_parallel_for_first_error.cpp
     test_parallel_resolve.cpp
+    test_printconfigcardinality.cpp
     test_preset_bundle_loading.cpp
     test_preset_collection.cpp
     test_printer_asset_ref.cpp
@@ -69,6 +73,7 @@ add_executable(${_TEST_NAME}_tests
     test_placeholder_parser.cpp
     test_png_read_write.cpp
     test_polygon.cpp
+    test_portable_random.cpp
     test_mutable_polygon.cpp
     test_mutable_priority_queue.cpp
     test_minimum_spanning_tree.cpp
@@ -82,6 +87,7 @@ add_executable(${_TEST_NAME}_tests
     test_meshboolean.cpp
     test_mesh_repair.cpp
     test_trianglemesh_slicer.cpp
+    test_machine.cpp
     test_marchingsquares.cpp
     test_lay_on_face.cpp
     test_model.cpp

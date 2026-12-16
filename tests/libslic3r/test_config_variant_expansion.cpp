@@ -877,6 +877,19 @@ TEST_CASE("The device drying options are rebuilt as each filament's values in sl
     // a filament without the option takes the option's default
     set_filament_dev_options(config, {&two_values, &no_value});
     REQUIRE(config.option<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations")->values == std::vector<std::string>({"1", "0", ""}));
+
+    // Replacing filaments can move a boundary without changing the total number of values.
+    // A key kept from the project must keep both its values and its own boundaries.
+    set_filament_dev_options(config, {&one_value, &two_values}, {"filament_dev_ams_drying_temperature"});
+    const auto *counts = config.opt<ConfigOptionStrings>("filament_dev_value_count");
+    REQUIRE(counts != nullptr);
+    CHECK_THAT(counts->values, Catch::Matchers::UnorderedEquals(
+        std::vector<std::string>{"filament_dev_ams_drying_temperature:4,1", "filament_dev_ams_drying_ams_limitations:1,2"}));
+    CHECK(config.opt<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations")->values == std::vector<std::string>{"1", "1", "0"});
+
+    no_value.option<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations", true)->values.clear();
+    set_filament_dev_options(config, {&no_value, &two_values});
+    CHECK(config.opt<ConfigOptionStrings>("filament_dev_ams_drying_ams_limitations")->values == std::vector<std::string>{"", "1", "0"});
 }
 
 TEST_CASE("The mixed filament metadata is sized to the filament count", "[Config]")

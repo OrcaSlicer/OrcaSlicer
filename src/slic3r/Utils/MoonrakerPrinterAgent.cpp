@@ -16,6 +16,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "../GUI/DeviceCore/DevStorage.h"
@@ -496,7 +497,9 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     }
 
     // Upload only, don't start print
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
+    if (!upload_gcode(file.path(), file.upload_name(params.project_name), directory,
+                      device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
 
@@ -534,11 +537,12 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     }
 
     const std::string upload_filename = file.upload_name(params.project_name);
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
 
     // Upload file
     if (update_fn)
         update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
-    if (!upload_gcode(file.path(), upload_filename, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    if (!upload_gcode(file.path(), upload_filename, directory, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
     }
 
@@ -549,7 +553,8 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
-    if (!print_uploaded_file(params, upload_filename)) {
+    const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
+    if (!print_uploaded_file(params, remote_path)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
@@ -560,8 +565,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
 {
-    // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
-    return send_gcode_sync(device_info.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
+    // Let Moonraker handle print startup, including printer-specific preparation.
+    std::string response;
+    return send_jsonrpc_command(device_info.base_url, device_info.api_key,
+                                nlohmann::json{{"filename", filename}}, response);
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -637,7 +644,8 @@ int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays)
+void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                                              const AmsTrayData* external_spool)
 {
 
     // Look up MachineObject via DeviceManager
@@ -657,6 +665,32 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Calculate ams_exist_bits and tray_exist_bits
     unsigned long ams_exist_bits = 0;
     unsigned long tray_exist_bits = 0;
+
+    // The filament fields of a tray, or of the external spool, that holds a spool
+    const auto add_loaded_tray = [](nlohmann::json& tray_json, const AmsTrayData& tray) {
+        tray_json["tray_info_idx"] = tray.tray_info_idx;
+        tray_json["tray_type"] = tray.tray_type;
+        tray_json["tray_color"] = normalize_color_value(tray.tray_color);
+        // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
+        const bool     multi = tray.tray_colors.size() > 1;
+        nlohmann::json cols  = nlohmann::json::array();
+        if (multi) {
+            for (const std::string& color : tray.tray_colors)
+                cols.push_back(normalize_color_value(color));
+        } else {
+            cols.push_back(tray_json["tray_color"]);
+        }
+        tray_json["cols"]  = cols;
+        tray_json["ctype"] = multi && tray.colors_gradient ? 0 : 1;
+
+        // Add temperature data if provided
+        if (tray.bed_temp > 0) {
+            tray_json["bed_temp"] = std::to_string(tray.bed_temp);
+        }
+        if (tray.nozzle_temp > 0) {
+            tray_json["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
+        }
+    };
 
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
         ams_exist_bits |= (1 << ams_id);
@@ -689,28 +723,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
             if (tray && tray->has_filament) {
                 tray_exist_bits |= (1 << slot_index);
 
-                tray_json["tray_info_idx"] = tray->tray_info_idx;
-                tray_json["tray_type"] = tray->tray_type;
-                tray_json["tray_color"] = normalize_color_value(tray->tray_color);
-                // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
-                const bool     multi = tray->tray_colors.size() > 1;
-                nlohmann::json cols  = nlohmann::json::array();
-                if (multi) {
-                    for (const std::string& color : tray->tray_colors)
-                        cols.push_back(normalize_color_value(color));
-                } else {
-                    cols.push_back(tray_json["tray_color"]);
-                }
-                tray_json["cols"]  = cols;
-                tray_json["ctype"] = multi && tray->colors_gradient ? 0 : 1;
-
-                // Add temperature data if provided
-                if (tray->bed_temp > 0) {
-                    tray_json["bed_temp"] = std::to_string(tray->bed_temp);
-                }
-                if (tray->nozzle_temp > 0) {
-                    tray_json["nozzle_temp_max"] = std::to_string(tray->nozzle_temp);
-                }
+                add_loaded_tray(tray_json, *tray);
                 // A spool that resolved to no preset (the printer cannot name it, or no preset
                 // of its type is installed) gives the project no filament, so the sync keeps
                 // the project filament in that position as it does for an empty slot. The
@@ -748,6 +761,16 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Call the parser to populate DevFilaSystem
     DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << trays.size() << " trays";
+
+    // MachineObject always holds the main external spool, so it is replaced rather than added.
+    // An empty one keeps no filament, which the mapping dialog shows as an unknown spool.
+    if (external_spool && !obj->vt_slot.empty()) {
+        nlohmann::json vt_json = nlohmann::json::object();
+        vt_json["id"] = std::to_string(VIRTUAL_TRAY_MAIN_ID);
+        if (external_spool->has_filament)
+            add_loaded_tray(vt_json, *external_spool);
+        obj->vt_slot[0] = obj->parse_vt_tray(vt_json);
+    }
 
     // Set printer_type so update_sync_status() can match it against the preset's printer type.
     // Without this, the comparison fails and all sync badges are cleared.
@@ -2632,6 +2655,7 @@ void MoonrakerPrinterAgent::dispatch_message(const std::string& dev_id, const st
 
 bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
                                          const std::string& filename,
+                                         const std::string& directory,
                                          const std::string& base_url,
                                          const std::string& api_key,
                                          OnUpdateStatusFn   update_fn,
@@ -2653,6 +2677,11 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
         return false;
     }
 
+    if (!valid_upload_directory(directory)) {
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Invalid upload directory";
+        return false;
+    }
+
     // Sanitize filename to prevent path traversal attacks
     std::string safe_filename = sanitize_filename(filename);
 
@@ -2664,14 +2693,24 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
     if (!api_key.empty()) {
         http.header("X-Api-Key", api_key);
     }
+    if (!directory.empty())
+        http.form_add("path", directory);
     http.form_add("root", "gcodes") // Upload to gcodes directory
         .form_add("print", "false") // Don't auto-start print
         .form_add_file("file", source_path.string(), safe_filename)
         .timeout_connect(5)
         .timeout_max(300) // 5 minutes for large files
         .on_complete([&](std::string body, unsigned status) {
-            (void) body;
             (void) status;
+            // Do not start a possibly older file in the requested directory if the server ignored it.
+            if (!directory.empty()) {
+                const auto response = nlohmann::json::parse(body, nullptr, false);
+                if (!response.contains("item") || !response["item"].contains("path") ||
+                    response["item"]["path"] != directory + '/' + safe_filename) {
+                    http_error = "Server did not confirm the requested upload path";
+                    result = false;
+                }
+            }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
             BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Upload error: " << err << " HTTP " << status;

@@ -16,6 +16,7 @@
 #include <catch2/catch_all.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <slic3r/GUI/DeviceCore/DevConfig.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <slic3r/GUI/Mcp/McpTools.hpp>
@@ -700,6 +701,35 @@ TEST_CASE("Selecting a preset migrates only the saved name of the same printer m
     const auto& saved = config.get_local_machines().at(machine.get_dev_id());
     CHECK(saved.printer_type == expected_model);
     CHECK(saved.printer_agent_id == owner);
+}
+
+TEST_CASE("Device capabilities allow chamber temperature display and optional external spools", "[DeviceManager][integration]")
+{
+    DevConfig config(nullptr);
+    CHECK_FALSE(config.SupportChamberTempDisplay());
+    CHECK_FALSE(config.SupportChamberTempDisplayExplicit());
+    CHECK(config.SupportExternalSpool());
+
+    // An enclosure does not imply a chamber temperature sensor (e.g. P1S).
+    config.ParseConfig(json{{"support_chamber", true}});
+    CHECK(config.SupportChamberTempDisplay());
+    CHECK_FALSE(config.SupportChamberTempDisplayExplicit());
+
+    config.ParseConfig(json{{"support_chamber_temp_display", true}, {"support_external_spool", false}});
+    CHECK(config.SupportChamberTempDisplay());
+    CHECK(config.SupportChamberTempDisplayExplicit());
+    CHECK_FALSE(config.SupportExternalSpool());
+
+    // Partial status updates must not reset advertised capabilities.
+    config.ParseConfig(json::object());
+    CHECK(config.SupportChamberTempDisplay());
+    CHECK(config.SupportChamberTempDisplayExplicit());
+    CHECK_FALSE(config.SupportExternalSpool());
+
+    config.ParseConfig(json{{"support_chamber_temp_display", false}, {"support_external_spool", true}});
+    CHECK_FALSE(config.SupportChamberTempDisplay());
+    CHECK_FALSE(config.SupportChamberTempDisplayExplicit());
+    CHECK(config.SupportExternalSpool());
 }
 
 TEST_CASE("A print host reuses another dev_id's entry for its address only from the active agent", "[DeviceManager][integration]")
