@@ -50,6 +50,7 @@
         "Prusa Polymers"
     ],
     "hot_plate_temp": "110",
+    "textured_plate_temp": "110",
     "overhang_fan_speed": "20",
     "slow_down_layer_time": "10",
     "slow_down_min_speed": "15"
