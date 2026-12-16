@@ -86,11 +86,8 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     }};
     def.ranges       = libvgcode::DEFAULT_RANGES_COLORS;
 
-    // DEUTAN: starts as the default set and changes what it needs to
+    // DEUTAN: green weakness
     /////////////////////////////////////////////////////////
-    // Brushes and overhang: stay apart with protanopia and deuteranopia, also where a brush covers an overhang
-    // Pairs: blue and green, as yellow is taken by the grabber of the cut gizmo
-    // Ranges: no two stops look alike with protanopia, deuteranopia or tritanopia
     UIColors& deutan = sets[size_t(UIColorSet::Deutan)];
     deutan              = def;
     deutan.axes         = {{
@@ -120,11 +117,27 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         "#AA2E37"  // reddish
     });
 
-    // TRITAN: starts as the default set and changes what it needs to
+    // PROTAN: Red weakness
     /////////////////////////////////////////////////////////
-    // Axes: red, green and a dark blue, as blue and green look alike with tritanopia
-    // Brushes and overhang: stay apart with tritanopia, also where a brush covers an overhang
-    // Pairs: the default cyan and magenta already stay apart
+    UIColors& protan = sets[size_t(UIColorSet::Protan)];
+    protan              = def;
+    protan.axes         = {{
+        rgba("#FF5A87"),                         // X
+        rgba(is_dark ? "#B6FF00" : "#5EA600"),   // Y
+        rgba("#0075FF")                          // Z
+    }};
+    protan.enforcer     = rgba("#78FF00");
+    protan.blocker      = rgba("#A9000A");
+    protan.overhang     = rgb("#00729B");
+    protan.measure_pair = {{
+        rgba("#0070D2"), // selected_1st_color
+        rgba("#0FAD4E")  // selected_2nd_color
+    }};
+    protan.cut_pair     = deutan.measure_pair;
+    protan.ranges       = deutan.ranges;
+
+    // TRITAN: blue weakness
+    /////////////////////////////////////////////////////////
     UIColors& tritan = sets[size_t(UIColorSet::Tritan)];
     tritan              = def;
     tritan.axes         = {{
@@ -151,7 +164,7 @@ const UIColors& ui_colors()    { return (s_ui_dark_mode ? UI_COLORS_DARK : UI_CO
 void            set_ui_dark_mode(bool is_dark) { s_ui_dark_mode = is_dark; }
 
 // ORCA: the names the preference stores the sets with, in the order of UIColorSet
-static const std::array<const char*, size_t(UIColorSet::Count)> UI_COLOR_SET_NAMES = {{ "default", "deutan", "tritan" }};
+static const std::array<const char*, size_t(UIColorSet::Count)> UI_COLOR_SET_NAMES = {{ "default", "deutan", "protan", "tritan" }};
 
 void set_ui_color_set(const std::string& name)
 {
