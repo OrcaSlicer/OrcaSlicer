@@ -1606,7 +1606,7 @@ static DynamicPrintConfig tower_arrival_config(bool semm, bool ramming)
     return config;
 }
 
-// For each filament change, the E moves from the head's arrival at the tower to the change, with
+// For each filament change, the E-only moves from the head's arrival at the tower to the change, with
 // G10 and G11 as one millimetre of retraction and priming.
 static std::vector<std::vector<double>> e_moves_from_tower_arrival_to_change(const std::string &gcode)
 {
@@ -1631,7 +1631,7 @@ static std::vector<std::vector<double>> e_moves_from_tower_arrival_to_change(con
             moves.emplace_back(-1.);
         else if (line.cmd_is("G11"))
             moves.emplace_back(1.);
-        else if ((line.cmd_is("G0") || line.cmd_is("G1")) && line.has_e())
+        else if ((line.cmd_is("G0") || line.cmd_is("G1")) && line.has_e() && !line.has_x() && !line.has_y())
             moves.emplace_back(line.dist_E(self));
     });
     return changes;
@@ -1743,11 +1743,13 @@ TEST_CASE("Without sparse layers the head goes down to the tower retracted and p
     else
         CHECK(std::none_of(changes.begin(), changes.end(), primes));
 
-    // From the arrival at the tower to its first extrusion after the change: every move down is
-    // made retracted. Each tower extrusion above the short cube stays below the printed object, and
-    // the object prints at the Z of its layer.
-    double layer_z = 0., object_z = 0., retracted = 0.;
-    bool   in_tower = false, approaching = false, changed = false;
+    // From the arrival at the tower to the change, every move down is made with the tool retracted.
+    // Each tower extrusion above the short cube stays below the printed object, and the object
+    // prints at the Z of its layer.
+    double              layer_z = 0., object_z = 0.;
+    std::vector<double> retracted(2, 0.);
+    size_t              tool = 0;
+    bool                in_tower = false, approaching = false;
     size_t descents = 0, primed_descents = 0, off_layer_extrusions = 0;
     std::vector<std::pair<double, double>> tower_extrusions;
     GCodeReader parser;
@@ -1759,14 +1761,15 @@ TEST_CASE("Without sparse layers the head goes down to the tower retracted and p
             in_tower = raw.find("Prime tower") != std::string_view::npos;
         else if (raw.find("Travel to a Wipe Tower") != std::string_view::npos) {
             approaching = true;
-            changed     = false;
-        } else if (raw.rfind("; TOOLCHANGE_MARK", 0) == 0)
-            changed = true;
+        } else if (raw == "T0" || raw == "T1" || raw.rfind("T0 ", 0) == 0 || raw.rfind("T1 ", 0) == 0)
+            tool = size_t(raw[1] - '0');
+        else if (raw.rfind("; TOOLCHANGE_MARK", 0) == 0)
+            approaching = false;
         if (!line.cmd_is("G0") && !line.cmd_is("G1"))
             return;
         if (approaching && line.dist_Z(self) < -EPSILON) {
             ++descents;
-            if (retracted < EPSILON)
+            if (retracted[tool] < EPSILON)
                 ++primed_descents;
         }
         const double e = line.dist_E(self);
@@ -1777,13 +1780,12 @@ TEST_CASE("Without sparse layers the head goes down to the tower retracted and p
                 if (std::abs(self.z() - layer_z) > EPSILON)
                     ++off_layer_extrusions;
             } else {
-                approaching = approaching && !changed;
                 // Above the tall cube is the final unload, printed over the finished parts on purpose.
                 if (object_z > short_height + EPSILON && self.z() <= tall_height + EPSILON)
                     tower_extrusions.emplace_back(self.z(), object_z);
             }
         } else
-            retracted -= e;
+            retracted[tool] -= e;
     });
     CHECK(descents > 0);
     CHECK(primed_descents == 0);
