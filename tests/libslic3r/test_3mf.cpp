@@ -9,6 +9,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Format/STL.hpp"
@@ -3095,4 +3096,47 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
         CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
         CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
     }
+}
+
+TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
+{
+    const auto stored_object_name = [](const Machine &machine) {
+        ScopedTemporaryFile gcode(".gcode");
+        save_string_file(gcode.path(), "G1 X10 Y10 E1\n");
+
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->name        = "Cube";
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance();
+        ScopedTemporaryDir backup_dir("orca_machine_src");
+        model.set_backup_path(backup_dir.string());
+
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        cfg.set_deserialize_strict({ { "gcode_flavor", "klipper" } });
+        PlateData plate;
+        plate.plate_index     = 0;
+        plate.gcode_file      = gcode.string();
+        plate.is_sliced_valid = true;
+        plate.objects_and_instances.emplace_back(0, 0);
+        ScopedTemporaryFile file(".3mf");
+        const std::string   path = file.string();
+        StoreParams         sp;
+        sp.path     = path.c_str();
+        sp.model    = &model;
+        sp.config   = &cfg;
+        sp.machine  = machine;
+        sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+        sp.plate_data_list.push_back(&plate);
+        REQUIRE(store_bbs_3mf(sp));
+
+        std::string slice_info;
+        REQUIRE(read_cad_recipe_entry(path, slice_info, "Metadata/slice_info.config"));
+        const std::string name_attr = "name=\"";
+        const size_t      begin     = slice_info.find(name_attr, slice_info.find("<object "));
+        REQUIRE(begin != std::string::npos);
+        return slice_info.substr(begin + name_attr.size(), slice_info.find('"', begin + name_attr.size()) - begin - name_attr.size());
+    };
+    CHECK(stored_object_name(Machine::from_bambu_flag(false)) == "Cube_id_0_copy_0");
+    CHECK(stored_object_name(Machine::from_bambu_flag(true)) == "Cube");
 }

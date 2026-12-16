@@ -7,6 +7,7 @@
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -231,6 +232,8 @@ struct StoreParams
     std::vector<PlateBBoxData*> id_bboxes;
     BBLProject* project = nullptr;
     BBLProfile* profile = nullptr;
+    // The printer the project is for: it decides how slice_info names the objects.
+    Machine machine = Machine::from_bambu_flag(true);
 
     StoreParams() {}
 };

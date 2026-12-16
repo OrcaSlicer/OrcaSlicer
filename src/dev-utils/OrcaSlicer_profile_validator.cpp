@@ -38,6 +38,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -231,7 +232,7 @@ std::string slice_two_color_cube_and_export(DynamicPrintConfig cfg, bool is_bbl,
 
     Model  model;
     Print  print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     for (const Vec2d &cube_min : cube_mins) {
         TriangleMesh m = make_cube(10, 10, 10);
         m.translate(static_cast<float>(cube_min.x()), static_cast<float>(cube_min.y()), 0.f);
