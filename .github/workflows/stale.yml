@@ -23,6 +23,7 @@ concurrency:
 
 jobs:
   stale:
+    if: github.repository == 'OrcaSlicer/OrcaSlicer'
     runs-on: ubuntu-latest
     env:
       ISSUE_STALE_DAYS: 90

@@ -16209,8 +16209,8 @@ msgstr "所選的噴嘴溫度不相容。每種線材的噴嘴溫度都必須落
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "建議的噴嘴溫度範圍無效。下限必須低於上限。"
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "如果您仍想列印，可以在「偏好設定 / 控制 / 切片 / 移除混合溫度限制」中啟用該選項。"
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "如果您仍想列印，可以在「偏好設定 / 行為 / 準備 / 移除混合溫度限制」中啟用該選項。"
 
 msgid "No extrusions under current settings."
 msgstr "根據目前設定，不會進行任何列印。"

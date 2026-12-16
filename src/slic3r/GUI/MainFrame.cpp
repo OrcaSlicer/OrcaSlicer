@@ -1,4 +1,5 @@
 #include "MainFrame.hpp"
+#include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 
 #include <wx/event.h>
@@ -127,7 +128,6 @@
 #include "UnsavedChangesDialog.hpp"
 #include "PublishSettingsDialog.hpp"
 #include "MsgDialog.hpp"
-#include "RenamePrinterModelDialog.hpp"
 #include "Notebook.hpp"
 #include "GUI_Factories.hpp"
 #include "NotificationManager.hpp"
@@ -775,6 +775,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
     Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
         if (m_plater != nullptr && event.GetActive())
             m_plater->on_activate();
+        if (event.GetActive())
+            wxGetApp().request_subscriptions_fetch();
         event.Skip();
     });
 
@@ -1571,6 +1573,12 @@ void MainFrame::init_tabpanel() {
         //BBS
         wxWindow* panel = m_tabpanel->GetCurrentPage();
         //wxString page_text = m_tabpanel->GetPageText(sel);
+        // Leaving the Home tab with the cloud pane open: a bundle subscribed there never took the focus from
+        // the main window, so ask for it here. The old page comes from the event: the Home page shown at
+        // startup is never recorded in m_last_selected_tab.
+        if (const int old_sel = e.GetOldSelection(); old_sel != wxNOT_FOUND && m_tabpanel->GetPageName(size_t(old_sel)) == TAB_ID_HOME)
+            if (WebViewPanel* home = WebViewPanel::if_built(); home && home->cloud_mode_active())
+                wxGetApp().request_subscriptions_fetch();
         m_last_selected_tab = m_tabpanel->GetSelectedPageName();
         if (panel == m_plater) {
             if (m_last_selected_tab == TAB_ID_PREPARE) {
@@ -3348,10 +3356,6 @@ void MainFrame::init_menubar_as_editor()
             [this](wxCommandEvent&) { show_action_replay(); }, "", nullptr, []() { return true; }, this);
 
         fileMenu->AppendSeparator();
-// ORCA #12105: the "Add nozzle size" and "Rename printer (user presets)" actions live in the
-        // sidebar nozzle/printer dropdowns (see Plater.cpp and PlaterPresetComboBox), not the File menu.
-
-        fileMenu->AppendSeparator();
 
 #ifndef __APPLE__
         append_shortcut_item(fileMenu, Shortcut::Quit, false, _L("Quit"), wxString::Format(_L("Quit")),
@@ -3721,6 +3725,11 @@ void MainFrame::init_menubar_as_editor()
                 return panel != nullptr && panel->on_screen();
             },
             this);
+
+        append_menu_item(
+            viewMenu, wxID_ANY, _L("Customize Toolbar..."), _L("Choose which toolbar icons are shown and in what order."),
+            [this](wxCommandEvent&) { show_toolbar_customize_dialog(this); }, "", this,
+            [this]() { return m_plater != nullptr && m_plater->is_view3D_shown(); }, this);
 
         append_menu_item(
             viewMenu, wxID_ANY, _L("Reset Window Layout"), _L("Reset to default window layout"),
@@ -5003,42 +5012,6 @@ void MainFrame::show_sync_dialog()
 {
     SimpleEvent* evt = new SimpleEvent(EVT_SYNC_CLOUD_PRESET);
     wxQueueEvent(this, evt);
-}
-
-// ORCA #12105: rename a user printer model across all its nozzle variants. Invoked from the printer
-// dropdown's "Rename printer (user presets)" item (PlaterPresetComboBox). Validity (empty / spaces /
-// illegal chars / system-model collision / duplicate model) is enforced inline by the dialog, so
-// new_model is already safe here.
-void MainFrame::show_rename_printer_model_dialog()
-{
-    auto& printers = wxGetApp().preset_bundle->printers;
-    std::vector<std::string> models = printers.user_printer_models();
-    if (models.empty()) {
-        MessageDialog dlg(this, _L("There are no custom printer models to rename."),
-            _L("Rename Printer Model"), wxOK | wxICON_INFORMATION);
-        dlg.ShowModal();
-        return;
-    }
-    RenamePrinterModelDialog dlg(this, models);
-    if (dlg.ShowModal() != wxID_OK)
-        return;
-    const std::string old_model = dlg.get_selected_model();
-    const std::string new_model = dlg.get_new_name();
-    // Real rename via the bundle: moves each variant's preset name + .json/.info and repoints forward
-    // references (app-config per-printer settings, last-selected key, user compatible_printers lists).
-    int n = wxGetApp().preset_bundle->rename_user_printer_model(old_model, new_model, *wxGetApp().app_config);
-    // The backend re-sorted the collections and re-pointed the selections at the renamed presets
-    // (dependent "@<printer>"-named process/filament presets rename too); refresh each edited preset
-    // copy under its (now possibly new) name and rebuild the preset UI.
-    auto& bundle = *wxGetApp().preset_bundle;
-    printers.select_preset_by_name(printers.get_selected_preset().name, true);
-    bundle.prints.select_preset_by_name(bundle.prints.get_selected_preset().name, true);
-    bundle.filaments.select_preset_by_name(bundle.filaments.get_selected_preset().name, true);
-    update_side_preset_ui();
-    MessageDialog done(this,
-        wxString::Format(_L("Renamed %d preset(s) to \"%s\"."), n, from_u8(new_model)),
-        _L("Rename Printer Model"), wxOK | wxICON_INFORMATION);
-    done.ShowModal();
 }
 
 void MainFrame::update_side_preset_ui()

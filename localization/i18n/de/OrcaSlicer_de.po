@@ -15483,8 +15483,8 @@ msgstr "Die ausgewählten Düsentemperaturen sind nicht kompatibel. Die Düsente
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Ungültiger empfohlener Düsentemperaturbereich. Die untere Grenze muss niedriger sein als die obere Grenze."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Wenn Sie trotzdem drucken möchten, können Sie die Option in Einstellungen / Steuerung / Schneiden / Entfernen der gemischten Temperaturbeschränkung aktivieren."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Wenn Sie trotzdem drucken möchten, können Sie die Option in Einstellungen / Verhalten / Vorbereiten / Entfernen der Einschränkung für gemischte Temperaturen aktivieren."
 
 msgid "No extrusions under current settings."
 msgstr "Keine Extrusion unter den aktuellen Einstellungen."

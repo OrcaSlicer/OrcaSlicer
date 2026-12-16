@@ -15790,8 +15790,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "권장 노즐 온도 범위가 잘못되었습니다. 하한값은 상한값보다 낮아야 합니다."
 
 # AI Translated
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "그래도 출력하려면 기본 설정 / 제어 / 슬라이싱 / 혼합 온도 제한 해제 옵션을 활성화하십시오."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "그래도 출력하려면 기본 설정 / 동작 / 준비 하기 / 혼합 온도 제한 해제 옵션을 활성화하십시오."
 
 msgid "No extrusions under current settings."
 msgstr "현재 설정에 압출기가 없습니다."
