@@ -1110,6 +1110,8 @@ public:
     // Reports only — mutates nothing, so mates and placements are unaffected by calling it.
     // Sheet bodies are skipped: an intersection involving one encloses no volume.
     std::vector<Interference> check_interference(double min_volume = 1e-6) const;
+    // false only when ORCA_CAD_PAR_INTERFERENCE=0: check_interference then tests the pairs one after another.
+    static bool interference_parallel();
 
     // ponytail: derived from the OCCT shape type; no stored flag, bodies aren't serialized anyway.
     static bool is_sheet_shape(const TopoDS_Shape& s); // true if TopExp finds no TopAbs_SOLID
