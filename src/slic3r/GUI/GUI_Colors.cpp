@@ -72,26 +72,23 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         rgba(is_dark ? "#64C818" : "#52A611"),   // Y
         rgba("#2F88E9")                          // Z
     }}; 
-    def.enforcer     = rgba("#80FF80");
-    def.blocker      = rgba("#FF8080");
+    def.enforcer     = rgba("#22DB22");
+    def.blocker      = rgba("#E33737");
     def.eraser       = rgba("#00009940");
     def.overhang     = rgb("#232d80");
     def.measure_pair = {{
-        rgba("#40BFBF"), // selected_1st_color
-        rgba("#BF40BF")  // selected_2nd_color
+        rgba(is_dark ? "#00FFFF" : "#00D5D5"), // selected_1st_color
+        rgba(is_dark ? "#FF00FF" : "#BF40BF")  // selected_2nd_color
     }};
-    def.cut_pair     = {{
-        rgba("#00FFFF"), // Upper
-        rgba("#FF00FF")  // Lower
-    }};
+    def.cut_pair     = def.measure_pair;
     def.ranges       = libvgcode::DEFAULT_RANGES_COLORS;
 
-    // DEUTAN: green weakness
+    // DEUTAN: Green weakness
     /////////////////////////////////////////////////////////
     UIColors& deutan = sets[size_t(UIColorSet::Deutan)];
     deutan              = def;
     deutan.axes         = {{
-        rgba("#FF5A87"),                         // X
+        rgba(is_dark ? "#FA7DA2" : "#FF5A87"),   // X
         rgba(is_dark ? "#B6FF00" : "#5EA600"),   // Y
         rgba("#0075FF")                          // Z
     }};
@@ -120,23 +117,12 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     // PROTAN: Red weakness
     /////////////////////////////////////////////////////////
     UIColors& protan = sets[size_t(UIColorSet::Protan)];
-    protan              = def;
-    protan.axes         = {{
-        rgba("#FF5A87"),                         // X
-        rgba(is_dark ? "#B6FF00" : "#5EA600"),   // Y
-        rgba("#0075FF")                          // Z
-    }};
-    protan.enforcer     = rgba("#78FF00");
-    protan.blocker      = rgba("#A9000A");
-    protan.overhang     = rgb("#00729B");
-    protan.measure_pair = {{
-        rgba("#0070D2"), // selected_1st_color
-        rgba("#0FAD4E")  // selected_2nd_color
-    }};
-    protan.cut_pair     = deutan.measure_pair;
-    protan.ranges       = deutan.ranges;
+    protan              = deutan;
+    protan.enforcer     = rgba("#00FF00");   // green
+    protan.blocker      = rgba("#d93a15");   // red-orange
+    protan.overhang     = rgb("#004bbc");    // blue
 
-    // TRITAN: blue weakness
+    // TRITAN: Blue weakness
     /////////////////////////////////////////////////////////
     UIColors& tritan = sets[size_t(UIColorSet::Tritan)];
     tritan              = def;
