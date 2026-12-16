@@ -597,6 +597,8 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
 #ifdef SLIC3R_CAD
     // An example calls Design commands, so only a catalog that holds them documents the Design history.
     if (cad) {
+        undo.description += " In the Design history, a third undo in a row is answered with a warning (code undo_row): to change "
+                            "something, use feature_edit, do not undo and build again.";
         undo.examples = json::parse(R"json([
             {"title": "Take back an extrude, its sketch with it", "calls": [
                 {"tool": "solid_extrude", "args": {"width": 20, "height": 20, "distance": 5}},
