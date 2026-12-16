@@ -293,7 +293,9 @@ std::string Flashforge::get_print_host_webui(DynamicPrintConfig *config)
 
     // Prefer the built-in localhost device dashboard over bare http://print_host,
     // which connection-refuses on stock Flashforge firmware (#6106).
-    return FlashforgeDeviceServer::instance().ensure_url_for_host(host, "8899");
+    return FlashforgeDeviceServer::instance().ensure_url_for_host(host, "8899", safe_config_string(config, "printer_model"),
+                                                                  safe_config_string(config, "flashforge_serial_number"),
+                                                                  safe_config_string(config, "printhost_apikey"));
 }
 
 bool Flashforge::discover_printers(std::vector<FlashforgeDiscoveredPrinter> &printers, wxString &msg, int timeout_ms, int idle_timeout_ms, int max_retries)
@@ -464,7 +466,14 @@ bool Flashforge::upload(PrintHostUpload upload_data, ProgressFn progress_fn, Err
             upload_filename = sanitize_flashforge_filename(flashforge_gx_upload_filename(upload_filename), ".gx");
         }
 
-        upload_filename = shorten_sd_filename(upload_filename, fallback_extension, is_flashforge_gx_payload(file_bytes));
+        // The 20-character SD name limit is an Adventurer 3 / Finder rule. The 5M family keeps full names, and it needs
+        // the ".gcode.3mf" double extension of a sliced 3MF: shortened to "<20 chars>.3mf" the firmware takes it for an
+        // unsliced project and stops at "No temps key provided" while homing (seen on a 5M Pro, fw 3.2.7).
+        if (wants_gx_wrap() || is_flashforge_gx_payload(file_bytes))
+            upload_filename = shorten_sd_filename(upload_filename, fallback_extension, is_flashforge_gx_payload(file_bytes));
+        else if (upload_data.use_3mf && boost::algorithm::iends_with(upload_filename, ".3mf") &&
+                 !boost::algorithm::iends_with(upload_filename, ".gcode.3mf"))
+            upload_filename = upload_filename.substr(0, upload_filename.size() - 4) + ".gcode.3mf";
 
         const std::string progress_buf;
         const size_t      total  = file_bytes.size();
@@ -777,6 +786,66 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
 
     remove_temp();
     return res;
+}
+
+bool Flashforge::start_stored_file(const std::string &file_name, bool leveling_before_print, wxString &msg) const
+{
+    if (!uses_local_api()) {
+        msg = _(L("The printer's serial number and check code are needed for this."));
+        return false;
+    }
+    // fileName is the bare name as stored on the printer (Parallel-7 API docs, 5M fw 3.2.7).
+    std::string name = file_name;
+    if (const auto slash = name.find_last_of("/\\"); slash != std::string::npos)
+        name = name.substr(slash + 1);
+    const json body = {{"serialNumber", m_serial_number},
+                       {"checkCode", m_check_code},
+                       {"fileName", name},
+                       {"levelingBeforePrint", leveling_before_print}};
+    std::string response;
+    return request_local_api_json("printGcode", body.dump(), response, msg);
+}
+
+bool Flashforge::local_control(const std::string &cmd, const std::string &args_json, wxString &msg) const
+{
+    if (!uses_local_api()) {
+        msg = _(L("The printer's serial number and check code are needed for this."));
+        return false;
+    }
+    json args = json::parse(args_json, nullptr, false);
+    if (!args.is_object())
+        args = json::object();
+    const json body = {{"serialNumber", m_serial_number},
+                       {"checkCode", m_check_code},
+                       {"payload", {{"cmd", cmd}, {"args", args}}}};
+    std::string response;
+    return request_local_api_json("control", body.dump(), response, msg);
+}
+
+bool Flashforge::fetch_detail(std::string &body, wxString &msg) const
+{
+    if (!uses_local_api()) {
+        msg = _(L("The printer's serial number and check code are needed for this."));
+        return false;
+    }
+    bool ok   = true;
+    auto http = Http::post(make_http_url("detail"));
+    http.header("Content-Type", "application/json")
+        .timeout_connect(3)
+        .timeout_max(8)
+        .set_post_body(json{{"serialNumber", m_serial_number}, {"checkCode", m_check_code}}.dump())
+        .on_complete([&](std::string reply, unsigned) {
+            body = std::move(reply);
+            if (!validate_local_api_response(body, msg))
+                ok = false;
+        })
+        .on_error([&](std::string reply, std::string error, unsigned status) {
+            body = std::move(reply);
+            msg  = format_error(body, error, status);
+            ok   = false;
+        })
+        .perform_sync();
+    return ok;
 }
 
 bool Flashforge::request_local_api_json(const std::string &path, const std::string &body, std::string &response_body, wxString &error_msg) const

@@ -21,7 +21,12 @@ public:
     static FlashforgeDeviceServer &instance();
 
     // Ensure the server is running and return Device UI URL for printer_host.
-    std::string ensure_url_for_host(const std::string &printer_host, const std::string &console_port = "8899");
+    // printer_model picks plain G-code vs .gx for dashboard uploads (see Flashforge::wants_gx_wrap).
+    // serial_number + check_code enable the port 8898 local API (bed levelling before print, job control).
+    // They stay in memory here and are never sent to the page.
+    std::string ensure_url_for_host(const std::string &printer_host, const std::string &console_port = "8899",
+                                    const std::string &printer_model = {}, const std::string &serial_number = {},
+                                    const std::string &check_code = {});
 
     // Exclusive access to the printer console (port 8899). Adventurer accepts one
     // client; uploads must hold this for the whole M28/M29 session so Device View
@@ -51,13 +56,18 @@ private:
 
     bool start_locked();
     void stop();
+    void timelapse_tick();
 
     std::mutex              m_mutex;
     std::thread             m_thread;
+    std::thread             m_worker;
     std::atomic<bool>       m_running{false};
     std::atomic<uint16_t>   m_port{0};
     std::string             m_printer_host;
     std::string             m_console_port{"8899"};
+    std::string             m_printer_model;
+    std::string             m_serial_number;
+    std::string             m_check_code;
 
     struct Impl;
     std::unique_ptr<Impl>   m_impl;

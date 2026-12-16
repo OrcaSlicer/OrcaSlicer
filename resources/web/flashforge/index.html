@@ -14,6 +14,8 @@
         <p id="printer-meta" class="t3"></p>
       </div>
       <div class="header-right">
+        <button type="button" id="btn-reprint" class="btn btn-secondary hidden" title="Print the last file again">Reprint</button>
+        <button type="button" id="btn-cancel" class="btn btn-danger hidden" title="Cancel the current print">Cancel print</button>
         <div id="status-badge" class="badge badge-warn" role="status">
           <span class="badge-dot" aria-hidden="true"></span>
           <span id="status-badge-text">Connecting</span>
@@ -34,18 +36,40 @@
               <span id="camera-placeholder-text" class="t2">Camera off</span>
             </div>
             <img id="camera" class="camera-img" alt="Printer camera" />
-            <div class="camera-toggles">
-              <label class="switch">
-                <input type="checkbox" id="toggle-camera" />
-                <span class="switch-ui" aria-hidden="true"></span>
-                <span class="switch-label">Camera</span>
-              </label>
-            </div>
           </div>
+          <div class="camera-bar" role="toolbar" aria-label="Camera">
+            <label class="check"><input type="checkbox" id="toggle-camera" /> Camera</label>
+            <label class="check" title="Save a timelapse of each print (see Settings)"><input type="checkbox" id="toggle-timelapse" /> Timelapse</label>
+            <span class="bar-spacer"></span>
+            <button type="button" id="btn-snapshot" class="btn btn-secondary btn-compact" title="Save a still image">Snapshot</button>
+            <button type="button" id="btn-record" class="btn btn-secondary btn-compact cam-rec" title="Record camera video">
+              <span class="rec-dot" aria-hidden="true"></span><span id="rec-label" class="btn-label">Record</span>
+            </button>
+            <button type="button" id="btn-fullscreen" class="btn btn-secondary btn-compact" title="Fill the window (click the image or press Esc to return)">Fullscreen</button>
+            <button type="button" id="btn-media-settings" class="btn btn-secondary btn-compact" title="Recording, timelapse and alert settings">Settings…</button>
+          </div>
+          <div class="media-row">
+            <span class="t3 media-row-label">Save to</span>
+            <span id="save-dir" class="t3 save-dir" title="">Not set</span>
+            <button type="button" id="btn-browse" class="btn btn-secondary btn-compact" title="Choose the folder for snapshots, recordings and timelapses">Browse…</button>
+            <button type="button" id="btn-open-folder" class="btn btn-secondary btn-compact" title="Open the save folder">Open</button>
+          </div>
+          <p id="media-status" class="t3 media-status"></p>
         </div>
 
         <div class="job-info">
           <div class="job-main">
+          <div id="alert-banner" class="alert-banner hidden" role="alert">
+            <div class="alert-text">
+              <p id="alert-title" class="t2 alert-title"></p>
+              <p id="alert-message" class="t3"></p>
+              <p id="alert-context" class="t3 nums"></p>
+            </div>
+            <div class="alert-actions">
+              <button type="button" id="alert-resume" class="btn btn-primary btn-compact hidden">Resume</button>
+              <button type="button" id="alert-cancel" class="btn btn-danger btn-compact hidden">Cancel print</button>
+            </div>
+          </div>
           <div id="job-active" class="job-active hidden">
             <div class="job-head">
               <div class="job-thumb"><img id="job-thumb" alt="" /></div>
@@ -60,6 +84,7 @@
             <div class="progress-bar" aria-hidden="true">
               <div id="progress-bar" class="progress-fill"></div>
             </div>
+            <dl id="job-times" class="job-times nums"></dl>
           </div>
 
           <div id="job-idle" class="job-idle">
@@ -94,7 +119,7 @@
                 <div class="sp-actions">
                   <button type="button" class="btn btn-icon" id="btn-nozzle-apply" title="Apply" aria-label="Apply" disabled><span class="btn-label">✓</span></button>
                   <button type="button" class="btn btn-icon" id="btn-nozzle-discard" title="Discard" aria-label="Discard" disabled>✕</button>
-                  <button type="button" class="btn btn-icon" id="btn-nozzle-off" title="Heater off" aria-label="Heater off">⏻</button>
+                  <button type="button" class="btn btn-icon" id="btn-nozzle-off" title="Heater off" aria-label="Heater off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button>
                 </div>
               </div>
             </div>
@@ -125,7 +150,7 @@
                 <div class="sp-actions">
                   <button type="button" class="btn btn-icon" id="btn-bed-apply" title="Apply" aria-label="Apply" disabled><span class="btn-label">✓</span></button>
                   <button type="button" class="btn btn-icon" id="btn-bed-discard" title="Discard" aria-label="Discard" disabled>✕</button>
-                  <button type="button" class="btn btn-icon" id="btn-bed-off" title="Heater off" aria-label="Heater off">⏻</button>
+                  <button type="button" class="btn btn-icon" id="btn-bed-off" title="Heater off" aria-label="Heater off"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></svg></button>
                 </div>
               </div>
             </div>
@@ -164,33 +189,90 @@
             <div class="setpoint setpoint-light" role="group" aria-label="Chamber light">
               <div class="sp-head">
                 <span class="sp-label">Light</span>
+                <span class="sp-state t3" id="light-state">—</span>
               </div>
               <div class="sp-controls sp-controls-light">
-                <div class="light-actions-btns">
-                  <button type="button" id="btn-light-on" class="btn btn-secondary btn-compact" title="Turn chamber light on">
-                    <span class="btn-label">On</span>
-                  </button>
-                  <button type="button" id="btn-light-off" class="btn btn-secondary btn-compact" title="Turn chamber light off">
-                    <span class="btn-label">Off</span>
-                  </button>
-                </div>
+                <label class="check"><input type="checkbox" id="toggle-light" /> Chamber light on</label>
+              </div>
+            </div>
+
+            <div class="setpoint setpoint-light" role="group" aria-label="Air filtration">
+              <div class="sp-head">
+                <span class="sp-label">Filtration</span>
+                <span class="sp-state t3" id="filtration-state">—</span>
+              </div>
+              <div class="sp-controls sp-controls-light">
+                <select id="filtration-mode" title="Air filtration fans (5M Pro)">
+                  <option value="off">Off</option>
+                  <option value="internal">Internal circulation</option>
+                  <option value="external">External circulation</option>
+                </select>
               </div>
             </div>
           </div>
           </div>
 
           <div id="job-actions" class="job-actions"></div>
+
+          <!-- Printer details and the print log fill the space under the controls (visible without scrolling on 16:9). -->
+          <div class="side-panels">
+            <section class="side-card card-printer" aria-labelledby="printer-title">
+              <div class="card-head">
+                <h2 id="printer-title" class="card-title">Printer</h2>
+                <div class="card-head-actions">
+                  <span id="printer-stats-when" class="t3"></span>
+                </div>
+              </div>
+              <dl id="printer-stats" class="file-info printer-stats nums"></dl>
+              <p id="printer-stats-note" class="t3 hidden">Printer details, totals and filtration need the printer's check code:
+                Printer settings &gt; Connection &gt; API Key / Password.</p>
+            </section>
+            <section class="side-card card-log" aria-labelledby="log-title">
+              <div class="card-head">
+                <h2 id="log-title" class="card-title" title="Times are measured by OrcaSlicer while it is running. A print counts as a known real time only when OrcaSlicer saw it start and finish.">Print log</h2>
+                <div class="card-head-actions">
+                  <span id="log-count" class="t3">—</span>
+                  <button type="button" id="btn-log" class="btn btn-icon" title="Reload" aria-label="Reload print log">⟳</button>
+                </div>
+              </div>
+              <div class="log-wrap">
+                <table class="log-table">
+                  <thead>
+                    <tr><th>Finished</th><th>File</th><th>Result</th><th class="r">Real time</th><th class="r">Slicer estimate</th><th class="r">Layers</th></tr>
+                  </thead>
+                  <tbody id="log-body"></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
         </div>
       </div>
     </section>
 
+    <div class="lower-grid">
     <section class="card card-files" aria-labelledby="files-title">
       <div class="card-head">
         <h2 id="files-title" class="card-title">Files</h2>
         <div class="card-head-actions">
+          <label class="sr-only" for="file-sort">Sort files</label>
+          <select id="file-sort" class="select" title="Sort files">
+            <option value="recent">Recent</option>
+            <option value="name">Name A–Z</option>
+            <option value="name-desc">Name Z–A</option>
+            <option value="type">Type</option>
+            <option value="material">Material</option>
+          </select>
+          <label class="check" title="Start printing as soon as the upload finishes">
+            <input type="checkbox" id="upload-start" /> Print after upload
+          </label>
+          <button type="button" id="btn-upload" class="btn btn-primary btn-compact" title="Upload a G-code or 3MF file from this PC (or drop files on this panel)">Upload…</button>
           <span id="files-count" class="t3">—</span>
           <button type="button" id="btn-files" class="btn btn-icon" title="Reload" aria-label="Reload">⟳</button>
         </div>
+      </div>
+      <div id="upload-progress" class="upload-progress hidden" aria-live="polite">
+        <div class="progress-bar"><div id="upload-bar" class="progress-fill"></div></div>
+        <span id="upload-text" class="t3 nums"></span>
       </div>
       <div class="files-grid">
         <div class="files-list-pane">
@@ -208,24 +290,110 @@
             <div class="file-detail-text">
               <p id="file-name" class="t2 file-detail-name" title="">Select a file to preview</p>
               <p id="file-path" class="t3 file-detail-path" title=""></p>
+              <dl id="file-info" class="file-info"></dl>
             </div>
           </div>
           <button type="button" id="btn-file-start" class="btn btn-primary btn-block" disabled>Print</button>
+          <label class="check level-check" id="level-check-wrap"><input type="checkbox" id="level-default" /> Level bed before printing</label>
+          <p id="level-note" class="t3 hidden">Bed levelling needs the printer's serial number and check code in Printer settings &gt; Connection (Serial Number, API Key / Password).</p>
+          <button type="button" id="btn-file-delete" class="btn btn-danger btn-block hidden" disabled>Delete from printer</button>
           <p id="file-busy-note" class="t3 file-busy-note hidden">Printer is busy</p>
         </div>
       </div>
     </section>
+    </div>
   </main>
 
   <div id="toast-host" class="toast-host" aria-live="polite"></div>
 
   <dialog id="dlg-stop" class="modal">
     <form method="dialog" class="modal-body">
-      <h3 class="t2">Stop print?</h3>
+      <h3 class="t2">Cancel print?</h3>
       <p class="t3">The current print will be cancelled and cannot be resumed.</p>
       <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary">Keep printing</button>
+        <button type="submit" value="stop" class="btn btn-danger">Cancel print</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-media-settings" class="modal modal-wide">
+    <form method="dialog" class="modal-body" id="media-settings-form">
+      <h3 class="t2">Device settings</h3>
+
+      <fieldset class="form-group">
+        <legend>Files</legend>
+        <label for="set-save-dir">Save folder</label>
+        <div class="form-row"><input id="set-save-dir" type="text" readonly /><button type="button" class="btn btn-secondary btn-compact" data-browse="save_dir">Browse…</button></div>
+        <label for="set-timelapse-dir">Timelapse folder</label>
+        <div class="form-row"><input id="set-timelapse-dir" type="text" placeholder="Same as save folder" /><button type="button" class="btn btn-secondary btn-compact" data-browse="timelapse_dir">Browse…</button></div>
+        <label for="set-name">File name</label>
+        <div class="form-row"><input id="set-name" type="text" /><span class="t3 form-hint">{type} {job} {printer} {date}</span></div>
+        <label for="set-min-free">Stop below free space</label>
+        <div class="form-row"><input id="set-min-free" type="number" min="0" step="0.5" class="num" /><span class="t3">GB</span><span id="set-free-now" class="t3 form-hint"></span></div>
+      </fieldset>
+
+      <fieldset class="form-group">
+        <legend>Video recording</legend>
+        <label for="set-record-fps">Frame rate</label>
+        <div class="form-row"><select id="set-record-fps">
+          <option value="0">Camera rate</option><option value="15">15 fps</option><option value="10">10 fps</option>
+          <option value="5">5 fps</option><option value="2">2 fps</option><option value="1">1 fps</option>
+        </select></div>
+        <span></span>
+        <label class="check"><input type="checkbox" id="set-auto-record" /> Record each print automatically</label>
+      </fieldset>
+
+      <fieldset class="form-group">
+        <legend>Timelapse</legend>
+        <label for="set-tl-mode">Capture</label>
+        <div class="form-row"><select id="set-tl-mode"><option value="layer">One frame per layer</option><option value="interval">One frame every</option></select>
+          <input id="set-tl-interval" type="number" min="2" max="3600" class="num" /><span class="t3">s</span></div>
+        <label for="set-tl-fps">Playback</label>
+        <div class="form-row"><input id="set-tl-fps" type="number" min="1" max="60" class="num" /><span class="t3">fps</span></div>
+        <label for="set-tl-hold">Hold last frame</label>
+        <div class="form-row"><input id="set-tl-hold" type="number" min="0" max="10" step="0.5" class="num" /><span class="t3">s</span></div>
+      </fieldset>
+
+      <fieldset class="form-group">
+        <legend>MP4</legend>
+        <span></span>
+        <label class="check"><input type="checkbox" id="set-mp4" /> Convert recordings and timelapses to MP4 (ffmpeg)</label>
+        <label for="set-codec">Codec</label>
+        <div class="form-row"><select id="set-codec"><option value="h264">H.264</option><option value="h265">H.265</option></select>
+          <label for="set-crf" class="t3">Quality (CRF)</label><input id="set-crf" type="number" min="10" max="40" class="num" /></div>
+        <span></span>
+        <label class="check"><input type="checkbox" id="set-keep-mkv" /> Keep the MKV after converting</label>
+        <label for="set-ffmpeg">ffmpeg</label>
+        <div class="form-row"><input id="set-ffmpeg" type="text" placeholder="Found automatically" /><button type="button" class="btn btn-secondary btn-compact" data-browse="ffmpeg_path">Browse…</button></div>
+        <span></span>
+        <span id="set-ffmpeg-status" class="t3"></span>
+      </fieldset>
+
+      <fieldset class="form-group">
+        <legend>Printer alerts</legend>
+        <span></span>
+        <label class="check"><input type="checkbox" id="set-alert-popup" /> Show a popup when the printer stops (error, filament runout, pause)</label>
+        <label for="set-stall-min">No progress warning after</label>
+        <div class="form-row"><input id="set-stall-min" type="number" min="0" max="1440" class="num" /><span class="t3">min (0 = off)</span></div>
+        <span></span>
+        <span id="set-alert-source" class="t3"></span>
+      </fieldset>
+
+      <div class="modal-actions">
+        <button type="submit" value="save" class="btn btn-primary">Save</button>
         <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
-        <button type="submit" value="stop" class="btn btn-danger">Stop print</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-delete" class="modal">
+    <form method="dialog" class="modal-body">
+      <h3 class="t2" id="dlg-delete-title">Delete file?</h3>
+      <p class="t3">The file is removed from the printer's storage.</p>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+        <button type="submit" value="delete" class="btn btn-danger">Delete</button>
       </div>
     </form>
   </dialog>
@@ -233,6 +401,8 @@
   <dialog id="dlg-start" class="modal">
     <form method="dialog" class="modal-body">
       <h3 class="t2" id="dlg-start-title">Start printing?</h3>
+      <label class="check"><input type="checkbox" id="start-level" /> Level bed before printing</label>
+      <p id="start-level-note" class="t3 hidden">Needs the printer's serial number and check code (Printer settings &gt; Connection).</p>
       <div class="modal-actions">
         <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
         <button type="submit" value="start" class="btn btn-primary">Start print</button>

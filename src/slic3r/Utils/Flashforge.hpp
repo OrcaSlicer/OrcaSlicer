@@ -53,6 +53,16 @@ public:
     static bool                parse_material_slots(const std::string &body, std::vector<FlashforgeMaterialSlot> &slots, bool *supports_material_station);
     static bool                discover_printers(std::vector<FlashforgeDiscoveredPrinter> &printers, wxString &msg, int timeout_ms = 10000, int idle_timeout_ms = 1500, int max_retries = 3);
 
+    // Port 8898 local API (needs serial number + check code in the printer settings).
+    bool has_local_api() const { return uses_local_api(); }
+    // POST /printGcode: start a file already on the printer, optionally levelling the bed first.
+    bool start_stored_file(const std::string &file_name, bool leveling_before_print, wxString &msg) const;
+    // POST /control {payload:{cmd, args}}; args_json is a JSON object. The printer answers code 0
+    // once the command is accepted, not when it has taken effect.
+    bool local_control(const std::string &cmd, const std::string &args_json, wxString &msg) const;
+    // POST /detail with short timeouts, for polling. body is the raw reply (status, errorCode, ...).
+    bool fetch_detail(std::string &body, wxString &msg) const;
+
 private:
     bool        upload_local_api(PrintHostUpload upload_data, ProgressFn progress_fn, ErrorFn error_fn) const;
     bool        test_local_api(wxString &msg) const;
