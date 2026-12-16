@@ -82,16 +82,26 @@ public:
     static std::optional<Target> resolve_target(const DynamicPrintConfig& printer_cfg,
                                                 const std::string& model_id,
                                                 const std::string& dev_id);
-    // Registers client_id with the printer and reads its CANVAS state (method 2005) before the deadline.
+    // Registers client_id with the printer and reads its CANVAS state (method 2005) before the deadline. Without a
+    // connected CANVAS it also reads the external spool (method 1061); spool_result stays null when that read fails.
     static Error query_canvas(const std::string& host,
                               const std::string& mqtt_port,
                               const std::string& sn,
                               const std::string& token,
                               const std::string& client_id,
                               std::chrono::steady_clock::time_point deadline,
-                              nlohmann::json& canvas_result);
-    // Publishes the CANVAS answer into the machine. A printer with no CANVAS unit connected answered too, with an empty list.
-    static Error apply_canvas_result(MachineObject& obj, const nlohmann::json& canvas_result, const PresetCollection& filaments);
+                              nlohmann::json& canvas_result,
+                              nlohmann::json& spool_result);
+    // The filament set on the external spool in an answer to 1061; nullopt when it names no type and colour.
+    static std::optional<CanvasTray> parse_external_spool(const nlohmann::json& result);
+    // Publishes the CANVAS answer into the machine. A printer with no CANVAS unit connected answered too, with an empty
+    // list, and then its external spool fills the Ext tray.
+    static Error apply_canvas_result(MachineObject& obj,
+                                     const nlohmann::json& canvas_result,
+                                     const nlohmann::json& spool_result,
+                                     const PresetCollection& filaments);
+    // Sets the Ext tray to the external spool, or to the machine's empty default without one.
+    static void apply_external_spool(MachineObject& obj, const std::optional<CanvasTray>& spool, const PresetCollection& filaments);
     // Publishes a complete CANVAS read into the machine.
     static void apply_snapshot(MachineObject& obj, const std::vector<std::array<FilamentSync::AmsSlot, 4>>& slots);
     static void mark_snapshot_ready(MachineObject& obj);

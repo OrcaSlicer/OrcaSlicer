@@ -12,6 +12,7 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -46,6 +47,8 @@ constexpr char cc2_mqtt_port[]     = "9001";
 constexpr char cc2_default_token[] = "123456"; // What ElegooLink sends when the access code is empty
 constexpr int canvas_request_id    = 1;
 constexpr int canvas_method        = 2005;
+constexpr int spool_request_id     = 2;
+constexpr int spool_method         = 1061; // The filament set on the external spool
 
 std::optional<int> read_int_value(const nlohmann::json& value)
 {
@@ -353,10 +356,12 @@ ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::query_canvas(const std::stri
                                                                  const std::string& token,
                                                                  const std::string& client_id,
                                                                  std::chrono::steady_clock::time_point deadline,
-                                                                 nlohmann::json& canvas_result)
+                                                                 nlohmann::json& canvas_result,
+                                                                 nlohmann::json& spool_result)
 {
     using Status                    = MqttWebSocketClient::Status;
     canvas_result                   = nullptr;
+    spool_result                    = nullptr;
     const std::string device_topic  = "elegoo/" + sn + "/";
     const std::string session_topic = device_topic + client_id + "/";
 
@@ -383,40 +388,101 @@ ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::query_canvas(const std::stri
         if (answer != "ok" && answer != "already registered")
             return Error::RegisterRejected;
 
-        status = client.publish(session_topic + "api_request", nlohmann::json{{"id", canvas_request_id}, {"method", canvas_method}}.dump());
-        if (status == Status::Ok)
-            status = client.wait_for(
-                [&](const std::string& topic, const std::string& body) {
-                    if (topic != session_topic + "api_response")
-                        return false;
-                    const nlohmann::json doc = nlohmann::json::parse(body, nullptr, false);
-                    return read_int(doc, "id") == canvas_request_id && read_int(doc, "method") == canvas_method;
-                },
-                payload);
-        if (status != Status::Ok)
-            return to_error(status);
+        const auto request = [&](int id, int method, nlohmann::json& out) {
+            Status status = client.publish(session_topic + "api_request", nlohmann::json{{"id", id}, {"method", method}}.dump());
+            if (status == Status::Ok)
+                status = client.wait_for(
+                    [&](const std::string& topic, const std::string& body) {
+                        if (topic != session_topic + "api_response")
+                            return false;
+                        const nlohmann::json doc = nlohmann::json::parse(body, nullptr, false);
+                        return read_int(doc, "id") == id && read_int(doc, "method") == method;
+                    },
+                    payload);
+            if (status != Status::Ok)
+                return to_error(status);
 
-        nlohmann::json doc = nlohmann::json::parse(payload, nullptr, false);
-        const auto result  = doc.find("result");
-        if (result == doc.end())
-            return Error::BadResponse;
-        canvas_result = std::move(*result);
+            nlohmann::json doc = nlohmann::json::parse(payload, nullptr, false);
+            const auto result  = doc.find("result");
+            if (result == doc.end())
+                return Error::BadResponse;
+            out = std::move(*result);
+            return Error::None;
+        };
+        if (const Error canvas_error = request(canvas_request_id, canvas_method, canvas_result); canvas_error != Error::None)
+            return canvas_error;
+
+        // Without a CANVAS the printer feeds from its external spool. That read is extra: a failed one leaves the spool unknown.
+        std::vector<CanvasUnit> units;
+        if (parse_canvas_info(canvas_result, units) == Error::NoCanvas &&
+            request(spool_request_id, spool_method, spool_result) != Error::None)
+            spool_result = nullptr;
         return Error::None;
     }();
     client.close();
     return error;
 }
 
-ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::apply_canvas_result(MachineObject&          obj,
-                                                                         const nlohmann::json&   canvas_result,
-                                                                         const PresetCollection& filaments)
+ElegooCC2PrinterAgent::Error ElegooCC2PrinterAgent::apply_canvas_result(MachineObject& obj,
+                                                                        const nlohmann::json& canvas_result,
+                                                                        const nlohmann::json& spool_result,
+                                                                        const PresetCollection& filaments)
 {
     std::vector<CanvasUnit> units;
     const Error error = parse_canvas_info(canvas_result, units);
     if (error != Error::None && error != Error::NoCanvas)
         return error;
+    // The external spool counts only without a CANVAS; with one the Ext tray goes back to the machine's empty default.
+    apply_external_spool(obj, error == Error::NoCanvas ? parse_external_spool(spool_result) : std::nullopt, filaments);
     apply_snapshot(obj, to_ams_slots(units, filaments));
     return Error::None;
+}
+
+std::optional<ElegooCC2PrinterAgent::CanvasTray> ElegooCC2PrinterAgent::parse_external_spool(const nlohmann::json& result)
+{
+    if (!result.is_object() || read_int(result, "error_code") != 0)
+        return std::nullopt;
+    const auto info = result.find("mono_filament_info");
+    if (info == result.end() || !info->is_object())
+        return std::nullopt;
+
+    CanvasTray tray;
+    tray.status = 1;
+    tray.brand  = read_string(*info, "brand").value_or("");
+    tray.name   = read_string(*info, "filament_name").value_or("");
+    tray.type   = read_string(*info, "filament_type").value_or("");
+    tray.color  = read_string(*info, "filament_color").value_or("");
+    // A spool with no type or colour set on the printer holds no filament.
+    if (normalize_type(tray.type).empty() || !FilamentSync::parse_hex_rgb(tray.color))
+        return std::nullopt;
+    // The firmware mixes units here: tenths of a degree (2300) or degrees (240). Not above 0 means none.
+    const int max_nozzle_temp = read_int(*info, "max_nozzle_temp").value_or(0);
+    tray.max_nozzle_temp      = max_nozzle_temp > 500 ? max_nozzle_temp / 10 : std::max(max_nozzle_temp, 0);
+    return tray;
+}
+
+void ElegooCC2PrinterAgent::apply_external_spool(MachineObject& obj,
+                                                 const std::optional<CanvasTray>& spool,
+                                                 const PresetCollection& filaments)
+{
+    if (obj.vt_slot.empty())
+        return;
+    DevAmsTray ext(std::to_string(VIRTUAL_TRAY_MAIN_ID));
+    if (spool) {
+        CanvasUnit unit{};
+        unit[0]                          = *spool;
+        const FilamentSync::AmsSlot slot = to_ams_slots({unit}, filaments)[0][0];
+        // Field by field: MachineObject::parse_vt_tray looks the type up through the running application.
+        ext.setting_id  = slot.filament_id;
+        ext.m_fila_type = slot.type;
+        ext.UpdateColorFromStr(slot.color_rgba);
+        ext.cols                = {slot.color_rgba};
+        ext.ctype               = 1;
+        ext.is_slot_placeholder = slot.filament_id.empty();
+        if (slot.nozzle_temp_max > 0)
+            ext.nozzle_temp_max = std::to_string(slot.nozzle_temp_max);
+    }
+    obj.vt_slot[0] = std::move(ext);
 }
 
 void ElegooCC2PrinterAgent::apply_snapshot(MachineObject& obj, const std::vector<std::array<FilamentSync::AmsSlot, 4>>& slots)
@@ -559,11 +625,12 @@ bool ElegooCC2PrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
                 return step;
 
             nlohmann::json canvas_result;
-            step = query_canvas(target->host, cc2_mqtt_port, info.sn, target->token, client_id, deadline, canvas_result);
+            nlohmann::json spool_result;
+            step = query_canvas(target->host, cc2_mqtt_port, info.sn, target->token, client_id, deadline, canvas_result, spool_result);
             if (step != Error::None)
                 return step;
 
-            return apply_canvas_result(*obj, canvas_result, preset_bundle->filaments);
+            return apply_canvas_result(*obj, canvas_result, spool_result, preset_bundle->filaments);
         }();
     } catch (const std::exception&) {
         error = Error::Exception;
