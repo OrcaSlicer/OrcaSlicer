@@ -24,6 +24,7 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -221,7 +222,7 @@ std::string CrealityPrintAgent::normalize_filament_type(const std::string& filam
 // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info().
 // Schema (verified 2026-05-06 against K2 Combo F021 firmware v1.1.260206):
 //   { "boxsInfo": { "materialBoxs": [
-//     { "id": int, "state": int, "type": int,    // type 0 = CFS, 1 = single-spool external
+//     { "id": int, "state": int, "type": int,    // type 0 = CFS, 1 = external spool holder
 //       "materials": [
 //         { "id": int, "state": int,             // state 1 = loaded
 //           "vendor": str, "type": str, "name": str, // all "" for an unknown RFID tag
@@ -231,11 +232,14 @@ std::string CrealityPrintAgent::normalize_filament_type(const std::string& filam
 bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
                                             std::vector<CFSSlot>& slots,
                                             int&                  box_count,
-                                            std::string&          error)
+                                            std::string&          error,
+                                            bool*                 holder_listed)
 {
 
     slots.clear();
     box_count = 0;
+    if (holder_listed)
+        *holder_listed = false;
 
     if (response.empty()) {
         error = "empty response";
@@ -256,16 +260,20 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
     }
 
     // Sequential AMS-style index for accepted CFS boxes. The K2's raw box.id has
-    // gaps (id 0 is the external spool holder, type=1, skipped) — using the raw id
-    // would publish phantom slots for the gap. Renumber accepted boxes 0,1,2,...
+    // gaps (id 0 is the external spool holder, type=1) — using the raw id would
+    // publish phantom slots for the gap. Renumber accepted boxes 0,1,2,...
+    // The holder is read whatever its box state (it reports 0) and its spool is
+    // returned as an external slot.
     int cfs_count = 0;
     for (const auto& box : resp["boxsInfo"]["materialBoxs"]) {
-        const int box_st   = safe_json_int(box, "state");
-        const int box_type = safe_json_int(box, "type");
-        if (box_st != 1)   continue; // inactive boxes
-        if (box_type != 0) continue; // non-CFS (external spool holder, handled separately by upload dialog)
+        const int  box_st   = safe_json_int(box, "state");
+        const int  box_type = safe_json_int(box, "type");
+        const bool holder   = box_type == 1;
+        if (!holder && (box_st != 1 || box_type != 0)) continue; // inactive or unknown boxes
 
-        const int cfs_index = cfs_count++;
+        const int cfs_index = holder ? 0 : cfs_count++;
+        if (holder && holder_listed)
+            *holder_listed = true;
 
         if (!box.contains("materials") || !box["materials"].is_array())
             continue;
@@ -289,6 +297,7 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
 
             CFSSlot s;
             s.box_id        = cfs_index;
+            s.external      = holder;
             s.slot_id       = safe_json_int(mat, "id");
             s.vendor        = s_vendor;
             s.brand_name    = safe_json_string(mat, "name");
@@ -446,9 +455,10 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         << "CrealityPrintAgent: read CFS slots from " << info.model_name;
 
     std::vector<CFSSlot> slots;
-    int                  box_count = 0;
+    int                  box_count     = 0;
+    bool                 holder_listed = false;
     std::string          parse_err;
-    if (!parse_cfs_response(info.boxes_json, slots, box_count, parse_err)) {
+    if (!parse_cfs_response(info.boxes_json, slots, box_count, parse_err, &holder_listed)) {
         BOOST_LOG_TRIVIAL(warning)
             << "CrealityPrintAgent: CFS query failed (" << parse_err << "), "
             << "falling back to base agent";
@@ -468,13 +478,28 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         << "CrealityPrintAgent: " << box_count << " CFS box(es), "
         << slots.size() << " loaded slot(s)";
 
-    // Index loaded slots by (box, slot) for O(1) lookup as we walk the full
-    // box_count * 4 grid, emitting an AmsTrayData entry for each physical slot.
-    std::map<std::pair<int, int>, const CFSSlot*> by_position;
-    for (const auto& s : slots)
-        by_position[{s.box_id, s.slot_id}] = &s;
-
     auto* bundle = GUI::wxGetApp().preset_bundle;
+
+    auto load_tray = [bundle](AmsTrayData& tray, const CFSSlot& s) {
+        tray.has_filament = true;
+        tray.tray_type    = normalize_filament_type(s.filament_type);
+        tray.tray_color   = s.color_hex;
+        if (bundle)
+            tray.tray_info_idx = match_filament_preset(bundle->filaments, s.vendor, s.brand_name, tray.tray_type);
+    };
+
+    // Index loaded CFS slots by (box, slot) for O(1) lookup as we walk the full
+    // box_count * 4 grid, emitting an AmsTrayData entry for each physical slot.
+    // The spool on the external holder becomes the printer's external spool. A listed
+    // holder with no spool still publishes an empty one, so a removed spool does not linger.
+    std::map<std::pair<int, int>, const CFSSlot*> by_position;
+    std::optional<AmsTrayData>                    external_spool;
+    for (const auto& s : slots) {
+        if (!s.external)
+            by_position[{s.box_id, s.slot_id}] = &s;
+        else if (!external_spool)
+            load_tray(external_spool.emplace(), s);
+    }
 
     const int max_slots = box_count * 4;
     std::vector<AmsTrayData> trays;
@@ -486,27 +511,17 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
             tray.slot_index = box * 4 + idx;
 
             auto it = by_position.find({box, idx});
-            if (it == by_position.end()) {
+            if (it == by_position.end())
                 tray.has_filament = false;
-                trays.push_back(std::move(tray));
-                continue;
-            }
-
-            const CFSSlot& s = *it->second;
-            tray.has_filament = true;
-            tray.tray_type    = normalize_filament_type(s.filament_type);
-            tray.tray_color   = s.color_hex;
-
-            if (bundle) {
-                tray.tray_info_idx = match_filament_preset(
-                    bundle->filaments, s.vendor, s.brand_name, tray.tray_type);
-            }
-
+            else
+                load_tray(tray, *it->second);
             trays.push_back(std::move(tray));
         }
     }
+    if (holder_listed && !external_spool)
+        external_spool.emplace();
 
-    build_ams_payload(box_count, max_slots - 1, trays);
+    build_ams_payload(box_count, max_slots - 1, trays, external_spool ? &*external_spool : nullptr);
     return true;
 }
 
