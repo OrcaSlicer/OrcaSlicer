@@ -11,6 +11,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "slic3r/GUI/Jobs/BoostThreadWorker.hpp"
 #include "slic3r/GUI/Jobs/PlaterWorker.hpp"
@@ -1703,7 +1704,7 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
 
     Print *fff_print = dynamic_cast<Print *>(print);
     fff_print->set_calib_params(params);
-    fff_print->is_BBL_printer() = true;
+    fff_print->set_machine(Machine::from_bambu_flag(true));
 
     //StringObjectException warning;
     //auto err = print->validate(&warning);
@@ -1808,6 +1809,8 @@ bool CalibUtils::process_and_store_3mf(Model *model, const DynamicPrintConfig &f
 
     store_params.export_plate_idx = 0;
     store_params.thumbnail_data = thumbnails;
+    // The calibration print is sliced as a Bambu printer.
+    store_params.machine = Machine::from_bambu_flag(true);
 
 
     store_params.strategy = SaveStrategy::Silence | SaveStrategy::WithGcode | SaveStrategy::SplitModel | SaveStrategy::SkipModel;

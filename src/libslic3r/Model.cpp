@@ -1565,6 +1565,18 @@ ModelVolume* ModelObject::add_volume(const ModelVolume &other, TriangleMesh &&me
     return v;
 }
 
+ModelVolume* ModelObject::add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh)
+{
+    // The mesh is brought into the frame of source and the volume takes the transformation of source, so the volume sits
+    // where the mesh is and keeps the rotation, scale and mirror of source.
+    mesh.transform(source.get_matrix().inverse(), true);
+    ModelVolume* v = this->add_volume(std::move(mesh), source.type(), false);
+    v->config.apply(source.config);
+    v->set_material_id(source.material_id());
+    v->set_transformation(source.get_transformation());
+    return v;
+}
+
 ModelVolume* ModelObject::add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type /*= ModelVolumeType::INVALID*/)
 {
     imported_parts_hidden = false;
