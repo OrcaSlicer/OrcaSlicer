@@ -210,6 +210,8 @@ struct Caninfo
     float           k = 0.0f;
     float           n = 0.0f;
     std::vector<wxColour> material_cols;
+    // Orca: the tools this lane can feed. Empty means unknown/legacy, where nozzle_id decides.
+    std::vector<int> tool_ids;
 
 public:
     bool operator==(const Caninfo& other) const
@@ -225,7 +227,8 @@ public:
             filament_id == other.filament_id &&
             k == other.k &&
             n == other.n &&
-            material_cols == other.material_cols)
+            material_cols == other.material_cols &&
+            tool_ids == other.tool_ids)
         {
             return true;
         }
@@ -251,6 +254,14 @@ public:
     AMSModel                ams_type = AMSModel::GENERIC_AMS;
     AMSModelOriginType      ext_type = AMSModelOriginType::GENERIC_EXT;
 
+    // Orca: topology reach and page identity. lane_tools is indexed by lane id (slot_id); an
+    // OPCP unit's lane may reach one tool (lane_feeds) or every tool in feeds (switch).
+    int                      lane_count = 0;
+    std::vector<std::vector<int>> lane_tools;
+    std::vector<int>         feeds;
+    std::optional<int>       routed_tool;
+    std::string              display_name;
+
     // Orca: switch inlet (POS_IN_A/POS_IN_B) carried from the AMS-level DevAms::GetSwitcherPos(); empty on
     // printers without a Filament Track Switch. Drives inlet-aware panel placement (routes_to_main_extruder).
     std::optional<DevFilaSwitch::SwitchPos> switch_pos;
@@ -270,7 +281,12 @@ public:
             current_temperature == other.current_temperature &&
             ams_type == other.ams_type &&
             ext_type == other.ext_type &&
-            switch_pos == other.switch_pos) // Orca: refresh placement when the switch inlet changes
+            switch_pos == other.switch_pos && // Orca: refresh placement when the switch inlet changes
+            lane_count == other.lane_count &&
+            lane_tools == other.lane_tools &&
+            feeds == other.feeds &&
+            routed_tool == other.routed_tool &&
+            display_name == other.display_name)
         {
             return true;
         }
@@ -290,6 +306,10 @@ public:
 
     bool parse_ams_info(MachineObject* obj, DevAms *ams, bool remain_flag = false, bool humidity_flag = false);
     void parse_ext_info(MachineObject* obj, DevAmsTray tray);
+
+    // Orca: topology helpers shared by the compact tool pages and the topology dialog.
+    std::vector<int> can_tools(const Caninfo& can) const;
+    bool             is_shared() const;
 
     bool support_drying() const { return (ams_type == AMSModel::N3S_AMS) || (ams_type == AMSModel::N3F_AMS); };
     bool support_humidity() const { return  1 <= get_humidity_display_idx() && get_humidity_display_idx() <= 5; }
@@ -388,29 +408,6 @@ protected:
     bool m_disable_mode{ false };
 };
 
-/*************************************************
-Description:AMSextruder
-**************************************************/
-class AMSextruderImage: public wxWindow
-{
-public:
-    void OnAmsLoading(bool load, wxColour col);
-    void TurnOff();
-    void setShowState(bool show_state) { m_show_state = show_state; };
-    void msw_rescale();
-    void paintEvent(wxPaintEvent &evt);
-
-	void            render(wxDC &dc);
-    bool            m_show_state = {false};
-    wxColour        m_colour;
-    ScalableBitmap  m_ams_extruder;
-    std::string m_file_name;
-    bool            m_ams_loading{ false };
-    void            doRender(wxDC &dc);
-    AMSextruderImage(wxWindow *parent, wxWindowID id, std::string file_name, const wxSize& size, const wxPoint &pos = wxDefaultPosition);
-    ~AMSextruderImage();
-};
-
 //AMSExtImage upon ext lib
 class AMSExtImage : public wxWindow
 {
@@ -463,41 +460,6 @@ public:
 };
 
 
-class AMSextruder : public wxWindow
-{
-private:
-    int    m_nozzle_num = -1;
-    std::string m_series_name;
-
-public:
-    void TurnOn(wxColour col);
-    void TurnOff();
-    void OnVamsLoading(bool load, wxColour col = AMS_CONTROL_GRAY500);
-    void OnAmsLoading(bool load, int nozzle_id = 0, wxColour col = AMS_CONTROL_GRAY500);
-    void msw_rescale();
-    void has_ams(bool hams) {m_has_vams = hams; Refresh();};
-    void no_ams_mode(bool mode) {m_none_ams_mode = mode; Refresh();};
-    bool updateNozzleNum(int nozzle_num, const std::string& series_name = std::string());
-
-    bool            m_none_ams_mode{true};
-    bool            m_has_vams{false};
-    bool            m_vams_loading{false};
-    bool            m_ams_loading{false};
-    wxColour        m_current_colur;
-    wxColour        m_current_colur_deputy;
-
-    wxBoxSizer *    m_bitmap_sizer{nullptr};
-    wxPanel *       m_bitmap_panel{nullptr};
-    //AMSextruderImage *m_amsSextruder{nullptr};
-    AMSextruderImage* m_left_extruder = nullptr;
-    AMSextruderImage* m_right_extruder = nullptr;
-    std::vector<AMSextruderImage*> m_nozzle_extruders;
-    AMSextruder(wxWindow *parent, wxWindowID id, int nozzle_num, const wxPoint &pos = wxDefaultPosition, const wxSize &size = wxDefaultSize);
-    ~AMSextruder();
-
-private:
-    void create(wxWindow* parent, wxWindowID id, const wxPoint& pos, const wxSize& size, int nozzle_num);
-};
 
 /*************************************************
 Description:AMSLib
@@ -536,6 +498,8 @@ public:
     void         set_view_only(bool view_only) { if (m_view_only != view_only) { m_view_only = view_only; Refresh(); } }
     void         msw_rescale();
     void         on_pass_road(bool pass);
+    // Orca: a shared box tags each lane with the tools it reaches.
+    void         set_reach_tag(const std::string& reach_tag);
 
 protected:
     wxStaticBitmap *m_edit_bitmp       = {nullptr};
@@ -572,6 +536,7 @@ protected:
     bool m_disable_mode{ false };
     bool m_view_only{ false };
     bool m_pass_road{false};
+    std::string m_reach_tag;
 
     void on_enter_window(wxMouseEvent &evt);
     void on_leave_window(wxMouseEvent &evt);
@@ -580,6 +545,7 @@ protected:
     void render(wxDC &dc);
     void render_lite_text(wxDC& dc);
     void render_generic_text(wxDC& dc);
+    void render_reach_tag(wxDC& dc, const wxSize& size);
     void doRender(wxDC& dc);
     void render_lite_lib(wxDC& dc);
     void render_generic_lib(wxDC& dc);
@@ -674,50 +640,6 @@ private:
     AMSModel m_ams_model;
 };
 
-
-/*************************************************
-Description:AMSRoadDownPart
-**************************************************/
-class AMSRoadDownPart : public wxWindow
-{
-public:
-    AMSRoadDownPart();
-    AMSRoadDownPart(wxWindow* parent, wxWindowID id, const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize);
-    void create(wxWindow* parent, wxWindowID id = wxID_ANY, const wxPoint& pos = wxDefaultPosition, const wxSize& size = wxDefaultSize);
-
-public:
-    // void                         Update(AMSRoadDownPartMode nozzle, AMSRoadShowMode left_mode, AMSRoadShowMode right_mode, int left_len, int right_len);
-    void UpdateLeft(int nozzle_num, AMSRoadShowMode mode);
-    void UpdateRight(int nozzle_num, AMSRoadShowMode mode);
-    void SetNozzleCount(int nozzle_num);
-    void SetSingleSideLayout(bool enabled, AMSPanelPos pos = AMSPanelPos::LEFT_PANEL);
-
-    void OnVamsLoading(bool load, wxColour col = AMS_CONTROL_GRAY500);
-    void SetPassRoadColour(bool left, wxColour col);
-    void SetShowMode(AMSRoadShowMode left_mode, AMSRoadShowMode right_mode);
-    void UpdatePassRoad(AMSPanelPos pos, int len, AMSPassRoadSTEP step);
-
-    void paintEvent(wxPaintEvent& evt);
-    void render(wxDC& dc);
-    void doRender(wxDC& dc);
-
-    void msw_rescale();
-
-private:
-    int             m_nozzle_num           = {1};
-    AMSRoadShowMode m_left_rode_mode       = {AMSRoadShowMode::AMS_ROAD_MODE_FOUR};
-    AMSRoadShowMode m_right_rode_mode      = {AMSRoadShowMode::AMS_ROAD_MODE_FOUR};
-    bool            m_selected             = {false};
-    bool            m_single_side_layout   = {false};
-    AMSPanelPos     m_single_side_pos     = {AMSPanelPos::LEFT_PANEL};
-
-    int             m_left_road_length     = {-1};
-    int             m_right_road_length    = {-1};
-    AMSPassRoadSTEP m_pass_road_left_step  = {AMSPassRoadSTEP::AMS_ROAD_STEP_NONE};
-    AMSPassRoadSTEP m_pass_road_right_step = {AMSPassRoadSTEP::AMS_ROAD_STEP_NONE};
-
-    std::map<int, wxColour> m_road_color;
-};
 
 /*************************************************
 Description:AMSPreview
@@ -815,15 +737,17 @@ Description:AmsItem
 class AmsItem : public wxWindow
 {
 public:
-    AmsItem(wxWindow *parent, AMSinfo info, AMSModel model, AMSPanelPos pos);
+    AmsItem(wxWindow *parent, AMSinfo info, AMSModel model, AMSPanelPos pos, const wxString& header = wxString());
     ~AmsItem();
 
+    void     set_header_text(const wxString& header) { if (m_header_text != header) { m_header_text = header; Refresh(); } }
     void     UpdateInfo(AMSinfo info);
     void     create(wxWindow *parent);
+    void     apply_lane_states();
     void     AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* sizer);
     void     AddLiteCan(Caninfo caninfo, int canindex, wxGridSizer* sizer);
-    void     SetDefSelectCan();
     void     SelectCan(std::string canid);
+    void     ClearSelection();
     void     PlayRridLoading(wxString canid);
     void     StopRridLoading(wxString canid);
     void     msw_rescale();
@@ -869,6 +793,8 @@ private:
 
     AMSModel        m_ams_model;
     AMSPanelPos     m_panel_pos;
+    wxString        m_header_text;
+    int             m_header_h = 0;
     std::string     m_canlib_id;
 
     std::string     m_road_canid;
@@ -905,6 +831,10 @@ void name_slot_for_automation(wxWindow* window, MachineObject* printer, const st
 void name_mapping_slot_for_automation(wxWindow* window, MachineObject* printer, int ams_id, int slot_id);
 // A unit's letter, as its slots' labels begin with it (A), or past the 26th unit its number.
 wxString unit_automation_name(MachineObject* printer, int ams_id);
+// A unit's label by its position among the printer's units, falling back to a letter or number.
+wxString ams_unit_label(MachineObject* printer, int ams_id, int position);
+// A list of toolheads as reach text, e.g. "T1, T3" with contiguous runs as "T1–T3".
+wxString tool_reach_text(const std::vector<int>& tools, const char* separator = ", ");
 
 wxDECLARE_EVENT(EVT_AMS_EXTRUSION_CALI, wxCommandEvent);
 wxDECLARE_EVENT(EVT_AMS_LOAD, SimpleEvent);

@@ -221,10 +221,55 @@ The device-control widgets follow the same device-reported counts.
   `N3F_AMS`, `N3S_AMS`. A plain `AMS` maps to `GENERIC_AMS`.
 - On non-Bambu printers `use_generic_ams_layout()` routes `GENERIC_AMS` units through a variable-lane
   rendering that draws one lane per reported tray; Bambu keeps its fixed four-slot rendering.
-- `AMSControl` picks its layout by toolhead count, not vendor: `CreateAmsSingleNozzle` for one
-  toolhead, `CreateAmsDoubleNozzle` for two, and `CreateAmsMultiNozzle` (one preview and one AMS
-  simplebook per toolhead) for three or more. A two-toolhead generic printer therefore keeps the
-  legacy left/right presentation; that is deliberate.
+- `AMSControl` uses one unified compact flow map for every printer, tool count and vendor: every
+  present AMS unit is drawn at once as an `AmsItem` card with a header naming the unit, side by
+  side in a horizontally scrollable row; `AMSFocusWires` draws an orthogonal L-shaped connector
+  from each source card down to the tools it feeds, with a separate horizontal track per source;
+  and `AMSFocusToolRail` shows one compact tile per tool in device display order, each with a large
+  toolhead icon and tool label, the wire meeting the top of the icon. When an AMS unit covers a
+  tool and hides its external holder card, the holder is shown as a full filament tile left of the
+  toolhead icon, joined to it by a line in the filament's colour that is solid while that holder
+  is loaded in the tool and dotted otherwise, with its edit pencil available directly.
+  In a mixed layout the row also shows every external holder whose tool is not reached by an AMS
+  unit. Units and holders are ordered by the first and then the last tool each source feeds in
+  device display order, keeping shared multi-tool units beside the narrower feeders and avoiding
+  crossed connectors; holder cards stretch to the row height so wires meet their bottom edge. The
+  wire band grows with the number of source tracks, and its tracks are ordered to avoid crossings
+  among the source and target intervals. When every tool has a unique single-tool source, each tool
+  tile is placed directly under its source card so the connector runs straight down; otherwise the
+  tool rail stays centered. The source row, wires and tool rail share one fixed-width horizontally
+  scrollable map with a visible scrollbar, so sources stay aligned with the single-row tool rail
+  and a wire touches both ends at every scroll position. Extra units, holders and toolheads scroll sideways instead
+  of shrinking their cards. When a printer has no AMS unit, the same row shows all its external
+  holders, each centered over its tool. There are no per-tool pages, copied shared boxes,
+  focused-unit switching or tool-switch buttons above the panel.
+- `AMSinfo` carries the unit's `lane_count`, per-lane reach (`lane_tools`, from `DevAms::GetLaneTools`
+  or the manifest's `lane_feeds`/`feeds`), `routed_tool` and `display_name`. Each unit and external
+  holder is drawn once; every lane of every unit shows its material and reach state, and a shared
+  unit's lane group fans its wire out to the tools it reaches. Selecting a lane sets the target tool
+  when it reaches one tool, and a multi-tool lane keeps the selected target; clicking a tool tile
+  focuses the first source feeding it (or the external holder) and selects that lane. The tool rail
+  marks the active tool with a small dot and highlights the target tool. An OPCP load names that
+  target explicitly in `extruder_id`, while an unload resolves the tool holding the lane. External
+  holder cards select their holder on click and open the spool editor from their edit icon. When a
+  holder card is hidden because an AMS unit covers its tool, its tool tile shows the same
+  full-size filament tile with its edit icon; clicking the tile selects the holder and clicking the
+  edit icon opens the spool editor directly, so editing and load/unload actions remain available.
+  When a tool changes its loaded source, the previous source's road is cleared so only the source
+  currently feeding the tool stays highlighted.
+- A **Topology** button in the AMS options row opens `AMSTopologyDialog` for every connected
+  printer. `build_ams_topology` in `AMSTopology.cpp` builds its read-only snapshot from the shared
+  device model: tools from `DevExtderSystem`, units from the manifest topology plus `GetAmsList()`,
+  per-lane reach from `DevAms`/`DevTopologyUnit`, and external holders from `vt_slot`. OPCP supplies
+  the extra lane and switch fields; Bambu and generic agents show the same map with what they report,
+  including absent topology units and unconfigured lanes. The dialog draws units above feeding tools
+  below, and each external spool holder beside its tool with an arrow into it, using the compact
+  focus map's material tiles, toolhead icons and palette. Each source group gets its own horizontal
+  wiring track and wires meeting the same tool enter at separate points, so routes stay readable
+  when several sources feed one tool. The canvas opens at a larger default size and supports wheel
+  zoom around the pointer, drag panning, and zoom in/out and reset view controls. Selecting a lane,
+  tool or holder and choosing *Show in panel* focuses the matching unit or holder and selects that
+  lane and target tool in the compact focus map.
 - The status panel builds external-spool entries from `MachineObject::vt_slot`; generic slot
   synthesis keeps one empty entry available for each live toolhead even when the printer does not
   report external-spool state.
@@ -279,10 +324,16 @@ The device-control widgets follow the same device-reported counts.
   tray ids
 - [`DeviceManager.cpp`](../../src/slic3r/GUI/DeviceManager.cpp) — message dispatch, `vir_slot`
   parsing, external-slot topology, and device state assembly
-- [`AMSControl.cpp`](../../src/slic3r/GUI/Widgets/AMSControl.cpp) — per-toolhead AMS panes
-  (`CreateAmsMultiNozzle`) and the generic layout
-- [`AMSItem.hpp`](../../src/slic3r/GUI/Widgets/AMSItem.hpp) — `AMSModel` and the variable-lane AMS
-  rendering
+- [`AMSControl.cpp`](../../src/slic3r/GUI/Widgets/AMSControl.cpp) — the unified compact flow map,
+  target-tool selection and the per-unit lane layout and wiring
+- [`AMSItem.hpp`](../../src/slic3r/GUI/Widgets/AMSItem.hpp) — `AMSModel`, `AMSinfo` topology reach
+  and the variable-lane AMS rendering
+- [`AMSFocusMap.cpp`](../../src/slic3r/GUI/Widgets/AMSFocusMap.cpp) — the tool rail and wire band
+  of the main panel
+- [`AMSTopology.cpp`](../../src/slic3r/GUI/Widgets/AMSTopology.cpp) — the shared-model topology
+  snapshot used by the dialog
+- [`AMSTopologyDialog.cpp`](../../src/slic3r/GUI/Widgets/AMSTopologyDialog.cpp) — the Topology
+  overview pop-up and its selection sync
 - [`StatusPanel.cpp`](../../src/slic3r/GUI/StatusPanel.cpp) — `ExtruderImage`, the toolhead selector,
   and per-toolhead temperature controls
 - [`MoonrakerPrinterAgent.cpp`](../../src/slic3r/Utils/MoonrakerPrinterAgent.cpp) — producer example
