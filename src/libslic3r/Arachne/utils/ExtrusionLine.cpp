@@ -2,13 +2,19 @@
 //CuraEngine is released under the terms of the AGPLv3 or higher.
 
 #include <algorithm>
+#include <cassert>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
+#include <math.h>
+#include <vector>
 
 #include "ExtrusionLine.hpp"
 #include "../../VariableWidth.hpp"
+#include "libslic3r/ClipperZUtils.hpp"
+#include "libslic3r/libslic3r.h"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
-#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Line.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -22,6 +28,21 @@ namespace Slic3r::Arachne
 {
 
 ExtrusionLine::ExtrusionLine(const size_t inset_idx, const bool is_odd) : inset_idx(inset_idx), is_odd(is_odd), is_closed(false) {}
+
+void ExtrusionLine::make_dot(const Point centre, const coord_t width)
+{
+    // total area to be extruded is pi*(w/2)^2 = pi*w*w/4
+    // Width a constant extrusion width w, that would be a length of pi*w/4
+    // If we make a small circle to fill up the hole, then that circle would have a circumference of 2*pi*r
+    // So our circle needs to be such that r=w/8
+    const coord_t     r          = width / 8;
+    constexpr coord_t n_segments = 6;
+    junctions.clear();
+    for (coord_t segment = 0; segment < n_segments; segment++) {
+        float a = 2.0 * M_PI / n_segments * segment;
+        junctions.emplace_back(centre + Point(r * cos(a), r * sin(a)), width, inset_idx);
+    }
+}
 
 int64_t ExtrusionLine::getLength() const
 {
@@ -287,9 +308,9 @@ double ExtrusionLine::area() const
 } // namespace Slic3r::Arachne
 
 namespace Slic3r {
-void extrusion_paths_append(ExtrusionPaths &dst, const ClipperLib_Z::Paths &extrusion_paths, const ExtrusionRole role, const Flow &flow)
+void extrusion_paths_append(ExtrusionPaths &dst, const ClipperZUtils::ZPaths &extrusion_paths, const ExtrusionRole role, const Flow &flow)
 {
-    for (const ClipperLib_Z::Path &extrusion_path : extrusion_paths) {
+    for (const ClipperZUtils::ZPath &extrusion_path : extrusion_paths) {
         ThickPolyline thick_polyline = Arachne::to_thick_polyline(extrusion_path);
         Slic3r::append(dst, thick_polyline_to_multi_path(thick_polyline, role, flow, scaled<float>(0.05), float(SCALED_EPSILON)).paths);
     }

@@ -1,7 +1,22 @@
 #include "SideTools.hpp"
 #include "bambu_networking.hpp"
+#include <wx/colour.h>
+#include <wx/dcclient.h>
+#include <wx/dc.h>
+#include "slic3r/GUI/Widgets/Button.hpp"
+#include "slic3r/GUI/Widgets/HyperLink.hpp"
+#include <wx/chartype.h>
+#include <boost/algorithm/string/predicate.hpp>
+#include <string>
 #include <wx/dcmemory.h>
 #include <wx/dcgraph.h>
+#include <wx/gdicmn.h>
+#include <wx/panel.h>
+#include <wx/event.h>
+#include <wx/timer.h>
+#include <wx/string.h>
+#include <wx/sizer.h>
+#include <wx/stattext.h>
 #include "Label.hpp"
 #include "StateColor.hpp"
 #include "../GUI_App.hpp"
@@ -164,7 +179,7 @@ void SideToolsPanel::doRender(wxDC &dc)
 
         wxString no_printer_str = _L("No printer");
         auto sizet = dc.GetTextExtent(no_printer_str);
-        auto left_add_bitmap = size.x - FromDIP(30) - m_wifi_none_img.GetBmpSize().x - m_none_add_img.GetBmpSize().x;
+        auto left_add_bitmap = size.x - FromDIP(30) /* - m_wifi_none_img.GetBmpSize().x */ - m_none_add_img.GetBmpSize().x;
         auto size_width = left_add_bitmap - left;
 
         if (sizet.x > size_width) {
@@ -183,7 +198,7 @@ void SideToolsPanel::doRender(wxDC &dc)
 
         dc.DrawText(no_printer_str, wxPoint(left, (size.y - sizet.y) / 2));
 
-        left = size.x - FromDIP(30) - m_wifi_none_img.GetBmpSize().x;
+        left = size.x - FromDIP(30) /* - m_wifi_none_img.GetBmpSize().x */ ;
         dc.DrawBitmap(m_none_add_img.bmp(), left, (size.y - m_none_add_img.GetBmpSize().y) / 2);
     } else {
         dc.DrawBitmap(m_printing_img.bmp(), left, (size.y - m_printing_img.GetBmpSize().y) / 2);
@@ -351,7 +366,8 @@ SideTools::SideTools(wxWindow *parent, wxWindowID id, const wxPoint &pos, const 
     sizer_error_code->Add(m_st_txt_error_code, 0, wxALL, 0);
 
 
-    auto st_title_error_desc = new wxStaticText(m_side_error_panel, wxID_ANY, wxT("desc"), wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    // TRN Short for "description" of a connection error
+    auto st_title_error_desc = new wxStaticText(m_side_error_panel, wxID_ANY, _L("desc"), wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
     auto st_title_error_desc_doc = new wxStaticText(m_side_error_panel, wxID_ANY, ": ");
     m_st_txt_error_desc = new Label(m_side_error_panel, wxEmptyString, LB_AUTO_WRAP);
     st_title_error_desc->SetForegroundColour(0x909090);
@@ -368,7 +384,8 @@ SideTools::SideTools(wxWindow *parent, wxWindowID id, const wxPoint &pos, const 
     sizer_error_desc->Add(st_title_error_desc_doc, 0, wxALL, 0);
     sizer_error_desc->Add(m_st_txt_error_desc, 0, wxALL, 0);
 
-    auto st_title_extra_info = new wxStaticText(m_side_error_panel, wxID_ANY, wxT("info"), wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
+    // TRN Short for "additional information" about a connection error
+    auto st_title_extra_info = new wxStaticText(m_side_error_panel, wxID_ANY, _L("info"), wxDefaultPosition, wxDefaultSize, wxST_ELLIPSIZE_END);
     auto st_title_extra_info_doc = new wxStaticText(m_side_error_panel, wxID_ANY, ": ");
     m_st_txt_extra_info = new Label(m_side_error_panel, wxEmptyString, LB_AUTO_WRAP);
     st_title_extra_info->SetForegroundColour(0x909090);
@@ -527,6 +544,7 @@ void SideTools::show_status(int status)
         m_connection_info->SetLabel(_L("Connecting..."));
         m_connection_info->SetBackgroundColor(0x009688);
         m_connection_info->SetBorderColor(0x009688);
+        m_connection_info->SetTextColor(0xFEFEFE); // ORCA readable color for text
         m_connection_info->Show();
         m_more_button->Hide();
         m_side_error_panel->Hide();

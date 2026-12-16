@@ -1,10 +1,10 @@
 {
 	"type": "filament",
 	"name": "FILL3D PETG CF @base",
+	"inherits": "fdm_filament_pet",
 	"from": "system",
 	"filament_id": "OFOiJfLM",
 	"instantiation": "false",
-	"inherits": "fdm_filament_pet",
 	"filament_vendor": [
 		"FILL3D"
 	],
@@ -58,5 +58,8 @@
 	],
 	"slow_down_layer_time": [
 		"6"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

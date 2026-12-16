@@ -1,8 +1,8 @@
 {
 	"type": "filament",
 	"name": "Generic PP-CF @Tiertime",
-	"inherits": "fdm_filament_pp",
 	"renamed_from": "Tiertime Generic PP-CF",
+	"inherits": "fdm_filament_pp",
 	"from": "system",
 	"setting_id": "2giqoHCbRKiAuTyB",
 	"filament_id": "OFXkm8q1",
@@ -24,5 +24,8 @@
 		"Tiertime UP400 Pro 0.6 nozzle",
 		"Tiertime UP400 Pro 0.8 nozzle",
 		"Tiertime UP310 Pro 0.4 nozzle"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }
