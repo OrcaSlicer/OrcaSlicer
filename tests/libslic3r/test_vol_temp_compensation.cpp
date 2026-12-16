@@ -201,3 +201,56 @@ TEST_CASE("VTC caps the flow at the filament's max volumetric speed", "[VTC]")
             max_t = std::max(max_t, std::stoi(m[1].str()));
     REQUIRE(max_t <= 221);
 }
+
+// Number of injected VTC lines between two offsets of the output.
+static int vtc_lines(const std::string &out, size_t from, size_t to)
+{
+    int n = 0;
+    for (size_t p = out.find("; VTC:", from); p != std::string::npos && p < to; p = out.find("; VTC:", p + 1))
+        ++n;
+    return n;
+}
+
+TEST_CASE("VTC leaves the first layer and the end G-code alone", "[VTC]")
+{
+    const bool        bbl        = GENERATE(false, true);
+    const std::string layer_tag  = bbl ? "; CHANGE_LAYER\n" : ";LAYER_CHANGE\n";
+    const std::string custom_tag = bbl ? "; FEATURE: Custom\n" : ";TYPE:Custom\n";
+
+    PrintConfig cfg = make_vtc_config(true);
+    std::ostringstream g;
+    double x = 0, e = 0;
+    g << custom_tag << "M109 S230\n"; // start G-code, first layer temperature
+    emit_flow_block(g, 100, 3.0, x, e); // purge
+    g << layer_tag;
+    emit_flow_block(g, 400, 3.0, x, e);
+    emit_flow_block(g, 400, 20.0, x, e);
+    g << layer_tag << "M104 S220\n";
+    emit_flow_block(g, 400, 20.0, x, e);
+    emit_flow_block(g, 400, 3.0, x, e);
+    g << custom_tag << "M104 S0\n";
+    for (int i = 0; i < 400; ++i) // wipe and park moves of the end G-code
+        g << "G1 X" << (i % 2 ? 0 : 100) << " F3600\n";
+
+    const std::string out = VolTempCompensation::process_gcode(g.str(), cfg, { 0 });
+
+    const size_t second_layer = out.find("M104 S220\n");
+    const size_t end_gcode    = out.find("M104 S0\n");
+    REQUIRE(second_layer != std::string::npos);
+    REQUIRE(end_gcode != std::string::npos);
+    CHECK(vtc_lines(out, 0, second_layer) == 0);
+    CHECK(vtc_lines(out, second_layer, end_gcode) > 0);
+    CHECK(vtc_lines(out, end_gcode, out.size()) == 0);
+}
+
+TEST_CASE("VTC does nothing on a single-layer print", "[VTC]")
+{
+    PrintConfig cfg = make_vtc_config(true);
+    std::ostringstream g;
+    double x = 0, e = 0;
+    g << ";LAYER_CHANGE\n";
+    emit_flow_block(g, 400, 20.0, x, e);
+    emit_flow_block(g, 400, 3.0, x, e);
+
+    REQUIRE(VolTempCompensation::process_gcode(g.str(), cfg, { 0 }) == g.str());
+}

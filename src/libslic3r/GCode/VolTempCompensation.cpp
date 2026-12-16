@@ -493,6 +493,37 @@ size_t find_insertion_line(const std::vector<Segment> &segments, double fire_at)
     return segments.empty() ? 0 : segments[lo].line_index;
 }
 
+// VTC may only act where the printer is at the normal nozzle temperature: from
+// the first extrusion of the second layer up to the end G-code. Before that the
+// first-layer temperature applies, after it the heater is being switched off.
+// G-code without layer tags is processed as a whole.
+void keep_printing_range(std::vector<Segment> &segments, const std::vector<std::string> &lines)
+{
+    size_t layers = 0, second_layer = 0, end_gcode = lines.size(), last_custom = lines.size();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const std::string &l = lines[i];
+        if (l.rfind(";LAYER_CHANGE", 0) == 0 || l.rfind("; CHANGE_LAYER", 0) == 0) {
+            if (++layers == 2)
+                second_layer = i;
+        } else if (l.rfind(";TYPE:Custom", 0) == 0 || l.rfind("; FEATURE: Custom", 0) == 0)
+            last_custom = i;
+    }
+    if (layers == 0)
+        return;
+    if (layers == 1)
+        second_layer = lines.size();
+    if (last_custom > second_layer)
+        end_gcode = last_custom;
+
+    auto first = std::find_if(segments.begin(), segments.end(), [&](const Segment &s) {
+        return s.line_index > second_layer && s.is_extrusion;
+    });
+    segments.erase(segments.begin(), first);
+    segments.erase(std::find_if(segments.begin(), segments.end(),
+                                [&](const Segment &s) { return s.line_index >= end_gcode; }),
+                   segments.end());
+}
+
 } // namespace
 
 bool VolTempCompensation::any_enabled(const PrintConfig &config,
@@ -540,7 +571,8 @@ std::string VolTempCompensation::process_gcode(const std::string &gcode,
         }
     }
 
-    const std::vector<Segment> segments = parse_segments(lines, config, params);
+    std::vector<Segment> segments = parse_segments(lines, config, params);
+    keep_printing_range(segments, lines);
     if (segments.empty())
         return gcode;
 
