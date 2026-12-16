@@ -28,8 +28,9 @@ class Pick:
 
 
 def _git(repo_dir, *args, stdin=None):
-    return subprocess.run(["git", "-C", repo_dir, *args], check=True, text=True, capture_output=True,
-                          input=stdin).stdout
+    # Not the locale's codec: Windows would read commit messages as cp1252 and stop on the first undecodable one.
+    return subprocess.run(["git", "-C", repo_dir, *args], check=True, text=True, encoding="utf-8", errors="replace",
+                          capture_output=True, input=stdin).stdout
 
 
 def pr_number_from_subject(subject):
@@ -46,6 +47,10 @@ def reverted_number(subject):
 def remote_branches(repo_dir):
     refs = _git(repo_dir, "for-each-ref", "--format=%(refname:strip=3)", "refs/remotes/origin").split()
     return {ref for ref in refs if ref != "HEAD"}
+
+
+def release_tags(repo_dir):
+    return set(_git(repo_dir, "tag", "--list", "v*").split())
 
 
 def release_branches(milestone, branches):

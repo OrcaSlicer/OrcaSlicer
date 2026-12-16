@@ -9,7 +9,8 @@ CREATE_DISCORD_POST is "true"; a dry run prints a preview. A Discord failure is 
   RELEASE_PROJECT_TOKEN=... python3 scripts/release_pick_sync.py --owner OrcaSlicer --project 15 \\
       --repo OrcaSlicer/OrcaSlicer --repo-dir . [--apply]
 
-The clone needs origin/main, origin/rc/*, origin/release/* and the release tags.
+The clone needs origin/main, origin/rc/*, origin/release/* and the release tags. A milestone whose
+vX.Y.Z tag exists is not read: the release is out and its cards keep their statuses.
 """
 
 import argparse
@@ -20,7 +21,8 @@ import subprocess
 import sys
 from dataclasses import replace
 
-from release_pick_git import branch_base, branch_picks, patch_id_matches, release_branches, remote_branches
+from release_pick_git import (branch_base, branch_picks, patch_id_matches, release_branches, release_tags,
+                              remote_branches)
 from release_pick_discord import Discord, DiscordError, build_message
 from release_pick_github import GitHub, GitHubError
 from release_pick_rules import needs_attention, plan_changes, project_after
@@ -33,10 +35,19 @@ def collect_picks(gh, repo_dir, repo, milestones):
     """(picks, resolved, reverted): {milestone: {pr: branch}}, every pick with the pull request it was
     matched to (None when none was found), and the picks a later revert undid."""
     branches = remote_branches(repo_dir)
+    tags = release_tags(repo_dir)
     picks, resolved, reverted = {}, [], []
     for milestone in milestones:
-        for branch in release_branches(milestone, branches):
+        # A tagged release takes no more picks. With nothing read for it, its cards keep their statuses.
+        if f"v{milestone}" in tags:
+            continue
+        on_release = set()
+        # release/ first: once rc/ is rebase-merged into it, the same commits sit on both under new hashes.
+        for branch in reversed(release_branches(milestone, branches)):
             found, undone = branch_picks(repo_dir, branch_base(repo_dir, milestone, branch), branch)
+            found = [p for p in found if p.subject not in on_release]
+            undone = [p for p in undone if p.subject not in on_release]
+            on_release |= {p.subject for p in found + undone}
             matches = patch_id_matches(repo_dir, found + undone)
 
             def number_of(pick):

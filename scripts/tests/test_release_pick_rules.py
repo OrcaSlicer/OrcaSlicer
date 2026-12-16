@@ -59,6 +59,11 @@ class PlanChangesTest(unittest.TestCase):
         changes = plan_changes([], [issue(2, milestone=None, milestone_open=False)], {}, OPEN)
         self.assertEqual(summary(changes), [("add", 2, None), ("set_status", 2, "Proposed")])
 
+    def test_labelled_item_closed_without_merge_is_not_added(self):
+        closed_pr = pr(9, state="CLOSED")
+        closed_issue = issue(10, state="CLOSED")
+        self.assertEqual(plan_changes([], [closed_pr, closed_issue], {}, OPEN), [])
+
     def test_closed_milestone_item_is_not_added(self):
         old = pr(3, state="MERGED", milestone="2.5.1", milestone_open=False)
         self.assertEqual(plan_changes([], [old], {}, OPEN), [])

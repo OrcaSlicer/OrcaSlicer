@@ -65,12 +65,14 @@ class FakeGitHub:
         self._mutate("set_status", project_id, item_id, field_id, option_id)
 
 
-def git_stubs(picks=(), reverted=(), matches=None):
-    """Patches for the git side: one branch rc/v2.5.2 with the given picks."""
+def git_stubs(picks=(), reverted=(), matches=None, branches=("rc/v2.5.2",), tags=(), branch_picks=None):
+    """Patches for the git side: by default one branch rc/v2.5.2 with the given picks."""
+    by_branch = branch_picks or (lambda repo_dir, base, branch: (list(picks), list(reverted)))
     return [
-        mock.patch.object(sync, "remote_branches", return_value={"main", "rc/v2.5.2"}),
+        mock.patch.object(sync, "remote_branches", return_value={"main", *branches}),
+        mock.patch.object(sync, "release_tags", return_value=set(tags)),
         mock.patch.object(sync, "branch_base", return_value="v2.5.1"),
-        mock.patch.object(sync, "branch_picks", return_value=(list(picks), list(reverted))),
+        mock.patch.object(sync, "branch_picks", side_effect=by_branch),
         mock.patch.object(sync, "patch_id_matches", return_value=matches or {}),
     ]
 
@@ -307,6 +309,28 @@ class RunTest(unittest.TestCase):
         gh = FakeGitHub([item(8, state="CLOSED", status="In progress", item_id="P8")], [item(8, state="CLOSED")])
         code, out = self.run_sync(gh)
         self.assertIn("- #8: closed without a merge", out)
+
+    def test_rc_commits_also_on_release_are_reported_once(self):
+        gh = FakeGitHub([item(1, state="MERGED", status="Picked", item_id="P1")], [item(1, state="MERGED")])
+
+        def on(branch):
+            return ([Pick(f"{branch[0]}aaaaaaaaaaa", "Translations refresh", None, branch)],
+                    [Pick(f"{branch[0]}ccccccccccc", "Fix one (#1)", 1, branch)])
+
+        code, out = self.run_sync(gh, branches=("rc/v2.5.2", "release/v2.5.2"),
+                                  branch_picks=lambda repo_dir, base, branch: on(branch))
+        self.assertEqual(out.count("Translations refresh"), 1)
+        self.assertEqual(out.count("reverted on"), 1)
+        self.assertIn("## Unmatched commits on release/v2.5.2", out)
+        self.assertIn("- #1: reverted on release/v2.5.2", out)
+
+    def test_tagged_release_is_not_read(self):
+        gh = FakeGitHub([item(1, state="MERGED", status="Picked", item_id="P1")], [item(1, state="MERGED")])
+        code, out = self.run_sync(gh, tags=("v2.5.1", "v2.5.2"),
+                                  reverted=[Pick("cccccccccccc", "Fix one (#1)", 1, "rc/v2.5.2")])
+        sync.branch_picks.assert_not_called()
+        self.assertNotIn("reverted on", out)
+        self.assertIn("## Planned changes\nnone", out)
 
 
 if __name__ == "__main__":

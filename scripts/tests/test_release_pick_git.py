@@ -18,6 +18,7 @@ from release_pick_git import (  # noqa: E402
     patch_id_matches,
     pr_number_from_subject,
     release_branches,
+    release_tags,
     remote_branches,
     reverted_number,
 )
@@ -99,6 +100,23 @@ class ScratchRepoTest(unittest.TestCase):
         self.assertEqual(release_branches("1.0.1", remote_branches(self.work)), ["rc/v1.0.1"])
         self.assertEqual(release_branches("1.0.1", {"rc/v1.0.1", "release/v1.0.1", "release/v1.0.0"}),
                          ["rc/v1.0.1", "release/v1.0.1"])
+
+    def test_release_tags(self):
+        self.assertEqual(release_tags(self.work), {"v1.0.0", "v1.0.0-rc", "v1.0.1"})
+
+    def test_message_that_is_not_utf8_is_read(self):
+        # git commit would re-encode the message, so write the commit object by hand.
+        git(self.work, "checkout", "-q", "rc/v1.0.1")
+        tree = git(self.work, "rev-parse", "HEAD^{tree}")
+        parent = git(self.work, "rev-parse", "HEAD")
+        raw = (f"tree {tree}\nparent {parent}\nauthor T <t@example.invalid> 0 +0000\n"
+               f"committer T <t@example.invalid> 0 +0000\n\n").encode() + b"Fix D caf\xe9 (#8)\n"
+        sha = subprocess.run(["git", "-C", self.work, "hash-object", "-t", "commit", "-w", "--stdin"], input=raw,
+                             check=True, capture_output=True).stdout.decode().strip()
+        git(self.work, "reset", "-q", "--hard", sha)
+        self.push_rc()
+        picks, _ = branch_picks(self.work, "v1.0.0", "rc/v1.0.1")
+        self.assertIn(8, [p.pr for p in picks])
 
     def test_base_is_previous_stable_tag(self):
         self.assertEqual(branch_base(self.work, "1.0.1", "rc/v1.0.1"), "v1.0.0")

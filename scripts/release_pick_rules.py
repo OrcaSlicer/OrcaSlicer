@@ -3,8 +3,8 @@
 status each one has. Pure functions only; release_pick_sync.py reads the data and applies the result.
 
 - The release-pick label is the only way in. A labelled item is added when its milestone is open or it
-  has none; an unlabelled item is archived unless it is on its release branch, or Picked and its pick
-  was not reverted.
+  has none, unless it was closed without a merge; an unlabelled item is archived unless it is on its
+  release branch, or Picked and its pick was not reverted.
 - Items in a status column other than the four below are left alone.
 - Archived project items are never touched, even when labelled again; a maintainer unarchives them.
 - Statuses only move forward: Proposed, In progress, Ready to pick, Picked. The one exception is a
@@ -122,10 +122,12 @@ def plan_changes(project, labelled, picks, open_milestones, reverted=frozenset()
     for item in labelled:
         if (item.kind, item.number) in in_project or not _wanted(item):
             continue
-        adds.append(Change("add", item.number, item.content_id, None, None, None, "labelled release-pick"))
         derived = derived_status(item, picks, open_milestones)
-        if derived:
-            statuses.append(Change("set_status", item.number, item.content_id, None, None, *derived))
+        # Closed without a merge: a maintainer removed it or will; the label alone does not bring it back.
+        if derived is None:
+            continue
+        adds.append(Change("add", item.number, item.content_id, None, None, None, "labelled release-pick"))
+        statuses.append(Change("set_status", item.number, item.content_id, None, None, *derived))
 
     for item in project:
         # A status outside the four is a column a maintainer added by hand; leave those items alone.
