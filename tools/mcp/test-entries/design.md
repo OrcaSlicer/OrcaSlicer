@@ -496,11 +496,11 @@ screenshots unchecked, slow_build has no time bound, and the examples only run.
 **Leaves:** the last design unsaved.
 
 **Decides by:** Exits 1 when any check fails. Lengths ± 1e-3, areas ± 0.01 (measured on the display mesh, in floats).
-- tee, defaults: `height_mm` 15, `footprint_mm` [30, 30], `bed_contact_mm2` 100, `overhang_mm2` 800, `overhang_pct` 28.5714, `overhang_angle` 45, `solids` 1, `warnings` [], one level: z 10, area_mm2 800, min O - 15 and max O + 15 in x and y.
-- tee, `rotate: [180, 0, 0]`: height 15, bed contact 900, overhang 0, levels [].
+- tee, `overhang_angle: 45` (without one the angle is the preset's, 60 here): `height_mm` 15, `footprint_mm` [30, 30], `bed_contact_mm2` 100, `overhang_mm2` 800, `overhang_pct` 28.5714, `overhang_angle` 45, `solids` 1, `warnings` [], one level: z 10, area_mm2 800, min O - 15 and max O + 15 in x and y.
+- tee, `overhang_angle: 45`, `rotate: [180, 0, 0]`: height 15, bed contact 900, overhang 0, levels [].
 - After both: `design_describe` has the same features, `undo_depth` and `redo_depth` as before them, and `body_mass_properties` volume 5500: the trial rotation moved nothing.
 - slant, 45 degrees: bed contact 200, overhang 622.29, pct 32.12. slant, `overhang_angle: 60`: overhang 0, bed contact 200.
-- slant, `overhang_angle: 90`: overhang 0.\n- placed: a new design, `solid_extrude {width: 40, height: 20, distance: 5}`, `body_place {body: 0, rotate: {axis: "x", angle: 90}}`: height 20, footprint [40, 5], bed contact 200, overhang 0.\n- Refused, error code `invalid_argument`: `overhang_angle: 91`; `body: 7` ("no body 7"). After them `undo_depth` is unchanged.
+- slant, `overhang_angle: 90`: overhang 0.\n- placed, checked at `overhang_angle: 45`: a new design, `solid_extrude {width: 40, height: 20, distance: 5}`, `body_place {body: 0, rotate: {axis: "x", angle: 90}}`: height 20, footprint [40, 5], bed contact 200, overhang 0.\n- Refused, error code `invalid_argument`: `overhang_angle: 91`; `body: 7` ("no body 7"). After them `undo_depth` is unchanged.
 
 **Not checked:** `solids` above 1 and its warning; curved overhangs, whose area depends on the tessellation; levels beyond the sixth.
 

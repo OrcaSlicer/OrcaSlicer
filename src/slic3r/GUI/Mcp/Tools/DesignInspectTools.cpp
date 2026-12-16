@@ -624,7 +624,7 @@ json cad_print_check(const CadDocument& doc, const json& params, const Transform
     const int b = params.value("body", 0);
     if (b < 0 || b >= int(doc.bodies.size()) || b >= int(doc.display_body_meshes.size()))
         throw std::runtime_error("no body " + std::to_string(b));
-    const double ang = params.value("overhang_angle", 45.0);
+    const double ang = params.value("overhang_angle", options.overhang_angle);   // the preset's, unless given
     TriangleMesh m   = doc.display_body_meshes[b];
     m.transform(placement);
     Transform3d turn = Transform3d::Identity();   // the trial orientation, about the body's centre
@@ -645,8 +645,7 @@ json cad_print_check(const CadDocument& doc, const json& params, const Transform
     for (const PrintCheck::Level& l : report.levels)
         lv.push_back(json{{"z", l.z}, {"area_mm2", l.area}, {"min", {l.min.x(), l.min.y()}}, {"max", {l.max.x(), l.max.y()}}});
     PrintCheck::Options opt = options;
-    if (params.contains("overhang_angle"))   // else the notes keep the preset's
-        opt.overhang_angle = std::min(ang, 89.9);
+    opt.overhang_angle = std::min(ang, 89.9);
     json notes = json::array();
     for (const PrintCheck::Note& n : PrintCheck::notes(doc, b, m, turn * placement, opt)) {
         json j{{"kind", n.kind}, {"severity", n.warning ? "warning" : "suggestion"}, {"text", n.text}};

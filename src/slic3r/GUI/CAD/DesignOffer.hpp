@@ -1719,12 +1719,12 @@ static const DesignTool kDesignTools[] = {
      " angle, elephant foot compensation and build volume of the presets in force. design_show_print_c"
      "heck pins them on the body.\",\"params\":[{\"name\":\"body\",\"type\":\"integer\",\"default\":0,\"min\":0,\"desc"
      "ription\":\"body index (design_describe)\"},{\"name\":\"overhang_angle\",\"type\":\"number\",\"unit\":\"deg\",\""
-     "default\":45,\"exclusive_min\":0,\"max\":90,\"description\":\"from vertical, for the overhang figures; g"
-     "iven, the notes are judged at it too, else at the print preset's support threshold angle\"},{\"nam"
-     "e\":\"rotate\",\"type\":\"array\",\"default\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn abou"
-     "t the body's centre, X then Y then Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhang"
-     "s\",\"calls\":[{\"tool\":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_"
-     "print_check\",\"args\":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
+     "default\":null,\"exclusive_min\":0,\"max\":90,\"description\":\"from vertical, for the overhang figures "
+     "and the notes; without it, the print preset's support threshold angle\"},{\"name\":\"rotate\",\"type\":"
+     "\"array\",\"default\":null,\"description\":\"[rx, ry, rz] degrees, a trial turn about the body's centre"
+     ", X then Y then Z\"}],\"examples\":[{\"title\":\"A plate's bed contact and overhangs\",\"calls\":[{\"tool\""
+     ":\"solid_extrude\",\"args\":{\"distance\":5,\"height\":20,\"width\":20}},{\"tool\":\"body_print_check\",\"args\""
+     ":{}}]}],\"ids\":false}", nullptr, nullptr, "Inspect", false, nullptr},
     {"solid_sheet_base", L_CONTEXT("Base flange", "Design"), -1, nullptr, nullptr, nullptr, 0x00000000u, 0, 0, false, false, nullptr, nullptr, nullptr, false, CadAccess::Change, false,
      "{\"summary\":\"Make a base flange: a flat plate of the sheet thickness from a closed sketch, as a n"
      "ew body.\",\"details\":\"The plate grows from the sketch plane along its normal, or the other way wi"

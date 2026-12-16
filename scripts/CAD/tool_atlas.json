@@ -5065,10 +5065,10 @@
             "name": "overhang_angle",
             "type": "number",
             "unit": "deg",
-            "default": 45,
+            "default": null,
             "exclusive_min": 0,
             "max": 90,
-            "description": "from vertical, for the overhang figures; given, the notes are judged at it too, else at the print preset's support threshold angle"
+            "description": "from vertical, for the overhang figures and the notes; without it, the print preset's support threshold angle"
           },
           {
             "name": "rotate",

@@ -7103,6 +7103,10 @@ TEST_CASE("the print check measures each warning kind", "[Mcp][CAD]")
         CHECK(print_notes(doc, "steep_chamfer", preset).empty());
         // an angle given to the command judges the notes too
         CHECK_FALSE(print_notes(doc, "steep_chamfer", preset, {{"overhang_angle", 45}}).empty());
+        // without one the figures are measured at the preset's angle, as the notes are
+        const json at_preset = GUI::Mcp::cad_print_check(doc, json::object(), Transform3d::Identity(), preset);
+        CHECK(at_preset.at("overhang_angle") == 60.0);
+        CHECK_THAT(at_preset.at("overhang_mm2").get<double>(), WithinAbs(0.0, 0.01));
     }
     SECTION("bed_adhesion: a small contact, then a narrow one") {
         CadDocument small = print_block(5, 5, 10);
