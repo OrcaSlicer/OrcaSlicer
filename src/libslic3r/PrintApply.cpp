@@ -7,6 +7,7 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
+#include "Layer.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
 #include "MachineTopology.hpp"
@@ -2253,10 +2254,16 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                     m_default_region_config,
                     num_extruders,
                     *print_object_regions,
-                    [it_print_object, it_print_object_end, &update_apply_status](const PrintRegionConfig &old_config, const PrintRegionConfig &new_config, const t_config_option_keys &diff_keys) {
+                    [this, print_object_regions, it_print_object, it_print_object_end, &update_apply_status](const PrintRegionConfig &old_config, const PrintRegionConfig &new_config, const t_config_option_keys &diff_keys) {
+                        // Even a speed change can split or join wall groups without changing the regions themselves.
+                        const bool regroup = print_object_regions->all_regions.size() > 1 &&
+                            !Layer::is_perimeter_compatible(*this, PrintRegion(old_config), PrintRegion(new_config));
                         for (auto it = it_print_object; it != it_print_object_end; ++it)
-                            if ((*it)->m_shared_regions != nullptr)
+                            if ((*it)->m_shared_regions != nullptr) {
+                                if (regroup)
+                                    update_apply_status((*it)->invalidate_step(posPerimeters));
                                 update_apply_status((*it)->invalidate_state_by_config_options(old_config, new_config, diff_keys));
+                            }
                     },
                     print_variant_index)) {
                 // Per-part gradient: PrintRegionConfig alone cannot reveal a change in which slots
