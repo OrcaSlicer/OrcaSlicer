@@ -6,6 +6,7 @@
 #include "libslic3r/Circle.hpp"
 #include "CoolingBuffer.hpp"
 #include "GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include <algorithm>
 #include <array>
 #include <boost/algorithm/string/predicate.hpp>
@@ -46,6 +47,7 @@ CoolingBuffer::CoolingBuffer(GCode &gcodegen) : m_config(gcodegen.config()), m_g
     m_layer_timer_config.machine_load_filament_time.value   = 0.;
     m_layer_timer_config.machine_unload_filament_time.value = 0.;
     m_layer_timer_config.machine_tool_change_time.value     = 0.;
+    m_layer_timer.set_machine(Machine::from_bambu_flag(gcodegen.writer().is_bbl_printers()));
     this->reset(gcodegen.writer().get_position());
 
     const std::vector<Extruder> &extruders = gcodegen.writer().extruders();
