@@ -2810,6 +2810,17 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
         rotate_vector.first += float(M_PI/2.);
     rotate_vector.first += angleBase;
 
+    const bool fit_bridge = params.full_infill() && params.extrusion_role == erBridgeInfill;
+    if (fit_bridge) {
+        // Orca: add the line that does not fit and narrow them all to keep the density, by 20% at most and not below the layer height.
+        const double width       = unscale<double>(get_extents_rotated(surface->expolygon, - rotate_vector.first).size().x()) - 2. * EPSILON;
+        const double n_intervals = std::ceil((width - this->spacing) * params.density / this->spacing - EPSILON);
+        const double new_spacing = width / (1. + n_intervals / params.density);
+        const double max_change  = params.flow.bridge() ? this->spacing : params.flow.width() - params.flow.height();
+        if (n_intervals > 0. && new_spacing < this->spacing && new_spacing > this->spacing - std::min(0.2 * this->spacing, max_change))
+            this->spacing = new_spacing;
+    }
+
     assert(params.density > 0.0001f && params.density <= 1.f);
     coord_t line_spacing = coord_t(scale_(this->spacing) / params.density);
 
@@ -2840,6 +2851,13 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
     if (params.full_infill() && !params.dont_adjust) {
         line_spacing = this->_adjust_solid_spacing(bounding_box_src.size().x(), line_spacing);
         this->spacing = unscale<double>(line_spacing);
+    } else if (fit_bridge) {
+        // Orca: spread a whole number of lines between both sides of the bridge, so that the outer ones touch the walls.
+        const coord_t width       = std::max<coord_t>(0, bounding_box_src.size().x() - coord_t(scale_(this->spacing)) - 2 * coord_t(SCALED_EPSILON));
+        const coord_t n_intervals = coord_t(std::lround(double(width) / double(line_spacing)));
+        if (n_intervals > 0)
+            line_spacing = width / n_intervals;
+        bounding_box.min.x() = bounding_box_src.center().x() - ((n_intervals + 1) * line_spacing + coord_t(SCALED_EPSILON)) / 2;
     } else {
         // extend bounding box so that our pattern will be aligned with other layers
         // Transform the reference point to the rotated coordinate system.

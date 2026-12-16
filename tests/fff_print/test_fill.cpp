@@ -35,6 +35,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_adapters.hpp>
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/Fill/Fill.hpp"
@@ -2741,6 +2742,56 @@ TEST_CASE("Separated infill centers the sparse infill of each body on itself", "
         CHECK(unmatched < 0.02);
     else
         CHECK(unmatched > 0.5);
+}
+
+TEST_CASE("Bridge lines narrow to fill the width of the bridge at the requested density", "[Fill][Bridge][Regression]")
+{
+    const InfillPattern pattern = GENERATE(ipMonotonic, ipRectilinear);
+    const double        density = GENERATE(1., 1.03, 1.1, 1.13, 1.25);
+    const bool          thick   = GENERATE(false, true);
+    // The narrowest one would need lines more than 20% narrower, which keep their width instead.
+    const double        width   = GENERATE(0.9, 3.1, 10., 10.26);
+    const Flow          flow    = thick ? Flow::bridging_flow(0.4f, 0.4f) : Flow(0.4f, 0.2f, 0.4f);
+    CAPTURE(int(pattern), density, thick, width);
+
+    // A bridge along Y, off the center of the object.
+    Surface surface(stBottomBridge, ExPolygon(Polygon({Point::new_scale(7, 0), Point::new_scale(7 + width, 0),
+                                                       Point::new_scale(7 + width, 30), Point::new_scale(7, 30)})));
+    surface.bridge_angle = 0.5 * PI;
+
+    std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
+    filler->set_bounding_box(BoundingBox(Point::new_scale(0, 0), Point::new_scale(31, 30)));
+    filler->angle   = 0.f;
+    filler->spacing = flow.spacing();
+    FillParams params;
+    params.density        = float(density);
+    params.dont_adjust    = true;
+    params.extrusion_role = erBridgeInfill;
+    params.flow           = flow;
+
+    ExtrusionEntityCollection fills;
+    filler->fill_surface_extrusion(&surface, params, fills.entities);
+    const double spacing = filler->spacing;
+    CHECK(spacing <= flow.spacing());
+    CHECK(spacing >= 0.8 * flow.spacing());
+
+    std::vector<double> lines;
+    for_each_extrusion_path(fills, [&lines, &flow, spacing](const ExtrusionPath &path) {
+        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(flow.with_spacing(float(spacing)).width(), 0.001));
+        for (const Line &line : path.polyline.to_polyline().lines())
+            if (line.length() > scaled(25.))
+                lines.emplace_back(unscale<double>(line.midpoint().x()) - 7.);
+    });
+    REQUIRE(lines.size() > 1);
+    std::sort(lines.begin(), lines.end());
+
+    CHECK_THAT(lines.front(), Catch::Matchers::WithinAbs(0.5 * spacing, 0.01));
+    CHECK_THAT(lines.back(), Catch::Matchers::WithinAbs(width - 0.5 * spacing, 0.01));
+    const double distance = (lines.back() - lines.front()) / double(lines.size() - 1);
+    for (size_t i = 1; i < lines.size(); ++i)
+        CHECK_THAT(lines[i] - lines[i - 1], Catch::Matchers::WithinAbs(distance, 0.01));
+    if (width > 3.)
+        CHECK_THAT(distance, Catch::Matchers::WithinAbs(spacing / density, 0.001));
 }
 
 TEST_CASE("Separated infill centers monotonic and rectilinear bridges on each body", "[Fill][InternalBridge][Regression]")
