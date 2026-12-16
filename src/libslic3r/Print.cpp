@@ -2989,7 +2989,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             for (const PrintRegion &region : object->all_regions()) {
                 const auto &bridge_width_opt = region.config().bridge_line_width;
                 for (FlowRole bridge_role : { frPerimeter, frInfill, frSolidInfill, frTopSolidInfill }) {
-                    const double nozzle_diameter = this->filament_nozzle(region.extruder(bridge_role)).diameter;
+                    const double nozzle_diameter = nozzle_diameter_for_filament(m_config, region.extruder(bridge_role), this->filament_map_assigns_tools());
                     const double bridge_width    = bridge_width_opt.get_abs_value(nozzle_diameter);
                     if (bridge_width <= 0.)
                         continue;
@@ -3372,7 +3372,7 @@ Flow Print::brim_flow() const
         frPerimeter,
         // Flow::new_from_config_width takes care of the percent to value substitution
 		width,
-        (float)this->filament_nozzle(brim_filament > 0 ? brim_filament : m_print_regions.front()->config().outer_wall_filament_id.value).diameter,
+        (float)nozzle_diameter_for_filament(m_config, brim_filament > 0 ? brim_filament : m_print_regions.front()->config().outer_wall_filament_id.value, this->filament_map_assigns_tools()),
 		(float)this->skirt_first_layer_height());
 }
 
@@ -3394,7 +3394,7 @@ Flow Print::skirt_flow() const
         // Flow::new_from_config_width takes care of the percent to value substitution
         width,
         // ORCA: resolve the actual nozzle the support filament is printed with (dual-nozzle printers).
-        (float)this->filament_nozzle(m_objects.empty() ? 0 : m_objects.front()->config().support_filament).diameter,
+        (float)nozzle_diameter_for_filament(m_config, m_objects.empty() ? 0 : m_objects.front()->config().support_filament, this->filament_map_assigns_tools()),
         (float)this->skirt_first_layer_height());
 }
 

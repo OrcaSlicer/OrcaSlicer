@@ -56,7 +56,8 @@ Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_he
         config_width = object.config().line_width;
     
     // Get the configured nozzle_diameter for the extruder associated to the flow role requested.
-    auto nozzle_diameter = float(object.print()->filament_nozzle(this->extruder(role)).diameter);
+    // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will follback to zero'th element, so everything is all right.
+    auto nozzle_diameter = float(nozzle_diameter_for_filament(print_config, this->extruder(role), object.print()->filament_map_assigns_tools()));
     return Flow::new_from_config_width(role, config_width, nozzle_diameter, float(layer_height));
 }
 
