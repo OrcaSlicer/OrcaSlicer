@@ -847,14 +847,8 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     const double min_width_top_surface = this->one_wall_min_width();
 
     // get the Polygons upper the polygon this layer
-    Polygons upper_polygons_series_clipped;
-    if (object_config->interface_shells) {
-        auto upper_slicer_same_region = to_expolygons(this->upper_slices_same_region->surfaces);
-        upper_polygons_series_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(upper_slicer_same_region, last_box);
-    } else
-        upper_polygons_series_clipped = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->upper_slices, last_box);
-
-    upper_polygons_series_clipped          = offset(upper_polygons_series_clipped, min_width_top_surface);
+    const ExPolygons  upper_same_region = object_config->interface_shells ? to_expolygons(this->upper_slices_same_region->surfaces) : ExPolygons();
+    const ExPolygons &upper             = object_config->interface_shells ? upper_same_region : *this->upper_slices;
 
     // get the real top surface
     ExPolygons bridge_checker;
@@ -873,7 +867,25 @@ void PerimeterGenerator::split_top_surfaces(const ExPolygons &orig_polygons, ExP
     }
     ExPolygons delete_bridge = diff_ex(orig_polygons, bridge_checker, ApplySafetyOffset::Yes);
 
-    ExPolygons top_polygons = diff_ex(delete_bridge, upper_polygons_series_clipped, ApplySafetyOffset::Yes);
+    auto uncovered_by = [&](const ExPolygons &covering) {
+        return diff_ex(delete_bridge, offset(ClipperUtils::clip_clipper_polygons_with_subject_bbox(covering, last_box), float(min_width_top_surface)),
+                       ApplySafetyOffset::Yes);
+    };
+    ExPolygons top_polygons = uncovered_by(upper);
+    // ORCA: no walls are rerouted round features too narrow for two walls a side, such as lettering, see docs/HLSD/only-one-wall-top.md.
+    if (! top_polygons.empty() && ! top_fill_replaces_inner_walls(*this->config)) {
+        ExPolygons wide_upper;
+        bool       has_narrow = false;
+        for (const ExPolygon &ex : upper)
+            if (const BoundingBox bbox = get_extents(ex); last_box.overlap(bbox)) {
+                if (last_box.contains(bbox) && offset_ex(ex, -float(ext_perimeter_spacing + perimeter_spacing)).empty())
+                    has_narrow = true;
+                else
+                    wide_upper.emplace_back(ex);
+            }
+        if (has_narrow)
+            top_polygons = uncovered_by(wide_upper);
+    }
 
     this->split_exposed_surfaces(orig_polygons, top_polygons, top_fills, &non_top_polygons, fill_clip);
 }
@@ -2821,7 +2833,10 @@ void PerimeterGenerator::process_arachne()
                 loop_number = 0;
 
             Arachne::WallToolPathsParams input_params_tmp = input_params;
-        
+            // These walls are all the island prints, so keep their last line however short. The inner walls generated
+            // below use input_params: they sit inside an outer wall that is already printed.
+            input_params_tmp.keep_last_printed_line = true;
+
             Polygons   last_p = to_polygons(last);
             Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
                                                    wall_0_inset, layer_height, input_params_tmp);
@@ -2930,7 +2945,7 @@ void PerimeterGenerator::process_arachne()
                     const Polygons inner_region        = to_polygons(offset_ex(reroute_over_top ? diff_ex(infill_contour, top_expolygons)
                                                                                                 : infill_contour,
                                                                               wall_0_inset));
-                    Arachne::WallToolPaths inner_wall_tool_paths(inner_region, perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params_tmp);
+                    Arachne::WallToolPaths inner_wall_tool_paths(inner_region, perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params);
                     std::vector<Arachne::VariableWidthLines> inner_perimeters = inner_wall_tool_paths.getToolPaths();
 
                     // A wall cut for a bottom surface can reach past it; the fill takes all it leaves.
