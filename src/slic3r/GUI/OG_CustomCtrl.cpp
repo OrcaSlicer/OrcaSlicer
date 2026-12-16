@@ -76,7 +76,6 @@ OG_CustomCtrl::OG_CustomCtrl(   wxWindow*            parent,
     m_em_unit = em_unit(m_parent);
     m_v_gap   = lround(1.2 * m_em_unit);
     m_v_gap2  = lround(0.8 * m_em_unit);
-    m_v_gap_split = lround(0.2 * m_em_unit);
     m_h_gap   = lround(0.2 * m_em_unit);
 
     //m_bmp_mode_sz       = get_bitmap_size(create_scaled_bitmap("mode_simple", this, wxOSX ? 10 : 12));
@@ -96,7 +95,8 @@ void OG_CustomCtrl::init_ctrl_lines()
     for (const Line& line : og_lines)
     {
         if (line.is_separator()) {
-            ctrl_lines.emplace_back(CtrlLine(0, this, line));
+            // ORCA: a separator is blank spacing between sub-groups, the section title already draws a line.
+            ctrl_lines.emplace_back(CtrlLine(m_v_gap, this, line));
             continue;
         }
 
@@ -250,7 +250,6 @@ wxPoint OG_CustomCtrl::get_pos(const Line& line, Field* field_in/* = nullptr*/)
             }
 
             bool is_multioption_line = option_set.size() > 1;
-            v_pos += ctrl_line.split_row_offset;
             for (auto opt : option_set) {
                 Field* field = opt_group->get_field(opt.opt_id);
                 correct_line_height(ctrl_line.height, field->getWindow());
@@ -669,7 +668,6 @@ void OG_CustomCtrl::msw_rescale()
     m_em_unit   = em_unit(m_parent);
     m_v_gap     = lround(1.2 * m_em_unit);
     m_v_gap2    = lround(0.8 * m_em_unit);
-    m_v_gap_split = lround(0.2 * m_em_unit);
     m_h_gap     = lround(0.2 * m_em_unit);
 
     //m_bmp_mode_sz = create_scaled_bitmap("mode_simple", this, wxOSX ? 10 : 12).GetSize();
@@ -776,6 +774,9 @@ void OG_CustomCtrl::CtrlLine::correct_items_positions()
 
 void OG_CustomCtrl::CtrlLine::msw_rescale()
 {
+    if (is_separator())
+        height = ctrl->m_v_gap;
+
     // if we have a single option with no label, no sidetext
     if (draw_just_act_buttons)
         height = get_bitmap_size(create_scaled_bitmap("empty")).GetHeight();
@@ -793,16 +794,12 @@ void OG_CustomCtrl::CtrlLine::msw_rescale()
 void OG_CustomCtrl::CtrlLine::update_split_rows()
 {
     const std::vector<Option>& option_set = og_line.get_options();
-    const int label_height = ctrl->GetTextExtent(og_line.label).y;
-    int field_height = label_height;
+    // Each stacked row is as tall as a single-option line, so every row keeps the same spacing.
+    split_row_height = ctrl->GetTextExtent(og_line.label).y + ctrl->m_v_gap;
     for (const Option& opt : option_set)
         if (Field* field = ctrl->opt_group->get_field(opt.opt_id); field && field->getWindow())
-            field_height = std::max(field_height, field->getWindow()->GetSize().y);
-    // The first and last rows keep the padding a single-option line leaves around its field.
-    const int padding = std::max(0, label_height + ctrl->m_v_gap - field_height);
-    split_row_height  = field_height + ctrl->m_v_gap_split;
-    split_row_offset  = (padding - ctrl->m_v_gap_split) / 2;
-    height            = split_row_height * int(option_set.size()) - ctrl->m_v_gap_split + padding;
+            split_row_height = std::max(split_row_height, field->getWindow()->GetSize().y);
+    height = split_row_height * int(option_set.size());
 }
 
 void OG_CustomCtrl::CtrlLine::update_visibility(ConfigOptionMode mode)
@@ -1029,7 +1026,6 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
 
     size_t bmp_rect_id = 0;
     bool is_multioption_line = option_set.size() > 1;
-    v_pos += split_row_offset;
     for (const Option& opt : option_set) {
         field = ctrl->opt_group->get_field(opt.opt_id);
         ConfigOptionDef option = opt.opt;
