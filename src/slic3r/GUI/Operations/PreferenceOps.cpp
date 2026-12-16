@@ -165,6 +165,10 @@ std::vector<Preference> build_table()
     table.back().restart_needed = true;
 #endif
 
+    t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
+               {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+                  "24-hour format.")});
+
     t.section(kGeneral, L("Appearance"));
 #ifdef _WIN32
     Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
@@ -183,9 +187,6 @@ std::vector<Preference> build_table()
            "of the painting tools (supports, seam, fuzzy skin, etc.).\n"
            "The colorblind friendly sets are easier to tell apart with the color vision deficiency they are named after.")}
     );
-    t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
-               {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
-                  "24-hour format.")});
 
     //// GENERAL > Features
     t.section(kGeneral, L("Features"));
