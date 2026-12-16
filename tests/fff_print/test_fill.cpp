@@ -2749,14 +2749,19 @@ TEST_CASE("Bridge lines narrow to fill the width of the bridge at the requested 
     const InfillPattern pattern = GENERATE(ipMonotonic, ipRectilinear);
     const double        density = GENERATE(1., 1.03, 1.1, 1.13, 1.25);
     const bool          thick   = GENERATE(false, true);
-    // The narrowest one would need lines more than 20% narrower, which keep their width instead.
-    const double        width   = GENERATE(0.9, 3.1, 10., 10.26);
+    // The narrowest ones would need lines more than 20% narrower, which keep their width instead.
+    const double        width   = GENERATE(0.5, 0.9, 3.1, 10., 10.26);
+    // How far the ends that rest on the supports stick out on each side.
+    const double        flare   = GENERATE(0., 0.04, 0.4);
     const Flow          flow    = thick ? Flow::bridging_flow(0.4f, 0.4f) : Flow(0.4f, 0.2f, 0.4f);
-    CAPTURE(int(pattern), density, thick, width);
+    CAPTURE(int(pattern), density, thick, width, flare);
 
     // A bridge along Y, off the center of the object.
-    Surface surface(stBottomBridge, ExPolygon(Polygon({Point::new_scale(7, 0), Point::new_scale(7 + width, 0),
-                                                       Point::new_scale(7 + width, 30), Point::new_scale(7, 30)})));
+    const double left = 7. - flare, right = 7. + width + flare;
+    Surface surface(stBottomBridge, ExPolygon(Polygon({
+        Point::new_scale(left, 0), Point::new_scale(right, 0), Point::new_scale(right, 0.7), Point::new_scale(7 + width, 1),
+        Point::new_scale(7 + width, 29), Point::new_scale(right, 29.3), Point::new_scale(right, 30), Point::new_scale(left, 30),
+        Point::new_scale(left, 29.3), Point::new_scale(7, 29), Point::new_scale(7, 1), Point::new_scale(left, 0.7)})));
     surface.bridge_angle = 0.5 * PI;
 
     std::unique_ptr<Fill> filler(Fill::new_from_type(pattern));
@@ -2772,22 +2777,27 @@ TEST_CASE("Bridge lines narrow to fill the width of the bridge at the requested 
     ExtrusionEntityCollection fills;
     filler->fill_surface_extrusion(&surface, params, fills.entities);
     const double spacing = filler->spacing;
+    const Flow   fitted  = flow.with_spacing(float(spacing));
     CHECK(spacing <= flow.spacing());
-    CHECK(spacing >= 0.8 * flow.spacing());
+    CHECK(fitted.width() >= 0.8 * flow.width());
 
     std::vector<double> lines;
-    for_each_extrusion_path(fills, [&lines, &flow, spacing](const ExtrusionPath &path) {
-        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(flow.with_spacing(float(spacing)).width(), 0.001));
+    for_each_extrusion_path(fills, [&lines, &fitted](const ExtrusionPath &path) {
+        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(fitted.width(), 0.001));
+        CHECK_THAT(path.height, Catch::Matchers::WithinAbs(fitted.height(), 0.001));
         for (const Line &line : path.polyline.to_polyline().lines())
             if (line.length() > scaled(25.))
                 lines.emplace_back(unscale<double>(line.midpoint().x()) - 7.);
     });
-    REQUIRE(lines.size() > 1);
+    REQUIRE(! lines.empty());
     std::sort(lines.begin(), lines.end());
 
-    CHECK_THAT(lines.front(), Catch::Matchers::WithinAbs(0.5 * spacing, 0.01));
-    CHECK_THAT(lines.back(), Catch::Matchers::WithinAbs(width - 0.5 * spacing, 0.01));
-    const double distance = (lines.back() - lines.front()) / double(lines.size() - 1);
+    // The same small space is left at both sides.
+    const double margin = lines.front() - 0.5 * spacing;
+    CHECK_THAT(width - lines.back() - 0.5 * spacing, Catch::Matchers::WithinAbs(margin, 0.01));
+    CHECK(margin >= 0.);
+    CHECK(margin < (width > 3. ? 0.02 : spacing / 3.));
+    const double distance = lines.size() > 1 ? (lines.back() - lines.front()) / double(lines.size() - 1) : 0.;
     for (size_t i = 1; i < lines.size(); ++i)
         CHECK_THAT(lines[i] - lines[i - 1], Catch::Matchers::WithinAbs(distance, 0.01));
     if (width > 3.)
