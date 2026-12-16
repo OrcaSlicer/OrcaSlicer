@@ -36,18 +36,6 @@ PrintConfig h2d_config()
 // Four toolheads with no AMS, as the Snapmaker U1.
 PrintConfig u1_config() { return printer_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}); }
 
-// The H3C's shape: one tool with nine nozzles that each keep their own filament, the AMS feeding the first.
-MachineTopology h3c_topology(int ams_lanes)
-{
-    MachineTopology t;
-    t.tools.push_back({false, 9, 0});
-    for (int position = 0; position < 9; ++position)
-        t.nozzles.push_back({0, 0.4, nvtStandard, true});
-    if (ams_lanes > 0)
-        t.material_units.push_back({ams_lanes, {0}, {}});
-    return t;
-}
-
 } // namespace
 
 TEST_CASE("A two-tool printer lists its tools and nozzles", "[MachineTopology]")
@@ -58,8 +46,6 @@ TEST_CASE("A two-tool printer lists its tools and nozzles", "[MachineTopology]")
     REQUIRE(t.nozzles.size() == 2);
     CHECK(t.nozzles[1].tool == 1);
     CHECK_THAT(t.nozzles[1].diameter, Catch::Matchers::WithinAbs(0.4, 1e-9));
-    CHECK_FALSE(t.nozzles[1].own_path);
-    CHECK(t.tools[1].fed_nozzle == -1);
     // master_extruder_id is 1-based.
     CHECK(t.master_tool == 1);
     CHECK_FALSE(t.has_nozzle_rack());
@@ -231,26 +217,6 @@ TEST_CASE("The filament switcher lifts every tool to the filament count, with or
     // A project saved with the switcher, opened where no AMS was synced.
     config.set_deserialize_strict("extruder_ams_count", ";");
     CHECK(bambu_tool_capacities(describe_topology(config, true), true, 6) == std::vector<int>{6, 6});
-}
-
-TEST_CASE("Nozzles that share their tool's filament have no capacity of their own", "[MachineTopology]")
-{
-    PrintConfig config = h2d_config();
-    config.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
-
-    CHECK(nozzle_capacities(describe_topology(config, false), {4, 8}).empty());
-}
-
-TEST_CASE("On nozzles that keep their own filament, the fed nozzle holds the lanes and the spool", "[MachineTopology]")
-{
-    const std::vector<int> with_ams = nozzle_capacities(h3c_topology(4), {16, 1});
-    REQUIRE(with_ams.size() == 9);
-    CHECK(with_ams[0] == 5);
-    for (size_t n = 1; n < 9; ++n)
-        CHECK(with_ams[n] == 1);
-
-    // Without an AMS the fed nozzle holds the external spool alone.
-    CHECK(nozzle_capacities(h3c_topology(0), {16, 1})[0] == 1);
 }
 
 TEST_CASE("filament_map assigns the tools where the vendor, a rack or the printer says so", "[MachineTopology]")

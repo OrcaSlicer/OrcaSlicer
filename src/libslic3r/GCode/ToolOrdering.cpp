@@ -1718,18 +1718,6 @@ static FilamentGroupContext build_filament_group_context(
     context.nozzle_info.nozzle_list          = build_nozzle_list(nozzle_groups);
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
 
-    // Where nozzles keep their own filament the capacity is per nozzle, and one tool may hold every filament.
-    const std::vector<int> per_nozzle = nozzle_capacities(topology, context.machine_info.max_group_size);
-    if (!per_nozzle.empty() && per_nozzle.size() == context.nozzle_info.nozzle_list.size()) {
-        context.nozzle_info.per_nozzle_capacity.assign(per_nozzle.size(), 0);
-        for (size_t idx = 0; idx < per_nozzle.size(); ++idx) {
-            const int group_id = context.nozzle_info.nozzle_list[idx].group_id;
-            if (group_id >= 0 && group_id < int(per_nozzle.size()))
-                context.nozzle_info.per_nozzle_capacity[group_id] = per_nozzle[idx];
-        }
-        context.machine_info.max_group_size.assign(context.machine_info.max_group_size.size(), int(filament_nums));
-    }
-
     if (context.nozzle_info.nozzle_list.empty())
         throw Slic3r::RuntimeError(_L("No valid nozzle found. Please check nozzle count."));
 

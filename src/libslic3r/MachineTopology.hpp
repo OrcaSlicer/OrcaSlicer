@@ -17,14 +17,8 @@ struct MachineTopology
     {
         bool bowden           = false;
         int  nozzle_positions = 1; // more than one on a nozzle rack
-        // The nozzle, an index into nozzles, that the tool's units and external spool feed when its nozzles keep
-        // their own filament; -1 when every nozzle on the tool prints the filament the tool holds.
-        int fed_nozzle = -1;
 
-        bool operator==(const Tool &rhs) const
-        {
-            return bowden == rhs.bowden && nozzle_positions == rhs.nozzle_positions && fed_nozzle == rhs.fed_nozzle;
-        }
+        bool operator==(const Tool &rhs) const { return bowden == rhs.bowden && nozzle_positions == rhs.nozzle_positions; }
     };
 
     // One nozzle the profile expects on a tool, so a rack of six is six entries.
@@ -33,13 +27,8 @@ struct MachineTopology
         int              tool      = 0;
         double           diameter  = 0.4;
         NozzleVolumeType flow_type = nvtStandard;
-        // Keeps its own filament loaded while parked, so it holds one filament and a change to it loads none.
-        bool own_path = false;
 
-        bool operator==(const Nozzle &rhs) const
-        {
-            return tool == rhs.tool && diameter == rhs.diameter && flow_type == rhs.flow_type && own_path == rhs.own_path;
-        }
+        bool operator==(const Nozzle &rhs) const { return tool == rhs.tool && diameter == rhs.diameter && flow_type == rhs.flow_type; }
     };
 
     // A filament changer, such as an AMS or a Box Turtle, and the tools its lanes feed.

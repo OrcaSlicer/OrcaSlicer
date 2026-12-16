@@ -103,24 +103,6 @@ namespace FilamentGroupUtils
         return capacities;
     }
 
-    std::vector<int> nozzle_capacities(const MachineTopology& topology, const std::vector<int>& tool_capacities)
-    {
-        const auto& nozzles = topology.nozzles;
-        if (std::none_of(nozzles.begin(), nozzles.end(), [](const MachineTopology::Nozzle& nozzle) { return nozzle.own_path; }))
-            return {};
-        std::vector<int> capacities;
-        for (size_t idx = 0; idx < nozzles.size(); ++idx) {
-            const int tool = nozzles[idx].tool;
-            if (tool >= 0 && tool < int(topology.tools.size()) && topology.tools[tool].fed_nozzle == int(idx))
-                capacities.push_back(topology.lanes_reaching(tool) + 1);
-            else if (nozzles[idx].own_path)
-                capacities.push_back(1);
-            else
-                capacities.push_back(tool >= 0 && tool < int(tool_capacities.size()) ? tool_capacities[tool] : 1);
-        }
-        return capacities;
-    }
-
     std::vector<std::vector<MachineFilamentInfo>> build_full_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs)
     {
         auto extract_filament_type = [](const std::string& s)->std::string {

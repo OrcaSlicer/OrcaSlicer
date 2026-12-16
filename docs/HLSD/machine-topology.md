@@ -45,8 +45,7 @@ one-entry-per-nozzle shape. Every tool has exactly one external spool, so the to
 | --- | --- |
 | `tools` | One per independent head. `bowden` marks a Bowden drive, which the grouping prefers for support filaments. |
 | `tools[].nozzle_positions` | How many nozzles the tool can hold. More than one is a nozzle rack. |
-| `tools[].fed_nozzle` | On a tool whose nozzles keep their own filament, the nozzle its units and external spool feed. -1 otherwise. |
-| `nozzles` | One per physical nozzle: the tool it is on, its diameter and flow type, and `own_path` when it keeps its own filament loaded while parked. |
+| `nozzles` | One per physical nozzle: the tool it is on, its diameter and flow type. |
 | `material_units` | Each unit's lane count and the tools it reaches: `feeds` for the whole unit (several behind a switch), or `lane_feeds` per lane for a unit whose lanes go to different tools. |
 | `master_tool` | The tool the grouping prefers when the cost is equal, and where TPU goes. |
 
@@ -63,7 +62,7 @@ Three questions are answered from these parts:
 | Tool count | `nozzle_diameter` (one entry per tool) |
 | `tools[].bowden` | `extruder_type` |
 | `tools[].nozzle_positions` | `extruder_max_nozzle_count`. A missing entry, nil, or a value below 1 counts as one. |
-| `nozzles` | One per position, each with the tool's `nozzle_diameter` and `nozzle_volume_type`. No setting marks `own_path` or `fed_nozzle` yet. |
+| `nozzles` | One per position, each with the tool's `nozzle_diameter` and `nozzle_volume_type`. |
 | `material_units` | The agent's report when there is one. Otherwise `extruder_ams_count`, as `lanes#units` per tool, each unit feeding its tool; the project setting `has_filament_switcher` puts every unit behind the switch on two or more tools. |
 | `master_tool` | `master_extruder_id` (1-based in the setting) |
 
@@ -95,7 +94,7 @@ grouping and the live state. The line widths are set before the grouping runs, s
 limits from `filament_printable`. The grouping then moves a filament only between tools of the diameter it was sliced
 with, and the map the grouping starts from decides that diameter.
 
-## Capacity: how many filaments a tool or nozzle holds
+## Capacity: how many filaments a tool holds
 
 The grouping prefers groupings within each tool's capacity. The topology holds the hardware; the rules that turn it
 into a capacity are grouping policy and live in `FilamentGroupUtils`:
@@ -105,9 +104,6 @@ into a capacity are grouping policy and live in `FilamentGroupUtils`:
   without an AMS.
 - `reported_tool_capacities()`, for a printer that reports its capabilities: the lanes that reach the tool plus its
   external spool, which OPCP lists on every tool.
-- `nozzle_capacities()`, for nozzles that keep their own filament: the fed nozzle holds the lanes that reach its tool
-  plus the external spool, every other such nozzle one. The grouping context carries these as
-  `per_nozzle_capacity`, and the engine reads them in place of the per-tool capacity.
 
 ## Flushing per toolhead
 
@@ -131,14 +127,6 @@ lanes. Then:
 - Deliver `filament_map` to the printer when the print is sent. The G-code names filaments, not tools.
 - Mounted nozzles and loaded filaments are live state beside the topology (`extruder_nozzle_stats`,
   `Print::set_extruder_filament_info()`).
-
-## For hotend racks whose nozzles keep their own filament
-
-A printer such as Bambu's H3C is one tool with a rack of nozzles that each keep their own filament, with the AMS
-feeding one of them. It is described as one tool with `nozzle_positions` nozzles, each `own_path`, and
-`fed_nozzle` naming the AMS-fed one. `nozzle_capacities()` turns that into per-nozzle capacities. The settings that
-mark `own_path` and `fed_nozzle` belong with the printer's other rack settings and convert in `describe_topology()`;
-a per-filament diameter choice goes to `filament_nozzle()` as the picked diameter.
 
 ## For machine traits
 
@@ -165,8 +153,8 @@ The topology holds what the printer is, not what a print does with it or how lon
 - The H2C's reported rack inventory (`extruder_nozzle_stats`) replaces the topology's nozzles when the grouping
   builds its nozzle list. It has the same one-entry-per-nozzle shape, so it can sit beside them as live state.
 - The settings hold one nozzle diameter and flow type per tool, so every nozzle on a rack gets the tool's.
-- When the printer reports its installed nozzles, the grouping builds its nozzle list from that report, and
-  `nozzle_capacities()` applies only while that list has one entry per topology nozzle.
+- Every nozzle on a tool prints the filament the tool holds. A rack whose nozzles keep their own filament, such as
+  the H3C's, has no description yet, so its capacity is per tool.
 - `filament_printable` has one bit per extruder. A value with no bit past the second, such as the default 3, leaves
   every extruder past the second printable.
 - The per-layer regroup (`is_dynamic_group_reorder()`) is written for two extruders, and only Bambu printers take

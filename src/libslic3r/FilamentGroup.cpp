@@ -79,20 +79,13 @@ namespace Slic3r
         return filament_merge_map;
     }
 
-    // How many filaments the nozzle holds where nozzles keep their own filament, -1 elsewhere.
-    static int nozzle_capacity(const FilamentGroupContext& ctx, const MultiNozzleUtils::NozzleInfo& nozzle)
-    {
-        const auto& capacities = ctx.nozzle_info.per_nozzle_capacity;
-        return nozzle.group_id >= 0 && nozzle.group_id < int(capacities.size()) ? capacities[nozzle.group_id] : -1;
-    }
-
     // Nozzle 0 has a side of its own, and every other nozzle shares one with the rest of its extruder.
     static int nozzle_side(const MultiNozzleUtils::NozzleInfo& nozzle)
     {
         return nozzle.group_id == 0 ? 0 : std::max(nozzle.extruder_id, 0) + 1;
     }
 
-    static uint64_t fnv_hash_nozzle(int volume_type, int side, int loaded_filament = -1, int nozzle_capacity = -1)
+    static uint64_t fnv_hash_nozzle(int volume_type, int side, int loaded_filament = -1)
     {
         constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
         constexpr uint64_t FNV_PRIME        = 1099511628211ULL;
@@ -107,11 +100,6 @@ namespace Slic3r
         h *= FNV_PRIME;
         if (loaded_filament >= 0) {
             h ^= static_cast<uint64_t>(loaded_filament) + SALT_C;
-            h *= FNV_PRIME;
-        }
-        // Nozzles that hold different numbers of filaments are not interchangeable.
-        if (nozzle_capacity >= 0) {
-            h ^= static_cast<uint64_t>(nozzle_capacity) + SALT_A + SALT_B;
             h *= FNV_PRIME;
         }
 
@@ -247,7 +235,7 @@ namespace Slic3r
         for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
             auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
             int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle_side(nozzle), loaded_filament, nozzle_capacity(ctx, nozzle));
+            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle_side(nozzle), loaded_filament);
             nozzle_type_count[hash]++;
         }
 
@@ -333,7 +321,7 @@ namespace Slic3r
             if (nozzle.group_id < k) {
                 auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
                 int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.volume_type, nozzle_side(nozzle), loaded_filament, nozzle_capacity(ctx, nozzle));
+                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.volume_type, nozzle_side(nozzle), loaded_filament);
             }
         }
 
@@ -379,12 +367,9 @@ namespace Slic3r
             }
             prefer_level += placeable_count * UNPLACEABLE_LIMIT_REWARD;
 
-            // Per nozzle where nozzles keep their own filament, per extruder otherwise.
-            const std::vector<int>& group_caps = ctx.nozzle_info.per_nozzle_capacity.empty() ? ctx.machine_info.max_group_size :
-                                                                                              ctx.nozzle_info.per_nozzle_capacity;
             bool size_ok = true;
             for (int g = 0; g < k; g++) {
-                if (g < (int)group_caps.size() && groups_count[g] > group_caps[g])
+                if (g < (int)ctx.machine_info.max_group_size.size() && groups_count[g] > ctx.machine_info.max_group_size[g])
                     size_ok = false;
             }
             if (size_ok)
@@ -393,7 +378,7 @@ namespace Slic3r
             if (ctx.group_info.strategy == FGStrategy::BestFit) {
                 bool all_full = true;
                 for (int g = 0; g < k; g++) {
-                    if (g < (int)group_caps.size() && groups_count[g] < group_caps[g])
+                    if (g < (int)ctx.machine_info.max_group_size.size() && groups_count[g] < ctx.machine_info.max_group_size[g])
                         all_full = false;
                 }
                 if (all_full)
@@ -456,12 +441,6 @@ namespace Slic3r
             cluster_size_limit.emplace_back(clusters);
         }
         PAM.set_cluster_group_size(cluster_size_limit);
-        if (!ctx.nozzle_info.per_nozzle_capacity.empty()) {
-            std::vector<int> per_nozzle_max(k, DEFAULT_CLUSTER_SIZE);
-            for (int nozzle = 0; nozzle < k && nozzle < (int)ctx.nozzle_info.per_nozzle_capacity.size(); ++nozzle)
-                per_nozzle_max[nozzle] = ctx.nozzle_info.per_nozzle_capacity[nozzle];
-            PAM.set_max_cluster_size(per_nozzle_max);
-        }
 
         PAM.do_clustering(ctx, m_clustering_budget);
 

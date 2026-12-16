@@ -90,11 +90,6 @@ namespace Slic3r
         // least two. A tool holds the lanes that reach it and its external spool, which OPCP lists on every tool.
         std::vector<int> reported_tool_capacities(const MachineTopology& topology);
 
-        // How many filaments each of the topology's nozzles holds, or nothing when no nozzle keeps its own filament.
-        // The nozzle a tool feeds holds the lanes that reach the tool and the external spool, any other nozzle that
-        // keeps its own filament one, and a nozzle that shares its tool's filament the tool's capacity.
-        std::vector<int> nozzle_capacities(const MachineTopology& topology, const std::vector<int>& tool_capacities);
-
         // One list per extruder, at least two.
         std::vector<std::vector<MachineFilamentInfo>> build_machine_filaments(const std::vector<std::vector<DynamicPrintConfig>>& filament_configs, size_t extruder_count, bool ignore_ext_filament);
 

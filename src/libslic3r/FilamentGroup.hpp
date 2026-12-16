@@ -116,9 +116,6 @@ namespace Slic3r
             std::map<int, std::vector<int>> extruder_nozzle_list;
             std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
             std::unordered_map<int, int> nozzle_status;
-            // How many filaments each nozzle, by group_id, holds where nozzles keep their own filament. Empty for
-            // the other printers, which keep the per-extruder max_group_size.
-            std::vector<int> per_nozzle_capacity;
         } nozzle_info;
     };
 
