@@ -1,11 +1,13 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <utility>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtraBridgeLayer.hpp"
@@ -127,6 +129,37 @@ TEST_CASE("The second bridge layer splits a layer of many islands as the full cl
     CHECK(got.size() == expected.size());
 }
 
+TEST_CASE("The second bridge layer splits islands inside one large top surface as the full clip did", "[ExtraBridgeLayer]")
+{
+    // One top surface around every island: a single ExPolygon whose holes hold the islands, so its
+    // box overlaps all of them and only its single rings tell the near holes from the far ones.
+    Layer      layer = honeycomb(12);
+    const auto islands = of_type(layer.above, stInternal);
+    ExPolygon  top(Polygon({ { scaled(-10.), scaled(-10.) }, { scaled(100.), scaled(-10.) }, { scaled(100.), scaled(90.) }, { scaled(-10.), scaled(90.) } }));
+    for (const ExPolygon &island : islands) {
+        const Point c    = island.contour.bounding_box().center();
+        Polygon     hole = hexagon(unscaled(c.x()), unscaled(c.y()), 3.4);
+        hole.reverse();
+        top.holes.emplace_back(std::move(hole));
+    }
+    Surfaces above;
+    above.emplace_back(stTop, top);
+    for (const ExPolygon &island : islands)
+        above.emplace_back(stInternal, island);
+
+    Surfaces expected = reference_split(Surfaces(above), layer.bridges_below, offset_distance);
+    Surfaces got      = split_second_bridge_layer(Surfaces(above), layer.bridges_below, offset_distance);
+    REQUIRE(count_of_type(expected, stInternalAfterExternalBridge) > 10);
+    for (SurfaceType type : {stInternal, stInternalAfterExternalBridge, stTop}) {
+        CAPTURE(int(type));
+        const ExPolygons a = of_type(expected, type);
+        const ExPolygons b = of_type(got, type);
+        CHECK(b.size() == a.size());
+        CHECK(diff_ex(a, b).empty());
+        CHECK(diff_ex(b, a).empty());
+    }
+}
+
 TEST_CASE("The second bridge layer makes no bridge where none lies under an island", "[ExtraBridgeLayer]")
 {
     Layer layer = honeycomb(4);
@@ -143,10 +176,15 @@ TEST_CASE("The second bridge layer of many islands takes time in proportion to t
 {
     // Each island clipped with the whole layer's bridges took time in the square of the islands:
     // a flag of 4,500 hexagons sat for over an hour in "Generating infill regions".
+    // The best of several runs, so a pause of the machine during one run does not fail the ratios.
     auto seconds = [](auto &&run) {
-        const auto start = std::chrono::steady_clock::now();
-        run();
-        return std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        double best = 1e9;
+        for (int i = 0; i < 3; ++i) {
+            const auto start = std::chrono::steady_clock::now();
+            run();
+            best = std::min(best, std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+        }
+        return best;
     };
     Layer fewer = honeycomb(20), more = honeycomb(40);
     const double reference = seconds([&] { reference_split(Surfaces(fewer.above), fewer.bridges_below, offset_distance); });

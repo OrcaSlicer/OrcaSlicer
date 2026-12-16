@@ -1,5 +1,6 @@
 #include "ExtraBridgeLayer.hpp"
 
+#include <cmath>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -15,9 +16,18 @@ namespace Slic3r {
 
 namespace {
 
+// How far past a subject's box a clip polygon can still reach it: the safety offset, whose miter
+// joins reach DefaultMiterLimit times its distance, plus SCALED_EPSILON and a little for rounding.
+// SCALED_EPSILON alone is too little on large printers, whose coarser scaling makes it 10 units.
+coord_t query_margin()
+{
+    return coord_t(std::ceil(DefaultMiterLimit * ClipperSafetyOffset + SCALED_EPSILON)) + 2;
+}
+
 // The polygons whose box overlaps `bbox`. A polygon farther away cannot change a Clipper
-// result inside `bbox`, the safety offset included, as long as `bbox` is inflated past it.
-// A hole's box lies inside its contour's, so a hole is never kept without its contour.
+// result inside `bbox`, the safety offset included, as long as `bbox` is inflated by query_margin().
+// The items are single rings, contours and holes alike: a hole's box lies inside its contour's,
+// so a hole is never kept without its contour, and a far hole dropped changes nothing inside `bbox`.
 template<class Items>
 Items near_box(const Items &items, const std::vector<BoundingBox> &boxes, const BoundingBox &bbox)
 {
@@ -77,7 +87,9 @@ Surfaces split_second_bridge_layer(Surfaces &&surfaces_above, const Polygons &br
     // grows the solid region). Using Polygons + expand() would treat the
     // contour and each hole as independent polygons and could distort the
     // mask.
-    ExPolygons same_layer_top_expanded;
+    // Kept as single rings (contours and holes, with their winding), so an island inside a large top
+    // surface is clipped only with the holes near it, not with every hole of that surface.
+    Polygons same_layer_top_expanded;
     {
         ExPolygons same_layer_top;
         for (const Surface &s : surfaces_above) {
@@ -85,11 +97,12 @@ Surfaces split_second_bridge_layer(Surfaces &&surfaces_above, const Polygons &br
                 same_layer_top.push_back(s.expolygon);
         }
         if (! same_layer_top.empty())
-            same_layer_top_expanded = offset_ex(same_layer_top, offset_distance);
+            same_layer_top_expanded = to_polygons(offset_ex(same_layer_top, offset_distance));
     }
 
     const std::vector<BoundingBox> bridge_boxes = boxes_of(bridges_below);
     const std::vector<BoundingBox> top_boxes    = boxes_of(same_layer_top_expanded);
+    const coord_t                  margin       = query_margin();
 
     // For each surface in the layer above
     for (Surface &s_up : surfaces_above) {
@@ -101,7 +114,7 @@ Surfaces split_second_bridge_layer(Surfaces &&surfaces_above, const Polygons &br
         }
         // Identify stInternal polygons that overlap with the bridging polygons on the layer underneath.
         Polygons p_up = to_polygons(s_up);
-        ExPolygons overlap   = intersection_ex(p_up, near_box(bridges_below, bridge_boxes, get_extents(p_up).inflated(SCALED_EPSILON)), ApplySafetyOffset::Yes);
+        ExPolygons overlap   = intersection_ex(p_up, near_box(bridges_below, bridge_boxes, get_extents(p_up).inflated(margin)), ApplySafetyOffset::Yes);
         // Filter out the resulting candidate bridges based on size. First perform a shrink operation...
         // ...followed by an expand operation to bring them back to the original size (positive offset)
         overlap = offset_ex(shrink_ex(overlap, offset_distance), offset_distance);
@@ -110,7 +123,7 @@ Surfaces split_second_bridge_layer(Surfaces &&surfaces_above, const Polygons &br
         // the mask construction). Drops stInternal islands fully surrounded by
         // stTop at i+1 without affecting bridges that lie away from the top.
         if (! same_layer_top_expanded.empty() && ! overlap.empty())
-            overlap = diff_ex(overlap, near_box(same_layer_top_expanded, top_boxes, get_extents(overlap).inflated(SCALED_EPSILON)), ApplySafetyOffset::Yes);
+            overlap = diff_ex(overlap, near_box(same_layer_top_expanded, top_boxes, get_extents(overlap).inflated(margin)), ApplySafetyOffset::Yes);
 
         // Now subtract the filtered new bridge layer from the remaining internal surfaces to create the new internal surface
         ExPolygons remainder = diff_ex(p_up, overlap, ApplySafetyOffset::Yes);
