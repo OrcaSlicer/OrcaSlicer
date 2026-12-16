@@ -596,6 +596,12 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_filament_clr = njon["color_m"].get<std::string>();
             }
 
+            // The dock address, from Bambu Studio's DevNozzleSystemParser::ParseV2_0.
+            if (njon.contains("addr_id") && njon["addr_id"].is_number_integer())
+            {
+                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
+            }
+
             if (DevUtil::get_hex_bits(njon["id"].get<int>(), 1) == 1)
             {
                 system->m_nozzle_rack->AddRackNozzle(nozzle_obj);
