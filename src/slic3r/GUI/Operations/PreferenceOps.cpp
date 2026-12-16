@@ -181,11 +181,18 @@ std::vector<Preference> build_table()
     table.back().restart_needed = true;
 #endif
     // ORCA: the values are the names in UI_COLOR_SET_NAMES of GUI_Colors.cpp
-    t.choice("ui_color_set", L("Color set"), {{"default", L("Default")}, {"deutan", L("Colorblind friendly (Green)")}, {"protan", L("Colorblind friendly (Red)")}, {"tritan", L("Colorblind friendly (Blue)")}},
-        {L("The colors of the color scales of the sliced preview (speed, flow, layer time, etc.), of the axes, of the "
-           "two-color pairs of the measure, assembly and cut tools and of the two brushes and the overhang highlight "
-           "of the painting tools (supports, seam, fuzzy skin, etc.).\n"
-           "The colorblind friendly sets are easier to tell apart with the color vision deficiency they are named after.")}
+    t.choice("ui_color_set", L("Color set"),
+        {{"default", L("Default")},
+         {"deutan",  L("Colorblind friendly (Green-weak)")},
+         {"protan",  L("Colorblind friendly (Red-weak)")},
+         {"tritan",  L("Colorblind friendly (Blue-weak)")}},
+        {L("Colors of the color scales of the sliced preview (speed, flow, layer time, etc.), the axes, the two-color "
+           "pairs of the measure, assembly and cut tools, and the brushes and overhang highlight of the painting tools "
+           "(supports, seam, fuzzy skin, etc.).\n"
+           "The colorblind friendly sets keep these colors easier to tell apart:\n"
+           "Green-weak: deuteranopia and deuteranomaly\n"
+           "Red-weak: protanopia and protanomaly\n"
+           "Blue-weak: tritanopia and tritanomaly")}
     );
 
     //// GENERAL > Features

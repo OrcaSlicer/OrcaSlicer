@@ -71,11 +71,11 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
         rgba("#FF3C5B"),                         // X
         rgba(is_dark ? "#64C818" : "#52A611"),   // Y
         rgba("#2F88E9")                          // Z
-    }}; 
+    }};
     def.enforcer     = rgba("#22DB22");
     def.blocker      = rgba("#E33737");
     def.eraser       = rgba("#00009940");
-    def.overhang     = rgb("#232d80");
+    def.overhang     = rgb("#232D80");
     def.measure_pair = {{
         rgba(is_dark ? "#00FFFF" : "#00D5D5"), // selected_1st_color
         rgba(is_dark ? "#FF00FF" : "#BF40BF")  // selected_2nd_color
@@ -101,7 +101,7 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     }};
     deutan.cut_pair     = deutan.measure_pair;
     deutan.ranges       = palette({
-        "#1a0684", // bluish
+        "#1A0684", // bluish
         "#4126CA",
         "#1281D5",
         "#0DB7D8",
@@ -119,8 +119,8 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_da
     UIColors& protan = sets[size_t(UIColorSet::Protan)];
     protan              = deutan;
     protan.enforcer     = rgba("#00FF00");   // green
-    protan.blocker      = rgba("#d93a15");   // red-orange
-    protan.overhang     = rgb("#004bbc");    // blue
+    protan.blocker      = rgba("#D93A15");   // red-orange
+    protan.overhang     = rgb("#004BBC");    // blue
 
     // TRITAN: Blue weakness
     /////////////////////////////////////////////////////////
