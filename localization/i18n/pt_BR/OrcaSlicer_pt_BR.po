@@ -16403,8 +16403,14 @@ msgid "Small support perimeters"
 msgstr "Pequenos perímetros de suporte"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Igual a \"Pequenos perímetros\", mas para suportes. Esta configuração separada afetará a velocidade do suporte para áreas <= `small_support_perimeter_threshold`. Se expressa como uma porcentagem (por exemplo: 80%), será calculada com base na configuração de velocidade de suporte ou de interface de suporte acima."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Igual a \"Pequenos perímetros\", mas para suportes. Esta configuração separada se aplica às extrusões de suporte e de interface de suporte que o \"Limiar de pequenos perímetros de suporte\" considera pequenas; por isso, com esse limiar em 0, o padrão, ela não tem efeito. Se expressa como uma porcentagem (por exemplo: 80%), será calculada com base na configuração de velocidade de suporte ou de interface de suporte acima.\n"
+"\n"
+"A velocidade resultante é limitada pela \"Velocidade volumétrica máxima\" do filamento."
 
 msgid "Small support perimeters threshold"
 msgstr "Limiar de pequenos perímetros de suporte"

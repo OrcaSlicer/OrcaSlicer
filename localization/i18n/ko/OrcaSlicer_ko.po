@@ -17665,8 +17665,14 @@ msgid "Small support perimeters"
 msgstr "작은 서포트 둘레"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "\"작은 둘레\"와 같지만 서포트에 적용됩니다. 이 별도 설정은 `small_support_perimeter_threshold` 이하 영역의 서포트 속도에 영향을 줍니다. 백분율(예: 80%)로 입력하면 위의 서포트 또는 서포트 접점 속도를 기준으로 계산됩니다."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"\"작은 둘레\"와 같지만 서포트에 적용됩니다. 이 별도 설정은 \"작은 서포트 둘레 임계값\"이 작다고 판단하는 서포트 및 서포트 접점 압출에 적용됩니다. 따라서 이 임계값이 기본값인 0이면 효과가 없습니다. 백분율(예: 80%)로 입력하면 위의 서포트 또는 서포트 접점 속도를 기준으로 계산됩니다.\n"
+"\n"
+"결과 속도는 필라멘트의 \"최대 압출 속도\"로 제한됩니다."
 
 # AI Translated
 msgid "Small support perimeters threshold"
