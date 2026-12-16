@@ -27,6 +27,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <map>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -103,6 +104,58 @@ DeckLayer deck_layer(const Print &print)
             if (! layerm->slices.empty())
                 (get_extents(layerm->slices.surfaces).size().x() < scaled(15.) ? out.deck : out.pillars) = layerm;
     return out;
+}
+
+// A 30x30x2mm roof over a 5mm high frame with a 20x20mm opening, so that the bridge has walls all around. The roof may
+// have a 6x6mm hole in its middle. A ledge beside the frame ends on the first layer of the roof, as a top surface.
+void roofed_frame(Print &print, const DynamicPrintConfig &bridge_config, bool with_hole = false)
+{
+    TriangleMesh mesh;
+    auto add_frame = [&mesh](float width, float z, float height) {
+        for (const float offset : { 0.f, 30.f - width }) {
+            TriangleMesh along_y = make_cube(width, 30., height);
+            along_y.translate(offset, 0.f, z);
+            mesh.merge(along_y);
+            TriangleMesh along_x = make_cube(30., width, height);
+            along_x.translate(0.f, offset, z);
+            mesh.merge(along_x);
+        }
+    };
+    add_frame(5.f, 0.f, 5.f);
+    add_frame(with_hole ? 12.f : 15.f, 5.f, 2.f);
+    TriangleMesh ledge = make_cube(10., 30., 5.2);
+    ledge.translate(30.f, 0.f, 0.f);
+    mesh.merge(ledge);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                  0.2 },
+        { "initial_layer_print_height",    0.2 },
+        { "sparse_infill_density",         "15%" },
+        { "sparse_infill_pattern",         "rectilinear" },
+        { "internal_solid_infill_pattern", "rectilinear" },
+        { "top_surface_pattern",           "rectilinear" },
+        { "bottom_shell_layers",           3 },
+        { "top_shell_layers",              3 },
+        { "enable_support",                false },
+    });
+    config.apply(bridge_config);
+    init_and_process_print({ mesh }, print, config);
+}
+
+// The first layer of the roof.
+const LayerRegion *roof_region(const Print &print)
+{
+    for (const Layer *layer : print.objects().front()->layers())
+        if (std::abs(layer->print_z - 5.2) < EPSILON)
+            return layer->regions().front();
+    return nullptr;
+}
+
+DynamicPrintConfig bridge_fill_config(const char *pattern, const char *order = "default", bool global_fill = false)
+{
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "bridge_fill_order", order }, { "bridge_global_fill", global_fill } });
+    return config;
 }
 
 // Length of the paths of `entities` running closer to the Y axis than to the X axis, the direction of the
@@ -414,4 +467,107 @@ TEST_CASE("The anchor of a bridge in another filament follows the settings it is
     const auto [fresh_deck_area, fresh_bridge_length] = summary(fresh_print);
     CHECK_THAT(deck_area, Catch::Matchers::WithinRel(fresh_deck_area, 1e-6));
     CHECK_THAT(bridge_length, Catch::Matchers::WithinRel(fresh_bridge_length, 1e-6));
+}
+
+TEST_CASE("The loops of a bridge print in order, each beside the one before it", "[Bridge]")
+{
+    const char  *pattern       = GENERATE("contourconcentric", "spiralinset");
+    const char  *order         = GENERATE("default", "inward", "outward");
+    const bool   thick_bridges = GENERATE(false, true);
+    const double density       = GENERATE(50., 80., 100., 120.);
+    CAPTURE(pattern, order, thick_bridges, density);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern, order);
+    config.set_deserialize_strict({ { "thick_bridges", thick_bridges }, { "bridge_density", density } });
+    Print print;
+    roofed_frame(print, config);
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    const Flow   flow    = roof->bridging_flow(frSolidInfill, thick_bridges);
+    const double spacing = flow.spacing() / (0.01 * density);
+
+    ExPolygons bridge;
+    for (const Surface &surface : roof->fill_surfaces.surfaces)
+        if (surface.surface_type == stBottomBridge)
+            bridge.emplace_back(surface.expolygon);
+    REQUIRE(bridge.size() == 1);
+    const Point center = get_extents(bridge).center();
+
+    // How far from the center of the opening the square loops run.
+    std::vector<double> distances;
+    double              volume = 0.;
+    for_each_extrusion_path(roof->fills, [&](const ExtrusionPath &path) {
+        if (path.role() != erBridgeInfill)
+            return;
+        for (const Point &point : path.polyline.to_polyline().points)
+            distances.emplace_back(unscale<double>((point - center).cwiseAbs().maxCoeff()));
+        volume += path.mm3_per_mm * unscale<double>(path.length());
+        CHECK_THAT(path.height, Catch::Matchers::WithinAbs(flow.height(), 0.001));
+    });
+    REQUIRE(! distances.empty());
+
+    // Inwards it starts over the frame and ends in the middle of the opening, without ever stepping back a loop. The
+    // outer loops have rounded corners, which lie a little closer to the center than their sides.
+    if (std::string(order) == "outward")
+        std::reverse(distances.begin(), distances.end());
+    CHECK(distances.front() > 10.);
+    CHECK(distances.back() < 2. * spacing);
+    for (size_t i = 1; i < distances.size(); ++ i)
+        CHECK(distances[i] < distances[i - 1] + 0.75 * spacing);
+
+    // It lays the material the density asks for.
+    const double expected = area(bridge) * SCALING_FACTOR * SCALING_FACTOR * flow.mm3_per_mm() / spacing;
+    CHECK_THAT(volume, Catch::Matchers::WithinRel(expected, 0.05));
+}
+
+TEST_CASE("Global fill prints the lines of a bridge in one sweep across its hole", "[Bridge]")
+{
+    // How often a line lies before the one printed ahead of it, across the bridge.
+    auto steps_back = [](bool global_fill) {
+        Print print;
+        DynamicPrintConfig config = bridge_fill_config("rectilinear", "default", global_fill);
+        config.set_deserialize_strict({ { "bridge_angle", 90 } });
+        roofed_frame(print, config, true);
+        const LayerRegion *roof = roof_region(print);
+        REQUIRE(roof != nullptr);
+        std::vector<coord_t> lines;
+        for_each_extrusion_path(roof->fills, [&lines](const ExtrusionPath &path) {
+            if (path.role() == erBridgeInfill)
+                for (const Line &line : path.polyline.to_polyline().lines())
+                    if (std::abs(line.b.x() - line.a.x()) < SCALED_EPSILON && line.length() > scaled(2.))
+                        lines.emplace_back(line.a.x());
+        });
+        REQUIRE(lines.size() > 40);
+        if (lines.front() > lines.back())
+            std::reverse(lines.begin(), lines.end());
+        size_t steps = 0;
+        for (size_t i = 1; i < lines.size(); ++ i)
+            steps += lines[i] < lines[i - 1] - SCALED_EPSILON;
+        return steps;
+    };
+    CHECK(steps_back(false) > 0);
+    CHECK(steps_back(true) == 0);
+}
+
+TEST_CASE("The bridge fill settings change only the external bridges", "[Bridge]")
+{
+    // The volume of the fills of each role on each layer, and whether they keep their order.
+    auto other_fills = [](const DynamicPrintConfig &config) {
+        Print print;
+        roofed_frame(print, config);
+        std::map<std::tuple<double, ExtrusionRole, bool>, double> volumes;
+        for (const Layer *layer : print.objects().front()->layers())
+            for (const ExtrusionEntity *entity : layer->regions().front()->fills.entities) {
+                const auto *fill = dynamic_cast<const ExtrusionEntityCollection *>(entity);
+                REQUIRE(fill != nullptr);
+                if (fill->role() != erBridgeInfill)
+                    volumes[{ layer->print_z, fill->role(), fill->no_sort }] += fill->total_volume();
+            }
+        return volumes;
+    };
+    const auto unchanged = other_fills(bridge_fill_config("rectilinear"));
+    REQUIRE(! unchanged.empty());
+    CHECK(other_fills(bridge_fill_config("contourconcentric")) == unchanged);
+    CHECK(other_fills(bridge_fill_config("spiralinset", "outward")) == unchanged);
+    CHECK(other_fills(bridge_fill_config("rectilinear", "default", true)) == unchanged);
 }
