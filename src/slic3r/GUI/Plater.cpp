@@ -20878,10 +20878,11 @@ int Plater::export_config_3mf(int plate_idx, Export3mfProgressFn proFn)
 //BBS
 void Plater::send_calibration_job_finished(wxCommandEvent & evt)
 {
-    p->main_frame->request_select_tab(TAB_ID_CALIBRATION);
-    CalibrationPanel* calibration_panel = CalibrationPanel::ensure();
-    if (calibration_panel) {
-        auto curr_wizard = static_cast<CalibrationWizard*>(calibration_panel->get_tabpanel()->GetPage(evt.GetInt()));
+    const int job_target_id = evt.GetInt();
+    CalibrationPanel* calibration_panel = CalibrationPanel::if_built();
+    CalibrationWizard* curr_wizard = calibration_panel != nullptr ? calibration_panel->find_active_wizard(job_target_id) : nullptr;
+    if (curr_wizard != nullptr) {
+        p->main_frame->request_select_tab(TAB_ID_CALIBRATION);
         wxCommandEvent event(EVT_CALIBRATION_JOB_FINISHED);
         event.SetString(evt.GetString());
         event.SetEventObject(curr_wizard);
@@ -21729,6 +21730,19 @@ void Plater::update_print_error_info(int code, std::string msg, std::string extr
     }
     if (CalibrationPanel* calibration = CalibrationPanel::if_built())
         calibration->update_print_error_info(code, msg, extra);
+}
+
+void Plater::update_calibration_print_error_info(int job_target_id, int code, std::string msg, std::string extra)
+{
+    if (job_target_id <= 0)
+        return;
+    CalibrationPanel* calibration = CalibrationPanel::if_built();
+    if (calibration == nullptr)
+        return;
+    CalibrationWizard* wizard = calibration->find_active_wizard(job_target_id);
+    if (wizard == nullptr)
+        return;
+    wizard->update_print_error_info(code, std::move(msg), std::move(extra));
 }
 
 wxString Plater::get_project_filename(const wxString& extension) const

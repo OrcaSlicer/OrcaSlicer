@@ -1,4 +1,5 @@
 #include "CalibrationWizardPage.hpp"
+#include "CalibrationWizard.hpp"
 #include "CalibUtils.hpp"
 #include "I18N.hpp"
 #include "Widgets/Label.hpp"
@@ -1002,6 +1003,15 @@ CalibrationWizardPage::CalibrationWizardPage(wxWindow* parent, wxWindowID id, co
 {
     SetBackgroundColour(*wxWHITE);
     SetMinSize({ MIN_CALIBRATION_PAGE_WIDTH, -1 });
+}
+
+CalibrationWizard* CalibrationWizardPage::owning_wizard() const
+{
+    for (wxWindow* parent = GetParent(); parent != nullptr; parent = parent->GetParent()) {
+        if (CalibrationWizard* wizard = dynamic_cast<CalibrationWizard*>(parent))
+            return wizard;
+    }
+    return nullptr;
 }
 
 void CalibrationWizardPage::msw_rescale()

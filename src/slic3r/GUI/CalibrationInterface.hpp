@@ -16,6 +16,7 @@ class DynamicPrintConfig;
 
 namespace GUI {
 
+class CalibrationWizard;
 class Plater;
 
 // How a calibration's UI is kept across activations. A Cached dialog is reused from the host's
@@ -32,9 +33,8 @@ enum class CalibrationPrepareOutcome {
     Prepared
 };
 
-// One calibration the host can discover, ask for defaults, validate, prepare and activate.
-// A Calibration supplies its stable identity, parameter rules, preparation method and UI.
-// The registry holds Orca's built-ins and accepts further registrations at runtime.
+// Shared identity of a calibration the registry can discover. Project and printer-connected
+// calibrations have separate workflow interfaces below.
 class Calibration
 {
 public:
@@ -44,7 +44,13 @@ public:
     virtual std::string_view id() const = 0;
     // Stable owner identity; kBuiltinCalibrationProvider for Orca's built-ins.
     virtual std::string_view provider() const = 0;
+};
 
+// A project calibration the host can discover, ask for defaults, validate, prepare and activate.
+// The registry holds Orca's built-ins and accepts further registrations at runtime.
+class ProjectCalibration : public Calibration
+{
+public:
     // Whether this calibration prepares `mode`. Pressure advance owns its three modes; every other
     // built-in owns one.
     virtual bool supports_mode(CalibMode mode) const = 0;
@@ -66,6 +72,15 @@ public:
     // or the host context is missing.
     virtual bool open_ui(wxWindow* parent, Plater* plater, CalibrationSessionLifetime lifetime,
                          wxWeakRef<wxDialog>* cached_dialog) const = 0;
+};
+
+// One printer-connected workflow facet. Unlike a project calibration, its UI is a persistent page
+// hosted by CalibrationPanel, and the page keeps printer selection, polling and result handling.
+class PrinterCalibration : public Calibration
+{
+public:
+    // Builds a non-null wizard page parented to `parent`; wxWidgets owns the page through its parent.
+    virtual CalibrationWizard* create_page(wxWindow* parent) const = 0;
 };
 
 }} // namespace Slic3r::GUI

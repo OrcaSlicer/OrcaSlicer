@@ -3246,7 +3246,7 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
     bool        has_menu_item = false;
     for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
         // Hosted printer wizards are CalibrationPanel pages, never menu items.
-        if (entry->hosted_page.has_value())
+        if (entry->printer_calibration != nullptr)
             continue;
         if (!entry->submenu.empty()) {
             if (submenu_label != entry->submenu) {

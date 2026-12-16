@@ -17,10 +17,9 @@
 #include <wx/colour.h>
 #include "slic3r/GUI/CalibrationWizard.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
-#include "slic3r/GUI/CalibrationWizardPage.hpp"
-#include "slic3r/GUI/CalibrationWizardPresetPage.hpp"
-#include "slic3r/GUI/CalibrationWizardSavePage.hpp"
+#include "LazyPage.hpp"
 #include <wx/dcgraph.h>
+#include <wx/weakref.h>
 #include <wx/event.h>
 #include <wx/string.h>
 #include <wx/gdicmn.h>
@@ -50,37 +49,38 @@ namespace Slic3r { namespace GUI {
 #define MACHINE_LIST_REFRESH_INTERVAL 2000
 wxDEFINE_EVENT(EVT_FINISHED_UPDATE_MLIST, wxCommandEvent);
 wxDEFINE_EVENT(EVT_UPDATE_USER_MLIST, wxCommandEvent);
-
-wxString get_calibration_type_name(CalibMode cali_mode)
-{
-    switch (cali_mode) {
-    case CalibMode::Calib_PA_Line:
-        return _L("Flow Dynamics");
-    case CalibMode::Calib_Flow_Rate:
-        return _L("Flow ratio");
-    case CalibMode::Calib_Vol_speed_Tower:
-        return _L("Max Volumetric Speed");
-    case CalibMode::Calib_Temp_Tower:
-        return _L("Temperature");
-    case CalibMode::Calib_Retraction_tower:
-        return _L("Retraction");
-    default:
-        return "";
-    }
-}
+wxDEFINE_EVENT(EVT_HOSTED_CALIBRATION_REFRESH, wxCommandEvent);
 
 namespace {
 
-// Maps a registry hosted-page target to the wizard page CalibrationPanel has always hosted. The page
-// classes stay in this panel; the registry only names and orders them.
-CalibrationWizard* make_hosted_calibration_page(CalibrationHostedPage page, wxWindow* parent)
+wxString calibration_panel_label(const CalibrationEntry& entry)
 {
-    switch (page) {
-    case CalibrationHostedPage::PressureAdvance: return new PressureAdvanceWizard(parent);
-    case CalibrationHostedPage::FlowRate: return new FlowRateWizard(parent);
-    }
-    return nullptr;
+    return entry.translate_metadata ? _L(entry.panel_label) : from_u8(entry.panel_label);
 }
+
+// Retires and hides a dynamically created page unless ownership is handed to the retired list.
+// Page destruction is avoided during reconciliation because it stops the global calibration print worker.
+class PendingHostedPage
+{
+public:
+    explicit PendingHostedPage(CalibrationWizard* page) : m_page(page) {}
+    ~PendingHostedPage()
+    {
+        if (m_page) {
+            m_page->retire();
+            m_page->Hide();
+        }
+    }
+
+    PendingHostedPage(const PendingHostedPage&)            = delete;
+    PendingHostedPage& operator=(const PendingHostedPage&) = delete;
+
+    CalibrationWizard* get() const { return m_page; }
+    CalibrationWizard* release() { return std::exchange(m_page, nullptr); }
+
+private:
+    CalibrationWizard* m_page;
+};
 
 } // namespace
 
@@ -501,6 +501,16 @@ CalibrationPanel::CalibrationPanel(wxWindow* parent, wxWindowID id, const wxPoin
 {
     SetBackgroundColour(*wxWHITE);
 
+    Bind(EVT_HOSTED_CALIBRATION_REFRESH, &CalibrationPanel::on_hosted_pages_refresh, this);
+
+    // Subscribe before the first snapshot so a registration during initial page construction is not
+    // missed; the refresh waits until the panel's staged build completes.
+    wxWeakRef<CalibrationPanel> self(this);
+    m_registry_subscription = calibration_registry().subscribe([self]() {
+        if (CalibrationPanel* panel = self.get())
+            panel->on_registry_changed();
+    });
+
     init_tabpanel();
 
     wxBoxSizer* sizer_main = new wxBoxSizer(wxVERTICAL);
@@ -531,34 +541,30 @@ void CalibrationPanel::init_tabpanel() {
     // unchanged.
     m_tabpanel->Bind(wxCUSTOMEVT_TABBOOK_SEL_CHANGED, &CalibrationPanel::on_calibration_page_requested, this);
 
-    // The printer-connected wizards are persistent panel pages. The registry names and orders them;
-    // this panel maps each hosted target to the wizard page it has always hosted.
-    const std::vector<CalibrationEntryHandle> hosted_pages = calibration_registry().hosted_pages();
-    wxASSERT(hosted_pages.size() == CALI_MODE_COUNT);
-    for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
-        wxASSERT(i < (int)hosted_pages.size());
-        const CalibrationEntryHandle entry = i < (int)hosted_pages.size() ? hosted_pages[i] : nullptr;
-        CalibrationWizard*         page    = nullptr;
-        if (entry != nullptr && entry->hosted_page.has_value())
-            page = make_hosted_calibration_page(*entry->hosted_page, m_tabpanel);
-        m_cali_panels[i] = page;
-        wxASSERT(m_cali_panels[i] != nullptr);
+    // The printer-connected wizards are persistent panel pages. The registry names and orders them,
+    // and each entry's printer facet builds its page. The registry is snapshotted here; later hosted
+    // registrations are appended by refresh_hosted_pages() and removals leave existing pages intact.
+    const std::vector<CalibrationEntryHandle> hosted_entries = calibration_registry().hosted_pages();
+    m_hosted_pages.reserve(hosted_entries.size());
+    for (const CalibrationEntryHandle& entry : hosted_entries) {
+        if (entry == nullptr || entry->printer_calibration == nullptr)
+            continue;
+        CalibrationWizard* page = entry->printer_calibration->create_page(m_tabpanel);
+        wxASSERT(page != nullptr);
+        if (page != nullptr)
+            m_hosted_pages.push_back({entry, page});
     }
 
-    for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
-        bool selected = false;
-        if (i == 0)
-            selected = true;
-        m_tabpanel->AddPage(m_cali_panels[i],
-            get_calibration_type_name(m_cali_panels[i]->get_calibration_mode()),
-            selected);
+    for (size_t i = 0; i < m_hosted_pages.size(); ++i) {
+        const HostedPage& hosted = m_hosted_pages[i];
+        m_tabpanel->AddPage(hosted.page, calibration_panel_label(*hosted.entry), i == 0);
     }
 
-    for (int i = 0; i < (int)CALI_MODE_COUNT; i++)
-        add_build_steps_of(*m_cali_panels[i]);
+    for (const HostedPage& hosted : m_hosted_pages)
+        add_build_steps_of(*hosted.page);
 
     // ORCA use standard paddings and keep arrow icon for consistent look between sidebars
-    //for (int i = 0; i < (int)CALI_MODE_COUNT; i++)
+    //for (size_t i = 0; i < m_hosted_pages.size(); i++)
     //    m_tabpanel->SetPageImage(i, "");
 
     //auto padding_size = m_tabpanel->GetBtnsListCtrl()->GetPaddingSize(0);
@@ -567,7 +573,9 @@ void CalibrationPanel::init_tabpanel() {
 
 bool CalibrationPanel::select_hosted_page_index(int index)
 {
-    if (m_tabpanel == nullptr || index < 0 || index >= int(CALI_MODE_COUNT))
+    if (m_reconciling_hosted_pages || m_tabpanel == nullptr || index < 0 ||
+        index >= int(m_hosted_pages.size()) || m_hosted_pages[index].retired ||
+        m_tabpanel->GetPage(size_t(index)) != m_hosted_pages[index].page)
         return false;
     m_tabpanel->SetSelection(size_t(index));
     return true;
@@ -575,14 +583,15 @@ bool CalibrationPanel::select_hosted_page_index(int index)
 
 void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
 {
-    const int                                 index  = event.GetId();
-    const std::vector<CalibrationEntryHandle> hosted = calibration_registry().hosted_pages();
-    if (index < 0 || index >= int(CALI_MODE_COUNT) || size_t(index) >= hosted.size() || !hosted[index]->hosted_page.has_value()) {
-        select_hosted_page_index(index);
+    if (m_reconciling_hosted_pages)
         return;
-    }
+    const int index = event.GetId();
+    if (index < 0 || index >= int(m_hosted_pages.size()) || m_hosted_pages[index].retired ||
+        m_tabpanel->GetPage(size_t(index)) != m_hosted_pages[index].page ||
+        m_hosted_pages[index].entry == nullptr || m_hosted_pages[index].entry->printer_calibration == nullptr)
+        return;
 
-    const CalibrationEntryHandle requested = hosted[index];
+    const CalibrationEntryHandle requested = m_hosted_pages[index].entry;
     CalibrationSessionHost       host;
     host.activate_page = [this, index, requested](const CalibrationSession& session) {
         if (session.entry != requested)
@@ -590,20 +599,232 @@ void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
         return select_hosted_page_index(index);
     };
     if (!activate_calibration_session(requested->id, host))
-        select_hosted_page_index(index);
+        return;
 }
 
 bool CalibrationPanel::activate_hosted_page(const CalibrationSession& session)
 {
-    if (session.target != CalibrationSessionTarget::HostedPage || session.entry == nullptr || m_tabpanel == nullptr)
+    if (m_reconciling_hosted_pages || session.target != CalibrationSessionTarget::HostedPage ||
+        session.entry == nullptr || m_tabpanel == nullptr)
         return false;
 
-    const std::vector<CalibrationEntryHandle> hosted = calibration_registry().hosted_pages();
-    for (size_t i = 0; i < hosted.size() && i < size_t(CALI_MODE_COUNT); ++i) {
-        if (hosted[i] == session.entry)
+    for (size_t i = 0; i < m_hosted_pages.size(); ++i) {
+        if (!m_hosted_pages[i].retired && m_hosted_pages[i].entry == session.entry)
             return select_hosted_page_index(int(i));
     }
     return false;
+}
+
+CalibrationWizard* CalibrationPanel::find_active_wizard(int token) const
+{
+    for (const HostedPage& hosted : m_hosted_pages) {
+        if (hosted.retired || hosted.page == nullptr || hosted.entry == nullptr)
+            continue;
+        if (hosted.page->job_target_id() != token)
+            continue;
+        if (calibration_registry().find(hosted.entry->id) != hosted.entry)
+            continue;
+        return hosted.page;
+    }
+    return nullptr;
+}
+
+void CalibrationPanel::on_registry_changed()
+{
+    if (IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(this) || wxGetApp().is_closing())
+        return;
+    retire_stale_hosted_pages();
+    schedule_hosted_pages_refresh();
+}
+
+void CalibrationPanel::retire_stale_hosted_pages()
+{
+    const std::vector<CalibrationEntryHandle> hosted_entries = calibration_registry().hosted_pages();
+    for (HostedPage& hosted : m_hosted_pages) {
+        if (hosted.retired || hosted.entry == nullptr || hosted.page == nullptr)
+            continue;
+        if (std::find(hosted_entries.begin(), hosted_entries.end(), hosted.entry) == hosted_entries.end()) {
+            hosted.page->retire();
+            hosted.retired = true;
+        }
+    }
+}
+
+void CalibrationPanel::schedule_hosted_pages_refresh()
+{
+    if (m_hosted_refresh_pending)
+        return;
+    if (IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(this) || wxGetApp().is_closing())
+        return;
+    m_hosted_refresh_pending = true;
+    if (m_hosted_refresh_running)
+        return;
+
+    // Wait for the original panel's staged build to finish; do not retry from CallAfter.
+    wxWeakRef<CalibrationPanel> self(this);
+    CalibrationPanel::when_built([self](CalibrationPanel&) {
+        if (CalibrationPanel* panel = self.get()) {
+            if (!panel->IsBeingDeleted() && !wxGetApp().IsScheduledForDestruction(panel) &&
+                !wxGetApp().is_closing())
+                panel->post_hosted_pages_refresh();
+            else
+                panel->m_hosted_refresh_pending = false;
+        }
+    });
+}
+
+void CalibrationPanel::post_hosted_pages_refresh()
+{
+    if (!m_hosted_refresh_pending || m_hosted_refresh_running)
+        return;
+    if (IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(this) || wxGetApp().is_closing()) {
+        m_hosted_refresh_pending = false;
+        return;
+    }
+    wxCommandEvent event(EVT_HOSTED_CALIBRATION_REFRESH);
+    event.SetEventObject(this);
+    wxPostEvent(this, event);
+}
+
+void CalibrationPanel::on_hosted_pages_refresh(wxCommandEvent&)
+{
+    if (m_hosted_refresh_running || !m_hosted_refresh_pending)
+        return;
+    m_hosted_refresh_pending = false;
+    if (IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(this) || wxGetApp().is_closing())
+        return;
+    if (!built() || m_tabpanel == nullptr)
+        return;
+
+    m_hosted_refresh_running = true;
+    refresh_hosted_pages();
+    m_hosted_refresh_running = false;
+    if (m_hosted_refresh_pending)
+        post_hosted_pages_refresh();
+}
+
+void CalibrationPanel::refresh_hosted_pages()
+{
+    // Tabbook RemovePage/AddPage can emit synchronous selection events while the Tabbook and
+    // m_hosted_pages are briefly out of step; suppress selection handling until both are consistent.
+    struct ReconcileGuard
+    {
+        bool& flag;
+        explicit ReconcileGuard(bool& value) : flag(value) { flag = true; }
+        ~ReconcileGuard() { flag = false; }
+    } reconcile_guard(m_reconciling_hosted_pages);
+
+    const std::vector<CalibrationEntryHandle> hosted_entries = calibration_registry().hosted_pages();
+    const int selected_index = m_tabpanel->GetSelection();
+    CalibrationWizard* selected_page = nullptr;
+    if (selected_index >= 0 && selected_index < int(m_hosted_pages.size()))
+        selected_page = m_hosted_pages[selected_index].page;
+
+    // Retire detached or failed pages, hide them and retain their pointer + shared entry until panel
+    // destruction; never Destroy them here.
+    const auto retain_retired_page = [this](HostedPage hosted) {
+        if (hosted.page != nullptr) {
+            if (!hosted.retired)
+                hosted.page->retire();
+            hosted.retired = true;
+            hosted.page->Hide();
+        }
+        hosted.needs_device_connection = false;
+        m_retired_hosted_pages.push_back(std::move(hosted));
+    };
+
+    // Reconcile removals by registration handle identity. Detach obsolete pages from the Tabbook in
+    // lockstep with m_hosted_pages.
+    bool removed_any = false;
+    for (size_t i = 0; i < m_hosted_pages.size();) {
+        const HostedPage& hosted = m_hosted_pages[i];
+        const bool still_registered = hosted.entry != nullptr &&
+            std::find(hosted_entries.begin(), hosted_entries.end(), hosted.entry) != hosted_entries.end();
+        if (still_registered) {
+            ++i;
+            continue;
+        }
+        if (!m_tabpanel->RemovePage(i)) {
+            wxASSERT(false);
+            ++i;
+            continue;
+        }
+        HostedPage retired = std::move(m_hosted_pages[i]);
+        m_hosted_pages.erase(m_hosted_pages.begin() + i);
+        retain_retired_page(std::move(retired));
+        removed_any = true;
+    }
+
+    if (removed_any && selected_page != nullptr) {
+        const auto selected_it = std::find_if(m_hosted_pages.begin(), m_hosted_pages.end(),
+            [selected_page](const HostedPage& hosted) { return hosted.page == selected_page; });
+        if (selected_it != m_hosted_pages.end()) {
+            m_tabpanel->ChangeSelection(size_t(selected_it - m_hosted_pages.begin()));
+        } else if (!m_hosted_pages.empty()) {
+            const int fallback = std::min(std::max(selected_index, 0), int(m_hosted_pages.size()) - 1);
+            m_tabpanel->ChangeSelection(size_t(fallback));
+        }
+    }
+
+    for (const CalibrationEntryHandle& entry : hosted_entries) {
+        if (entry == nullptr || entry->printer_calibration == nullptr)
+            continue;
+
+        // Append new entries by registration handle; a re-registered ID is a new handle/page.
+        const auto existing = std::find_if(m_hosted_pages.begin(), m_hosted_pages.end(),
+            [&entry](const HostedPage& hosted) { return hosted.entry == entry; });
+        if (existing != m_hosted_pages.end())
+            continue;
+
+        // A reentrant registry mutation may have removed or replaced the snapshot handle.
+        if (calibration_registry().find(entry->id) != entry)
+            continue;
+
+        CalibrationWizard* page = entry->printer_calibration->create_page(m_tabpanel);
+        wxASSERT(page != nullptr);
+        if (page == nullptr)
+            continue;
+        PendingHostedPage pending(page);
+        page->Hide();
+        while (!page->built())
+            page->build_step();
+        if (calibration_registry().find(entry->id) != entry) {
+            retain_retired_page({entry, pending.release(), false});
+            continue;
+        }
+
+        apply_dark_ui_to_lazy_panel(pending.get());
+        if (!m_tabpanel->AddPage(pending.get(), calibration_panel_label(*entry), false)) {
+            retain_retired_page({entry, pending.release(), false});
+            continue;
+        }
+        CalibrationWizard* added = pending.release();
+        m_hosted_pages.push_back({entry, added, true});
+        initialize_hosted_page(m_hosted_pages.back());
+    }
+}
+
+MachineObject* CalibrationPanel::ready_selected_machine()
+{
+    DeviceManager* dev = wxGetApp().getDeviceManager();
+    MachineObject* selected = dev != nullptr ? dev->get_selected_machine() : nullptr;
+    if (selected == nullptr || dev->get_my_machine(selected->get_dev_id()) == nullptr ||
+        !selected->is_info_ready() || !selected->is_connected())
+        return nullptr;
+    return selected;
+}
+
+void CalibrationPanel::initialize_hosted_page(HostedPage& hosted)
+{
+    if (hosted.retired || hosted.page == nullptr || !hosted.needs_device_connection)
+        return;
+    MachineObject* selected = ready_selected_machine();
+    // If existing pages have not yet received this device, the normal connection transition in
+    // update_all() initializes all pages, including this one.
+    if (selected == nullptr || selected != last_obj)
+        return;
+    hosted.page->on_device_connected(selected);
+    hosted.needs_device_connection = false;
 }
 
 void CalibrationPanel::init_timer()
@@ -621,20 +842,10 @@ void CalibrationPanel::on_timer(wxTimerEvent& event) {
 void CalibrationPanel::update_print_error_info(int code, std::string msg, std::string extra) {
     // update current wizard only
     int curr_selected = m_tabpanel->GetSelection();
-    if (curr_selected >= 0 && curr_selected < CALI_MODE_COUNT) {
-        if (m_cali_panels[curr_selected]) {
-            auto page = m_cali_panels[curr_selected]->get_curr_step()->page;
-            if (page) {
-                if (page->get_page_type() == CaliPageType::CALI_PAGE_PRESET) {
-                    auto preset_page = static_cast<CalibrationPresetPage*>(page);
-                    preset_page->update_print_error_info(code, msg, extra);
-                }
-                if (page->get_page_type() == CaliPageType::CALI_PAGE_COARSE_SAVE) {
-                    auto corase_page = static_cast<CalibrationFlowCoarseSavePage*>(page);
-                    corase_page->update_print_error_info(code, msg, extra);
-                }
-            }
-        }
+    if (curr_selected >= 0 && curr_selected < int(m_hosted_pages.size())) {
+        HostedPage& hosted = m_hosted_pages[curr_selected];
+        if (!hosted.retired && hosted.page)
+            hosted.page->update_print_error_info(code, msg, extra);
     }
 }
 
@@ -658,17 +869,30 @@ void CalibrationPanel::update_all() {
     // update current wizard only
     int curr_selected = m_tabpanel->GetSelection();
 
-    if (curr_selected >= 0 && curr_selected < CALI_MODE_COUNT) {
-        if (m_cali_panels[curr_selected])
-            m_cali_panels[curr_selected]->update(obj);
+    if (curr_selected >= 0 && curr_selected < int(m_hosted_pages.size())) {
+        HostedPage& hosted = m_hosted_pages[curr_selected];
+        if (!hosted.retired && hosted.page)
+            hosted.page->update(obj);
     }
 
     if (obj) {
         if (last_obj != obj && obj->is_info_ready()) {
-            for (int i = 0; i < CALI_MODE_COUNT; i++) {
-                m_cali_panels[i]->on_device_connected(obj);
+            for (HostedPage& hosted : m_hosted_pages) {
+                if (!hosted.retired && hosted.page && !hosted.needs_device_connection)
+                    hosted.page->on_device_connected(obj);
             }
             last_obj = obj;
+        }
+    }
+
+    // Newly added pages wait for the currently selected ready printer even when last_obj still names
+    // it after a deselect/reselect, without reconnecting existing pages.
+    if (MachineObject* selected = ready_selected_machine()) {
+        for (HostedPage& hosted : m_hosted_pages) {
+            if (!hosted.retired && hosted.page != nullptr && hosted.needs_device_connection) {
+                hosted.page->on_device_connected(selected);
+                hosted.needs_device_connection = false;
+            }
         }
     }
 
@@ -793,19 +1017,22 @@ void CalibrationPanel::set_default()
 
 void CalibrationPanel::msw_rescale()
 {
-    for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
-        m_cali_panels[i]->msw_rescale();
+    for (const HostedPage& hosted : m_hosted_pages) {
+        if (!hosted.retired && hosted.page)
+            hosted.page->msw_rescale();
     }
 }
 
 void CalibrationPanel::on_sys_color_changed()
 {
-    for (int i = 0; i < (int)CALI_MODE_COUNT; i++) {
-        m_cali_panels[i]->on_sys_color_changed();
+    for (const HostedPage& hosted : m_hosted_pages) {
+        if (!hosted.retired && hosted.page)
+            hosted.page->on_sys_color_changed();
     }
 }
 
 CalibrationPanel::~CalibrationPanel() {
+    m_registry_subscription = CalibrationSubscription{};
     m_side_tools->get_panel()->Disconnect(wxEVT_LEFT_DOWN, wxMouseEventHandler(CalibrationPanel::on_printer_clicked), NULL, this);
     if (m_refresh_timer)
         m_refresh_timer->Stop();

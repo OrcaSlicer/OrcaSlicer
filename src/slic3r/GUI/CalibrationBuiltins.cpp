@@ -2,6 +2,7 @@
 
 #include "CalibUtils.hpp"
 #include "CalibrationRegistry.hpp"
+#include "CalibrationWizard.hpp"
 #include "GLCanvas3D.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Geometry.hpp"
@@ -884,6 +885,36 @@ CalibVFA::CalibVFA()
 wxDialog* CalibVFA::create_dialog(wxWindow* parent, Plater* plater) const
 {
     return new VFA_Test_Dlg(parent, wxID_ANY, plater);
+}
+
+std::string_view PressureAdvancePrinterCalibration::id() const
+{
+    return "orca.calibration.printer.pressure_advance";
+}
+
+std::string_view PressureAdvancePrinterCalibration::provider() const
+{
+    return kBuiltinCalibrationProvider;
+}
+
+CalibrationWizard* PressureAdvancePrinterCalibration::create_page(wxWindow* parent) const
+{
+    return new PressureAdvanceWizard(parent);
+}
+
+std::string_view FlowRatePrinterCalibration::id() const
+{
+    return "orca.calibration.printer.flow_rate";
+}
+
+std::string_view FlowRatePrinterCalibration::provider() const
+{
+    return kBuiltinCalibrationProvider;
+}
+
+CalibrationWizard* FlowRatePrinterCalibration::create_page(wxWindow* parent) const
+{
+    return new FlowRateWizard(parent);
 }
 
 CalibrationPrepareOutcome CalibPressureAdvance::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const

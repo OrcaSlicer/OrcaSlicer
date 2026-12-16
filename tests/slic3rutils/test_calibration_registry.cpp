@@ -19,6 +19,7 @@
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -29,13 +30,14 @@ using Slic3r::DynamicPrintConfig;
 using Slic3r::GUI::Calibration;
 using Slic3r::GUI::CalibrationEntry;
 using Slic3r::GUI::CalibrationEntryHandle;
-using Slic3r::GUI::CalibrationHostedPage;
 using Slic3r::GUI::CalibrationRegistry;
 using Slic3r::GUI::CalibrationSession;
 using Slic3r::GUI::CalibrationSessionHost;
 using Slic3r::GUI::CalibrationSessionLifetime;
 using Slic3r::GUI::CalibrationSessionTarget;
 using Slic3r::GUI::CalibrationSubscription;
+using Slic3r::GUI::PrinterCalibration;
+using Slic3r::GUI::ProjectCalibration;
 using Slic3r::GUI::activate_calibration_session;
 using Slic3r::GUI::calibration_default_params;
 using Slic3r::GUI::check_calibration_params;
@@ -45,9 +47,13 @@ using Slic3r::GUI::run_calibration_wizard;
 
 namespace {
 
-// A minimal calibration for registry tests. The descriptor fixtures need an object whose identity
-// matches the descriptor; the registry contract is what these tests exercise.
-class TestCalibration final : public Calibration
+static_assert(std::is_base_of_v<Calibration, ProjectCalibration>);
+static_assert(std::is_base_of_v<Calibration, PrinterCalibration>);
+static_assert(std::has_virtual_destructor_v<Calibration>);
+
+// A minimal project calibration for registry tests. The descriptor fixtures need an object whose
+// identity matches the descriptor; the registry contract is what these tests exercise.
+class TestCalibration final : public ProjectCalibration
 {
 public:
     TestCalibration(std::string id, std::string provider) : m_id(std::move(id)), m_provider(std::move(provider)) {}
@@ -85,6 +91,22 @@ private:
     std::function<void()> m_on_open;
 };
 
+// A minimal printer-connected calibration facet for hosted registry tests. The wizard itself is out of
+// scope here, so the factory returns null.
+class TestPrinterCalibration final : public PrinterCalibration
+{
+public:
+    TestPrinterCalibration(std::string id, std::string provider) : m_id(std::move(id)), m_provider(std::move(provider)) {}
+
+    std::string_view id() const override { return m_id; }
+    std::string_view provider() const override { return m_provider; }
+    Slic3r::GUI::CalibrationWizard* create_page(wxWindow*) const override { return nullptr; }
+
+private:
+    std::string m_id;
+    std::string m_provider;
+};
+
 // A valid wizard descriptor with the given identity, borrowed from the built-in table so the registry
 // validation itself is what the test exercises. Its Calibration object carries the same identity, as
 // the registry now requires.
@@ -93,6 +115,19 @@ CalibrationEntry test_entry(std::string id)
     CalibrationEntry entry = *Slic3r::GUI::calibration_registry().entries().front();
     entry.id               = std::move(id);
     entry.calibration      = std::make_shared<TestCalibration>(entry.id, entry.provider);
+    return entry;
+}
+
+// A hosted printer-page registration, which carries a printer calibration facet and no project
+// Calibration object.
+CalibrationEntry test_hosted_entry(std::string id, std::string provider = Slic3r::GUI::kBuiltinCalibrationProvider,
+                                   std::string panel_label = "Hosted calibration")
+{
+    CalibrationEntry entry;
+    entry.id                  = std::move(id);
+    entry.provider            = std::move(provider);
+    entry.panel_label         = std::move(panel_label);
+    entry.printer_calibration = std::make_shared<TestPrinterCalibration>(entry.id, entry.provider);
     return entry;
 }
 
@@ -121,6 +156,19 @@ private:
 };
 
 } // namespace
+
+TEST_CASE("Project and printer calibrations expose their identity through the Calibration base", "[CalibrationRegistry]")
+{
+    const TestCalibration        project("orca.calibration.test.project", "project-provider");
+    const TestPrinterCalibration printer("orca.calibration.test.printer", "printer-provider");
+
+    const Calibration& project_base = project;
+    const Calibration& printer_base = printer;
+    CHECK(project_base.id() == std::string_view("orca.calibration.test.project"));
+    CHECK(project_base.provider() == std::string_view("project-provider"));
+    CHECK(printer_base.id() == std::string_view("orca.calibration.test.printer"));
+    CHECK(printer_base.provider() == std::string_view("printer-provider"));
+}
 
 TEST_CASE("The calibration registry refuses a duplicate id without replacing the first entry", "[CalibrationRegistry]")
 {
@@ -230,7 +278,7 @@ TEST_CASE("A calibration held for dispatch survives its entry's removal", "[Cali
     REQUIRE(registry.add(std::move(entry)));
 
     // This is the owner a dispatch holds while it calls into the calibration.
-    const std::shared_ptr<const Calibration> held = calibration;
+    const std::shared_ptr<const ProjectCalibration> held = calibration;
     calibration.reset();
 
     CHECK(held->supports_mode(CalibMode::Calib_Temp_Tower));
@@ -351,6 +399,34 @@ TEST_CASE("A destroyed calibration subscription stops receiving changes", "[Cali
     CHECK(changes == 1);
 }
 
+TEST_CASE("Independent menu and hosted panel subscribers observe hosted registration until they unsubscribe", "[CalibrationRegistry]")
+{
+    // These are independent registry consumers; actual GUI refresh behavior is outside this test.
+    CalibrationRegistry    registry;
+    int                    menu_changes  = 0;
+    int                    panel_changes = 0;
+    CalibrationSubscription menu  = registry.subscribe([&menu_changes] { ++menu_changes; });
+    CalibrationSubscription panel = registry.subscribe([&panel_changes] { ++panel_changes; });
+
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.watched")));
+    CHECK(menu_changes == 1);
+    CHECK(panel_changes == 1);
+
+    CHECK_FALSE(registry.add(test_hosted_entry("orca.calibration.test.hosted.watched")));
+    CHECK(menu_changes == 1);
+    CHECK(panel_changes == 1);
+
+    panel = CalibrationSubscription{};
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.other")));
+    CHECK(menu_changes == 2);
+    CHECK(panel_changes == 1);
+
+    menu = CalibrationSubscription{};
+    REQUIRE(registry.remove("orca.calibration.test.hosted.other"));
+    CHECK(menu_changes == 2);
+    CHECK(panel_changes == 1);
+}
+
 TEST_CASE("A calibration subscription is safe to destroy after its registry", "[CalibrationRegistry]")
 {
     CalibrationSubscription subscription;
@@ -465,7 +541,7 @@ TEST_CASE("Pressure advance calibration accepts fine ranges through the shared i
         params.start = 0.0;
         params.end   = 1.0;
         params.step  = 0.001;
-        const std::shared_ptr<const Calibration> calibration = find_calibration(mode);
+        const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(mode);
         REQUIRE(calibration != nullptr);
         CHECK(calibration->check(params, printer) == CalibParamsError::None);
         CHECK(check_calibration_params(params, printer) == CalibParamsError::None);
@@ -503,6 +579,166 @@ TEST_CASE("A desktop calibration entry needs its object", "[CalibrationRegistry]
     CHECK(registry.entries().front()->calibration != nullptr);
 }
 
+TEST_CASE("Hosted calibrations keep their registration order among desktop entries", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    REQUIRE(registry.add(test_entry("orca.calibration.desktop.first")));
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.flow")));
+    REQUIRE(registry.add(test_entry("orca.calibration.desktop.second")));
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.pressure")));
+
+    const std::vector<std::string> ids = entry_ids(registry);
+    const std::vector<std::string> expected_ids = {
+        "orca.calibration.desktop.first",
+        "orca.calibration.test.hosted.flow",
+        "orca.calibration.desktop.second",
+        "orca.calibration.test.hosted.pressure",
+    };
+    CHECK(ids == expected_ids);
+
+    const std::vector<CalibrationEntryHandle> hosted = registry.hosted_pages();
+    REQUIRE(hosted.size() == 2);
+    CHECK(hosted[0] == registry.find("orca.calibration.test.hosted.flow"));
+    CHECK(hosted[1] == registry.find("orca.calibration.test.hosted.pressure"));
+    REQUIRE(hosted[0]->printer_calibration != nullptr);
+    REQUIRE(hosted[1]->printer_calibration != nullptr);
+    CHECK(hosted[0]->printer_calibration->id() == std::string_view(hosted[0]->id));
+    CHECK(hosted[1]->printer_calibration->id() == std::string_view(hosted[1]->id));
+}
+
+TEST_CASE("A removed hosted calibration stays alive through a retained handle", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.pressure")));
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.flow")));
+
+    const CalibrationEntryHandle retained = registry.find("orca.calibration.test.hosted.pressure");
+    REQUIRE(retained != nullptr);
+    const std::shared_ptr<const PrinterCalibration> facet = retained->printer_calibration;
+    REQUIRE(facet != nullptr);
+
+    REQUIRE(registry.remove("orca.calibration.test.hosted.pressure"));
+
+    CHECK(registry.find("orca.calibration.test.hosted.pressure") == nullptr);
+    const std::vector<CalibrationEntryHandle> hosted = registry.hosted_pages();
+    REQUIRE(hosted.size() == 1);
+    CHECK(hosted[0]->id == "orca.calibration.test.hosted.flow");
+
+    // The retained handle still owns the removed entry and its printer calibration facet.
+    REQUIRE(retained != nullptr);
+    CHECK(retained->id == "orca.calibration.test.hosted.pressure");
+    CHECK(retained->printer_calibration == facet);
+    REQUIRE(retained->printer_calibration != nullptr);
+    CHECK(retained->printer_calibration->id() == std::string_view(retained->id));
+}
+
+TEST_CASE("Re-registering a removed hosted calibration notifies and creates a distinct handle", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    int                 changes = 0;
+    const CalibrationSubscription subscription = registry.subscribe([&changes] { ++changes; });
+
+    const std::string target   = "orca.calibration.test.hosted.reregister";
+    const std::string survivor = "orca.calibration.test.hosted.survivor";
+    REQUIRE(registry.add(test_hosted_entry(target, Slic3r::GUI::kBuiltinCalibrationProvider, "First page")));
+    REQUIRE(registry.add(test_hosted_entry(survivor, Slic3r::GUI::kBuiltinCalibrationProvider, "Survivor page")));
+    CHECK(changes == 2);
+
+    const CalibrationEntryHandle old_handle = registry.find(target);
+    REQUIRE(old_handle != nullptr);
+    const std::vector<CalibrationEntryHandle> initial_pages = registry.hosted_pages();
+    REQUIRE(initial_pages.size() == 2);
+    CHECK(initial_pages[0] == old_handle);
+    CHECK(initial_pages[1] == registry.find(survivor));
+
+    REQUIRE(registry.remove(target));
+    CHECK(changes == 3);
+    CHECK(registry.find(target) == nullptr);
+    const std::vector<CalibrationEntryHandle> surviving_pages = registry.hosted_pages();
+    REQUIRE(surviving_pages.size() == 1);
+    CHECK(surviving_pages[0] == registry.find(survivor));
+    CHECK(old_handle->id == target);
+    CHECK(old_handle->panel_label == "First page");
+
+    REQUIRE(registry.add(test_hosted_entry(target, Slic3r::GUI::kBuiltinCalibrationProvider, "New page")));
+    CHECK(changes == 4);
+    const CalibrationEntryHandle new_handle = registry.find(target);
+    REQUIRE(new_handle != nullptr);
+    CHECK(new_handle != old_handle);
+    CHECK(new_handle->panel_label == "New page");
+    CHECK(old_handle->panel_label == "First page");
+    CHECK(new_handle->printer_calibration != old_handle->printer_calibration);
+
+    // The surviving entry keeps its earlier position; the re-registered entry appends.
+    const std::vector<CalibrationEntryHandle> pages = registry.hosted_pages();
+    REQUIRE(pages.size() == 2);
+    CHECK(pages[0] == registry.find(survivor));
+    CHECK(pages[1] == new_handle);
+}
+
+TEST_CASE("A hosted calibration requires a panel label and refuses a menu label", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+
+    CalibrationEntry missing_panel_label = test_hosted_entry("orca.calibration.test.hosted.flow");
+    missing_panel_label.panel_label.clear();
+    CHECK_FALSE(registry.add(missing_panel_label));
+
+    CalibrationEntry labelled = test_hosted_entry("orca.calibration.test.hosted.flow");
+    labelled.menu_label       = "Flow rate";
+    CHECK_FALSE(registry.add(labelled));
+    CHECK(registry.entries().empty());
+
+    labelled.menu_label.clear();
+    REQUIRE(registry.add(labelled));
+    REQUIRE(registry.entries().size() == 1);
+    CHECK(registry.entries().front()->menu_label.empty());
+}
+
+TEST_CASE("A hosted calibration requires one matching printer calibration facet", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+
+    CalibrationEntry missing_facet = test_hosted_entry("orca.calibration.test.hosted.flow");
+    missing_facet.printer_calibration = nullptr;
+    CHECK_FALSE(registry.add(missing_facet));
+
+    CalibrationEntry both_facets = test_entry("orca.calibration.test.hosted.hybrid");
+    both_facets.printer_calibration = std::make_shared<TestPrinterCalibration>(both_facets.id, both_facets.provider);
+    CHECK_FALSE(registry.add(both_facets));
+
+    CalibrationEntry wrong_id = test_hosted_entry("orca.calibration.test.hosted.flow");
+    wrong_id.printer_calibration = std::make_shared<TestPrinterCalibration>("orca.calibration.other", wrong_id.provider);
+    CHECK_FALSE(registry.add(wrong_id));
+
+    CalibrationEntry wrong_provider = test_hosted_entry("orca.calibration.test.hosted.flow");
+    wrong_provider.printer_calibration = std::make_shared<TestPrinterCalibration>(wrong_provider.id, "other");
+    CHECK_FALSE(registry.add(wrong_provider));
+
+    CalibrationEntry empty_id = test_hosted_entry("");
+    CHECK_FALSE(registry.add(empty_id));
+
+    CalibrationEntry empty_provider = test_hosted_entry("orca.calibration.test.hosted.flow", "");
+    CHECK_FALSE(registry.add(empty_provider));
+
+    CHECK(registry.entries().empty());
+
+    CalibrationEntry matched = test_hosted_entry("orca.calibration.test.hosted.flow");
+    REQUIRE(registry.add(matched));
+    REQUIRE(registry.entries().size() == 1);
+    CHECK(registry.entries().front()->printer_calibration != nullptr);
+}
+
+TEST_CASE("A hosted calibration does not match a project mode", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    REQUIRE(registry.add(test_hosted_entry("orca.calibration.test.hosted.flow")));
+
+    CHECK(registry.find("orca.calibration.test.hosted.flow") != nullptr);
+    CHECK(registry.find(CalibMode::Calib_Flow_Rate) == nullptr);
+    CHECK(registry.find(CalibMode::Calib_None) == nullptr);
+}
+
 TEST_CASE("The built-in calibration registry identifies the nine menu wizards by stable ids", "[CalibrationRegistry]")
 {
     struct Expected
@@ -536,7 +772,7 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         CHECK(entry.id == item.id);
         CHECK(entry.provider == "orca");
         CHECK(entry.id.rfind("orca.calibration.", 0) == 0);
-        CHECK_FALSE(entry.hosted_page.has_value());
+        CHECK(entry.printer_calibration == nullptr);
         CHECK(entry.lifetime == item.lifetime);
         CHECK(entry.menu_group.empty());
         CHECK(entry.translate_metadata);
@@ -551,7 +787,7 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
 
     // The hosted printer pages follow the desktop wizards.
     for (; entry_it != entries.end(); ++entry_it)
-        CHECK((*entry_it)->hosted_page.has_value());
+        CHECK((*entry_it)->printer_calibration != nullptr);
 
     // The calibration guide is an external link, not a calibration session.
     CHECK(registry.find("orca.calibration.guide") == nullptr);
@@ -565,18 +801,48 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
 
     REQUIRE(hosted[0]->id == "orca.calibration.printer.pressure_advance");
     CHECK(hosted[0]->provider == "orca");
-    REQUIRE(hosted[0]->hosted_page.has_value());
-    CHECK(*hosted[0]->hosted_page == CalibrationHostedPage::PressureAdvance);
+    REQUIRE(hosted[0]->printer_calibration != nullptr);
+    CHECK(hosted[0]->printer_calibration->id() == std::string_view(hosted[0]->id));
+    CHECK(hosted[0]->printer_calibration->provider() == std::string_view(hosted[0]->provider));
     CHECK(hosted[0]->menu_label.empty());
+    CHECK(hosted[0]->panel_label == "Flow Dynamics");
+    CHECK(hosted[0]->translate_metadata);
 
     CHECK(hosted[1]->id == "orca.calibration.printer.flow_rate");
     CHECK(hosted[1]->provider == "orca");
-    REQUIRE(hosted[1]->hosted_page.has_value());
-    CHECK(*hosted[1]->hosted_page == CalibrationHostedPage::FlowRate);
+    REQUIRE(hosted[1]->printer_calibration != nullptr);
+    CHECK(hosted[1]->printer_calibration->id() == std::string_view(hosted[1]->id));
+    CHECK(hosted[1]->printer_calibration->provider() == std::string_view(hosted[1]->provider));
     CHECK(hosted[1]->menu_label.empty());
+    CHECK(hosted[1]->panel_label == "Flow ratio");
+    CHECK(hosted[1]->translate_metadata);
 
     CHECK(registry.find("orca.calibration.printer.pressure_advance") == hosted[0]);
     CHECK(registry.find("orca.calibration.printer.flow_rate") == hosted[1]);
+}
+
+TEST_CASE("A third hosted calibration registers after the built-ins with its own panel metadata", "[CalibrationRegistry]")
+{
+    CalibrationRegistry&     registry = Slic3r::GUI::calibration_registry();
+    const std::string        id       = "orca.calibration.test.hosted.third";
+    const ScopedRegistryEntry cleanup(registry, id);
+
+    std::string      panel_label = "Third hosted calibration";
+    CalibrationEntry third       = test_hosted_entry(id, Slic3r::GUI::kBuiltinCalibrationProvider, panel_label);
+    third.translate_metadata     = false;
+    REQUIRE(registry.add(std::move(third)));
+    panel_label.assign("changed");
+
+    const std::vector<CalibrationEntryHandle> hosted = registry.hosted_pages();
+    REQUIRE(hosted.size() == 3);
+    CHECK(hosted[0]->id == "orca.calibration.printer.pressure_advance");
+    CHECK(hosted[1]->id == "orca.calibration.printer.flow_rate");
+    REQUIRE(hosted[2]->id == id);
+    CHECK(hosted[2] == registry.find(id));
+    CHECK(hosted[2]->panel_label == "Third hosted calibration");
+    CHECK_FALSE(hosted[2]->translate_metadata);
+    REQUIRE(hosted[2]->printer_calibration != nullptr);
+    CHECK(hosted[2]->printer_calibration->id() == std::string_view(id));
 }
 
 TEST_CASE("Each built-in desktop calibration exposes one object with the entry's identity", "[CalibrationRegistry]")
@@ -649,7 +915,7 @@ TEST_CASE("Each built-in desktop calibration is its concrete class with its exac
         const CalibrationEntryHandle entry = registry.find(item.id);
         REQUIRE(entry != nullptr);
         REQUIRE(entry->calibration != nullptr);
-        const Calibration& calibration = *entry->calibration;
+        const ProjectCalibration& calibration = *entry->calibration;
         CHECK((dynamic_cast<const Slic3r::GUI::CalibTempTower*>(&calibration) != nullptr) == item.temp_tower);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibMaxVolSpeed*>(&calibration) != nullptr) == item.max_vol_speed);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibPressureAdvance*>(&calibration) != nullptr) == item.pressure_advance);
@@ -662,12 +928,12 @@ TEST_CASE("Each built-in desktop calibration is its concrete class with its exac
         CHECK(calibration.supports_mode(CalibMode::Calib_None) == false);
     }
 
-    const std::shared_ptr<const Calibration> pressure_advance = find_calibration("orca.calibration.pressure_advance");
+    const std::shared_ptr<const ProjectCalibration> pressure_advance = find_calibration("orca.calibration.pressure_advance");
     REQUIRE(pressure_advance != nullptr);
     CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Tower));
     CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Line));
     CHECK(pressure_advance->supports_mode(CalibMode::Calib_PA_Pattern));
-    const std::shared_ptr<const Calibration> temperature = find_calibration("orca.calibration.temperature");
+    const std::shared_ptr<const ProjectCalibration> temperature = find_calibration("orca.calibration.temperature");
     REQUIRE(temperature != nullptr);
     CHECK(temperature->supports_mode(CalibMode::Calib_Temp_Tower));
     CHECK_FALSE(temperature->supports_mode(CalibMode::Calib_Flow_Rate));
@@ -675,7 +941,7 @@ TEST_CASE("Each built-in desktop calibration is its concrete class with its exac
 
 TEST_CASE("The pressure advance calibration owns its three modes only", "[CalibrationRegistry]")
 {
-    const std::shared_ptr<const Calibration> calibration = find_calibration("orca.calibration.pressure_advance");
+    const std::shared_ptr<const ProjectCalibration> calibration = find_calibration("orca.calibration.pressure_advance");
     REQUIRE(calibration != nullptr);
     CHECK(calibration->supports_mode(CalibMode::Calib_PA_Tower));
     CHECK(calibration->supports_mode(CalibMode::Calib_PA_Line));

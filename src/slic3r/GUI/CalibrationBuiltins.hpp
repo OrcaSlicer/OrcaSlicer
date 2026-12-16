@@ -24,7 +24,7 @@ class Plater;
 
 // Shared identity, mode and dialog mechanics for Orca's built-in desktop calibrations. Each built-in
 // supplies its own preparation logic and selects its own dialog.
-class BuiltinCalibration : public Calibration
+class BuiltinCalibration : public ProjectCalibration
 {
 public:
     BuiltinCalibration(std::string id, std::initializer_list<CalibMode> modes, bool requires_plater);
@@ -143,6 +143,24 @@ public:
 
 protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater) const override;
+};
+
+// Orca's built-in printer-connected calibrations. Each builds the persistent page CalibrationPanel
+// hosts; the page keeps printer selection, polling and result handling.
+class PressureAdvancePrinterCalibration final : public PrinterCalibration
+{
+public:
+    std::string_view id() const override;
+    std::string_view provider() const override;
+    CalibrationWizard* create_page(wxWindow* parent) const override;
+};
+
+class FlowRatePrinterCalibration final : public PrinterCalibration
+{
+public:
+    std::string_view id() const override;
+    std::string_view provider() const override;
+    CalibrationWizard* create_page(wxWindow* parent) const override;
 };
 
 }} // namespace Slic3r::GUI

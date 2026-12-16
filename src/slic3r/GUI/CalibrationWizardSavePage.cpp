@@ -1,4 +1,5 @@
 #include "CalibrationWizardSavePage.hpp"
+#include "CalibrationWizard.hpp"
 #include "CalibUtils.hpp"
 #include "GUI.hpp"
 #include "I18N.hpp"
@@ -1842,6 +1843,9 @@ void CalibrationFlowCoarseSavePage::on_cali_finished_job()
 
 void CalibrationFlowCoarseSavePage::on_cali_cancel_job()
 {
+    CalibrationWizard* wizard = owning_wizard();
+    if (wizard == nullptr || wizard->is_retired())
+        return;
     BOOST_LOG_TRIVIAL(info) << "CalibrationWizard::print_job: enter canceled";
     CalibUtils::stop_print_worker();
 

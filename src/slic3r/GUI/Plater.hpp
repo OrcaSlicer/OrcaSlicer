@@ -840,6 +840,9 @@ public:
     wxString get_export_gcode_filename(const wxString& extension = wxEmptyString, bool only_filename = false, bool export_all = false) const;
     void set_project_filename(const wxString& filename);
     void update_print_error_info(int code, std::string msg, std::string extra);
+    // Routes an error to the calibration wizard that started the job, dropping it if that wizard is
+    // no longer active. Must be called on the UI thread.
+    void update_calibration_print_error_info(int job_target_id, int code, std::string msg, std::string extra);
 
     bool is_export_gcode_scheduled() const;
 

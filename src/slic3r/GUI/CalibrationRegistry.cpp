@@ -79,15 +79,16 @@ CalibrationRegistry make_builtin_calibration_registry()
 
     // Printer-connected wizard pages hosted by CalibrationPanel, in the panel's original page order.
     // They are not menu items; panel construction is their launch path.
-    const auto add_hosted = [&add](const char* id, CalibrationHostedPage page) {
+    const auto add_printer = [&add](std::shared_ptr<const PrinterCalibration> printer_calibration, const char* panel_label) {
         CalibrationEntry entry;
-        entry.id          = id;
-        entry.provider    = kBuiltinCalibrationProvider;
-        entry.hosted_page = page;
+        entry.id                  = std::string(printer_calibration->id());
+        entry.provider            = kBuiltinCalibrationProvider;
+        entry.panel_label         = panel_label != nullptr ? panel_label : "";
+        entry.printer_calibration = std::move(printer_calibration);
         add(std::move(entry));
     };
-    add_hosted("orca.calibration.printer.pressure_advance", CalibrationHostedPage::PressureAdvance);
-    add_hosted("orca.calibration.printer.flow_rate", CalibrationHostedPage::FlowRate);
+    add_printer(std::make_shared<PressureAdvancePrinterCalibration>(), L("Flow Dynamics"));
+    add_printer(std::make_shared<FlowRatePrinterCalibration>(), L("Flow ratio"));
 
     return registry;
 }
@@ -139,21 +140,27 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
     if (entry.id.empty() || entry.provider.empty())
         return false;
 
-    const bool hosted = entry.hosted_page.has_value();
-    if (hosted) {
-        if (!entry.menu_label.empty())
-            return false;
-    } else if (entry.menu_label.empty() || entry.calibration == nullptr) {
+    const bool has_project = entry.calibration != nullptr;
+    const bool has_printer = entry.printer_calibration != nullptr;
+    if (has_project == has_printer)
         return false;
-    }
 
-    // A desktop entry's identity must be the object's identity. The menu and request codec use the
-    // entry's id, while preparation and UI activation use the object, so a disagreement would route
-    // one calibration's request to another one. A hosted printer page has no desktop request object.
-    if (entry.calibration != nullptr &&
-        (entry.calibration->id() != std::string_view(entry.id) ||
-         entry.calibration->provider() != std::string_view(entry.provider)))
-        return false;
+    if (has_printer) {
+        if (!entry.menu_label.empty() || entry.panel_label.empty())
+            return false;
+        if (entry.printer_calibration->id() != std::string_view(entry.id) ||
+            entry.printer_calibration->provider() != std::string_view(entry.provider))
+            return false;
+    } else {
+        if (entry.menu_label.empty())
+            return false;
+        // A project entry's identity must be the object's identity. The menu and request codec use
+        // the entry's id, while preparation and UI activation use the object, so a disagreement
+        // would route one calibration's request to another one.
+        if (entry.calibration->id() != std::string_view(entry.id) ||
+            entry.calibration->provider() != std::string_view(entry.provider))
+            return false;
+    }
 
     for (const CalibrationEntryHandle& existing : m_entries)
         if (existing->id == entry.id)
@@ -233,7 +240,7 @@ std::vector<CalibrationEntryHandle> CalibrationRegistry::hosted_pages() const
     std::vector<CalibrationEntryHandle> pages;
     pages.reserve(m_entries.size());
     for (const CalibrationEntryHandle& entry : m_entries)
-        if (entry->hosted_page.has_value())
+        if (entry->printer_calibration != nullptr)
             pages.push_back(entry);
     return pages;
 }
@@ -244,13 +251,13 @@ CalibrationRegistry& calibration_registry()
     return registry;
 }
 
-std::shared_ptr<const Calibration> find_calibration(std::string_view id)
+std::shared_ptr<const ProjectCalibration> find_calibration(std::string_view id)
 {
     const CalibrationEntryHandle entry = calibration_registry().find(id);
     return entry != nullptr ? entry->calibration : nullptr;
 }
 
-std::shared_ptr<const Calibration> find_calibration(CalibMode mode)
+std::shared_ptr<const ProjectCalibration> find_calibration(CalibMode mode)
 {
     const CalibrationEntryHandle entry = calibration_registry().find(mode);
     return entry != nullptr ? entry->calibration : nullptr;
@@ -258,14 +265,14 @@ std::shared_ptr<const Calibration> find_calibration(CalibMode mode)
 
 Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden)
 {
-    if (const std::shared_ptr<const Calibration> calibration = find_calibration(mode))
+    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(mode))
         return calibration->default_params(mode, printer, bowden);
     return calib_default_params(mode, printer, bowden);
 }
 
 CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer)
 {
-    if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))
+    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(params.mode))
         return calibration->check(params, printer);
     return check_calib_params(params, printer);
 }
@@ -278,7 +285,8 @@ std::optional<CalibrationSession> find_calibration_session(const std::string& id
 
     CalibrationSession session;
     session.entry  = entry;
-    session.target = entry->hosted_page.has_value() ? CalibrationSessionTarget::HostedPage : CalibrationSessionTarget::Dialog;
+    session.target = entry->printer_calibration != nullptr ? CalibrationSessionTarget::HostedPage
+                                                           : CalibrationSessionTarget::Dialog;
     return session;
 }
 
@@ -302,10 +310,10 @@ bool run_calibration_wizard(const CalibrationEntryHandle& entry, wxWindow* paren
     if (entry == nullptr)
         return false;
 
-    // Hold the Calibration itself for the whole dispatch. A wizard can run a nested event loop, and a
-    // plugin unload during that loop may remove the entry; the local owner keeps the object whose
-    // open_ui is running alive.
-    const std::shared_ptr<const Calibration> calibration = entry->calibration;
+    // Hold the project calibration itself for the whole dispatch. A wizard can run a nested event
+    // loop, and a plugin unload during that loop may remove the entry; the local owner keeps the
+    // object whose open_ui is running alive.
+    const std::shared_ptr<const ProjectCalibration> calibration = entry->calibration;
     if (calibration == nullptr)
         return false;
     return calibration->open_ui(parent, plater, entry->lifetime, cached_dialog);

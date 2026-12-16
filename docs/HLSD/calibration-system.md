@@ -2,8 +2,8 @@
 
 The calibration registry identifies Orca's built-in calibrations by stable
 namespaced identifiers and providers, separately from their translated names.
-It holds desktop calibration descriptors and the printer-connected pressure
-advance and flow-rate pages. Entries can also be registered and removed at
+It holds project calibration descriptors and printer-connected workflow
+descriptors. Entries can also be registered and removed at
 runtime, so a future provider can extend the Calibration menu without
 rebuilding the fixed table. Duplicate identifiers are rejected.
 
@@ -16,9 +16,9 @@ key or literal provider text, and which menu group the entry belongs to.
 Registration order is menu order for desktop entries and panel order for hosted
 pages. The registry holds each entry through a shared
 handle and returns handles from `find()`, `entries()` and `hosted_pages()`; a
-caller that retains a handle keeps the entry and its `Calibration` object alive
+caller that retains a handle keeps the entry and its workflow object alive
 after the entry is removed. Removal only drops the registry's handle, and later lookups
-fail. A calibration dispatch holds its own shared `Calibration` for the whole
+fail. A project calibration dispatch holds its own shared `ProjectCalibration` for the whole
 call, so a nested event loop may remove the entry without destroying the object
 whose method is running. `entries()` returns a snapshot, so a caller iterating
 it is safe from reentrant changes.
@@ -39,10 +39,11 @@ way.
 
 ## Desktop calibrations
 
-`Slic3r::GUI::Calibration` provides a shared interface for a desktop
-calibration's identity, modes, defaults, parameter checks, preparation and UI
-activation. Each built-in is a concrete `Calibration` class that owns its
-preparation logic and selects its dialog. A small built-in base supplies the
+`Slic3r::GUI::Calibration` provides the shared identity interface.
+`ProjectCalibration` extends it with a desktop calibration's modes, defaults,
+parameter checks, preparation and UI activation. Each built-in is a concrete
+`ProjectCalibration` class that owns its preparation logic and selects its
+dialog. A small built-in base supplies the
 shared identity, mode lookup, library defaults and cached or fresh dialog
 lifetime. The registry associates each calibration with its menu metadata.
 Cached dialogs are associated with a particular registration, not just its ID,
@@ -70,20 +71,29 @@ Assets live under `resources/calib/`.
 ## Printer-connected workflows
 
 Printer-connected pressure advance and flow-rate calibrations have separate
-registry entries from their desktop counterparts. Their sessions activate the
-hosted wizard pages, which retain their printer selection, polling, job,
-result and preset workflows. Communication stays behind the printer-agent
-boundary.
+registry entries from their desktop counterparts. `PrinterCalibration` extends
+the common identity interface with a factory for a hosted `CalibrationWizard`.
+The wizard retains its printer selection, polling, job, result and preset
+workflows. Communication stays behind the printer-agent boundary.
 
-CalibrationPanel reads the hosted entries when it is built and maps each one to
-the wizard page it hosts. Changing the set of hosted pages at runtime is not a
-supported path yet.
+CalibrationPanel reads the hosted entries when it is built and creates each
+wizard page through its registered workflow, using the registered panel label.
+It subscribes to registry changes and reconciles hosted pages after the initial
+staged build, without rebuilding surviving wizards. It matches pages by their
+registration handles, so removing and re-registering the same ID creates a new
+page. Removed pages are detached and retained until the panel is destroyed.
+To add a hosted calibration, implement `PrinterCalibration` and its wizard,
+then register the calibration and panel label. The panel does not require a
+new page count or a calibration-specific construction switch. A wizard that
+sends a calibration print passes its `job_target_id()` in `CalibInfo`, so
+completion and errors return to the originating wizard even if tabs change.
 
 ## Extension boundary
 
-The registry accepts runtime registrations and removals and stores only a
-descriptor and the `Calibration` interface it activates; the object and its
-lifetime remain its owner's responsibility. Registry removal does not wait for
-active dispatches or deferred window destruction. A future plugin unload must
-keep its code loaded until those operations and any provider-owned dialogs have
-finished. The calibration guide remains an external link outside the registry.
+The registry accepts runtime registrations and removals and stores a
+descriptor with either a `ProjectCalibration` or a connected
+`PrinterCalibration` interface; an entry cannot currently carry both.
+Registry removal does not wait for active dispatches or deferred window
+destruction. A future plugin unload must keep its code loaded until those
+operations and any provider-owned windows have finished. The calibration guide
+remains an external link outside the registry.

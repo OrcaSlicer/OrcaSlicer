@@ -24,12 +24,8 @@ class Plater;
 // this value; a provider registering at runtime uses its own identity.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
 
-// Printer-connected wizards live as persistent pages of CalibrationPanel, not as dialogs. The target
-// names the page a hosted registry entry builds; page order comes from the registry order.
-enum class CalibrationHostedPage { PressureAdvance, FlowRate };
-
-// One calibration descriptor. A desktop entry's id and provider must match its Calibration object;
-// the object owns defaults, check, preparation and activation. The registry holds only calibrations,
+// One calibration descriptor. An entry carries exactly one workflow facet: a ProjectCalibration or a
+// PrinterCalibration. Its id and provider must match that facet. The registry holds only calibrations,
 // not external links such as the calibration guide. Every string is owned by the entry, so an entry
 // built at runtime can release the strings it was constructed from.
 struct CalibrationEntry
@@ -37,6 +33,7 @@ struct CalibrationEntry
     std::string id;
     std::string provider;           // stable owner identity; kBuiltinCalibrationProvider for built-ins
     std::string menu_label;         // translation key, or literal text when translate_metadata is false
+    std::string panel_label;        // hosted tab label: translation key, or literal text when translate_metadata is false
     std::string tooltip;            // translation key, or literal text when translate_metadata is false
     std::string menubar_tooltip;    // optional translation-key override for the native menu bar
     std::string submenu;            // optional L("...") group label
@@ -44,16 +41,18 @@ struct CalibrationEntry
     // so a runtime provider keeps its entries in their own block. Entries with an empty group share
     // one group, which the built-ins use.
     std::string menu_group;
-    // True when the strings above are translation keys the menu looks up when it is built. A provider
-    // that supplies already-localized text sets this false; the menu then shows the text verbatim as
-    // UTF-8 and escapes menu ampersands itself.
+    // True when the strings above are translation keys the menu and hosted panel look up when built.
+    // A provider that supplies already-localized text sets this false; the menu and panel then show
+    // the text verbatim as UTF-8 (the menu escapes menu ampersands itself).
     bool        translate_metadata{true};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
-    std::optional<CalibrationHostedPage> hosted_page;
-    // The object that carries this entry's defaults, check, preparation and UI. Null for a hosted
-    // printer page, which is not a desktop calibration request. The registry shares ownership of this
-    // interface object only; the object and its lifetime stay with its owner.
-    std::shared_ptr<const Calibration> calibration;
+    // The object that carries this entry's defaults, check, preparation and desktop UI. Null for a
+    // hosted printer page, which is not a desktop calibration request. The registry shares ownership
+    // of this interface object only; the object and its lifetime stay with its owner.
+    std::shared_ptr<const ProjectCalibration> calibration;
+    // The object that builds this entry's persistent printer-connected page for CalibrationPanel.
+    // Null for a project calibration. Mutually exclusive with `calibration`: hybrid entries are refused.
+    std::shared_ptr<const PrinterCalibration> printer_calibration;
 };
 
 // A retained reference to one registry entry. A handle keeps the entry and its Calibration alive after
@@ -130,8 +129,8 @@ public:
     CalibrationRegistry& operator=(CalibrationRegistry&&) = default;
 
     // Returns false and leaves the registry unchanged when a required field is missing, when the
-    // entry's id/provider disagree with its Calibration object, or when the id is already registered.
-    // A desktop entry needs a Calibration, not a dialog factory.
+    // entry's id/provider disagree with its workflow facet, when both or neither facet is set, or
+    // when the id is already registered.
     bool add(CalibrationEntry entry);
     // Removes the entry with `id`. Returns false when no entry has it. A handle the caller already
     // holds keeps the entry alive.
@@ -143,12 +142,14 @@ public:
 
     // The entry with `id`, or null. The handle keeps the entry alive after a later removal.
     CalibrationEntryHandle find(std::string_view id) const;
-    // The entry whose Calibration supports `mode`, or null when no entry does.
+    // The entry whose project calibration supports `mode`, or null when no entry does.
     CalibrationEntryHandle find(CalibMode mode) const;
     // A snapshot of the entries in registration order. The snapshot and its handles stay valid if the
     // registry changes while the caller iterates it.
     std::vector<CalibrationEntryHandle> entries() const;
-    // The hosted printer-wizard pages, in the order CalibrationPanel must add them.
+    // The currently registered hosted printer-wizard pages, in registration order. CalibrationPanel
+    // reconciles active pages by entry handle against this snapshot: new handles append a page, and
+    // removed handles' pages are detached and retained by the panel until the panel is destroyed.
     std::vector<CalibrationEntryHandle> hosted_pages() const;
 
 private:
@@ -161,11 +162,11 @@ private:
 // The built-in desktop calibrations, built once on first use and extendable at runtime.
 CalibrationRegistry& calibration_registry();
 
-// The registered calibration with this exact stable id, or null. Only desktop entries carry one. The
-// returned owner keeps the calibration alive for the duration of the call or dispatch.
-std::shared_ptr<const Calibration> find_calibration(std::string_view id);
-// The registered calibration that prepares `mode`, or null.
-std::shared_ptr<const Calibration> find_calibration(CalibMode mode);
+// The registered project calibration with this exact stable id, or null. Only project entries carry
+// one. The returned owner keeps the calibration alive for the duration of the call or dispatch.
+std::shared_ptr<const ProjectCalibration> find_calibration(std::string_view id);
+// The registered project calibration that prepares `mode`, or null.
+std::shared_ptr<const ProjectCalibration> find_calibration(CalibMode mode);
 
 // The registered calibration's dialog defaults and parameter check, with the library's mode rules as
 // the fallback when no entry claims the mode. These are the routes the GUI dialogs and MCP use.
