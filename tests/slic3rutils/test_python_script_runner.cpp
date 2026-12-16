@@ -902,8 +902,9 @@ TEST_CASE("a callback already running when the code returns is waited for, and t
             ScopedPythonRun in_run(run_scope, PythonRunThread::Callback);
             if (!run_scope->callback_entering())
                 return;
+            // Python treats the native callback thread as a daemon. The runner waits for non-daemon children.
             py_run("import orca, threading, time, _cb\n_cb.entered.set()\ntime.sleep(0.3)\n"
-                   "threading.Thread(target=lambda: orca.host.tools.call('app_state')).start()\n");
+                   "threading.Thread(target=lambda: orca.host.tools.call('app_state'), daemon=False).start()\n");
             run_scope->callback_left();
         });
     };
