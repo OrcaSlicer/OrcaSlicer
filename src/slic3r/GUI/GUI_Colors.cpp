@@ -59,7 +59,8 @@ static libvgcode::Palette palette(std::initializer_list<const char*> hexes)
 }
 
 // ORCA: colors of every set. To add a set: UIColorSet, the "ui_color_set" choices in PreferenceOps.cpp, and here
-static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors()
+// `is_dark`: for the dark mode, which needs lighter colors for text on its dark panels
+static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors(bool is_dark)
 {
     std::array<UIColors, size_t(UIColorSet::Count)> sets;
 
@@ -93,9 +94,9 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors()
     UIColors& deutan = sets[size_t(UIColorSet::Deutan)];
     deutan              = def;
     deutan.axes         = {{
-        rgba("#FF5A87"), // X
-        rgba("#B6FF00"), // Y
-        rgba("#0075FF")  // Z
+        rgba("#FF5A87"),                         // X
+        rgba(is_dark ? "#B6FF00" : "#668900"),   // Y
+        rgba("#0075FF")                          // Z
     }};
     deutan.enforcer     = rgba("#85FF01");
     deutan.blocker      = rgba("#9C2B00");
@@ -127,9 +128,9 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors()
     UIColors& tritan = sets[size_t(UIColorSet::Tritan)];
     tritan              = def;
     tritan.axes         = {{
-        rgba("#F67271"), // X
-        rgba("#37FC5E"), // Y
-        rgba("#2501B3")  // Z
+        rgba(is_dark ? "#F67271" : "#FF0200"),   // X
+        rgba(is_dark ? "#37FC5E" : "#06AD1D"),   // Y
+        rgba(is_dark ? "#934FFF" : "#9F00F8")    // Z
     }};
     tritan.enforcer     = rgba("#00FF80");
     tritan.blocker      = rgba("#FF002F");
@@ -139,12 +140,15 @@ static std::array<UIColors, size_t(UIColorSet::Count)> make_ui_colors()
     return sets;
 }
 
-static const std::array<UIColors, size_t(UIColorSet::Count)> UI_COLORS = make_ui_colors();
+static const std::array<UIColors, size_t(UIColorSet::Count)> UI_COLORS_LIGHT = make_ui_colors(false);
+static const std::array<UIColors, size_t(UIColorSet::Count)> UI_COLORS_DARK  = make_ui_colors(true);
 
 static UIColorSet s_ui_color_set = UIColorSet::Default;
+static bool       s_ui_dark_mode = false;
 
 UIColorSet      ui_color_set() { return s_ui_color_set; }
-const UIColors& ui_colors()    { return UI_COLORS[size_t(s_ui_color_set)]; }
+const UIColors& ui_colors()    { return (s_ui_dark_mode ? UI_COLORS_DARK : UI_COLORS_LIGHT)[size_t(s_ui_color_set)]; }
+void            set_ui_dark_mode(bool is_dark) { s_ui_dark_mode = is_dark; }
 
 // ORCA: the names the preference stores the sets with, in the order of UIColorSet
 static const std::array<const char*, size_t(UIColorSet::Count)> UI_COLOR_SET_NAMES = {{ "default", "deutan", "tritan" }};

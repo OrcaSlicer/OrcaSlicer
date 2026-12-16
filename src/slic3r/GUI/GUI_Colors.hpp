@@ -67,6 +67,8 @@ UIColorSet      ui_color_set();
 const UIColors& ui_colors();
 // ORCA: makes the set stored as `name` by the preference the one in use
 void            set_ui_color_set(const std::string& name);
+// ORCA: picks the colors of the light or dark mode
+void            set_ui_dark_mode(bool is_dark);
 
 } // namespace GUI
 

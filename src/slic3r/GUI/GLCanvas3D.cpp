@@ -2364,6 +2364,8 @@ bool GLCanvas3D::init()
 
 void GLCanvas3D::on_change_color_mode(bool is_dark, bool reinit) {
     m_is_dark = is_dark;
+    // ORCA: colors of the color set for this mode
+    set_ui_dark_mode(is_dark);
     // Bed color
     m_bed.on_change_color_mode(is_dark);
     // GcodeViewer color
