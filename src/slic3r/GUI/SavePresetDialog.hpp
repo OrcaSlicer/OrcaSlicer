@@ -88,6 +88,7 @@ private:
         Preset::Type    m_type;
         ValidationType  m_valid_type;
         std::string		m_preset_name;
+        std::string     m_user_printer; // Orca: the user printer saved as a whole, empty when a preset is saved
 
         SavePresetDialog*   m_parent        {nullptr};
         wxStaticBitmap*     m_valid_bmp     {nullptr};

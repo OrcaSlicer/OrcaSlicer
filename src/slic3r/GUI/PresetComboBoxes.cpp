@@ -1807,6 +1807,17 @@ void TabPresetComboBox::OnSelect(wxCommandEvent &evt)
 #endif
 }
 
+// Orca: the name of a preset's entry: the user printer's while the tab edits printers as a whole.
+std::string TabPresetComboBox::shown_name(const Preset& preset) const
+{
+    if (m_type == Preset::TYPE_PRINTER)
+        if (const auto *tab = dynamic_cast<const TabPrinter*>(wxGetApp().get_tab(Preset::TYPE_PRINTER));
+            tab != nullptr && tab->edit_scope() == TabPrinter::EditScope::Printer)
+            if (const Preset *model = m_collection->user_printer_model_of(preset.config))
+                return model->name;
+    return preset.name;
+}
+
 wxString TabPresetComboBox::get_preset_name(const Preset& preset)
 {
     if (preset.is_from_bundle())
@@ -1837,6 +1848,7 @@ void TabPresetComboBox::update()
     std::map<wxString, std::string>                 preset_aliases; // ORCA
     std::map<wxString, std::string>                 preset_bundle_ids;
     std::map<wxString, std::string>                 preset_bundle_names;
+    std::map<wxString, wxString>                    nonsys_names; // Orca: the preset each user entry stands for
 
     wxString selected = "";
     //BBS:  move system to the end
@@ -1907,10 +1919,15 @@ void TabPresetComboBox::update()
         }
         else
         {
-            std::pair<wxBitmap*, bool> pair(bmp, is_enabled);
-            nonsys_presets.emplace(name, std::pair<wxBitmap *, bool>(bmp, is_enabled));
+            // Orca: edited as a whole, a user printer is one entry under its own name, which stands for its
+            // selected nozzle size, or of another printer for the same size when it has one.
+            const wxString shown = from_u8(shown_name(preset));
+            nonsys_presets.emplace(shown, std::pair<wxBitmap *, bool>(bmp, is_enabled));
             if (i == idx_selected)
-                selected = name;
+                selected = shown;
+            if (i == idx_selected || nonsys_names.count(shown) == 0 ||
+                (shown != selected && preset.config.opt_string("printer_variant") == m_collection->get_selected_preset().config.opt_string("printer_variant")))
+                nonsys_names[shown] = name;
         }
         //BBS: move system to the end
         //if (i + 1 == m_collection->num_default_presets())
@@ -1938,7 +1955,7 @@ void TabPresetComboBox::update()
         set_label_marker(Append(_L("User presets"), wxNullBitmap, DD_ITEM_STYLE_SPLIT_ITEM));
         for (std::map<wxString, std::pair<wxBitmap*, bool>>::iterator it = nonsys_presets.begin(); it != nonsys_presets.end(); ++it) {
             int item_id = Append(it->first, *it->second.first);
-            SetItemAlias(item_id, it->first);
+            SetItemAlias(item_id, nonsys_names[it->first]);
             SetItemTooltip(item_id, preset_descriptions[it->first]);
             bool is_enabled = it->second.second;
             if (!is_enabled)
@@ -2056,8 +2073,13 @@ void TabPresetComboBox::update_dirty()
         }
 
         Preset* preset = m_collection->find_preset(preset_name, false);
+        // Orca: an entry shown under its user printer's name is found by the preset it stands for.
+        Preset* entry = m_type == Preset::TYPE_PRINTER ? m_collection->find_preset(GetItemAlias(ui_id).utf8_string(), false) : nullptr;
+        const bool user_printer = entry != nullptr && shown_name(*entry) == preset_name && preset_name != entry->name;
+        if (user_printer)
+            preset = entry;
         if (preset) {
-            std::string new_label = preset->label(true);
+            std::string new_label = user_printer ? (preset->is_dirty ? Preset::suffix_modified() : std::string()) + preset_name : preset->label(true);
 
             if (marker == LABEL_ITEM_PHYSICAL_PRINTER)
                 new_label = ph_printer_name + PhysicalPrinter::separator() + new_label;

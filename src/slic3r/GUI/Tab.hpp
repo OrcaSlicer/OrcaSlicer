@@ -721,6 +721,10 @@ void update_multimaterial_pages();
 // the changed options (key#index for one entry of a vector) that a settings page shows in the current mode.
 std::vector<std::string> listed_dirty_options(const PresetCollection& presets);
 
+// Orca: the name of what an edit of `presets`' edited preset changes: the user printer when the Printer tab edits it
+// as a whole, or the preset.
+std::string edited_preset_display_name(const PresetCollection& presets);
+
 class TabPrint : public Tab
 {
 public:
@@ -904,6 +908,8 @@ public:
     bool        set_edit_scope(EditScope scope);
     EditScope   edit_scope() const { return m_edit_scope; }
     bool        compare_under_user_model() const override { return m_edit_scope == EditScope::Nozzle; }
+    // The user printer the tab edits as a whole, empty when it edits a preset.
+    std::string user_printer_in_scope() const;
 private:
     EditScope                m_edit_scope = EditScope::Nozzle;
     std::vector<std::string> m_nozzle_locked_options;

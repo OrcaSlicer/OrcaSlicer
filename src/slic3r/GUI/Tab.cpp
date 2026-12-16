@@ -7689,6 +7689,21 @@ void TabPrinter::update_edit_scope_ui()
     }
 }
 
+std::string TabPrinter::user_printer_in_scope() const
+{
+    const Preset *model = m_edit_scope == EditScope::Printer ? m_presets->user_printer_model_of(m_presets->get_selected_preset().config) : nullptr;
+    return model != nullptr ? model->name : std::string();
+}
+
+std::string edited_preset_display_name(const PresetCollection& presets)
+{
+    if (presets.type() == Preset::TYPE_PRINTER)
+        if (const auto *tab = dynamic_cast<const TabPrinter*>(wxGetApp().get_tab(Preset::TYPE_PRINTER)); tab != nullptr)
+            if (const std::string printer = tab->user_printer_in_scope(); !printer.empty())
+                return printer;
+    return presets.get_edited_preset().name;
+}
+
 bool TabPrinter::set_edit_scope(EditScope scope)
 {
     if (m_edit_scope == scope)
@@ -7704,6 +7719,13 @@ bool TabPrinter::set_edit_scope(EditScope scope)
     }
     m_edit_scope = scope;
     update_edit_scope_ui();
+    // The selector and the dialog name the printer or the nozzle size.
+    if (m_presets_choice != nullptr) {
+        m_presets_choice->update();
+        m_presets_choice->update_dirty();
+    }
+    if (m_parent != nullptr)
+        m_parent->update_dialog_title();
     if (m_active_page) {
         toggle_options();
         update_changed_ui();
@@ -8975,11 +8997,20 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
         detach = dlg.get_detach_value(m_type);
     }
 
+    // Orca: the user printer edited as a whole. The Save dialog asks for its name as for a preset's.
+    const std::string user_printer = m_type == Preset::TYPE_PRINTER && !from_input && !detach ?
+        static_cast<TabPrinter*>(this)->user_printer_in_scope() : std::string();
+    bool named_in_dialog = false;
+    if (!user_printer.empty() && name.empty()) {
+        SavePresetDialog dlg(m_parent, m_type, m_mode);
+        if (!m_just_edit && dlg.ShowModal() != wxID_OK)
+            return false;
+        name            = dlg.get_name();
+        named_in_dialog = true;
+    }
+
     // Orca: settings edited for a user printer as a whole are saved to its model, for every nozzle size.
-    if (m_type == Preset::TYPE_PRINTER && !from_input && !detach &&
-        static_cast<TabPrinter*>(this)->edit_scope() == TabPrinter::EditScope::Printer &&
-        m_presets->user_printer_model_of(m_presets->get_selected_preset().config) != nullptr &&
-        (name.empty() || name == m_presets->get_selected_preset().name)) {
+    if (!user_printer.empty() && name == (named_in_dialog ? user_printer : m_presets->get_selected_preset().name)) {
         if (!m_preset_bundle->printers.save_edited_to_user_printer_model())
             return false;
         m_preset_bundle->update_compatible(PresetSelectCompatibleType::Never);
@@ -9017,7 +9048,7 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
     // printer-wide settings, and this nozzle size as "<name> X.X nozzle". A save under the preset's own
     // name (Detach, a nozzle's settings) keeps the preset as it is.
     std::string new_printer_model;
-    if (m_type == Preset::TYPE_PRINTER && !from_input && !save_to_project && !detach && name != curr_preset_name &&
+    if (m_type == Preset::TYPE_PRINTER && !from_input && !save_to_project && !detach && (named_in_dialog || name != curr_preset_name) &&
         static_cast<TabPrinter*>(this)->m_printer_technology == ptFFF) {
         const auto       *nozzle_diameter = edited_preset.config.option<ConfigOptionFloats>("nozzle_diameter");
         const std::string variant = nozzle_diameter != nullptr && !nozzle_diameter->values.empty() ?

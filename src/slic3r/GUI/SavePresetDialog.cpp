@@ -69,6 +69,14 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     if (m_type == Preset::TYPE_PRINTER && sel_preset.is_system && !sel_preset.config.opt_string("printer_model").empty())
         preset_name = (boost::format("%1% - %2%") % sel_preset.config.opt_string("printer_model") % suffix).str();
 
+    // Orca: settings edited for a user printer as a whole are saved under the printer's name.
+    const bool nozzle_scope = m_type == Preset::TYPE_PRINTER && sel_preset.printer_technology() == ptFFF &&
+                              static_cast<TabPrinter*>(tab)->edit_scope() == TabPrinter::EditScope::Nozzle;
+    if (m_type == Preset::TYPE_PRINTER)
+        m_user_printer = static_cast<TabPrinter*>(tab)->user_printer_in_scope();
+    if (!m_user_printer.empty())
+        preset_name = m_user_printer;
+
     // if name contains extension
     if (boost::iends_with(preset_name, ".ini")) {
         size_t len = preset_name.length() - 4;
@@ -84,7 +92,8 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         values.push_back(preset.name);
     }
 
-    wxStaticText *label_top = new wxStaticText(m_parent, wxID_ANY, from_u8((boost::format(_utf8(L("Save %s as"))) % into_u8(tab->title())).str()));
+    wxStaticText *label_top = new wxStaticText(m_parent, wxID_ANY, nozzle_scope ? _L("Save nozzle as") :
+                                               from_u8((boost::format(_utf8(L("Save %s as"))) % into_u8(tab->title())).str()));
     label_top->SetFont(::Label::Body_14);
     label_top->SetForegroundColour(wxColour(38,46,48));
 
@@ -144,7 +153,11 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
 
     sizer->Add(m_radio_group, 0, wxEXPAND | wxTOP | wxLEFT, BORDER_W);
 
-    if (parent->m_mode == comDevelop) {
+    // Orca: a user printer is neither kept inside a project nor detached, its nozzle sizes' presets are.
+    if (!m_user_printer.empty())
+        m_radio_group->Hide();
+
+    if (parent->m_mode == comDevelop && m_user_printer.empty()) {
         // A new user copy of a system preset inherits from the selected system preset.
         const std::string parent_name = sel_preset.is_system ? sel_preset.name : sel_preset.inherits();
         const bool        has_parent  = !parent_name.empty();
@@ -293,13 +306,15 @@ void SavePresetDialog::Item::update()
     // that is the name to look for an existing preset under.
     std::string   saved_as = m_preset_name;
     const Preset &edited   = m_presets->get_edited_preset();
-    const bool    new_printer = m_type == Preset::TYPE_PRINTER && m_preset_name != edited.name && edited.printer_technology() == ptFFF;
+    const bool    own_printer = !m_user_printer.empty() && m_preset_name == m_user_printer;
+    const bool    new_printer = m_type == Preset::TYPE_PRINTER && !own_printer && (!m_user_printer.empty() || m_preset_name != edited.name) &&
+                                edited.printer_technology() == ptFFF;
     if (new_printer)
         if (const auto *nozzle_diameter = edited.config.option<ConfigOptionFloats>("nozzle_diameter"); nozzle_diameter != nullptr && !nozzle_diameter->values.empty())
             saved_as = printer_variant_preset_name(m_preset_name, format_printer_variant(nozzle_diameter->values.front()));
 
     wxString                 info_line;
-    const PresetNameStatus   status = check_preset_name(*m_presets, m_preset_name, info_line, saved_as);
+    const PresetNameStatus   status = own_printer ? PresetNameStatus::Valid : check_preset_name(*m_presets, m_preset_name, info_line, saved_as);
     m_valid_type = status == PresetNameStatus::Invalid ? NoValid : status == PresetNameStatus::Warning ? Warning : Valid;
     if (m_valid_type != NoValid && new_printer && wxGetApp().preset_bundle->printers.find_user_printer_model(m_preset_name) != nullptr) {
         info_line    = from_u8((boost::format(_u8L("Printer \"%1%\" already exists.")) % m_preset_name).str());

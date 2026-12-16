@@ -1187,7 +1187,7 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         add_save_btn();
 
     if (dependent_presets != nullptr) {
-        const wxString previous_profile = from_u8(dependent_presets->get_edited_preset().name);
+        const wxString previous_profile = from_u8(edited_preset_display_name(*dependent_presets));
         const wxString new_profile      = new_selected_preset.empty() ? _L("the new profile") : from_u8(new_selected_preset);
 
         if (m_discard_btn) {
@@ -1503,7 +1503,7 @@ void UnsavedChangesDialog::update(Preset::Type type, PresetCollection* dependent
 
     wxString action_msg;
     if (dependent_presets) {
-        action_msg = format_wxstr(_L("You have changed some settings of preset \"%1%\"."), dependent_presets->get_edited_preset().name);
+        action_msg = format_wxstr(_L("You have changed some settings of preset \"%1%\"."), edited_preset_display_name(*dependent_presets));
         if (!m_transfer_btn) {
             action_msg += _L("\nYou can save or discard the preset values you have modified.");
         } else {
