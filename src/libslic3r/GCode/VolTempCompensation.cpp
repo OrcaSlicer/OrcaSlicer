@@ -159,11 +159,16 @@ Params resolve_params(const PrintConfig &config, unsigned int e)
     p.min_cmd_interval_s = get_at_or<ConfigOptionFloats, double>(config, "vtc_min_cmd_interval_s", e, 12.0);
     p.micro_adjust_interval_s = get_at_or<ConfigOptionFloats, double>(config, "vtc_micro_adjust_interval_s", e, 8.0);
 
-    p.heating_rate = get_at_or<ConfigOptionFloats, double>(config, "vtc_heating_rate", e, 2.0);
-    p.cooling_no_flow_rate = get_at_or<ConfigOptionFloats, double>(config, "vtc_cooling_no_flow_rate", e, 0.30);
-    p.cooling_with_flow_rate = get_at_or<ConfigOptionFloats, double>(config, "vtc_cooling_flow_rate", e, 0.85);
-    p.pid_overshoot = get_at_or<ConfigOptionFloats, double>(config, "vtc_pid_overshoot", e, 3.0);
-    p.settling_margin_s = get_at_or<ConfigOptionFloats, double>(config, "vtc_settling_margin_s", e, 8.0);
+    // The thermal model belongs to the hotend the filament is mapped to.
+    unsigned int h = e;
+    if (const auto *map = config.option<ConfigOptionInts>("filament_map"); map != nullptr && e < map->size())
+        h = unsigned(std::max(map->get_at(e) - 1, 0));
+
+    p.heating_rate = get_at_or<ConfigOptionFloats, double>(config, "vtc_heating_rate", h, 2.0);
+    p.cooling_no_flow_rate = get_at_or<ConfigOptionFloats, double>(config, "vtc_cooling_no_flow_rate", h, 0.30);
+    p.cooling_with_flow_rate = get_at_or<ConfigOptionFloats, double>(config, "vtc_cooling_flow_rate", h, 0.85);
+    p.pid_overshoot = get_at_or<ConfigOptionFloats, double>(config, "vtc_pid_overshoot", h, 3.0);
+    p.settling_margin_s = get_at_or<ConfigOptionFloats, double>(config, "vtc_settling_margin_s", h, 8.0);
 
     const double dia = get_at_or<ConfigOptionFloats, double>(config, "filament_diameter", e, 1.75);
     p.filament_area = VTC_PI * (dia * 0.5) * (dia * 0.5);

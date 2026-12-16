@@ -254,3 +254,21 @@ TEST_CASE("VTC does nothing on a single-layer print", "[VTC]")
 
     REQUIRE(VolTempCompensation::process_gcode(g.str(), cfg, { 0 }) == g.str());
 }
+
+TEST_CASE("VTC takes the thermal model from the hotend the filament is mapped to", "[VTC]")
+{
+    PrintConfig cfg = make_vtc_config(true);
+    std::ostringstream g;
+    double x = 0, e = 0;
+    emit_flow_block(g, 400, 20.0, x, e);
+    emit_flow_block(g, 400, 3.0, x, e);
+
+    // The filament prints on the second hotend, which needs far longer to react.
+    cfg.vtc_settling_margin_s.values = { 8.0, 30.0 };
+    cfg.filament_map.values          = { 1 };
+    const std::string first = VolTempCompensation::process_gcode(g.str(), cfg, { 0 });
+    cfg.filament_map.values          = { 2 };
+    const std::string second = VolTempCompensation::process_gcode(g.str(), cfg, { 0 });
+
+    REQUIRE(first != second);
+}

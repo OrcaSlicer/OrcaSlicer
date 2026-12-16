@@ -10835,6 +10835,7 @@ std::set<std::string> filament_options_with_variant = {
 
 // Parameters that are the same as the number of extruders
 std::set<std::string> printer_extruder_options = {
+    "vtc_heating_rate", "vtc_cooling_no_flow_rate", "vtc_cooling_flow_rate", "vtc_pid_overshoot", "vtc_settling_margin_s",
     "extruder_type",
     "nozzle_diameter",
     "default_nozzle_volume_type",
