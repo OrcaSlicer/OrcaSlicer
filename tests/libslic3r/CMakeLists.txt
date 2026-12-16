@@ -40,6 +40,7 @@ add_executable(${_TEST_NAME}_tests
     test_toolordering_nozzle_group.cpp
     test_parallel_for_first_error.cpp
     test_parallel_resolve.cpp
+    test_printconfigcardinality.cpp
     test_preset_bundle_loading.cpp
     test_preset_collection.cpp
     test_printer_asset_ref.cpp
@@ -70,6 +71,7 @@ add_executable(${_TEST_NAME}_tests
     test_placeholder_parser.cpp
     test_png_read_write.cpp
     test_polygon.cpp
+    test_portable_random.cpp
     test_mutable_polygon.cpp
     test_mutable_priority_queue.cpp
     test_minimum_spanning_tree.cpp
