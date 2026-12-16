@@ -1144,6 +1144,31 @@ json sketch_trim_or_extend(DesignSketchTool& t, const json& params, bool extend)
     return r;
 }
 
+// sketch_split: a Split click at `at`. The line or arc nearest it is cut in two there; the first piece keeps its index and the
+// second is appended.
+json sketch_split(DesignSketchTool& t, const json& params)
+{
+    const Vec2d  at  = point_arg(params, "at");
+    const double tol = params.contains("tolerance") ? number_arg(params, "tolerance") : 0.05;
+    if (!(tol > 0.0)) throw std::runtime_error("tolerance must be > 0");
+    check_sketch_idle(t);
+    const auto where  = json::array({at.x(), at.y()}).dump();
+    int        picked = -1, second = -1;
+    if (!t.split_scripted(at, tol, picked, second)) {
+        const auto& ents = t.entities();
+        if (picked < 0)
+            throw std::runtime_error("no sketch entity within " + json(tol).dump() + " mm of " + where + "; tolerance widens the search");
+        using ET = SketchEntity::Type;
+        if (ents[picked].type != ET::Line && ents[picked].type != ET::Arc)
+            throw std::runtime_error("split works on lines and arcs; " + entity_label(ents, picked) + " is neither");
+        throw std::runtime_error("split: " + where + " is at an end of " + entity_label(ents, picked) + ", where there is nothing to cut");
+    }
+    json r{{"ok", true}, {"entity", picked}, {"second", second},
+           {"geometry", json::array({sketch_entity_to(t.entities()[picked], picked), sketch_entity_to(t.entities()[second], second)})}};
+    r.update(solve_state(t));
+    return r;
+}
+
 // sketch_transform: the Move, Rotate and Scale tools' Confirm, by params.type. sketch_pattern
 // (pattern): the Linear and Polar array tools' Confirm, type linear or circular.
 json sketch_transform(DesignSketchTool& t, const json& params, bool pattern)
@@ -1453,8 +1478,40 @@ json action_sketch_list_constraints(DesignPanel* panel, const json& params)
     const CadFeature&  f   = doc.features[si];
     if (f.entities.empty())
         throw std::runtime_error("sketch " + std::to_string(si) + " is not drawn from entities; feature_describe reads its constraints");
-    return json{{"ok", true}, {"scope", "committed"}, {"sketch", si}, {"items", constraint_items(f.entity_constraints)},
+    return json{{"ok", true}, {"scope", "committed"}, {"sketch", si}, {"items", cad_committed_constraints(f)},
                 {"constraints", int(f.entity_constraints.size())}};
+}
+
+// A committed sketch's dimension named, as the Binding row names it: one undo step, the name read off the feature the
+// document holds when the call runs.
+json action_sketch_name_dimension(DesignPanel* panel, const json& params)
+{
+    CadDocument& doc   = panel->mcp_doc();
+    const auto   apply = cad_name_dimension(doc, params);
+    doc.checkpoint();
+    apply();
+    panel->mcp_after_change();
+    return json{{"sketch", params.at("sketch")}, {"index", params.at("index")}, {"name", params.at("name")}};
+}
+
+// sketch_show_dimension_names: the open sketch's dimensions labelled by name or expression, or by value. A view setting.
+json action_sketch_show_dimension_names(DesignPanel* panel, const json& params)
+{
+    DesignCanvas* vp = panel->mcp_viewport();
+    if (vp == nullptr) throw no_design_view();
+    DesignSketchTool& t = vp->mcp_sketch_tool();
+    const bool show    = cad_flag_arg(params, "show", "sketch_show_dimension_names", true);
+    const bool changed = show != t.show_dim_names();
+    t.set_show_dim_names(show);
+    vp->request_repaint();
+    return json{{"ok", true}, {"shown", show}, {"changed", changed}, {"labelled", t.dim_label_count()}};
+}
+
+json action_sketch_set_grid_snap(DesignPanel* panel, const json& params)
+{
+    DesignCanvas* vp = panel->mcp_viewport();
+    if (vp == nullptr) throw no_design_view();
+    return cad_grid_snap(vp->mcp_sketch_tool(), params);
 }
 
 // ---- Text and SVG art ---------------------------------------------------------------------------
@@ -1537,6 +1594,12 @@ json action_sketch_text(DesignPanel* panel, const json& params)
     return r;
 }
 
+json action_construct_curve_3d(DesignPanel* panel, const json& params)
+{
+    const auto add = cad_curve_3d(panel->mcp_doc(), params);
+    return add_feature(panel, "feature_index", [&] { return add(panel->mcp_feature_name(_L("3D Sketch"))); });
+}
+
 } // namespace
 
 std::vector<int> sketch_target_indices(const json& params, const std::vector<int>& selection, int entity_count, bool all_if_empty)
@@ -1581,6 +1644,7 @@ json cad_sketch_call(DesignSketchTool& tool, const std::string& name, const json
     if (name == "sketch_chamfer")           return sketch_corner(tool, p, true);
     if (name == "sketch_trim")              return sketch_trim_or_extend(tool, p, false);
     if (name == "sketch_extend")            return sketch_trim_or_extend(tool, p, true);
+    if (name == "sketch_split")             return sketch_split(tool, p);
     if (name == "sketch_offset")            return sketch_offset(tool, p);
     if (name == "sketch_mirror")            return sketch_mirror(tool, p);
     if (name == "sketch_transform")         return sketch_transform(tool, p, false);
@@ -1617,6 +1681,99 @@ json cad_sketch_project(const CadDocument& doc, DesignSketchTool& tool, const js
     const int first = tool.add_entities_scripted(ents);
     return json{{"ok", true}, {"scope", "sketch"}, {"first_index", first}, {"added", int(ents.size())},
                 {"entities", int(tool.entities().size())}};
+}
+
+std::vector<Vec3d> curve_points(const nlohmann::json& given, const Vec3d& origin)
+{
+    if (!given.is_array()) throw std::runtime_error("points must be an array of [x, y, z]");
+    std::vector<Vec3d> pts;
+    for (const json& v : given) {
+        if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
+            throw std::runtime_error("points must be an array of [x, y, z]");
+        pts.push_back(Vec3d(v[0].get<double>(), v[1].get<double>(), v[2].get<double>()) + origin);
+    }
+    // A curve through one point, or through points closer than the kernel's tolerance, is no path.
+    int distinct = 0;
+    for (size_t i = 0; i < pts.size(); ++i)
+        if (i == 0 || (pts[i] - pts[i - 1]).norm() >= 1e-6) ++distinct;
+    if (distinct < 2) throw std::runtime_error("a 3D curve needs at least two distinct points");
+    return pts;
+}
+
+std::function<int(const std::string& name)> cad_curve_3d(CadDocument& doc, const nlohmann::json& params)
+{
+    const std::vector<Vec3d> pts = curve_points(param(params, "points"), doc.modeling_origin);
+    const auto flag = [](const json& v, bool def) { return v.is_null() ? def : v.get<bool>(); };
+    const bool smooth = flag(param(params, "smooth"), false);
+    const bool closed = flag(param(params, "closed"), false);
+    return [&doc, pts, smooth, closed](const std::string& name) { return doc.add_sketch3d(pts, smooth, closed, name); };
+}
+
+// sketch_set_grid_snap: the sketch tool's snap to grid, set. The argument checks are the call's own, so a refused call leaves
+// the setting as it was; `step` left out keeps the step the tool has.
+nlohmann::json cad_grid_snap(DesignSketchTool& t, const json& params)
+{
+    const json enabled = param(params, "enabled");
+    if (!enabled.is_boolean()) throw std::runtime_error("sketch_set_grid_snap needs 'enabled', true or false");
+    double step = t.grid_step();
+    if (params.contains("step")) {
+        const json v = param(params, "step");
+        if (!v.is_number() || !(v.get<double>() > 0.0) || !std::isfinite(v.get<double>())) throw std::runtime_error("step must be a number > 0 (mm)");
+        step = v.get<double>();
+    }
+    const bool changed = enabled.get<bool>() != t.grid_snap() || step != t.grid_step();
+    t.set_grid_snap(enabled.get<bool>(), step);
+    return json{{"ok", true}, {"grid_snap", t.grid_snap()}, {"step", t.grid_step()}, {"changed", changed}};
+}
+
+std::function<void()> cad_name_dimension(CadDocument& doc, const nlohmann::json& params)
+{
+    const json nv = param(params, "name");
+    if (!nv.is_string()) throw std::runtime_error("sketch_name_dimension needs 'name' (\"\" removes it)");
+    const std::string name = nv.get<std::string>();
+    const int         si   = sketch_arg(param(params, "sketch"), doc);
+    const json        iv   = param(params, "index");
+    const int         at   = iv.is_number_integer() ? iv.get<int>() : -1;
+    const int         n    = int(doc.features[si].entity_constraints.size());
+    if (at < 0 || at >= n) throw std::runtime_error("no dimension " + std::to_string(at) + " on that sketch");
+    if (!is_dimension(doc.features[si].entity_constraints[size_t(at)].type))
+        throw std::runtime_error("constraint " + std::to_string(at) + " is not a dimension");
+    if (!name.empty()) {
+        // Only digits would read as an index wherever the name is written, so it is no name.
+        if (name.find_first_not_of("0123456789") == std::string::npos)
+            throw std::runtime_error("a name cannot be only digits (that is an index)");
+        if (name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
+            throw std::runtime_error("a name is letters, digits and _");
+        for (const auto& [index, held] : doc.features[si].dim_names)
+            if (held == name && index != at)
+                throw std::runtime_error("the name '" + name + "' is already on dimension " + std::to_string(index));
+    }
+    return [&doc, si, at, name] {
+        if (name.empty()) doc.features[si].dim_names.erase(at);
+        else              doc.features[si].dim_names[at] = name;
+    };
+}
+
+nlohmann::json cad_committed_constraints(const CadFeature& sketch)
+{
+    json items = constraint_items(sketch.entity_constraints);
+    for (size_t i = 0; i < items.size(); ++i) {
+        if (const auto named = sketch.dim_names.find(int(i)); named != sketch.dim_names.end()) items[i]["name"] = named->second;
+        if (const auto bound = sketch.expr.find("dim:" + std::to_string(i)); bound != sketch.expr.end()) items[i]["expr"] = bound->second;
+    }
+    return items;
+}
+
+std::string cad_dimension_field(const CadFeature& f, const std::string& field)
+{
+    static const std::string prefix = "dim:";
+    if (field.compare(0, prefix.size(), prefix) != 0) return field;
+    // What follows is an index already ("dim:3"), or nothing; only a name is read here.
+    const std::string rest = field.substr(prefix.size());
+    if (rest.empty() || rest.find_first_not_of("0123456789") == std::string::npos) return field;
+    for (const auto& [index, name] : f.dim_names)
+        if (name == rest) return prefix + std::to_string(index);
+    throw std::runtime_error("no dimension named '" + rest + "' on that feature (name one with sketch_name_dimension)");
 }
 
 std::vector<SketchEntityConstraintDef> cad_constraint_defs(const json& params, const std::vector<SketchEntity>& ents,
@@ -1677,10 +1834,14 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_describe",              action_sketch_describe},
         {"sketch_validate",              action_sketch_validate},
         {"sketch_list_constraints",      action_sketch_list_constraints},
+        {"sketch_name_dimension",        action_sketch_name_dimension},
+        {"sketch_set_grid_snap",         action_sketch_set_grid_snap},
+        {"sketch_show_dimension_names",  action_sketch_show_dimension_names},
         {"sketch_project",               action_sketch_project},
         {"sketch_text",                  action_sketch_text},
         {"sketch_insert_svg",            action_sketch_insert_svg},
         {"sketch_blend_curve",           action_sketch_blend_curve},
+        {"construct_curve_3d",              action_construct_curve_3d},
         {"sketch_create",                action_sketch_create},
         {"sketch_finish",                action_sketch_finish},
         {"sketch_cancel",                action_sketch_cancel},
@@ -1697,6 +1858,7 @@ void sketch_silent_forms(std::vector<SilentForm>& forms)
         {"sketch_chamfer",               [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_chamfer", a); }},
         {"sketch_trim",                  [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_trim", a); }},
         {"sketch_extend",                [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_extend", a); }},
+        {"sketch_split",                 [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_split", a); }},
         {"sketch_transform",             [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_transform", a); }},
         {"sketch_pattern",               [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_pattern", a); }},
         {"sketch_constrain",             [](DesignPanel* p, const json& a) { return on_open_sketch(p, "sketch_constrain", a); }},

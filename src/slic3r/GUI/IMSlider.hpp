@@ -161,6 +161,8 @@ public:
     // Keeps the horizontal slider's left end at least `pixels` from the canvas's left edge, so a control
     // can sit before it; its right end does not move. 0, the default, leaves the slider centred as before.
     void set_left_clearance(float pixels) { m_left_clearance = pixels; }
+    // ORCA: space to keep free below the vertical slider, in pixels
+    void set_bottom_margin(float margin) { m_bottom_margin = margin; }
     void on_change_color_mode(bool is_dark);
     void set_menu_enable(bool enable = true) { m_menu_enable = enable; }
 
@@ -209,6 +211,7 @@ private:
 
     // Use those values to disable selection of active extruders
     bool m_is_dark = false;
+    float m_bottom_margin = 0.0f;
 
     ImVec2 m_rail_min{0.0f, 0.0f};
     ImVec2 m_rail_max{0.0f, 0.0f};
@@ -233,17 +236,8 @@ private:
     bool m_show_go_to_layer_dialog = false; //menu
     bool m_force_mode_apply   = true;
     bool m_is_wipe_tower      = false; // This flag indicates that there is multiple extruder print with wipe tower
-    bool m_is_spiral_vase     = false;
 
     /* BBS slider images */
-    void *m_one_layer_on_id;
-    void *m_one_layer_on_hover_id;
-    void *m_one_layer_off_id;
-    void *m_one_layer_off_hover_id;
-    void* m_one_layer_on_dark_id;
-    void* m_one_layer_on_hover_dark_id;
-    void* m_one_layer_off_dark_id;
-    void* m_one_layer_off_hover_dark_id;
     void *m_pause_icon_id;
     void *m_custom_icon_id;
     void *m_delete_icon_id;

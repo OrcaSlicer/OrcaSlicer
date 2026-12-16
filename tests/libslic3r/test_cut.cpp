@@ -14,6 +14,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/Geometry.hpp"
+#include "libslic3r/enum_bitmask.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -129,6 +130,44 @@ void add_paint_stats(PaintStats& stats, const indexed_triangle_set& its, const T
 }
 
 } // namespace
+
+TEST_CASE("A plane cut preserves each instance's rotation relative to the selected copy", "[Cut]")
+{
+    const bool keep_as_parts = GENERATE(true, false);
+    const bool mirror = GENERATE(false, true);
+    const double headings[] = {0., 0.5, -2.};
+    const size_t selected = 1;
+    const Transform3d shared = Geometry::rotation_transform({0.3, 0.2, 0.}) *
+                               Geometry::scale_transform(Vec3d(mirror ? -2. : 2., 1., 1.));
+
+    Model model;
+    ModelObject* object = model.add_object();
+    TriangleMesh box = make_cube(40., 20., 20.);
+    box.translate(-20.f, -10.f, -10.f);
+    object->add_volume(std::move(box));
+    for (double heading : headings) {
+        Transform3d pose = Geometry::rotation_transform({0., 0., heading}) * shared;
+        pose.translation() = Vec3d(100. * object->instances.size(), 50., 20.);
+        object->add_instance()->set_transformation(Geometry::Transformation(pose));
+    }
+
+    using A = ModelObjectCutAttribute;
+    const ModelObjectCutAttributes placement = keep_as_parts ? ModelObjectCutAttributes(A::KeepAsParts) : A::FlipUpper | A::PlaceOnCutLower;
+    Cut cut(object, selected, Geometry::rotation_transform({0.2, 0., 0.}), A::KeepUpper | A::KeepLower | placement);
+    const ModelObjectPtrs& results = cut.perform_with_plane();
+
+    REQUIRE(results.size() == (keep_as_parts ? 1 : 2));
+    for (const ModelObject* result : results) {
+        REQUIRE(result->instances.size() == object->instances.size());
+        const Transform3d& selected_pose = result->instances[selected]->get_matrix();
+        for (size_t i = 0; i < result->instances.size(); ++i) {
+            const Transform3d relative = Geometry::rotation_transform({0., 0., headings[i] - headings[selected]});
+            const Transform3d& pose = result->instances[i]->get_matrix();
+            CHECK(pose.linear().isApprox(relative.linear() * selected_pose.linear()));
+            CHECK(pose.translation().isApprox(object->instances[i]->get_offset()));
+        }
+    }
+}
 
 TEST_CASE("A cut keeps a brush stroke in place on a mirrored object", "[Cut]")
 {
