@@ -397,7 +397,7 @@ public:
     std::vector<std::string> get_recent_projects() const;
     void set_recent_projects(const std::vector<std::string>& recent_projects);
 
-    // Orca: keys of the sparse infill patterns of the Favorites pattern group.
+    // Orca: keys of the favorite sparse infill patterns, listed first in the pattern list.
     std::vector<std::string> get_favorite_sparse_infill_patterns() const;
     void set_favorite_sparse_infill_patterns(const std::vector<std::string>& patterns);
 

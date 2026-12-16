@@ -486,18 +486,22 @@ public:
     void            suppress_scroll();
 };
 
-// Orca: the sparse infill pattern list, with a star on each pattern that adds it to the favorites or removes it.
+// Orca: the sparse infill pattern list. A star on each pattern makes it a favorite, and a first section lists the favorites again.
 class StarredChoice : public Choice
 {
 public:
 	using Choice::Choice;
 
 	void BUILD() override;
+	void set_value(const boost::any& value, bool change_event = false) override;
+	boost::any& get_value() override;
 	void msw_rescale() override;
-	// Fills the stars of the favorite patterns. The rows of the list have to be built first.
-	void update_stars();
 
 private:
+	void update_rows(bool force = false);
+	void update_stars();
+
+	std::vector<std::string> m_rows; // the pattern of each row, empty for a header
 	ScalableBitmap m_star_filled;
 	ScalableBitmap m_star_empty;
 };
