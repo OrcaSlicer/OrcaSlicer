@@ -3718,8 +3718,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_before_slic
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    // Only a machine that groups filaments can regroup; without the link the callback is unreachable.
+    const std::string regroup = wxGetApp().preset_bundle->machine().groups_filaments_onto_nozzles() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 
@@ -3743,8 +3743,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_after_slice
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    // Only a machine that groups filaments can regroup; without the link the callback is unreachable.
+    const std::string regroup = wxGetApp().preset_bundle->machine().groups_filaments_onto_nozzles() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 

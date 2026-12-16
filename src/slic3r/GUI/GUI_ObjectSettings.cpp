@@ -403,7 +403,7 @@ void ObjectSettings::update_config_values(ModelConfig* config, const std::string
     //BBS: change local config to DynamicPrintConfig
     ConfigManipulation config_manipulation(load_config, toggle_field, nullptr, nullptr, &(config->get()));
 
-    config_manipulation.set_is_BBL_Printer(wxGetApp().preset_bundle->is_bbl_vendor());
+    config_manipulation.set_machine(wxGetApp().preset_bundle->machine());
 
     if (!is_object_settings)
     {

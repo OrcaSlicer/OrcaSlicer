@@ -27,6 +27,7 @@
 #include "libslic3r/Line.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/GCodeWriter.hpp"
+#include "libslic3r/GCode/FirmwareDialect.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Point.hpp"
@@ -716,18 +717,6 @@ Polygon generate_rectange_polygon(const Vec2f &wt_box_min ,const Vec2f & wt_box_
     return res;
 }
 
-const char* flush_planner_queue_command(GCodeFlavor flavor)
-{
-    return flavor == gcfKlipper ? "M400\n" : "G4 S0\n";
-}
-
-std::string wait_command(GCodeFlavor flavor, float seconds)
-{
-    if (flavor == gcfKlipper)
-        return "G4 P" + std::to_string(std::lround(seconds * 1000.f)) + "\n";
-    return "G4 S" + Slic3r::float_to_string_decimal_point(seconds, 3) + "\n";
-}
-
 class WipeTowerWriter
 {
 public:
@@ -799,12 +788,7 @@ public:
     }
 
     WipeTowerWriter&            disable_linear_advance() {
-        if (m_gcode_flavor == gcfKlipper)
-            m_gcode += "SET_PRESSURE_ADVANCE ADVANCE=0\n";
-        else if (m_gcode_flavor == gcfRepRapFirmware)
-            m_gcode += std::string("M572 D") + std::to_string(m_current_tool) + " S0\n";
-        else
-            m_gcode += "M900 K0\n";
+        m_gcode += firmware_dialect(m_gcode_flavor).disable_pressure_advance(static_cast<int>(m_current_tool)) + "\n";
 
         return *this;
     }
@@ -1254,7 +1238,7 @@ public:
 	{
         if (time==0.f)
             return *this;
-        m_gcode += wait_command(m_gcode_flavor, time);
+        m_gcode += firmware_dialect(m_gcode_flavor).dwell(time) + "\n";
 		return *this;
     }
 
@@ -1269,8 +1253,8 @@ public:
     WipeTowerWriter& speed_override_backup()
     {
         // BBS: BBL machine don't support speed backup
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware)
-            m_gcode += "M220 B\n";
+        if (const std::string backup = firmware_dialect(m_gcode_flavor).backup_speed_override(); !backup.empty())
+            m_gcode += backup + "\n";
         return *this;
     }
 
@@ -1278,8 +1262,8 @@ public:
     WipeTowerWriter& speed_override_restore()
     {
         // BBS: BBL machine don't support speed restore
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware)
-            m_gcode += "M220 R\n";
+        if (const std::string restore = firmware_dialect(m_gcode_flavor).restore_speed_override(); !restore.empty())
+            m_gcode += restore + "\n";
         return *this;
     }
 
@@ -1301,8 +1285,8 @@ public:
 	{
 		// Only called at toolchange boundaries; format_line_M104 syncs temperature changes itself.
 		// On Klipper M400 here only stalls the toolhead over the tower.
-		if (m_gcode_flavor != gcfKlipper)
-			m_gcode += flush_planner_queue_command(m_gcode_flavor);
+		if (firmware_dialect(m_gcode_flavor).flushes_planner_before_tool_change())
+			m_gcode += firmware_dialect(m_gcode_flavor).flush_planner_queue() + "\n";
 		return *this;
 	}
 
@@ -1445,7 +1429,7 @@ public:
     {
         std::string buffer;
         if (wait_for_moves)
-            // Not flush_planner_queue_command(): this BBL precool path wants M400, which every
+            // Not the dialect's flush_planner_queue(): this BBL precool path wants M400, which every
             // flavor it reaches understands, not the zero dwell the other flavors flush with.
             buffer += "M400\n";
         buffer += "M104";
@@ -1522,33 +1506,7 @@ private:
 
         m_last_acceleration = acceleration;
 
-        std::ostringstream gcode;
-        if (m_gcode_flavor == gcfRepetier) {
-            // M201: Set max printing acceleration
-            gcode << "M201 X" << acceleration << " Y" << acceleration;
-            gcode << "\n";
-            // M202: Set max travel acceleration
-            gcode << "M202 X" << acceleration << " Y" << acceleration;
-        } else if (m_gcode_flavor == gcfRepRapFirmware) {
-            // M204: Set default acceleration
-            gcode << "M204 P" << acceleration;
-        } else if (m_gcode_flavor == gcfMarlinFirmware) {
-            // This is new MarlinFirmware with separated print/retraction/travel acceleration.
-            // Use M204 P, we don't want to override travel acc by M204 S (which is deprecated anyway).
-            gcode << "M204 P" << acceleration;
-        }
-        else if (m_gcode_flavor == gcfKlipper && m_accel_to_decel_enable) {
-            // One line, so Klipper derives the limit from this acceleration rather than the previous one.
-            std::string limits = "SET_VELOCITY_LIMIT ACCEL=" + std::to_string(acceleration);
-            GCodeWriter::append_klipper_accel_to_decel(limits, acceleration, m_accel_to_decel_factor);
-            gcode << limits;
-        }
-        else {
-            // M204: Set default acceleration
-            gcode << "M204 S" << acceleration;
-        }
-        gcode << "\n";
-        return gcode.str();
+        return firmware_dialect(m_gcode_flavor).set_tower_acceleration(acceleration, m_accel_to_decel_enable, m_accel_to_decel_factor) + "\n";
     }
     std::vector<unsigned int> m_normal_accelerations;
     std::vector<unsigned int> m_first_layer_normal_accelerations;

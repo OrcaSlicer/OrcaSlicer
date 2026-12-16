@@ -8,6 +8,7 @@ add_executable(${_TEST_NAME}_tests
 	test_calib.cpp
 	test_conflict_checker.cpp
 	test_cooling.cpp
+	test_export_layout.cpp
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
 	test_exclusion_volumes.cpp
@@ -21,6 +22,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcode.cpp
 	test_gcodeprocessor.cpp
 	test_gcodewriter.cpp
+	test_firmware_dialect.cpp
 	test_imex_mode_gcode.cpp
 	test_imex_slice_offset.cpp
 	test_model.cpp
@@ -39,6 +41,7 @@ add_executable(${_TEST_NAME}_tests
 	test_spiral_vase.cpp
 	test_support_material.cpp
 	test_texture_displacement.cpp
+	test_tool_change_placeholders.cpp
 	test_tree_support.cpp
 	test_trianglemesh.cpp
 	test_wipe.cpp

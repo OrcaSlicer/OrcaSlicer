@@ -1574,6 +1574,26 @@ TEST_CASE("A project's edited filament keeps the preset's compatible printers an
     CHECK(result.config.option<ConfigOptionStrings>("compatible_prints")->values == std::vector<std::string>{"My Process"});
 }
 
+// A config from before machine_family reads as auto, so it still matches its printer preset; a config that
+// names another family is a real difference and is not folded into the preset.
+TEST_CASE("A loaded printer config matches its preset unless it names another printer family", "[Preset][Bundle]")
+{
+    const auto load = [](const std::string &family) {
+        PresetCollection printers(Preset::TYPE_PRINTER, Preset::printer_options(),
+                                  static_cast<const PrintRegionConfig &>(FullPrintConfig::defaults()), "Default Printer");
+        Preset &preset = add_inmemory_preset(printers, "My Printer");
+        preset.config.set_deserialize_strict("machine_family", "bambu");
+        DynamicPrintConfig project(preset.config);
+        project.set_deserialize_strict("machine_family", family);
+        printers.load_external_preset("test.3mf", "test.3mf", "My Printer", project, {}, PresetCollection::LoadAndSelect::Always);
+        return std::make_pair(printers.get_edited_preset().name, printers.get_edited_preset().config.opt_serialize("machine_family"));
+    };
+    CHECK(load("auto") == std::make_pair(std::string("My Printer"), std::string("bambu")));
+    CHECK(load("bambu") == std::make_pair(std::string("My Printer"), std::string("bambu")));
+    const auto generic = load("generic");
+    CHECK(generic.second == "generic");
+}
+
 TEST_CASE("Repeated loads of a user preset directory produce the same presets", "[Preset][Bundle]")
 {
     ScopedTemporaryDir temp_dir;

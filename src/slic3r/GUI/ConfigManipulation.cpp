@@ -611,8 +611,8 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
     }
 #endif
 
-    // BBL printers do not support cone wipe tower
-    if (config->opt_bool("enable_prime_tower") && is_BBL_Printer) {
+    // The Type 1 wipe tower has no cone wall
+    if (config->opt_bool("enable_prime_tower") && machine.always_uses_type1_wipe_tower()) {
         auto wipe_tower_wall_type = config->opt_enum<WipeTowerWallType>("wipe_tower_wall_type");
         if (wipe_tower_wall_type == WipeTowerWallType::wtwCone) {
             DynamicPrintConfig new_conf = *config;
@@ -1220,10 +1220,10 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     //     toggle_field(el, have_sequential_printing);
     toggle_field("print_order", !have_sequential_printing, -1, _L("Print order cannot be edited when the print sequence is By object."));
 
-    toggle_field("single_extruder_multi_material", !is_BBL_Printer, -1, _L("This setting is unavailable for Bambu Lab printers."));
+    toggle_field("single_extruder_multi_material", !machine.is_bambu(), -1, _L("This setting is unavailable for Bambu Lab printers."));
 
     auto bSEMM = preset_bundle->printers.get_edited_preset().config.opt_bool("single_extruder_multi_material");
-    const bool supports_wipe_tower_2 = !is_BBL_Printer && preset_bundle->printers.get_edited_preset().config.opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type2;
+    const bool supports_wipe_tower_2 = !machine.always_uses_type1_wipe_tower() && preset_bundle->printers.get_edited_preset().config.opt_enum<WipeTowerType>("wipe_tower_type") == WipeTowerType::Type2;
 
     toggle_field("ooze_prevention", !bSEMM, -1, _L("This setting is unavailable in single extruder multimaterial mode."));
     bool have_ooze_prevention = config->opt_bool("ooze_prevention");
@@ -1374,7 +1374,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
         apply(config, &new_conf);
     }
     toggle_line("overhang_reverse_threshold", has_detect_overhang_wall && allow_overhang_reverse && has_overhang_reverse && !has_overhang_reverse_internal_only, -1, _L("Enable overhang wall detection and reverse overhang direction, disable spiral vase mode, and turn off reversing internal perimeters only."));
-    toggle_line("timelapse_type", is_BBL_Printer, -1, _L("This setting requires a Bambu Lab printer."));
+    toggle_line("timelapse_type", machine.is_bambu(), -1, _L("This setting requires a Bambu Lab printer."));
 
 
     bool have_small_area_infill_flow_compensation = config->opt_bool("small_area_infill_flow_compensation");

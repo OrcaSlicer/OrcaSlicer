@@ -1,4 +1,6 @@
 #include "GCodeWriter.hpp"
+#include "GCode/FirmwareDialect.hpp"
+#include "Machine.hpp"
 #include "Config.hpp"
 #include "Extruder.hpp"
 #include "Geometry.hpp"
@@ -39,8 +41,6 @@
     #include <boost/spirit/include/karma.hpp>
 #endif
 
-#define FLAVOR_IS(val) this->config.gcode_flavor == val
-#define FLAVOR_IS_NOT(val) this->config.gcode_flavor != val
 
 namespace Slic3r {
 
@@ -99,7 +99,7 @@ Vec3d GCodeWriter::apply_axis_remap(const Vec3d &pos) const
 
 bool GCodeWriter::supports_separate_travel_acceleration(GCodeFlavor flavor)
 {
-    return (flavor == gcfRepetier || flavor == gcfMarlinFirmware ||  flavor == gcfRepRapFirmware);
+    return firmware_dialect(flavor).supports_separate_travel_acceleration();
 }
 
 void GCodeWriter::apply_print_config(const PrintConfig &print_config)
@@ -282,18 +282,11 @@ std::string GCodeWriter::preamble()
 {
     std::ostringstream gcode;
 
-    if (FLAVOR_IS_NOT(gcfMakerWare)) {
+    if (dialect().sets_units_and_positioning()) {
         gcode << "G90\n";
         gcode << "G21\n";
     }
-    if (FLAVOR_IS(gcfRepRapSprinter) ||
-        FLAVOR_IS(gcfRepRapFirmware) ||
-        FLAVOR_IS(gcfMarlinLegacy) ||
-        FLAVOR_IS(gcfMarlinFirmware) ||
-        FLAVOR_IS(gcfTeacup) ||
-        FLAVOR_IS(gcfRepetier) ||
-        FLAVOR_IS(gcfSmoothie) ||
-        FLAVOR_IS(gcfKlipper))
+    if (dialect().sets_extrusion_mode())
     {
         if (this->config.use_relative_e_distances) {
             gcode << "M83 ; use relative distances for extrusion\n";
@@ -309,51 +302,13 @@ std::string GCodeWriter::preamble()
 std::string GCodeWriter::postamble() const
 {
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfMachinekit))
-          gcode << "M2 ; end of program\n";
+    if (const std::string end = dialect().end_of_program(); !end.empty())
+        gcode << end << " ; end of program\n";
     return gcode.str();
 }
 
 std::string GCodeWriter::set_temperature(unsigned int temperature, GCodeFlavor flavor, bool wait, int tool, std::string comment){
-    if (wait && (flavor == gcfMakerWare || flavor == gcfSailfish))
-        return "";
-
-    std::string code;
-    if (wait && flavor != gcfTeacup && flavor != gcfRepRapFirmware) {
-        code    = "M109";
-        if(comment.empty())
-            comment = "set nozzle temperature and wait for it to be reached";
-    } else {
-        if (flavor == gcfRepRapFirmware) { // M104 is deprecated on RepRapFirmware
-            code = "G10";
-        } else {
-            code = "M104";
-        }
-        if(comment.empty())
-            comment = "set nozzle temperature";
-    }
-
-    std::ostringstream gcode;
-    gcode << code << " ";
-    if (flavor == gcfMach3 || flavor == gcfMachinekit) {
-        gcode << "P";
-    } else {
-        gcode << "S";
-    }
-    gcode << temperature;
-    if (tool != -1) {
-        if (flavor == gcfRepRapFirmware) {
-            gcode << " P" << tool;
-        } else {
-            gcode << " T" << tool;
-        }
-    }
-    gcode << " ; " << comment << "\n";
-
-    if ((flavor == gcfTeacup || flavor == gcfRepRapFirmware) && wait)
-        gcode << "M116 ; wait for temperature to be reached\n";
-
-    return gcode.str();
+    return firmware_dialect(flavor).set_temperature(temperature, wait, tool, std::move(comment));
 }
 
 std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const
@@ -442,42 +397,13 @@ std::string GCodeWriter::set_acceleration_internal(Acceleration type, unsigned i
 
     last_value = acceleration;
 
-    const std::string value = std::to_string(acceleration);
-    std::string       gcode;
-    if (FLAVOR_IS(gcfRepetier)) {
-        gcode += separate_travel ? "M202 X" : "M201 X";
-        gcode += value;
-        gcode += " Y";
-        gcode += value;
-    } else if (FLAVOR_IS(gcfRepRapFirmware) || FLAVOR_IS(gcfMarlinFirmware)) {
-        gcode += separate_travel ? "M204 T" : "M204 P";
-        gcode += value;
-    } else if (FLAVOR_IS(gcfKlipper)) {
-        gcode.reserve(128);
-        gcode += "SET_VELOCITY_LIMIT ACCEL=";
-        gcode += value;
-        if (this->config.accel_to_decel_enable) {
-            append_klipper_accel_to_decel(gcode, acceleration, this->config.accel_to_decel_factor.value);
-            if (GCodeWriter::full_gcode_comment)
-                gcode += " ; adjust ACCEL_TO_DECEL";
-        }
-    } else {
-        gcode += "M204 S";
-        gcode += value;
-    }
+    std::string gcode = dialect().set_acceleration(acceleration, separate_travel, this->config.accel_to_decel_enable,
+                                                   this->config.accel_to_decel_factor.value, GCodeWriter::full_gcode_comment);
 
     if (GCodeWriter::full_gcode_comment) gcode += " ; adjust acceleration";
     gcode += "\n";
 
     return gcode;
-}
-
-void GCodeWriter::append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor)
-{
-    gcode += " ACCEL_TO_DECEL=";
-    gcode += float_to_string_decimal_point(acceleration * accel_to_decel_factor / 100);
-    gcode += " MINIMUM_CRUISE_RATIO=";
-    gcode += float_to_string_decimal_point(1. - accel_to_decel_factor / 100);
 }
 
 std::string GCodeWriter::set_jerk_xy(double jerk)
@@ -488,43 +414,8 @@ std::string GCodeWriter::set_jerk_xy(double jerk)
     m_last_jerk = jerk;
 
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfKlipper)) {
-        // Clamp the jerk to the allowed maximum.
-        if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_x))
-            jerk = EXTRUDER_LIMIT(m_max_jerk_x);
-        if (EXTRUDER_LIMIT(m_max_jerk_y) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_y))
-            jerk = EXTRUDER_LIMIT(m_max_jerk_y);
-        
-        gcode << "SET_VELOCITY_LIMIT SQUARE_CORNER_VELOCITY=" << jerk;
-        
-    } else if (FLAVOR_IS(gcfRepetier)) {
-        // Repetier uses M207 for temporary Jerk and combines X/Y into a single 'X' parameter.
-        double jerk_xy = jerk;
-        
-        // Clamp against the X machine limit
-        if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk_xy > EXTRUDER_LIMIT(m_max_jerk_x))
-            jerk_xy = EXTRUDER_LIMIT(m_max_jerk_x);
-            
-        // Clamp against the Y machine limit as well to be safe
-        if (EXTRUDER_LIMIT(m_max_jerk_y) > 0 && jerk_xy > EXTRUDER_LIMIT(m_max_jerk_y))
-            jerk_xy = EXTRUDER_LIMIT(m_max_jerk_y);
-            
-        // Output the lowest safe limit using ONLY the X parameter
-        gcode << "M207 X" << jerk_xy;
-    } else {
-        double jerk_x = jerk;
-        double jerk_y = jerk;
-        // Clamp the axis jerk to the allowed maximum.
-        if (EXTRUDER_LIMIT(m_max_jerk_x) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_x))
-            jerk_x = EXTRUDER_LIMIT(m_max_jerk_x);
-        if (EXTRUDER_LIMIT(m_max_jerk_y) > 0 && jerk > EXTRUDER_LIMIT(m_max_jerk_y))
-            jerk_y = EXTRUDER_LIMIT(m_max_jerk_y);
-        
-        gcode << "M205 X" << jerk_x << " Y" << jerk_y;
-    }
-    //the is_bbl check should be in the else statement above so that it doesn't inadverently added Z & E to klipper  
-    if (m_is_bbl_printers)
-        gcode << std::setprecision(2) << " Z" << EXTRUDER_LIMIT(m_max_jerk_z) << " E" << EXTRUDER_LIMIT(m_max_jerk_e);
+    gcode << dialect().set_jerk_xy(jerk, {EXTRUDER_LIMIT(m_max_jerk_x), EXTRUDER_LIMIT(m_max_jerk_y), EXTRUDER_LIMIT(m_max_jerk_z),
+                                          EXTRUDER_LIMIT(m_max_jerk_e)});
 
     if (GCodeWriter::full_gcode_comment) gcode << " ; adjust jerk";
     gcode << "\n";
@@ -536,7 +427,7 @@ std::string GCodeWriter::set_jerk_xy(double jerk)
 std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double jerk)
 {
     // Only Klipper supports setting acceleration and jerk at the same time. Throw an error if we try to do this on other flavours.
-    if(FLAVOR_IS_NOT(gcfKlipper))
+    if (!dialect().sets_acceleration_and_jerk_together())
         throw std::runtime_error(_u8L("set_accel_and_jerk() is only supported by Klipper"));
 
     // Clamp the acceleration to the allowed maximum.
@@ -554,21 +445,12 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
     if (!set_acceleration && !set_jerk)
         return std::string();
 
-    std::string gcode;
-    gcode.reserve(128);
-    gcode += "SET_VELOCITY_LIMIT";
-    if (set_acceleration) {
-        gcode += " ACCEL=";
-        gcode += std::to_string(acceleration);
-        if (this->config.accel_to_decel_enable)
-            append_klipper_accel_to_decel(gcode, acceleration, this->config.accel_to_decel_factor.value);
+    std::string gcode = dialect().set_accel_and_jerk(set_acceleration ? acceleration : 0, set_jerk ? jerk : 0.,
+                                                     this->config.accel_to_decel_enable, this->config.accel_to_decel_factor.value);
+    if (set_acceleration)
         m_last_acceleration = acceleration;
-    }
-    if (set_jerk) {
-        gcode += " SQUARE_CORNER_VELOCITY=";
-        gcode += float_to_string_decimal_point(jerk);
+    if (set_jerk)
         m_last_jerk = jerk;
-    }
 
     if (GCodeWriter::full_gcode_comment)
         gcode += " ; adjust VELOCITY_LIMIT(accel/jerk)";
@@ -580,14 +462,9 @@ std::string GCodeWriter::set_accel_and_jerk(unsigned int acceleration, double je
 
 std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     std::ostringstream gcode;
-    if (FLAVOR_IS(gcfMarlinFirmware) && EXTRUDER_LIMIT(m_max_junction_deviation) > 0 && junction_deviation > 0) {
-        // Clamp the junction deviation to the allowed maximum.
-        gcode << "M205 J";
-        if (junction_deviation <= EXTRUDER_LIMIT(m_max_junction_deviation)) {
-            gcode << std::fixed << std::setprecision(3) << junction_deviation;
-        } else {
-            gcode << std::fixed << std::setprecision(3) << EXTRUDER_LIMIT(m_max_junction_deviation);
-        }
+    if (dialect().supports_junction_deviation() && EXTRUDER_LIMIT(m_max_junction_deviation) > 0 && junction_deviation > 0) {
+        // The junction deviation, clamped to the allowed maximum.
+        gcode << dialect().set_junction_deviation(std::min(junction_deviation, double(EXTRUDER_LIMIT(m_max_junction_deviation))));
         if (GCodeWriter::full_gcode_comment) {
             gcode << " ; Junction Deviation";
         }
@@ -596,45 +473,16 @@ std::string GCodeWriter::set_junction_deviation(double junction_deviation){
     return gcode.str();
 }
 
+const FirmwareDialect &GCodeWriter::dialect() const
+{
+    return firmware_dialect(config.gcode_flavor.value, Machine::from_bambu_flag(m_is_bbl_printers));
+}
+
 std::string GCodeWriter::set_pressure_advance(double pa, int tool) const
 {
-    std::ostringstream gcode;
     if (pa < 0)
-        return gcode.str();
-    if (m_is_bbl_printers) {
-        // SoftFever: set L1000 to use linear model
-        gcode << "M900 K" << std::setprecision(4) << pa << " L1000 M10 ; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfKlipper)) {
-        // Klipper routes PA by extruder name, not active tool.
-        // Convention: first extruder is "extruder", subsequent are "extruder1", "extruder2", etc.
-        gcode << "SET_PRESSURE_ADVANCE ADVANCE=" << std::setprecision(4) << pa;
-        if (tool > 0)
-            gcode << " EXTRUDER=extruder" << tool;
-        else if (tool == 0)
-            gcode << " EXTRUDER=extruder";
-        gcode << "; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfRepRapFirmware)) {
-        // RRF: M572 D<n> targets a specific extruder; a bare M572 applies to whatever tool is
-        // currently selected and errors when there isn't one. Callers with no tool index keep
-        // the historical D0 rather than the bare form: PA would otherwise depend on
-        // tool-selection state for every RRF user, none of whom are asking for IMEX.
-        gcode << "M572 D" << (tool >= 0 ? tool : 0)
-              << " S" << std::setprecision(4) << pa << "; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfRepetier)) {
-        // Repetier M233: X is quadratic (K), Y is linear (L).
-        // Applying the value to both parameters simultaneously.
-        gcode << "M233 X" << std::setprecision(4) << pa << " Y" << std::setprecision(4) << pa << " ; Override pressure advance value\n";
-    } else if (FLAVOR_IS(gcfMarlinFirmware)) {
-        // Marlin 2.x supports T parameter for per-extruder LA
-        gcode << "M900 K" << std::setprecision(4) << pa;
-        if (tool >= 0)
-            gcode << " T" << tool;
-        gcode << "; Override pressure advance value\n";
-    } else {
-        // Marlin Legacy and everything else: single-extruder M900, no tool parameter
-        gcode << "M900 K" << std::setprecision(4) << pa << "; Override pressure advance value\n";
-    }
-    return gcode.str();
+        return std::string();
+    return dialect().set_pressure_advance(pa, tool);
 }
 
 // Orca: input shaping support
@@ -650,69 +498,7 @@ std::string GCodeWriter::set_input_shaping(char axis, float damp, float freq, st
         throw std::runtime_error("Invalid input shaping parameters: axis=" + std::string(1, axis) + ", freq=" + std::to_string(freq) + ", damp=" + std::to_string(damp));
     }
     std::ostringstream gcode;
-    std::ostringstream params;
-    switch (this->config.gcode_flavor) {
-    case gcfKlipper: {
-        if (!type.empty() && type != "Default") {
-            params << " SHAPER_TYPE=" << type;
-        }
-        if (axis != 'A')
-        {
-            if (freq > 0.0f) {
-                params << " SHAPER_FREQ_" << axis << "=" << std::fixed << std::setprecision(2) << freq;
-            }
-            if (damp > 0.0f) {
-                params << " DAMPING_RATIO_" << axis << "=" << std::fixed << std::setprecision(3) << damp;
-            }
-        } else {
-            if (freq > 0.0f || disable) {
-                params << " SHAPER_FREQ_X=" << std::fixed << std::setprecision(2) << freq << " SHAPER_FREQ_Y=" << std::fixed << std::setprecision(2) << freq;
-            }
-            if (damp > 0.0f || disable) {
-                params << " DAMPING_RATIO_X=" << std::fixed << std::setprecision(3) << damp << " DAMPING_RATIO_Y=" << std::fixed << std::setprecision(3) << damp;
-            }
-        }
-        if (!params.str().empty()) {
-            gcode << "SET_INPUT_SHAPER" << params.str();
-        }
-        break;
-    }
-    case gcfRepRapFirmware: {
-        if (!type.empty() && type != "Default" && type != "DAA") {
-            params << " P\"" << type << "\"";
-        }
-        if (freq > 0.0f || disable) {
-            params << " F" << std::fixed << std::setprecision(2) << freq;
-        }
-        if (damp > 0.0f || disable) {
-            params << " S" << std::fixed << std::setprecision(3) << damp;
-        }
-        if (!params.str().empty()) {
-            gcode << "M593" << params.str();
-        }
-        break;
-    }
-    case gcfMarlinFirmware: {
-        if (axis != 'A') {
-            params << " " << axis;
-        }
-        if (freq > 0.0f || disable) {
-            params << " F" << std::fixed << std::setprecision(2) << freq;
-        }
-        if (damp > 0.0f || disable) {
-            params << " D" << std::fixed << std::setprecision(3) << damp;
-        }
-        if (!params.str().empty()) {
-            gcode << "M593" << params.str();
-        }
-        break;
-    }
-    case gcfMarlinLegacy: {
-        throw std::runtime_error(_u8L("Input shaping is not supported by Marlin < 2.1.2.\nCheck your firmware version and update your G-code flavor to ´Marlin 2´."));
-    }
-    default:
-        throw std::runtime_error(_u8L("Input shaping is only supported by Klipper, RepRapFirmware and Marlin 2."));
-    }
+    gcode << dialect().set_input_shaping(axis, damp, freq, type, disable);
     if (!gcode.str().empty()) {
         if (GCodeWriter::full_gcode_comment) {
             gcode << " ; Override input shaping";
@@ -725,9 +511,7 @@ std::string GCodeWriter::set_input_shaping(char axis, float damp, float freq, st
 
 std::string GCodeWriter::reset_e(bool force)
 {
-    if (FLAVOR_IS(gcfMach3)
-        || FLAVOR_IS(gcfMakerWare)
-        || FLAVOR_IS(gcfSailfish))
+    if (!dialect().resets_e())
         return "";
 
     if (m_curr_extruder_id!=-1 && m_curr_filament_extruder[m_curr_extruder_id] != nullptr) {
@@ -755,16 +539,10 @@ std::string GCodeWriter::enable_power_loss_recovery(PowerLossRecoveryMode mode)
     if (mode == PowerLossRecoveryMode::PrinterConfiguration)
         return std::string();
 
-    const bool enable = mode == PowerLossRecoveryMode::Enable;
-
-    if (m_is_bbl_printers) {
-        gcode << "M1003 S" << (enable ? "1" : "0");
-    }
-    else if (FLAVOR_IS(gcfMarlinFirmware)) {
-        gcode << "M413 S" << (enable ? "1" : "0");
-    } else {
+    const std::string command = dialect().set_power_loss_recovery(mode == PowerLossRecoveryMode::Enable);
+    if (command.empty())
         return std::string();
-    }
+    gcode << command;
     if (GCodeWriter::full_gcode_comment) gcode << " ; set Power-loss Recovery";
     gcode << "\n";
     return gcode.str();
@@ -772,7 +550,7 @@ std::string GCodeWriter::enable_power_loss_recovery(PowerLossRecoveryMode mode)
 
 std::string GCodeWriter::update_progress(unsigned int num, unsigned int tot, bool allow_100) const
 {
-    if (FLAVOR_IS_NOT(gcfMakerWare) && FLAVOR_IS_NOT(gcfSailfish))
+    if (!dialect().takes_progress())
         return "";
 
     if (config.disable_m73) {
@@ -796,8 +574,7 @@ std::string GCodeWriter::toolchange_prefix() const
     // MMU manual-change handling keeps working.
     if (config.manual_filament_change)
         return ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Manual_Tool_Change, m_is_bbl_printers) + "T";
-    return FLAVOR_IS(gcfMakerWare) ? "M135 T" :
-           FLAVOR_IS(gcfSailfish)  ? "M108 T" : "T";
+    return dialect().tool_change_prefix();
 }
 
 std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
@@ -812,16 +589,15 @@ std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
     // return the toolchange command
     // if we are running a single-extruder setup, just set the extruder and return nothing
     std::ostringstream gcode;
-    // Orca: also emit for non-BBL single-extruder multi-filament setups (MMU-style).
-    if (this->multiple_extruders || (this->config.filament_diameter.values.size() > 1 && !is_bbl_printers())) {
-        // Orca: manual filament change keeps its tag line even on BBL machines, so the
-        // M1020 form must not shadow it. nozzle_id is signed: the null-safe nozzle
-        // lookup legitimately yields -1 ("no specific nozzle"), matching the literal
-        // H-1 the stock change templates emit; an unsigned would wrap.
-        if (m_is_bbl_printers && !config.manual_filament_change)
-            gcode << "M1020 S" << filament_id << " H" << nozzle_id;
-        else
+    // Orca: also emit for single-extruder multi-filament setups (MMU-style) where the firmware takes a tool command.
+    if (this->multiple_extruders ||
+        (this->config.filament_diameter.values.size() > 1 && dialect().changes_tool_for_filaments_on_one_extruder())) {
+        // Orca: manual filament change keeps its tag line on every machine, so a firmware's own change command
+        // must not shadow it.
+        if (config.manual_filament_change)
             gcode << this->toolchange_prefix() << filament_id;
+        else
+            gcode << dialect().tool_change(filament_id, nozzle_id);
         if (GCodeWriter::full_gcode_comment)
             gcode << " ; change extruder";
         gcode << "\n";
@@ -833,7 +609,7 @@ std::string GCodeWriter::toolchange(unsigned int filament_id, int nozzle_id)
 // Current parked-retract length of the filament's extruder, share-aware. m_filament_extruders is
 // sorted by id (see toolchange), so a lower_bound lookup finds the entry; unknown filament ids
 // degrade to 0 rather than dereferencing end().
-double GCodeWriter::get_extruder_retracted_length(const int filament_id)
+double GCodeWriter::get_extruder_retracted_length(const int filament_id) const
 {
     double res = 0.0;
     auto filament_extruder_iter = Slic3r::lower_bound_by_predicate(m_filament_extruders.begin(), m_filament_extruders.end(),
@@ -1494,7 +1270,7 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
     std::string gcode;
     if (double dE = filament()->retract(length, restart_extra);  !is_zero(dE)) {
         if (this->config.use_firmware_retraction) {
-            gcode = FLAVOR_IS(gcfMachinekit) ? "G22 ; retract\n" : "G10 ; retract\n";
+            gcode = dialect().firmware_retract() + " ; retract\n";
         }
         else {
             // BBS
@@ -1508,8 +1284,8 @@ std::string GCodeWriter::_retract(double length, double restart_extra, const std
         }
     }
 
-    if (FLAVOR_IS(gcfMakerWare))
-        gcode += "M103 ; extruder off\n";
+    if (const std::string off = dialect().extruder_off(); !off.empty())
+        gcode += off + " ; extruder off\n";
 
     return gcode;
 }
@@ -1518,12 +1294,12 @@ std::string GCodeWriter::unretract(float extra_retract)
 {
     std::string gcode;
 
-    if (FLAVOR_IS(gcfMakerWare))
-        gcode = "M101 ; extruder on\n";
+    if (const std::string on = dialect().extruder_on(); !on.empty())
+        gcode = on + " ; extruder on\n";
 
     if (double dE = filament()->unretract(); !is_zero(dE)) {
         if (this->config.use_firmware_retraction) {
-            gcode += FLAVOR_IS(gcfMachinekit) ? "G23 ; unretract\n" : "G11 ; unretract\n";
+            gcode += dialect().firmware_unretract() + " ; unretract\n";
             gcode += this->reset_e();
         }
         else {
@@ -1563,34 +1339,10 @@ std::string GCodeWriter::set_fan(const GCodeFlavor gcode_flavor, unsigned int sp
     // cycles still start reliably. Zero (fan off) is preserved exactly so disable-fan commands are never altered.
     if (speed > 0 && part_cooling_fan_min_pwm > 0 && speed < part_cooling_fan_min_pwm)
         speed = part_cooling_fan_min_pwm;
-    if (speed == 0) {
-        switch (gcode_flavor) {
-        case gcfTeacup:
-            gcode << "M106 S0"; break;
-        case gcfMakerWare:
-        case gcfSailfish:
-            gcode << "M127";    break;
-        default:
-            gcode << "M106 S0";    break;
-        }
-        if (GCodeWriter::full_gcode_comment)
-            gcode << " ; disable fan";
-        gcode << "\n";
-    } else {
-        switch (gcode_flavor) {
-        case gcfMakerWare:
-        case gcfSailfish:
-            gcode << "M126";    break;
-        case gcfMach3:
-        case gcfMachinekit:
-            gcode << "M106 P" << static_cast<unsigned int>(255.5 * speed / 100.0); break;
-        default:
-            gcode << "M106 S" << static_cast<unsigned int>(255.5 * speed / 100.0); break;
-        }
-        if (GCodeWriter::full_gcode_comment)
-            gcode << " ; enable fan";
-        gcode << "\n";
-    }
+    gcode << firmware_dialect(gcode_flavor).set_fan(speed);
+    if (GCodeWriter::full_gcode_comment)
+        gcode << (speed == 0 ? " ; disable fan" : " ; enable fan");
+    gcode << "\n";
     return gcode.str();
 }
 

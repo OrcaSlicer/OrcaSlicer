@@ -7669,7 +7669,7 @@ void GLCanvas3D::_render_arrange_menu(float left, float right, float bottom, flo
 
     // only show this option if the printer has micro Lidar and can do first layer scan
     DynamicPrintConfig &current_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
-    const bool has_lidar = wxGetApp().preset_bundle->is_bbl_vendor();
+    const bool has_lidar = wxGetApp().preset_bundle->machine().has_first_layer_scanner();
     auto                op             = current_config.option("scan_first_layer");
     if (has_lidar && op && op->getBool()) {
         if (imgui->bbl_checkbox(_L("Avoid extrusion calibration region"), settings_out.avoid_extrusion_cali_region))
@@ -13832,7 +13832,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                 }
             }
             std::string extruder_name;
-            if(wxGetApp().preset_bundle->is_bbl_vendor()){
+            if(wxGetApp().preset_bundle->machine().has_left_and_right_nozzles()){
                 extruder_name = extruder_name_list[extruder_id-1];
             }
             else{
@@ -14058,8 +14058,8 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                     try_pop_up_before_slice(false, plater, partplate, true); // ignore the return value
                     return false;
                 };
-                // Only Bambu printers can regroup; without the link the callback is unreachable.
-                const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+                // Only a machine that groups filaments can regroup; without the link the callback is unreachable.
+                const std::string regroup = wxGetApp().preset_bundle->machine().groups_filaments_onto_nozzles() ? _u8L("Click here to regroup") : "";
                 notification_manager.push_slicing_customize_error_notification(NotificationType::BBLFilamentPrintableError, NotificationLevel::ErrorNotificationLevel, text,  regroup, callback);
             }
             else

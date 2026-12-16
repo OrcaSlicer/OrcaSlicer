@@ -7084,22 +7084,12 @@ int CLI::run(int argc, char **argv)
                         BOOST_LOG_TRIVIAL(info) << boost::format("set no_check to %1%:")%no_check;
                         print->set_no_check_flag(no_check);//BBS
 
-                        // Set is_BBL_printer flag before validation as the validation depends on it.
-                        std::string& printer_model_string = new_print_config.opt_string("printer_model", true);
-                        bool is_bbl_vendor_preset = false;
-
-                        if (!printer_model_string.empty()) {
-                            is_bbl_vendor_preset = (printer_model_string.compare(0, 9, "Bambu Lab") == 0);
-                            BOOST_LOG_TRIVIAL(info) << boost::format("printer_model_string: %1%, is_bbl_vendor_preset %2%")%printer_model_string %is_bbl_vendor_preset;
-                        }
-                        else {
-                            if (!new_printer_name.empty())
-                                is_bbl_vendor_preset = (new_printer_name.compare(0, 9, "Bambu Lab") == 0);
-                            else if (!current_printer_system_name.empty())
-                                is_bbl_vendor_preset = (current_printer_system_name.compare(0, 9, "Bambu Lab") == 0);
-                            BOOST_LOG_TRIVIAL(info) << boost::format("new_printer_name: %1%, current_printer_system_name %2%, is_bbl_vendor_preset %3%")%new_printer_name %current_printer_system_name %is_bbl_vendor_preset;
-                        }
-                        (dynamic_cast<Print*>(print))->set_machine(Machine::from_bambu_flag(is_bbl_vendor_preset));
+                        // Set the machine before validation as the validation depends on it.
+                        const Machine machine = Machine::resolve(new_print_config);
+                        BOOST_LOG_TRIVIAL(info) << boost::format("printer_model: %1%, Bambu machine: %2%")
+                                                       % (new_print_config.has("printer_model") ? new_print_config.opt_serialize("printer_model") : std::string())
+                                                       % machine.is_bambu();
+                        (dynamic_cast<Print*>(print))->set_machine(machine);
 
                         std::vector<StringObjectException> warnings;
                         print_fff->set_check_multi_filaments_compatibility(!allow_mix_temp);
@@ -7150,7 +7140,7 @@ int CLI::run(int argc, char **argv)
                         else {
                             if (pre_check && (partplate_list.get_plate_count() > 1)) //continue to next plate directly
                                 continue;
-                            m_sliced_machine = Machine::from_bambu_flag(is_bbl_vendor_preset);
+                            m_sliced_machine = machine;
                             try {
                                 std::string outfile_final;
                                 BOOST_LOG_TRIVIAL(info) << "start Print::process for partplate "<<index+1 << std::endl;
@@ -7488,12 +7478,8 @@ int CLI::run(int argc, char **argv)
         if (nozzle_diameter_option)
             nozzle_diameter_str = nozzle_diameter_option->serialize();
 #ifdef SLIC3R_GUI
-        // A Bambu printer reads slice_info.config and knows only its own catalog ids. The GUI
-        // gates the same translation on PresetBundle::is_bbl_vendor(); the CLI has no
-        // PresetBundle, so reuse the printer_model prefix that already decides
-        // Print::is_BBL_printer() for this same run.
-        auto* printer_model_option = dynamic_cast<const ConfigOptionString*>(m_print_config.option("printer_model"));
-        const bool is_bbl_printer = printer_model_option && printer_model_option->value.compare(0, 9, "Bambu Lab") == 0;
+        // A Bambu printer reads slice_info.config and knows only its own catalog ids.
+        const bool is_bbl_printer = Machine::resolve(m_print_config).is_bambu();
         // No wxApp on the CLI path, so there is no live agent to ask; the translator is stateless
         // over a lazily loaded map, so one instance serves every plate and filament below.
         // ORCA TODO: this assumes Bambu's is the only agent with a catalog of its own. Once another

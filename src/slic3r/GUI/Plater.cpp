@@ -1128,9 +1128,7 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
     // ORCA show plate type combo box only when its supported
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto& cfg = preset_bundle.printers.get_edited_preset().config;
-    // Orca: we use preset_bundle.is_bbl_vendor() instead of isBBL to determine if the plate type combo box should be shown
-    // ref: https://github.com/OrcaSlicer/OrcaSlicer/pull/11610#discussion_r2607411847
-    panel_printer_bed->Show(preset_bundle.is_bbl_vendor() || cfg.opt_bool("support_multi_bed_types"));
+    panel_printer_bed->Show(Machine::resolve(cfg).has_multiple_bed_types(cfg));
 
     extruder_dual_sizer->Show(isDual);
 
@@ -1141,9 +1139,9 @@ void Sidebar::priv::layout_printer(bool isBBL, bool isDual)
         int extruder_count = 0;
         const bool has_flow_variant = cfg.support_different_extruders(extruder_count);
 
-        // ORCA: a non-Bambu printer with several extruders lists one nozzle row per tool; Bambu's own
-        // multi-extruder printers keep the left/right pair above.
-        const bool multi_extruder_rows = !preset_bundle.is_bbl_vendor() && extruder_count > 1;
+        // ORCA: a printer with several numbered tools lists one nozzle row per tool; one with a left and a
+        // right nozzle keeps the pair above.
+        const bool multi_extruder_rows = !preset_bundle.machine().has_left_and_right_nozzles() && extruder_count > 1;
         const auto &diameters = cfg.option<ConfigOptionFloats>("nozzle_diameter")->values;
         const bool mixed_diameters = std::any_of(diameters.begin(), diameters.end(), [&diameters](double value) {
             return get_diameter_string(value) != get_diameter_string(diameters.front());
@@ -1919,9 +1917,9 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     // ORCA: Check if the selected diameter matches the current nozzle diameter in the config
     Preset& printer_preset = wxGetApp().preset_bundle->printers.get_edited_preset();
     auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
-    // ORCA: the left/right combos of a BBL multi-nozzle printer set the nozzles apart without leaving
-    // the preset (see switch_diameter), so there the preset is only kept while every nozzle matches.
-    const bool nozzles_apart = nozzle_diameter && nozzle_diameter->size() > 1 && wxGetApp().preset_bundle->is_bbl_vendor() &&
+    // ORCA: the left/right combos of a printer with a left and a right nozzle set the nozzles apart without
+    // leaving the preset (see switch_diameter), so there the preset is only kept while every nozzle matches.
+    const bool nozzles_apart = nozzle_diameter && nozzle_diameter->size() > 1 && wxGetApp().preset_bundle->machine().has_left_and_right_nozzles() &&
         std::any_of(nozzle_diameter->values.begin(), nozzle_diameter->values.end(),
                     [&diameter](double value) { return get_diameter_string(value) != diameter.ToStdString(); });
     // The combo lists printer variants, and the variant of a mixed-nozzle machine ("0.4+0.6") is no
@@ -3852,10 +3850,9 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     PresetBundle &preset_bundle = *wxGetApp().preset_bundle;
     const auto print_tech = preset_bundle.printers.get_edited_preset().printer_technology();
 
-    bool is_bbl_vendor = preset_bundle.is_bbl_vendor();
-
     auto p_mainframe = wxGetApp().mainframe;
     auto cfg = preset_bundle.printers.get_edited_preset().config;
+    const bool has_multiple_bed_types = Machine::resolve(cfg).has_multiple_bed_types(cfg);
     const bool use_printer_agents = wxGetApp().app_config->get_bool("use_printer_agents");
     const bool use_native_device_tab = preset_bundle.use_bbl_device_tab() || use_printer_agents;
 
@@ -3919,7 +3916,7 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
 
     //p->m_staticText_filament_settings->Update();
 
-    if (is_bbl_vendor || cfg.opt_bool("support_multi_bed_types")) {
+    if (has_multiple_bed_types) {
         p->combo_printer_bed->Enable();
         // Orca: don't update bed type if loading project
         if (!p->plater->is_loading_project()) {
@@ -3951,7 +3948,7 @@ void Sidebar::update_all_preset_comboboxes(bool update_filament_combos)
     }
 
     // ORCA Hide plate selector if not supported by printer
-    p->panel_printer_bed->Show(is_bbl_vendor || cfg.opt_bool("support_multi_bed_types"));
+    p->panel_printer_bed->Show(has_multiple_bed_types);
 
     // Update the print choosers to only contain the compatible presets, update the dirty flags.
     //BBS
@@ -4055,12 +4052,12 @@ void Sidebar::update_presets(Preset::Type preset_type)
         auto* nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(printer_preset.config.option("nozzle_diameter"));
         auto extruder_variants = printer_preset.config.option<ConfigOptionStrings>("extruder_variant_list");
 
-        bool isBBL = preset_bundle.is_bbl_vendor();
+        const bool has_left_and_right_nozzles = preset_bundle.machine().has_left_and_right_nozzles();
         bool is_dual_extruder = extruder_variants->size() == 2;
         // why: agent mode drives the native device tab, so the sidebar lays out like BBL
         // (no physical-printer connect button).
         p->layout_printer(preset_bundle.use_bbl_network() || wxGetApp().app_config->get_bool("use_printer_agents"),
-                          isBBL && is_dual_extruder);
+                          has_left_and_right_nozzles && is_dual_extruder);
 
         // Update nozzle titles from printer config (e.g. "Main Nozzle" / "Auxiliary Nozzle" for N6)
         // UI left = DEPUTY_EXTRUDER_ID(1), UI right = MAIN_EXTRUDER_ID(0)
@@ -5984,7 +5981,7 @@ bool Sidebar::delete_shifts_tools(size_t filament_id) const
     auto&       bundle         = *wxGetApp().preset_bundle;
     const auto& printer_config = bundle.printers.get_edited_preset().config;
     const auto* nozzles        = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
-    return p != nullptr && filament_id + 1 < p->combos_filament.size() && !bundle.is_bbl_vendor() &&
+    return p != nullptr && filament_id + 1 < p->combos_filament.size() && !bundle.machine().groups_filaments_onto_nozzles() &&
            !printer_config.opt_bool("single_extruder_multi_material") && nozzles != nullptr &&
            nozzles->values.size() > 1;
 }
@@ -10118,8 +10115,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
                             if (bed_type_opt != nullptr) {
                                 BedType bed_type = (BedType)bed_type_opt->getInt();
                                 // update app config for bed type
-                                bool is_bbl_preset = preset_bundle->is_bbl_vendor();
-                                if (is_bbl_preset) {
+                                if (preset_bundle->machine().always_has_multiple_bed_types()) {
                                     AppConfig* app_config = wxGetApp().app_config;
                                     if (app_config)
                                         app_config->set("curr_bed_type", std::to_string(int(bed_type)));
@@ -16406,8 +16402,7 @@ void Plater::normalize_bed_types(bool multi_bed_changed)
 
     const auto &printer_config = preset_bundle.printers.get_edited_preset().config;
 
-    const bool supports_multiple_bed_types =
-        preset_bundle.is_bbl_vendor() || printer_config.opt_bool("support_multi_bed_types");
+    const bool supports_multiple_bed_types = Machine::resolve(printer_config).has_multiple_bed_types(printer_config);
     // Clear local overrides for single-bed printers.
     const bool overrides_reset = !supports_multiple_bed_types &&
         !p->partplate_list.check_all_plate_local_bed_type({});
@@ -17769,7 +17764,7 @@ void Plater::_calib_pa_pattern(const Calib_Params& params)
 
     const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config();
     PresetBundle* preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bbl_machine = preset_bundle->is_bbl_vendor();
+    const bool is_bbl_machine = Machine::resolve(preset_bundle->printers.get_edited_preset().config).is_bambu();
     auto cur_plate = get_partplate_list().get_plate(0);
 
     // add "handle" cube
@@ -17879,7 +17874,7 @@ void Plater::_calib_pa_pattern_gen_gcode()
     for (auto obj : cur_plate->get_objects_on_this_plate()) {
         auto gcode = model().calib_pa_pattern->generate_custom_gcodes(
                                 preset_bundle->full_config(),
-                                preset_bundle->is_bbl_vendor(),
+                                Machine::resolve(preset_bundle->printers.get_edited_preset().config).is_bambu(),
                                 *obj,
                                 cur_plate->get_origin()
         );
@@ -19082,7 +19077,8 @@ void Plater::load_gcode(const wxString& filename)
     processor.init_filament_maps_and_nozzle_type_when_import_only_gcode();
     try
     {
-        processor.set_machine(Machine::from_bambu_flag(wxGetApp().preset_bundle->is_bbl_vendor()));
+        // The file names its printer through its own config; one without (another slicer's) is read as generic.
+        processor.set_machine(Machine{});
         processor.process_file(filename.ToUTF8().data());
     }
     catch (const std::exception& ex)
@@ -21571,9 +21567,11 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
         }
     });
 
+    const Machine machine = Machine::resolve(wxGetApp().preset_bundle->printers.get_edited_preset().config);
+
     // Backups (SkipStatic) don't pack G-code, so don't run user scripts for them.
     if ((strategy & SaveStrategy::WithGcode) && !(strategy & SaveStrategy::SkipStatic) &&
-        p->printer_technology == ptFFF && !wxGetApp().preset_bundle->is_bbl_vendor()) {
+        p->printer_technology == ptFFF && !machine.is_bambu()) {
         try {
             for (PlateData* pd : plate_data_list) {
                 if (pd == nullptr || pd->gcode_file.empty())
@@ -21633,7 +21631,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     std::string printer_model_id = preset_bundle.printers.get_edited_preset().get_printer_type(&preset_bundle);
     // The printer reads slice_info.config and knows only its own catalog ids.
-    auto* id_agent = preset_bundle.is_bbl_vendor() ? wxGetApp().getAgent() : nullptr;
+    auto* id_agent = machine.is_bambu() ? wxGetApp().getAgent() : nullptr;
 
     // The bbox data outlives an export, so plates left out of this one must not keep a previous export's filaments.
     for (PlateBBoxData* bbox : store_params.id_bboxes) {
@@ -21688,7 +21686,7 @@ int Plater::export_3mf(const boost::filesystem::path& output_path, SaveStrategy 
 
     for (ModelObject *model_object : p->model.objects)
         model_object->sync_painted_modifiers();
-    store_params.machine = Machine::from_bambu_flag(wxGetApp().preset_bundle->is_bbl_vendor());
+    store_params.machine = machine;
     bool store_result = Slic3r::store_bbs_3mf(store_params);
     // reset designed info
     if (!has_design_info)

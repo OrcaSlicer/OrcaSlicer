@@ -24,6 +24,7 @@
 #include "libslic3r/ArcFitter.hpp"
 #include "ClipperUtils.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/FirmwareDialect.hpp"
 #include "libslic3r/GCode/WipeTower.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
@@ -397,17 +398,12 @@ public:
     }
 
     WipeTowerWriter2&            disable_linear_advance() {
-        if (m_gcode_flavor == gcfRepRapSprinter || m_gcode_flavor == gcfRepRapFirmware)
-            m_gcode += (std::string("M572 D") + std::to_string(m_current_tool) + " S0\n");
-        else if (m_gcode_flavor == gcfKlipper)
-            m_gcode += "SET_PRESSURE_ADVANCE ADVANCE=0\n";
-        else
-            m_gcode += "M900 K0\n";
+        m_gcode += firmware_dialect(m_gcode_flavor).disable_pressure_advance(static_cast<int>(m_current_tool)) + "\n";
         return *this;
     }
 
     WipeTowerWriter2& switch_filament_monitoring(bool enable) {
-        m_gcode += flush_planner_queue_command(m_gcode_flavor);
+        m_gcode += firmware_dialect(m_gcode_flavor).flush_planner_queue() + "\n";
         m_gcode += enable ? "M591 R\n" : "M591 S0\n";
         return *this;
     }
@@ -649,7 +645,7 @@ public:
 	WipeTowerWriter2& set_extruder_temp(int temperature, bool wait = false, const std::string& comment = std::string(), bool sync = true)
 	{
         if (sync) // sync the temperature change with motion
-            m_gcode += flush_planner_queue_command(m_gcode_flavor);
+            m_gcode += firmware_dialect(m_gcode_flavor).flush_planner_queue() + "\n";
         m_gcode += "M" + std::to_string(wait ? 109 : 104) + " S" + std::to_string(temperature);
         if (!comment.empty())
             m_gcode += " " + comment;
@@ -662,7 +658,7 @@ public:
 	{
         if (time==0.f)
             return *this;
-        m_gcode += wait_command(m_gcode_flavor, time);
+        m_gcode += firmware_dialect(m_gcode_flavor).dwell(time) + "\n";
 		return *this;
     }
 
@@ -677,37 +673,32 @@ public:
 	WipeTowerWriter2& speed_override_backup()
     {
         // This is only supported by Prusa at this point (https://github.com/prusa3d/PrusaSlicer/issues/3114)
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware)
-            m_gcode += "M220 B\n";
+        if (const std::string backup = firmware_dialect(m_gcode_flavor).backup_speed_override(); !backup.empty())
+            m_gcode += backup + "\n";
 		return *this;
     }
 
 	// Let the firmware restore the active speed override value.
 	WipeTowerWriter2& speed_override_restore()
 	{
-        if (m_gcode_flavor == gcfMarlinLegacy || m_gcode_flavor == gcfMarlinFirmware)
-            m_gcode += "M220 R\n";
+        if (const std::string restore = firmware_dialect(m_gcode_flavor).restore_speed_override(); !restore.empty())
+            m_gcode += restore + "\n";
 		return *this;
     }
 
 	// Set digital trimpot motor
 	WipeTowerWriter2& set_extruder_trimpot(int current)
 	{
-        if (m_gcode_flavor == gcfKlipper)
-            return *this;
-        if (m_gcode_flavor == gcfRepRapSprinter || m_gcode_flavor == gcfRepRapFirmware)
-            m_gcode += "M906 E";
-        else
-            m_gcode += "M907 E";
-        m_gcode += std::to_string(current) + "\n";
+        if (const std::string set = firmware_dialect(m_gcode_flavor).set_extruder_motor_current(current); !set.empty())
+            m_gcode += set + "\n";
 		return *this;
     }
 
 	WipeTowerWriter2& flush_planner_queue()
 	{
 		// Toolchange boundaries: on Klipper M400 here only stalls the toolhead over the tower.
-		if (m_gcode_flavor != gcfKlipper)
-			m_gcode += flush_planner_queue_command(m_gcode_flavor);
+		if (firmware_dialect(m_gcode_flavor).flushes_planner_before_tool_change())
+			m_gcode += firmware_dialect(m_gcode_flavor).flush_planner_queue() + "\n";
 		return *this;
 	}
 
@@ -1109,7 +1100,7 @@ WipeTower2::WipeTower2(const PrintConfig& config, const PrintRegionConfig& defau
         m_set_extruder_trimpot    = config.high_current_on_filament_swap;
     }
 
-    m_is_mk4mmu3 = boost::icontains(config.printer_notes.value, "PRINTER_MODEL_MK4") && boost::icontains(config.printer_notes.value, "MMU");
+    m_is_mk4mmu3 = is_mk4_mmu3_printer(config);
 
     // Calculate where the priming lines should be - very naive test not detecting parallelograms etc.
     const std::vector<Vec2d>& bed_points = config.printable_area.values;
@@ -1429,7 +1420,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
             if (interface_temp > 0 && interface_temp != base_temp && !m_wait_for_temp_on_wipe_tower)
                 writer.set_extruder_temp(interface_temp, true);
             if (m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // a cooldown back to base isn't timing-critical
+                writer.set_extruder_temp(base_temp, false, {}, firmware_dialect(m_gcode_flavor).flushes_planner_before_tool_change()); // a cooldown back to base isn't timing-critical
             float pre_dist = m_filpar[tool].tower_interface_pre_extrusion_dist;
             float pre_len = m_filpar[tool].tower_interface_pre_extrusion_length;
             if (pre_dist > 0.f && pre_len > 0.f) {
@@ -1442,7 +1433,7 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
         if (interface_layer) {
             int interface_temp = m_filpar[tool].interface_print_temperature;
             if (!m_enable_tower_interface_cooldown_during_tower && interface_temp > 0 && interface_temp != base_temp)
-                writer.set_extruder_temp(base_temp, false, {}, m_gcode_flavor != gcfKlipper); // on Klipper M400 would stall the head over the tower
+                writer.set_extruder_temp(base_temp, false, {}, firmware_dialect(m_gcode_flavor).flushes_planner_before_tool_change()); // on Klipper M400 would stall the head over the tower
         }
         writer.append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, m_bbl_tags) + "\n");
         ++ m_num_tool_changes;
@@ -1730,7 +1721,7 @@ void WipeTower2::toolchange_Unload(
 
     // Sync even on Klipper: [change_filament_gcode] and Tn must not run while the unload is still queued.
     writer.resume_preview()
-          .append(flush_planner_queue_command(m_gcode_flavor));
+          .append(firmware_dialect(m_gcode_flavor).flush_planner_queue() + "\n");
 }
 
 // Change the tool, set a speed override for soluble and flex materials.

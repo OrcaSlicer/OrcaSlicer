@@ -33,6 +33,7 @@
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
 #include <limits>
@@ -121,6 +122,12 @@
 #include <nlohmann/json.hpp>
 
 class wxFont;
+
+// The plate shows the filament map icon on a two-nozzle printer that groups filaments onto its nozzles.
+static bool shows_filament_map_icon(const Slic3r::PresetBundle &bundle)
+{
+    return bundle.machine().groups_filaments_onto_nozzles() && bundle.get_printer_extruder_count() == 2;
+}
 
 static const float GROUND_Z = -0.03f;
 static const float GROUND_Z_GRIDLINE = -0.26f;
@@ -793,7 +800,7 @@ void PartPlate::refresh_imex_icon()
     if (!m_plater) return;
     PresetBundle* preset = wxGetApp().preset_bundle;
     if (!preset) return;
-    bool dual_bbl = preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2;
+    bool dual_bbl = shows_filament_map_icon(*preset);
     auto* is_imex_opt = preset->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
     if (is_imex_opt && is_imex_opt->value) {
         int imex_slot = dual_bbl ? 7 : 6;
@@ -2599,7 +2606,7 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
             }
 
             PresetBundle* preset = wxGetApp().preset_bundle;
-            bool dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+            bool dual_bbl = shows_filament_map_icon(*preset);
             if (dual_bbl) {
                 if (hover_id == PLATE_FILAMENT_MAP_ID){
                     render_icon_texture(m_plate_filament_map_icon.model, m_partplate_list->m_plate_set_filament_map_hovered_texture);
@@ -2992,9 +2999,9 @@ void PartPlate::register_raycasters_for_picking(GLCanvas3D &canvas)
 		register_model_for_picking(canvas, m_plate_name_edit_icon, picking_id_component(6));
     register_model_for_picking(canvas, m_move_front_icon, picking_id_component(7));
 
-    // Only register filament map button for H2D (dual-extruder Bambu Lab) printers
+    // Only register the filament map button where the plate shows it
     PresetBundle* preset = wxGetApp().preset_bundle;
-    bool dual_bbl = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+    bool dual_bbl = preset && shows_filament_map_icon(*preset);
     if (dual_bbl)
         register_model_for_picking(canvas, m_plate_filament_map_icon, picking_id_component(PLATE_FILAMENT_MAP_ID));
 
@@ -3545,12 +3552,13 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     const std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    const bool is_bambu = preset_bundle != nullptr && preset_bundle->is_bbl_vendor();
+    const bool groups_filaments_onto_nozzles =
+        preset_bundle != nullptr && Machine::resolve(preset_bundle->printers.get_edited_preset().config).groups_filaments_onto_nozzles();
     const bool automatic = is_auto_filament_map_mode(map_mode);
     const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
         const int extruder_id = bed_exclusion_extruder_for_filament(
-            filament_id, configured_map, map_mode, is_bambu, automatic_map_resolved, extruder_count);
+            filament_id, configured_map, map_mode, groups_filaments_onto_nozzles, automatic_map_resolved, extruder_count);
         if (extruder_id >= 0)
             result[filament_id] = extruder_id + 1;
     }
@@ -5240,7 +5248,7 @@ bool PartPlate::set_shape(const Pointfs& shape, const Pointfs& exclude_areas, co
 			// ORCA also change bed_icon_count number in calc_vertex_for_icons() after adding or removing icons for circular shaped beds that uses vertical alingment for icons
 			bool dual_bbl = false;
 			PresetBundle* preset = wxGetApp().preset_bundle;
-			dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+			dual_bbl = shows_filament_map_icon(*preset);
 			calc_vertex_for_icons(dual_bbl ? 5 : 6, m_plate_filament_map_icon);
 			calc_vertex_for_icons(dual_bbl ? 6 : 5, m_move_front_icon);
 			{

@@ -13,6 +13,8 @@
 #include "Polygon.hpp"
 #include "Polyline.hpp"
 #include "Print.hpp"
+#include "FilamentAssignment.hpp"
+#include "Machine.hpp"
 #include "PrintConfig.hpp"
 #include "Surface.hpp"
 #include "BoundingBox.hpp"
@@ -62,7 +64,7 @@ Flow LayerRegion::bridging_flow(FlowRole role, bool thick_bridge) const
     const PrintObject       &print_object   = *this->layer()->object();
     Flow bridge_flow;
     // Here this->extruder(role) - 1 may underflow to MAX_INT, but then the get_at() will fall back to zero'th element, so everything is all right.
-    auto nozzle_diameter = float(nozzle_diameter_for_filament(print_object.print()->config(), region.extruder(role), print_object.print()->is_BBL_printer()));
+    auto nozzle_diameter = float(print_object.print()->machine().filament_assignment().nozzle_diameter_for_filament(print_object.print()->config(), region.extruder(role)));
     const ConfigOptionFloatOrPercent& bridge_width_opt = region_config.bridge_line_width;
     const double                      bridge_width      = bridge_width_opt.get_abs_value(nozzle_diameter);
     const bool                        has_bridge_width  = bridge_width > 0.;

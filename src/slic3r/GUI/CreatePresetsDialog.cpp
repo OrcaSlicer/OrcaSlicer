@@ -10,6 +10,7 @@
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstddef>
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include <deque>
 #include <exception>
 #include <chrono>
@@ -3017,6 +3018,9 @@ wxWindow *CreatePrinterPresetDialog::create_page2_dialog_buttons(wxWindow *paren
             auto printer_model = dynamic_cast<ConfigOptionString *>(m_printer_preset->config.option("printer_model", true));
             if (printer_model)
                 printer_model->value = printer_model_name;
+
+            // A printer made from a template is not of the template's family: leave it to the model rule.
+            m_printer_preset->config.set_key_value("machine_family", new ConfigOptionEnum<MachineFamilySetting>(MachineFamilySetting::Auto));
 
             auto printer_variant = dynamic_cast<ConfigOptionString *>(m_printer_preset->config.option("printer_variant", true));
             if (printer_variant)

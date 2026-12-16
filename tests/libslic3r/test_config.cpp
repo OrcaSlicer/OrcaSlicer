@@ -2202,3 +2202,54 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
+
+TEST_CASE("Printer models named in the notes are recognised in one place", "[Config]")
+{
+    const auto [notes, mk4_mmu3, xl] = GENERATE(table<const char*, bool, bool>({
+        {"PRINTER_MODEL_MK4\nMMU", true, false},
+        {"printer_model_mk4 mmu", true, false},
+        {"PRINTER_MODEL_MK4", false, false},
+        {"PRINTER_VENDOR_PRUSA3D\nPRINTER_MODEL_XL", false, true},
+        {"PRINTER_MODEL_XL", false, false},
+    }));
+    PrintConfig cfg;
+    cfg.printer_notes.value = notes;
+    CHECK(is_mk4_mmu3_printer(cfg) == mk4_mmu3);
+    CHECK(is_XL_printer(cfg) == xl);
+}
+
+TEST_CASE("Elegoo printers are recognised by the start of the model name", "[Config]")
+{
+    const auto [model, expected] = GENERATE(table<const char*, bool>({
+        {"Elegoo Centauri Carbon", true},
+        {"elegoo neptune", true},
+        {"Neptune Elegoo", false},
+    }));
+    CHECK(is_elegoo_printer_model(model) == expected);
+}
+
+TEST_CASE("The flush matrix splits into one row per filament for each nozzle", "[Config]")
+{
+    using Rows = std::vector<std::vector<float>>;
+
+    SECTION("Three filaments on one nozzle give rows that are slices of the input") {
+        const std::vector<float> flat{0, 1, 2, 3, 0, 5, 6, 7, 0};
+        const Rows rows = split_flush_volumes(flat, 3);
+        REQUIRE(rows.size() == 3);
+        for (size_t i = 0; i < 3; ++i)
+            CHECK(rows[i] == std::vector<float>(flat.begin() + i * 3, flat.begin() + (i + 1) * 3));
+    }
+
+    SECTION("Two filaments on two nozzles give each nozzle its own block") {
+        const std::vector<double> matrix{0, 10, 20, 0, 0, 30, 40, 0};
+        const size_t nozzle_id = GENERATE(size_t(0), size_t(1));
+        const Rows rows = flush_volumes_for_nozzle(matrix, nozzle_id, 2, 2);
+        const Rows expected = nozzle_id == 0 ? Rows{{0, 10}, {20, 0}} : Rows{{0, 30}, {40, 0}};
+        CHECK(rows == expected);
+    }
+
+    SECTION("A raw matrix longer than the square is split on its first n*n values") {
+        const std::vector<float> flat{0, 1, 2, 0, 9, 9, 9, 9};
+        CHECK(split_flush_volumes(flat, 2) == Rows{{0, 1}, {2, 0}});
+    }
+}

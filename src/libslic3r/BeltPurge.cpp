@@ -186,12 +186,8 @@ void Print::_plan_belt_purge()
     // Flush volumes per filament pair, mirroring the generic wipe tower path:
     // full flush matrix for single extruder multi material with purging enabled,
     // plain prime volume otherwise.
-    std::vector<float> flush_matrix(cast<float>(
-        get_flush_volumes_matrix(m_config.flush_volumes_matrix.values, 0, m_config.nozzle_diameter.values.size())));
-    std::vector<std::vector<float>> wipe_volumes;
-    for (unsigned int i = 0; i < number_of_extruders; ++i)
-        wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders,
-                                                  flush_matrix.begin() + (i + 1) * number_of_extruders));
+    std::vector<std::vector<float>> wipe_volumes = flush_volumes_for_nozzle(m_config.flush_volumes_matrix.values, 0,
+                                                                            m_config.nozzle_diameter.values.size(), number_of_extruders);
     const bool  use_flush_matrix = m_config.purge_in_prime_tower && m_config.single_extruder_multi_material;
     const float flush_multiplier = (float) m_config.flush_multiplier.get_at(0);
 

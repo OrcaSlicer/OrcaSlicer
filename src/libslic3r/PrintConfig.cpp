@@ -47,6 +47,7 @@
 #include <boost/thread.hpp>
 #include <float.h>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <utility>
 #include <sstream>
@@ -143,15 +144,6 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
         return config.filament_map.get_at(filament_id)-1;
     }
     return 0;
-}
-
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
-{
-    int extruder = filament_id;
-    if (is_bbl_printer && config.nozzle_diameter.size() > 1 &&
-        filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
-        extruder = config.filament_map.get_at(filament_id - 1);
-    return config.nozzle_diameter.get_at(extruder - 1);
 }
 
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count)
@@ -305,6 +297,13 @@ static t_config_enum_values s_keys_map_WipeTowerType {
     { "type2",          int(WipeTowerType::Type2) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(WipeTowerType)
+
+static t_config_enum_values s_keys_map_MachineFamilySetting {
+    { "auto",           int(MachineFamilySetting::Auto) },
+    { "generic",        int(MachineFamilySetting::Generic) },
+    { "bambu",          int(MachineFamilySetting::Bambu) }
+};
+CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(MachineFamilySetting)
 
 
 static t_config_enum_values s_keys_map_FuzzySkinMode {
@@ -6471,6 +6470,21 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Type of the printer.");
     def->set_default_value(new ConfigOptionString());
     def->cli = ConfigOptionDef::nocli;
+
+    def = this->add("machine_family", coEnum);
+    def->label = L("Printer family");
+    def->tooltip = L("The family of printers this printer belongs to, which decides the printer-specific "
+                     "features the slicer uses. Auto decides it from the printer type.");
+    def->enum_keys_map = &ConfigOptionEnum<MachineFamilySetting>::get_enum_values();
+    def->enum_values.emplace_back("auto");
+    def->enum_values.emplace_back("generic");
+    def->enum_values.emplace_back("bambu");
+    def->enum_labels.emplace_back(L("Auto"));
+    def->enum_labels.emplace_back(L("Generic"));
+    def->enum_labels.emplace_back(L("Bambu Lab"));
+    def->mode = comAdvanced;
+    def->cli = ConfigOptionDef::nocli;
+    def->set_default_value(new ConfigOptionEnum<MachineFamilySetting>(MachineFamilySetting::Auto));
 
     def = this->add("printer_notes", coString);
     def->label = L("Printer notes");
@@ -14737,19 +14751,19 @@ static std::vector<BedExcludeRegion> flatten_bed_excluded_regions(
 
 int bed_exclusion_extruder_for_filament(
     const size_t filament_id, const std::vector<int> &configured_map, const FilamentMapMode map_mode,
-    const bool is_bambu, const bool automatic_map_resolved, const size_t extruder_count)
+    const bool groups_filaments_onto_nozzles, const bool automatic_map_resolved, const size_t extruder_count)
 {
     if (extruder_count == 0)
         return -1;
 
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    if (automatic && is_bambu && !automatic_map_resolved)
+    if (automatic && groups_filaments_onto_nozzles && !automatic_map_resolved)
         return -1;
 
     // Generic multi-tool printers use filament ids as tool ids. Their global
     // filament_map still carries the Bambu grouping seed [1, 1, ...], which is
     // not a meaningful assignment for these machines.
-    if (automatic && !is_bambu && filament_id < extruder_count)
+    if (automatic && !groups_filaments_onto_nozzles && filament_id < extruder_count)
         return int(filament_id);
 
     if (filament_id < configured_map.size() && configured_map[filament_id] > 0 &&
@@ -15010,6 +15024,17 @@ bool is_XL_printer(const DynamicPrintConfig &cfg)
 bool is_XL_printer(const PrintConfig &cfg)
 {
     return is_XL_printer(cfg.printer_notes.value);
+}
+
+bool is_mk4_mmu3_printer(const PrintConfig &cfg)
+{
+    return boost::algorithm::icontains(cfg.printer_notes.value, "PRINTER_MODEL_MK4")
+        && boost::algorithm::icontains(cfg.printer_notes.value, "MMU");
+}
+
+bool is_elegoo_printer_model(std::string_view printer_model)
+{
+    return boost::algorithm::istarts_with(printer_model, "elegoo");
 }
 } // namespace Slic3r
 

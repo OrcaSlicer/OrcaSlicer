@@ -33,6 +33,7 @@
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <vector>
 #include <map>
 #include <memory>
@@ -113,6 +114,14 @@ enum class NoiseType {
 enum class WipeTowerType {
     Type1,
     Type2,
+};
+
+// The printer family a printer profile declares. Auto, the default and what a config from before the
+// option shows, leaves the family to the printer_model rule in Machine::resolve.
+enum class MachineFamilySetting {
+    Auto,
+    Generic,
+    Bambu,
 };
 
 enum PrintHostType {
@@ -838,6 +847,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(FuzzySkinMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TopSurfaceExpansionDirection)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(WipeTowerType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(MachineFamilySetting)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(NoiseType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InfillPattern)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(IroningType)
@@ -2145,6 +2155,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionStrings,            slicing_pipeline_plugin))
     ((ConfigOptionString,             print_plugin_config_overrides))
     ((ConfigOptionString,             printer_model))
+    ((ConfigOptionEnum<MachineFamilySetting>, machine_family))
     ((ConfigOptionFloat,              resolution))
     ((ConfigOptionFloats,             retraction_minimum_travel))
     ((ConfigOptionBools,              retract_when_changing_layer))
@@ -2619,6 +2630,10 @@ private:
 
 bool is_XL_printer(const DynamicPrintConfig &cfg);
 bool is_XL_printer(const PrintConfig &cfg);
+// An MK4 with the MMU3 named in the printer notes.
+bool is_mk4_mmu3_printer(const PrintConfig &cfg);
+// An Elegoo printer, by the printer model's case-insensitive "elegoo" prefix.
+bool is_elegoo_printer_model(std::string_view printer_model);
 
 // The area every extruder can reach: the whole bed when no extruder has an area of its own, and empty
 // when the extruder areas do not overlap.
@@ -2648,10 +2663,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
+// and return ids are 0-based. Returns -1 while automatic nozzle grouping has
 // no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool groups_filaments_onto_nozzles, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2779,6 +2794,23 @@ static std::vector<T> get_flush_volumes_matrix(const std::vector<T> &fv_matrix, 
     return fv_matrix;
 }
 
+// Row i of the result is flat[i * filament_count, (i + 1) * filament_count). Needs flat.size() >= filament_count^2;
+// anything past that is ignored.
+inline std::vector<std::vector<float>> split_flush_volumes(const std::vector<float> &flat, size_t filament_count)
+{
+    std::vector<std::vector<float>> rows;
+    rows.reserve(filament_count);
+    for (size_t i = 0; i < filament_count; ++i)
+        rows.emplace_back(flat.begin() + i * filament_count, flat.begin() + (i + 1) * filament_count);
+    return rows;
+}
+
+// The flush volumes of one nozzle's block of the raw matrix, one row per filament.
+inline std::vector<std::vector<float>> flush_volumes_for_nozzle(const std::vector<double> &matrix, size_t nozzle_id, size_t nozzle_count, size_t filament_count)
+{
+    return split_flush_volumes(cast<float>(get_flush_volumes_matrix(matrix, nozzle_id, nozzle_count)), filament_count);
+}
+
 // std::vector<double> &out_matrix:
 // const std::vector<double> &fv_matrix: the matrix of one nozzle
 // size_t extruder_id: -1 means single-nozzle for old file, 0 means the 1st extruder, 1 means the 2nd extruder
@@ -2845,7 +2877,6 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {

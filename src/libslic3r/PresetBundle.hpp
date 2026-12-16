@@ -2,6 +2,7 @@
 #define slic3r_PresetBundle_hpp_
 
 #include "Config.hpp"
+#include "Machine.hpp"
 #include "Preset.hpp"
 #include "PresetCacheFormat.hpp"
 #include "AppConfig.hpp"
@@ -378,6 +379,8 @@ public:
     VendorType get_current_vendor_type();
     // Vendor related handy functions
     bool is_bbl_vendor() { return get_current_vendor_type() == VendorType::Marlin_BBL; }
+    // The machine the edited printer preset describes.
+    Machine machine() const { return Machine::resolve(printers.get_edited_preset().config); }
 
     // Whether using bbl network for print upload
     bool use_bbl_network();

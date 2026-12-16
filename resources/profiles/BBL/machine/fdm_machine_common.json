@@ -3,6 +3,7 @@
 	"name": "fdm_machine_common",
 	"from": "system",
 	"instantiation": "false",
+	"machine_family": "bambu",
 	"nozzle_diameter": [
 		"0.4"
 	],

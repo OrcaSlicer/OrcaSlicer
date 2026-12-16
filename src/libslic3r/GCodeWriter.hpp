@@ -22,6 +22,8 @@
 
 namespace Slic3r {
 
+class FirmwareDialect;
+
 
 class GCodeWriter {
 public:
@@ -71,10 +73,6 @@ public:
     std::string set_jerk_xy(double jerk);
     // Orca: set acceleration and jerk in one command for Klipper
     std::string set_accel_and_jerk(unsigned int acceleration, double jerk);
-    // Orca: Klipper's accel_to_decel limit for `acceleration`, sent as the legacy ACCEL_TO_DECEL and as the
-    // equivalent MINIMUM_CRUISE_RATIO = 1 - ACCEL_TO_DECEL / ACCEL that replaced it. Klipper before 0.13 and
-    // vendor forks read only the first, current Klipper only the second, and 0.13 prefers the second.
-    static void append_klipper_accel_to_decel(std::string &gcode, unsigned int acceleration, double accel_to_decel_factor);
     std::string set_junction_deviation(double junction_deviation); 
     std::string set_pressure_advance(double pa, int tool = -1) const;
     std::string set_input_shaping(char axis, float damp, float freq, std::string type) const;
@@ -87,7 +85,7 @@ public:
     void init_extruder(unsigned int filament_id);
     // Current parked-retract length of a filament's extruder (share-aware). Used for the
     // new_extruder_retracted_length change-filament placeholder. Returns 0 if the filament is unknown.
-    double get_extruder_retracted_length(const int filament_id);
+    double get_extruder_retracted_length(const int filament_id) const;
     // Prefix of the toolchange G-code line, to be used by the CoolingBuffer to separate sections of the G-code
     // printed with the same extruder.
     std::string toolchange_prefix() const;
@@ -162,6 +160,8 @@ public:
     const bool is_bbl_printers() const {return m_is_bbl_printers;}
     void set_is_first_layer(bool bval) { m_is_first_layer = bval; }
     GCodeFlavor get_gcode_flavor() const { return config.gcode_flavor; }
+    // How this writer's firmware spells its commands, with the machine family's overrides.
+    const FirmwareDialect &dialect() const;
     void invalidate_acceleration() { m_last_acceleration = 0; m_last_travel_acceleration = 0; }
     void invalidate_jerk() { m_last_jerk = 0; }
 
