@@ -17295,8 +17295,14 @@ msgid "Small support perimeters"
 msgstr "Feine Strukturen für Stützen"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Wie „Feine Strukturen“, aber für Stützen. Diese separate Einstellung wirkt sich auf die Geschwindigkeit der Stützen für Bereiche <= `small_support_perimeter_threshold` aus. Wenn als Prozentsatz angegeben (zum Beispiel: 80%), wird sie auf die obige Geschwindigkeitseinstellung für Stützen oder die Stützstruktur-Schnittstelle berechnet."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Wie „Feine Strukturen“, aber für Stützen. Diese separate Einstellung gilt für Extrusionen der Stützen und der Stützstruktur-Schnittstelle, die der „Schwellenwert für feine Strukturen der Stützen“ als klein einstuft. Beim Standardwert 0 dieses Schwellenwerts hat sie daher keine Wirkung. Wenn als Prozentsatz angegeben (zum Beispiel: 80%), wird sie auf die obige Geschwindigkeitseinstellung für Stützen oder die Stützstruktur-Schnittstelle berechnet.\n"
+"\n"
+"Die resultierende Geschwindigkeit wird durch die „Maximale Volumengeschwindigkeit“ des Filaments begrenzt."
 
 # AI Translated
 msgid "Small support perimeters threshold"

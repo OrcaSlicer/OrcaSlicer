@@ -17412,8 +17412,14 @@ msgid "Small support perimeters"
 msgstr "Maži atramų perimetrai"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Tas pats, kas „Mažos trajektorijos (Small perimeters)“, bet skirta atramoms. Šis atskiras nustatymas turės įtakos atramų greičiui tose vietose, kurios yra <= `small_support_perimeter_threshold`. Jei išreikšta procentais (pavyzdžiui: 80 %), bus skaičiuojama nuo aukščiau nustatyto atramų arba atramų sąsajos greičio."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Tas pats, kas „Mažos trajektorijos (Small perimeters)“, bet skirta atramoms. Šis atskiras nustatymas taikomas atramų ir atramų sąsajos ekstruzijoms, kurias „Mažo atramų perimetro ribos“ laiko mažomis, todėl, kai ši riba yra 0 (numatytoji reikšmė), jis neturi jokio poveikio. Jei išreikšta procentais (pavyzdžiui: 80 %), bus skaičiuojama nuo aukščiau nustatyto atramų arba atramų sąsajos greičio.\n"
+"\n"
+"Gautą greitį riboja gijos „Maksimalus tūrinis greitis“."
 
 msgid "Small support perimeters threshold"
 msgstr "Mažo atramų perimetro ribos"

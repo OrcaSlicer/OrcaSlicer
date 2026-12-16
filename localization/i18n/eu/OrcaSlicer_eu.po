@@ -17111,8 +17111,15 @@ msgid "Small support perimeters"
 msgstr "Euskarri-perimetro txikiak"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "\"Perimetro txikiak\" ezarpenaren berdina, baina euskarrietarako. Ezarpen honek `small_support_perimeter_threshold` baino txikiagoak edo berdinak diren eremuen euskarri-abiadurari eragingo dio. Ehuneko gisa adierazten bada (adibidez, %80), goiko euskarri- edo euskarri-interfaze abiaduraren arabera kalkulatuko da."
+# Needs human review: Check that "Emaitzazko abiadura" and the threshold sentence read naturally in Basque.
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"\"Perimetro txikiak\" ezarpenaren berdina, baina euskarrietarako. Ezarpen hau \"Euskarri-perimetro txikien atalasea\" ezarpenak txikitzat hartzen dituen euskarriaren eta euskarri interfazearen estrusioei aplikatzen zaie; beraz, atalase hori 0 denean, lehenetsitako balioa, ez du eraginik. Ehuneko gisa adierazten bada (adibidez, %80), goiko euskarri- edo euskarri-interfaze abiaduraren arabera kalkulatuko da.\n"
+"\n"
+"Emaitzazko abiadura filamentuaren \"Abiadura bolumetriko maximoa\" balioak mugatzen du."
 
 msgid "Small support perimeters threshold"
 msgstr "Euskarri-perimetro txikien atalasea"

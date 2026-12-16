@@ -17832,8 +17832,14 @@ msgid "Small support perimeters"
 msgstr "支撑微小部位"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "与“微小部位”相同，但用于支撑。此单独设置将影响面积 <= `small_support_perimeter_threshold` 的支撑速度。如果以%表示（例如：80%），将根据上方的支撑或支撑面速度设置计算。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"与“微小部位”相同，但用于支撑。此单独设置用于被“支撑微小部位阈值”判定为微小的支撑和支撑面挤出，因此当该阈值为默认值 0 时不起作用。如果以%表示（例如：80%），将根据上方的支撑或支撑面速度设置计算。\n"
+"\n"
+"最终速度受耗材丝的“最大体积流量”限制。"
 
 # AI Translated
 msgid "Small support perimeters threshold"

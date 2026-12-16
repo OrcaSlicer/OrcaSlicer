@@ -18808,8 +18808,14 @@ msgid "Small support perimeters"
 msgstr "Små supportperimetrar"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Samma som \"Små perimetrar\", men för support. Den här separata inställningen påverkar supporthastigheten för områden <= `small_support_perimeter_threshold`. Om den anges i procent (till exempel 80%) beräknas den utifrån inställningen för hastighet för support eller support kontaktyta ovan."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Samma som \"Små perimetrar\", men för support. Den här separata inställningen gäller extruderingar av support och support kontaktyta som \"Tröskel för små supportperimetrar\" räknar som små, så med den tröskeln på 0, standardvärdet, har den ingen effekt. Om den anges i procent (till exempel 80%) beräknas den utifrån inställningen för hastighet för support eller support kontaktyta ovan.\n"
+"\n"
+"Den resulterande hastigheten begränsas av filamentets \"Max volymetrisk hastighet\"."
 
 # AI Translated
 msgid "Small support perimeters threshold"
