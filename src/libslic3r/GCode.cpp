@@ -9217,8 +9217,12 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         ExtrusionEntityCollection chained = own_copy ? std::move(static_cast<ExtrusionEntityCollection&>(*own_copy)) : ExtrusionEntityCollection(*eec);
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                        for (ExtrusionEntity *ee : chained.entities)
+                        for (ExtrusionEntity *ee : chained.entities) {
                             gcode += this->extrude_entity(*ee, extrusion_name, waves ? wave_speed(*ee) : -1.);
+                            // Orca: a wipe would drag the nozzle back along a soft line that hangs in the air.
+                            if (waves)
+                                m_wipe.reset_path();
+                        }
                     } else
                         gcode += this->extrude_entity(*fill, extrusion_name);
                 }

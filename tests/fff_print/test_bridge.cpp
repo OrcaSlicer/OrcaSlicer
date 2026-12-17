@@ -757,3 +757,23 @@ TEST_CASE("Waves print at their share of the external bridge speed", "[Bridge]")
         CHECK_THAT(bridge_speed("rectilinear", "50%"), Catch::Matchers::WithinAbs(40., 0.01));
     }
 }
+
+TEST_CASE("Retractions do not wipe over the lines of a wave", "[Bridge]")
+{
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "wipe", "1" }, { "wipe_distance", "2" }, { "retraction_length", "0.8" }, { "retraction_minimum_travel", "1" },
+                                    { "reduce_infill_retraction", 0 } });
+    Print print;
+    Model model;
+    cantilever(print, model, config);
+    const std::string text   = gcode(print);
+    const size_t      layer  = text.find(";Z:5.2\n");
+    REQUIRE(layer != std::string::npos);
+    const size_t      bridge = text.find(";TYPE:Bridge", layer);
+    REQUIRE(bridge != std::string::npos);
+    const std::string waves  = text.substr(bridge, text.find(";TYPE:", bridge + 1) - bridge);
+    // The waves retract, and the rest of the print wipes.
+    CHECK(waves.find("G1 E-") != std::string::npos);
+    CHECK(waves.find("WIPE_START") == std::string::npos);
+    CHECK(text.find("WIPE_START") != std::string::npos);
+}

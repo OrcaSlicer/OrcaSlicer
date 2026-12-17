@@ -62,3 +62,6 @@ bridge speed. With volumetric speeds it is the same share of the speed those giv
 before the walls of the island. The walls of an overhang hang in the air as well, and the
 waves are what they can hold on to. Everything else keeps its order, also the straight
 bridges of the same layer.
+
+A retraction after a wave line never wipes. The wipe would go back along the line, which is
+still soft and has nothing below it.
