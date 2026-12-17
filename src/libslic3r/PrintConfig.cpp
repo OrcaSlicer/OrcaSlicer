@@ -353,7 +353,8 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "archimedeanchords", ipArchimedeanChords },
     { "octagramspiral", ipOctagramSpiral },
     { "wave", ipWave },
-    { "wavezigzag", ipWaveZigZag }
+    { "wavezigzag", ipWaveZigZag },
+    { "auto", ipAuto }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -2923,10 +2924,12 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
-    def = this->add("bridge_pattern", coEnum);
+    auto def_bridge_pattern = def = this->add("bridge_pattern", coEnum);
     def->label = L("External bridge pattern");
     def->category = L("Strength");
     def->tooltip = L("Line pattern of external bridges.\n\n"
+                     "- Auto: Rectilinear between supports, and Wave where the bridge is held from one side only, such as a ledge. "
+                     "With supports enabled, Rectilinear everywhere.\n"
                      "- Rectilinear: Straight lines from support to support, in the bridge direction.\n"
                      "- Contour Concentric: Loops that follow the outer edge of the bridge, interrupted at its holes.\n"
                      "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n"
@@ -2938,16 +2941,31 @@ void PrintConfigDef::init_fff_params()
                      "Waves need time to cool: use a very low external bridge speed and full cooling. Their lines are round "
                      "and thicker than the layer, whatever Thick external bridges says.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values.push_back("auto");
     def->enum_values.push_back("rectilinear");
     def->enum_values.push_back("contourconcentric");
     def->enum_values.push_back("spiralinset");
     def->enum_values.push_back("wave");
     def->enum_values.push_back("wavezigzag");
+    def->enum_labels.push_back(L("Auto"));
     def->enum_labels.push_back(L("Rectilinear"));
     def->enum_labels.push_back(L("Contour Concentric"));
     def->enum_labels.push_back(L("Spiral Inset"));
     def->enum_labels.push_back(L("Wave"));
     def->enum_labels.push_back(L("Wave Zig Zag"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    def = this->add("one_sided_bridge_pattern", coEnum);
+    def->label = L("One-sided bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of the external bridges where lines from support to support would end in the air: those held from one "
+                     "side only, such as a ledge, those held in the middle, such as a cap on a post, and those with a hole that nothing holds.\n"
+                     "Auto is Wave, or the external bridge pattern with supports enabled. The other patterns are those of the external "
+                     "bridge pattern.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values = def_bridge_pattern->enum_values;
+    def->enum_labels = def_bridge_pattern->enum_labels;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
 
@@ -13025,6 +13043,9 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
 
     if (! print_config_def.get("bridge_pattern")->has_enum_value(cfg.bridge_pattern.serialize())) {
         error_message.emplace("bridge_pattern", _u8L("invalid value ") + cfg.bridge_pattern.serialize());
+    }
+    if (! print_config_def.get("one_sided_bridge_pattern")->has_enum_value(cfg.one_sided_bridge_pattern.serialize())) {
+        error_message.emplace("one_sided_bridge_pattern", _u8L("invalid value ") + cfg.one_sided_bridge_pattern.serialize());
     }
 
     // --soild-fill-pattern

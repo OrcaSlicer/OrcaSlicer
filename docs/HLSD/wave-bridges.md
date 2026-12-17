@@ -29,6 +29,21 @@ fill it, printed last.
 Wave prints each line on its own, all in the same direction. Wave Zig Zag joins the end of a
 line to the start of the next one where they are near.
 
+## Where waves go
+
+Lines from support to support print faster and hang better than waves, so Auto keeps them
+where a bridge is held from both sides. `bridge_hold()` decides for each bridge surface. It
+is held from one side only when a hole in it touches no support, when at least a fifth of
+its hanging area lies outside the convex hull of the supports around it, or when at least a
+fifth of its outline would be ends of lines in the air, even in the best direction. The two
+shares are the ones the extra perimeters on overhangs use to leave an area to the bridges.
+
+With a pattern other than Auto, that pattern is for the bridges held from both sides, and
+the others have their own (`one_sided_bridge_pattern`), which can be Auto too. With supports
+enabled Auto prints no waves, as the supports hold the bridge. A surface that lies on the
+layer below almost everywhere is the second layer of a bridge (`enable_extra_bridge_layer`),
+and it never prints as waves, which are too thick for it.
+
 ## Flow and spacing
 
 A line in the air is round, whatever the layer height, so its flow comes from the bridge line
@@ -39,6 +54,7 @@ scale from there.
 
 ## Print order
 
-`GCode::extrude_infill` prints the waves of an island before its walls. The walls of an
-overhang hang in the air as well, and the waves are what they can hold on to. Everything else
-keeps its order.
+`FillWave` marks its fills (`print_before_walls`), and `GCode::extrude_infill` prints them
+before the walls of the island. The walls of an overhang hang in the air as well, and the
+waves are what they can hold on to. Everything else keeps its order, also the straight
+bridges of the same layer.

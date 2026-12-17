@@ -9150,7 +9150,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 }
 
 // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
-// Orca: waves selects the external bridges printed as waves, which are left out otherwise.
+// Orca: waves selects the fills to print before the walls, which are left out otherwise.
 std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing, bool waves)
 {
     std::string                                   gcode;
@@ -9161,9 +9161,9 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
         if (! region.infills.empty()) {
             extrusions.clear();
             extrusions.reserve(region.infills.size());
-            const bool has_waves = is_wave_pattern(print.get_print_region(&region - &by_region.front()).config().bridge_pattern);
             for (const ExtrusionEntity *ee : region.infills)
-                if ((ee->role() == erIroning) == ironing && (has_waves && ee->role() == erBridgeInfill) == waves)
+                if ((ee->role() == erIroning) == ironing &&
+                    (ee->is_collection() && static_cast<const ExtrusionEntityCollection*>(ee)->print_before_walls) == waves)
                     extrusions.emplace_back(ee);
             if (! extrusions.empty()) {
                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());

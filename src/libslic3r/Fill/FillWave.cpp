@@ -8,6 +8,8 @@
 #include "FillBase.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
@@ -15,6 +17,14 @@
 #include "libslic3r/libslic3r.h"
 
 namespace Slic3r {
+
+void FillWave::fill_surface_extrusion(const Surface *surface, const FillParams &params, ExtrusionEntitiesPtr &out)
+{
+    const size_t first = out.size();
+    Fill::fill_surface_extrusion(surface, params, out);
+    for (size_t i = first; i < out.size(); ++ i)
+        static_cast<ExtrusionEntityCollection*>(out[i])->print_before_walls = true;
+}
 
 void FillWave::_fill_surface_single(const FillParams              &params,
                                     unsigned int                   thickness_layers,
