@@ -15,7 +15,10 @@ args = sys.argv[1:]
 assert '--runtime-file' in args, 'packaging must not download its own runtime'
 runtime = pathlib.Path(args[args.index('--runtime-file') + 1])
 assert runtime.read_bytes() == b'runtime fixture'
-assert pathlib.Path('usr/share/metainfo/com.orcaslicer.OrcaSlicer.metainfo.xml').read_text() == 'metadata fixture'
+metainfo = pathlib.Path('usr/share/metainfo/com.strataprintworks.porca.metainfo.xml').read_text()
+assert '<id>com.strataprintworks.porca</id>' in metainfo
+assert '<name>Porca</name>' in metainfo
+assert pathlib.Path('usr/share/metainfo/com.strataprintworks.porca.appdata.xml').read_text() == metainfo
 pathlib.Path('Porca-' + os.environ['FAKE_ARCH'] + '.AppImage').write_bytes(b'package fixture')
 """
 
@@ -67,13 +70,14 @@ else:
     def render(self, name):
         text = (TEMPLATES / name).read_text()
         for key, value in {"CMAKE_SOURCE_DIR": str(self.source), "SLIC3R_APP_KEY": "OrcaSlicer",
-                           "SLIC3R_APP_CMD": "orca-slicer", "SLIC3R_APP_DISPLAY_NAME": "Porca", "SoftFever_VERSION": "test"}.items():
+                           "SLIC3R_APP_CMD": "orca-slicer", "SLIC3R_APP_DISPLAY_NAME": "Porca",
+                           "PORCA_VERSION": "test", "SoftFever_VERSION": "2.5.0"}.items():
             text = text.replace("@" + key + "@", value)
         return text
 
     def package(self, name, env):
         appdir = self.build / name
-        image = appdir / "resources/images/OrcaSlicer_192px.png"
+        image = appdir / "resources/images/Porca_192px.png"
         image.parent.mkdir(parents=True)
         image.write_bytes(b"icon fixture")
         (appdir / "orca-slicer").write_bytes(b"application fixture")
@@ -93,8 +97,9 @@ else:
                     result, appdir = self.package(arch + str(iteration), env)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                     self.assertEqual((appdir / "Porca_Linux_Vtest.AppImage").read_bytes(), b"package fixture")
-                    desktop = (appdir / "com.orcaslicer.OrcaSlicer.desktop").read_text()
+                    desktop = (appdir / "com.strataprintworks.porca.desktop").read_text()
                     self.assertIn("Name=Porca\n", desktop)
+                    self.assertIn("Icon=Porca\n", desktop)
                 urls = (self.root / "downloads").read_text().splitlines()
                 self.assertEqual(sum(url.endswith("runtime-" + arch) for url in urls), 1)
                 self.assertEqual(sum(url.endswith("appimagetool-" + arch + ".AppImage") for url in urls), 1)
