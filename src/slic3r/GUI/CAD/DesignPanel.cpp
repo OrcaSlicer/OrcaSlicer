@@ -5513,6 +5513,7 @@ bool DesignPanel::extrude_uses_loop() const
         && m_extrude_sketch_ref >= 0
         && m_extrude_sketch_ref == m_viewport->loop_pick_feature()
         && m_extrude_sketch_ref < int(m_doc.features.size())
+        && m_doc.features[m_extrude_sketch_ref].imported_regions.empty()   // Text/SVG: always the whole sketch
         && !m_viewport->selected_loop_entities().empty();
 }
 
@@ -12102,6 +12103,18 @@ void DesignPanel::refresh_preview()
     sync_body_xform();
 
     CadFeature   cand = build_candidate(m_active);
+    // Choosing Cut points a sketch into the material; the Flip box is the user's afterwards.
+    if (m_active == Tool::Extrude) {
+        const int mode = m_mode->GetSelection();
+        if (mode == 2 && m_extrude_mode_seen != 2 && (m_extrude_mode_seen >= 0 || m_edit_index < 0) && cand.extrude_src_face < 0) {
+            std::function<bool(const CadFeature&)> builds;
+            if (m_edit_index >= 0)
+                builds = [this](const CadFeature& f) { CadDocument tmp = m_doc; return tmp.replace_feature(m_edit_index, f); };
+            cand.flip = m_doc.default_cut_flip(cand, builds);
+            m_flip->SetValue(cand.flip);
+        }
+        m_extrude_mode_seen = mode;
+    }
     TriangleMesh mesh;
     std::string  err;
     bool         ok = false;
@@ -12419,6 +12432,7 @@ void DesignPanel::open_tool(Tool t)
         // never silently fused into something they do not touch. Engraving art onto a face
         // still defaults to Cut. (Edit-mode keeps the feature's stored mode, set below.)
         m_extrude_auto_body = -1;
+        m_extrude_mode_seen = -1;
         if (m_edit_index < 0) {
             const bool on_face_import =
                 m_extrude_sketch_ref >= 0 && m_extrude_sketch_ref < int(m_doc.features.size())
