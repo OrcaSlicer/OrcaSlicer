@@ -9,8 +9,8 @@ The method is the wave overhang of Janis A. Andersons, which builds on the arc o
 Steven McCulloch. The code is adapted from
 [OrcaSlicer-WaveOverhangs](https://github.com/dennisklappe/OrcaSlicer-WaveOverhangs) by
 Dennis Klappe, where waves are a mode of the walls with settings of its own. Here they are a
-fill like any other, so the surface, its anchors over the layer below, its speed, flow ratio,
-density and cooling are those of every external bridge.
+fill like any other, so the surface, its anchors over the layer below, its flow ratio,
+density and cooling are those of every external bridge. Only the speed has its own setting.
 
 ## The lines
 
@@ -51,6 +51,10 @@ width and not from the layer, as with thick bridges. Lines only hold on to each 
 they lie closer than they are wide. At 100 % bridge density and flow a 0.4 mm line gets
 0.15 mm³ per mm every 0.35 mm, the values of the wave overhang research, and other widths
 scale from there.
+
+Waves need far less speed than straight bridges, and Auto can print both on one layer, so
+they have a speed of their own (`wave_bridge_speed`), by default a share of the external
+bridge speed. With volumetric speeds it is the same share of the speed those give.
 
 ## Print order
 

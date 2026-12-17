@@ -220,7 +220,8 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"gap_infill_speed", "", 14},
        {"gap_infill_volumetric_flow", "", 14},
        {"internal_bridge_speed", "", 15},
-       {"internal_bridge_volumetric_flow", "", 15}}}};
+       {"internal_bridge_volumetric_flow", "", 15},
+       {"wave_bridge_speed", "", 16}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {

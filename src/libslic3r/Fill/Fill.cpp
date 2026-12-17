@@ -1173,7 +1173,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				params.role_flow_ratio = 1.;
                 const size_t role_extruder_id = layer.get_extruder_id(params.extruder);
                 if (params.extrusion_role == erBridgeInfill) {
-                    params.role_speed = region_config.bridge_speed.get_at(role_extruder_id);
+                    params.role_speed = is_wave_pattern(params.pattern) ? region_config.get_abs_value_at("wave_bridge_speed", role_extruder_id) :
+                                                                          region_config.bridge_speed.get_at(role_extruder_id);
                     params.role_volumetric_flow = region_config.bridge_volumetric_flow.get_at(role_extruder_id);
                 } else if (params.extrusion_role == erInternalBridgeInfill) {
                     params.role_speed = region_config.get_abs_value_at("internal_bridge_speed", role_extruder_id);
