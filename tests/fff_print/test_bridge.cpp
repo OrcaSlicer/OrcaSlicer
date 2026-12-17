@@ -595,6 +595,49 @@ TEST_CASE("Global fill prints the lines of a bridge in one sweep across its hole
     CHECK(steps_back(true) == 0);
 }
 
+TEST_CASE("One-way Rectilinear prints each bridge line on its own, from the same side", "[Bridge]")
+{
+    // The lines along Y of a bridge with a hole, in the order they print.
+    auto bridge_lines = [](const char *pattern) {
+        DynamicPrintConfig config = bridge_fill_config(pattern);
+        config.set_deserialize_strict({ { "bridge_angle", 90 } });
+        Print print;
+        roofed_frame(print, config, true);
+        const LayerRegion *roof = roof_region(print);
+        REQUIRE(roof != nullptr);
+        std::vector<Lines> paths;
+        for_each_extrusion_path(roof->fills, [&paths](const ExtrusionPath &path) {
+            if (path.role() == erBridgeInfill)
+                paths.emplace_back(path.polyline.to_polyline().lines());
+        });
+        return paths;
+    };
+    auto length = [](const std::vector<Lines> &paths) {
+        double sum = 0.;
+        for (const Lines &lines : paths)
+            for (const Line &line : lines)
+                if (std::abs(line.b.x() - line.a.x()) < SCALED_EPSILON)
+                    sum += unscale<double>(line.length());
+        return sum;
+    };
+
+    const std::vector<Lines> paths = bridge_lines("onewayrectilinear");
+    REQUIRE(paths.size() > 40);
+    const bool   up    = paths.front().front().b.y() > paths.front().front().a.y();
+    const bool   right = paths.back().front().a.x() > paths.front().front().a.x();
+    for (size_t i = 0; i < paths.size(); ++ i) {
+        REQUIRE(paths[i].size() == 1);
+        const Line &line = paths[i].front();
+        CHECK(std::abs(line.b.x() - line.a.x()) < SCALED_EPSILON);
+        CHECK((line.b.y() > line.a.y()) == up);
+        // Each beside the one before it, also across the hole.
+        if (i > 0)
+            CHECK((right ? line.a.x() - paths[i - 1].front().a.x() : paths[i - 1].front().a.x() - line.a.x()) > - SCALED_EPSILON);
+    }
+    // They are the lines of Rectilinear.
+    CHECK_THAT(length(paths), Catch::Matchers::WithinRel(length(bridge_lines("rectilinear")), 0.03));
+}
+
 TEST_CASE("The bridge fill settings change only the external bridges", "[Bridge]")
 {
     // The volume of the fills of each role on each layer, and whether they keep their order.
@@ -616,6 +659,7 @@ TEST_CASE("The bridge fill settings change only the external bridges", "[Bridge]
     CHECK(other_fills(bridge_fill_config("contourconcentric")) == unchanged);
     CHECK(other_fills(bridge_fill_config("spiralinset", "outward")) == unchanged);
     CHECK(other_fills(bridge_fill_config("rectilinear", "default", true)) == unchanged);
+    CHECK(other_fills(bridge_fill_config("onewayrectilinear")) == unchanged);
 }
 
 TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridge]")
@@ -829,9 +873,12 @@ TEST_CASE("The waves of a straight ledge are straight lines", "[Bridge]")
     CHECK(lines > 50);
 }
 
-TEST_CASE("Retractions do not wipe over the lines of a wave", "[Bridge]")
+TEST_CASE("Retractions do not wipe over bridge lines that print one by one", "[Bridge]")
 {
-    DynamicPrintConfig config = bridge_fill_config("wave");
+    const char *pattern = GENERATE("wave", "onewayrectilinear");
+    CAPTURE(pattern);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern);
     config.set_deserialize_strict({ { "wipe", "1" }, { "wipe_distance", "2" }, { "retraction_length", "0.8" }, { "retraction_minimum_travel", "1" },
                                     { "reduce_infill_retraction", 0 } });
     Print print;
@@ -842,9 +889,9 @@ TEST_CASE("Retractions do not wipe over the lines of a wave", "[Bridge]")
     REQUIRE(layer != std::string::npos);
     const size_t      bridge = text.find(";TYPE:Bridge", layer);
     REQUIRE(bridge != std::string::npos);
-    const std::string waves  = text.substr(bridge, text.find(";TYPE:", bridge + 1) - bridge);
-    // The waves retract, and the rest of the print wipes.
-    CHECK(waves.find("G1 E-") != std::string::npos);
-    CHECK(waves.find("WIPE_START") == std::string::npos);
+    const std::string lines  = text.substr(bridge, text.find(";TYPE:", bridge + 1) - bridge);
+    // The lines retract, and the rest of the print wipes.
+    CHECK(lines.find("G1 E-") != std::string::npos);
+    CHECK(lines.find("WIPE_START") == std::string::npos);
     CHECK(text.find("WIPE_START") != std::string::npos);
 }

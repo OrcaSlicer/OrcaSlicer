@@ -1106,7 +1106,8 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.global_fill = true;
                     else if (params.fill_order == SurfaceFillOrder::Default)
                         params.fill_order = params.pattern == ipContourConcentric ? SurfaceFillOrder::Inward : SurfaceFillOrder::Outward;
-                }
+                } else if (params.pattern == ipOneWayRectilinear)
+                    params.global_fill = true;
                 // Orca: apply fill multiline only for sparse infill
                 params.multiline = params.extrusion_role == erInternalInfill ? int(region_config.fill_multiline) : 1;
                 // Orca: resolved, so the regions printing the same paths share a fill.
@@ -1202,8 +1203,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 		            } else
 		                params.spacing = params.flow.spacing();
 		            // Don't limit anchor length for solid or bridging infill.
-		            params.anchor_length = 1000.f;
-					params.anchor_length_max = 1000.f;
+		            // Orca: except for lines that print on their own.
+		            params.anchor_length = params.pattern == ipOneWayRectilinear ? 0.f : 1000.f;
+					params.anchor_length_max = params.anchor_length;
 		        } else {
 					// Internal infill. Calculating infill line spacing independent of the current layer height and 1st layer status,
 					// so that internall infill will be aligned over all layers of the current region.
@@ -1724,6 +1726,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipOctagramSpiral:
         case ipWave:
         case ipWaveZigZag:
+        case ipOneWayRectilinear:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;

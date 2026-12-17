@@ -69,4 +69,5 @@ waves are what they can hold on to. Everything else keeps its order, also the st
 bridges of the same layer.
 
 A retraction after a wave line never wipes. The wipe would go back along the line, which is
-still soft and has nothing below it.
+still soft and has nothing below it. The same goes for the lines of every other bridge printed
+in a fixed order, such as those of One-way Rectilinear.
