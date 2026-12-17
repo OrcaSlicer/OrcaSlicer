@@ -279,10 +279,13 @@ TEST_CASE("The overhang view value follows the selected unit and is absent witho
 
 namespace {
 
-// A comment line holding `tag` in the current dialect, as GCode.cpp writes it.
+// The tag family of a processor these tests do not give a machine.
+constexpr bool bambu_tags = true;
+
+// A comment line holding `tag`, as GCode.cpp writes it for such a processor.
 std::string tag_line(Slic3r::GCodeProcessor::ETags tag, const std::string &value)
 {
-    return ";" + Slic3r::GCodeProcessor::reserved_tag(tag) + value + "\n";
+    return ";" + Slic3r::GCodeProcessor::reserved_tag(tag, bambu_tags) + value + "\n";
 }
 
 // The processor's result for G-code written for the default printer, timed as for an export.
@@ -372,7 +375,7 @@ TEST_CASE("A line overhang profile becomes one preview piece per run", "[GCodeVi
     GCodeProcessor processor;
     const Slic3r::GCodeProcessorResult &result = processed(processor, start +
         tag_line(GCodeProcessor::ETags::Overhang_Line, "4,0,0*3,100") + "G1 X8 E1 ;" +
-        GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line_Apply) + "\n");
+        GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line_Apply, bambu_tags) + "\n");
     REQUIRE(result.overhang_line_profiles.size() == 1);
     const std::vector<PathVertex> vertices = preview_vertices(result);
     // the piece over the bridging cell, and the phantom vertex in front of it

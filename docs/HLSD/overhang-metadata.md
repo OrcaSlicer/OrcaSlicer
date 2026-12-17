@@ -48,7 +48,9 @@ bead or 0.1 mm apart, whichever is more, for every role.
 ## G-code tags
 
 Both tag dialects are supported: `; OVERHANG: ` for Bambu-style G-code, `;OVERHANG:` for the others
-(`GCodeProcessor::Reserved_Tags` and `Reserved_Tags_compatible`).
+(`GCodeProcessor::Reserved_Tags` and `Reserved_Tags_compatible`). Each side uses the dialect of its own printer: the
+generator writes the one of its G-code writer, the pressure equalizer is given the same one, and a processor reads the
+one of its machine.
 
 - `OVERHANG: <percentage>`: the scalar value of the following moves, rounded to one decimal and written without
   trailing zeros (`50`, `12.5`), when it changes and again on entering each measured role. A move with a profile

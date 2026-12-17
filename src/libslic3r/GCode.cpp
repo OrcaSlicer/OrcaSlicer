@@ -3596,7 +3596,7 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
         m_spiral_vase = make_unique<SpiralVase>(print.config());
 
     if (print.config().max_volumetric_extrusion_rate_slope.value > 0){
-        m_pressure_equalizer = make_unique<PressureEqualizer>(print.config(), print.config().gcode_overhangs.value);
+        m_pressure_equalizer = make_unique<PressureEqualizer>(print.config(), print.config().gcode_overhangs.value, m_writer.is_bbl_printers());
     		m_enable_extrusion_role_markers = (bool)m_pressure_equalizer;
     } else
 	    m_enable_extrusion_role_markers = false;
@@ -10213,7 +10213,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         const float z_distance = m_layer != nullptr && overhang_support_layer != nullptr ?
             static_cast<float>(std::max(0.0, m_layer->slice_z - overhang_support_layer->slice_z)) : 0.0f;
         if (std::abs(z_distance - m_last_overhang_z_distance) > EPSILON) {
-            sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Z_Distance).c_str(), z_distance);
+            sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Z_Distance, m_writer.is_bbl_printers()).c_str(), z_distance);
             gcode += buf;
             m_last_overhang_z_distance = z_distance;
         }
@@ -10230,7 +10230,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         if (std::abs(percentage - m_last_overhang_percentage) <= 0.01f)
             return;
         char overhang_buf[64];
-        sprintf(overhang_buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang).c_str(), percentage);
+        sprintf(overhang_buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, m_writer.is_bbl_printers()).c_str(), percentage);
         gcode += overhang_buf;
         m_last_overhang_percentage = percentage;
     };
@@ -10246,7 +10246,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             return false;
         constexpr size_t chunk_length = 96;
         for (size_t offset = 0; offset < profile.size();) {
-            gcode += ";" + GCodeProcessor::reserved_tag(tag) + std::to_string(profile.size()) + "," + std::to_string(offset);
+            gcode += ";" + GCodeProcessor::reserved_tag(tag, m_writer.is_bbl_printers()) + std::to_string(profile.size()) + "," + std::to_string(offset);
             for (size_t length = 0; length < chunk_length && offset < profile.size();) {
                 const size_t run_end = size_t(std::find_if(profile.begin() + offset, profile.end(),
                     [&](float p) { return p != profile[offset]; }) - profile.begin());
@@ -10280,7 +10280,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     auto bind_overhang_profile = [&](bool has_profile, GCodeProcessor::ETags marker) {
         if (has_profile) {
             assert(!gcode.empty() && gcode.back() == '\n');
-            gcode.insert(gcode.size() - 1, " ;" + GCodeProcessor::reserved_tag(marker));
+            gcode.insert(gcode.size() - 1, " ;" + GCodeProcessor::reserved_tag(marker, m_writer.is_bbl_printers()));
         }
     };
     

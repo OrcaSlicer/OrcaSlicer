@@ -10,8 +10,8 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCode/PressureEqualizer.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
-#include "libslic3r/Utils.hpp"
 
 #include <cstddef>
 #include <limits>
@@ -24,20 +24,22 @@ using namespace Slic3r;
 
 namespace {
 
-// A comment line holding `tag` and its value, as the G-code generator writes it in the active tag dialect.
-std::string tag_line(GCodeProcessor::ETags tag, const std::string &value)
+// The helpers below write and read the tags of a printer that is not a Bambu one unless `bbl_tags` says it is.
+
+// A comment line holding `tag` and its value, as the G-code generator writes it.
+std::string tag_line(GCodeProcessor::ETags tag, const std::string &value, bool bbl_tags = false)
 {
-    return ";" + GCodeProcessor::reserved_tag(tag) + value + "\n";
+    return ";" + GCodeProcessor::reserved_tag(tag, bbl_tags) + value + "\n";
 }
 
 // The output of an equalizer limiting the slope of the volumetric rate to `slope` mm^3/s^2 for `layer`, the last one.
-std::string equalize(double slope, bool overhang_metadata, const std::string &layer)
+std::string equalize(double slope, bool overhang_metadata, const std::string &layer, bool bbl_tags = false)
 {
     GCodeConfig config;
     config.max_volumetric_extrusion_rate_slope.value                = slope;
     config.max_volumetric_extrusion_rate_slope_segment_length.value = 2.;
     config.use_relative_e_distances.value                           = true;
-    PressureEqualizer equalizer(config, overhang_metadata);
+    PressureEqualizer equalizer(config, overhang_metadata, bbl_tags);
     // The equalizer holds a layer back until the next one comes, here the end of the print.
     const std::string output = equalizer.process_layer(LayerResult{layer, 0, false, false, false}).gcode;
     return output + equalizer.process_layer(LayerResult::make_nop_layer_result()).gcode;
@@ -77,9 +79,9 @@ double split_line_slope(bool slow_after) { return slow_after ? 20. : 1.; }
 // Lines of one cross section at 10 mm/s and 100 mm/s, the fast one marked for an overhang profile and `metadata`
 // written before it, then with `slow_after` another slow line. The equalizer never adjusts the last extrusion of a
 // segment, so a short move without an X word ends it.
-std::string split_line_layer(bool slow_after, const std::string &metadata)
+std::string split_line_layer(bool slow_after, const std::string &metadata, bool bbl_tags = false)
 {
-    const std::string marker = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line_Apply);
+    const std::string marker = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line_Apply, bbl_tags);
     std::string layer = ";_EXTRUSION_ROLE:" + std::to_string(int(erSolidInfill)) + "\n"
         "G1 X0 Y0 F6000\n"
         "G1 E1 F2400\n"
@@ -100,7 +102,7 @@ std::string split_line_layer(bool slow_after, const std::string &metadata)
 }
 
 // How many pieces the fast line of split_line_layer() was written as, and how many of them carry the marker.
-std::pair<size_t, size_t> fast_line_pieces(const std::string &output, bool slow_after)
+std::pair<size_t, size_t> fast_line_pieces(const std::string &output, bool slow_after, bool bbl_tags = false)
 {
     const double fast_end = split_line_end(slow_after);
     std::pair<size_t, size_t> pieces{0, 0};
@@ -109,7 +111,7 @@ std::pair<size_t, size_t> fast_line_pieces(const std::string &output, bool slow_
         if (!line.cmd_is("G1") || !line.has_e() || !line.has_x() || line.x() <= 10. + EPSILON || line.x() > fast_end + EPSILON)
             return;
         ++pieces.first;
-        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply))
+        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply, bbl_tags))
             ++pieces.second;
     });
     return pieces;
@@ -177,14 +179,12 @@ TEST_CASE("Overhang metadata comments leave the equalized commands unchanged", "
 {
     const bool bbl_printer = GENERATE(false, true);
     CAPTURE(bbl_printer);
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = bbl_printer;
     using ETags = GCodeProcessor::ETags;
-    const std::string metadata = tag_line(ETags::Overhang_Z_Distance, "0.2") + tag_line(ETags::Overhang, "100") +
-        tag_line(ETags::Overhang_Line, "4,0,0*3,100") + tag_line(ETags::Overhang_Arc, "3,0,0,50,100");
-    const std::string with    = equalize(1., true, commented_layer(metadata));
-    const std::string without = equalize(1., true, commented_layer({}));
+    const std::string metadata = tag_line(ETags::Overhang_Z_Distance, "0.2", bbl_printer) +
+        tag_line(ETags::Overhang, "100", bbl_printer) + tag_line(ETags::Overhang_Line, "4,0,0*3,100", bbl_printer) +
+        tag_line(ETags::Overhang_Arc, "3,0,0,50,100", bbl_printer);
+    const std::string with    = equalize(1., true, commented_layer(metadata), bbl_printer);
+    const std::string without = equalize(1., true, commented_layer({}), bbl_printer);
     // All four lines are kept, each time they were written.
     CHECK(comment_lines_with(with, "OVERHANG") == 4u * commented_moves);
     CHECK(comment_lines_with(without, "OVERHANG") == 0u);
@@ -221,15 +221,12 @@ TEST_CASE("Overhang chunks stay in front of the first piece of the line they des
     const bool slow_after  = GENERATE(false, true);
     const bool bbl_printer = GENERATE(false, true);
     CAPTURE(slow_after, bbl_printer);
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
-    GCodeProcessor::s_IsBBLPrinter = bbl_printer;
     using ETags = GCodeProcessor::ETags;
     // In the order the generator writes them: the slice spacing, the scalar, then the profile it is the maximum of.
-    const std::vector<std::string> metadata = {tag_line(ETags::Overhang_Z_Distance, "0.2"),
-        tag_line(ETags::Overhang, "100"), tag_line(ETags::Overhang_Line, "4,0,0*3,100")};
+    const std::vector<std::string> metadata = {tag_line(ETags::Overhang_Z_Distance, "0.2", bbl_printer),
+        tag_line(ETags::Overhang, "100", bbl_printer), tag_line(ETags::Overhang_Line, "4,0,0*3,100", bbl_printer)};
     const std::string output = equalize(split_line_slope(slow_after), true,
-        split_line_layer(slow_after, metadata[0] + metadata[1] + metadata[2]));
+        split_line_layer(slow_after, metadata[0] + metadata[1] + metadata[2], bbl_printer), bbl_printer);
     const double fast_end = split_line_end(slow_after);
     INFO(output);
 
@@ -264,9 +261,10 @@ TEST_CASE("Overhang chunks stay in front of the first piece of the line they des
 
     // Read back after the start of a print in the line's role.
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(bbl_printer));
     processor.apply_config(FullPrintConfig());
     processor.initialize_result_moves();
-    processor.process_buffer("G90\nM83\nT0\n" + tag_line(ETags::Role, ExtrusionEntity::role_to_string(erSolidInfill)) +
+    processor.process_buffer("G90\nM83\nT0\n" + tag_line(ETags::Role, ExtrusionEntity::role_to_string(erSolidInfill), bbl_printer) +
                              "G1 Z0.2 F600\n" + output);
     processor.finalize(false);
     const GCodeProcessorResult &result = processor.get_result();

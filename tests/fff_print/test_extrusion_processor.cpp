@@ -41,6 +41,7 @@
 #include "libslic3r/Point.hpp"
 #include <cstddef>
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Config.hpp"
@@ -454,8 +455,6 @@ double shallow_ramp_fraction(const char *wall_generator, double unsupported)
     const double start = shallow_ramp_start(wall_generator);
     return (unsupported * shallow_wall_width - start) / (0.1 * shallow_wall_width - start);
 }
-// Orca: Exercise the existing 10-25% slowdown band without depending on a mild-overhang option.
-constexpr double shallow_slowed_top_offset = 0.2 * shallow_wall_width / shallow_layer_height;
 
 // A 10 x 10 x 1mm prism whose front face moves outwards by top_offset over its height,
 // while the back face remains vertical and fully supported.
@@ -496,11 +495,6 @@ TriangleMesh wavy_prism_mesh()
 }
 
 DynamicPrintConfig shallow_overhang_config(const char *wall_generator, double mild_overhang_speed)
-// Orca: Let the fixture independently toggle speed handling and optional preview metadata.
-std::string shallow_overhang_gcode(const char *wall_generator, double mild_overhang_speed, double top_offset = 0.5,
-                                   bool enable_overhang_speed = true, bool gcode_overhangs = false)
-// Orca: Share the print settings between fixed-height and adaptive-height overhang regressions.
-DynamicPrintConfig shallow_overhang_config(const char *wall_generator, bool enable_overhang_speed, bool gcode_overhangs)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
@@ -523,13 +517,12 @@ DynamicPrintConfig shallow_overhang_config(const char *wall_generator, bool enab
         {"enable_overhang_speed", "1"},
         {"allow_overhang_speedup", "1"}, // Speed-ups are opt-in, and most tests below exercise them
         {"enable_overhang_bridge_fan", "0"},
-        {"enable_overhang_speed", enable_overhang_speed ? "1" : "0"},
-        {"gcode_overhangs", gcode_overhangs ? "1" : "0"},
         {"slowdown_for_curled_perimeters", "0"},
         {"zaa_enabled", "0"},
         {"outer_wall_speed", shallow_outer_wall_speed},
         {"inner_wall_speed", shallow_outer_wall_speed},
-        {"overhang_1_4_speed", shallow_overhang_speed},
+        {"overhang_0_4_speed", mild_overhang_speed},
+        {"overhang_1_4_speed", "0"},
         {"overhang_2_4_speed", "0"},
         {"overhang_3_4_speed", "0"},
         {"overhang_4_4_speed", "0"},
@@ -550,28 +543,52 @@ std::string shallow_overhang_gcode(const char *wall_generator, double mild_overh
     return gcode(print);
 }
 
-std::vector<double> shallow_face_feed_rates(const std::string &gcode, bool overhanging_face)
+// Orca: Exercise the existing 10-25% slowdown band without depending on a mild-overhang option.
+constexpr double shallow_slowed_top_offset = 0.2 * shallow_wall_width / shallow_layer_height;
+
+// Orca: Share the print settings between fixed-height and adaptive-height overhang regressions.
+DynamicPrintConfig overhang_metadata_config(const char *wall_generator, bool enable_overhang_speed, bool gcode_overhangs)
 {
-    return outer_wall_feed_rates(gcode, [overhanging_face](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        if (line.new_Z(self) < 3. * shallow_layer_height || line.new_Z(self) > 0.9)
-            return false;
-        // The front and back faces run along X. Exclude adjoining side-wall moves,
-        // which can lie near a face while retaining the supported wall speed.
-        if (std::abs(line.dist_Y(self)) > 0.1 * std::abs(line.dist_X(self)))
-            return false;
-        const double middle_y = 0.5 * (self.y() + line.new_Y(self));
-        return overhanging_face ? middle_y < 1. : middle_y > 9.;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"nozzle_diameter", "0.2"},
+        {"initial_layer_print_height", shallow_layer_height},
+        {"layer_height", shallow_layer_height},
+        {"line_width", shallow_wall_width},
+        {"outer_wall_line_width", shallow_wall_width},
+        {"inner_wall_line_width", shallow_wall_width},
+        {"wall_loops", "1"},
+        {"wall_generator", wall_generator},
+        {"sparse_infill_density", "0%"},
+        {"top_shell_layers", "1"},
+        {"bottom_shell_layers", "1"},
+        {"detect_overhang_wall", "1"},
+        {"enable_overhang_speed", enable_overhang_speed ? "1" : "0"},
+        {"gcode_overhangs", gcode_overhangs ? "1" : "0"},
+        {"slowdown_for_curled_perimeters", "0"},
+        {"zaa_enabled", "0"},
+        {"outer_wall_speed", shallow_outer_wall_speed},
+        {"inner_wall_speed", shallow_outer_wall_speed},
+        {"overhang_1_4_speed", shallow_overhang_speed},
+        {"overhang_2_4_speed", "0"},
+        {"overhang_3_4_speed", "0"},
+        {"overhang_4_4_speed", "0"},
+        {"filament_max_volumetric_speed", "5"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
     });
+
+    return config;
 }
 
 // Orca: Let the fixture independently toggle speed handling and optional preview metadata.
-std::string shallow_overhang_gcode(const char *wall_generator, double top_offset = 0.5,
+std::string overhang_metadata_gcode(const char *wall_generator, double top_offset = 0.5,
                                   bool enable_overhang_speed = true, bool gcode_overhangs = false)
 {
     Print print;
     Model model;
     init_print({shallow_overhang_mesh(top_offset)}, print, model,
-        shallow_overhang_config(wall_generator, enable_overhang_speed, gcode_overhangs), nullptr, false);
+        overhang_metadata_config(wall_generator, enable_overhang_speed, gcode_overhangs), nullptr, false);
     return gcode(print);
 }
 
@@ -595,6 +612,10 @@ std::vector<double> shallow_face_feed_rates(const std::string &gcode, bool overh
 {
     return outer_wall_feed_rates(gcode, [overhanging_face](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
         if (line.new_Z(self) < 3. * shallow_layer_height || line.new_Z(self) > 0.9)
+            return false;
+        // The front and back faces run along X. Exclude adjoining side-wall moves,
+        // which can lie near a face while retaining the supported wall speed.
+        if (std::abs(line.dist_Y(self)) > 0.1 * std::abs(line.dist_X(self)))
             return false;
         const double middle_y = 0.5 * (self.y() + line.new_Y(self));
         return overhanging_face ? middle_y < 1. : middle_y > 9.;
@@ -802,7 +823,7 @@ TEST_CASE("Printed material distinguishes supported lines from sparse infill gap
     constexpr float height = 0.2f;
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     Layer *lower = object->get_layer(0);
@@ -946,7 +967,7 @@ TEST_CASE("Infill reads the unsupported part of its cross-section where support 
     constexpr float height      = 0.2f;
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     Layer *lower = object->get_layer(0);
@@ -1014,7 +1035,7 @@ TEST_CASE("Infill cross-sections through corners and along edges of the material
     }
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     ExtrusionQualityEstimator estimator;
@@ -1075,7 +1096,7 @@ TEST_CASE("Infill cross-sections along an edge of the material below read the sa
     CAPTURE(test.name);
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     ExtrusionQualityEstimator estimator;
@@ -1109,7 +1130,7 @@ TEST_CASE("Infill cross-sections nearly along an edge of the material below cros
 {
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     ExtrusionQualityEstimator estimator;
@@ -1148,7 +1169,7 @@ TEST_CASE("Infill cross-sections crossing an edge of the material below at a gra
 {
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     ExtrusionQualityEstimator estimator;
@@ -1220,7 +1241,7 @@ TEST_CASE("Infill cross-sections are measured again a hair behind only where rou
     CAPTURE(test.name);
     Print print;
     Model model;
-    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, shallow_overhang_config("classic", false, true));
+    init_print({make_cube(6.0, 6.0, 0.4)}, print, model, overhang_metadata_config("classic", false, true));
     print.process();
     PrintObject *object = print.get_object(0);
     ExtrusionQualityEstimator estimator;
@@ -1254,7 +1275,7 @@ TEST_CASE("Sparse infill exports unsupported gaps inside unchanged model outline
     constexpr float width = 0.4f;
     std::vector<std::string> baseline;
     for (bool enabled : {false, true}) {
-        DynamicPrintConfig config = shallow_overhang_config("classic", slowdown, enabled);
+        DynamicPrintConfig config = overhang_metadata_config("classic", slowdown, enabled);
         config.set_deserialize_strict({
             {"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"},
             {"sparse_infill_density", "25%"}, {"top_shell_layers", "0"}, {"bottom_shell_layers", "1"},
@@ -1319,7 +1340,7 @@ TEST_CASE("Infill overhang coloring stays local to unsupported ends and interior
     std::vector<std::string> baseline;
     double baseline_time = 0.0;
     for (bool enabled : {false, true}) {
-        auto config = shallow_overhang_config("classic", true, enabled);
+        auto config = overhang_metadata_config("classic", true, enabled);
         config.set_deserialize_strict({{"initial_layer_print_height", "0.2"}, {"layer_height", "0.2"},
             {"gcode_comments", "0"}, {"nozzle_diameter", "0.4"}, {"line_width", "0.4"}, {"enable_arc_fitting", "0"},
             {"sparse_infill_density", "25%"}, {"top_shell_layers", "0"}, {"bottom_shell_layers", "1"}});
@@ -1395,6 +1416,7 @@ TEST_CASE("Infill overhang coloring stays local to unsupported ends and interior
         };
         check_local_colors(result);
         GCodeProcessor imported;
+        imported.set_machine(print.machine());
         imported.apply_config(FullPrintConfig());
         imported.initialize_result_moves();
         imported.process_buffer(exported);
@@ -1411,7 +1433,7 @@ TEST_CASE("Straight walls export local overhang profiles without changing comman
     constexpr float width = 0.4f;
     std::vector<std::string> baseline;
     for (bool enabled : {false, true}) {
-        auto config = shallow_overhang_config("classic", false, enabled);
+        auto config = overhang_metadata_config("classic", false, enabled);
         config.set_deserialize_strict({{"initial_layer_print_height", "0.2"}, {"layer_height", "0.2"},
             {"gcode_comments", "0"}, {"nozzle_diameter", "0.4"}, {"line_width", "0.4"}, {"enable_arc_fitting", "0"},
             {"enable_overhang_bridge_fan", "0"}, {"top_shell_layers", "0"}, {"bottom_shell_layers", "1"}});
@@ -1685,7 +1707,7 @@ TEST_CASE("Infill preview metadata preserves commands and excludes support paths
     std::vector<std::string> baseline_commands;
     GCodeProcessorResult baseline_result;
     for (bool enabled : {false, true}) {
-        DynamicPrintConfig config = shallow_overhang_config("classic", slowdown, enabled);
+        DynamicPrintConfig config = overhang_metadata_config("classic", slowdown, enabled);
         config.set_deserialize_strict({
             {"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"},
             {"line_width", width}, {"enable_support", "1"},
@@ -1787,6 +1809,7 @@ TEST_CASE("Infill preview metadata preserves commands and excludes support paths
         }
         REQUIRE(measured_moves > 0);
         GCodeProcessor imported;
+        imported.set_machine(print.machine());
         imported.apply_config(FullPrintConfig());
         imported.initialize_result_moves();
         imported.process_buffer(exported);
@@ -2019,8 +2042,8 @@ TEST_CASE("Overhang metadata leaves printer commands unchanged", "[ExtrusionProc
 {
     const bool overhang_speed = GENERATE(false, true);
     const char *wall_generator = GENERATE("classic", "arachne");
-    const std::string without_metadata = shallow_overhang_gcode(wall_generator, shallow_slowed_top_offset, overhang_speed, false);
-    const std::string with_metadata = shallow_overhang_gcode(wall_generator, shallow_slowed_top_offset, overhang_speed, true);
+    const std::string without_metadata = overhang_metadata_gcode(wall_generator, shallow_slowed_top_offset, overhang_speed, false);
+    const std::string with_metadata = overhang_metadata_gcode(wall_generator, shallow_slowed_top_offset, overhang_speed, true);
     // Orca: Ensure the enabled case really exercises variable-speed output on this branch.
     const auto slope_speeds = shallow_face_feed_rates(without_metadata, true);
     REQUIRE_FALSE(slope_speeds.empty());
@@ -2043,7 +2066,7 @@ TEST_CASE("Overhang metadata preserves printer commands across height modifier t
     std::vector<std::string> baseline_commands;
     for (bool enabled : {false, true}) {
         CAPTURE(enabled);
-        DynamicPrintConfig config = shallow_overhang_config(wall_generator, initial_slowdown, enabled);
+        DynamicPrintConfig config = overhang_metadata_config(wall_generator, initial_slowdown, enabled);
         // Orca: Disable overhang cooling so it cannot populate the cache while slowdown is disabled.
         config.set_deserialize_strict("enable_overhang_bridge_fan", "0");
         Print print;
@@ -2172,8 +2195,6 @@ TEST_CASE("Overhang metadata follows spiral and scarf linear extrusions", "[Extr
     // rewrites a move's parameters.
     const bool bbl_printer = GENERATE(false, true);
     CAPTURE(spiral_mode, bbl_printer);
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
 
     // Orca: Shearing a cylinder makes support vary around every wall while retaining geometry that
     // arc fitting would normally convert to G2/G3, so each mode must be the reason G1 is retained.
@@ -2210,14 +2231,14 @@ TEST_CASE("Overhang metadata follows spiral and scarf linear extrusions", "[Extr
     Print baseline_print;
     Model baseline_model;
     init_print({mesh}, baseline_print, baseline_model, config, nullptr, false);
-    baseline_print.is_BBL_printer() = bbl_printer;
+    baseline_print.set_machine(Machine::from_bambu_flag(bbl_printer));
     const std::string baseline = gcode(baseline_print);
 
     config.set_deserialize_strict("gcode_overhangs", "1");
     Print print;
     Model model;
     init_print({mesh}, print, model, config, nullptr, false);
-    print.is_BBL_printer() = bbl_printer;
+    print.set_machine(Machine::from_bambu_flag(bbl_printer));
     print.set_status_silent();
     print.process();
     ScopedTemporaryFile file(".gcode");
@@ -2272,7 +2293,7 @@ TEST_CASE("Fitted cylindrical walls keep zero overhang on identical layers", "[E
     const bool arc_fitting = GENERATE(false, true);
     const char *wall_generator = GENERATE("classic", "arachne");
     CAPTURE(arc_fitting, wall_generator);
-    DynamicPrintConfig config = shallow_overhang_config(wall_generator, false, true);
+    DynamicPrintConfig config = overhang_metadata_config(wall_generator, false, true);
     config.set_deserialize_strict({{"enable_arc_fitting", arc_fitting ? "1" : "0"}, {"resolution", "0.012"},
         {"enable_overhang_bridge_fan", "0"}, {"wall_loops", "3"}});
     // Orca: Supply a complete nozzle definition for the exporter's hardware validation.
@@ -2318,7 +2339,7 @@ TEST_CASE("Fitted cylindrical walls keep zero overhang on identical layers", "[E
 TEST_CASE("Overhang reference spacing follows variable layer heights", "[ExtrusionProcessor][Overhang][Regression]")
 {
     const bool enabled = GENERATE(false, true);
-    DynamicPrintConfig config = shallow_overhang_config("classic", false, enabled);
+    DynamicPrintConfig config = overhang_metadata_config("classic", false, enabled);
     // Orca: File import also validates nozzle hardness. Recreate the nullable enum from its definition
     // (static defaults lack its name map), and avoid relying on installed nozzle-hardness resources.
     config.erase("nozzle_type");
@@ -2391,7 +2412,7 @@ TEST_CASE("Overhang reference spacing follows variable layer heights", "[Extrusi
 // immediate model layer and prove that metadata remains enabled after the raft boundary.
 TEST_CASE("Object layers directly over a raft exclude overhang estimates", "[ExtrusionProcessor][Overhang][Regression]")
 {
-    DynamicPrintConfig config = shallow_overhang_config("classic", false, true);
+    DynamicPrintConfig config = overhang_metadata_config("classic", false, true);
     config.set_deserialize_strict({{"enable_support", "1"}, {"raft_layers", "1"},
         {"enable_overhang_bridge_fan", "0"}});
     // Orca: Supply the complete nozzle definition required while exporting the processed print.
@@ -2479,9 +2500,9 @@ TEST_CASE("Overhang preview metadata is optional and independent of overhang spe
 
     constexpr double ten_percent_top_offset = 0.1 * shallow_wall_width / shallow_layer_height;
     const std::vector<float> disabled_percentages = overhang_percentages(
-        shallow_overhang_gcode(wall_generator, ten_percent_top_offset, false, false));
+        overhang_metadata_gcode(wall_generator, ten_percent_top_offset, false, false));
     const std::vector<float> percentages = overhang_percentages(
-        shallow_overhang_gcode(wall_generator, ten_percent_top_offset, false, true));
+        overhang_metadata_gcode(wall_generator, ten_percent_top_offset, false, true));
 
     REQUIRE(disabled_percentages.empty());
     REQUIRE_FALSE(percentages.empty());
@@ -2489,6 +2510,33 @@ TEST_CASE("Overhang preview metadata is optional and independent of overhang spe
         return percentage >= 0.f && percentage <= GCodeProcessor::MAX_OVERHANG_PERCENTAGE;
     }));
     REQUIRE(std::any_of(percentages.begin(), percentages.end(), [](float percentage) { return std::abs(percentage - 10.f) <= 0.2f; }));
+}
+
+// A move that extrudes nothing, such as the inward move before an outer wall's seam, has no bead to measure. Adaptive
+// pressure advance tells a travel from an extrusion by the letter E anywhere on its G1 line, so an overhang marker on
+// a travel would turn it into an extrusion.
+TEST_CASE("Overhang metadata leaves moves that extrude nothing unmarked", "[ExtrusionProcessor][Overhang][Regression]")
+{
+    DynamicPrintConfig config = overhang_metadata_config("classic", false, true);
+    config.set_deserialize_strict({{"wall_loops", "2"}, {"wipe_before_external_loop", "1"}, {"gcode_comments", "1"}});
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh()}, print, model, config, nullptr, false);
+    const std::string exported = gcode(print);
+    size_t inward_moves = 0;
+    std::vector<std::string> marked;
+    GCodeReader reader;
+    reader.parse_buffer(exported, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (!(line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3")) || line.has_e())
+            return;
+        if (line.comment().find("move inwards before retraction/seam") != std::string_view::npos)
+            ++inward_moves;
+        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply, print.is_BBL_printer()) ||
+            GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Arc_Apply, print.is_BBL_printer()))
+            marked.emplace_back(line.raw());
+    });
+    REQUIRE(inward_moves > 0);
+    CHECK(marked.empty());
 }
 
 TEST_CASE("Mild overhang speed is interpolated from the supported wall speed", "[ExtrusionProcessor][Regression]")
@@ -3309,31 +3357,6 @@ TEST_CASE("Walls raised by resonance avoidance are not sped up", "[ExtrusionProc
     REQUIRE_FALSE(feed_rates.empty());
     for (double feed_rate : feed_rates)
         CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(120., 0.1));
-// A move that extrudes nothing, such as the inward move before an outer wall's seam, has no bead to measure. Adaptive
-// pressure advance tells a travel from an extrusion by the letter E anywhere on its G1 line, so an overhang marker on
-// a travel would turn it into an extrusion.
-TEST_CASE("Overhang metadata leaves moves that extrude nothing unmarked", "[ExtrusionProcessor][Overhang][Regression]")
-{
-    DynamicPrintConfig config = shallow_overhang_config("classic", false, true);
-    config.set_deserialize_strict({{"wall_loops", "2"}, {"wipe_before_external_loop", "1"}, {"gcode_comments", "1"}});
-    Print print;
-    Model model;
-    init_print({shallow_overhang_mesh()}, print, model, config, nullptr, false);
-    const std::string exported = gcode(print);
-    size_t inward_moves = 0;
-    std::vector<std::string> marked;
-    GCodeReader reader;
-    reader.parse_buffer(exported, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
-        if (!(line.cmd_is("G1") || line.cmd_is("G2") || line.cmd_is("G3")) || line.has_e())
-            return;
-        if (line.comment().find("move inwards before retraction/seam") != std::string_view::npos)
-            ++inward_moves;
-        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply) ||
-            GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Arc_Apply))
-            marked.emplace_back(line.raw());
-    });
-    REQUIRE(inward_moves > 0);
-    CHECK(marked.empty());
 }
 
 // The slope's top edge falls mid layer, so the first layer above it still stands 0.179mm proud of the layer
@@ -4236,7 +4259,7 @@ struct OverhangExportVariant
 // The shallow prism exported with overhang speed on, the variant's settings and overhang metadata on or off.
 std::string shallow_overhang_variant_gcode(const OverhangExportVariant &variant, bool gcode_overhangs)
 {
-    DynamicPrintConfig config = shallow_overhang_config("classic", true, gcode_overhangs);
+    DynamicPrintConfig config = overhang_metadata_config("classic", true, gcode_overhangs);
     // Comments stay off unless the variant turns them on. init_print turns them on, so the config is applied again.
     config.set_deserialize_strict("gcode_comments", "0");
     for (const auto &[key, value] : variant.settings)
@@ -4252,7 +4275,7 @@ std::string shallow_overhang_variant_gcode(const OverhangExportVariant &variant,
     Model model;
     init_print(std::move(meshes), print, model, config, nullptr, false);
     print.apply(model, config);
-    print.is_BBL_printer() = variant.bbl_printer;
+    print.set_machine(Machine::from_bambu_flag(variant.bbl_printer));
     return gcode(print);
 }
 
@@ -4285,19 +4308,20 @@ std::vector<std::string> comparable_gcode_lines(const std::string &gcode)
     return lines;
 }
 
-// The lines without what overhang metadata adds in the active tag dialect: its comment lines, the markers binding a
-// profile to its move, and the option's own value in the config block. The pressure equalizer writes a line it
-// rewrites with no space before its comment, so a marker may also follow the last parameter directly.
-std::vector<std::string> without_overhang_metadata(const std::vector<std::string> &lines)
+// The lines without what overhang metadata adds in the tag dialect of a Bambu printer, or of any other if `bbl_tags` is
+// false: its comment lines, the markers binding a profile to its move, and the option's own value in the config block.
+// The pressure equalizer writes a line it rewrites with no space before its comment, so a marker may also follow the
+// last parameter directly.
+std::vector<std::string> without_overhang_metadata(const std::vector<std::string> &lines, bool bbl_tags)
 {
     using ETags = GCodeProcessor::ETags;
     std::vector<std::string> comments;
     for (const ETags tag : {ETags::Overhang, ETags::Overhang_Z_Distance, ETags::Overhang_Line, ETags::Overhang_Arc})
-        comments.push_back(";" + GCodeProcessor::reserved_tag(tag));
+        comments.push_back(";" + GCodeProcessor::reserved_tag(tag, bbl_tags));
     std::vector<std::string> markers;
     for (const ETags tag : {ETags::Overhang_Line_Apply, ETags::Overhang_Arc_Apply}) {
-        markers.push_back(" ;" + GCodeProcessor::reserved_tag(tag));
-        markers.push_back(";" + GCodeProcessor::reserved_tag(tag));
+        markers.push_back(" ;" + GCodeProcessor::reserved_tag(tag, bbl_tags));
+        markers.push_back(";" + GCodeProcessor::reserved_tag(tag, bbl_tags));
     }
     std::vector<std::string> stripped;
     for (std::string line : lines) {
@@ -4349,15 +4373,12 @@ TEST_CASE("Overhang metadata adds only its own comment lines and markers to the 
         {"two objects by object", false, true, {{"print_sequence", "by object"}}},
     }));
     CAPTURE(variant.name, variant.bbl_printer);
-    const bool       was_bbl_printer = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl_printer([was_bbl_printer] { GCodeProcessor::s_IsBBLPrinter = was_bbl_printer; });
     const std::string off = shallow_overhang_variant_gcode(variant, false);
     const std::string on  = shallow_overhang_variant_gcode(variant, true);
-    // The metadata was written, and the export left the printer's tag dialect in force to strip it by.
+    // The metadata was written.
     REQUIRE(on != off);
-    REQUIRE(GCodeProcessor::s_IsBBLPrinter == variant.bbl_printer);
     const std::vector<std::string> off_lines = comparable_gcode_lines(off);
-    const std::vector<std::string> on_lines  = without_overhang_metadata(comparable_gcode_lines(on));
+    const std::vector<std::string> on_lines  = without_overhang_metadata(comparable_gcode_lines(on), variant.bbl_printer);
     const auto [on_line, off_line] =
         std::mismatch(on_lines.begin(), on_lines.end(), off_lines.begin(), off_lines.end());
     const auto text = [](std::vector<std::string>::const_iterator line, const std::vector<std::string> &lines) {
@@ -4385,7 +4406,7 @@ TEST_CASE("Overhang metadata measures each object against its own layers", "[Ext
     constexpr double cube_x    = 60.;
     TriangleMesh     cube_mesh = make_cube(10., 10., 1.);
     cube_mesh.translate(float(cube_x), 0.f, 0.f);
-    DynamicPrintConfig config = shallow_overhang_config("classic", false, true);
+    DynamicPrintConfig config = overhang_metadata_config("classic", false, true);
     config.set_deserialize_strict("print_sequence", sequence);
     // Export validates nozzle hardness, so provide the complete nullable nozzle enum.
     config.erase("nozzle_type");
@@ -4427,11 +4448,12 @@ TEST_CASE("Overhang metadata measures each object against its own layers", "[Ext
 // it lies 0.02 mm over the one below, so exactly two spacings are written.
 TEST_CASE("Overhang metadata writes a value only when it changes", "[ExtrusionProcessor][Overhang][Regression]")
 {
-    const std::string exported = shallow_overhang_gcode("classic", 0.5, false, true);
+    const std::string exported = overhang_metadata_gcode("classic", 0.5, false, true);
     using ETags = GCodeProcessor::ETags;
-    const std::string role_tag       = ";" + GCodeProcessor::reserved_tag(ETags::Role);
-    const std::string scalar_tag     = ";" + GCodeProcessor::reserved_tag(ETags::Overhang);
-    const std::string z_distance_tag = ";" + GCodeProcessor::reserved_tag(ETags::Overhang_Z_Distance);
+    // overhang_metadata_gcode() prints for a printer that is not a Bambu one.
+    const std::string role_tag       = ";" + GCodeProcessor::reserved_tag(ETags::Role, false);
+    const std::string scalar_tag     = ";" + GCodeProcessor::reserved_tag(ETags::Overhang, false);
+    const std::string z_distance_tag = ";" + GCodeProcessor::reserved_tag(ETags::Overhang_Z_Distance, false);
     const auto starts_with = [](const std::string &line, const std::string &tag) {
         return line.compare(0, tag.size(), tag) == 0;
     };
@@ -4461,7 +4483,7 @@ TEST_CASE("Overhang metadata writes a value only when it changes", "[ExtrusionPr
 // against the missing layer below, its walls would read as unsupported.
 TEST_CASE("Extrusions on the first layer read no overhang", "[ExtrusionProcessor][Overhang][Regression]")
 {
-    DynamicPrintConfig config = shallow_overhang_config("classic", false, true);
+    DynamicPrintConfig config = overhang_metadata_config("classic", false, true);
     // Export validates nozzle hardness, so provide the complete nullable nozzle enum.
     config.erase("nozzle_type");
     config.set_deserialize_strict({{"nozzle_type", "stainless_steel"}, {"nozzle_hrc", "20"}});
