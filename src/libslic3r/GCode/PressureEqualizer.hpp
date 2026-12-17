@@ -28,8 +28,9 @@ class PressureEqualizer
 public:
     PressureEqualizer() = delete;
     // Orca: `overhang_metadata` says whether the G-code carries overhang metadata comments, which then stay out of the
-    // look-back windows. Without it, comments that look like them are ordinary lines.
-    explicit PressureEqualizer(const Slic3r::GCodeConfig &config, bool overhang_metadata);
+    // look-back windows. Without it, comments that look like them are ordinary lines. `bbl_tags` picks the tag family
+    // the G-code is written with.
+    explicit PressureEqualizer(const Slic3r::GCodeConfig &config, bool overhang_metadata, bool bbl_tags);
     ~PressureEqualizer() = default;
 
     // Process a next batch of G-code lines.
@@ -189,6 +190,7 @@ private:
 
     // Orca: Whether overhang metadata comments are recognised, and those waiting for the line they precede.
     bool        m_overhang_metadata_enabled;
+    bool        m_bbl_tags;
     std::string m_overhang_metadata;
 
     // Output buffer will only grow. It will not be reallocated over and over.

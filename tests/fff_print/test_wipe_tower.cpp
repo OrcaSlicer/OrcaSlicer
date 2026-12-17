@@ -467,9 +467,10 @@ TEST_CASE("Overhang metadata resets across wipe tower toolchanges", "[WipeTower]
 
     // Every first model extrusion after a tower needs a fresh scalar tag. Only the vertical walls
     // are guaranteed to stay at 0%; infill has its own support reference and may report nonzero values.
-    const std::string &tower_end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
-    const std::string &overhang_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang);
-    const std::string &role_tag      = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
+    // slice_with_prime_tower() prints for a printer that is not a Bambu one.
+    const std::string &tower_end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, false);
+    const std::string &overhang_tag  = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, false);
+    const std::string &role_tag      = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
     bool awaiting_model_extrusion = false;
     bool saw_fresh_percentage = false;
     float percentage = 0.0f;

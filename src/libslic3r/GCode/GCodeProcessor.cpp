@@ -4719,9 +4719,9 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         }
         // Orca: Accept only finite, nonnegative spacing. Invalid tags clear a stale override, and this
         // auxiliary tag alone must not advertise overhang data when no percentages were provided.
-        if (boost::starts_with(comment, reserved_tag(ETags::Overhang_Z_Distance))) {
+        if (boost::starts_with(comment, machine_tag(ETags::Overhang_Z_Distance))) {
             float z_distance = 0.0f;
-            if (!parse_overhang_number(comment.substr(reserved_tag(ETags::Overhang_Z_Distance).size()), z_distance) ||
+            if (!parse_overhang_number(comment.substr(machine_tag(ETags::Overhang_Z_Distance).size()), z_distance) ||
                 !std::isfinite(z_distance) || z_distance < 0.0f) {
                 m_overhang_z_distance = 0.0f;
                 BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid Overhang Z distance (" << comment << ").";
@@ -4732,14 +4732,14 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         }
         // Orca: Validate a temporary value before publishing it: parsing can partially succeed, and
         // clamping alone does not reject NaN. Clear invalid readings so they cannot poison preview colors.
-        if (boost::starts_with(comment, reserved_tag(ETags::Overhang))) {
+        if (boost::starts_with(comment, machine_tag(ETags::Overhang))) {
             // Orca: A new scalar reading supersedes any pending profile from preceding metadata,
             // and starts a new line: the pieces of a split line carry no metadata between them.
             m_overhang_profile.clear();
             m_overhang_profile_samples = 0;
             m_open_overhang_line_profile = 0;
             float percentage = 0.0f;
-            if (!parse_overhang_number(comment.substr(reserved_tag(ETags::Overhang).size()), percentage) ||
+            if (!parse_overhang_number(comment.substr(machine_tag(ETags::Overhang).size()), percentage) ||
                 !std::isfinite(percentage)) {
                 m_overhang_percentage = 0.0f;
                 BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid value for Overhang (" << comment << ").";
@@ -4752,11 +4752,11 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         }
         // Uniform profiles arrive as total,offset,percentages... in ordered chunks, a run of equal cells as
         // value*count. Validate complete numbers, bounds and ordering before allowing a profile into the preview.
-        const bool arc_profile = boost::starts_with(comment, reserved_tag(ETags::Overhang_Arc));
-        if (arc_profile || boost::starts_with(comment, reserved_tag(ETags::Overhang_Line))) {
+        const bool arc_profile = boost::starts_with(comment, machine_tag(ETags::Overhang_Arc));
+        if (arc_profile || boost::starts_with(comment, machine_tag(ETags::Overhang_Line))) {
             const ETags type = arc_profile ? ETags::Overhang_Arc : ETags::Overhang_Line;
             m_open_overhang_line_profile = 0;
-            std::string_view data = comment.substr(reserved_tag(type).size());
+            std::string_view data = comment.substr(machine_tag(type).size());
             const auto next_token = [&data]() {
                 const size_t comma = data.find(',');
                 const std::string_view token = data.substr(0, comma);
@@ -5465,7 +5465,7 @@ void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::o
     }
     // The pressure equalizer and the fan mover split a G1 after the profile was written, keeping its marker on
     // every piece. Extend the profile over the collinear pieces that follow, so each renders its own cells.
-    if (new_profile || open_profile == 0 || !has_inline_tag(line.comment(), ETags::Overhang_Line_Apply))
+    if (new_profile || open_profile == 0 || !has_inline_tag(line.comment(), ETags::Overhang_Line_Apply, m_machine.is_bambu()))
         return;
     GCodeProcessorResult::OverhangLineProfile &open = m_result.overhang_line_profiles[open_profile - 1];
     const Vec3f chain = move->position - open.start;
@@ -6361,7 +6361,7 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
     // do not save the move
 }
 
-bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag)
+bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag, bool bbl_tags)
 {
     // Splitting on semicolons supports both an existing human-readable comment and an appended marker.
     const auto trim = [](std::string_view value) {
@@ -6371,7 +6371,7 @@ bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag)
             value.remove_suffix(1);
         return value;
     };
-    const std::string_view marker = trim(reserved_tag(tag));
+    const std::string_view marker = trim(reserved_tag(tag, bbl_tags));
     while (!comment.empty()) {
         const size_t separator = comment.find(';');
         if (trim(comment.substr(0, separator)) == marker)
@@ -6387,7 +6387,7 @@ GCodeProcessorResult::OverhangRuns GCodeProcessor::take_overhang_profile(const G
         return {};
     // A profile is inert until an exact standalone marker in this motion's inline comment binds it.
     const bool apply_overhang_profile = has_inline_tag(line.comment(), type == ETags::Overhang_Arc ?
-        ETags::Overhang_Arc_Apply : ETags::Overhang_Line_Apply);
+        ETags::Overhang_Arc_Apply : ETags::Overhang_Line_Apply, m_machine.is_bambu());
 
     // Feedrate-only G1 commands may be inserted between metadata and the extrusion.
     if (type == ETags::Overhang_Line && !apply_overhang_profile &&
