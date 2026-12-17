@@ -18,6 +18,7 @@
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 
