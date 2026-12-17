@@ -393,4 +393,22 @@ void CadDocument::place_on_bed(std::vector<TopoDS_Shape>& shapes) const
         if (!s.IsNull()) s = BRepBuilderAPI_Transform(s, t, true).Shape();   // copy=true: the source may be shared
 }
 
+
+std::vector<int> CadDocument::repeats_of(int feature) const
+{
+    std::vector<int> out;
+    if (feature < 0 || feature >= int(features.size())) return out;
+    const CadFeature& n = features[size_t(feature)];
+    for (int j = 0; j < feature; ++j) {
+        const CadFeature& g = features[size_t(j)];
+        if (!g.enabled || g.type != n.type) continue;
+        bool same = false;
+        if (n.type == CadFeatureType::Hole) same = repeats_hole(g, n);
+        else if (n.type == CadFeatureType::Sketch) same = repeats_sketch(g, n);
+        else if (n.type == CadFeatureType::Extrude) same = repeats_extrude(*this, j, feature);
+        if (same) out.push_back(j);
+    }
+    return out;
+}
+
 } // namespace Slic3r
