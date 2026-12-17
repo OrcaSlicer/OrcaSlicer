@@ -21,9 +21,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import checks  # noqa: E402
 from checks import Checks, reached, until  # noqa: E402
-from opcp_sim import (DEPLOYED, P1T6, before, check_deployed, connect, device_page, dialogs, error_windows,  # noqa: E402
-                      escape, event, main_lines, mark, one_request, printer_status, reported, run, sent, shaped,
-                      status, summary, told, toggles, wait_check, window_lines)
+from opcp_sim import (DEPLOYED, P1T6, before, check_deployed, connect, d_notice, device_page, dialogs,  # noqa: E402
+                      error_windows, escape, event, main_lines, mark, one_request, printer_status, quiet_window,
+                      reported, run, sent, shaped, status, summary, told, toggles, wait_check, window_lines)
 from opcp_sim import answer as reply_to  # noqa: E402
 
 TOKEN = "opcp-status-test-token"
@@ -37,6 +37,8 @@ DEPLOYED_SWITCHES = {"Auto-recover from step loss": True, "Allow Prompt Sound": 
 CLUMPING, PURIFY, PURIFY_MODE = "Nozzle Clumping Detection", "Purify Air at Print End", "purify_air_mode"
 # The purification selector's halves: "Internal Circulation" sends air_purification 1, "Exhaust" 2.
 INSIDE, OUTSIDE = (75, 13), (225, 13)
+D_HOT, D_HOT_CODE = "The chamber is too hot for the selected filament.", 50384897
+D_CHAMBER, D_CHAMBER_CODE = "Chamber temperature cannot be set while low-temperature filament is loaded.", 50384898
 t = Checks()
 check = t.check
 
@@ -58,8 +60,7 @@ def idle_error(orca):
         return
     ref, lines = shown[0]
     text = "\n".join(lines)
-    check("idle error: its text holds \"0700-8071\" and \"Unknown error.\"", "0700-8071" in text and "Unknown error." in text,
-          text)
+    check("idle error: its text holds \"Unknown error: 07008071\"", "Unknown error: 07008071" in text, text)
     check("idle error: it has no action button", not any(re.search(r"\] button ", line) for line in lines), text)
 
     since = mark(P1T6)
@@ -75,6 +76,60 @@ def idle_error(orca):
     wait_check(t, "idle error closed: /status print_error 0", lambda: status(P1T6).get("print_error") == 0)
     wait_check(t, "idle error closed: printer_status error_code 0", lambda: field("error_code")(orca) == 0)
     wait_check(t, "idle error closed: no error window", lambda: error_windows(orca) == [])
+
+
+def full_status_carries(since, code):
+    """Whether a full push_status after `since` carries print_error `code`. The simulator truncates a log payload at
+    8192 characters and a full snapshot is cut, so the early print_error field is read from the raw payload."""
+    return any(e["dir"] == "out" and e["command"] == "push_status (full)"
+               and re.search(rf'"print_error"\s*:\s*{code}\b', e["payload"]) for e in since.after())
+
+
+def zero_codes_for_report_period(orca, name, since):
+    """Checks that both error codes are 0 throughout one report period after `since`."""
+    seen = []
+
+    def held():
+        seen.append((status(P1T6).get("print_error"), field("error_code")(orca)))
+        return reported(since, 5)
+
+    wait_check(t, f"{name}: the cleared state held for one report period", held)
+    check(f"{name}: both error codes are 0 throughout", seen and all(s == (0, 0) for s in seen), seen)
+
+
+def d_status(orca):
+    since = mark(P1T6)
+    event(P1T6, "idle_error", code="0x0300D001")
+    wait_check(t, "D status: /status print_error 50384897",
+               lambda: status(P1T6).get("print_error") == D_HOT_CODE)
+    wait_check(t, "D status: printer_status error_code 50384897",
+               lambda: field("error_code")(orca) == D_HOT_CODE)
+    d_notice(t, orca, "D status: the notice", D_HOT)
+
+    report_since = mark(P1T6)
+    event(P1T6, "firmware", value="true")
+    wait_check(t, "D status: firmware back sends a full report carrying print_error 50384897",
+               lambda: full_status_carries(report_since, D_HOT_CODE),
+               seen=lambda: [e["command"] for e in report_since.after() if e["dir"] == "out"])
+    quiet_window(t, orca, "D status", since)
+
+    clear_since = mark(P1T6)
+    event(P1T6, "clear_error")
+    wait_check(t, "D status cleared: /status print_error 0", lambda: status(P1T6).get("print_error") == 0)
+    wait_check(t, "D status cleared: printer_status error_code 0", lambda: field("error_code")(orca) == 0)
+    zero_codes_for_report_period(orca, "D status cleared", clear_since)
+
+    again_since = mark(P1T6)
+    event(P1T6, "idle_error", code="0x0300D001")
+    wait_check(t, "D status raised again: /status print_error 50384897",
+               lambda: status(P1T6).get("print_error") == D_HOT_CODE)
+    wait_check(t, "D status raised again: printer_status error_code 50384897",
+               lambda: field("error_code")(orca) == D_HOT_CODE)
+    d_notice(t, orca, "D status raised again: one fresh notice", D_HOT)
+    quiet_window(t, orca, "D status raised again", again_since)
+    event(P1T6, "clear_error")
+    wait_check(t, "D status cleared again: /status print_error 0", lambda: status(P1T6).get("print_error") == 0)
+    wait_check(t, "D status cleared again: printer_status error_code 0", lambda: field("error_code")(orca) == 0)
 
 
 def cancel_code(orca):
@@ -353,6 +408,45 @@ def door_option(orca):
     close_options(orca)
 
 
+def d_reply_status(orca):
+    open_options(orca)
+    check("D door: \"Print Options\" shows \"Open Door Detection\", unchecked", door_toggle(orca)[1] is False,
+          states(orca))
+    t.equal("D door: the summary's door.config 0", door_config(), 0)
+    t.equal("D door: /status print_error 0", status(P1T6).get("print_error"), 0)
+    t.equal("D door: printer_status error_code 0", field("error_code")(orca), 0)
+    ref = door_toggle(orca)[0]
+    if ref is None:
+        close_options(orca)
+        return
+
+    event(P1T6, "reply_next", command="system.set_door_stat", result="0", err_code="0x0300D002")
+    since = mark(P1T6)
+    orca.call("widget_click", target=ref)
+    one_request(t, "D door", since, "system.set_door_stat", {"config": 1},
+                {"result": 0, "err_code": D_CHAMBER_CODE})
+    t.equal("D door: simulator door.config remains 0", door_config(), 0)
+    t.equal("D door: /status print_error remains 0", status(P1T6).get("print_error"), 0)
+    t.equal("D door: printer_status error_code remains 0", field("error_code")(orca), 0)
+    d_notice(t, orca, "D door: the notice", D_CHAMBER)
+
+    close_options(orca)
+    event(P1T6, "idle_error", code="0x0300D002")
+    wait_check(t, "D door: /status print_error 50384898",
+               lambda: status(P1T6).get("print_error") == D_CHAMBER_CODE)
+    wait_check(t, "D door: printer_status error_code 50384898",
+               lambda: field("error_code")(orca) == D_CHAMBER_CODE)
+    quiet_window(t, orca, "D door", since)
+
+    event(P1T6, "clear_error")
+    wait_check(t, "D door cleared: /status print_error 0", lambda: status(P1T6).get("print_error") == 0)
+    wait_check(t, "D door cleared: printer_status error_code 0", lambda: field("error_code")(orca) == 0)
+    open_options(orca)
+    t.equal("D door: the toggle reads checked", door_toggle(orca)[1], True)
+    t.equal("D door: simulator door.config remains 0", door_config(), 0)
+    close_options(orca)
+
+
 def body(orca, datadir):
     checks.start(orca)
     if not before(t, [P1T6]):
@@ -361,6 +455,7 @@ def body(orca, datadir):
         return
     t.scenario("The deployed state", lambda: check_deployed(t, orca, P1T6))
     t.scenario("Idle error", lambda: idle_error(orca))
+    t.scenario("D status", lambda: d_status(orca))
     t.scenario("Cancel code", lambda: cancel_code(orca))
     t.scenario("HMS", lambda: hms(orca))
     t.scenario("Firmware", lambda: firmware(orca))
@@ -368,6 +463,7 @@ def body(orca, datadir):
     t.scenario("Print options", lambda: print_options(orca))
     t.scenario("Clumping flag", lambda: clumping_flag(orca))
     t.scenario("Door option", lambda: door_option(orca))
+    t.scenario("D reply followed by matching status", lambda: d_reply_status(orca))
 
 
 if __name__ == "__main__":

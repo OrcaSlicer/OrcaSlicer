@@ -25,9 +25,9 @@ import checks  # noqa: E402
 import opcp_sim as sim  # noqa: E402
 from checks import Checks  # noqa: E402
 from orca_mcp import McpError  # noqa: E402
-from opcp_sim import (P1T6, before, check_deployed, close_dialogs, connect, device_page, dialogs, download,  # noqa: E402
-                      event, files, http, main_lines, mark, none_sent, other_windows, printer_status, run, sent,
-                      shaped, status, told, upload, wait_check, window_lines)
+from opcp_sim import (P1T6, before, check_deployed, close_dialogs, connect, d_notice, device_page, dialogs,  # noqa: E402
+                      download, event, files, http, main_lines, mark, none_sent, other_windows, printer_status,
+                      quiet_window, run, sent, shaped, status, told, upload, wait_check, window_lines)
 
 TOKEN = "opcp-files-test-token"
 CUBE = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tests", "data", "20mm_cube.obj")
@@ -421,6 +421,53 @@ def model_download(orca):
         check(f"Download {A}: the file equals the printer's", got[0] == 200 and f.read() == got[2], (got[0], len(got[2])))
 
 
+def refused_delete(orca):
+    event(P1T6, "reply_next", command="files.delete", result="-19", err_code="0x0300D001")
+    since = mark(P1T6)
+    card(orca, B, "Delete")
+    message = answer_dialog(orca, "Delete file", "Yes")
+    t.equal("refused delete: the question", message, f"Do you want to delete the file '{B}' from printer?")
+    request = one_request("refused delete", since, "files.delete", {"root": "gcodes", "path": B},
+                          {"result": -19, "err_code": 50384897})
+    d_notice(t, orca, "refused delete: the notice",
+             "The chamber is too hot for the selected filament. Command failed: -19")
+    quiet_window(t, orca, "refused delete", since)
+    t.equal("refused delete: /status print_error remains 0", status(P1T6).get("print_error"), 0)
+    t.equal("refused delete: printer_status error_code remains 0", printer_status(orca).get("error_code"), 0)
+
+    def outbound_reply():
+        if request is None:
+            return None
+        for entry in since.after():
+            if entry["dir"] == "out" and entry["command"] == "files.delete":
+                if json.loads(entry["payload"]).get("files", {}).get("sequence_id") == request.sequence_id:
+                    return entry
+        return None
+
+    reply_entry = outbound_reply()
+    check("refused delete: the delete's outbound reply is logged", reply_entry is not None,
+          [e["command"] for e in since.after() if e["dir"] == "out"])
+    if reply_entry is None:
+        return
+    refresh_since = sim.Mark(P1T6, reply_entry)
+
+    def refreshed():
+        for r in sent(refresh_since, "files.list"):
+            if r.get("root") != "gcodes":
+                continue
+            reply = sim.answer(r) or {}
+            if reply.get("result") == 0 and sorted(e.get("name") for e in reply.get("entries", [])) == FILES:
+                return r
+        return None
+
+    wait_check(t, "refused delete: a subsequent files.list for gcodes is answered 0 with the three entries",
+               refreshed, seen=lambda: [dict(r) for r in sent(refresh_since, "files.list")])
+    t.equal("refused delete: /files?root=gcodes still lists the three files and verify_job.gcode", gcodes(),
+            sorted(FILES + ["verify_job.gcode"]))
+    wait_check(t, "refused delete: the Model view's cards are the three files",
+               lambda: sorted(names(orca)) == FILES, seen=lambda: rows(orca))
+
+
 def delete(orca):
     since = mark(P1T6)
     card(orca, B, "Delete")
@@ -538,6 +585,7 @@ def body(orca, datadir):
                        ("No plate", lambda: no_plate(orca, project)),
                        ("Timelapse view", lambda: timelapse(orca)),
                        ("Download from the Model view", lambda: model_download(orca)),
+                       ("Refused delete with a D notice", lambda: refused_delete(orca)),
                        ("Delete", lambda: delete(orca)),
                        ("Folders", lambda: folders(orca)),
                        ("Timelapse delete", lambda: timelapse_delete(orca))):

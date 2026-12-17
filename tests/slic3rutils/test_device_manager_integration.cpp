@@ -1,5 +1,10 @@
 // McpTools.hpp reaches wx's MSW headers through GLCanvas3D.hpp after OCCT has hidden the USER and GDI
 // declarations they need; the Windows headers first keep them, as in test_mcp_tools.cpp.
+#include "catch2/matchers/catch_matchers.hpp"
+#include <libslic3r/CommonDefs.hpp>
+#include <slic3r/GUI/PrePrintChecker.hpp>
+#include <libslic3r/calib.hpp>
+#include <slic3r/GUI/DeviceCore/DevFirmware.h>
 #ifdef WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -24,6 +29,7 @@
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevPresetHost.h>
 #include <slic3r/GUI/DeviceManager.hpp>
+#include <slic3r/GUI/DeviceErrorDialog.hpp>
 #include <slic3r/GUI/DeviceCore/DevFilaBlackList.h>
 #include <slic3r/GUI/DeviceCore/DevFilaSystem.h>
 #include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
@@ -60,6 +66,7 @@
 #include <slic3r/Utils/NetworkAgentFactory.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
+#include <slic3r/Utils/json_diff.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -739,6 +746,62 @@ TEST_CASE("Model recognition follows the live registry and keeps Bambu legacy al
         CHECK(DevPrinterConfigUtil::resolve_printer_model_id("Bambu Lab P1P") == "C11");
     }
     CHECK(DevPrinterConfigUtil::resolve_printer_model_id("C11").empty());
+}
+
+TEST_CASE("An installed model resolves to its preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}, "BBL"},
+                                               {"Qidi-Q2", {"Qidi-Q2", "Qidi Q2"}, "Qidi"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("C11") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Bambu Lab P1P") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Qidi Q2") == "Qidi");
+}
+
+TEST_CASE("An unknown or unadvertised model has no preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}, "BBL"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("NewModel").empty());
+    // The legacy Bambu name maps to a canonical id, but that id is not installed here.
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("3DPrinter-X1").empty());
+}
+
+TEST_CASE("A model claimed by two vendors resolves to no vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"ModelX", {"ModelX"}, "VendorA"},
+                                               {"ModelX", {"ModelX"}, "VendorB"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("ModelX") == "ModelX");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("ModelX").empty());
+}
+
+TEST_CASE("A model alias shared by two vendors does not confer a vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"A-1", {"A-1", "Shared Name"}, "VendorA"},
+                                               {"B-1", {"B-1", "Shared Name"}, "VendorB"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("Shared Name").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("Shared Name").empty());
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("A-1") == "VendorA");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("B-1") == "VendorB");
+}
+
+TEST_CASE("A model registered without a vendor has no preset vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_model_id("C11") == "C11");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("C11").empty());
+}
+
+TEST_CASE("A Bambu legacy model name resolves through the installed vendor", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"BL-P002", {"BL-P002"}, "BBL"}});
+
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("3DPrinter-X1") == "BBL");
+    CHECK(DevPrinterConfigUtil::resolve_printer_vendor_id("BL-P002") == "BBL");
 }
 
 TEST_CASE("A capability report advertises its printer model without capability flags", "[DeviceManager][integration]")
@@ -1858,6 +1921,456 @@ TEST_CASE("Selecting a preset migrates only the saved name of the same printer m
     const auto& saved = config.get_local_machines().at(machine.get_dev_id());
     CHECK(saved.printer_type == expected_model);
     CHECK(saved.printer_agent_id == owner);
+}
+
+// The device page's error dialog is driven by these report transitions: the shown code
+// and the supplementary text for that code. This covers the input side; the wx dialog's
+// open/hide policy has no testable seam here.
+TEST_CASE("A non-Bambu printer error report updates the dialog's code and text", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A first error sets the code and stores the extra text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "first detail");
+
+    // Repeating the same code with new detail updates the text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"second detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "second detail");
+
+    // A new code clears the old text until the new report supplies its own.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // A full snapshot without the field clears a previously shown detail for the same code.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282,"message":"third detail"}})", false);
+    REQUIRE(p.printer.m_opcp_error_message == "third detail");
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177282}})", false);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // A non-string detail is not presented as diagnostic text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":7}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // Zero clears both the code and its text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"stale detail"}})", false);
+    REQUIRE(p.printer.m_opcp_error_message == "stale detail");
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":0,"message":"stale detail"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_opcp_error_message.empty());
+}
+
+TEST_CASE("A non-numeric printer error report keeps a visible text identity", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A string identity is not folded into a numeric code.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":"E-42","message":"door open"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "E-42");
+    CHECK(p.printer.m_opcp_error_message == "door open");
+    CHECK(p.printer.has_print_error());
+
+    // Repeating the same identity with new detail updates the text.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":"E-42","message":"door still open"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "E-42");
+    CHECK(p.printer.m_opcp_error_message == "door still open");
+
+    // A new identity clears the old detail until its own report supplies one.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":"E-43"}})", false);
+    CHECK(p.printer.m_print_error_raw == "E-43");
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // An empty string is still an identity, not "no error".
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":""}})", false);
+    CHECK(p.printer.m_print_error_raw == "\"\"");
+    CHECK(p.printer.has_print_error());
+
+    // An invalid numeric identity is shown verbatim too.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":-1}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "-1");
+
+    // A structured identity is shown as its compact JSON rather than discarded.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":{"code":"E-9"}}})", false);
+    CHECK(p.printer.m_print_error_raw == R"({"code":"E-9"})");
+
+    // A valid numeric code returns to the numeric path and drops the raw identity.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"numeric detail"}})", false);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_opcp_error_message == "numeric detail");
+
+    // Zero clears the identity.
+    p.printer.parse_json("", R"({"print":{"command":"push_status","msg":0,"print_error":0,"message":"stale"}})", false);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK_FALSE(p.printer.has_print_error());
+    CHECK(p.printer.m_opcp_error_message.empty());
+}
+
+TEST_CASE("A rejected status diff does not publish a text error identity", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id     = "integration-agent";
+    p.printer.m_print_error_raw    = "kept";
+    p.printer.m_print_error_img_id = "kept-img";
+    p.printer.m_opcp_error_message = "kept detail";
+
+    // No full snapshot has been seen, so the diff cannot be merged and is rejected.
+    const int result = p.printer.parse_json(
+        "", R"({"print":{"command":"push_status","msg":1,"print_error":"rejected","message":"rejected detail","err2":{"img_id":"rejected-img"}}})", false);
+
+    CHECK(result == -1);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "kept");
+    CHECK(p.printer.m_print_error_img_id == "kept-img");
+    CHECK(p.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("An accepted status diff moves between numeric and text error identities",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"numeric detail"}})", false) == 0);
+    REQUIRE(p.printer.print_error == 1342177281u);
+    REQUIRE(p.printer.m_opcp_error_message == "numeric detail");
+
+    // A diff can replace the code with a text identity and its own message.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":"E-7","message":"text detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw == "E-7");
+    CHECK(p.printer.m_opcp_error_message == "text detail");
+
+    // A later numeric diff with its own message returns to the numeric path
+    // without dropping that message.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"numeric diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_opcp_error_message == "numeric diff detail");
+
+    // A numeric diff that changes the code without a message clears the old text.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177283}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177283u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_opcp_error_message.empty());
+
+    // Zero clears the error.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"print_error":0}})", false) == 0);
+    CHECK(p.printer.print_error == 0u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK_FALSE(p.printer.has_print_error());
+}
+
+TEST_CASE("A raw error identity filters printer actions from the dialog", "[DeviceManager][Errors][integration]")
+{
+    using Dialog = Slic3r::GUI::DeviceErrorDialog;
+
+    const std::vector<int> numeric_actions = {
+        Dialog::STOP_PRINTING, Dialog::REMOVE_CLOSE_BTN, Dialog::OK_BUTTON};
+    CHECK(Dialog::filter_actions_for_identity(numeric_actions, true) == numeric_actions);
+
+    const std::vector<int> command_only = {Dialog::STOP_PRINTING, Dialog::REMOVE_CLOSE_BTN};
+    const std::vector<int> safe_ok      = {Dialog::OK_BUTTON};
+    CHECK(Dialog::filter_actions_for_identity(command_only, false) == safe_ok);
+
+    const std::vector<int> navigation = {Dialog::CHECK_ASSISTANT, Dialog::JUMP_TO_LIVEVIEW,
+                                         Dialog::REMOVE_CLOSE_BTN};
+    const std::vector<int> navigation_with_ok = {Dialog::CHECK_ASSISTANT, Dialog::JUMP_TO_LIVEVIEW,
+                                                 Dialog::OK_BUTTON};
+    CHECK(Dialog::filter_actions_for_identity(navigation, false) == navigation_with_ok);
+
+    const std::vector<int> with_cancel = {Dialog::CANCEL, Dialog::STOP_PRINTING,
+                                          Dialog::REMOVE_CLOSE_BTN};
+    const std::vector<int> cancel_only = {Dialog::CANCEL};
+    CHECK(Dialog::filter_actions_for_identity(with_cancel, false) == cancel_only);
+
+    const std::vector<int> rack = {Dialog::OK_JUMP_RACK, Dialog::STOP_PRINTING};
+    const std::vector<int> rack_only = {Dialog::OK_JUMP_RACK};
+    CHECK(Dialog::filter_actions_for_identity(rack, false) == rack_only);
+
+    const std::vector<int> no_actions;
+    CHECK(Dialog::filter_actions_for_identity(no_actions, false) == safe_ok);
+}
+
+TEST_CASE("A status dialog sends only while its numeric identity still matches",
+          "[DeviceManager][Errors][integration]")
+{
+    using Dialog = Slic3r::GUI::DeviceErrorDialog;
+
+    CHECK(Dialog::displayed_identity_matches(100, true, "", 100));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, true, "E-9", 0));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, true, "", 0));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, true, "", 200));
+    CHECK_FALSE(Dialog::displayed_identity_matches(0, true, "", 0));
+    CHECK_FALSE(Dialog::displayed_identity_matches(100, false, "", 100));
+}
+
+TEST_CASE("A changed printer error replaces its own failure snapshot",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    // A full snapshot attaches its captured frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":100,"err2":{"img_id":"A"}}})", false) == 0);
+    REQUIRE(p.printer.print_error == 100u);
+    REQUIRE(p.printer.m_print_error_img_id == "A");
+
+    // The same identity without a new frame keeps the previous one.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":100}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "A");
+
+    // A diff with a new code but no frame must not inherit the old frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":200}})", false) == 0);
+    CHECK(p.printer.print_error == 200u);
+    CHECK(p.printer.m_print_error_img_id.empty());
+
+    // A same-identity diff may attach its own fresh frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":200,"err2":{"img_id":"B"}}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "B");
+
+    // A same-identity diff without a frame keeps it.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":200}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "B");
+
+    // A raw identity change without a frame clears the old frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":"E-9"}})", false) == 0);
+    CHECK(p.printer.m_print_error_raw == "E-9");
+    CHECK(p.printer.m_print_error_img_id.empty());
+
+    // A same-identity diff may attach a fresh frame for the raw error.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":"E-9","err2":{"img_id":"C"}}})", false) == 0);
+    CHECK(p.printer.m_print_error_img_id == "C");
+
+    // A full snapshot with a new numeric identity replaces the frame.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":300,"err2":{"img_id":"D"}}})", false) == 0);
+    CHECK(p.printer.print_error == 300u);
+    CHECK(p.printer.m_print_error_raw.empty());
+    CHECK(p.printer.m_print_error_img_id == "D");
+
+    // A full snapshot with a new identity and no frame also clears it.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":400}})", false) == 0);
+    CHECK(p.printer.print_error == 400u);
+    CHECK(p.printer.m_print_error_img_id.empty());
+}
+
+TEST_CASE("A Bambu printer error report tracks the status message with the same full and diff rules",
+          "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
+    REQUIRE(p.printer.print_error == 1342177281u);
+    REQUIRE(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that carries the same code and new text updates only the text.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177281,"message":"diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "diff detail");
+
+    // A rejected diff must not publish the raw text it carried.
+    ConnectedPrinter rejected("RUNNING");
+    rejected.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+    rejected.printer.print_error          = 1342177281u;
+    rejected.printer.m_opcp_error_message = "kept detail";
+    CHECK(rejected.printer.parse_json(
+              "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"rejected detail"}})", false) == -1);
+    CHECK(rejected.printer.print_error == 1342177281u);
+    CHECK(rejected.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies", "[DeviceManager][Errors][integration]")
+{
+    const json legacy_negative_errno = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"},
+                                        {"errno", -1}};
+    const json legacy_missing_errno  = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", "success"}};
+    const json legacy_uppercase      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "FAIL"},
+                                        {"errno", 0}};
+    const json legacy_success_errno  = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "success"},
+                                        {"errno", 5}};
+    const json legacy_fail_zero      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "fail"},
+                                        {"errno", 0}};
+    const json legacy_running_fail   = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", "fail"},
+                                        {"errno", 5},
+                                        {"running", true}};
+    const json legacy_no_sequence    = {{"command", "upgrade_confirm"},
+                                        {"result", "success"},
+                                        {"errno", 0},
+                                        {"err_code", 50348044}};
+    const json opcp_success          = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", 0}};
+    const json opcp_failure          = {{"command", "files"},
+                                        {"sequence_id", "20010"},
+                                        {"result", -19},
+                                        {"reason", "not available"}};
+    const json opcp_pushall          = {{"command", "pushall"},
+                                        {"sequence_id", "20002"},
+                                        {"result", 0}};
+    const json opcp_success_err_code = {{"command", "set_ctt"},
+                                        {"sequence_id", "20014"},
+                                        {"result", 0},
+                                        {"err_code", 50384898}};
+    const json opcp_running_success  = {{"command", "ipcam_timelapse"},
+                                        {"sequence_id", "20010"},
+                                        {"result", 0},
+                                        {"running", true}};
+    const json opcp_running_failure  = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", -19},
+                                        {"running", true}};
+    const json opcp_bad_err_code     = {{"command", "set_ctt"},
+                                        {"sequence_id", "20014"},
+                                        {"result", 0},
+                                        {"err_code", "50384898"}};
+    const json opcp_bad_running      = {{"command", "get_version"},
+                                        {"sequence_id", "20003"},
+                                        {"result", 0},
+                                        {"running", "yes"}};
+    const json opcp_status           = {{"command", "push_status"},
+                                        {"sequence_id", "31000"},
+                                        {"result", 0}};
+    const json opcp_no_sequence      = {{"command", "get_version"},
+                                        {"result", 0}};
+
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_negative_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_missing_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_uppercase));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_success_errno));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_fail_zero));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_running_fail));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_no_sequence));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_running_failure));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_bad_err_code));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_bad_running));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_status));
+    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_no_sequence));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_success));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_failure));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_pushall));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_success_err_code));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_running_success));
+
+    // Non-Bambu replies always reach the handler, so malformed OPCP still reports.
+    CHECK(should_route_agent_command_reply("integration-agent", legacy_negative_errno));
+    CHECK(should_route_agent_command_reply("integration-agent", legacy_uppercase));
+    CHECK(should_route_agent_command_reply("integration-agent", opcp_bad_err_code));
+}
+
+TEST_CASE("A rejected status diff leaves the shown printer error text unchanged", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id     = "integration-agent";
+    p.printer.print_error          = 1342177281u;
+    p.printer.m_opcp_error_message = "kept detail";
+
+    // No full snapshot has been seen, so the diff cannot be merged and is rejected.
+    // Its raw new code and text must not be saved.
+    const int result = p.printer.parse_json(
+        "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"rejected detail"}})", false);
+
+    CHECK(result == -1);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "kept detail");
+}
+
+TEST_CASE("An accepted status diff commits the printer error text from its raw fields", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("RUNNING");
+    p.printer.printer_agent_id = "integration-agent";
+
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":0,"print_error":1342177281,"message":"first detail"}})", false) == 0);
+    REQUIRE(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that omits the error keeps the text shown for the same code.
+    REQUIRE(p.printer.parse_json("", R"({"print":{"command":"push_status","msg":1,"mc_print_percent":55}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177281u);
+    CHECK(p.printer.m_opcp_error_message == "first detail");
+
+    // A diff that carries a new code and text commits both.
+    REQUIRE(p.printer.parse_json(
+                "", R"({"print":{"command":"push_status","msg":1,"print_error":1342177282,"message":"diff detail"}})", false) == 0);
+    CHECK(p.printer.print_error == 1342177282u);
+    CHECK(p.printer.m_opcp_error_message == "diff detail");
+}
+
+TEST_CASE("A baseless status diff requests a full snapshot only after six failures",
+          "[DeviceManager][Errors][integration]")
+{
+    json_diff diff;
+    json      merged;
+    const json baseless = {{"print", {{"command", "push_status"}, {"msg", 1}, {"print_error", 7}}}};
+
+    // Each of the first five baseless diffs fails without asking for a snapshot.
+    for (int i = 0; i < 5; ++i) {
+        CHECK(diff.diff2all(baseless, merged) == -1);
+        CHECK_FALSE(diff.is_need_request());
+    }
+
+    // The sixth consecutive failure crosses the threshold and asks for one.
+    CHECK(diff.diff2all(baseless, merged) == -1);
+    CHECK(diff.is_need_request());
+
+    // A full snapshot becomes the new base; only a successfully merged diff
+    // clears the pending request.
+    json snapshot = {{"print", {{"command", "push_status"}, {"msg", 0}, {"print_error", 7}}}};
+    diff.diff2all_base_reset(snapshot);
+
+    const json update = {{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_print_percent", 42}}}};
+    CHECK(diff.diff2all(update, merged) == 0);
+    CHECK_FALSE(diff.is_need_request());
+    CHECK(merged["print"]["print_error"] == 7);
+    CHECK(merged["print"]["mc_print_percent"] == 42);
+}
+
+TEST_CASE("Full-snapshot requests keep the request throttle", "[DeviceManager][Errors][integration]")
+{
+    ConnectedPrinter p("IDLE");
+    REQUIRE(p.printer.command_request_push_all(true) == 0);
+    REQUIRE(p.agent->sent.size() == 1);
+
+    // The next default request is inside the three-second window and is dropped.
+    CHECK(p.printer.command_request_push_all() == -1);
+    CHECK(p.agent->sent.size() == 1);
 }
 
 namespace {
@@ -4173,6 +4686,31 @@ TEST_CASE("An OPCP camera setting is taken only from a successful reply", "[Devi
     CHECK(object.camera_timelapse);
 }
 
+TEST_CASE("A failed OPCP camera setting presents one actionable refusal", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    REQUIRE(object.command_ipcam_record(true) == 0);
+    const std::string record_sequence = rig.agent->published_message["camera"]["sequence_id"];
+    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_record_set","sequence_id":")" + record_sequence +
+                                           R"(","result":-19,"reason":"no storage"}})") == 0);
+    CHECK(object.last_command_refusal == opcp_refusal_notice("camera.ipcam_record_set", "no storage"));
+    CHECK_FALSE(object.last_command_refusal.empty());
+
+    object.last_command_refusal.clear();
+    REQUIRE(object.command_ipcam_resolution_set("1080p") == 0);
+    const std::string resolution_sequence = rig.agent->published_message["camera"]["sequence_id"];
+    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_resolution_set","sequence_id":")" + resolution_sequence +
+                                           R"(","result":-19,"reason":"not supported"}})") == 0);
+    CHECK(object.last_command_refusal == opcp_refusal_notice("camera.ipcam_resolution_set", "not supported"));
+
+    // Another client's reply tells nothing.
+    object.last_command_refusal.clear();
+    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_record_set","sequence_id":"7","result":-19,"reason":"busy"}})") == 0);
+    CHECK(object.last_command_refusal.empty());
+}
+
 TEST_CASE("An OPCP printer's pressure-advance table is read only while its cali_version is 0 or more", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;
@@ -4357,7 +4895,7 @@ TEST_CASE("A refused OPCP load tells its soft_temp reason only to the client tha
     const auto refusal = [&object](const std::string& sequence_id) {
         object.last_command_refusal.clear();
         REQUIRE(object.parse_report("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id +
-                                               R"(","result":-4,"reason":"box too hot","soft_temp":45}})") == 0);
+                                               R"(","result":-19,"err_code":117493761,"reason":"box too hot","soft_temp":45}})") == 0);
         return object.last_command_refusal;
     };
 
@@ -4367,6 +4905,161 @@ TEST_CASE("A refused OPCP load tells its soft_temp reason only to the client tha
     CHECK(own.Contains("AMS"));
     // Another client's refused load is not this user's.
     CHECK(refusal("7").empty());
+}
+
+TEST_CASE("An OPCP printer's temperature notices follow err_code, not result", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    rig.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}));
+
+    auto send_and_reply = [&](const std::string& tail) {
+        REQUIRE(object.command_ams_change_filament(true, "0", "1", 210, 210) == 0);
+        const std::string sequence_id = rig.agent->published_message["print"]["sequence_id"];
+        object.last_command_refusal.clear();
+        REQUIRE(object.parse_report("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id + R"(",)" + tail + "}}") == 0);
+        return object.last_command_refusal;
+    };
+
+    // Chamber and box softening notices come from level-D err_code on success as well as failure.
+    const wxString chamber = send_and_reply(R"("result":0,"err_code":50384897,"soft_temp":50)");
+    CHECK(chamber.Contains("chamber"));
+    CHECK(chamber.Contains("50"));
+    const wxString chamber_no_temp = send_and_reply(R"("result":-19,"err_code":50384897)");
+    CHECK_FALSE(chamber_no_temp.empty());
+    const wxString box = send_and_reply(R"("result":-19,"err_code":117493761)");
+    CHECK(box.Contains("AMS"));
+
+    // set_ctt notices likewise follow err_code 0x0300D002 and 0x0300D003.
+    REQUIRE(object.command_set_chamber(45) == 0);
+    const std::string set_sequence = rig.agent->published_message["print"]["sequence_id"];
+    object.last_command_refusal.clear();
+    REQUIRE(object.parse_report("lan", R"({"print":{"command":"set_ctt","sequence_id":")" + set_sequence +
+                                           R"(","result":-19,"err_code":50384898}})") == 0);
+    CHECK(object.last_command_refusal.empty()); // the notice path, not a generic refusal
+
+    // With no dialog scheduled (headless), a failed reply with a non-temp err_code
+    // still tells its refusal notice.
+    const wxString refused = send_and_reply(R"("result":-19,"err_code":50348038,"reason":"nozzle clogged")");
+    CHECK(refused == opcp_refusal_notice("print.ams_change_filament", "nozzle clogged"));
+}
+
+TEST_CASE("An OPCP printer's status error identity and detail follow its reports", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    rig.report(0, R"("print_error":117538833,"message":"first detail","err2":{"img_id":"A"})");
+    CHECK(object.print_error == 117538833u);
+    CHECK(object.m_print_error_raw.empty());
+    CHECK(object.m_opcp_error_message == "first detail");
+    CHECK(object.m_print_error_img_id == "A");
+    CHECK(object.print_error_is_fault());
+
+    // Same identity with new detail replaces it; omitting both in a diff keeps both.
+    rig.report(1, R"("print_error":117538833,"message":"second detail")");
+    CHECK(object.m_opcp_error_message == "second detail");
+    CHECK(object.m_print_error_img_id == "A");
+    rig.report(1, R"("print_percent":42)");
+    CHECK(object.print_error == 117538833u);
+    CHECK(object.m_opcp_error_message == "second detail");
+
+    // A changed identity without detail clears the old detail and snapshot; a
+    // restored err2 from the stored copy is not used.
+    rig.report(1, R"("print_error":117538834)");
+    CHECK(object.print_error == 117538834u);
+    CHECK(object.m_opcp_error_message.empty());
+    CHECK(object.m_print_error_img_id.empty());
+    rig.report(1, R"("print_error":117538834,"err2":{"img_id":"B"})");
+    CHECK(object.m_print_error_img_id == "B");
+
+    // A full snapshot omitting detail clears it even for the same identity.
+    rig.report(1, R"("print_error":117538834,"message":"diff detail")");
+    REQUIRE(object.m_opcp_error_message == "diff detail");
+    rig.report(0, R"("print_error":117538834)");
+    CHECK(object.m_opcp_error_message.empty());
+
+    // A non-string message clears detail; zero clears identity, detail and frame.
+    rig.report(0, R"("print_error":117538834,"message":7)");
+    CHECK(object.m_opcp_error_message.empty());
+    rig.report(0, R"("print_error":0,"message":"stale detail","err2":{"img_id":"C"})");
+    CHECK(object.print_error == 0u);
+    CHECK(object.m_print_error_raw.empty());
+    CHECK(object.m_opcp_error_message.empty());
+    CHECK(object.m_print_error_img_id.empty());
+    CHECK_FALSE(object.has_print_error());
+    CHECK_FALSE(object.print_error_is_fault());
+
+    // Raw identities are visible faults; changing one clears old detail.
+    rig.report(0, R"("print_error":"E-42","message":"door open")");
+    CHECK(object.print_error == 0u);
+    CHECK(object.m_print_error_raw == "E-42");
+    CHECK(object.m_opcp_error_message == "door open");
+    CHECK(object.print_error_is_fault());
+    rig.report(1, R"("print_error":"E-43")");
+    CHECK(object.m_print_error_raw == "E-43");
+    CHECK(object.m_opcp_error_message.empty());
+    rig.report(1, R"("print_error":0)");
+    CHECK(object.print_error == 0u);
+    CHECK(object.m_print_error_raw.empty());
+    CHECK(object.m_opcp_error_message.empty());
+}
+
+TEST_CASE("A rejected OPCP status diff leaves the error state unchanged", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    object.print_error          = 117538833u;
+    object.m_opcp_error_message = "kept detail";
+    object.m_print_error_img_id = "kept-img";
+
+    CHECK(object.parse_report("lan", R"({"print":{"command":"push_status","msg":1,"print_error":117538834,"message":"rejected","err2":{"img_id":"rejected"}}})") == -1);
+    CHECK(object.print_error == 117538833u);
+    CHECK(object.m_print_error_raw.empty());
+    CHECK(object.m_opcp_error_message == "kept detail");
+    CHECK(object.m_print_error_img_id == "kept-img");
+}
+
+TEST_CASE("An OPCP reply's err_code is independent of result and never changes status error state", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("print_error":117538833,"message":"status detail")");
+
+    CHECK(object.parse_report("lan", R"({"print":{"command":"set_ctt","sequence_id":"7","result":0,"err_code":50384898}})") == 0);
+    CHECK(object.print_error == 117538833u);
+    CHECK(object.m_opcp_error_message == "status detail");
+    CHECK(object.parse_report("lan", R"({"print":{"command":"set_ctt","sequence_id":"7","result":-19,"err_code":50384898}})") == 0);
+    CHECK(object.print_error == 117538833u);
+    CHECK(object.m_opcp_error_message == "status detail");
+}
+
+TEST_CASE("A forwarded files reply never changes liveness or status error state", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    const bool online_before = object.is_online();
+
+    CHECK(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"7","result":-19,"reason":"path leaves the root"}})") == 0);
+    CHECK(object.is_online() == online_before);
+    CHECK(object.last_command_refusal.empty());
+    CHECK(object.print_error == 0u);
+    CHECK_FALSE(object.has_print_error());
+
+    CHECK(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":0,"err_code":50384898}})") == 0);
+    CHECK(object.is_online() == online_before);
+    CHECK(object.print_error == 0u);
+    CHECK(object.m_opcp_error_message.empty());
+
+    // A failed storage reply with err_code records its refusal in the DeviceManager,
+    // independently of whether a dialog or fallback presents it.
+    object.last_command_refusal.clear();
+    CHECK(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root","err_code":50384898}})") == 0);
+    CHECK(object.is_online() == online_before);
+    CHECK(object.last_command_refusal == opcp_refusal_notice("files.mkdir", "path leaves the root"));
+    CHECK_FALSE(object.last_command_refusal.empty());
+    CHECK(object.print_error == 0u);
 }
 
 TEST_CASE("An OPCP unit's drying offers Stop only while it checks, dries or has failed", "[DeviceManager][OPCP]")
@@ -5561,5 +6254,523 @@ TEST_CASE("With printer agents a discovery does not save an owner onto a device 
     } else {
         CHECK(record.printer_agent_id == MOONRAKER_PRINTER_AGENT_ID);
         CHECK(record.dev_name == "Generic Klipper Printer");
+    }
+}
+
+namespace {
+
+constexpr std::uint32_t notice_code_a = 0x0300D001u;
+constexpr std::uint32_t notice_code_b = 0x0300D002u;
+
+// Counts the notice attempts a real caller would make for one printer's OpcpNoticeState.
+struct NoticeAttempts
+{
+    OpcpNoticeState state;
+    int             attempts = 0;
+
+    // A status notice is attempted only when it is eligible, begin_status accepts it, and the
+    // catalogue does not suppress it.
+    void status(std::uint32_t code, bool eligible = true)
+    {
+        if (!state.begin_status(code, eligible))
+            return;
+        ++attempts;
+        state.status_attempted();
+    }
+
+    // Raw and non-D identities clear the notice history by passing code 0.
+    void clear() { (void)state.begin_status(0, true); }
+
+    void reply(std::uint32_t code)
+    {
+        if (state.take_reply(code))
+            ++attempts;
+    }
+};
+
+} // namespace
+
+TEST_CASE("An OPCP status notice is attempted once per distinct active code", "[DeviceManager][Errors][integration]")
+{
+    SECTION("A clear through code zero lets a repeated status attempt again")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a);
+        notice.status(notice_code_a);
+        notice.clear();
+        notice.status(notice_code_a);
+        CHECK(notice.attempts == 2);
+    }
+
+    SECTION("A different status code and back to the first code attempt each change")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a);
+        notice.status(notice_code_b);
+        notice.status(notice_code_a);
+        CHECK(notice.attempts == 3);
+    }
+}
+
+TEST_CASE("An OPCP status notice and matching replies combine in either arrival order",
+          "[DeviceManager][Errors][integration]")
+{
+    SECTION("A reply first, then repeated matching status notices attempt once")
+    {
+        NoticeAttempts notice;
+        notice.reply(notice_code_a);
+        notice.status(notice_code_a);
+        notice.status(notice_code_a);
+        CHECK(notice.attempts == 1);
+    }
+
+    SECTION("A status first, then repeated matching replies attempt twice")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a);
+        notice.reply(notice_code_a);
+        notice.reply(notice_code_a);
+        CHECK(notice.attempts == 2);
+    }
+
+    SECTION("Three matching replies attempt three times")
+    {
+        NoticeAttempts notice;
+        notice.reply(notice_code_a);
+        notice.reply(notice_code_a);
+        notice.reply(notice_code_a);
+        CHECK(notice.attempts == 3);
+    }
+
+    SECTION("A status for A, a reply for B, then a reply for A attempt once each")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a);
+        notice.reply(notice_code_b);
+        notice.reply(notice_code_a);
+        CHECK(notice.attempts == 3);
+    }
+
+    SECTION("A clear through code zero after a reply lets the matching status attempt")
+    {
+        NoticeAttempts notice;
+        notice.reply(notice_code_a);
+        notice.clear();
+        notice.status(notice_code_a);
+        CHECK(notice.attempts == 2);
+    }
+
+    SECTION("A reply first, then ineligible and eligible matching status notices attempt once")
+    {
+        NoticeAttempts notice;
+        notice.reply(notice_code_a);
+        notice.status(notice_code_a, false);
+        notice.status(notice_code_a, true);
+        CHECK(notice.attempts == 1);
+    }
+}
+
+TEST_CASE("Ineligible OPCP status notices do not change notice history", "[DeviceManager][Errors][integration]")
+{
+    SECTION("An ineligible status followed by an eligible status attempts once")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a, false);
+        notice.status(notice_code_a, true);
+        CHECK(notice.attempts == 1);
+    }
+
+    SECTION("An eligible status, ineligible status, then eligible status attempts once")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a, true);
+        notice.status(notice_code_a, false);
+        notice.status(notice_code_a, true);
+        CHECK(notice.attempts == 1);
+    }
+}
+
+TEST_CASE("An OPCP notice state resets by assignment and stays per printer", "[DeviceManager][Errors][integration]")
+{
+    SECTION("Assigning an empty state resets the notice history")
+    {
+        NoticeAttempts notice;
+        notice.status(notice_code_a);
+        notice.state = {};
+        notice.status(notice_code_a);
+        CHECK(notice.attempts == 2);
+    }
+
+    SECTION("Two printers keep independent notice histories")
+    {
+        NoticeAttempts first;
+        NoticeAttempts second;
+        first.reply(notice_code_a);
+        second.status(notice_code_a);
+        CHECK(first.attempts == 1);
+        CHECK(second.attempts == 1);
+    }
+}
+
+TEST_CASE("OPCP notice pairing compares the full D code across box IDs", "[DeviceManager][Errors][integration]")
+{
+    constexpr std::uint32_t box_a_code = 0x0701D001u;
+    constexpr std::uint32_t box_b_code = 0x0702D001u;
+
+    SECTION("A status from one box does not suppress a reply from another box")
+    {
+        NoticeAttempts notice;
+        notice.status(box_a_code);
+        notice.reply(box_b_code);
+        CHECK(notice.attempts == 2);
+    }
+
+    SECTION("A reply from one box does not suppress a status from another box")
+    {
+        NoticeAttempts notice;
+        notice.reply(box_a_code);
+        notice.status(box_b_code);
+        CHECK(notice.attempts == 2);
+    }
+}
+
+TEST_CASE("A catalogue-suppressed OPCP status leaves a same-code reply eligible",
+          "[DeviceManager][Errors][integration]")
+{
+    NoticeAttempts notice;
+    REQUIRE(notice.state.begin_status(notice_code_a, true));
+    // Deliberately no status_attempted(): the catalogue suppresses this notice.
+    CHECK(notice.attempts == 0);
+    notice.reply(notice_code_a);
+    CHECK(notice.attempts == 1);
+}
+
+TEST_CASE("OPCP D-level error codes are notices while other levels are not", "[DeviceManager][Errors][integration]")
+{
+    CHECK(is_opcp_notice(0x0300D001u));
+    CHECK(is_opcp_notice(0x0701D001u));
+    CHECK_FALSE(is_opcp_notice(0u));
+    CHECK_FALSE(is_opcp_notice(0x03004001u));
+    CHECK_FALSE(is_opcp_notice(0x03008001u));
+    CHECK_FALSE(is_opcp_notice(0x0300C001u));
+}
+
+TEST_CASE("An OPCP numeric D status is a fault without a dialog while a non-D fault needs one",
+          "[DeviceManager][Errors][integration]")
+{
+    SECTION("Status 0x0300D001 is a fault without a dialog")
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, R"("print_error":)" + std::to_string(0x0300D001u));
+        CHECK(object.print_error == 0x0300D001u);
+        CHECK(object.m_print_error_raw.empty());
+        CHECK(object.print_error_is_fault());
+        CHECK_FALSE(object.print_error_needs_dialog());
+    }
+
+    SECTION("Status 0x0701D001 is a fault without a dialog")
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, R"("print_error":)" + std::to_string(0x0701D001u));
+        CHECK(object.print_error == 0x0701D001u);
+        CHECK(object.m_print_error_raw.empty());
+        CHECK(object.print_error_is_fault());
+        CHECK_FALSE(object.print_error_needs_dialog());
+    }
+
+    SECTION("A numeric non-D fault needs a dialog")
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        rig.report(0, R"("print_error":)" + std::to_string(0x03004006u));
+        CHECK(object.print_error == 0x03004006u);
+        CHECK(object.m_print_error_raw.empty());
+        CHECK(object.print_error_is_fault());
+        CHECK(object.print_error_needs_dialog());
+    }
+}
+
+TEST_CASE("An OPCP raw status identity remains a fault that needs a dialog", "[DeviceManager][Errors][integration]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("print_error":"E-42")");
+    CHECK(object.print_error == 0u);
+    CHECK(object.m_print_error_raw == "E-42");
+    CHECK(object.print_error_is_fault());
+    CHECK(object.print_error_needs_dialog());
+}
+
+TEST_CASE("A non-OPCP printer keeps its dialog for numeric D and raw status identities",
+          "[DeviceManager][Errors][integration]")
+{
+    SECTION("A numeric D status needs a dialog")
+    {
+        ConnectedPrinter p("RUNNING");
+        p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+        REQUIRE(p.printer.parse_json(
+                    "", R"({"print":{"command":"push_status","msg":0,"print_error":50384897}})", false) == 0);
+        CHECK(p.printer.print_error == 0x0300D001u);
+        CHECK(p.printer.m_print_error_raw.empty());
+        CHECK(p.printer.print_error_is_fault());
+        CHECK(p.printer.print_error_needs_dialog());
+    }
+
+    SECTION("A raw status identity needs a dialog")
+    {
+        ConnectedPrinter p("RUNNING");
+        p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+        REQUIRE(p.printer.parse_json(
+                    "", R"({"print":{"command":"push_status","msg":0,"print_error":"E-42"}})", false) == 0);
+        CHECK(p.printer.print_error == 0u);
+        CHECK(p.printer.m_print_error_raw == "E-42");
+        CHECK(p.printer.print_error_is_fault());
+        CHECK(p.printer.print_error_needs_dialog());
+    }
+}
+
+TEST_CASE("An OPCP generic D notice keeps catalogue text and appends a command failure once",
+          "[DeviceManager][Errors][integration]")
+{
+    const auto [result, failure] = GENERATE(table<int, std::string>({
+        {0, ""},
+        {-19, "Command failed: -19"},
+        {-4, "Command failed: -4"},
+        {7, "Command failed: 7"},
+    }));
+    CAPTURE(result);
+
+    PrinterErrorInfo info;
+    info.message = std::string("Catalogue text");
+    const json reply = {{"command", "mkdir"}, {"result", result}, {"err_code", 0x0300D010u}};
+    const OpcpNotice notice = compose_opcp_reply_notice(reply, false, info);
+    const std::string text(notice.text.ToUTF8().data());
+
+    CHECK(notice.kind == OpcpNotice::Kind::Generic);
+    CHECK(text.find("Catalogue text") != std::string::npos);
+    if (failure.empty()) {
+        CHECK(notice.text == wxString("Catalogue text"));
+    } else {
+        CHECK(text.find(failure) != std::string::npos);
+        CHECK(text.find(failure) == text.rfind(failure));
+        CHECK(text.find("Command failed") != std::string::npos);
+        CHECK(text.find("Command failed") == text.rfind("Command failed"));
+    }
+}
+
+TEST_CASE("An OPCP result -4 without a D err_code is not a temperature notice",
+          "[DeviceManager][Errors][integration]")
+{
+    const std::string command = GENERATE(std::string("ams_change_filament"), std::string("set_ctt"));
+    CAPTURE(command);
+
+    PrinterErrorInfo info;
+    info.message = std::string("Catalogue text");
+    const json reply = {{"command", command}, {"result", -4}};
+    const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+
+    CHECK(notice.text.empty());
+    CHECK(notice.kind == OpcpNotice::Kind::Generic);
+}
+
+TEST_CASE("OPCP print temperature notices use command-specific text for their D codes",
+          "[DeviceManager][Errors][integration]")
+{
+    PrinterErrorInfo info;
+    info.message = std::string("Catalogue text");
+
+    SECTION("ams_change_filament D001 uses the chamber text with soft_temp")
+    {
+        const json reply = {{"command", "ams_change_filament"}, {"result", 0}, {"err_code", 0x0300D001u}, {"soft_temp", 50}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+        CHECK(notice.kind == OpcpNotice::Kind::Filament);
+        CHECK(notice.text.Contains("chamber temperature is too high"));
+        CHECK(notice.text.Contains("50"));
+        CHECK_FALSE(notice.text.Contains("Catalogue text"));
+    }
+
+    SECTION("ams_change_filament D001 without soft_temp uses the chamber 45C fallback")
+    {
+        const json reply = {{"command", "ams_change_filament"}, {"result", 0}, {"err_code", 0x0300D001u}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+        CHECK(notice.kind == OpcpNotice::Kind::Filament);
+        CHECK(notice.text.Contains("45"));
+        CHECK(notice.text.Contains("low temperature filament"));
+        CHECK_FALSE(notice.text.Contains("Catalogue text"));
+    }
+
+    SECTION("ams_change_filament box D001 uses the AMS text with soft_temp")
+    {
+        const json reply = {{"command", "ams_change_filament"}, {"result", 0}, {"err_code", 0x0701D001u}, {"soft_temp", 50}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+        CHECK(notice.kind == OpcpNotice::Kind::Filament);
+        CHECK(notice.text.Contains("AMS temperature is too high"));
+        CHECK(notice.text.Contains("50"));
+        CHECK_FALSE(notice.text.Contains("Catalogue text"));
+    }
+
+    SECTION("ams_change_filament box D001 without soft_temp uses the generic box fallback")
+    {
+        const json reply = {{"command", "ams_change_filament"}, {"result", 0}, {"err_code", 0x0701D001u}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+        CHECK(notice.kind == OpcpNotice::Kind::Filament);
+        CHECK(notice.text.Contains("AMS temperature is too high"));
+        CHECK_FALSE(notice.text.Contains("below"));
+        CHECK_FALSE(notice.text.Contains("Catalogue text"));
+    }
+
+    SECTION("set_ctt D002 uses the low-temperature filament text")
+    {
+        const json reply = {{"command", "set_ctt"}, {"result", 0}, {"err_code", 0x0300D002u}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+        CHECK(notice.kind == OpcpNotice::Kind::ChamberTarget);
+        CHECK(notice.text.Contains("Low temperature filament"));
+        CHECK(notice.text.Contains("not allowed to set the chamber temperature"));
+        CHECK_FALSE(notice.text.Contains("Catalogue text"));
+    }
+
+    SECTION("set_ctt D003 uses the low chamber target text")
+    {
+        const json reply = {{"command", "set_ctt"}, {"result", 0}, {"err_code", 0x0300D003u}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, true, info);
+        CHECK(notice.kind == OpcpNotice::Kind::ChamberTarget);
+        CHECK(notice.text.Contains("below 40"));
+        CHECK(notice.text.Contains("automatically be set to 0"));
+        CHECK_FALSE(notice.text.Contains("Catalogue text"));
+    }
+
+    SECTION("ams_change_filament D001 in a non-print namespace uses catalogue text")
+    {
+        const json reply = {{"command", "ams_change_filament"}, {"result", 0}, {"err_code", 0x0300D001u}, {"soft_temp", 50}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, false, info);
+        CHECK(notice.kind == OpcpNotice::Kind::Generic);
+        CHECK(notice.text == wxString("Catalogue text"));
+    }
+
+    SECTION("set_ctt D002 in a non-print namespace uses catalogue text")
+    {
+        const json reply = {{"command", "set_ctt"}, {"result", 0}, {"err_code", 0x0300D002u}};
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, false, info);
+        CHECK(notice.kind == OpcpNotice::Kind::Generic);
+        CHECK(notice.text == wxString("Catalogue text"));
+    }
+}
+
+TEST_CASE("An OPCP D notice suppresses internal and empty catalogue entries and falls back for missing ones",
+          "[DeviceManager][Errors][integration]")
+{
+    const json reply = {{"command", "mkdir"},
+                        {"result", 0},
+                        {"err_code", 0x0300D0ABu},
+                        {"reason", "path leaves the root"}};
+
+    SECTION("An internal catalogue entry suppresses the notice")
+    {
+        PrinterErrorInfo info;
+        info.message = std::string("Catalogue text");
+        info.internal = true;
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, false, info);
+        CHECK(notice.text.empty());
+    }
+
+    SECTION("An explicitly empty catalogue entry suppresses the notice")
+    {
+        PrinterErrorInfo info;
+        info.message = std::string();
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, false, info);
+        CHECK(notice.text.empty());
+    }
+
+    SECTION("A missing catalogue entry uses the full code and preserves the reply reason")
+    {
+        PrinterErrorInfo info;
+        const OpcpNotice notice = compose_opcp_reply_notice(reply, false, info);
+        const std::string text(notice.text.ToUTF8().data());
+        CHECK(notice.kind == OpcpNotice::Kind::Generic);
+        CHECK(text.find("Unknown error") != std::string::npos);
+        CHECK(text.find("0300D0AB") != std::string::npos);
+        CHECK(text.find("path leaves the root") != std::string::npos);
+    }
+}
+
+TEST_CASE("An independent command failure with a D err_code keeps status, refusal and rollback",
+          "[DeviceManager][Errors][integration]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("print_error":117538833,"message":"persistent status detail")");
+    rig.manifest(R"({"flags":{"support_door_check":true}})");
+    REQUIRE(object.print_error == 117538833u);
+    REQUIRE(object.m_opcp_error_message == "persistent status detail");
+
+    SECTION("A refused door change rolls back and records the refusal")
+    {
+        object.command_set_door_open_check(MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
+        const std::string accepted = rig.agent->published_message.at("system").at("sequence_id").get<std::string>();
+        REQUIRE(object.parse_report("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + accepted +
+                                               R"(","result":0}})") == 0);
+        object.command_set_door_open_check(MachineObject::DOOR_OPEN_CHECK_ENABLE_WARNING);
+        const std::string refused = rig.agent->published_message.at("system").at("sequence_id").get<std::string>();
+        REQUIRE(object.parse_report("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + refused +
+                                               R"(","result":-19,"reason":"door sensor not ready","err_code":50384897}})") == 0);
+        CHECK(object.get_door_open_check_state() == MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
+        CHECK(object.last_command_refusal == opcp_refusal_notice("system.set_door_stat", "door sensor not ready"));
+        CHECK(object.print_error == 117538833u);
+        CHECK(object.m_opcp_error_message == "persistent status detail");
+    }
+
+    SECTION("A refused files reply records its refusal and leaves status alone")
+    {
+        REQUIRE(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root","err_code":50384897}})") == 0);
+        CHECK(object.last_command_refusal == opcp_refusal_notice("files.mkdir", "path leaves the root"));
+        CHECK_FALSE(object.last_command_refusal.Contains("persistent status detail"));
+        CHECK(object.print_error == 117538833u);
+        CHECK(object.m_opcp_error_message == "persistent status detail");
+    }
+
+    SECTION("A refused home reply records its reason without the persistent status detail")
+    {
+        REQUIRE(object.parse_report("lan", R"({"print":{"command":"home","sequence_id":"20001","result":-19,"reason":"a job is printing","err_code":50384897}})") == 0);
+        CHECK(object.last_command_refusal == wxString("The printer refused to home: a job is printing"));
+        CHECK_FALSE(object.last_command_refusal.Contains("persistent status detail"));
+        CHECK(object.print_error == 117538833u);
+        CHECK(object.m_opcp_error_message == "persistent status detail");
+    }
+}
+
+TEST_CASE("A Bambu numeric-result D temperature reply keeps its legacy fallback path",
+          "[DeviceManager][Errors][integration]")
+{
+    const json reply = {{"command", "ams_change_filament"},
+                        {"sequence_id", "20001"},
+                        {"result", -19},
+                        {"err_code", 50384897},
+                        {"soft_temp", 50},
+                        {"reason", "nozzle clogged"}};
+
+    SECTION("A Bambu temperature failure falls back instead of taking the native OPCP notice path")
+    {
+        ConnectedPrinter p("RUNNING");
+        p.printer.printer_agent_id = BBL_PRINTER_AGENT_ID;
+        CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, reply));
+        CHECK(p.printer.present_opcp_reply_condition(reply, false, true) == OpcpReplyFeedback::Fallback);
+        CHECK(p.printer.last_command_refusal.empty());
+        const std::string payload = json{{"print", reply}}.dump();
+        CHECK(p.printer.parse_json("", payload, false) == 0);
+        CHECK_FALSE(p.printer.has_print_error());
+        CHECK(p.printer.m_opcp_error_message.empty());
+        CHECK(p.printer.last_command_refusal.empty());
+    }
+
+    SECTION("A native OPCP temperature failure keeps its D notice path")
+    {
+        StatusRig      rig;
+        MachineObject& object = *rig.object;
+        CHECK(should_route_agent_command_reply(ORCA_PRINTER_AGENT_ID, reply));
+        CHECK(object.present_opcp_reply_condition(reply, false, true) == OpcpReplyFeedback::Covered);
+        CHECK(object.last_command_refusal.Contains("chamber temperature is too high"));
+        CHECK(object.last_command_refusal.Contains("50"));
     }
 }

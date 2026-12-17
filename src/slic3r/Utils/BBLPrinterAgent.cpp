@@ -4,18 +4,22 @@
 #include "NetworkAgentFactory.hpp"
 #include "PrinterCommLogger.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/Utils/Http.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 
 #include <algorithm>
 #include <array>
+#include <boost/algorithm/string/case_conv.hpp>
 #include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/format.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 #include <exception>
 #include <functional>
@@ -31,6 +35,9 @@
 #include <openssl/x509v3.h>
 #include <cmath>
 #include <cstddef>
+#include <ctime>
+#include <optional>
+#include <ostream>
 #include <set>
 #include <slic3r/GUI/DeviceManager.hpp>
 #include <string>
@@ -38,6 +45,7 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+#include <wx/app.h>
 using json = nlohmann::json;
 
 #include <type_traits>
@@ -294,7 +302,301 @@ std::string comm_print_job(const char* entry, const PrintParams& p, OnUpdateStat
 }
 #endif
 
+// ============================================================================
+// Bambu error catalogue lookup
+// ============================================================================
+
+constexpr const char* BBL_ERROR_HOST = "e.bambulab.com";
+
+// UTF-8 filesystem helpers. Windows paths are natively wide; never convert a
+// boost::filesystem::path to/from UTF-8 through .string().
+boost::filesystem::path bbl_path_from_utf8(const std::string& utf8)
+{
+#ifdef _WIN32
+    return boost::filesystem::path(boost::nowide::widen(utf8));
+#else
+    return boost::filesystem::path(utf8);
+#endif
+}
+
+// resources_dir() is a native narrow code-page string on Windows. Construct that
+// path natively; bbl_path_to_utf8() converts it for nowide streams.
+boost::filesystem::path bbl_path_from_native(const std::string& native)
+{
+    return boost::filesystem::path(native);
+}
+
+std::string bbl_path_to_utf8(const boost::filesystem::path& path)
+{
+#ifdef _WIN32
+    return boost::nowide::narrow(path.wstring());
+#else
+    return path.string();
+#endif
+}
+
+std::string bbl_error_dev_type(const std::string& dev_id)
+{
+    return dev_id.size() >= 3 ? dev_id.substr(0, 3) : dev_id;
+}
+
+std::string bbl_error_language(const std::string& locale)
+{
+    // The legacy HMS host ships no catalogue for these locales; keep its English
+    // fallback inside the BBL agent rather than in the generic resolver.
+    if (locale == "uk" || locale == "cs" || locale == "ru" || locale == "tr" || locale == "pt" || locale == "ko")
+        return "en";
+    return locale.empty() ? "en" : locale;
+}
+
+std::string bbl_error_file_name(const std::string& hms_type, const std::string& lang, const std::string& dev_type)
+{
+    if (hms_type == "action")
+        return (boost::format("hms_action_%1%.json") % dev_type).str();
+    return (boost::format("hms_%1%_%2%.json") % lang % dev_type).str();
+}
+
+std::vector<boost::filesystem::path> bbl_error_paths(const std::string& file_name)
+{
+    std::vector<boost::filesystem::path> paths;
+    if (!data_dir().empty()) {
+        paths.emplace_back(bbl_path_from_utf8(data_dir()) / "hms" / "bbl" / bbl_path_from_utf8(file_name));
+        paths.emplace_back(bbl_path_from_utf8(data_dir()) / "hms" / bbl_path_from_utf8(file_name));
+    }
+    if (!resources_dir().empty())
+        paths.emplace_back(bbl_path_from_native(resources_dir()) / "hms" / "bbl" / bbl_path_from_utf8(file_name));
+    return paths;
+}
+
+std::optional<json> bbl_read_json(const boost::filesystem::path& path)
+{
+    try {
+        boost::nowide::ifstream file(bbl_path_to_utf8(path));
+        if (!file.is_open())
+            return std::nullopt;
+        json document;
+        file >> document;
+        return document;
+    } catch (const std::exception& exception) {
+        BOOST_LOG_TRIVIAL(warning) << "BBL error catalogue unreadable: " << path << ": " << exception.what();
+        return std::nullopt;
+    }
+}
+
+bool bbl_write_json(const boost::filesystem::path& path, const json& document)
+{
+    try {
+        boost::filesystem::create_directories(path.parent_path());
+        boost::nowide::ofstream file(bbl_path_to_utf8(path));
+        if (!file.is_open())
+            return false;
+        file << document.dump(1, '\t') << std::endl;
+        return true;
+    } catch (const std::exception& exception) {
+        BOOST_LOG_TRIVIAL(warning) << "BBL error catalogue not writable: " << path << ": " << exception.what();
+        return false;
+    }
+}
+
+std::string bbl_json_version(const json& document)
+{
+    for (const char* key : {"version", "ver"}) {
+        if (document.contains(key)) {
+            const json& value = document[key];
+            if (value.is_string())
+                return value.get<std::string>();
+            if (value.is_number_integer())
+                return std::to_string(value.get<long long>());
+            if (value.is_number_unsigned())
+                return std::to_string(value.get<unsigned long long>());
+        }
+    }
+    return "0";
+}
+
+bool bbl_version_is_newer(const std::string& remote, const std::string& local)
+{
+    try {
+        return std::stoull(remote) > std::stoull(local);
+    } catch (...) {
+        return remote != local;
+    }
+}
+
+// Reads the writable copy first, then the pre-move flat cache, then the bundled
+// resource. A legacy flat file is copied forward only when the writable copy does
+// not exist, so a newer downloaded file is never overwritten.
+std::pair<json, std::string> bbl_load_local_error_json(const std::string& hms_type, const std::string& lang,
+                                                       const std::string& dev_type)
+{
+    const std::string file_name = bbl_error_file_name(hms_type, lang, dev_type);
+    const auto        paths     = bbl_error_paths(file_name);
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+        if (!boost::filesystem::exists(paths[i]))
+            continue;
+        auto document = bbl_read_json(paths[i]);
+        if (!document)
+            continue; // corrupt cache must not mask a valid later source
+        if (i == 1 && !boost::filesystem::exists(paths[0])) {
+            boost::system::error_code ec;
+            boost::filesystem::create_directories(paths[0].parent_path(), ec);
+            boost::filesystem::copy_file(paths[1], paths[0], boost::filesystem::copy_options::none, ec);
+        }
+        return {std::move(*document), bbl_json_version(*document)};
+    }
+    return {};
+}
+
+std::optional<json> bbl_fetch_error_json(const std::string& hms_type, const std::string& lang,
+                                         const std::string& dev_type, const std::string& local_version)
+{
+    std::string url = (boost::format("https://%1%/query.php?lang=%2%&d=%3%") % BBL_ERROR_HOST % lang % dev_type).str();
+    if (hms_type == "action")
+        url = (boost::format("https://%1%/hms/GetActionImage.php?d=%2%") % BBL_ERROR_HOST % dev_type).str();
+    if (!local_version.empty() && local_version != "0")
+        url += (url.find('?') != std::string::npos ? "&" : "?") + (boost::format("v=%1%") % local_version).str();
+
+    std::optional<json> result;
+    Slic3r::Http http = Slic3r::Http::get(url);
+    http.timeout_max(20)
+        .on_complete([&result](std::string body, unsigned /*status*/) {
+            try {
+                json response = json::parse(body);
+                if (response.contains("result") && response["result"] == 0 && response.contains("data") &&
+                    response.contains("ver")) {
+                    result = std::move(response);
+                }
+            } catch (...) {
+                BOOST_LOG_TRIVIAL(warning) << "BBL error catalogue download returned invalid JSON";
+            }
+        })
+        .on_error([](std::string body, std::string error, unsigned status) {
+            BOOST_LOG_TRIVIAL(warning) << "BBL error catalogue download failed: status = " << status
+                                       << ", error = " << error << ", body = " << body;
+        })
+        .perform_sync();
+    return result;
+}
+
+std::optional<std::string> bbl_find_intro(const json& section, const std::string& lang, const std::string& code)
+{
+    if (!section.is_object())
+        return std::nullopt;
+    const auto lang_it = section.find(lang);
+    if (lang_it == section.end() || !lang_it->is_array())
+        return std::nullopt;
+    for (const auto& item : *lang_it) {
+        if (!item.is_object() || !item.contains("ecode") || !item["ecode"].is_string())
+            continue;
+        if (boost::to_upper_copy(item["ecode"].get<std::string>()) != code || !item.contains("intro"))
+            continue;
+        if (item["intro"].is_string())
+            return item["intro"].get<std::string>();
+        return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+std::string bbl_trim_ascii(std::string value)
+{
+    const auto first = value.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos)
+        return {};
+    const auto last = value.find_last_not_of(" \t\r\n");
+    return value.substr(first, last - first + 1);
+}
+
+bool bbl_has_uri_scheme(const std::string& value)
+{
+    const std::size_t colon = value.find(':');
+    if (colon == std::string::npos || colon == 0)
+        return false;
+    if (colon == 1 && value.size() >= 3 && (value[2] == '\\' || value[2] == '/'))
+        return false; // Windows drive path
+    const std::size_t slash = value.find_first_of("/\\");
+    if (slash != std::string::npos && slash < colon)
+        return false;
+    if (!((value[0] >= 'a' && value[0] <= 'z') || (value[0] >= 'A' && value[0] <= 'Z')))
+        return false;
+    for (std::size_t i = 1; i < colon; ++i) {
+        const char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '+' ||
+              c == '-' || c == '.'))
+            return false;
+    }
+    return true;
+}
+
+bool bbl_is_http_url(const std::string& value)
+{
+    const std::string text = bbl_trim_ascii(value);
+    if (!bbl_has_uri_scheme(text))
+        return false;
+    std::string scheme = text.substr(0, text.find(':'));
+    for (char& c : scheme) {
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c - 'A' + 'a');
+    }
+    return scheme == "http" || scheme == "https";
+}
+
+bool bbl_is_remote_location(const std::string& value)
+{
+    const std::string text = bbl_trim_ascii(value);
+    if (text.empty())
+        return false;
+    if (text.size() >= 2 && (text[0] == '/' || text[0] == '\\') && (text[1] == '/' || text[1] == '\\'))
+        return true;
+    if (text.rfind("\\\\?\\", 0) == 0 || text.rfind("\\\\.\\", 0) == 0)
+        return true;
+    return bbl_has_uri_scheme(text);
+}
+
+std::string bbl_local_image_path(const std::string& image_name)
+{
+    if (image_name.empty())
+        return {};
+    const std::string file_name = bbl_path_to_utf8(bbl_path_from_utf8(image_name).filename());
+    if (file_name.empty() || file_name == "." || file_name == "..")
+        return {};
+
+    std::vector<boost::filesystem::path> roots;
+    if (!data_dir().empty()) {
+        roots.emplace_back(bbl_path_from_utf8(data_dir()) / "hms" / "bbl" / "local_image");
+        roots.emplace_back(bbl_path_from_utf8(data_dir()) / "hms" / "local_image");
+    }
+    if (!resources_dir().empty())
+        roots.emplace_back(bbl_path_from_native(resources_dir()) / "hms" / "bbl" / "local_image");
+
+    for (const auto& root : roots) {
+        const auto path = root / bbl_path_from_utf8(file_name);
+        if (boost::filesystem::exists(path))
+            return bbl_path_to_utf8(path);
+    }
+    return {};
+}
+
+std::string bbl_wiki_url(const std::string& code, const std::string& dev_id, const std::string& lang)
+{
+    return (boost::format("https://%1%/index.php?e=%2%&d=%3%&s=device_hms&lang=%4%") % BBL_ERROR_HOST % code % dev_id % lang)
+        .str();
+}
+
 } // namespace
+
+struct BBLPrinterAgent::BblErrorLookupState
+{
+    struct Entry
+    {
+        json         info;
+        json         action;
+        std::time_t  refreshed = 0;
+        bool         loaded    = false;
+    };
+
+    mutable std::mutex            mutex;
+    std::map<std::string, Entry>  entries;
+};
 
 // The plug-in has one cert folder for all printers, and multi-printer sending talks to several at
 // once, so the folder trusts the CA file of every printer connected this session. It is rebuilt and
@@ -355,9 +657,190 @@ std::string BBLPrinterAgent::from_orca_payload(std::string json_text)
     return rewrite_filament_ids(std::move(json_text), bambu_filament_id_map().to_bambu);
 }
 
-BBLPrinterAgent::BBLPrinterAgent() = default;
+BBLPrinterAgent::BBLPrinterAgent() : m_error_lookup(std::make_unique<BblErrorLookupState>()) {}
 
 BBLPrinterAgent::~BBLPrinterAgent() = default;
+
+bool BBLPrinterAgent::network_plugin_enabled(const AppConfig* config)
+{
+    return config && config->get_bool("installed_networking");
+}
+
+bool BBLPrinterAgent::allows_diagnostic_network(const std::string& /*dev_id*/) const
+{
+    // A missing GUI application or configuration means the plug-in is not available,
+    // so its online sources are unavailable too.
+    const GUI::GUI_App* app = dynamic_cast<const GUI::GUI_App*>(wxTheApp);
+    return app && network_plugin_enabled(app->app_config);
+}
+
+void BBLPrinterAgent::initialize_error_lookup(const std::string& dev_id, const std::string& /*model_id*/,
+                                              const std::string& locale, bool allow_network)
+{
+    const std::string dev_type = bbl_error_dev_type(dev_id);
+    if (dev_type.empty())
+        return;
+
+    const std::string lang = bbl_error_language(locale);
+    const std::string key  = dev_type + "|" + lang;
+    auto&             state = *m_error_lookup;
+    std::lock_guard<std::mutex> lock(state.mutex);
+    auto& entry = state.entries[key];
+
+    const std::time_t now = std::time(nullptr);
+    const bool        empty = entry.info.empty() || entry.action.empty();
+    const std::time_t ttl   = empty ? 60 : (24 * 60 * 60);
+    if (entry.loaded && entry.refreshed != 0 && now - entry.refreshed < ttl)
+        return;
+
+    entry.loaded    = true;
+    entry.refreshed = now;
+
+    auto info   = bbl_load_local_error_json("info", lang, dev_type);
+    auto action = bbl_load_local_error_json("action", lang, dev_type);
+    if (info.first.is_object())
+        entry.info = std::move(info.first);
+    if (action.first.is_object())
+        entry.action = std::move(action.first);
+
+    if (!allow_network)
+        return;
+
+    const std::string info_version = bbl_json_version(entry.info);
+    if (auto fetched = bbl_fetch_error_json("info", lang, dev_type, info_version);
+        fetched && bbl_version_is_newer(bbl_json_version(*fetched), info_version)) {
+        entry.info = std::move(*fetched);
+        if (!data_dir().empty())
+            bbl_write_json(bbl_path_from_utf8(data_dir()) / "hms" / "bbl" /
+                               bbl_path_from_utf8(bbl_error_file_name("info", lang, dev_type)),
+                           entry.info);
+    }
+
+    const std::string action_version = bbl_json_version(entry.action);
+    if (auto fetched = bbl_fetch_error_json("action", lang, dev_type, action_version);
+        fetched && bbl_version_is_newer(bbl_json_version(*fetched), action_version)) {
+        entry.action = std::move(*fetched);
+        if (!data_dir().empty())
+            bbl_write_json(bbl_path_from_utf8(data_dir()) / "hms" / "bbl" /
+                               bbl_error_file_name("action", locale, dev_type),
+                           entry.action);
+    }
+}
+
+std::optional<PrinterErrorInfo> BBLPrinterAgent::lookup_error(const PrinterErrorQuery& query) const
+{
+    if (!m_error_lookup)
+        return std::nullopt;
+
+    const std::string dev_type = bbl_error_dev_type(query.dev_id);
+    if (dev_type.empty())
+        return std::nullopt;
+
+    const std::string lang = bbl_error_language(query.locale);
+    auto& state = *m_error_lookup;
+    std::lock_guard<std::mutex> lock(state.mutex);
+    const auto                  it = state.entries.find(dev_type + "|" + lang);
+    if (it == state.entries.end() || !it->second.loaded)
+        return std::nullopt;
+
+    const auto& entry = it->second;
+    const std::string code = boost::to_upper_copy(query.code);
+    const bool may_network = query.allow_network;
+
+    if (query.kind == PrinterErrorKind::hms) {
+        if (!entry.info.is_object() || !entry.info.contains("data"))
+            return std::nullopt;
+        const auto& data = entry.info["data"];
+        if (!data.is_object() || !data.contains("device_hms"))
+            return std::nullopt;
+
+        auto intro = bbl_find_intro(data["device_hms"], lang, code);
+        if (!intro)
+            return std::nullopt;
+
+        PrinterErrorInfo result;
+        result.message = std::move(*intro);
+        if (may_network)
+            result.wiki_url = bbl_wiki_url(code, query.dev_id, lang);
+        return result;
+    }
+
+    PrinterErrorInfo result;
+    bool             found = false;
+
+    if (entry.info.is_object() && entry.info.contains("data")) {
+        const auto& data = entry.info["data"];
+        if (data.is_object() && data.contains("device_error")) {
+            if (auto intro = bbl_find_intro(data["device_error"], lang, code)) {
+                result.message  = std::move(*intro);
+                result.internal = result.message->empty();
+                found           = true;
+            }
+        }
+    }
+
+    if (entry.action.is_object() && entry.action.contains("data") && entry.action["data"].is_array()) {
+        for (const auto& item : entry.action["data"]) {
+            if (!item.is_object() || !item.contains("ecode") || !item["ecode"].is_string())
+                continue;
+            if (boost::to_upper_copy(item["ecode"].get<std::string>()) != code)
+                continue;
+
+            bool device_matches = false;
+            if (item.contains("device") && item["device"].is_string()) {
+                const std::string device = item["device"].get<std::string>();
+                device_matches = boost::to_upper_copy(device) == boost::to_upper_copy(dev_type) ||
+                                 boost::to_upper_copy(device) == "DEFAULT";
+            }
+            if (!device_matches)
+                continue;
+
+            if (item.contains("image") && item["image"].is_string()) {
+                const std::string image_value = item["image"].get<std::string>();
+                if (bbl_is_http_url(image_value)) {
+                    if (may_network)
+                        result.image = image_value;
+                } else if (!bbl_is_remote_location(image_value)) {
+                    const std::string image = bbl_local_image_path(image_value);
+                    if (!image.empty())
+                        result.image = image;
+                }
+            }
+            if (item.contains("actions") && item["actions"].is_array()) {
+                std::vector<int> buttons;
+                for (const auto& action : item["actions"]) {
+                    if (action.is_number_integer())
+                        buttons.push_back(action.get<int>());
+                }
+                result.buttons = std::move(buttons);
+            }
+            found = true;
+            break;
+        }
+    }
+
+    // Legacy Bambu dialog codes the server catalogue does not describe with action
+    // rows. These ids match DeviceErrorDialog's DBL_CHECK_RETRY, DBL_CHECK_OK and
+    // JUMP_TO_LIVEVIEW values.
+    if (code.size() == 8) {
+        const std::string legacy_code = code.substr(0, 4) + "-" + code.substr(4);
+        if (legacy_code == "0701-8004" || legacy_code == "0701-8005" || legacy_code == "0701-8007" ||
+            legacy_code == "0701-8012" || legacy_code == "0702-8012" || legacy_code == "0703-8012" ||
+            legacy_code == "07FF-8012" || legacy_code == "07FF-8013") {
+            result.buttons = std::vector<int>{10002, 10004};
+            found          = true;
+        } else if (legacy_code == "0300-8003" || legacy_code == "0300-8002" || legacy_code == "0300-800A") {
+            if (!result.buttons.has_value())
+                result.buttons = std::vector<int>{};
+            result.buttons->push_back(13);
+            found = true;
+        }
+    }
+
+    if (!found)
+        return std::nullopt;
+    return result;
+}
 
 void BBLPrinterAgent::set_cloud_agent(std::shared_ptr<ICloudServiceAgent> cloud)
 {

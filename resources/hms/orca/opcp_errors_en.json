@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "locale": "en",
+  "source": {
+    "repository": "OPCP",
+    "revision": "d6873575a4cfcdaad868559f8b3951ed9fa06847",
+    "chapter": "opcp/14-error-identifiers.md"
+  },
+  "dialog": [
+    { "key": "03004801", "message": "The printer service cannot reach the printer control interface. Check the control connection." },
+    { "key": "03004802", "message": "The printer firmware or external printer software reports an unspecified device fault." },
+    { "key": "03004803", "message": "The printer firmware has shut down or failed to start. Check the printer and firmware before attempting a restart." },
+    { "key": "0300D001", "message": "The chamber is too hot for the selected filament." },
+    { "key": "0300D002", "message": "Chamber temperature cannot be set while low-temperature filament is loaded." },
+    { "key": "0300D003", "message": "The requested chamber target was too low for control. Chamber temperature control was disabled and its target was set to zero." },
+    { "key": "05004801", "message": "The printer service is unavailable." },
+    { "key": "05004802", "message": "A printer service subsystem is unavailable." },
+    { "key": "05004803", "message": "The printer service cannot determine the printer's current state." },
+    { "key": "05004804", "message": "The printer service cannot access or use its file storage." },
+    { "key": "05004805", "message": "The printer service's print staging area is unavailable." },
+    { "key": "07004801", "message": "The saved filament slot configuration is invalid." },
+    { "key": "07004802", "message": "The printer service's filament mapping is unavailable or invalid." },
+    { "key": "07004803", "message": "The current filament mapping has not been verified." },
+    { "key": "07008011", "message": "{box} has run out of filament. Insert new filament into the same slot to continue." },
+    { "key": "0700D001", "message": "{box} is above the selected filament's softening temperature. Allow it to cool before loading." },
+    { "key": "0C004801", "message": "The printer service has no camera source available." },
+    { "key": "0C004802", "message": "The printer service cannot reach the configured camera source. Check the camera source and connection." },
+    { "key": "0C004803", "message": "The saved camera configuration is invalid." },
+    { "key": "0C004804", "message": "The camera source returned an invalid or unusable frame." }
+  ],
+  "hms": [
+    { "key": "0300000000020802", "message": "The printer firmware has shut down or failed to start." },
+    { "key": "0300000000030801", "message": "The printer service cannot reach the printer control interface." },
+    { "key": "0500000000030801", "message": "The printer service's state database is unavailable. State may not persist." },
+    { "key": "0500000000030802", "message": "The printer service has an unresolved update failure." },
+    { "key": "0500000000030803", "message": "A printer service compatibility listener is unavailable." },
+    { "key": "0500000000040804", "message": "The printer service is running the previous version after an update rollback." },
+    { "key": "0700000000030801", "message": "Per-print filament mapping is unavailable because required printer configuration is missing." },
+    { "key": "0700200000020001", "message": "{box} slot {slot} has run out of filament. Insert new filament into the same slot to continue." },
+    { "key": "0C00000000030801", "message": "The printer service cannot reach the configured camera source." }
+  ]
+}

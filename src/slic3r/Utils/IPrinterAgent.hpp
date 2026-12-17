@@ -18,8 +18,10 @@
 #define ORCA_NETWORK_ERR_UPLOAD_TEMPORARILY_UNAVAILABLE -7080 // the printer is briefly down (HTTP 503)
 #define ORCA_NETWORK_ERR_UPLOAD_CONFLICT -7090 // the upload expired or conflicts with another (HTTP 409/410)
 #define ORCA_NETWORK_ERR_UPLOAD_REJECTED -7100 // the printer refused the upload itself (HTTP 400/404/416)
+#define ORCA_NETWORK_ERR_REQUEST_FAILED -7110 // the printer rejected the request; the reply carries the reason
 #include <string>
 #include <memory>
+#include <optional>
 #include <vector>
 #include <functional>
 #include <cstddef>
@@ -43,6 +45,42 @@ struct AgentInfo {
     std::string name;       ///< Human-readable agent name, e.g. "Orca", "Bambu Lab"
     std::string version;    ///< Agent version string, e.g. "1.0.0"
     std::string description; ///< Brief description of the agent's capabilities, e.g. "Orca printer agent"
+};
+
+// Which device error is being looked up. The two kinds use different code widths and
+// different vendor data in several protocols, so they stay distinct in the API.
+enum class PrinterErrorKind {
+    hms,
+    dialog
+};
+
+// One per-device error lookup. The agent decides how to use the fields. `code` is the
+// protocol's normalised lookup key (the legacy normalised HMS key or the eight-digit
+// dialog code); `raw_code` is the exact OPCP key where that differs (the full sixteen
+// hexadecimal HMS attr/code key). A generic caller does not interpret serial prefixes.
+struct PrinterErrorQuery {
+    std::string      dev_id;
+    std::string      model_id;
+    std::string      locale;
+    PrinterErrorKind kind = PrinterErrorKind::dialog;
+    std::string      code;
+    std::string      raw_code;
+    // False when policy forbids network access. The caller combines stealth mode with
+    // the owning agent's allows_diagnostic_network() answer, so remote images and wiki
+    // links must not be returned when this is false.
+    bool             allow_network = false;
+};
+
+// What an agent found for one query. Every field is optional so "not found" and
+// "found but empty" stay different: a present but empty message is a deliberate
+// suppression and must not fall back to another source. A nullopt return from
+// lookup_error() means the agent has nothing for this query.
+struct PrinterErrorInfo {
+    std::optional<std::string>      message;
+    std::optional<std::string>      image;
+    std::optional<std::vector<int>> buttons;
+    std::optional<std::string>      wiki_url;
+    bool                            internal = false;
 };
 
 struct PrinterConnectionParams
@@ -147,6 +185,8 @@ struct PrinterFileChange {
     bool        answered = false;
     int         result   = 0;
     std::string reason;
+    // The reply's device condition err_code, 0 when it named none (OPCP 03, Reply fields).
+    std::uint32_t err_code = 0;
 };
 using PrinterFileChangeFn = std::function<void(PrinterFileChange change)>;
 
@@ -199,6 +239,28 @@ public:
     // Legacy agents keep their existing behavior unless they override these.
     virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
     virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
+
+    // Load or refresh whatever this agent needs before error lookups for one device.
+    // Called before lookup_error() for the device's owning agent. A caller passes
+    // allow_network=false when stealth mode or the device's owning agent forbids
+    // downloads; the agent must still use local caches and bundled data.
+    virtual void initialize_error_lookup(const std::string& /*dev_id*/, const std::string& /*model_id*/,
+                                         const std::string& /*locale*/, bool /*allow_network*/)
+    {}
+
+    // The agent's own message for one device error. Returning nullopt means the agent
+    // has no entry and the caller may try vendor and Orca catalogues. A returned
+    // PrinterErrorInfo with a present but empty message is a deliberate suppression;
+    // the caller must not fall back, and must not display the empty text as unknown.
+    virtual std::optional<PrinterErrorInfo> lookup_error(const PrinterErrorQuery& /*query*/) const
+    {
+        return std::nullopt;
+    }
+
+    // Whether this agent serializes AMS lane selection into print.gcode_file's
+    // per-print filament_mapping field. A dialect question, not a capability one:
+    // the no-AMS external-spool normalization runs before capabilities are known.
+    virtual bool uses_filament_mapping() const { return false; }
 
     // why: gcode is firmware dialect, not a waist concept - commands whose body is Bambu-dialect
     // gcode live on the agent that speaks it; the default is an honest refusal that MachineObject's
@@ -704,6 +766,21 @@ public:
      * The default returns an empty string.
      */
     virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
+
+    /**
+     * Whether this agent's diagnostic sources for the device (error catalogues, remote
+     * images and help links) may use the network.
+     *
+     * Stealth mode is a global policy the caller applies and is not repeated here. An
+     * agent returns false to narrow that policy further, for example when its network
+     * plug-in is disabled. It defaults to true, and local caches and bundled data must
+     * stay available either way.
+     */
+    virtual bool allows_diagnostic_network(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return true;
+    }
 
     /**
      * Get the administration page URL for the given printer.

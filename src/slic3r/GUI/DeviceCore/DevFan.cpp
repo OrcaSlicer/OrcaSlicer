@@ -1,5 +1,6 @@
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <cmath>
 #include <nlohmann/json.hpp>

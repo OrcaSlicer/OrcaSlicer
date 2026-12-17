@@ -123,7 +123,6 @@ public:
 	}
 
 	std::string get_language_code();
-	std::string get_hms_host();
 	bool get_stealth_mode();
 	// The user's own setting, without the pre-wizard default.
 	bool get_stealth_mode_setting() { return get_bool("stealth_mode"); }

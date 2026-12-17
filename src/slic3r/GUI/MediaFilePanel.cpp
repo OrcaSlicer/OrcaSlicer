@@ -1,10 +1,12 @@
 #include "MediaFilePanel.h"
+#include "IPrinterAgent.hpp"
 #include "ImageGrid.h"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
 #include "GUI.hpp"
 #include "DeviceManager.hpp"
 #include "DeviceCore/DevManager.h"
+#include "OPCPCommands.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "Plater.hpp"
@@ -27,9 +29,16 @@
 #include <boost/log/trivial.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/lexical_cast.hpp>
+#include <cstdint>
+#include <ctime>
 #include <functional>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>
+#include <wx/dvrenderers.h>
+#include <optional>
+#include <slic3r/GUI/PrePrintChecker.hpp>
+#include <slic3r/GUI/DeviceCore/DevDefs.h>
+#include <wx/longlong.h>
 #include <wx/panel.h>
 #include <wx/event.h>
 #include "slic3r/GUI/wxExtensions.hpp"
@@ -41,6 +50,9 @@
 #include <wx/dataview.h>
 #include <wx/datetime.h>
 #include <wx/sizer.h>
+#include <wx/timer.h>
+#include <wx/toplevel.h>
+#include <wx/textctrl.h>
 #include <wx/variant.h>
 #include <wx/vector.h>
 #include <memory>
@@ -51,6 +63,7 @@
 #include <wx/string.h>
 #include <wx/utils.h>
 #include <wx/filename.h>
+#include <wx/weakref.h>
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "DeviceCore/DevStorage.h"
 
@@ -1368,6 +1381,10 @@ void MediaFilePanel::storageChanged(const std::string& command, const std::strin
             UpdateByObj(obj);
         return;
     }
+    // A device err_code is presented once by DeviceManager's request-scoped diagnostic,
+    // which carries the result and reason; no-err_code and timeout failures stay here.
+    if (change.err_code != 0)
+        return;
     obj->notify_command_refused(opcp_refusal_notice(command, change.reason));
 }
 

@@ -8,6 +8,7 @@
 
 #include <utility>
 #include <boost/smart_ptr/shared_ptr.hpp>
+#include <vector>
 #include <wx/colour.h>
 #include <cstddef>
 #include <wx/dcclient.h>
@@ -549,7 +550,7 @@ void ImageGrid::mouseWheelMoved(wxMouseEvent &event)
 void Slic3r::GUI::ImageGrid::changedEvent(wxCommandEvent& evt)
 {
     evt.Skip();
-    BOOST_LOG_TRIVIAL(debug) << "ImageGrid::changedEvent: " << evt.GetEventType() << " index: " << evt.GetInt() 
+    BOOST_LOG_TRIVIAL(debug) << "ImageGrid::changedEvent: " << evt.GetEventType() << " index: " << evt.GetInt()
             << " name: " << evt.GetString().ToUTF8().data() << " extra: " << evt.GetExtraLong();
     if (evt.GetEventType() == EVT_FILE_CHANGED) {
         if (evt.GetInt() == -1)

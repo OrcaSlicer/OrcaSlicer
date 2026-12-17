@@ -3,6 +3,7 @@
 #include "PrinterFileSystem.h"
 
 #include <memory>
+#include <slic3r/GUI/Printer/BambuTunnel.h>
 #include <string>
 
 namespace Slic3r {
