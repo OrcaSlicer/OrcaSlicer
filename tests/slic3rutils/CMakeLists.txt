@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_ams_item.cpp
     test_device_manager_integration.cpp
+    test_device_parsers.cpp
     test_opcp_file_tunnel.cpp
     test_web_media_controller.cpp
     test_part_plate.cpp
