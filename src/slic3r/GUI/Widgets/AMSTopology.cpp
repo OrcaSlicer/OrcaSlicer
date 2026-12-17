@@ -62,6 +62,14 @@ const AMSTopologyExternal* AMSTopologyModel::external(int tool_id) const
     return nullptr;
 }
 
+const AMSTopologyExternal* AMSTopologyModel::external_by_slot(int ams_id) const
+{
+    for (const auto& e : externals)
+        if (e.ams_id == ams_id)
+            return &e;
+    return nullptr;
+}
+
 AMSTopologyModel build_ams_topology(MachineObject* obj)
 {
     AMSTopologyModel model;
@@ -212,14 +220,15 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
         model.units.push_back(std::move(unit));
     }
 
-    // External spool holders are filament sources of one tool each; place them beside the tool in
-    // the dialog, never after it in a top-to-bottom flow.
-    for (const int tool_id : tool_ids) {
-        if (tool_id < 0 || tool_id > 14)
-            continue; // ams_id 240 (a 16th tool's holder) is unused (OPCP 06, Slot identity)
-        const int ams_id = VIRTUAL_TRAY_MAIN_ID - tool_id;
+    // External spool holders are filament sources; place them beside the tool they feed in the
+    // dialog, never after it in a top-to-bottom flow. A printer can report more holders than tools
+    // (e.g. the H3C's 247..255), so every reported slot is kept by its id.
+    std::set<int> added_externals;
+    const auto add_external = [&](int ams_id, int tool) {
+        if (ams_id < 0 || ams_id > VIRTUAL_TRAY_MAIN_ID || !added_externals.insert(ams_id).second)
+            return;
         AMSTopologyExternal ext;
-        ext.tool = tool_id;
+        ext.tool = tool;
         ext.ams_id = ams_id;
         ext.label = external_label_for(obj, ams_id);
         DevAmsTray* tray = obj->get_external_virtual_tray(std::to_string(ams_id));
@@ -234,6 +243,20 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
                 ext.can = info.cans.front();
         }
         model.externals.push_back(std::move(ext));
+    };
+    for (const int tool_id : tool_ids) {
+        if (tool_id < 0 || tool_id > 14)
+            continue; // ams_id 240 (a 16th tool's holder) is unused (OPCP 06, Slot identity)
+        add_external(VIRTUAL_TRAY_MAIN_ID - tool_id, tool_id);
+    }
+    for (const DevAmsTray& tray : obj->vt_slot) {
+        if (tray.is_slot_placeholder)
+            continue;
+        try {
+            const int ams_id = std::stoi(tray.id);
+            if (ams_id >= VIRTUAL_TRAY_MAIN_ID - 14 && ams_id <= VIRTUAL_TRAY_MAIN_ID && added_externals.count(ams_id) == 0)
+                add_external(ams_id, external_holder_tool(obj, ams_id));
+        } catch (...) {}
     }
 
     return model;

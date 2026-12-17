@@ -54,9 +54,9 @@ struct AMSTopologyTool
 
 struct AMSTopologyExternal
 {
-    int      tool    = -1;
-    int      ams_id  = -1;
-    bool     present = false; // vir_slot has an entry for this tool
+    int      tool{-1}; // tool the holder feeds, -1 when its id does not name a reported tool
+    int      ams_id{-1};
+    bool     present = false; // vir_slot has an entry for this holder
     Caninfo  can;
     wxString label;
 };
@@ -70,6 +70,7 @@ struct AMSTopologyModel
     const AMSTopologyTool*     tool(int id) const;
     const AMSTopologyUnit*     unit(int ams_id) const;
     const AMSTopologyExternal* external(int tool) const;
+    const AMSTopologyExternal* external_by_slot(int ams_id) const;
 };
 
 AMSTopologyModel build_ams_topology(MachineObject* obj);

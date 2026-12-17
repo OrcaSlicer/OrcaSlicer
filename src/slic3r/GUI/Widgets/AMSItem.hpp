@@ -237,6 +237,11 @@ public:
     };
 };
 
+// The tool an external spool holder feeds. A holder id is 255 - tool; a printer that reports more
+// holders than tools (e.g. the H3C rack's 247..255) has those extra holders feed its only tool.
+// Returns -1 when the holder cannot be tied to a reported tool.
+int external_holder_tool(const MachineObject* obj, int holder_ams_id);
+
 struct AMSinfo
 {
 public:

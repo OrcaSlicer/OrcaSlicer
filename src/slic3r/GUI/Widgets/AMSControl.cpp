@@ -714,10 +714,14 @@ void AMSControl::LayoutFocusMap()
             if (AmsItem* item = find_item(info.ams_id))
                 entries.push_back({ item, unit_sort_key(info) });
         for (const AMSinfo& info : m_ext_info) {
-            if (info.nozzle_id < 0 || FocusToolCoveredByUnit(info.nozzle_id))
+            int own_tool = -1;
+            try { own_tool = VIRTUAL_TRAY_MAIN_ID - std::stoi(info.ams_id); } catch (...) {}
+            const bool hidden_own_holder = info.nozzle_id >= 0 && own_tool == info.nozzle_id &&
+                                           FocusToolCoveredByUnit(info.nozzle_id);
+            if (hidden_own_holder)
                 continue;
             if (AmsItem* item = find_item(info.ams_id)) {
-                const int rank = display_rank(info.nozzle_id);
+                const int rank = info.nozzle_id >= 0 ? display_rank(info.nozzle_id) : std::numeric_limits<int>::max();
                 entries.push_back({ item, { rank, rank } });
             }
         }
@@ -725,8 +729,10 @@ void AMSControl::LayoutFocusMap()
                          [](const RowEntry& a, const RowEntry& b) { return a.sort_key < b.sort_key; });
     } else {
         for (const AMSinfo& info : m_ext_info)
-            if (AmsItem* item = find_item(info.ams_id))
-                entries.push_back({ item, { display_rank(info.nozzle_id), display_rank(info.nozzle_id) } });
+            if (AmsItem* item = find_item(info.ams_id)) {
+                const int rank = info.nozzle_id >= 0 ? display_rank(info.nozzle_id) : std::numeric_limits<int>::max();
+                entries.push_back({ item, { rank, rank } });
+            }
     }
 
     std::vector<AmsItem*> row;
@@ -814,6 +820,10 @@ void AMSControl::LayoutFocusMap()
     m_focus_wires->SetSize(0, item_h, content_w, wire_h);
     m_focus_tools->SetSize(0, item_h + wire_h, content_w, tool_h);
     m_focus_tools->Relayout();
+    const auto holder_count_for_tool = [this](int tool) {
+        return static_cast<int>(std::count_if(m_ext_info.begin(), m_ext_info.end(),
+                                               [tool](const AMSinfo& info) { return info.nozzle_id == tool; }));
+    };
     for (std::size_t i = 0; i < row.size(); ++i) {
         AmsItem* item = row[i];
         const int w = item_size(item).x;
@@ -821,7 +831,8 @@ void AMSControl::LayoutFocusMap()
         if (!has_units) {
             const AMSinfo* info = FindFocusInfo(item->get_ams_id());
             int center_x = 0;
-            if (info && info->nozzle_id >= 0 && m_focus_tools->ToolCenterInClient(info->nozzle_id, center_x))
+            if (info && info->nozzle_id >= 0 && holder_count_for_tool(info->nozzle_id) == 1 &&
+                m_focus_tools->ToolCenterInClient(info->nozzle_id, center_x))
                 item_x = std::clamp(center_x - w / 2, 0, std::max(0, content_w - w));
         }
         item->SetPosition(wxPoint(item_x, 0));

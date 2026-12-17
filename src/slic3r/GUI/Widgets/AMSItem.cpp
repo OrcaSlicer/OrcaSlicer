@@ -255,6 +255,24 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     return true;
 }
 
+int external_holder_tool(const MachineObject* obj, int holder_ams_id)
+{
+    if (holder_ams_id < 0 || holder_ams_id > VIRTUAL_TRAY_MAIN_ID)
+        return -1;
+    const int candidate = VIRTUAL_TRAY_MAIN_ID - holder_ams_id;
+    const DevExtderSystem* ext_sys = obj ? obj->GetExtderSystem() : nullptr;
+    if (!ext_sys)
+        return -1;
+    std::vector<int> tools;
+    for (const DevExtder& ext : ext_sys->GetExtruders())
+        tools.push_back(ext.GetExtId());
+    if (std::find(tools.begin(), tools.end(), candidate) != tools.end())
+        return candidate;
+    if (tools.size() == 1)
+        return tools.front();
+    return -1;
+}
+
 void AMSinfo::parse_ext_info(MachineObject* obj, DevAmsTray tray) {
 
     this->ams_id = tray.id;
@@ -264,17 +282,18 @@ void AMSinfo::parse_ext_info(MachineObject* obj, DevAmsTray tray) {
     info.is_empty = tray.is_empty;
     this->cans.clear();
 
+    int virtual_tray_id = -1;
     try {
-        const int virtual_tray_id = std::stoi(tray.id);
-        if (virtual_tray_id >= 0 && virtual_tray_id <= VIRTUAL_TRAY_MAIN_ID)
-            this->nozzle_id = VIRTUAL_TRAY_MAIN_ID - virtual_tray_id;
-    }
-    catch (...) {
-        this->nozzle_id = 0;
-    }
+        std::size_t parsed = 0;
+        const int id = std::stoi(tray.id, &parsed);
+        if (parsed == tray.id.size() && id >= 0 && id <= VIRTUAL_TRAY_MAIN_ID)
+            virtual_tray_id = id;
+    } catch (...) {}
+    this->nozzle_id = external_holder_tool(obj, virtual_tray_id);
     lane_count = 1;
-    lane_tools.assign(1, std::vector<int>{this->nozzle_id});
-    feeds.assign(1, this->nozzle_id);
+    const std::vector<int> target = this->nozzle_id >= 0 ? std::vector<int>{this->nozzle_id} : std::vector<int>{};
+    lane_tools.assign(1, target);
+    feeds = target;
 
     if (tray.is_tray_info_ready()) {
         info.ctype = tray.ctype;
@@ -309,7 +328,8 @@ void AMSinfo::parse_ext_info(MachineObject* obj, DevAmsTray tray) {
         info.k = tray.k;
         info.n = tray.n;
     }
-    info.tool_ids = {this->nozzle_id};
+    if (this->nozzle_id >= 0)
+        info.tool_ids = {this->nozzle_id};
     this->cans.push_back(info);
 }
 

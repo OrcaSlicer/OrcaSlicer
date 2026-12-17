@@ -186,6 +186,84 @@ TEST_CASE("Bambu-style agents keep blank external slots as unknown", "[AMSItem]"
     CHECK_FALSE(info.cans[0].is_empty);
 }
 
+TEST_CASE("Extra external holders keep their slot ids and resolve only to reported tools", "[AMSItem]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "extra-holders-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+
+    const auto add_holders = [&machine](int first_id, int last_id) {
+        for (int id = last_id; id >= first_id; --id) {
+            json tray_json;
+            tray_json["id"]            = std::to_string(id);
+            tray_json["tray_type"]     = "PLA";
+            tray_json["tray_info_idx"] = "OFDSrzZ8";
+            tray_json["tray_color"]    = "FF0000FF";
+            DevAmsTray tray = machine.parse_vt_tray(tray_json);
+            grow_virtual_tray_slots(machine.vt_slot, static_cast<std::size_t>(id));
+            machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - id] = tray;
+        }
+    };
+
+    SECTION("single tool") {
+        REQUIRE(machine.GetExtderSystem()->GetTotalExtderCount() == 1);
+        add_holders(247, VIRTUAL_TRAY_MAIN_ID);
+
+        AMSinfo extra_info;
+        extra_info.parse_ext_info(&machine, machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - 247]);
+        CHECK(extra_info.ams_id == "247");
+        CHECK(extra_info.nozzle_id == 0);
+        CHECK(extra_info.feeds == std::vector<int>{0});
+        CHECK(extra_info.lane_tools == std::vector<std::vector<int>>{{0}});
+        CHECK(extra_info.cans[0].tool_ids == std::vector<int>{0});
+
+        AMSTopologyModel model = build_ams_topology(&machine);
+        REQUIRE(model.tools.size() == 1);
+        REQUIRE(model.externals.size() == 9);
+        REQUIRE(model.external(0) != nullptr);
+        CHECK(model.external(0)->ams_id == VIRTUAL_TRAY_MAIN_ID);
+        for (int id = 247; id <= VIRTUAL_TRAY_MAIN_ID; ++id) {
+            const AMSTopologyExternal* ext = model.external_by_slot(id);
+            REQUIRE(ext != nullptr);
+            CHECK(ext->tool == 0);
+            CHECK(ext->present);
+        }
+    }
+
+    SECTION("several tools") {
+        json extruder = {{"state", 2}, {"info", json::array()}};
+        for (int tool = 0; tool < 2; ++tool)
+            extruder["info"].push_back({{"id", tool}, {"temp", 25}, {"info", 8},
+                                        {"snow", (255 - tool) << 8}, {"star", (255 - tool) << 8}, {"spre", (255 - tool) << 8}, {"hnow", tool}});
+        REQUIRE(ExtderSystemParser::ParseOpcp(extruder, machine.GetExtderSystem()));
+        add_holders(253, VIRTUAL_TRAY_MAIN_ID);
+
+        AMSinfo slot254_info;
+        slot254_info.parse_ext_info(&machine, machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - 254]);
+        CHECK(slot254_info.nozzle_id == 1);
+
+        AMSinfo extra_info;
+        extra_info.parse_ext_info(&machine, machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - 253]);
+        CHECK(extra_info.ams_id == "253");
+        CHECK(extra_info.nozzle_id == -1);
+        CHECK(extra_info.feeds.empty());
+        CHECK(extra_info.cans[0].tool_ids.empty());
+
+        AMSinfo bad_info;
+        bad_info.parse_ext_info(&machine, machine.parse_vt_tray(json::parse(R"({"id":"247abc"})")));
+        CHECK(bad_info.nozzle_id == -1);
+
+        AMSTopologyModel model = build_ams_topology(&machine);
+        REQUIRE(model.tools.size() == 2);
+        REQUIRE(model.externals.size() == 3);
+        CHECK(model.external_by_slot(255)->tool == 0);
+        CHECK(model.external_by_slot(254)->tool == 1);
+        const AMSTopologyExternal* extra = model.external_by_slot(253);
+        REQUIRE(extra != nullptr);
+        CHECK(extra->tool == -1);
+        CHECK(extra->present);
+    }
+}
+
 
 // A lane-split box (feeds T1 and T3) must carry each lane's own tool into the device UI so the
 // compact focus map can tag each lane with its reach and wire the box to both tools.

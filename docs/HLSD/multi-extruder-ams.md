@@ -260,7 +260,10 @@ The device-control widgets follow the same device-reported counts.
 - A **Topology** button in the AMS options row opens `AMSTopologyDialog` for every connected
   printer. `build_ams_topology` in `AMSTopology.cpp` builds its read-only snapshot from the shared
   device model: tools from `DevExtderSystem`, units from the manifest topology plus `GetAmsList()`,
-  per-lane reach from `DevAms`/`DevTopologyUnit`, and external holders from `vt_slot`. OPCP supplies
+  per-lane reach from `DevAms`/`DevTopologyUnit`, and external holders from `vt_slot`. Every reported
+  holder keeps its own slot id, including extra holders such as the H3C's 247..255; a holder whose id
+  names no tool feeds the printer's only tool, and one that cannot be tied to a tool is drawn below
+  the tools without a wire. OPCP supplies
   the extra lane and switch fields; Bambu and generic agents show the same map with what they report,
   including absent topology units and unconfigured lanes. The dialog draws units above feeding tools
   below, and each external spool holder beside its tool with an arrow into it, using the compact

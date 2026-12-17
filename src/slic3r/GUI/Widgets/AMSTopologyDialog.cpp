@@ -44,9 +44,9 @@ struct UnitGeom
 
 struct ToolGeom
 {
-    wxRect tile;
-    wxRect holder;
-    bool   has_holder{false};
+    wxRect              tile;
+    std::vector<wxRect> holders;
+    std::vector<int>    holder_external; // indices into AMSTopologyModel::externals
 };
 
 struct Geom
@@ -60,6 +60,8 @@ struct Geom
     int wire_y_bottom{0};
     std::vector<UnitGeom> units;
     std::vector<ToolGeom> tools;
+    std::vector<wxRect>   loose_holders;
+    std::vector<int>      loose_external;
 };
 
 struct WireTarget
@@ -384,6 +386,26 @@ protected:
         return count;
     }
 
+    std::vector<int> external_indices_for_tool(int tool_id) const
+    {
+        std::vector<int> out;
+        for (int i = 0; i < static_cast<int>(m_model.externals.size()); ++i)
+            if (m_model.externals[static_cast<std::size_t>(i)].tool == tool_id)
+                out.push_back(i);
+        return out;
+    }
+
+    std::vector<int> loose_external_indices() const
+    {
+        std::vector<int> out;
+        for (int i = 0; i < static_cast<int>(m_model.externals.size()); ++i) {
+            const AMSTopologyExternal& ext = m_model.externals[static_cast<std::size_t>(i)];
+            if (ext.tool < 0 || m_model.tool(ext.tool) == nullptr)
+                out.push_back(i);
+        }
+        return out;
+    }
+
     Geom compute_geometry() const
     {
         Geom g;
@@ -405,9 +427,11 @@ protected:
         const int toolH = FromDIP(82);
         const int holderW = FromDIP(46);
         const int holderH = FromDIP(56);
+        const int holderGap = FromDIP(4);
         const int arrowW = FromDIP(10);
         const int toolGap = FromDIP(10);
         const int wireGap = FromDIP(std::clamp(44 + wire_source_count() * 14, 64, 220));
+        const std::vector<int> loose = loose_external_indices();
 
         auto unit_width = [&](const AMSTopologyUnit& u) {
             const int lanes = std::max(1, static_cast<int>(u.lanes.size()));
@@ -419,23 +443,29 @@ protected:
         if (!m_model.units.empty())
             unitsW += (static_cast<int>(m_model.units.size()) - 1) * unitGap;
 
+        auto holder_row_width = [&](int count) {
+            return count > 0 ? count * holderW + (count - 1) * holderGap : 0;
+        };
         auto tool_width = [&](const AMSTopologyTool& t) {
-            return toolW + (m_model.external(t.id) != nullptr ? holderW + arrowW : 0);
+            const int holders = static_cast<int>(external_indices_for_tool(t.id).size());
+            return holder_row_width(holders) + (holders > 0 ? arrowW : 0) + toolW;
         };
         int toolsW = 0;
         for (const auto& t : m_model.tools)
             toolsW += tool_width(t);
         if (!m_model.tools.empty())
             toolsW += (static_cast<int>(m_model.tools.size()) - 1) * toolGap;
+        const int looseW = holder_row_width(static_cast<int>(loose.size()));
 
         const int baseClientW = std::max(1, static_cast<int>(std::floor(GetClientSize().x / m_zoom)));
         const int baseClientH = std::max(1, static_cast<int>(std::floor(GetClientSize().y / m_zoom)));
         const int minBaseW = static_cast<int>(std::ceil(FromDIP(640) / m_zoom));
         const int clientW = std::max(baseClientW, minBaseW);
-        g.W = std::max(clientW, std::max(unitsW, toolsW) + pad * 2);
+        g.W = std::max(clientW, std::max({unitsW, toolsW, looseW}) + pad * 2);
 
         const bool has_units = !m_model.units.empty();
         const bool has_tools = !m_model.tools.empty();
+        const bool has_loose = !loose.empty();
         int blockH = 0;
         if (has_units)
             blockH += headingH + headingGap + cardH;
@@ -444,6 +474,8 @@ protected:
                 blockH += wireGap;
             blockH += toolH;
         }
+        if (has_loose)
+            blockH += FromDIP(14) + holderH + FromDIP(4);
         int y = std::max(pad, (baseClientH - blockH) / 2);
 
         if (has_units) {
@@ -478,17 +510,29 @@ protected:
             int tx = g.tools_x;
             for (const auto& t : m_model.tools) {
                 ToolGeom tg;
-                const bool has_ext = m_model.external(t.id) != nullptr;
-                const int holderWidth = has_ext ? holderW : 0;
-                const int arrowWidth = has_ext ? arrowW : 0;
-                tg.has_holder = has_ext;
-                if (has_ext)
-                    tg.holder = wxRect(tx, y + FromDIP(8), holderW, holderH);
-                tg.tile = wxRect(tx + holderWidth + arrowWidth, y, toolW, toolH);
+                const std::vector<int> holder_ids = external_indices_for_tool(t.id);
+                int hx = tx;
+                for (const int ext_idx : holder_ids) {
+                    tg.holders.emplace_back(hx, y + FromDIP(8), holderW, holderH);
+                    tg.holder_external.push_back(ext_idx);
+                    hx += holderW + holderGap;
+                }
+                tg.tile = wxRect(tx + holder_row_width(static_cast<int>(holder_ids.size())) +
+                                     (holder_ids.empty() ? 0 : arrowW), y, toolW, toolH);
                 g.tools.push_back(tg);
                 tx += tool_width(t) + toolGap;
             }
             y += toolH;
+        }
+        if (has_loose) {
+            y += FromDIP(14);
+            int lx = std::max(pad, (g.W - looseW) / 2);
+            for (const int ext_idx : loose) {
+                g.loose_holders.emplace_back(lx, y, holderW, holderH);
+                g.loose_external.push_back(ext_idx);
+                lx += holderW + holderGap;
+            }
+            y += holderH + FromDIP(4);
         }
         g.H = std::max(baseClientH, y + pad);
         return g;
@@ -698,24 +742,31 @@ protected:
         for (std::size_t ti = 0; ti < m_model.tools.size() && ti < g.tools.size(); ++ti) {
             const auto& tool = m_model.tools[ti];
             const auto& tg = g.tools[ti];
-            const AMSTopologyExternal* ext = m_model.external(tool.id);
-            if (!tg.has_holder || !ext)
-                continue;
-            const int x1 = tg.holder.GetRight() + 1;
-            const int y1 = tg.holder.y + tg.holder.height / 2;
-            const int x2 = tg.tile.x - 2;
-            const int y2 = tg.tile.y + tg.tile.height / 2;
-            const bool active = tool.loaded_external && tool.loaded_ams_id == ext->ams_id;
-            const wxColour colour = active ? pal.accent : pal.wire;
-            const wxPenStyle style = active ? wxPENSTYLE_SOLID
-                                            : (ext->present ? wxPENSTYLE_DOT : wxPENSTYLE_SHORT_DASH);
-            dc.SetPen(wxPen(colour, active ? FromDIP(2) : FromDIP(1), style));
-            dc.DrawLine(x1, y1, x2, y2);
-            dc.SetPen(*wxTRANSPARENT_PEN);
-            dc.SetBrush(wxBrush(colour));
-            wxPoint pts[3] = { wxPoint(x2, y2), wxPoint(x2 - FromDIP(7), y2 - FromDIP(4)),
-                               wxPoint(x2 - FromDIP(7), y2 + FromDIP(4)) };
-            dc.DrawPolygon(3, pts);
+            for (std::size_t hi = 0; hi < tg.holders.size() && hi < tg.holder_external.size(); ++hi) {
+                const int ext_idx = tg.holder_external[hi];
+                if (ext_idx < 0 || ext_idx >= static_cast<int>(m_model.externals.size()))
+                    continue;
+                const AMSTopologyExternal& ext = m_model.externals[static_cast<std::size_t>(ext_idx)];
+                const wxRect& holder = tg.holders[hi];
+                const int x1 = holder.GetRight() + 1;
+                const int y1 = holder.y + holder.height / 2;
+                const int x2 = tg.tile.x - 2;
+                const int y2 = tg.tile.y + tg.tile.height / 2;
+                const bool active = tool.loaded_external && tool.loaded_ams_id == ext.ams_id;
+                const wxColour colour = active ? pal.accent : pal.wire;
+                const wxPenStyle style = active ? wxPENSTYLE_SOLID
+                                                : (ext.present ? wxPENSTYLE_DOT : wxPENSTYLE_SHORT_DASH);
+                dc.SetPen(wxPen(colour, active ? FromDIP(2) : FromDIP(1), style));
+                // A tool fed by several holders shares its arrow-side entry; offset each line slightly.
+                const int spread = static_cast<int>(hi) - static_cast<int>(tg.holders.size()) / 2;
+                const int y2_here = y2 + spread * FromDIP(6);
+                dc.DrawLine(x1, y1, x2, y2_here);
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.SetBrush(wxBrush(colour));
+                wxPoint pts[3] = { wxPoint(x2, y2_here), wxPoint(x2 - FromDIP(7), y2_here - FromDIP(4)),
+                                   wxPoint(x2 - FromDIP(7), y2_here + FromDIP(4)) };
+                dc.DrawPolygon(3, pts);
+            }
         }
     }
 
@@ -739,6 +790,8 @@ protected:
             dc.DrawText(empty, std::max(FromDIP(12), (g.W - ts.x) / 2), std::max(FromDIP(12), (g.H - ts.y) / 2));
             return;
         }
+
+        draw_wires(dc, g, pal);
 
         // Unit cards and lane tiles.
         for (std::size_t ui = 0; ui < m_model.units.size() && ui < g.units.size(); ++ui) {
@@ -827,6 +880,18 @@ protected:
         }
 
         // Tool cards and external holders beside them.
+        const auto draw_holder = [&](const wxRect& rect, int ext_idx) {
+            if (ext_idx < 0 || ext_idx >= static_cast<int>(m_model.externals.size()))
+                return;
+            const AMSTopologyExternal& ext = m_model.externals[static_cast<std::size_t>(ext_idx)];
+            const bool ext_selected = m_sel_kind == SelKind::External && m_sel_external == ext.ams_id;
+            draw_material_tile(dc, rect, ext.can, ext.present, true, ext_selected, pal);
+            dc.SetFont(Label::Body_10);
+            dc.SetTextForeground(ext_selected ? pal.accent : pal.muted);
+            wxString hl = short_text(dc, ext.label, rect.width + FromDIP(12));
+            const wxSize hs = dc.GetTextExtent(hl);
+            dc.DrawText(hl, rect.x + (rect.width - hs.x) / 2, rect.GetBottom() + FromDIP(4));
+        };
         for (std::size_t ti = 0; ti < m_model.tools.size() && ti < g.tools.size(); ++ti) {
             const auto& tool = m_model.tools[ti];
             const auto& tg = g.tools[ti];
@@ -875,21 +940,11 @@ protected:
             dc.SetTextForeground(loaded ? pal.text : pal.muted);
             dc.DrawText(short_text(dc, load, text_w), text_x, tg.tile.y + FromDIP(42));
 
-            if (tg.has_holder) {
-                const AMSTopologyExternal* ext = m_model.external(tool.id);
-                const bool ext_selected = m_sel_kind == SelKind::External && m_sel_external == tool.id;
-                Caninfo can = ext ? ext->can : Caninfo();
-                draw_material_tile(dc, tg.holder, can, ext && ext->present, true, ext_selected, pal);
-                dc.SetFont(Label::Body_10);
-                dc.SetTextForeground(ext_selected ? pal.accent : pal.muted);
-                wxString hl = ext ? ext->label : wxString();
-                hl = short_text(dc, hl, tg.holder.width + FromDIP(12));
-                const wxSize hs = dc.GetTextExtent(hl);
-                dc.DrawText(hl, tg.holder.x + (tg.holder.width - hs.x) / 2, tg.holder.GetBottom() + FromDIP(4));
-            }
+            for (std::size_t hi = 0; hi < tg.holders.size() && hi < tg.holder_external.size(); ++hi)
+                draw_holder(tg.holders[hi], tg.holder_external[hi]);
         }
-
-        draw_wires(dc, g, pal);
+        for (std::size_t hi = 0; hi < g.loose_holders.size() && hi < g.loose_external.size(); ++hi)
+            draw_holder(g.loose_holders[hi], g.loose_external[hi]);
 
         if (!m_model.units.empty())
             draw_section_heading(dc, _L("Filament units"), g.units_x, g.units_heading_y, pal);
@@ -919,8 +974,16 @@ protected:
                 select_tool(tool.id);
                 return;
             }
-            if (tg.has_holder && tg.holder.Contains(pt)) {
-                select_external(tool.id);
+            for (std::size_t hi = 0; hi < tg.holders.size() && hi < tg.holder_external.size(); ++hi) {
+                if (tg.holders[hi].Contains(pt)) {
+                    select_external(tg.holder_external[hi]);
+                    return;
+                }
+            }
+        }
+        for (std::size_t hi = 0; hi < g.loose_holders.size() && hi < g.loose_external.size(); ++hi) {
+            if (g.loose_holders[hi].Contains(pt)) {
+                select_external(g.loose_external[hi]);
                 return;
             }
         }
@@ -1076,29 +1139,29 @@ private:
         notify(ams_id, slot_id, tool_id, summary);
     }
 
-    void select_external(int tool_id)
+    void select_external(int ext_idx)
     {
+        if (ext_idx < 0 || ext_idx >= static_cast<int>(m_model.externals.size()))
+            return;
+        const AMSTopologyExternal& ext = m_model.externals[static_cast<std::size_t>(ext_idx)];
         m_sel_kind = SelKind::External;
         m_sel_unit = -1;
         m_sel_lane = -1;
-        m_sel_tool = tool_id;
-        m_sel_external = tool_id;
-        const AMSTopologyExternal* ext = m_model.external(tool_id);
-        const wxString label = ext ? ext->label : tool_name_for(m_model, tool_id);
+        m_sel_tool = ext.tool;
+        m_sel_external = ext.ams_id;
+        const wxString label = ext.label;
         wxString summary = label;
-        if (ext) {
-            if (!ext->present) {
-                // TRN %1% is the spool holder label.
-                summary = format_wxstr(_L("%1%  not reported"), label);
-            } else if (ext->can.material_name.empty()) {
-                // TRN %1% is the spool holder label, %2% the empty-state word.
-                summary = format_wxstr(_L("%1%  %2%"), label, _L("Empty"));
-            } else {
-                // TRN %1% is the spool holder label, %2% the material name.
-                summary = format_wxstr(_L("%1%  %2%"), label, ext->can.material_name);
-            }
+        if (!ext.present) {
+            // TRN %1% is the spool holder label.
+            summary = format_wxstr(_L("%1%  not reported"), label);
+        } else if (ext.can.material_name.empty()) {
+            // TRN %1% is the spool holder label, %2% the empty-state word.
+            summary = format_wxstr(_L("%1%  %2%"), label, _L("Empty"));
+        } else {
+            // TRN %1% is the spool holder label, %2% the material name.
+            summary = format_wxstr(_L("%1%  %2%"), label, ext.can.material_name);
         }
-        notify(ext ? std::to_string(ext->ams_id) : std::string(), "0", tool_id, summary);
+        notify(std::to_string(ext.ams_id), "0", ext.tool, summary);
     }
 
     AMSTopologyModel m_model;
@@ -1191,10 +1254,8 @@ void AMSTopologyDialog::on_canvas_selection(const std::string& ams_id, const std
         try {
             const int aid = std::stoi(ams_id);
             const int slot = slot_id.empty() ? -1 : std::stoi(slot_id);
-            if (tool >= 0) {
-                if (const AMSTopologyExternal* ext = m_model.external(tool); ext && ext->ams_id == aid) {
-                    can_show = ext->present;
-                }
+            if (const AMSTopologyExternal* ext = m_model.external_by_slot(aid)) {
+                can_show = ext->present;
             }
             if (!can_show && slot >= 0) {
                 if (const AMSTopologyUnit* unit = m_model.unit(aid); unit && unit->present) {
