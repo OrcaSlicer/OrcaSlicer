@@ -29,6 +29,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <map>
 #include <string>
 #include <tuple>
@@ -217,6 +218,28 @@ double y_running_length(const ExtrusionEntityCollection &entities, Keep &&keep)
                 length += unscale<double>(line.length());
     });
     return length;
+}
+
+// A nut trap 10mm across and 5mm deep below a 2mm roof with a round hole, partially bridged.
+void partially_bridged_nut_trap(Print &print, float hole_radius, const DynamicPrintConfig &bridge_config)
+{
+    TriangleMesh mesh;
+    auto add_walls = [&mesh](int sides, float distance, float z, float height) {
+        for (int i = 0; i < sides; ++ i) {
+            TriangleMesh wall = make_cube(24., 10., height);
+            wall.translate(-12.f, distance, z);
+            wall.rotate_z(float(2. * PI * i / sides));
+            mesh.merge(wall);
+        }
+    };
+    add_walls(6, 5.f, 0.f, 5.f);
+    add_walls(24, hole_radius, 5.f, 2.f);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", 2 }, { "enable_support", false },
+                                    { "inner_wall_line_width", 0.45 }, { "outer_wall_line_width", 0.42 },
+                                    { "counterbore_hole_bridging", "partiallybridge" } });
+    config.apply(bridge_config);
+    init_and_process_print({ mesh }, print, config);
 }
 
 } // namespace
@@ -757,29 +780,42 @@ TEST_CASE("The strips beside a counterbored hole print as straight lines", "[Bri
     const float hole_radius = GENERATE(2.5f, 2.7f);
     CAPTURE(hole_radius);
 
-    // A nut trap 10mm across and 5mm deep below a 2mm roof with a round hole.
-    TriangleMesh mesh;
-    auto add_walls = [&mesh](int sides, float distance, float z, float height) {
-        for (int i = 0; i < sides; ++ i) {
-            TriangleMesh wall = make_cube(24., 10., height);
-            wall.translate(-12.f, distance, z);
-            wall.rotate_z(float(2. * PI * i / sides));
-            mesh.merge(wall);
-        }
-    };
-    add_walls(6, 5.f, 0.f, 5.f);
-    add_walls(24, hole_radius, 5.f, 2.f);
-    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", 2 }, { "enable_support", false },
-                                    { "inner_wall_line_width", 0.45 }, { "outer_wall_line_width", 0.42 },
-                                    { "bridge_pattern", "auto" }, { "counterbore_hole_bridging", "partiallybridge" } });
     Print print;
-    init_and_process_print({ mesh }, print, config);
+    partially_bridged_nut_trap(print, hole_radius, bridge_fill_config("auto"));
     const LayerRegion *roof = roof_region(print);
     REQUIRE(roof != nullptr);
     const auto [wave_lines, other_lines] = wave_and_other_lines(*roof);
     CHECK(wave_lines == 0.);
     CHECK(other_lines > 50.);
+}
+
+TEST_CASE("The loops of the strips beside a counterbored hole start where they are held", "[Bridge]")
+{
+    const char *pattern     = GENERATE("contourconcentric", "spiralinset");
+    const float hole_radius = GENERATE(2.3f, 2.5f, 2.7f);
+    CAPTURE(pattern, hole_radius);
+
+    Print print;
+    partially_bridged_nut_trap(print, hole_radius, bridge_fill_config(pattern));
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    const AABBTreeLines::LinesDistancer<Line> support{ to_lines(roof->layer()->lower_layer->lslices) };
+    auto from_support = [&support](const Point &point) { return std::max(0., unscale<double>(support.distance_from_lines<true>(point))); };
+    size_t loops = 0;
+    for (const ExtrusionEntity *fill : roof->fills.entities)
+        if (fill->role() == erBridgeInfill)
+            for (const ExtrusionEntity *entity : dynamic_cast<const ExtrusionEntityCollection&>(*fill).entities) {
+                const Points points = entity->as_polyline().points;
+                // The short lines in the middle of a strip are no loops.
+                if (unscale<double>(entity->length()) < 10.)
+                    continue;
+                double nearest = std::numeric_limits<double>::max();
+                for (const Point &point : points)
+                    nearest = std::min(nearest, from_support(point));
+                CHECK(from_support(points.front()) < nearest + 0.3);
+                ++ loops;
+            }
+    CHECK(loops >= 2);
 }
 
 TEST_CASE("A bridge that lies on another one is not printed as waves", "[Bridge]")
