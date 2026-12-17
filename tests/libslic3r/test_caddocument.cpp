@@ -76,6 +76,8 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstdlib>
+#include <stdlib.h>
+#include <TopLoc_Location.hxx>
 #include <ratio>
 #include <functional>
 

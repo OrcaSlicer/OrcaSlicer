@@ -15,6 +15,7 @@
 #include <cereal/archives/binary.hpp>
 #include <cereal/types/array.hpp>
 #include <BRepTools.hxx>
+#include <TopTools_FormatVersion.hxx>
 #include <string>
 #include <cstdlib>
 #include "libslic3r/Color.hpp"
