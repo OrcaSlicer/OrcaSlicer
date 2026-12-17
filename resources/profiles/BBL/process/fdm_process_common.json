@@ -155,6 +155,7 @@
 	"symmetric_infill_y_axis": "0",
 	"sparse_infill_lattice_angle_1": "-45",
 	"sparse_infill_lattice_angle_2": "45",
+	"timelapse_type": "0",
 	"top_shell_layers": "3",
 	"top_color_penetration_layers": "3",
 	"top_shell_thickness": "0.8",

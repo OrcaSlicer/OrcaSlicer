@@ -46,6 +46,9 @@ public:
     static std::unique_ptr<Worker> print_worker;
 
     static CalibMode get_calib_mode_by_name(const std::string name, int &cali_stage);
+    // A calibration print cannot take a smooth timelapse, which needs a prime tower: it takes a traditional one
+    // instead. A traditional or disabled timelapse is kept.
+    static void avoid_smooth_timelapse(DynamicPrintConfig &print_config);
 
     static void calib_PA(const X1CCalibInfos& calib_infos, int mode, wxString& error_message);
 

@@ -505,7 +505,9 @@ enum BrimType {
 
 enum TimelapseType : int {
     tlTraditional = 0,
-    tlSmooth
+    tlSmooth,
+    // No timelapse: the printer's Timelapse G-code is left out of the print.
+    tlDisabled
 };
 
 enum SkirtType {
