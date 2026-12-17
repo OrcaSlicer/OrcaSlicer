@@ -956,7 +956,7 @@ static BridgeHold bridge_hold(const ExPolygon &bridge, const ExPolygons &lower_s
                 return BridgeHold::OneSide;
         const Polygons polygons  = to_polygons(piece);
         const Polygons anchoring = intersection(expand(polygons, reach), anchors);
-        out_of_reach += area(diff(polygons, Polygons{ Geometry::convex_hull(anchoring) }));
+        out_of_reach += area(diff(polygons, expand(Geometry::convex_hull(anchoring), reach)));
         open_ends    += std::get<1>(detect_bridging_direction(polygons, anchors));
         outline      += total_length(polygons);
     }
