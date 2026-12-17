@@ -346,6 +346,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         status_cache = nlohmann::json::object();
+        available_objects.clear();
     }
     has_storage.store(false);
     ws_last_emit_ms.store(0);
@@ -583,10 +584,13 @@ bool MoonrakerPrinterAgent::build_tool_map_script(const std::string& ams_mapping
     if (mapping.empty())
         return true;
 
-    // The print waits on these reads, so they are not cancelled
-    const auto            never = [] { return false; };
     std::set<std::string> objects;
-    if (!fetch_object_list(device_info.base_url, device_info.api_key, objects, error, never)) {
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        objects = available_objects;
+    }
+    // The status stream fills the object list; without it, the print waits on reading it, so the read is not cancelled
+    if (objects.empty() && !fetch_object_list(device_info.base_url, device_info.api_key, objects, error, [] { return false; })) {
         error = "Could not list the printer's Klipper objects: " + error;
         return false;
     }
@@ -647,7 +651,7 @@ bool MoonrakerPrinterAgent::fetch_afc_lanes(const std::set<std::string>& objects
         const auto space = object.find(' ');
         if (space == std::string::npos || !boost::starts_with(object, "AFC_") || lane_names.count(object.substr(space + 1)) == 0)
             continue;
-        query += (query.empty() ? "?" : "&") + boost::replace_all_copy(object, " ", "%20") + "=map";
+        query += (query.empty() ? "?" : "&") + Http::url_encode(object) + "=map";
     }
     if (query.empty()) {
         error = "Found no AFC lane objects";
