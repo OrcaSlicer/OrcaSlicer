@@ -13,6 +13,7 @@
 #include <boost/log/trivial.hpp>
 #include <atomic>
 #include <exception>
+#include <functional>
 #include <cstdint>
 #include <cereal/details/helpers.hpp>
 #include <BRepAdaptor_Surface.hxx>
