@@ -46,6 +46,7 @@ private:
     void set_busy(bool busy);
     void add_files(const std::vector<std::string>& paths);
     void paste_image();
+    void forget_pasted_images();   // removes that folder
     void refresh_attachments();
     void build_settings();   // the settings section, shown by the Settings button
     void refresh_header();   // agent + model, ready dot, setup hint
@@ -64,6 +65,7 @@ private:
     wxCheckBox*   m_view   = nullptr;
     wxStaticText* m_files_lbl = nullptr;
     std::vector<std::string> m_files;   // attached files for the next message
+    std::string              m_paste_dir;   // the private folder of this chat's pasted images ("" until one is pasted)
     wxStaticText* m_status = nullptr;
     wxStaticText* m_agent_lbl = nullptr;   // header: "opencode · model"
     wxStaticText* m_setup_lbl = nullptr;   // header: why the agent is not ready

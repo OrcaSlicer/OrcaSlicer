@@ -265,10 +265,15 @@ json McpProtocol::call_tool(const json& message, const std::string& client, cons
     const auto meta  = params.find("_meta");
     const bool exact = meta != params.end() && meta->is_object() && meta->contains(kExactNumbers) &&
                        meta->at(kExactNumbers) == true;
+    const auto masked = [this, &scope](ToolResult r) {
+        if (const auto mask = m_masks.find(scope); !scope.empty() && mask != m_masks.end() && mask->second)
+            mask->second(r.data);
+        return r;
+    };
     try {
-        return result_to_json(m_caller.call(*def, args, origin), exact);
+        return result_to_json(masked(m_caller.call(*def, args, origin)), exact);
     } catch (const ToolFailure& f) {
-        return result_to_json(ToolResult::error(f.what(), f.details), exact);
+        return result_to_json(masked(ToolResult::error(f.what(), f.details)), exact);
     } catch (const std::exception& e) {
         return result_to_json(ToolResult::error(std::string("Internal error: ") + e.what()));
     }

@@ -82,6 +82,9 @@ std::vector<std::string> llm_attachment_dirs(const LlmTurnInput& input);
 // the temp folder). Returns whether it removed one.
 bool llm_cli_forget(const std::string& session_id);
 
+// A new private folder (only the user can enter it) for the images pasted into one chat; llm_cli_forget() removes it with the chat.
+boost::filesystem::path llm_new_paste_dir();
+
 }} // namespace Slic3r::GUI
 
 #endif

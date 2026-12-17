@@ -2,6 +2,7 @@
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
+#include "slic3r/GUI/Mcp/ModalTracker.hpp"
 #include "slic3r/Utils/Http.hpp"
 
 #include <algorithm>
@@ -80,6 +81,8 @@ std::string llm_call_refusal(const CommandCatalog& catalog, const std::string& n
     if (name != "tool_call") return {};
     const std::string inner = llm_command_of(name, args);
     if (inner == "tool_call") return "tool_call calls another command, not itself.";
+    // The log can hold a print host's address with its password in it, in any shape; it only reads, so nothing else would stop it.
+    if (inner == "app_log") return "app_log is not available to the Assistant: the log can hold a print host's address with its password.";
     // A command the catalog does not know is the app's to refuse, with its suggestions; only a known one can be out of bounds.
     const std::shared_ptr<const NativeCommand> def = catalog.lookup(inner);
     if (def && def->group != kDesignGroup && !def->read_only)
@@ -94,6 +97,25 @@ std::string llm_call_refusal(const CommandCatalog& catalog, const std::string& n
             return inner + " is asked to overwrite a file: the Assistant never replaces a file.";
     }
     return {};
+}
+
+void llm_mask_secrets(json& data)
+{
+    if (data.is_array()) {
+        for (json& v : data) llm_mask_secrets(v);
+        return;
+    }
+    if (!data.is_object()) return;
+    // An item of a settings read ({key, value, ...}) whose key is a secret: everything it carries besides what names it is the secret.
+    const bool item = data.contains("key") && data["key"].is_string() && Mcp::is_secret_key(data["key"].get<std::string>());
+    for (auto it = data.begin(); it != data.end(); ++it) {
+        json& v = it.value();
+        if (v.is_null()) continue;   // nothing set, nothing to hide
+        const std::string& name   = it.key();
+        const bool         names  = name == "key" || name == "type" || name == "label" || name == "category" || name == "where" || name == "meta";
+        if (Mcp::is_secret_key(name) || (item && !names)) v = "(hidden)";
+        else llm_mask_secrets(v);
+    }
 }
 
 std::string llm_tool_text(const std::string& name, const json& args)

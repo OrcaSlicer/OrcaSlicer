@@ -41,6 +41,10 @@ struct LlmTool
 // script or replaces a file (a call that sets `overwrite` is refused). Decided from the catalog, not from names written here.
 std::string llm_call_refusal(const CommandCatalog& catalog, const std::string& name, const nlohmann::json& args);
 
+// What the Assistant may read of a result: every value that belongs to a secret key (a password, API key or token, as is_secret_key() says) is
+// replaced by "(hidden)". The model sends everything it reads to its provider, and a prompt injection can ask for it.
+void llm_mask_secrets(nlohmann::json& data);
+
 // The command a call runs: `tool` of a tool_call, else the name itself. What the panel shows and the turn counts.
 std::string llm_command_of(const std::string& name, const nlohmann::json& args);
 

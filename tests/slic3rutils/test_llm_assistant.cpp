@@ -28,6 +28,7 @@
 #include <mutex>
 #include <regex>
 #include <set>
+#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -457,4 +458,134 @@ TEST_CASE("the endpoint holds the Assistant's connection to the call rule", "[As
     post("not-a-token", tool_call("design_describe"), err);
     CHECK(err.find("401") != std::string::npos);
     server.stop();
+}
+
+// A command that only reads can still return a credential, and the Assistant sends everything it reads to its model provider. The app log
+// can hold a print host's URL with its password in it, and no filter can know every shape such a line takes: the Assistant is not given it.
+TEST_CASE("the Assistant is not given the app log", "[Assistant]")
+{
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    const std::string    why     = llm_call_refusal(catalog, "tool_call", {{"tool", "app_log"}});
+    CHECK_FALSE(why.empty());
+    CHECK(why.find("app_log") != std::string::npos);
+    // Whether or not the catalog knows the command: the rule is about its name.
+    CHECK_FALSE(llm_call_refusal(CommandCatalog(), "tool_call", {{"tool", "app_log"}, {"args", {{"lines", 20}}}}).empty());
+}
+
+TEST_CASE("the Assistant sees a secret setting as hidden", "[Assistant]")
+{
+    // The shape settings_get and settings_list give: one item per key, with its value (and, for a comparison, the other one).
+    json read = {{"items", {{{"key", "printhost_apikey"}, {"type", "printer"}, {"value", "SECRET-KEY"}, {"saved", "SECRET-OLD"}},
+                            {{"key", "layer_height"}, {"type", "process"}, {"value", "0.2"}},
+                            {{"key", "printhost_password"}, {"value", nullptr}}}},
+                 {"print_host", "printer.local"}};
+    llm_mask_secrets(read);
+    CHECK(read["items"][0]["value"] == "(hidden)");
+    CHECK(read["items"][0]["saved"] == "(hidden)");
+    CHECK(read["items"][0]["key"] == "printhost_apikey");   // the name of a setting is not a secret
+    CHECK(read["items"][0]["type"] == "printer");
+    CHECK(read["items"][1]["value"] == "0.2");
+    CHECK(read["items"][2]["value"].is_null());              // nothing set, nothing to hide
+    CHECK(read["print_host"] == "printer.local");
+
+    // A secret under its own name, at any depth, and as something other than text.
+    json named = {{"a", {{"b", {{"printhost_password", "SECRET-PW"}, {"api_key", 12345}, {"token", {{"x", "SECRET-T"}}}, {"name", "kept"}}}}}};
+    llm_mask_secrets(named);
+    const std::string dumped = named.dump();
+    CHECK(dumped.find("SECRET") == std::string::npos);
+    CHECK(dumped.find("12345") == std::string::npos);
+    CHECK(named["a"]["b"]["name"] == "kept");
+}
+
+// The rule is the endpoint's, as the call rule is: whichever agent asks, and whichever command it reads with.
+TEST_CASE("the endpoint hides secrets from the Assistant's connection and not from the install's", "[Assistant][Mcp]")
+{
+    class SecretCaller final : public ToolCaller
+    {
+    public:
+        ToolResult call(const NativeCommand&, const json&, const json&) override
+        {
+            return ToolResult::ok(json{{"items", {{{"key", "printhost_apikey"}, {"value", "SECRET-KEY-123"}}, {{"key", "layer_height"}, {"value", "0.2"}}}},
+                                       {"printhost_password", "SECRET-PW-456"}});
+        }
+    };
+    const CommandCatalog catalog = Mcp::Test::catalog_with_cad();
+    SecretCaller         caller;
+    Mcp::McpProtocol     protocol(catalog, caller, Mcp::server_info());
+    protocol.set_scope_guard(Mcp::kAssistantScope, [&catalog](const std::string& name, const json& args) { return llm_call_refusal(catalog, name, args); });
+    protocol.set_scope_mask(Mcp::kAssistantScope, [](json& data) { llm_mask_secrets(data); });
+    const std::string  install_token   = "install-test-token";
+    const std::string  assistant_token = "assistant-test-token";
+    Mcp::McpHttpServer server(install_token, [&protocol](const Mcp::PostRequest& r) { return protocol.handle_post(r); }, {}, assistant_token);
+    std::string        error;
+    REQUIRE(server.start(0, error));
+    const std::string url = "http://127.0.0.1:" + std::to_string(server.port()) + "/mcp";
+
+    const auto read = [&](const std::string& token) {
+        const json  body = {{"jsonrpc", "2.0"}, {"id", 1}, {"method", "tools/call"},
+                            {"params", {{"name", "tool_call"}, {"arguments", {{"tool", "design_describe"}}}}}};
+        std::string err;
+        const json  reply = json::parse(llm_http_post(url, {{"Authorization", "Bearer " + token}}, body.dump(), [](std::function<void()>) {}, err), nullptr, false);
+        REQUIRE(err.empty());
+        return reply["result"]["content"][0].value("text", "");
+    };
+    const std::string assistant = read(assistant_token);
+    CHECK(assistant.find("SECRET") == std::string::npos);
+    CHECK(assistant.find("(hidden)") != std::string::npos);
+    CHECK(assistant.find("0.2") != std::string::npos);
+    const std::string install = read(install_token);
+    CHECK(install.find("SECRET-KEY-123") != std::string::npos);
+    CHECK(install.find("SECRET-PW-456") != std::string::npos);
+    server.stop();
+}
+
+// A run of Claude Code has one built-in tool, Read, which needs no approval inside the folders it is given, and the user's own settings
+// cannot add another: they would apply to a -p run, so a Bash or PowerShell allow rule there would give the Assistant a shell.
+TEST_CASE("Claude Code is started with the app's tools and the file reader only", "[Assistant]")
+{
+    namespace fs = boost::filesystem;
+    LlmCliSettings settings;
+    settings.exe            = "claude";
+    settings.bridge         = {"orca-bridge", "--mcp-stdio"};
+    settings.endpoint.token = "assistant-test-token";
+    LlmTurnInput input;
+    input.text = "hello";
+    const fs::path   scratch = fs::temp_directory_path() / fs::unique_path("orca-llm-%%%%-%%%%");
+    const LlmCliLaunch launch = llm_cli_agent("claude")->prepare(settings, input, "", scratch);
+    for (const fs::path& p : launch.scratch) fs::remove_all(p);
+
+    const auto value_of = [&](const std::string& flag) {
+        for (size_t i = 0; i + 1 < launch.args.size(); ++i)
+            if (launch.args[i] == flag) return launch.args[i + 1];
+        return std::string("<absent>");
+    };
+    CHECK(value_of("--tools") == "Read");                    // no other built-in exists, whatever Claude Code adds later
+    CHECK(value_of("--permission-mode") == "dontAsk");       // the user's default mode does not apply
+    std::set<std::string> allowed;
+    {
+        std::stringstream in(value_of("--allowedTools"));
+        for (std::string t; std::getline(in, t, ',');) allowed.insert(t);
+    }
+    CHECK(allowed.size() == 3);
+    CHECK(allowed.count("Read") == 0);                       // a bare Read approves any path
+    for (const std::string& t : allowed) CHECK(t.rfind("mcp__", 0) == 0);
+}
+
+TEST_CASE("pasted images go to a private folder of their own, removed with the chat", "[Assistant]")
+{
+    namespace fs = boost::filesystem;
+    const fs::path a = llm_new_paste_dir();
+    const fs::path b = llm_new_paste_dir();
+    CHECK(a != b);                                           // one per chat, not a fixed folder
+    REQUIRE(fs::is_directory(a));
+    CHECK(a.filename().string().rfind("orca-llm-", 0) == 0);
+    CHECK(fs::equivalent(a.parent_path(), fs::temp_directory_path()));
+#ifndef _WIN32
+    CHECK((fs::status(a).permissions() & (fs::group_all | fs::others_all)) == 0);   // only the user can enter it
+#endif
+    { std::ofstream(( a / "paste-1.png").string()) << "x"; }
+    CHECK(llm_cli_forget(a.string()));
+    CHECK_FALSE(fs::exists(a));
+    CHECK(llm_cli_forget(b.string()));
+    CHECK_FALSE(fs::exists(b));
 }

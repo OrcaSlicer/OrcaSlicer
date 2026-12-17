@@ -87,9 +87,21 @@ public:
         const fs::path cfg = scratch.string() + ".mcp.json";
         write_private(cfg, json{{"mcpServers", {{kServer, bridge_server(s)}}}}.dump());
         out.scratch.push_back(cfg);
-        const std::string allowed = kPrefix + "tool_list," + kPrefix + "tool_describe," + kPrefix + "tool_call,Read";
+        // Only the app's three tools are pre-approved. Read, the one built-in tool of the run (--tools), is not: a bare Read in this list approves
+        // any path, the printer presets with their API key and ~/.ssh among them. Inside the folders the run is given (the attachments, --add-dir,
+        // and its own empty start folder) a read needs no approval; anywhere else dontAsk refuses it.
+        const std::string allowed = kPrefix + "tool_list," + kPrefix + "tool_describe," + kPrefix + "tool_call";
+        const fs::path    home    = scratch.string() + ".cwd";
+        boost::system::error_code ec;
+        fs::create_directories(home, ec);
+        fs::permissions(home, fs::owner_all, ec);
+        out.scratch.push_back(home);
+        out.start_dir = home.string();
         out.args = {"-p", llm_cli_prompt(input), "--output-format", "stream-json", "--verbose", "--mcp-config", cfg.string(), "--strict-mcp-config",
                     "--allowedTools", allowed,
+                    // No other built-in tool exists, whatever Claude Code adds later or the user's settings allow (PowerShell and Monitor run
+                    // commands), and the user's default permission mode (bypassPermissions, say) does not apply to this run.
+                    "--tools", "Read", "--permission-mode", "dontAsk",
                     // --allowedTools only pre-approves: an allow rule in the user's own settings still applies to a -p run. A deny on the command
                     // line wins over any allow.
                     "--disallowedTools", "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch",
@@ -406,6 +418,15 @@ std::string llm_cli_prompt(const LlmTurnInput& input)
     return prompt;
 }
 
+boost::filesystem::path llm_new_paste_dir()
+{
+    boost::system::error_code ec;
+    const fs::path            dir = fs::temp_directory_path(ec) / fs::unique_path("orca-llm-%%%%-%%%%.paste");
+    fs::create_directories(dir, ec);
+    fs::permissions(dir, fs::owner_all, ec);   // before anything is written into it
+    return dir;
+}
+
 bool llm_cli_forget(const std::string& session_id)
 {
     if (session_id.empty()) return false;
@@ -413,7 +434,7 @@ bool llm_cli_forget(const std::string& session_id)
     const fs::path            p(session_id);
     const std::string         ext = p.extension().string();
     // Only a folder this app made: right where it makes them, named as it names them.
-    if ((ext != ".agy" && ext != ".cx") || p.filename().string().rfind("orca-llm-", 0) != 0 || !fs::equivalent(p.parent_path(), fs::temp_directory_path(ec), ec)) return false;
+    if ((ext != ".agy" && ext != ".cx" && ext != ".paste") || p.filename().string().rfind("orca-llm-", 0) != 0 || !fs::equivalent(p.parent_path(), fs::temp_directory_path(ec), ec)) return false;
     return fs::remove_all(p, ec) > 0;
 }
 

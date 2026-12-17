@@ -4,6 +4,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/CAD/LlmApi.hpp"
 #include "slic3r/GUI/CAD/LlmAgent.hpp"
+#include "slic3r/GUI/CAD/LlmCli.hpp"
 #include "slic3r/GUI/CAD/LlmMcp.hpp"
 #include "slic3r/GUI/CAD/LlmRender.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
@@ -225,6 +226,13 @@ LlmPanel::~LlmPanel()
     *m_alive = false;
     if (m_run) m_run->cancel();
     llm_agent_forget(m_session_id);
+    forget_pasted_images();
+}
+
+void LlmPanel::forget_pasted_images()
+{
+    if (!m_paste_dir.empty()) llm_cli_forget(m_paste_dir);
+    m_paste_dir.clear();
 }
 
 // The settings live here, in the pane, not in Preferences: a tab in the Preferences row pushed the Developer tab out of view, and the
@@ -398,10 +406,8 @@ void LlmPanel::paste_image()
     wxTheClipboard->Close();
     if (!got) return;
     namespace fs = boost::filesystem;
-    const fs::path dir = fs::temp_directory_path() / "orca-llm-attach";
-    boost::system::error_code ec;
-    fs::create_directories(dir, ec);
-    const fs::path file = dir / fs::unique_path("paste-%%%%-%%%%.png");
+    if (m_paste_dir.empty()) m_paste_dir = llm_new_paste_dir().string();
+    const fs::path file = fs::path(m_paste_dir) / fs::unique_path("paste-%%%%-%%%%.png");
     if (bmp.GetBitmap().ConvertToImage().SaveFile(wxString::FromUTF8(file.string()), wxBITMAP_TYPE_PNG))
         add_files({file.string()});
 }
@@ -452,6 +458,7 @@ void LlmPanel::on_tool(const std::string& raw)
 void LlmPanel::new_chat()
 {
     llm_agent_forget(m_session_id);
+    forget_pasted_images();
     m_session_id.clear();
     m_hist.clear();
     m_result->Hide();
