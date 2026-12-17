@@ -33,13 +33,12 @@ struct FocusToolCell
 
 struct FocusWireStyle
 {
-    bool     external{false};
     bool     dotted{false};
     wxColour colour;
 
     bool operator==(const FocusWireStyle& o) const
     {
-        return external == o.external && dotted == o.dotted && colour == o.colour;
+        return dotted == o.dotted && colour == o.colour;
     }
     bool operator!=(const FocusWireStyle& o) const { return !(*this == o); }
 };

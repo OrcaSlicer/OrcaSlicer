@@ -225,8 +225,11 @@ The device-control widgets follow the same device-reported counts.
   present AMS unit is drawn at once as an `AmsItem` card with a header naming the unit, side by
   side in a horizontally scrollable row; `AMSFocusWires` draws an orthogonal L-shaped connector
   from each source card down to the tools it feeds, with a separate horizontal track per source;
-  and `AMSFocusToolRail` shows one compact tile per tool in device display order, each with a large
-  toolhead icon and tool label, the wire meeting the top of the icon. When an AMS unit covers a
+  the selected route highlights in the brand colour, an AMS unit's connector to a tool is solid in
+  the loaded lane's colour while that unit feeds the tool and neutral grey otherwise, and an
+  external holder's connector uses the holder's filament colour, solid while loaded and dotted
+  otherwise; and `AMSFocusToolRail` shows one compact tile per tool in device display order, each
+  with a large toolhead icon and tool label, the wire meeting the top of the icon. When an AMS unit covers a
   tool and hides its external holder card, the holder is shown as a full filament tile headed
   *Ext* left of the toolhead icon, joined to it by a line in the filament's colour that is solid
   while that holder is loaded in the tool and dotted otherwise, with its edit pencil available

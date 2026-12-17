@@ -43,8 +43,8 @@ wxString short_text(wxDC& dc, const wxString& text, int width)
 
 wxPen focus_wire_pen(const wxWindow& window, bool active, const FocusWireStyle& style, const wxColour& active_colour)
 {
-    if (active || !style.external)
-        return wxPen(active ? active_colour : AMS_CONTROL_GRAY500, window.FromDIP(2), wxPENSTYLE_SOLID);
+    if (active)
+        return wxPen(active_colour, window.FromDIP(2), wxPENSTYLE_SOLID);
     const wxColour colour = style.colour.IsOk() ? style.colour : AMS_CONTROL_GRAY500;
     return wxPen(colour, window.FromDIP(2), style.dotted ? wxPENSTYLE_DOT : wxPENSTYLE_SOLID);
 }

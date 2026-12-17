@@ -72,6 +72,25 @@ bool external_loaded(DevExtderSystem* ext_sys, const std::string& ams_id, int to
     return now.ams_id == ams_id && now.slot_id == "0";
 }
 
+wxColour internal_loaded_colour(DevExtderSystem* ext_sys, const AMSinfo& info, int tool, bool dark)
+{
+    if (!ext_sys || tool < 0)
+        return {};
+    const auto ext = ext_sys->GetExtderById(tool);
+    if (!ext || !ext->HasFilamentInExt())
+        return {};
+    const DevAmsSlotInfo& now = ext->GetSlotNow();
+    if (now.ams_id != info.ams_id)
+        return {};
+    bool found = false;
+    const Caninfo can = info.get_caninfo(now.slot_id, found);
+    if (!found || can.is_empty || can.material_state == AMSCanType::AMS_CAN_TYPE_EMPTY ||
+        can.material_state == AMSCanType::AMS_CAN_TYPE_NONE)
+        return {};
+    const wxColour colour = can.material_colour;
+    return !dark && colour.GetLuminance() > 0.9 ? AMS_CONTROL_GRAY500 : colour;
+}
+
 } // namespace
 
 
@@ -918,7 +937,6 @@ void AMSControl::RefreshFocusWires()
         const std::string selected_lane = info.ams_id == m_focus_unit_ams ? item->GetCurrentCan() : std::string();
         const std::vector<int> selected_reach = selected_lane.empty() ? std::vector<int>{} : FocusLaneReach(info.ams_id, selected_lane);
         wxColour ext_colour;
-        FocusWireStyle ext_style;
         bool ext_loaded = false;
         if (external) {
             const Caninfo* can = info.cans.empty() ? nullptr : &info.cans.front();
@@ -928,9 +946,6 @@ void AMSControl::RefreshFocusWires()
             if (!dark && ext_colour.GetLuminance() > 0.9)
                 ext_colour = AMS_CONTROL_GRAY500;
             ext_loaded = external_loaded(ext_sys, info.ams_id, info.nozzle_id);
-            ext_style.external = true;
-            ext_style.dotted = !ext_loaded;
-            ext_style.colour = ext_colour;
         }
         bool ext_active = false;
         for (int tool : FocusUnitReach(info)) {
@@ -939,20 +954,27 @@ void AMSControl::RefreshFocusWires()
                 continue;
             const bool active = !selected_lane.empty() && tool == m_selected_tool && has_tool(selected_reach, tool);
             ext_active = ext_active || active;
+            FocusWireStyle style;
+            if (external)
+                style = { !ext_loaded, ext_colour };
+            else
+                style.colour = internal_loaded_colour(ext_sys, info, tool, dark);
             FocusWire wire;
             wire.from_x = from_x;
             wire.x = x;
             wire.active = active;
-            wire.style = ext_style;
+            wire.style = style;
             wires.push_back(wire);
             auto stub_it = std::find_if(stubs.begin(), stubs.end(),
                                         [tool](const FocusToolWire& stub) { return stub.tool == tool; });
             if (stub_it == stubs.end()) {
-                stubs.push_back({ tool, active, ext_style });
+                stubs.push_back({ tool, active, style });
             } else {
                 stub_it->active = stub_it->active || active;
-                if (external)
-                    stub_it->style = ext_style;
+                const bool loaded = style.colour.IsOk() && !style.dotted;
+                const bool stub_loaded = stub_it->style.colour.IsOk() && !stub_it->style.dotted;
+                if (loaded || (external && !stub_loaded))
+                    stub_it->style = style;
             }
         }
         if (external)
