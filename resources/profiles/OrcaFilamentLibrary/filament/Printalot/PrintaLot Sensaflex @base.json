@@ -1,0 +1,107 @@
+{
+	"type": "filament",
+	"name": "PrintaLot Sensaflex @base",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"filament_id": "OFLUYr3L",
+	"instantiation": "false",
+	"additional_cooling_fan_speed": [
+		"0"
+	],
+	"close_fan_the_first_x_layers": [
+		"2"
+	],
+	"cool_plate_temp": [
+		"0"
+	],
+	"cool_plate_temp_initial_layer": [
+		"0"
+	],
+	"eng_plate_temp": [
+		"95"
+	],
+	"eng_plate_temp_initial_layer": [
+		"95"
+	],
+	"fan_max_speed": [
+		"40"
+	],
+	"fan_min_speed": [
+		"20"
+	],
+	"filament_density": [
+		"0.9"
+	],
+	"filament_deretraction_speed": [
+		"40"
+	],
+	"filament_max_volumetric_speed": [
+		"2.8"
+	],
+	"filament_notes": [
+		"PrintaLot Sensaflex, 1.75 mm TPS with a silicone-like touch, 91 Shore A. Needs a direct drive extruder and an all-metal hotend. Feed it from an external spool, not from an AMS or CFS."
+	],
+	"filament_retract_before_wipe": [
+		"100%"
+	],
+	"filament_retraction_speed": [
+		"40"
+	],
+	"filament_type": [
+		"TPS"
+	],
+	"filament_vendor": [
+		"PrintaLot"
+	],
+	"filament_wipe_distance": [
+		"3"
+	],
+	"filament_z_hop": [
+		"0.2"
+	],
+	"filament_z_hop_types": [
+		"Spiral Lift"
+	],
+	"hot_plate_temp": [
+		"85"
+	],
+	"hot_plate_temp_initial_layer": [
+		"85"
+	],
+	"nozzle_temperature": [
+		"285"
+	],
+	"nozzle_temperature_initial_layer": [
+		"280"
+	],
+	"nozzle_temperature_range_high": [
+		"290"
+	],
+	"nozzle_temperature_range_low": [
+		"265"
+	],
+	"overhang_fan_speed": [
+		"70"
+	],
+	"overhang_fan_threshold": [
+		"75%"
+	],
+	"reduce_fan_stop_start_freq": [
+		"0"
+	],
+	"slow_down_layer_time": [
+		"15"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"temperature_vitrification": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"95"
+	],
+	"textured_plate_temp_initial_layer": [
+		"95"
+	]
+}

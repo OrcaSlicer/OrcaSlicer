@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Anycubic Kobra",
-	"model_id": "Anycubic-Kobra",
+	"model_id": "anycubic-anycubic-kobra",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Anycubic",

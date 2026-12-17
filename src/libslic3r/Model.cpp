@@ -1565,6 +1565,18 @@ ModelVolume* ModelObject::add_volume(const ModelVolume &other, TriangleMesh &&me
     return v;
 }
 
+ModelVolume* ModelObject::add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh)
+{
+    // The mesh is brought into the frame of source and the volume takes the transformation of source, so the volume sits
+    // where the mesh is and keeps the rotation, scale and mirror of source.
+    mesh.transform(source.get_matrix().inverse(), true);
+    ModelVolume* v = this->add_volume(std::move(mesh), source.type(), false);
+    v->config.apply(source.config);
+    v->set_material_id(source.material_id());
+    v->set_transformation(source.get_transformation());
+    return v;
+}
+
 ModelVolume* ModelObject::add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type /*= ModelVolumeType::INVALID*/)
 {
     imported_parts_hidden = false;
@@ -1611,7 +1623,10 @@ bool ModelObject::sync_painted_modifiers()
         if (v->mesh_ptr() != host->mesh_ptr()) {
             const indexed_triangle_set &its_old = v->mesh().its;
             const indexed_triangle_set &its_new = host->mesh().its;
-            if (! v->painted_modifier_facets.empty() && (its_old.vertices != its_new.vertices || its_old.indices != its_new.indices))
+            // The old mesh is the host's mesh at the last sync, so with the same triangle list (as after a texture displacement
+            // smooth, which only moves vertices) every face is still the same face and keeps its paint. Remapping it
+            // geometrically would lose paint where vertices moved.
+            if (! v->painted_modifier_facets.empty() && its_old.indices != its_new.indices)
                 v->painted_modifier_facets.set_data(TriangleSelector::remap_painting(its_old, v->painted_modifier_facets.get_data(), its_new,
                                                                                      v->get_matrix().inverse() * host->get_matrix(), {}));
             v->m_mesh        = host->m_mesh;

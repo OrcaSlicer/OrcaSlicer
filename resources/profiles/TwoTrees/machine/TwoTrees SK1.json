@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "TwoTrees SK1",
-	"model_id": "TwoTrees_SK1",
+	"model_id": "twotrees-twotrees-sk1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "TwoTreesDesign",

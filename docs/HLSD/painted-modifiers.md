@@ -53,8 +53,11 @@ host:
 
 - it copies the host's transformation, because a part moved alone in the scene
   moves without its painted modifiers, which have no scene geometry;
-- when the host's mesh was replaced, it carries the paint over with
-  `TriangleSelector::remap_painting()` and shares the new mesh.
+- when the host's mesh was replaced, it shares the new mesh. If the triangle
+  list changed, it carries the paint over with
+  `TriangleSelector::remap_painting()`. If only the vertices moved, as after a
+  texture displacement smooth, every face is still the same face, so the paint
+  is kept as it is.
 
 Operations that replace the meshes of all volumes keep the paint of painted
 modifiers through `ModelVolume::save_painting()` and `restore_painting()`, like
