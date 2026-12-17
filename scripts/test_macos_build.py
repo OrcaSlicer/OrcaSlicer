@@ -82,6 +82,24 @@ sys.exit(97)
         self.assertNotEqual(self.run_script("-s").returncode, 0)
         self.assertFalse(self.log.exists())
 
+    def test_cached_deps_xcode_sdk_paths_are_rewritten_to_active_sdkroot(self):
+        cmake_dir = self.root / "deps/build/x86_64/OrcaSlicer_dep/usr/local/lib/cmake/wxWidgets-3.3"
+        cmake_dir.mkdir(parents=True)
+        targets = cmake_dir / "wxWidgetsTargets.cmake"
+        targets.write_text(
+            'set_target_properties(wx::wxbase PROPERTIES INTERFACE_LINK_LIBRARIES '
+            '"/Applications/Xcode_26.6.app/Contents/Developer/Platforms/MacOSX.platform/'
+            'Developer/SDKs/MacOSX26.5.sdk/usr/lib/libz.tbd;'
+            '/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/'
+            'Developer/SDKs/MacOSX26.5.sdk/System/Library/Frameworks/AppKit.framework")\n'
+        )
+        result = self.run_script("-s")
+        self.assertEqual(result.returncode, 97, result.stdout)
+        rewritten = targets.read_text()
+        self.assertNotIn("MacOSX26.5.sdk", rewritten)
+        self.assertIn(str(self.sdk) + "/usr/lib/libz.tbd", rewritten)
+        self.assertIn(str(self.sdk) + "/System/Library/Frameworks/AppKit.framework", rewritten)
+
 
 class BundledTLSLinkTests(unittest.TestCase):
     def setUp(self):

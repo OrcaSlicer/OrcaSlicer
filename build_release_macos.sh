@@ -327,6 +327,34 @@ function verify_python_runtime() {
     fi
 }
 
+# Cached OrcaSlicer_dep CMake/pkg-config metadata records the build runner's
+# exact Xcode.app SDK path (e.g. Xcode_26.6.app/.../MacOSX26.5.sdk/usr/lib/libz.tbd).
+# Rewrite those SDK prefixes to the active SDKROOT before configuring so cached
+# deps remain usable across Xcode image updates and cross-arch runner pools.
+function relocate_deps_sdkroot() {
+    local prefix="$1/usr/local"
+    [ -d "$prefix" ] || return 0
+    python3 - "$prefix" "$SDKROOT" <<'PY'
+import pathlib, re, sys
+prefix, sdkroot = pathlib.Path(sys.argv[1]), sys.argv[2]
+pattern = re.compile(r"/Applications/Xcode[^/]*\.app/Contents/Developer/Platforms/MacOSX\.platform/Developer/SDKs/MacOSX[^/;\s\"'>]*\.sdk")
+for sub in ("bin", "lib/cmake", "lib/pkgconfig"):
+    base = prefix / sub
+    if not base.is_dir():
+        continue
+    for path in base.rglob("*"):
+        if not path.is_file() or path.is_symlink():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            continue
+        updated = pattern.sub(sdkroot, text)
+        if updated != text:
+            path.write_text(updated, encoding="utf-8")
+PY
+}
+
 function build_slicer() {
     # iterate over two architectures: x86_64 and arm64
     for _ARCH in x86_64 arm64; do
@@ -336,6 +364,7 @@ function build_slicer() {
             PROJECT_BUILD_DIR="$PROJECT_DIR/build/$_ARCH"
             DEPS_BUILD_DIR="$DEPS_DIR/build/$_ARCH"
             DEPS="$DEPS_BUILD_DIR/OrcaSlicer_dep"
+            relocate_deps_sdkroot "$DEPS"
 
             echo "Building slicer for $_ARCH..."
             (
