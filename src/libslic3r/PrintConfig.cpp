@@ -460,6 +460,7 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "octagramspiral", ipOctagramSpiral },
     { "wave", ipWave },
     { "wavezigzag", ipWaveZigZag },
+    { "onewayrectilinear", ipOneWayRectilinear },
     { "auto", ipAuto }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
@@ -3411,6 +3412,8 @@ void PrintConfigDef::init_fff_params()
                      "- Auto: Rectilinear between supports, and Wave where the bridge is held from one side only, such as a ledge. "
                      "With supports enabled, Rectilinear everywhere.\n"
                      "- Rectilinear: Straight lines from support to support, in the bridge direction.\n"
+                     "- One-way Rectilinear: The same lines, each printed on its own and all starting on the same side, so each one has "
+                     "time to cool before the next. The extra travel takes longer.\n"
                      "- Contour Concentric: Loops that follow the outer edge of the bridge, interrupted at its holes.\n"
                      "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n"
                      "- Wave: Lines that spread like waves from where the bridge rests on the layer below. They can also reach out into "
@@ -3423,12 +3426,14 @@ void PrintConfigDef::init_fff_params()
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values.push_back("auto");
     def->enum_values.push_back("rectilinear");
+    def->enum_values.push_back("onewayrectilinear");
     def->enum_values.push_back("contourconcentric");
     def->enum_values.push_back("spiralinset");
     def->enum_values.push_back("wave");
     def->enum_values.push_back("wavezigzag");
     def->enum_labels.push_back(L("Auto"));
     def->enum_labels.push_back(L("Rectilinear"));
+    def->enum_labels.push_back(L("One-way Rectilinear"));
     def->enum_labels.push_back(L("Contour Concentric"));
     def->enum_labels.push_back(L("Spiral Inset"));
     def->enum_labels.push_back(L("Wave"));
@@ -3468,7 +3473,8 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("Fills each external bridge in a single sweep across its holes, instead of filling the areas around the "
                      "holes one after the other, so every line is printed next to the one before it. The extra travel "
                      "takes longer.\n"
-                     "Available for the Rectilinear pattern. Contour Concentric already prints this way, and Spiral Inset goes around the holes.");
+                     "Available for the Rectilinear pattern. One-way Rectilinear and Contour Concentric already print this way, and Spiral Inset "
+                     "goes around the holes.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 

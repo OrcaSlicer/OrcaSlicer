@@ -2757,8 +2757,9 @@ static void polylines_from_paths(const std::vector<MonotonicRegionLink> &path, c
     }
 }
 
-// Produce the lines from left to right in a single sweep across the holes, each vertical line in the direction opposite to the one before.
-static void polylines_from_global_sweep(const ExPolygonWithOffset &poly_with_offset, const std::vector<SegmentedIntersectionLine> &segs, Polylines &polylines_out)
+// Produce the lines from left to right in a single sweep across the holes, each vertical line in the direction opposite to the one before,
+// or all of them in the same direction.
+static void polylines_from_global_sweep(const ExPolygonWithOffset &poly_with_offset, const std::vector<SegmentedIntersectionLine> &segs, bool one_way, Polylines &polylines_out)
 {
     auto outer_point = [](const SegmentedIntersectionLine &vline, int inner) {
         return Point(vline.pos, vline.intersections[vline.intersections[inner].is_low() ? inner - 1 : inner + 1].pos());
@@ -2795,7 +2796,7 @@ static void polylines_from_global_sweep(const ExPolygonWithOffset &poly_with_off
             prev_end = -1;
         }
         prev_end = lines.empty() ? -1 : lines.back().second;
-        if (! lines.empty())
+        if (! lines.empty() && ! one_way)
             going_up = ! going_up;
     }
 }
@@ -2966,7 +2967,7 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
     //FIXME this is a hack to get the monotonic infill rolling. We likely want a smarter switch, likely based on user decison.
     bool monotonic_infill = params.monotonic; // || params.density > 0.99;
     if (params.global_fill) {
-        polylines_from_global_sweep(poly_with_offset, segs, polylines_out);
+        polylines_from_global_sweep(poly_with_offset, segs, params.pattern == ipOneWayRectilinear, polylines_out);
     } else if (monotonic_infill) {
         // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
         // This situation is not handled correctly by generate_montonous_regions().
