@@ -2,6 +2,7 @@
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -130,12 +131,6 @@ TEST_CASE("Non-belt start G-code moves keep the first-layer Z in the processor",
     // the historical behaviour: a prepare-stage move is pinned to the first-layer height
     // so the preview does not draw the start sequence's travel. The gate is the belt
     // header, so a file without one, whatever its config block says, takes this path.
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
     const std::string gcode =
         "G90\n"
         "G21\n"
@@ -149,6 +144,7 @@ TEST_CASE("Non-belt start G-code moves keep the first-layer Z in the processor",
         "; CONFIG_BLOCK_START\n; belt_printer = 0\n; belt_slice_rotation_angle = 45\n; CONFIG_BLOCK_END\n";
 
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     FullPrintConfig config;
     config.initial_layer_print_height.value = 0.3;
     processor.apply_config(config);
@@ -170,14 +166,6 @@ TEST_CASE("Non-belt start G-code moves keep the first-layer Z in the processor",
 
 TEST_CASE("Object labels of every style give the moves their object id", "[GCodeProcessor]")
 {
-    // the label styles do not depend on the printer kind, and the static flag is whatever the
-    // test before left it
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
     const std::string gcode =
         "G90\nG21\nM83\n"
         ";TYPE:Custom\n"
@@ -195,6 +183,7 @@ TEST_CASE("Object labels of every style give the moves their object id", "[GCode
         "G1 X5 Y0 E0.05\n";
 
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     FullPrintConfig config;
     config.initial_layer_print_height.value = 0.2;
     processor.apply_config(config);

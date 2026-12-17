@@ -5613,6 +5613,67 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     return printer_presets.begin()->second;
 }
 
+// ORCA: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
+// diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
+// for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
+std::string PresetBundle::printer_preset_variant(const Preset &preset)
+{
+    const auto *variant_opt = preset.config.option<ConfigOptionString>("printer_variant");
+    const auto *nozzles     = preset.config.option<ConfigOptionFloats>("nozzle_diameter");
+    if (variant_opt == nullptr)
+        return {};
+    const std::string &variant = variant_opt->value;
+    if (preset.is_system || preset.is_default || nozzles == nullptr || nozzles->values.empty() ||
+        std::any_of(nozzles->values.begin(), nozzles->values.end(), [nozzles](double d) { return std::abs(d - nozzles->values.front()) > EPSILON; }))
+        return variant;
+    // The diameter as the sidebar writes it: "0.4", "0.25", "1.0".
+    std::string nozzle = float_to_string_decimal_point(nozzles->values.front(), 2);
+    nozzle.erase(nozzle.find_last_not_of('0') + 1);
+    if (nozzle.back() == '.')
+        nozzle += '0';
+    // "0.4", "0.4 High Flow" and "0.4+0.6" name a 0.4 nozzle.
+    const std::string named = variant.substr(0, variant.find_first_not_of("0123456789."));
+    return named.empty() || named == nozzle ? variant : nozzle;
+}
+
+// ORCA: the preset a pick of the nozzle switches to: in the sidebar's Variant combo, on its nozzle cards and by the
+// MCP tools. A user preset (one based on another preset) switches to a user preset when the printer has one of the
+// variant, else to a system preset, and a system preset the other way round. The presets a custom printer is made of
+// are its system presets here. The variant of a preset is the one it stands for (printer_preset_variant()).
+Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_variant)
+{
+    const Preset      &selected      = printers.get_selected_preset();
+    const std::string &printer_model = selected.config.opt_string("printer_model");
+    const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };
+    std::map<std::string, Preset*> candidates;
+    if (!printer_model.empty() && !printer_variant.empty())
+        for (const bool user : {is_user(selected), !is_user(selected)}) {
+            for (auto &preset : printers.m_presets)
+                if (preset.config.opt_string("printer_model") == printer_model && printer_preset_variant(preset) == printer_variant &&
+                    is_user(preset) == user)
+                    candidates.insert({preset.name, &preset});
+            if (!candidates.empty())
+                break;
+        }
+    // No preset of the variant, as the combo's entry of an edited nozzle diameter no preset has: left to
+    // get_similar_printer_preset() as before this lookup, which can end at the model's first preset by name.
+    if (candidates.empty())
+        return get_similar_printer_preset({}, printer_variant);
+    // Of those, the preset named like the selected one with the variant swapped, then the first by name that is
+    // based on the preset named like the selected preset's base, then the first by name.
+    for (const Preset *from : {&selected, &printers.get_selected_preset_base()}) {
+        // Only a system preset has an alias of its own: a user preset saved in this session has none.
+        std::string name = from->is_system && !from->alias.empty() ? from->alias : from->name;
+        boost::replace_all(name, printer_preset_variant(*from), printer_variant);
+        for (auto &preset : candidates) {
+            const Preset *named = from == &selected ? preset.second : printers.get_preset_base(*preset.second);
+            if (named != nullptr && named->name == name)
+                return preset.second;
+        }
+    }
+    return candidates.begin()->second;
+}
+
 void PresetBundle::install_slot_filaments(AppConfig &config)
 {
     // User presets have no vendor, so the filaments section never hides them.
@@ -8912,65 +8973,8 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
     if (to_delete_filament_id == -1)
         to_delete_filament_id = num_filaments;
 
-    // Now verify that flush_volumes_matrix describes the current filament x filament block per
-    // nozzle (its shape is also how the wipe tower generator recovers the filament count). The
-    // total size alone is not enough: a different filament/nozzle split can produce the same
-    // count (e.g. 2 filaments x 4 nozzles and 4 x 1 are both 16 values), so compare the layout.
-    std::vector<double> old_matrix = this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
-    size_t old_nozzle_nums = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values.size();
-    // A malformed or stale flush_multiplier must not divide by zero; with no nozzles there is no
-    // old matrix layout to preserve, so force the rebuild below.
-    size_t old_number_of_filaments = old_nozzle_nums == 0 ? 0 :
-        size_t(sqrt(old_matrix.size() / old_nozzle_nums) + EPSILON);
-    size_t nozzle_nums = get_printer_extruder_count();
-    if (old_nozzle_nums != nozzle_nums) {
-        std::vector<double>& f_multiplier = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
-        f_multiplier.resize(nozzle_nums, 1.f);
-    }
-
-    if (old_matrix.size() != num_filaments * num_filaments * nozzle_nums ||
-        old_number_of_filaments != num_filaments || old_nozzle_nums != nozzle_nums) {
-        // First verify if purging volumes presets for each extruder matches number of extruders
-        std::vector<double>& filaments = this->project_config.option<ConfigOptionFloats>("flush_volumes_vector")->values;
-        while (filaments.size() < 2* num_filaments) {
-            filaments.push_back(filaments.size()>1 ? filaments[0] : 140.);  // copy the values from the first extruder
-            filaments.push_back(filaments.size()>1 ? filaments[1] : 140.);
-        }
-        if (filaments.size() > 2 * num_filaments)
-            filaments.resize(2 * num_filaments);
-
-        size_t old_matrix_size = old_number_of_filaments * old_number_of_filaments;
-        size_t new_matrix_size = num_filaments * num_filaments;
-        std::vector<double> new_matrix(new_matrix_size * nozzle_nums, 0);
-        for (unsigned int i = 0; i < num_filaments; ++i)
-            for (unsigned int j = 0; j < num_filaments; ++j) {
-                if (i < old_number_of_filaments && j < old_number_of_filaments) {
-                    // The delete index is relative to the old filament list, while
-                    // old_number_of_filaments comes from the old matrix shape. They can disagree
-                    // when the stored matrix is stale, so validate the shifted source index before
-                    // reading instead of assuming it stays inside the old block.
-                    const size_t old_i = i >= to_delete_filament_id ? i + 1 : i;
-                    const size_t old_j = j >= to_delete_filament_id ? j + 1 : j;
-                    for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
-                        const size_t old_index = old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id;
-                        // Orca: only copy from old_matrix when the old layout actually has data
-                        // for this nozzle slot; otherwise initialize from the per-filament
-                        // flush volumes the same way the (i,j) out-of-range branch does.
-                        if (nozzle_id < old_nozzle_nums && old_i < old_number_of_filaments &&
-                            old_j < old_number_of_filaments && old_index < old_matrix.size()) {
-                            new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = old_matrix[old_index];
-                        } else {
-                            new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = (i == j ? 0. : filaments[2 * i] + filaments[2 * j + 1]);
-                        }
-                    }
-                } else {
-                    for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
-                        new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id] = (i == j ? 0. : filaments[2 * i] + filaments[2 * j + 1]);
-                    }
-                }
-            }
-        this->project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = new_matrix;
-    }
+    // The flush matrix is used to deduce the number of extruders in the wipe tower generator.
+    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id);
 }
 
 // Rewrite a preset-name-list field (compatible_printers / compatible_prints) so references to a
