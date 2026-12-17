@@ -1,0 +1,37 @@
+{
+	"type": "filament",
+	"name": "QIDI PETG Translucent @Qidi X-Plus 4",
+	"renamed_from": "QIDI PETG Translucent Qidi X-Plus 4 0.4 nozzle;QIDI PETG Translucent @Qidi X-Plus 4 0.2 nozzle;QIDI PETG Translucent Qidi X-Plus 4 0.2 nozzle;QIDI PETG Translucent @Qidi X-Plus 4 0.4 nozzle;QIDI PETG Translucent @Qidi X-Plus 4 0.6 nozzle;QIDI PETG Translucent Qidi X-Plus 4 0.6 nozzle;QIDI PETG Translucent @Qidi X-Plus 4 0.8 nozzle;QIDI PETG Translucent Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "QIDI PETG Translucent",
+	"from": "system",
+	"setting_id": "5S90ZTmk4m39ZlhA",
+	"filament_id": "OFf0MkD5",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"1",
+		"8",
+		"8",
+		"8"
+	],
+	"filament_settings_id": [
+		"QIDI PETG Translucent @Qidi X-Plus 4"
+	],
+	"pressure_advance": [
+		"0.056",
+		"0.054",
+		"0.04",
+		"0.04"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.2 nozzle",
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

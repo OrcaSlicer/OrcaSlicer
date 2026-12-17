@@ -1,12 +1,14 @@
 {
 	"type": "filament",
 	"name": "Eryone ABS",
+	"renamed_from": "Eryone ABS @0.2 nozzle;Eryone ABS 0.2 nozzle",
 	"inherits": "Eryone Standard PLA",
 	"from": "system",
 	"setting_id": "JfQiR5qK9Ue3JDt5",
 	"filament_id": "OFOzwywz",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Thinker X400 0.2 nozzle",
 		"Thinker X400 0.4 nozzle"
 	],
 	"close_fan_the_first_x_layers": [
@@ -61,6 +63,7 @@
 		"0.92"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
 		"15"
 	],
 	"filament_vendor": [
@@ -107,5 +110,9 @@
 	],
 	"textured_plate_temp_initial_layer": [
 		"105"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4"
 	]
 }

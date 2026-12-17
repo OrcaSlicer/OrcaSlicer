@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PVA HF @Prusa MK3.5",
-	"renamed_from": "Prusa Generic PVA HF @MK3.5;Prusa Generic PVA HF MK3.5",
+	"renamed_from": "Prusa Generic PVA HF @MK3.5;Prusa Generic PVA HF MK3.5;Generic PVA HF @Prusa MK3.5 0.6;Prusa Generic PVA HF @MK3.5 0.6;Prusa Generic PVA HF MK3.5 0.6;Generic PVA HF @Prusa MK3.5 0.8;Prusa Generic PVA HF @MK3.5 0.8;Prusa Generic PVA HF MK3.5 0.8",
 	"inherits": "fdm_filament_pva",
 	"from": "system",
 	"setting_id": "gTh9PfBYkibWdknz",
@@ -11,7 +11,9 @@
 		"1"
 	],
 	"filament_max_volumetric_speed": [
-		"4"
+		"4",
+		"5",
+		"8"
 	],
 	"slow_down_layer_time": [
 		"7"
@@ -23,9 +25,18 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.02"
+		"0.02",
+		"0.012",
+		"0.01"
 	],
 	"compatible_printers": [
-		"Prusa MK3.5 0.4 nozzle"
+		"Prusa MK3.5 0.4 nozzle",
+		"Prusa MK3.5 0.6 nozzle",
+		"Prusa MK3.5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

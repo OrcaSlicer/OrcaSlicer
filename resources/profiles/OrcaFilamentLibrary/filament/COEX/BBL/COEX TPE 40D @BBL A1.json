@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "COEX TPE 40D @BBL A1",
+	"renamed_from": "COEX TPE 40D BBL A1;COEX TPE 40D @BBL A1 0.2 nozzle;COEX TPE 40D BBL A1 0.2 nozzle",
 	"inherits": "COEX TPE 40D @base",
 	"from": "system",
 	"setting_id": "vIBFZpAkGHevYJ4e",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab A1 0.2 nozzle",
 		"Bambu Lab A1 0.4 nozzle",
 		"Bambu Lab A1 0.6 nozzle",
 		"Bambu Lab A1 0.8 nozzle"
@@ -20,6 +22,15 @@
 		"1"
 	],
 	"filament_max_volumetric_speed": [
+		"1.6",
+		"5.5",
+		"5.5",
 		"5.5"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

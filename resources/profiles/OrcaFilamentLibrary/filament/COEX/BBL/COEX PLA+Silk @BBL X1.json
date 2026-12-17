@@ -1,11 +1,13 @@
 {
 	"type": "filament",
 	"name": "COEX PLA+Silk @BBL X1",
+	"renamed_from": "COEX PLA+Silk BBL X1;COEX PLA+Silk @BBL X1 0.2 nozzle;COEX PLA+Silk BBL X1 0.2 nozzle",
 	"inherits": "COEX PLA+Silk @base",
 	"from": "system",
 	"setting_id": "0QI62GCE2YGCb7rI",
 	"instantiation": "true",
 	"compatible_printers": [
+		"Bambu Lab X1 0.2 nozzle",
 		"Bambu Lab X1 0.4 nozzle",
 		"Bambu Lab X1 0.6 nozzle",
 		"Bambu Lab X1 0.8 nozzle"
@@ -20,6 +22,15 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
+		"6",
+		"16",
+		"16",
 		"16"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

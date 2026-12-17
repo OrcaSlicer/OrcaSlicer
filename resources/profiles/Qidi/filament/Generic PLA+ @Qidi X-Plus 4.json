@@ -1,0 +1,46 @@
+{
+	"type": "filament",
+	"name": "Generic PLA+ @Qidi X-Plus 4",
+	"renamed_from": "Qidi Generic PLA+ @Qidi X-Plus 4 0.4 nozzle;Qidi Generic PLA+ Qidi X-Plus 4 0.4 nozzle;Generic PLA+ @Qidi X-Plus 4 0.2 nozzle;Qidi Generic PLA+ @Qidi X-Plus 4 0.2 nozzle;Qidi Generic PLA+ Qidi X-Plus 4 0.2 nozzle;Generic PLA+ @Qidi X-Plus 4 0.4 nozzle;Generic PLA+ @Qidi X-Plus 4 0.6 nozzle;Qidi Generic PLA+ @Qidi X-Plus 4 0.6 nozzle;Qidi Generic PLA+ Qidi X-Plus 4 0.6 nozzle;Generic PLA+ @Qidi X-Plus 4 0.8 nozzle;Qidi Generic PLA+ @Qidi X-Plus 4 0.8 nozzle;Qidi Generic PLA+ Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "Generic PLA+ @Qidi",
+	"from": "system",
+	"setting_id": "hIl4PPQQMFLXBgPt",
+	"filament_id": "OFEWYR89",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.034",
+		"0.034",
+		"0.016",
+		"0.008"
+	],
+	"filament_settings_id": [
+		"Generic PLA+ @Qidi X-Plus 4"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.2 nozzle",
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"12",
+		"12",
+		"12"
+	]
+}

@@ -674,6 +674,8 @@ void OG_CustomCtrl::msw_rescale()
     m_bmp_blinking_sz = create_scaled_bitmap("blank_16", this).GetSize();
     if (m_bmp_multi_extruder.bmp().IsOk())
         m_bmp_multi_extruder.msw_rescale();
+    if (m_bmp_nozzle_diameter.bmp().IsOk())
+        m_bmp_nozzle_diameter.msw_rescale();
     for (ScalableBitmap* bmp : { &m_bmp_check_on, &m_bmp_check_off, &m_bmp_check_on_focused, &m_bmp_check_off_focused,
                                  &m_bmp_check_on_disabled, &m_bmp_check_off_disabled })
         if (bmp->bmp().IsOk())
@@ -709,6 +711,8 @@ void OG_CustomCtrl::sys_color_changed()
 {
     if (m_bmp_multi_extruder.bmp().IsOk())
         m_bmp_multi_extruder.msw_rescale();
+    if (m_bmp_nozzle_diameter.bmp().IsOk())
+        m_bmp_nozzle_diameter.msw_rescale();
 }
 
 OG_CustomCtrl::CtrlLine::CtrlLine(  wxCoord         height,
@@ -912,8 +916,7 @@ void OG_CustomCtrl::CtrlLine::render(wxDC& dc, wxCoord h_pos, wxCoord v_pos)
     // label, so the label column does not shift. A row with a publish checkbox draws it after the
     // checkbox instead, and the label moves right past it.
     if (is_multi_extruder) {
-        ctrl->init_multi_extruder_bitmap();
-        const wxBitmap& bmp    = ctrl->m_bmp_multi_extruder.bmp();
+        const wxBitmap& bmp    = ctrl->multi_extruder_bitmap(og_line);
         const wxSize    bmp_sz = get_bitmap_size(bmp); // Logical size. GetWidth() returns physical pixels on macOS retina which pushes icon outside of control
         const wxCoord   icon_y = v_pos + lround((height - bmp_sz.GetHeight()) / 2);
         wxCoord         icon_x;
@@ -1274,11 +1277,22 @@ void OG_CustomCtrl::init_multi_extruder_bitmap()
         m_bmp_multi_extruder = ScalableBitmap(this, "multi_extruder");
 }
 
+const wxBitmap& OG_CustomCtrl::multi_extruder_bitmap(const Line& line)
+{
+    if (!line.per_nozzle_diameter) {
+        init_multi_extruder_bitmap();
+        return m_bmp_multi_extruder.bmp();
+    }
+    if (!m_bmp_nozzle_diameter.bmp().IsOk())
+        m_bmp_nozzle_diameter = ScalableBitmap(this, "nozzle_diameter");
+    return m_bmp_nozzle_diameter.bmp();
+}
+
 bool OG_CustomCtrl::line_has_multi_extruder_icon(const Line& line) const
 {
     // The Tab marks a per-extruder row by a '#' in the option id; a caller that keys every row by a
     // column sets Line::multi_extruder instead.
-    if (line.multi_extruder)
+    if (line.multi_extruder || line.per_nozzle_diameter)
         return true;
     if (!opt_group->draw_multi_extruder)
         return false;

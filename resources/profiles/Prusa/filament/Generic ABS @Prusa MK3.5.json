@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic ABS @Prusa MK3.5",
-	"renamed_from": "Prusa Generic ABS @MK3.5;Prusa Generic ABS MK3.5",
+	"renamed_from": "Prusa Generic ABS @MK3.5;Prusa Generic ABS MK3.5;Generic ABS @Prusa MK3.5 0.25;Prusa Generic ABS @MK3.5 0.25;Prusa Generic ABS MK3.5 0.25;Generic ABS @Prusa MK3.5 0.6;Prusa Generic ABS @MK3.5 0.6;Prusa Generic ABS MK3.5 0.6;Generic ABS @Prusa MK3.5 0.8;Prusa Generic ABS @MK3.5 0.8;Prusa Generic ABS MK3.5 0.8",
 	"inherits": "fdm_filament_abs",
 	"from": "system",
 	"setting_id": "EEc6F9uzIkv6nFib",
@@ -50,9 +50,21 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.02"
+		"0.09",
+		"0.02",
+		"0.012",
+		"0.01"
 	],
 	"compatible_printers": [
-		"Prusa MK3.5 0.4 nozzle"
+		"Prusa MK3.5 0.25 nozzle",
+		"Prusa MK3.5 0.4 nozzle",
+		"Prusa MK3.5 0.6 nozzle",
+		"Prusa MK3.5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

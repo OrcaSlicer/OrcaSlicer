@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "QIDI PLA Rapido Matte",
+	"renamed_from": "QIDI PLA Rapido Matte @0.2 nozzle;QIDI PLA Rapido Matte 0.2 nozzle;QIDI PLA Rapido Matte @0.6 nozzle;QIDI PLA Rapido Matte 0.6 nozzle;QIDI PLA Rapido Matte @0.8 nozzle;QIDI PLA Rapido Matte 0.8 nozzle",
 	"inherits": "fdm_filament_pla",
 	"from": "system",
 	"setting_id": "gwmsxvv6cpmVlBDa",
@@ -13,6 +14,9 @@
 		"0.98"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
+		"21",
+		"21",
 		"21"
 	],
 	"slow_down_layer_time": [
@@ -22,17 +26,35 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.031"
+		"0.031",
+		"0.031",
+		"0.016",
+		"0.008"
 	],
 	"filament_density": [
 		"1.42"
 	],
 	"compatible_printers": [
+		"Qidi X-Smart 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Max 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle",
+		"Qidi X-Smart 3 0.8 nozzle",
+		"Qidi X-Plus 3 0.8 nozzle",
+		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

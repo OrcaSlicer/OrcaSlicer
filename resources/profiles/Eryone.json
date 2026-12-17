@@ -1,6 +1,6 @@
 {
 	"name": "Eryone",
-	"version": "02.04.00.09",
+	"version": "02.04.00.10",
 	"force_update": "0",
 	"description": "Eryone  configurations",
 	"machine_model_list": [
@@ -543,66 +543,6 @@
 		{
 			"name": "fdm_filament_pla",
 			"sub_path": "filament/fdm_filament_pla.json"
-		},
-		{
-			"name": "Eryone ABS @0.2 nozzle",
-			"sub_path": "filament/Eryone ABS @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone ABS-CF @0.2 nozzle",
-			"sub_path": "filament/Eryone ABS-CF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone ASA @0.2 nozzle",
-			"sub_path": "filament/Eryone ASA @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone ASA-CF @0.2 nozzle",
-			"sub_path": "filament/Eryone ASA-CF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PA @0.2 nozzle",
-			"sub_path": "filament/Eryone PA @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PA-CF @0.2 nozzle",
-			"sub_path": "filament/Eryone PA-CF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PA-GF @0.2 nozzle",
-			"sub_path": "filament/Eryone PA-GF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PETG @0.2 nozzle",
-			"sub_path": "filament/Eryone PETG @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PETG-CF @0.2 nozzle",
-			"sub_path": "filament/Eryone PETG-CF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PLA @0.2 nozzle",
-			"sub_path": "filament/Eryone PLA @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PLA-CF @0.2 nozzle",
-			"sub_path": "filament/Eryone PLA-CF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PP @0.2 nozzle",
-			"sub_path": "filament/Eryone PP @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone PP-CF @0.2 nozzle",
-			"sub_path": "filament/Eryone PP-CF @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone Silk PLA @0.2 nozzle",
-			"sub_path": "filament/Eryone Silk PLA @0.2 nozzle.json"
-		},
-		{
-			"name": "Eryone TPU @0.2 nozzle",
-			"sub_path": "filament/Eryone TPU @0.2 nozzle.json"
 		}
 	],
 	"machine_list": [

@@ -35,5 +35,29 @@
 	"additional_cooling_fan_speed": [
 		"70",
 		"70"
+	],
+	"hot_plate_temp": [
+		"65"
+	],
+	"hot_plate_temp_initial_layer": [
+		"65"
+	],
+	"textured_plate_temp": [
+		"65"
+	],
+	"textured_plate_temp_initial_layer": [
+		"65"
+	],
+	"supertack_plate_temp": [
+		"40"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"40"
+	],
+	"slow_down_layer_time": [
+		"8"
+	],
+	"slow_down_min_speed": [
+		"20"
 	]
 }

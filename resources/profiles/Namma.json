@@ -1,6 +1,6 @@
 {
 	"name": "Namma",
-	"version": "01.01.07.00",
+	"version": "01.01.07.01",
 	"force_update": "0",
 	"description": "Namma printer profiles",
 	"machine_model_list": [
@@ -823,16 +823,8 @@
 			"sub_path": "filament/Namma N-ABS @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-ABS @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-ABS @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-ABS @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-ABS @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -843,16 +835,8 @@
 			"sub_path": "filament/Namma N-ABS @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-ABS @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-ABS @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-ABS @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-ABS @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -883,16 +867,8 @@
 			"sub_path": "filament/Namma N-ASA @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-ASA @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-ASA @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-ASA @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-ASA @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -903,16 +879,8 @@
 			"sub_path": "filament/Namma N-ASA @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-ASA @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-ASA @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-ASA @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-ASA @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -967,16 +935,8 @@
 			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PAHT CF @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PAHT CF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -987,16 +947,8 @@
 			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PAHT CF @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PAHT CF @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PAHT CF @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PAHT CF @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1023,16 +975,8 @@
 			"sub_path": "filament/Namma N-PC @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PC @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PC @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PC @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PC @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1043,16 +987,8 @@
 			"sub_path": "filament/Namma N-PC @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PC @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PC @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PC @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PC @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1091,16 +1027,8 @@
 			"sub_path": "filament/Namma N-PETG @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PETG @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PETG @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PETG @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PETG @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1111,16 +1039,8 @@
 			"sub_path": "filament/Namma N-PETG @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PETG @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PETG @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PETG @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PETG @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1135,16 +1055,8 @@
 			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300X.json"
 		},
 		{
-			"name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PETG-CF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1155,16 +1067,8 @@
 			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PETG-CF @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PETG-CF @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PETG-CF @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PETG-CF @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1183,16 +1087,8 @@
 			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300X.json"
 		},
 		{
-			"name": "Namma N-PETG-GF @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PETG-GF @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PETG-GF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1203,16 +1099,8 @@
 			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PETG-GF @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PETG-GF @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PETG-GF @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1243,16 +1131,8 @@
 			"sub_path": "filament/Namma N-PLA @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PLA @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PLA @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PLA @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PLA @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1263,16 +1143,8 @@
 			"sub_path": "filament/Namma N-PLA @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PLA @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PLA @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PLA @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PLA @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1311,16 +1183,8 @@
 			"sub_path": "filament/Namma N-PLX @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PLX @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PLX @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PLX @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PLX @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1331,16 +1195,8 @@
 			"sub_path": "filament/Namma N-PLX @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PLX @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PLX @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PLX @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PLX @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1367,16 +1223,8 @@
 			"sub_path": "filament/Namma N-PPA CF @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PPA CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PPA CF @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PPA CF @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PPA CF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1387,16 +1235,8 @@
 			"sub_path": "filament/Namma N-PPA CF @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PPA CF @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PPA CF @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PPA CF @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PPA CF @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1423,16 +1263,8 @@
 			"sub_path": "filament/Namma N-PPS CF @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PPS CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PPS CF @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-PPS CF @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PPS CF @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1443,16 +1275,8 @@
 			"sub_path": "filament/Namma N-PPS CF @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-PPS CF @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-PPS CF @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-PPS CF @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1531,42 +1355,6 @@
 			"sub_path": "filament/Namma N-TPU @Namma EVA 500 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-ABS @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
 			"name": "Namma N-ABS-INDUS @Namma ANA 300HT",
 			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300HT.json"
 		},
@@ -1583,16 +1371,8 @@
 			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05",
+			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 1000 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-ABS-INDUS @Namma EVA 1000 - 3DF09 - 1.2 nozzle",
@@ -1603,16 +1383,8 @@
 			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 1000 - 3DF09 - 2.5 nozzle.json"
 		},
 		{
-			"name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.8 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 500 - 3DF05 - 0.8 nozzle.json"
+			"name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF05",
+			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 500 - 3DF05.json"
 		},
 		{
 			"name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF09 - 1.2 nozzle",
@@ -1621,78 +1393,6 @@
 		{
 			"name": "Namma N-ABS-INDUS @Namma EVA 500 - 3DF09 - 2.5 nozzle",
 			"sub_path": "filament/Namma N-ABS-INDUS @Namma EVA 500 - 3DF09 - 2.5 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ASA @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-ASA @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-BVOH @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-BVOH @Namma ANA 600X 0.6 nozzle.json"
 		},
 		{
 			"name": "Namma N-ABS-CF Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
@@ -1727,94 +1427,6 @@
 			"sub_path": "filament/Namma N-PLA Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
 		},
 		{
-			"name": "Namma N-PAHT CF @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PAHT CF @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PAHT CF @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PC @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PC @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PEEK @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PEEK @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PEEK @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PEEK @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PEI @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PEI @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PEI @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PEI @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
 			"name": "Namma Granule @Namma ANA 300G 0.4 nozzle",
 			"sub_path": "filament/Namma Granule @Namma ANA 300G 0.4 nozzle.json"
 		},
@@ -1827,56 +1439,8 @@
 			"sub_path": "filament/Namma Granule @Namma ANA 300G 0.8 nozzle.json"
 		},
 		{
-			"name": "Namma N-PETG @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
 			"name": "Namma N-PETG-CF @Namma ANA 300HT",
 			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300HT.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300X 0.8 nozzle.json"
 		},
 		{
 			"name": "Namma N-PETG-CF @Namma ANA 300XV2",
@@ -1891,18 +1455,6 @@
 			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300HT.json"
 		},
 		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
 			"name": "Namma N-PETG-ESD @Namma ANA 300XV2",
 			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300XV2.json"
 		},
@@ -1913,18 +1465,6 @@
 		{
 			"name": "Namma N-PETG-GF @Namma ANA 300HT",
 			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300HT.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300X 0.8 nozzle.json"
 		},
 		{
 			"name": "Namma N-PETG-GF @Namma ANA 300XV2",
@@ -1939,60 +1479,12 @@
 			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300HT.json"
 		},
 		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
 			"name": "Namma N-PETG-GF UV @Namma ANA 300XV2",
 			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300XV2.json"
 		},
 		{
 			"name": "Namma N-PETG-GF UV @Namma ANA 600X",
 			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 600X.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLA @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLA @Namma ANA 600X 0.6 nozzle.json"
 		},
 		{
 			"name": "Namma N-EASY FOOD @Namma ANA 300HT",
@@ -2043,114 +1535,6 @@
 			"sub_path": "filament/Namma N-PVA @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-PLX @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PLX @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PLX @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPA CF @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPA CF @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PPS CF @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PPS CF @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
 			"name": "Namma N-Soluble 111 @Namma ANA 300HT",
 			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300HT.json"
 		},
@@ -2199,78 +1583,6 @@
 			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 600X.json"
 		},
 		{
-			"name": "Namma N-TPU @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-TPU @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-TPU @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-ABS-INDUS @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-ABS-INDUS @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
 			"name": "Namma Generic Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle",
 			"sub_path": "filament/Namma Generic Granule @Namma EVA 1000 - 3DP25 - 3.0 nozzle.json"
 		},
@@ -2285,318 +1597,6 @@
 		{
 			"name": "Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
 			"sub_path": "filament/Namma N-PC-ABS-GF Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-CF @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-CF @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-ESD @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-ESD @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PETG-GF UV @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PETG-GF UV @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY FOOD @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY FOOD @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-EASY V0 @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-EASY V0 @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-PVA @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-PVA @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 111 @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 111 @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 150 @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 150 @Namma ANA 600X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300HT 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300HT 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300HT 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300HT 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300X 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300X 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300X 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300X 0.8 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300X 0.8 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300XV2 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300XV2 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 300XV2 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 300XV2 0.6 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 600X 0.4 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 600X 0.4 nozzle.json"
-		},
-		{
-			"name": "Namma N-Soluble 90 @Namma ANA 600X 0.6 nozzle",
-			"sub_path": "filament/Namma N-Soluble 90 @Namma ANA 600X 0.6 nozzle.json"
 		}
 	]
 }

@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "QIDI ABS Rapido Metal",
+	"renamed_from": "QIDI ABS Rapido Metal @0.2 nozzle;QIDI ABS Rapido Metal 0.2 nozzle;QIDI ABS Rapido Metal @0.6 nozzle;QIDI ABS Rapido Metal 0.6 nozzle",
 	"inherits": "fdm_filament_abs",
 	"from": "system",
 	"setting_id": "EcvWsnEhikUy64mA",
@@ -13,13 +14,17 @@
 		"0.95"
 	],
 	"filament_max_volumetric_speed": [
-		"22"
+		"2",
+		"22",
+		"20"
 	],
 	"enable_pressure_advance": [
 		"1"
 	],
 	"pressure_advance": [
-		"0.035"
+		"0.021",
+		"0.035",
+		"0.014"
 	],
 	"fan_max_speed": [
 		"80"
@@ -40,11 +45,22 @@
 		"60"
 	],
 	"compatible_printers": [
+		"Qidi X-Smart 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Max 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6"
 	]
 }

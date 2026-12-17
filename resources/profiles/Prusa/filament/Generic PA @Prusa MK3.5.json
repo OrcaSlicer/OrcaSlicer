@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PA @Prusa MK3.5",
-	"renamed_from": "Prusa Generic PA @MK3.5;Prusa Generic PA MK3.5",
+	"renamed_from": "Prusa Generic PA @MK3.5;Prusa Generic PA MK3.5;Generic PA @Prusa MK3.5 0.25;Prusa Generic PA @MK3.5 0.25;Prusa Generic PA MK3.5 0.25;Generic PA @Prusa MK3.5 0.6;Prusa Generic PA @MK3.5 0.6;Prusa Generic PA MK3.5 0.6;Generic PA @Prusa MK3.5 0.8;Prusa Generic PA @MK3.5 0.8;Prusa Generic PA MK3.5 0.8",
 	"inherits": "fdm_filament_pa",
 	"from": "system",
 	"setting_id": "YfGmmjqpxHcDcRsk",
@@ -23,9 +23,21 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.02"
+		"0.09",
+		"0.02",
+		"0.012",
+		"0.01"
 	],
 	"compatible_printers": [
-		"Prusa MK3.5 0.4 nozzle"
+		"Prusa MK3.5 0.25 nozzle",
+		"Prusa MK3.5 0.4 nozzle",
+		"Prusa MK3.5 0.6 nozzle",
+		"Prusa MK3.5 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.25",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

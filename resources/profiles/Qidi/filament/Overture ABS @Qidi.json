@@ -1,6 +1,7 @@
 {
 	"type": "filament",
 	"name": "Overture ABS @Qidi",
+	"renamed_from": "Overture ABS Qidi;Overture ABS @Qidi 0.2 nozzle;Overture ABS Qidi 0.2 nozzle;Overture ABS @Qidi 0.6 nozzle;Overture ABS Qidi 0.6 nozzle",
 	"inherits": "fdm_filament_abs",
 	"from": "system",
 	"setting_id": "rRuO94f0PYlPR3yu",
@@ -13,6 +14,8 @@
 		"0.96"
 	],
 	"filament_max_volumetric_speed": [
+		"2",
+		"17",
 		"17"
 	],
 	"enable_pressure_advance": [
@@ -28,7 +31,9 @@
 		"6"
 	],
 	"pressure_advance": [
-		"0.025"
+		"0.052",
+		"0.025",
+		"0.018"
 	],
 	"fan_max_speed": [
 		"80"
@@ -55,11 +60,22 @@
 		"Overture"
 	],
 	"compatible_printers": [
+		"Qidi X-Smart 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Max 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
 		"Qidi X-Smart 3 0.4 nozzle",
 		"Qidi X-Plus 3 0.4 nozzle",
-		"Qidi X-Max 3 0.4 nozzle"
+		"Qidi X-Max 3 0.4 nozzle",
+		"Qidi X-Smart 3 0.6 nozzle",
+		"Qidi X-Plus 3 0.6 nozzle",
+		"Qidi X-Max 3 0.6 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6"
 	]
 }

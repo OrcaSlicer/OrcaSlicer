@@ -1,0 +1,64 @@
+{
+	"type": "filament",
+	"name": "PolyLite PLA @Qidi X-Plus 4",
+	"renamed_from": "PolyLite PLA Qidi X-Plus 4 0.4 nozzle;PolyLite PLA @Qidi X-Plus 4 0.2 nozzle;PolyLite PLA Qidi X-Plus 4 0.2 nozzle;PolyLite PLA @Qidi X-Plus 4 0.4 nozzle;PolyLite PLA @Qidi X-Plus 4 0.6 nozzle;PolyLite PLA Qidi X-Plus 4 0.6 nozzle;PolyLite PLA @Qidi X-Plus 4 0.8 nozzle;PolyLite PLA Qidi X-Plus 4 0.8 nozzle",
+	"inherits": "PolyLite PLA @Qidi",
+	"from": "system",
+	"setting_id": "RwHRbgOdxMgFX0h3",
+	"filament_id": "OF5CgdDq",
+	"instantiation": "true",
+	"activate_air_filtration": [
+		"1"
+	],
+	"additional_cooling_fan_speed": [
+		"100"
+	],
+	"close_fan_the_first_x_layers": [
+		"1"
+	],
+	"during_print_exhaust_fan_speed": [
+		"100"
+	],
+	"filament_flow_ratio": [
+		"1"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"filament_settings_id": [
+		"PolyLite PLA @Qidi X-Plus 4"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"nozzle_temperature": [
+		"210"
+	],
+	"pressure_advance": [
+		"0.062",
+		"0.037",
+		"0.019",
+		"0.012"
+	],
+	"slow_down_min_speed": [
+		"20"
+	],
+	"compatible_printers": [
+		"Qidi X-Plus 4 0.2 nozzle",
+		"Qidi X-Plus 4 0.4 nozzle",
+		"Qidi X-Plus 4 0.6 nozzle",
+		"Qidi X-Plus 4 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"2",
+		"11",
+		"11",
+		"11"
+	]
+}

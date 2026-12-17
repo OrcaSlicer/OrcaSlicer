@@ -1,0 +1,37 @@
+{
+	"type": "filament",
+	"name": "Generic PC @Qidi Q1 Pro",
+	"renamed_from": "Qidi Generic PC @Qidi Q1 Pro 0.4 nozzle;Qidi Generic PC Qidi Q1 Pro 0.4 nozzle;Generic PC @Qidi Q1 Pro 0.2 nozzle;Qidi Generic PC @Qidi Q1 Pro 0.2 nozzle;Qidi Generic PC Qidi Q1 Pro 0.2 nozzle;Generic PC @Qidi Q1 Pro 0.4 nozzle;Generic PC @Qidi Q1 Pro 0.6 nozzle;Qidi Generic PC @Qidi Q1 Pro 0.6 nozzle;Qidi Generic PC Qidi Q1 Pro 0.6 nozzle;Generic PC @Qidi Q1 Pro 0.8 nozzle;Qidi Generic PC @Qidi Q1 Pro 0.8 nozzle;Qidi Generic PC Qidi Q1 Pro 0.8 nozzle",
+	"inherits": "Generic PC @Qidi",
+	"from": "system",
+	"setting_id": "B9Zh4FRwU8jUMdE4",
+	"filament_id": "OFLakOUI",
+	"instantiation": "true",
+	"filament_flow_ratio": [
+		"0.95"
+	],
+	"pressure_advance": [
+		"0.04",
+		"0.058",
+		"0.025",
+		"0.008"
+	],
+	"filament_max_volumetric_speed": [
+		"1",
+		"10",
+		"10",
+		"10"
+	],
+	"compatible_printers": [
+		"Qidi Q1 Pro 0.2 nozzle",
+		"Qidi Q1 Pro 0.4 nozzle",
+		"Qidi Q1 Pro 0.6 nozzle",
+		"Qidi Q1 Pro 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

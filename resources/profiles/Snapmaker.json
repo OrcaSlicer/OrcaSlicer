@@ -1,6 +1,6 @@
 {
 	"name": "Snapmaker",
-	"version": "02.04.00.26",
+	"version": "02.04.00.27",
 	"force_update": "0",
 	"description": "Snapmaker configurations",
 	"machine_model_list": [
@@ -657,10 +657,6 @@
 			"sub_path": "filament/Polymaker/PolyTerra Dual PLA @0.2 nozzle.json"
 		},
 		{
-			"name": "PolyTerra J1 PLA @0.2 nozzle",
-			"sub_path": "filament/Polymaker/PolyTerra J1 PLA @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker PLA Basic @U1",
 			"sub_path": "filament/Snapmaker PLA Basic @U1.json"
 		},
@@ -1249,10 +1245,6 @@
 			"sub_path": "filament/Snapmaker ABS.json"
 		},
 		{
-			"name": "Snapmaker ABS @0.2 nozzle",
-			"sub_path": "filament/Snapmaker ABS @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual ABS",
 			"sub_path": "filament/Snapmaker Dual ABS.json"
 		},
@@ -1297,10 +1289,6 @@
 			"sub_path": "filament/Snapmaker ASA.json"
 		},
 		{
-			"name": "Snapmaker ASA @0.2 nozzle",
-			"sub_path": "filament/Snapmaker ASA @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual ASA",
 			"sub_path": "filament/Snapmaker Dual ASA.json"
 		},
@@ -1321,16 +1309,8 @@
 			"sub_path": "filament/Snapmaker Dual Breakaway.json"
 		},
 		{
-			"name": "Snapmaker Dual Breakaway @0.2 nozzle",
-			"sub_path": "filament/Snapmaker Dual Breakaway @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker J1 Breakaway",
 			"sub_path": "filament/Snapmaker J1 Breakaway.json"
-		},
-		{
-			"name": "Snapmaker J1 Breakaway @0.2 nozzle",
-			"sub_path": "filament/Snapmaker J1 Breakaway @0.2 nozzle.json"
 		},
 		{
 			"name": "Fiberon PA12-CF10 @Snapmaker U1",
@@ -1405,10 +1385,6 @@
 			"sub_path": "filament/Snapmaker Dual PETG.json"
 		},
 		{
-			"name": "Snapmaker Dual PETG @0.2 nozzle",
-			"sub_path": "filament/Snapmaker Dual PETG @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual PETG @0.8 nozzle",
 			"sub_path": "filament/Snapmaker Dual PETG @0.8 nozzle.json"
 		},
@@ -1419,10 +1395,6 @@
 		{
 			"name": "Snapmaker J1 PETG",
 			"sub_path": "filament/Snapmaker J1 PETG.json"
-		},
-		{
-			"name": "Snapmaker J1 PETG @0.2 nozzle",
-			"sub_path": "filament/Snapmaker J1 PETG @0.2 nozzle.json"
 		},
 		{
 			"name": "Snapmaker J1 PETG @0.8 nozzle",
@@ -1439,10 +1411,6 @@
 		{
 			"name": "Snapmaker PETG",
 			"sub_path": "filament/Snapmaker PETG.json"
-		},
-		{
-			"name": "Snapmaker PETG @0.2 nozzle",
-			"sub_path": "filament/Snapmaker PETG @0.2 nozzle.json"
 		},
 		{
 			"name": "Snapmaker PETG HF @U1 0.2 nozzle",
@@ -1649,10 +1617,6 @@
 			"sub_path": "filament/Snapmaker Dual PLA Matte.json"
 		},
 		{
-			"name": "Snapmaker Dual PLA Matte @0.2 nozzle",
-			"sub_path": "filament/Snapmaker Dual PLA Matte @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual PLA Matte @0.8 nozzle",
 			"sub_path": "filament/Snapmaker Dual PLA Matte @0.8 nozzle.json"
 		},
@@ -1661,24 +1625,12 @@
 			"sub_path": "filament/Snapmaker Dual PLA Metal.json"
 		},
 		{
-			"name": "Snapmaker Dual PLA Metal @0.2 nozzle",
-			"sub_path": "filament/Snapmaker Dual PLA Metal @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual PLA Silk",
 			"sub_path": "filament/Snapmaker Dual PLA Silk.json"
 		},
 		{
-			"name": "Snapmaker Dual PLA Silk @0.2 nozzle",
-			"sub_path": "filament/Snapmaker Dual PLA Silk @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual PLA-CF",
 			"sub_path": "filament/Snapmaker Dual PLA-CF.json"
-		},
-		{
-			"name": "Snapmaker Dual PLA-CF @0.8 nozzle",
-			"sub_path": "filament/Snapmaker Dual PLA-CF @0.8 nozzle.json"
 		},
 		{
 			"name": "Snapmaker J1 PLA",
@@ -1689,10 +1641,6 @@
 			"sub_path": "filament/Snapmaker J1 PLA Matte.json"
 		},
 		{
-			"name": "Snapmaker J1 PLA Matte @0.2 nozzle",
-			"sub_path": "filament/Snapmaker J1 PLA Matte @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker J1 PLA Matte @0.8 nozzle",
 			"sub_path": "filament/Snapmaker J1 PLA Matte @0.8 nozzle.json"
 		},
@@ -1701,24 +1649,12 @@
 			"sub_path": "filament/Snapmaker J1 PLA Metal.json"
 		},
 		{
-			"name": "Snapmaker J1 PLA Metal @0.2 nozzle",
-			"sub_path": "filament/Snapmaker J1 PLA Metal @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker J1 PLA Silk",
 			"sub_path": "filament/Snapmaker J1 PLA Silk.json"
 		},
 		{
-			"name": "Snapmaker J1 PLA Silk @0.2 nozzle",
-			"sub_path": "filament/Snapmaker J1 PLA Silk @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker J1 PLA-CF",
 			"sub_path": "filament/Snapmaker J1 PLA-CF.json"
-		},
-		{
-			"name": "Snapmaker J1 PLA-CF @0.8 nozzle",
-			"sub_path": "filament/Snapmaker J1 PLA-CF @0.8 nozzle.json"
 		},
 		{
 			"name": "Snapmaker PLA @U1",
@@ -1743,10 +1679,6 @@
 		{
 			"name": "Snapmaker PLA Silk",
 			"sub_path": "filament/Snapmaker PLA Silk.json"
-		},
-		{
-			"name": "Snapmaker PLA Silk @0.2 nozzle",
-			"sub_path": "filament/Snapmaker PLA Silk @0.2 nozzle.json"
 		},
 		{
 			"name": "Snapmaker PLA Translucent @U1 0.2 nozzle",
@@ -1869,16 +1801,8 @@
 			"sub_path": "filament/Polymaker/PolyLite Dual PLA @0.2 nozzle.json"
 		},
 		{
-			"name": "PolyLite J1 PLA @0.2 nozzle",
-			"sub_path": "filament/Polymaker/PolyLite J1 PLA @0.2 nozzle.json"
-		},
-		{
 			"name": "Snapmaker Dual PLA Eco",
 			"sub_path": "filament/Snapmaker Dual PLA Eco.json"
-		},
-		{
-			"name": "Snapmaker Dual PLA Eco @0.2 nozzle",
-			"sub_path": "filament/Snapmaker Dual PLA Eco @0.2 nozzle.json"
 		},
 		{
 			"name": "Snapmaker Dual PLA Eco @0.8 nozzle",
@@ -1887,10 +1811,6 @@
 		{
 			"name": "Snapmaker J1 PLA Eco",
 			"sub_path": "filament/Snapmaker J1 PLA Eco.json"
-		},
-		{
-			"name": "Snapmaker J1 PLA Eco @0.2 nozzle",
-			"sub_path": "filament/Snapmaker J1 PLA Eco @0.2 nozzle.json"
 		},
 		{
 			"name": "Snapmaker J1 PLA Eco @0.8 nozzle",

@@ -63,8 +63,8 @@
 		"6"
 	],
 	"filament_minimal_purge_on_wipe_tower": [
-		"20",
-		"20"
+		"15",
+		"15"
 	],
 	"filament_multitool_ramming": [
 		"1",
@@ -97,7 +97,7 @@
 		"Slope Lift"
 	],
 	"hot_plate_temp_initial_layer": [
-		"65"
+		"70"
 	],
 	"nozzle_temperature": [
 		"240",
@@ -111,10 +111,10 @@
 		"10"
 	],
 	"textured_plate_temp": [
-		"65"
+		"70"
 	],
 	"textured_plate_temp_initial_layer": [
-		"65"
+		"70"
 	],
 	"filament_extruder_variant": [
 		"Direct Drive Standard",

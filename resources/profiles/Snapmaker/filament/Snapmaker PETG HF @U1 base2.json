@@ -21,7 +21,7 @@
 		"PETG"
 	],
 	"fan_cooling_layer_time": [
-		"30"
+		"20"
 	],
 	"fan_max_speed": [
 		"40"
@@ -54,13 +54,13 @@
 		"220"
 	],
 	"overhang_fan_speed": [
-		"90"
+		"100"
 	],
 	"overhang_fan_threshold": [
 		"10%"
 	],
 	"slow_down_layer_time": [
-		"25"
+		"10"
 	],
 	"textured_plate_temp": [
 		"70"
@@ -243,16 +243,16 @@
 		"0"
 	],
 	"supertack_plate_temp": [
-		"70"
+		"60"
 	],
 	"supertack_plate_temp_initial_layer": [
-		"70"
+		"60"
 	],
 	"no_slow_down_for_cooling_on_outwalls": [
 		"0"
 	],
 	"slow_down_min_speed": [
-		"10"
+		"20"
 	],
 	"temperature_vitrification": [
 		"70"

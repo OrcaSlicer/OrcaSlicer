@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Generic PC @Qidi",
-	"renamed_from": "Qidi Generic PC",
+	"renamed_from": "Qidi Generic PC;Generic PC @Qidi 0.2 nozzle;Qidi Generic PC @0.2 nozzle;Qidi Generic PC 0.2 nozzle;Generic PC @Qidi 0.8 nozzle;Qidi Generic PC @0.8 nozzle;Qidi Generic PC 0.8 nozzle",
 	"inherits": "fdm_filament_pc",
 	"from": "system",
 	"setting_id": "m1fBauBqqvKdIAAr",
@@ -11,6 +11,9 @@
 		"PC"
 	],
 	"filament_max_volumetric_speed": [
+		"1",
+		"8",
+		"8",
 		"8"
 	],
 	"filament_flow_ratio": [
@@ -20,7 +23,10 @@
 		"1"
 	],
 	"pressure_advance": [
-		"0.03"
+		"0.04",
+		"0.03",
+		"0.03",
+		"0.008"
 	],
 	"activate_air_filtration": [
 		"1"
@@ -50,6 +56,9 @@
 		"Generic"
 	],
 	"compatible_printers": [
+		"Qidi X-Smart 3 0.2 nozzle",
+		"Qidi X-Plus 3 0.2 nozzle",
+		"Qidi X-Max 3 0.2 nozzle",
 		"Qidi X-Plus 0.4 nozzle",
 		"Qidi X-Max 0.4 nozzle",
 		"Qidi X-CF Pro 0.4 nozzle",
@@ -58,6 +67,15 @@
 		"Qidi X-Max 3 0.4 nozzle",
 		"Qidi X-Smart 3 0.6 nozzle",
 		"Qidi X-Plus 3 0.6 nozzle",
-		"Qidi X-Max 3 0.6 nozzle"
+		"Qidi X-Max 3 0.6 nozzle",
+		"Qidi X-Smart 3 0.8 nozzle",
+		"Qidi X-Plus 3 0.8 nozzle",
+		"Qidi X-Max 3 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.2",
+		"0.4",
+		"0.6",
+		"0.8"
 	]
 }

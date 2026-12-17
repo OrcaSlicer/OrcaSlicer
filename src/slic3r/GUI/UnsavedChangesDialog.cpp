@@ -53,12 +53,14 @@
 #include <wx/types.h>
 
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Color.hpp"
 #include "format.hpp"
 #include "ConfigValueFormatter.hpp"
 #include "GUI_App.hpp"
 #include "OptionsGroup.hpp"
+#include "Field.hpp"
 #include "Plater.hpp"
 #include "Tab.hpp"
 #include "ExtraRenderers.hpp"
@@ -1904,9 +1906,10 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
     // Display a dialog showing the dirty options in a human readable form.
     for (PresetCollection* presets : presets_list)
     {
-        const DynamicPrintConfig& old_config = presets->get_selected_preset().config;
-        const PrinterTechnology&  old_pt     = presets->get_selected_preset().printer_technology();
+        DynamicPrintConfig        fitted_config;
         const DynamicPrintConfig& new_config = presets->get_edited_preset().config;
+        const DynamicPrintConfig& old_config = fit_nozzle_values(presets->get_selected_preset().config, new_config, fitted_config);
+        const PrinterTechnology&  old_pt     = presets->get_selected_preset().printer_technology();
         type = presets->type();
 
         const std::map<wxString, std::string>& category_icon_map = wxGetApp().get_tab(type)->get_category_icon_map();
@@ -1940,7 +1943,14 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
         auto extruder_variant = dynamic_cast<ConfigOptionStrings const *>(new_config.option(variant_key));
         auto extruder_id      = dynamic_cast<ConfigOptionInts const *>(new_config.option(id_key));
 
-        auto extruder_variant_of = [type](const std::string& pure_key, int index) {
+        // Orca: a filament variant holds a value per nozzle diameter of some settings.
+        const std::vector<double> nozzle_diameters = type == Preset::TYPE_FILAMENT ? nozzle_variant_diameters(new_config) : std::vector<double>();
+        auto per_nozzle = [&nozzle_diameters](const std::string& pure_key) {
+            return !nozzle_diameters.empty() && is_filament_nozzle_value_key(pure_key);
+        };
+        auto extruder_variant_of = [type, &nozzle_diameters, &per_nozzle](const std::string& pure_key, int index) {
+            if (per_nozzle(pure_key))
+                return index / int(nozzle_diameters.size());
             return type == Preset::TYPE_PRINTER && printer_options_with_variant_2.count(pure_key) > 0 ? index / 2 : index;
         };
 
@@ -1966,6 +1976,10 @@ void UnsavedChangesDialog::update_tree(Preset::Type type, PresetCollection* pres
             }
             wxString category = option.category_local;
             wxString label = option.label_local;
+            if (const size_t hash = opt_key.find('#'); hash != std::string::npos && per_nozzle(get_pure_opt_key(opt_key)))
+                // TRN %1% is a setting such as Pressure advance, %2% a nozzle diameter in mm.
+                label = format_wxstr(_L("%1% (%2% mm nozzle)"), label,
+                                     double_to_string(nozzle_diameters[size_t(std::atoi(opt_key.c_str() + hash + 1)) % nozzle_diameters.size()]));
             // A multi-extruder printer registers its per-extruder options under "Extruder N".
             const bool on_extruder_page = option.category.compare(0, 9, L"Extruder ") == 0;
             int row_extruder_id = on_extruder_page ? int(std::wcstol(option.category.c_str() + 9, nullptr, 10)) : 0;
@@ -2487,7 +2501,8 @@ void DiffPresetDialog::update_tree()
 
         const DynamicPrintConfig& left_config   = left_preset->config;
         const PrinterTechnology&  left_pt       = left_preset->printer_technology();
-        const DynamicPrintConfig& right_congig  = right_preset->config;
+        DynamicPrintConfig        fitted_config;
+        const DynamicPrintConfig& right_congig  = fit_nozzle_values(right_preset->config, left_config, fitted_config);
 
         if (left_pt != right_preset->printer_technology()) {
             bottom_info = _L("Compared presets has different printer technology");

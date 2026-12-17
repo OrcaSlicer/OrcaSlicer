@@ -167,5 +167,11 @@
 	"filament_extruder_variant": [
 		"Direct Drive Standard",
 		"Direct Drive High Flow"
+	],
+	"supertack_plate_temp": [
+		"0"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"0"
 	]
 }
