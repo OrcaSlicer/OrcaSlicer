@@ -255,6 +255,7 @@ public:
     void item_picked(int item);
     void update_badge_according_flag();
     void set_sync_badge(bool show);
+    bool has_sync_badge() const { return m_sync_badge; }
     // Show the percentage left in the synced slot, or hide it for a value outside 0..100.
     void set_remain(int percent);
     // The PresetBundle::filament_ams_list key of the slot this filament was synced from, or -1.

@@ -67,6 +67,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cctype>
+#include <iomanip>
 #include <ios>
 #include <functional>
 #include <exception>
@@ -657,6 +658,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Calculate ams_exist_bits and tray_exist_bits
     unsigned long ams_exist_bits = 0;
     unsigned long tray_exist_bits = 0;
+    bool          has_level       = false;
 
     // The filament fields of a tray, or of the external spool, that holds a spool
     const auto add_loaded_tray = [](nlohmann::json& tray_json, const AmsTrayData& tray) {
@@ -689,7 +691,9 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
         nlohmann::json ams_unit = nlohmann::json::object();
         ams_unit["id"] = std::to_string(ams_id);
-        ams_unit["info"] = "000" + std::to_string(static_cast<int>(ams_type)); // low nibble: AMS model, extruder 0
+        std::ostringstream info; // hex, low nibble: AMS model, extruder 0
+        info << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ams_type);
+        ams_unit["info"] = info.str();
         // An AMS draws its humidity level, which otherwise defaults to the driest one with no reading behind it
         if (ams_type == DevAmsType::AMS) {
             ams_unit["humidity"] = "-1";
@@ -730,9 +734,10 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
                 // Leaving the key out makes the parser store -1, which the AMS views
                 // read as "level unknown". Writing 0 would claim an empty spool.
-                if (tray->remain >= 0) {
+                if (tray->remain >= 0 && tray->remain <= 100) {
                     tray_json["remain"] = tray->remain;
                     tray_json["remain_measured"] = true;
+                    has_level = true;
                 }
             } else {
                 tray_json["tray_info_idx"] = "";
@@ -758,8 +763,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     ams_json["tray_exist_bits"] = tray_exist_ss.str();
 
     // Gates every remaining-filament display in the AMS views. Only claim the printer
-    // measures a level when at least one slot actually reported one.
-    const bool has_level = std::any_of(trays.begin(), trays.end(), [](const AmsTrayData& t) { return t.remain >= 0; });
+    // measures a level when at least one slot sent above reported one.
     ams_json["calibrate_remain_flag"] = has_level;
     reports_filament_level.store(has_level);
 
