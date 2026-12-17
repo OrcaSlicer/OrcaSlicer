@@ -942,3 +942,31 @@ TEST_CASE("Bridges start from walls thinner than those of their layer", "[Bridge
     const BoundingBox support = get_extents(layer_region->layer()->lower_layer->lslices);
     CHECK(unscale<double>(get_extents(first->polyline.to_polyline()).max.x() - support.max.x()) < 1.);
 }
+
+TEST_CASE("One-way Rectilinear starts a one-sided bridge where it is held", "[Bridge]")
+{
+    const float deck_position = GENERATE(0.f, -20.f);
+    CAPTURE(deck_position);
+
+    TriangleMesh mesh = make_cube(10., 20., 5.);
+    TriangleMesh deck = make_cube(30., 20., 2.);
+    deck.translate(deck_position, 0.f, 5.f);
+    mesh.merge(deck);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "enable_support", false }, { "bridge_angle", 180 } });
+    config.apply(bridge_fill_config("onewayrectilinear"));
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const LayerRegion *layer_region = roof_region(print);
+    REQUIRE(layer_region != nullptr);
+    const BoundingBox support = get_extents(layer_region->layer()->lower_layer->lslices);
+    size_t lines = 0;
+    for_each_extrusion_path(layer_region->fills, [&](const ExtrusionPath &path) {
+        if (path.role() != erBridgeInfill)
+            return;
+        CHECK(support.contains(path.first_point()));
+        CHECK_FALSE(support.contains(path.last_point()));
+        ++ lines;
+    });
+    CHECK(lines > 30);
+}
