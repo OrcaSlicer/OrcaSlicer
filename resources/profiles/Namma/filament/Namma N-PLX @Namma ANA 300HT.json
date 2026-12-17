@@ -1,12 +1,33 @@
 {
-  "type": "filament",
-  "name": "Namma N-PLX @Namma ANA 300HT",
-  "inherits": "fdm_filament_plx",
-  "from": "system",
-  "setting_id": "fEi1FKWWYiX9BHcF",
-  "filament_id": "OF2dBu39",
-  "instantiation": "true",
-  "internal_bridge_fan_speed": ["60"],
-  "pressure_advance": ["0.023"],
-  "compatible_printers": ["Namma ANA 300 HT 0.8 nozzle"]
+	"type": "filament",
+	"name": "Namma N-PLX @Namma ANA 300HT",
+	"renamed_from": "Namma N-PLX Namma ANA 300HT;Namma N-PLX @Namma ANA 300HT 0.4 nozzle;Namma N-PLX Namma ANA 300HT 0.4 nozzle;Namma N-PLX @Namma ANA 300HT 0.6 nozzle;Namma N-PLX Namma ANA 300HT 0.6 nozzle",
+	"inherits": "fdm_filament_plx",
+	"from": "system",
+	"setting_id": "fEi1FKWWYiX9BHcF",
+	"filament_id": "OF2dBu39",
+	"instantiation": "true",
+	"internal_bridge_fan_speed": [
+		"60"
+	],
+	"pressure_advance": [
+		"0.045",
+		"0.032",
+		"0.023"
+	],
+	"compatible_printers": [
+		"Namma ANA 300 HT 0.4 nozzle",
+		"Namma ANA 300 HT 0.6 nozzle",
+		"Namma ANA 300 HT 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	],
+	"filament_max_volumetric_speed": [
+		"15",
+		"20",
+		"20"
+	]
 }
