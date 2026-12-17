@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
@@ -149,6 +150,25 @@ const LayerRegion *roof_region(const Print &print)
         if (std::abs(layer->print_z - 5.2) < EPSILON)
             return layer->regions().front();
     return nullptr;
+}
+
+// A 30x20x2mm deck on a 10x20x5mm block at one of its ends, so that it reaches 20mm out into the air.
+void cantilever(Print &print, Model &model, const DynamicPrintConfig &bridge_config)
+{
+    TriangleMesh mesh = make_cube(10., 20., 5.);
+    TriangleMesh deck = make_cube(30., 20., 2.);
+    deck.translate(0.f, 0.f, 5.f);
+    mesh.merge(deck);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "wall_loops",                 2 },
+        { "enable_support",             false },
+    });
+    config.apply(bridge_config);
+    init_print({ mesh }, print, model, config);
+    print.process();
 }
 
 DynamicPrintConfig bridge_fill_config(const char *pattern, const char *order = "default", bool global_fill = false)
@@ -570,4 +590,74 @@ TEST_CASE("The bridge fill settings change only the external bridges", "[Bridge]
     CHECK(other_fills(bridge_fill_config("contourconcentric")) == unchanged);
     CHECK(other_fills(bridge_fill_config("spiralinset", "outward")) == unchanged);
     CHECK(other_fills(bridge_fill_config("rectilinear", "default", true)) == unchanged);
+}
+
+TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridge]")
+{
+    const char  *pattern = GENERATE("wave", "wavezigzag");
+    const char  *shape   = GENERATE("cantilever", "frame", "frame with a hole");
+    const double density = GENERATE(100., 125.);
+    CAPTURE(pattern, shape, density);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern);
+    config.set_deserialize_strict({ { "bridge_density", density } });
+    Print print;
+    Model model;
+    if (std::string(shape) == "cantilever")
+        cantilever(print, model, config);
+    else
+        roofed_frame(print, config, std::string(shape) != "frame");
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    // Lines as thick as the fork's, at their distance.
+    const double width   = 1.09 * 0.4;
+    const double spacing = 0.35 / (0.01 * density);
+
+    Lines       printed;
+    Polygons    covered;
+    double      farthest = 0.;
+    const auto &below    = deck->layer()->lower_layer->lslices;
+    for_each_extrusion_path(deck->fills, [&](const ExtrusionPath &path) {
+        if (path.role() != erBridgeInfill)
+            return;
+        CHECK_THAT(path.width, Catch::Matchers::WithinAbs(width, 0.001));
+        CHECK_THAT(path.mm3_per_mm, Catch::Matchers::WithinAbs(0.15, 0.002));
+        const AABBTreeLines::LinesDistancer<Line> before(printed);
+        for (const Line &line : path.polyline.to_polyline().lines()) {
+            // A zigzag goes on from the line it has just printed.
+            const bool joined = std::string(pattern) == "wavezigzag";
+            for (const Point &point : { line.a, line.midpoint(), line.b })
+                if (! joined && std::none_of(below.begin(), below.end(), [&point](const ExPolygon &slice) { return slice.contains(point); }))
+                    farthest = std::max(farthest, printed.empty() ? 1e3 : unscale<double>(before.distance_from_lines<false>(point)));
+        }
+        append(printed, path.polyline.to_polyline().lines());
+        path.polygons_covered_by_width(covered, 0.f);
+    });
+    REQUIRE(printed.size() > 20);
+    CHECK(farthest < 1.1 * spacing);
+
+    // They fill the bridge.
+    ExPolygons bridge;
+    for (const Surface &surface : deck->fill_surfaces.surfaces)
+        if (surface.surface_type == stBottomBridge)
+            bridge.emplace_back(surface.expolygon);
+    CHECK(area(diff_ex(bridge, union_(covered))) < 0.03 * area(bridge));
+}
+
+TEST_CASE("Waves print before the walls that hold on to them", "[Bridge]")
+{
+    const char *pattern = GENERATE("rectilinear", "wave", "wavezigzag");
+    CAPTURE(pattern);
+
+    Print print;
+    Model model;
+    cantilever(print, model, bridge_fill_config(pattern));
+    const std::string gcode_text = gcode(print);
+    const size_t layer = gcode_text.find(";Z:5.2\n");
+    REQUIRE(layer != std::string::npos);
+    const size_t bridge = gcode_text.find(";TYPE:Bridge", layer);
+    const size_t wall   = std::min(gcode_text.find(";TYPE:Outer wall", layer), gcode_text.find(";TYPE:Inner wall", layer));
+    REQUIRE(bridge != std::string::npos);
+    REQUIRE(wall != std::string::npos);
+    CHECK((bridge < wall) == (std::string(pattern) != "rectilinear"));
 }
