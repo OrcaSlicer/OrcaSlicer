@@ -5,6 +5,7 @@
     "test_cad_context_menu": {"path": "test_cad_context_menu.py"},
     "test_cad_curve_sweep": {"path": "test_cad_curve_sweep.py"},
     "test_cad_dimension_views": {"path": "test_cad_dimension_views.py"},
+    "test_cad_edit_in_place": {"path": "test_cad_edit_in_place.py"},
     "test_cad_failed_job": {"path": "test_cad_failed_job.py", "env": {"ORCA_MCP_REPLY_BUDGET_MS": "4000"}},
     "test_cad_grid_snap": {"path": "test_cad_grid_snap.py"},
     "test_cad_named_dimensions": {"path": "test_cad_named_dimensions.py"},
