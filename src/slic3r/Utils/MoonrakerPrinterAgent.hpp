@@ -23,6 +23,7 @@
 namespace Slic3r {
 class AppConfig;
 class ICloudServiceAgent;
+class MachineObject;
 class PresetBundle;
 class PresetCollection;
 }
@@ -305,6 +306,42 @@ protected:
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
 
+    // The tray ids fetch_filament_info resolves from the presets on the main thread, as the
+    // payload commit's resolve_tray_ids.
+    static void resolve_preset_tray_ids(std::vector<AmsTrayData>& trays);
+
+    // The trays fetch_print_task_config_data reads from a print_task_config and filament_detect
+    // status. Returns false when the status has no print_task_config or it reports no slots.
+    static bool print_task_config_trays(const nlohmann::json& status, std::vector<AmsTrayData>& trays, int& max_lane_index);
+
+    // The BBL-format unit list build_ams_payload hands the parser, with the bits that say which
+    // units and trays are present.
+    struct AmsPayload
+    {
+        nlohmann::json ams_array       = nlohmann::json::array();
+        unsigned long  ams_exist_bits  = 0;
+        unsigned long  tray_exist_bits = 0;
+    };
+    static AmsPayload make_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                                       const std::vector<std::string>& unit_names);
+
+    // The external spools build_external_payload hands submit_ams_payload: each tray as the
+    // external spool of its own extruder.
+    static nlohmann::json make_external_slots(const std::vector<AmsTrayData>& trays);
+
+    // What submit_ams_payload does to the printer once it has found it: the units through the
+    // parser, the external spools, a spool holder per extruder, and the pull-mode readiness state.
+    static void apply_ams_payload(MachineObject* obj, const std::string& advertised_model, bool identity_fetched,
+                                  const std::map<int, nlohmann::json>& extruder_status, bool has_storage,
+                                  const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits,
+                                  const nlohmann::json& external_slots = nlohmann::json());
+
+    // Merges Moonraker printer objects into the status cache, and sends the status message built from it.
+    void update_status_cache(const nlohmann::json& updates);
+    void dispatch_status(const std::string& dev_id);
+    // Snapshot Moonraker "extruder"/"extruderN" status objects from the cache, keyed by extruder id.
+    std::map<int, nlohmann::json> collect_extruder_status() const;
+
     // Send a G-code script via Moonraker (/printer/gcode/script)
     bool send_gcode(const std::string& dev_id, const std::string& gcode) const;
     bool send_gcode(const std::string& dev_id, const std::string& gcode,
@@ -367,13 +404,9 @@ private:
     void handle_ws_message(std::string dev_id, std::string payload, ConnectionSettings connection);
     void send_heartbeat_if_due(const std::string& dev_id, std::chrono::milliseconds interval);
     void refresh_thumbnail_url(const ConnectionSettings& connection);
-    void dispatch_status(const std::string& dev_id);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const ConnectionSettings& connection);
-    void update_status_cache(const nlohmann::json& updates);
     nlohmann::json build_print_payload_locked() const;
-    // Snapshot Moonraker "extruder"/"extruderN" status objects from the cache, keyed by extruder id.
-    std::map<int, nlohmann::json> collect_extruder_status() const;
 
     // File upload
     bool upload_gcode(const std::string& local_path, const std::string& filename,
