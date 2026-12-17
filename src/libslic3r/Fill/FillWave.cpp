@@ -128,6 +128,9 @@ void FillWave::_fill_surface_single(const FillParams              &params,
         // Past the edge of the support each front follows the one before it, also around holes.
         reach += distance;
         Polygons next = reach < distance ? covered_up_to(reach) : intersection(offset(covered, float(distance), jtRound, arc_tolerance), surface);
+        // Or each wave would add points to the round corners of the one before it.
+        for (Polygon &polygon : next)
+            polygon.douglas_peucker(arc_tolerance);
         if (area(next) < area(covered) + min_growth)
             break;
         covered = std::move(next);
@@ -135,7 +138,7 @@ void FillWave::_fill_surface_single(const FillParams              &params,
 
     // Lines where two waves meet, or the last one ends short of a wall.
     Polylines gaps;
-    for (const ExPolygon &gap : diff_ex(expolygon, offset(fronts, float(0.65 * distance), jtRound, arc_tolerance, etOpenRound)))
+    for (const ExPolygon &gap : diff_ex(expolygon, offset(fronts, float(0.65 * distance), jtRound, 5. * arc_tolerance, etOpenRound)))
         gap.medial_axis(0.02 * distance, 2. * distance, &gaps);
     append_front(std::move(gaps));
 
