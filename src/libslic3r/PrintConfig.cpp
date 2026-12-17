@@ -1186,20 +1186,29 @@ static std::vector<double> configured_nozzle_diameters(const ConfigBase &config)
     return {};
 }
 
-bool has_multiple_configured_nozzle_diameters(const ConfigBase &config)
+// Keeps each chosen nozzle size the printer has a nozzle for and clears the rest, or clears them all while multi
+// nozzle diameter mode is off. An entry that lists several sizes ("0.4;0.6") stays only if the printer has each one.
+static void clear_chosen_nozzle_sizes_not_offered(const ConfigBase &config, std::vector<std::string> &chosen)
 {
-    if (!multi_nozzle_diameter_mode_enabled(config))
-        return false;
-    double first = 0.;
-    for (double diameter : configured_nozzle_diameters(config)) {
-        if (diameter <= EPSILON)
-            continue;
-        if (first <= EPSILON)
-            first = diameter;
-        else if (std::abs(diameter - first) > EPSILON)
-            return true;
+    if (!multi_nozzle_diameter_mode_enabled(config)) {
+        std::fill(chosen.begin(), chosen.end(), std::string());
+        return;
     }
-    return false;
+    const std::vector<double> offered = configured_nozzle_diameters(config);
+    auto is_offered = [&offered](const std::string &size) {
+        const double diameter = size.empty() ? 0. : string_to_double_decimal_point(size);
+        return diameter > EPSILON && std::any_of(offered.begin(), offered.end(), [diameter](double nozzle) {
+                   return std::abs(nozzle - diameter) <= EPSILON;
+               });
+    };
+    for (std::string &entry : chosen) {
+        if (entry.empty())
+            continue;
+        std::vector<std::string> sizes;
+        boost::split(sizes, entry, boost::is_any_of(";"));
+        if (!std::all_of(sizes.begin(), sizes.end(), is_offered))
+            entry.clear();
+    }
 }
 
 std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
@@ -11502,12 +11511,13 @@ void DynamicPrintConfig::normalize_fdm_1()
         // Resolution will be above 1um.
         opt_gcode_resolution->value = std::max(opt_gcode_resolution->value, 0.001);
 
-    // Multi nozzle diameter: the chosen sizes apply only while the mode is on and the printer offers more than one
-    // nozzle size. Otherwise a project saved with the mode off, or for another printer, slices with the printer's
-    // nozzle. Print::apply() calls this, so the GUI and the CLI both get it. Ported from BambuStudio.
+    // Multi nozzle diameter: a filament's chosen size applies only while the mode is on and the printer has a nozzle of
+    // that size. Otherwise a project saved with the mode off, or for another printer, slices with the printer's
+    // nozzle, while a rack built from the chosen sizes (all 0.8, say) keeps them. Print::apply() calls this, so the
+    // GUI and the CLI both get it. Based on BambuStudio's guard.
     if (auto *selected = this->option<ConfigOptionStrings>("filament_diameter_map");
-        selected != nullptr && !selected->values.empty() && !has_multiple_configured_nozzle_diameters(*this))
-        std::fill(selected->values.begin(), selected->values.end(), std::string());
+        selected != nullptr && !selected->values.empty())
+        clear_chosen_nozzle_sizes_not_offered(*this, selected->values);
 
     return;
 }
