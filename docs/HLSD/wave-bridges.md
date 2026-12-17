@@ -14,13 +14,16 @@ density and cooling are those of every external bridge. Only the speed has its o
 
 ## The lines
 
-`FillWave` takes the edges of the surface that lie over the slices of the layer below as the
-first front, and steps out from it with round offsets inside the surface until it is full.
-The outline of each step inside the surface is the next front, so a front never lies farther
-than one spacing from those before it, on any shape and around holes. All the pieces of a
+The shape of the waves is that of the line where the support ends, not of the outline of the
+surface, so a straight ledge gets straight lines. `FillWave` splits the surface into the part
+over the slices of the layer below and the part in the air. The first front lies over the
+support, as far from the air as the surface goes, and the next ones step towards the air at
+even distances from it. Past the edge of the support each front is a round offset of the one
+before it inside the surface, so it never lies farther than one spacing from it, on any shape
+and around holes. All the pieces of a
 front print before the next one, even where that takes travels between them: a front that
-closes behind a hole needs both of its sides. Where no edge is supported, all of them are
-the first front.
+closes behind a hole needs both of its sides. Where nothing is supported, the waves come in
+from all the edges.
 
 Two waves can meet, or the last one end short of a wall, with less than a spacing between
 them. Where that leaves more than 0.65 of a spacing open, lines along the middle of the gap
