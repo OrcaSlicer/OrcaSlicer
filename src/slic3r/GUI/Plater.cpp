@@ -20577,7 +20577,7 @@ bool Plater::export_gcode_3mf(bool export_all, const boost::filesystem::path& gi
             // Use the project filename for all plates; retain the output filename template for a single plate.
             if (export_all) {
                 const wxString project_filename = this->get_project_filename(".3mf");
-                default_output_file = project_filename.IsEmpty() ? into_path("sliced") : into_path(project_filename);
+                default_output_file = into_path(project_filename.IsEmpty() ? this->get_project_name() + ".3mf" : project_filename);
             } else {
                 default_output_file = this->p->background_process.output_filepath_for_project(
                     into_path(this->p->get_project_filename(".3mf")));
