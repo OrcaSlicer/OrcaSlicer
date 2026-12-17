@@ -686,6 +686,23 @@ void fit_in_display(wxTopLevelWindow& window, wxSize desired_size)
     window.SetSize(desired_size);
 }
 
+void clamp_to_work_area(wxTopLevelWindow& window)
+{
+    // CentreOnParent picks the display from the parent, so the clamp has to use the same one.
+    wxWindow* const anchor    = window.GetParent() ? window.GetParent() : &window;
+    const wxRect    work_area = wxDisplay(anchor).GetClientArea();
+    const wxSize    size      = window.GetSize();
+    const wxPoint   pos       = window.GetScreenPosition();
+
+    wxPoint clamped = pos;
+    // std::max runs last, so a window bigger than the work area keeps its top left corner, and its title bar, on screen.
+    clamped.x = std::max(work_area.x, std::min(clamped.x, work_area.x + work_area.width - size.x));
+    clamped.y = std::max(work_area.y, std::min(clamped.y, work_area.y + work_area.height - size.y));
+
+    if (clamped != pos)
+        window.Move(clamped);
+}
+
 #ifdef __WXGTK__
 void RemoveButtonBorder(wxWindow* win)
 {

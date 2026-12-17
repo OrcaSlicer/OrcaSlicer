@@ -1942,7 +1942,21 @@ void PreferencesDialog::create()
     SetSizer(m_sizer_body);
     Layout();
     Fit();
+
+    // At high UI scaling on a small screen the dialog can be taller than the screen, which puts its title
+    // bar off-screen. The pages scroll, so let fit_in_display() shrink it: an axis that doesn't fit becomes
+    // 4/5 of the work area, and the minimum size has to allow that.
+    const wxRect work_area = wxDisplay(GetParent() ? GetParent() : static_cast<wxWindow*>(this)).GetClientArea();
+    wxSize       min_size  = GetMinSize();
+    if (GetSize().x > work_area.width)
+        min_size.x = std::min(min_size.x, work_area.width * 4 / 5);
+    if (GetSize().y > work_area.height)
+        min_size.y = std::min(min_size.y, work_area.height * 4 / 5);
+    SetMinSize(min_size);
+    fit_in_display(*this, GetSize());
+
     CenterOnParent();
+    clamp_to_work_area(*this);
 }
 
 PreferencesDialog::~PreferencesDialog()
