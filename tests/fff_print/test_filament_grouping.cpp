@@ -25,17 +25,20 @@
 #include "test_utils.hpp"
 
 #include <boost/filesystem.hpp>
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/nowide/cstdlib.hpp>
 
 #include <cstddef>
+#include <cmath>
 #include <fstream>
 #include <ios>
 #include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -450,11 +453,42 @@ TEST_CASE("The automatic modes keep a filament off the heads its filament_printa
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
-    // Filament 1 starts on one head and filament_printable allows it only on the other, whose nozzle differs.
-    const auto [map, printable, head, diameter] = GENERATE(table<const char *, const char *, int, double>({{"2,2", "1,3", 1, 0.4}, {"1,1", "2,3", 2, 0.6}}));
+    // Both filaments start on one head and filament_printable allows them only on the other, whose nozzle differs. The
+    // outer walls are as wide as the nozzle.
+    const auto [map, printable, head, diameter] = GENERATE(table<const char *, const char *, int, double>({{"2,2", "1,1", 1, 0.4}, {"1,1", "2,2", 2, 0.6}}));
     const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
                                   {{"filament_map_mode", "Auto For Flush"}, {"filament_map", map}, {"nozzle_diameter", "0.4,0.6"},
-                                   {"filament_printable", printable}},
+                                   {"filament_printable", printable}, {"wall_generator", "classic"},
+                                   {"outer_wall_line_width", "100%"}, {"initial_layer_line_width", "100%"}},
+                                  {}, false};
+    // Four lanes, two to each head.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {0, 1}, {0, 0, 1, 1}});
+    reported.takes_filament_mapping = true;
+    Print print;
+    const std::string gcode = slice_fixture(fixture, print, &reported);
+    CHECK(print.get_filament_maps() == std::vector<int>{head, head});
+
+    std::set<long> wall_widths;
+    bool           in_wall = false;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (boost::starts_with(line, ";TYPE:"))
+            in_wall = line.substr(6) == "Outer wall";
+        else if (in_wall && boost::starts_with(line, ";WIDTH:"))
+            wall_widths.insert(std::lround(std::stod(line.substr(7)) * 100.));
+    }
+    CHECK(wall_widths == std::set<long>{std::lround(diameter * 100.)});
+}
+
+TEST_CASE("The automatic modes move a filament to a nozzle of another diameter when the objects bar the others", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // Both filaments start on the 0.4 head, which can't reach the tops of the cubes.
+    const GroupingFixture fixture{"idex_auto_height", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
+                                  {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "1,1"}, {"nozzle_diameter", "0.4,0.6"},
+                                   {"extruder_printable_height", "2,100"}},
                                   {}, false};
     // Four lanes, two to each head.
     ReportedCapabilities reported;
@@ -462,8 +496,7 @@ TEST_CASE("The automatic modes keep a filament off the heads its filament_printa
     reported.takes_filament_mapping = true;
     Print print;
     slice_fixture(fixture, print, &reported);
-    CHECK(print.get_filament_maps().front() == head);
-    CHECK_THAT(print.filament_nozzle(1).diameter, Catch::Matchers::WithinAbs(diameter, 1e-9));
+    CHECK(print.get_filament_maps() == std::vector<int>{2, 2});
 }
 
 TEST_CASE("Manual mode stops a filament the map puts on a head its filament_printable bars", "[FilamentGrouping]")

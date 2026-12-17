@@ -5276,15 +5276,40 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
         });
     };
 
+    // The tools the objects' positions bar each filament from, which the grouping adds to these limits.
+    std::vector<std::set<int>> geometric_unprintables = m_geometric_unprintable_filaments;
+    if (has_any_mixed_filament(m_config.filament_is_mixed.values))
+        expand_mixed_slots_in_unprintables(geometric_unprintables, m_config.filament_is_mixed.values, m_config.filament_mixed_components.values);
+    auto geometrically_barred = [&geometric_unprintables](int tool, unsigned int filament_idx) {
+        return size_t(tool) < geometric_unprintables.size() && geometric_unprintables[size_t(tool)].count(int(filament_idx)) != 0;
+    };
+
     // The extruders a filament may not print on; filament_printable may be shorter than the filament count, and
     // get_at() clamps. A filament barred from every extruder keeps its first limit only.
     auto get_unprintable_extruder_ids = [&](unsigned int filament_idx) {
-        const int        status   = m_config.filament_printable.get_at(filament_idx);
-        const double     diameter = keeps_diameter ? this->filament_nozzle(int(filament_idx) + 1).diameter : 0.;
-        std::vector<int> barred;
-        for (int i = 0; i < extruder_num; ++i)
-            if (!filament_printable_on_extruder(status, i) || (keeps_diameter && !tool_has_diameter(i, diameter)))
-                barred.emplace_back(i);
+        const int    status   = m_config.filament_printable.get_at(filament_idx);
+        const double diameter = keeps_diameter ? this->filament_nozzle(int(filament_idx) + 1).diameter : 0.;
+        auto barred_extruders = [&](bool by_diameter) {
+            std::vector<int> barred;
+            for (int i = 0; i < extruder_num; ++i)
+                if (!filament_printable_on_extruder(status, i) || (by_diameter && !tool_has_diameter(i, diameter)))
+                    barred.emplace_back(i);
+            return barred;
+        };
+        auto leaves_a_tool = [&](const std::vector<int> &barred) {
+            for (int i = 0; i < extruder_num; ++i)
+                if (std::find(barred.begin(), barred.end(), i) == barred.end() && !geometrically_barred(i, filament_idx))
+                    return true;
+            return false;
+        };
+        std::vector<int> barred = barred_extruders(keeps_diameter);
+        // Where the objects' positions bar every tool the diameter leaves but not every tool, the filament may go to a
+        // tool of another diameter, and prints with the line widths of the diameter it was sliced with.
+        if (keeps_diameter && !leaves_a_tool(barred)) {
+            std::vector<int> without_diameter = barred_extruders(false);
+            if (leaves_a_tool(without_diameter))
+                barred = std::move(without_diameter);
+        }
         if (barred.size() == size_t(extruder_num))
             barred.resize(1);
         return barred;

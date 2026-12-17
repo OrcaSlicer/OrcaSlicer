@@ -146,21 +146,32 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
     return 0;
 }
 
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id)
+{
+    const int extruder = config.filament_map.get_at(size_t(filament_id - 1));
+    if (!is_auto_filament_map_mode(config.filament_map_mode.value) || config.filament_printable.empty())
+        return extruder;
+    const int printable = config.filament_printable.get_at(size_t(filament_id - 1));
+    if (filament_printable_on_extruder(printable, extruder - 1))
+        return extruder;
+    const double diameter      = config.nozzle_diameter.get_at(size_t(extruder - 1));
+    int          first_allowed = 0;
+    for (int candidate = 1; candidate <= int(config.nozzle_diameter.size()); ++candidate) {
+        if (!filament_printable_on_extruder(printable, candidate - 1))
+            continue;
+        if (is_approx(config.nozzle_diameter.get_at(size_t(candidate - 1)), diameter))
+            return candidate;
+        if (first_allowed == 0)
+            first_allowed = candidate;
+    }
+    return first_allowed != 0 ? first_allowed : extruder;
+}
+
 std::vector<int> starting_filament_map(const PrintConfig& config)
 {
-    std::vector<int> map = config.filament_map.values;
-    if (!is_auto_filament_map_mode(config.filament_map_mode.value) || config.filament_printable.empty())
-        return map;
-    for (size_t filament = 0; filament < map.size(); ++filament) {
-        const int printable = config.filament_printable.get_at(filament);
-        if (filament_printable_on_extruder(printable, map[filament] - 1))
-            continue;
-        for (int extruder = 0; extruder < int(config.nozzle_diameter.size()); ++extruder)
-            if (filament_printable_on_extruder(printable, extruder)) {
-                map[filament] = extruder + 1;
-                break;
-            }
-    }
+    std::vector<int> map(config.filament_map.size());
+    for (size_t filament = 0; filament < map.size(); ++filament)
+        map[filament] = starting_extruder_for_filament(config, int(filament) + 1);
     return map;
 }
 
@@ -169,7 +180,7 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
     int extruder = filament_id;
     if (assigns_tools && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
-        extruder = starting_filament_map(config)[size_t(filament_id - 1)];
+        extruder = starting_extruder_for_filament(config, filament_id);
     return config.nozzle_diameter.get_at(extruder - 1);
 }
 

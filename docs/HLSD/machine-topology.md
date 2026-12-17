@@ -95,8 +95,9 @@ grouping and the live state. The line widths are set before the grouping runs, s
 `get_physical_unprintable_filaments()` bars a filament from every tool with no nozzle of its diameter, next to the
 limits from `filament_printable`. The grouping then moves a filament only between tools of the diameter it was sliced
 with, and the map the grouping starts from decides that diameter. In the automatic modes a filament that the map
-starts on a tool `filament_printable` bars starts on the first tool it allows (`starting_filament_map()`), so the
-diameter never bars it from every tool it is allowed on.
+starts on a tool `filament_printable` bars starts on a tool it allows, one with the same diameter where there is one
+(`starting_extruder_for_filament()`). Where the objects' positions bar every tool of that diameter, the diameter limit
+gives way, and the filament prints on a tool of another diameter with the line widths it was sliced with.
 
 ## Capacity: how many filaments a tool holds
 

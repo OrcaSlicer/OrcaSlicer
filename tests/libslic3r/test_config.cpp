@@ -2224,6 +2224,25 @@ TEST_CASE("The automatic modes start a filament on an extruder its filament_prin
     }
 }
 
+TEST_CASE("A filament moved off a barred extruder starts on one with its nozzle diameter when there is one", "[Config]")
+{
+    PrintConfig config;
+    config.filament_map_mode.value = fmmAutoForFlush;
+    config.filament_map.values     = {1};
+
+    SECTION("an allowed extruder with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4, 0.6, 0.6};
+        // Extruders 2 to 4.
+        config.filament_printable.values = {0b1110};
+        CHECK(starting_extruder_for_filament(config, 1) == 3);
+    }
+    SECTION("none with the same diameter") {
+        config.nozzle_diameter.values    = {0.6, 0.4};
+        config.filament_printable.values = {0b10};
+        CHECK(starting_extruder_for_filament(config, 1) == 2);
+    }
+}
+
 TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layout had", "[Config][FlushMatrix]")
 {
     DynamicPrintConfig config;

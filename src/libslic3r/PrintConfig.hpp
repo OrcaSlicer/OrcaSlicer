@@ -2859,8 +2859,11 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
 // the second printable.
 bool filament_printable_on_extruder(int printable, int extruder_id);
 
-// filament_map, where in the automatic modes a filament on an extruder its filament_printable bars starts on the first
-// extruder it allows instead.
+// The extruder (1-based) filament_map gives a filament (1-based, with an entry in filament_map), where in the automatic
+// modes a filament on an extruder its filament_printable bars starts on one it allows, of the same nozzle diameter if
+// there is one.
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
+// filament_map with starting_extruder_for_filament() for each filament.
 std::vector<int> starting_filament_map(const PrintConfig& config);
 
 // The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
