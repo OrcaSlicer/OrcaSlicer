@@ -1040,14 +1040,22 @@ elseif(APPLE)
         message(FATAL_ERROR "Bundled Python library not found under ${_bundled_python_root}/lib")
     endif()
 
-    set(Python3_EXECUTABLE "${_bundled_python_executable}" CACHE FILEPATH "Bundled Python executable" FORCE)
+    if(NOT IS_CROSS_COMPILE)
+        set(Python3_EXECUTABLE "${_bundled_python_executable}" CACHE FILEPATH "Bundled Python executable" FORCE)
+    endif()
     set(Python3_INCLUDE_DIR "${_bundled_python_include_dir}" CACHE PATH "Bundled Python include directory" FORCE)
     set(Python3_LIBRARY "${_bundled_python_library}" CACHE FILEPATH "Bundled Python embed library" FORCE)
 endif()
 
-find_package(Python3 ${_bundled_python_version} EXACT REQUIRED
-    COMPONENTS Interpreter Development.Embed
-)
+if(IS_CROSS_COMPILE)
+    find_package(Python3 ${_bundled_python_version} EXACT REQUIRED
+        COMPONENTS Development.Embed
+    )
+else()
+    find_package(Python3 ${_bundled_python_version} EXACT REQUIRED
+        COMPONENTS Interpreter Development.Embed
+    )
+endif()
 
 # Provide a minimal pybind11::embed target sourced from deps_src/pybind11 headers.
 set(PYBIND11_SOURCE_DIR "${CMAKE_SOURCE_DIR}/deps_src/pybind11")

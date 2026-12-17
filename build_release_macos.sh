@@ -318,7 +318,9 @@ function verify_python_runtime() {
         echo "ERROR: OrcaSlicer lacks the @executable_path/python/lib rpath (relocation regression)" >&2
         exit 1
     fi
-    if ! "$pybin" -c "import ssl"; then
+    if [ "$(uname -m)" = "x86_64" ] && ! lipo -archs "$pybin" 2>/dev/null | grep -qw "x86_64"; then
+        echo "  Cross-compiled arm64 bundle on x86_64 host: otool relocation checks passed; deferring interpreter launch to universal lipo."
+    elif ! "$pybin" -c "import ssl"; then
         echo "ERROR: bundled Python failed to start (libpython relocation broken," >&2
         echo "       or missing Rosetta 2 for the x86_64 leg?)" >&2
         exit 1

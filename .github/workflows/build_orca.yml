@@ -231,19 +231,19 @@ jobs:
       - name: Build slicer mac
         if: runner.os == 'macOS' && !inputs.macos-combine-only
         working-directory: ${{ github.workspace }}
-        # arm64 only: build the tests here; the unit_tests_macos job runs them.
+        # arm64 only (when running natively on Apple Silicon): build the tests here; the unit_tests_macos job runs them.
         env:
-          ORCA_TESTS_BUILD_ONLY: ${{ inputs.arch == 'arm64' && '1' || '' }}
+          ORCA_TESTS_BUILD_ONLY: ${{ inputs.arch == 'arm64' && inputs.os != 'macos-15-intel' && '1' || '' }}
         run: |
-          ./build_release_macos.sh -s -n -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a ${{ inputs.arch }} -t 10.15 ${{ inputs.arch == 'arm64' && '-T' || '' }}
+          ./build_release_macos.sh -s -n -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a ${{ inputs.arch }} -t 10.15 ${{ inputs.arch == 'arm64' && inputs.os != 'macos-15-intel' && '-T' || '' }}
 
       - name: Pack unit tests mac
-        if: runner.os == 'macOS' && !inputs.macos-combine-only && inputs.arch == 'arm64'
+        if: runner.os == 'macOS' && !inputs.macos-combine-only && inputs.arch == 'arm64' && inputs.os != 'macos-15-intel'
         working-directory: ${{ github.workspace }}
         run: tar -cvf build_tests.tar build/arm64/tests
 
       - name: Upload Test Artifact mac
-        if: runner.os == 'macOS' && !inputs.macos-combine-only && inputs.arch == 'arm64'
+        if: runner.os == 'macOS' && !inputs.macos-combine-only && inputs.arch == 'arm64' && inputs.os != 'macos-15-intel'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ github.sha }}-tests-macos-arm64
@@ -253,7 +253,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build system preset cache (macOS)
-        if: runner.os == 'macOS' && !inputs.macos-combine-only
+        if: runner.os == 'macOS' && !inputs.macos-combine-only && !(inputs.arch == 'arm64' && inputs.os == 'macos-15-intel')
         working-directory: ${{ github.workspace }}
         shell: bash
         # The bundle was already packed from resources/, so the caches have to be
@@ -295,6 +295,11 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           ./build_release_macos.sh -u -x ${{ !vars.SELF_HOSTED && '-j 3' || '' }} -a universal -t 10.15
+          if ! compgen -G "build/universal/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles/*.opc" > /dev/null; then
+            rm -rf build/universal/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles
+            cp -R build/x86_64/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles \
+              build/universal/OrcaSlicer/OrcaSlicer.app/Contents/Resources/profiles
+          fi
 
       # xcrun stapler fetches the notarization ticket over HTTP/3 (UDP 443),
       # which GitHub-hosted macOS runners drop, failing with Error 68
