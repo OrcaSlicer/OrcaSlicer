@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-Soluble 111 @Namma ANA 600X",
+  "renamed_from": "Namma N-Soluble 111 @Namma ANA 600",
+  "inherits": "fdm_filament_soluble_111",
+  "from": "system",
+  "setting_id": "CJXzKtvf6pQdfHdK",
+  "filament_id": "OF39aEPW",
+  "instantiation": "true",
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}

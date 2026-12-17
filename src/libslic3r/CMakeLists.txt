@@ -122,6 +122,7 @@ set(lisbslic3r_sources
     CustomGCode.hpp
     CutUtils.cpp
     CutUtils.hpp
+    DropOldestQueue.hpp
     EdgeGrid.cpp
     EdgeGrid.hpp
     ElephantFootCompensation.cpp
@@ -247,6 +248,7 @@ set(lisbslic3r_sources
     Format/svg.hpp
     Format/ZipperArchiveImport.cpp
     Format/ZipperArchiveImport.hpp
+    FramePacer.hpp
     GCode/AdaptivePAInterpolator.cpp
     GCode/AdaptivePAInterpolator.hpp
     GCode/AdaptivePAProcessor.cpp
@@ -364,6 +366,7 @@ set(lisbslic3r_sources
     Line.hpp
     LocalesUtils.cpp
     LocalesUtils.hpp
+    Machine.hpp
     MarchingSquares.hpp
     Measure.cpp
     Measure.hpp
@@ -422,6 +425,7 @@ set(lisbslic3r_sources
     PolygonTrimmer.hpp
     Polyline.cpp
     Polyline.hpp
+    PortableRandom.hpp
     PresetBundle.cpp
     PresetBundle.hpp
     PrinterBedAssets.hpp
@@ -445,6 +449,8 @@ set(lisbslic3r_sources
     MaterialType.hpp
     PrintConfig.cpp
     PrintConfig.hpp
+    PrintConfigCardinality.cpp
+    PrintConfigCardinality.hpp
     Print.cpp
     Print.hpp
     PrintObject.cpp
@@ -619,6 +625,24 @@ if (SLIC3R_CAD)
             CAD/SheetMetal.hpp
             CAD/CadDocument.cpp
             CAD/CadDocument.hpp
+            CAD/CadDocumentInternal.hpp
+            CAD/CadDocumentVariables.cpp
+            CAD/CadDocumentRecipe.cpp
+            CAD/CadDocumentUndo.cpp
+            CAD/CadDocumentEdit.cpp
+            CAD/CadDocumentRecompute.cpp
+            CAD/CadDocumentApply.cpp
+            CAD/CadDocumentSketch.cpp
+            CAD/CadDocumentSwept.cpp
+            CAD/CadDocumentDressUp.cpp
+            CAD/CadDocumentHole.cpp
+            CAD/CadDocumentPattern.cpp
+            CAD/CadDocumentBodyOps.cpp
+            CAD/CadDocumentSurface.cpp
+            CAD/CadDocumentProject.cpp
+            CAD/CadDocumentDatum.cpp
+            CAD/CadDocumentMate.cpp
+            CAD/CadDocumentSheetMetal.cpp
             CAD/CadFeatureFields.hpp
             CAD/ThreadStandards.cpp
             CAD/ThreadStandards.hpp
