@@ -37,9 +37,11 @@ line to the start of the next one where they are near.
 Lines from support to support print faster and hang better than waves, so Auto keeps them
 where a bridge is held from both sides. `bridge_hold()` decides for each bridge surface. It
 is held from one side only when a hole in it touches no support, when at least a fifth of
-its hanging area lies outside the convex hull of the supports around it, or when at least a
-fifth of its outline would be ends of lines in the air, even in the best direction. The two
-shares are the ones the extra perimeters on overhangs use to leave an area to the bridges.
+its hanging area lies more than 0.5 mm outside the convex hull of the supports around it, or
+when at least a fifth of its outline would be ends of lines in the air, even in the best
+direction. The two shares are the ones the extra perimeters on overhangs use to leave an area
+to the bridges. The 0.5 mm are for small bridges, such as the strips beside a counterbored
+hole, whose supports end just short of their open side.
 
 With a pattern other than Auto, that pattern is for the bridges held from both sides, and
 the others have their own (`one_sided_bridge_pattern`), which can be Auto too. With supports

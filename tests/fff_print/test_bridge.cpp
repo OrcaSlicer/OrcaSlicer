@@ -705,6 +705,36 @@ TEST_CASE("The bridge pattern depends on whether a bridge is held from both side
     CHECK((other_lines > 100.) == ! waves);
 }
 
+TEST_CASE("The strips beside a counterbored hole print as straight lines", "[Bridge]")
+{
+    const float hole_radius = GENERATE(2.5f, 2.7f);
+    CAPTURE(hole_radius);
+
+    // A nut trap 10mm across and 5mm deep below a 2mm roof with a round hole.
+    TriangleMesh mesh;
+    auto add_walls = [&mesh](int sides, float distance, float z, float height) {
+        for (int i = 0; i < sides; ++ i) {
+            TriangleMesh wall = make_cube(24., 10., height);
+            wall.translate(-12.f, distance, z);
+            wall.rotate_z(float(2. * PI * i / sides));
+            mesh.merge(wall);
+        }
+    };
+    add_walls(6, 5.f, 0.f, 5.f);
+    add_walls(24, hole_radius, 5.f, 2.f);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", 2 }, { "enable_support", false },
+                                    { "inner_wall_line_width", 0.45 }, { "outer_wall_line_width", 0.42 },
+                                    { "bridge_pattern", "auto" }, { "counterbore_hole_bridging", "partiallybridge" } });
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const LayerRegion *roof = roof_region(print);
+    REQUIRE(roof != nullptr);
+    const auto [wave_lines, other_lines] = wave_and_other_lines(*roof);
+    CHECK(wave_lines == 0.);
+    CHECK(other_lines > 50.);
+}
+
 TEST_CASE("A bridge that lies on another one is not printed as waves", "[Bridge]")
 {
     const char *pattern = GENERATE("auto", "wave");
