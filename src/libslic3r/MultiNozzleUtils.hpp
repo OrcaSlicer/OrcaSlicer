@@ -3,6 +3,7 @@
 
 #include <string>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 #include <map>
 #include <optional>
@@ -304,6 +305,10 @@ struct ReportedRackHotend
 // takes the first vacant position. The toolhead's hotend wins a position a rack hotend also claims.
 // Same placement as Bambu Studio's placed_nozzles().
 std::vector<int> place_rack_hotends(const std::vector<ReportedRackHotend> &hotends, int slot_count);
+// Whether the printer reports the hotend with this id as present: bit `id` of the "exist" mask in the
+// printer's nozzle report, as Bambu Studio reads it for DevNozzle::IsExist(). A hotend pulled from
+// its dock stays in the report with its bit cleared. Ids the mask cannot hold count as present.
+bool reported_hotend_present(uint64_t exist_bits, int id);
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map,
                                           const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map);
 // Load nozzle infos from a gcode.3mf, handling backward compatibility with older 3mf that did not
