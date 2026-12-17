@@ -1774,11 +1774,12 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     if (!(*topology == *this->topology()))
         std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
 
-    // Whether filament_map assigns the tools decides which nozzle prints a filament, so the objects' flows change with
-    // it, whether the printer, its report or its topology changed it.
+    // Whether filament_map assigns the tools decides which nozzle prints a filament, so a sliced object's flows change
+    // with it, whether the printer, its report or its topology changed it. Apply holds the state mutex.
     if (this->filament_map_assigns_tools() != m_map_assigns_tools_sliced.load())
         for (PrintObject *object : m_objects)
-            update_apply_status(object->invalidate_all_steps());
+            if (object->is_step_started_unguarded(posSlice) || object->is_step_done_unguarded(posSlice))
+                update_apply_status(object->invalidate_all_steps());
 
     ModelObjectStatusDB model_object_status_db;
 

@@ -2832,6 +2832,20 @@ TEST_CASE("A printer change that changes who assigns the tools slices the object
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
 }
 
+TEST_CASE("An apply keeps a loaded G-code file when no object was sliced", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.set_gcode_file_ready();
+    REQUIRE(print.filament_map_assigns_tools());
+
+    print.apply(model, print.full_print_config());
+    CHECK(print.is_step_done(psGCodeExport));
+}
+
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {

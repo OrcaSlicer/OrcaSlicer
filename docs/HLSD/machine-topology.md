@@ -7,10 +7,10 @@ filament. To do that it needs the printer's multi-material hardware: how many ex
 each one carries, which filament changers feed them and which extruders each lane reaches.
 
 `MachineTopology` (`src/libslic3r/MachineTopology.hpp`) holds those facts in one value, with no vendor in it.
-`describe_topology()` builds it from about a dozen printer and project settings and from what a printer agent
-reports. `Print::apply()` builds it once per slice and keeps it (`Print::topology()`), and the slicing reads it from
-there. When the hardware changes, `apply()` swaps in a new topology whole, so a slice still running keeps the one it
-loaded.
+`describe_topology()` builds it from the printer's extruder, nozzle and filament changer settings and from what a
+printer agent reports. `Print::apply()` builds it on every call and keeps it (`Print::topology()`), and the slicing
+reads it from there. When the hardware changes, `apply()` swaps in a new topology whole, so a slice still running keeps
+the one it loaded.
 
 The design follows one layering. Printer agents bring the printer's capabilities and live state in, and carry the
 plan out in the printer's own language: an OPCP agent tells the printer the filament mapping, another agent may
