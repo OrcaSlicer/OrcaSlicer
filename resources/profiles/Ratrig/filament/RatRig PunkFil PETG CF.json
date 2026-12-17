@@ -4,7 +4,7 @@
 	"inherits": "fdm_filament_pet",
 	"from": "system",
 	"setting_id": "o2dP6EwooarikQ8R",
-	"filament_id": "OFe61n6v",
+	"filament_id": "OFa9sTUs",
 	"instantiation": "true",
 	"filament_flow_ratio": [
 		"0.93"
@@ -64,7 +64,7 @@
 		"48"
 	],
 	"filament_type": [
-		"PETG-CF10"
+		"PETG-CF"
 	],
 	"filament_vendor": [
 		"RatRig"
@@ -104,5 +104,8 @@
 		"RatRig V-Core 4 HYBRID 500 0.4 nozzle",
 		"RatRig V-Core 4 HYBRID 500 0.5 nozzle",
 		"RatRig V-Core 4 HYBRID 500 0.6 nozzle"
+	],
+	"required_nozzle_HRC": [
+		"40"
 	]
 }
