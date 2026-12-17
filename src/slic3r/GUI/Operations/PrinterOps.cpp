@@ -37,10 +37,12 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <libslic3r/CommonDefs.hpp>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <wx/app.h>

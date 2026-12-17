@@ -1,5 +1,6 @@
 #include "NetworkAgent.hpp"
 
+#include <cstddef>
 #include <map>
 #include <set>
 #include <memory>

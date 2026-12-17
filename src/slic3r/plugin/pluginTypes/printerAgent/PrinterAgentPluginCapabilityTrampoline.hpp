@@ -9,6 +9,7 @@
 #include "pybind11/pybind11.h"
 #include <exception>
 #include <functional>
+#include <optional>
 #include <pybind11/cast.h>
 #include <pybind11/pytypes.h>
 #include <pybind11/stl.h>
@@ -78,6 +79,17 @@ public:
     AgentInfo get_agent_info() override
     {
         ORCA_PY_AGENT_OVERRIDE(AgentInfo, get_agent_info);
+    }
+
+    void initialize_error_lookup(const std::string& dev_id, const std::string& model_id,
+                                 const std::string& locale, bool allow_network) override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(void, initialize_error_lookup, dev_id, model_id, locale, allow_network);
+    }
+
+    std::optional<PrinterErrorInfo> lookup_error(const PrinterErrorQuery& query) const override
+    {
+        ORCA_PY_AGENT_OVERRIDE_DEFAULT(std::optional<PrinterErrorInfo>, lookup_error, query);
     }
 
     std::vector<int> tool_display_order(const std::string& dev_id, int tool_count) const override

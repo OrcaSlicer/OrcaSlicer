@@ -4,10 +4,12 @@
 #include "IPrinterAgent.hpp"
 #include "Http.hpp"
 #include "NetworkAgentFactory.hpp"
-#include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudServiceAgent.hpp"
 #include "OPCPCommands.hpp"
+#include "OrcaCloudPrintError.hpp"
 #include "OrcaMqttConnection.hpp"
+#include "PayloadLogRedaction.hpp"
+#include "PrinterCommLogger.hpp"
 #include "PrinterSequenceIds.hpp"
 #include "bambu_networking.hpp"
 
@@ -552,11 +554,12 @@ bool OrcaPrinterAgent::parse_ssdp_answer(const std::string& datagram, const std:
 class OrcaFileCommandReplies
 {
 public:
-    // Registers a request before it is sent, so that even an immediate reply finds it.
-    void expect(const std::string& sequence_id)
+    // Registers a request's expected device and sequence before it is sent, so that even an
+    // immediate reply finds it.
+    void expect(const std::string& dev_id, const std::string& sequence_id)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_replies[sequence_id].reset();
+        m_replies[sequence_id] = Entry{dev_id, std::nullopt};
     }
 
     void forget(const std::string& sequence_id)
@@ -565,14 +568,15 @@ public:
         m_replies.erase(sequence_id);
     }
 
-    // Hands a reply to the request that waits for it; false when none does.
-    bool deliver(const std::string& sequence_id, const nlohmann::json& reply)
+    // Hands the first reply matching both device and sequence to the request that waits for it;
+    // false for an unmatched sequence, another device's report, or a duplicate.
+    bool deliver(const std::string& dev_id, const std::string& sequence_id, const nlohmann::json& reply)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         const auto it = m_replies.find(sequence_id);
-        if (it == m_replies.end() || it->second)
+        if (it == m_replies.end() || it->second.device_id != dev_id || it->second.reply.has_value())
             return false;
-        it->second = reply;
+        it->second.reply = reply;
         m_changed.notify_all();
         return true;
     }
@@ -584,12 +588,12 @@ public:
         std::unique_lock<std::mutex> lock(m_mutex);
         m_changed.wait_for(lock, limit, [&] {
             const auto it = m_replies.find(sequence_id);
-            return it == m_replies.end() || it->second.has_value();
+            return it == m_replies.end() || it->second.reply.has_value();
         });
         const auto it = m_replies.find(sequence_id);
         if (it == m_replies.end())
             return std::nullopt;
-        std::optional<nlohmann::json> reply = std::move(it->second);
+        std::optional<nlohmann::json> reply = std::move(it->second.reply);
         m_replies.erase(it);
         return reply;
     }
@@ -603,9 +607,15 @@ public:
     }
 
 private:
-    std::mutex                                                     m_mutex;
-    std::condition_variable                                        m_changed;
-    std::unordered_map<std::string, std::optional<nlohmann::json>> m_replies;
+    struct Entry
+    {
+        std::string                   device_id;
+        std::optional<nlohmann::json> reply;
+    };
+
+    std::mutex                                m_mutex;
+    std::condition_variable                   m_changed;
+    std::unordered_map<std::string, Entry>    m_replies;
 };
 
 OrcaPrinterAgent::OrcaPrinterAgent(std::string log_dir)
@@ -870,6 +880,65 @@ std::string json_string(const nlohmann::json& object, const char* key)
     return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+// OPCP defines a files reply's `result` as an integer: 0 succeeds, any nonzero value rejects
+// the request, and a missing or non-integer value is malformed.
+enum class FilesReplyKind { success, rejection, invalid };
+
+struct FilesReplyClassification
+{
+    FilesReplyKind kind = FilesReplyKind::invalid;
+    int            code = 0;
+};
+
+FilesReplyClassification classify_files_reply(const nlohmann::json& reply)
+{
+    if (!reply.is_object())
+        return {};
+    const auto result_it = reply.find("result");
+    if (result_it == reply.end() || !result_it->is_number_integer())
+        return {};
+    if (result_it->is_number_unsigned()) {
+        const auto value = result_it->get<std::uint64_t>();
+        if (value == 0)
+            return {FilesReplyKind::success, 0};
+        if (value > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+            return {FilesReplyKind::rejection, -1};
+        return {FilesReplyKind::rejection, static_cast<int>(value)};
+    }
+    const auto value = result_it->get<std::int64_t>();
+    if (value == 0)
+        return {FilesReplyKind::success, 0};
+    if (value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max())
+        return {FilesReplyKind::rejection, -1};
+    return {FilesReplyKind::rejection, static_cast<int>(value)};
+}
+
+// An OPCP err_code is an unsigned 32-bit catalogue code, independent of `result`.
+bool read_uint32_field(const nlohmann::json& object, const char* key, std::uint32_t& out)
+{
+    const auto it = object.find(key);
+    if (it == object.end() || !it->is_number_integer())
+        return false;
+    if (it->is_number_unsigned()) {
+        const auto value = it->get<std::uint64_t>();
+        if (value > std::numeric_limits<std::uint32_t>::max())
+            return false;
+        out = static_cast<std::uint32_t>(value);
+        return true;
+    }
+    const auto value = it->get<std::int64_t>();
+    if (value < 0 || value > static_cast<std::int64_t>(std::numeric_limits<std::uint32_t>::max()))
+        return false;
+    out = static_cast<std::uint32_t>(value);
+    return true;
+}
+
+bool has_files_device_error(const nlohmann::json& reply)
+{
+    std::uint32_t code = 0;
+    return read_uint32_field(reply, "err_code", code) && code != 0;
+}
+
 // The Cloud's own refusal of a command it did not pass to the printer, which it sends on
 // the report topic when the session asked for relay replies. It echoes the command's
 // namespace, command and sequence_id and adds relay_code; a printer's report never has it.
@@ -977,19 +1046,33 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
     // Read once for the agent's own state: the camera and the manifest.
     const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false);
     if (!readable_report(envelope)) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: dropping a report OPCP cannot place dev_id=" << dev_id << " payload=" << payload;
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: dropping a report OPCP cannot place dev_id=" << dev_id
+                                   << " payload=" << redact_diagnostic_text(payload);
         return;
     }
 
     // A files.* reply answers this agent's own storage command, and the device layer reads
-    // nothing in that namespace, so it goes to the request that waits for it and stops here.
+    // nothing in that namespace. Only the first report matching the expected device and
+    // sequence settles the pending request; others are ignored. A plain success or a
+    // malformed reply is consumed here, while a rejection or a success carrying a device
+    // err_code goes on to the GUI callback as a request diagnostic.
     if (const auto files_it = envelope.find("files"); files_it != envelope.end() && files_it->is_object()) {
-        const std::string sequence_id = json_string(*files_it, "sequence_id");
-        const bool        awaited     = !sequence_id.empty() && m_file_replies->deliver(sequence_id, *files_it);
-        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: files." << json_string(*files_it, "command") << " reply dev_id=" << dev_id
-                                << " sequence_id=" << sequence_id << " result=" << files_it->value("result", nlohmann::json()).dump()
-                                << " awaited=" << awaited;
-        return;
+        const nlohmann::json&          files            = *files_it;
+        const std::string              sequence_id      = json_string(files, "sequence_id");
+        const FilesReplyClassification classification   = classify_files_reply(files);
+        const bool                     has_device_error = has_files_device_error(files);
+        const bool                     accepted         = !sequence_id.empty() && m_file_replies->deliver(dev_id, sequence_id, files);
+        BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: files." << json_string(files, "command") << " reply dev_id=" << dev_id
+                                << " sequence_id=" << sequence_id << " result=" << files.value("result", nlohmann::json()).dump()
+                                << " accepted=" << accepted;
+        if (!accepted)
+            return;
+        const bool consumed = classification.kind == FilesReplyKind::invalid ||
+                              (classification.kind == FilesReplyKind::success && !has_device_error);
+        if (consumed) {
+            PRINTER_COMM_LOG(PrinterCommLogger::instance().log_mqtt_raw(local ? "lan-mqtt" : "cloud-mqtt", dev_id, payload, true));
+            return;
+        }
     }
 
     parse_ipcam_info(dev_id, envelope);
@@ -1006,7 +1089,7 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         q  = queue_on_main_fn;
     }
     BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: delivering " << (local ? "local" : "cloud") << " report payload dev_id=" << dev_id
-                            << " payload=" << payload
+                            << " payload=" << redact_diagnostic_text(payload)
                             << " callback=" << (fn ? "set" : "null") << " queue_on_main=" << (q ? "set" : "null");
     if (!fn) {
         BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: dropping " << (local ? "local" : "cloud") << " message because on_message_fn is not set"
@@ -2016,10 +2099,6 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
     const nlohmann::json filament_mapping = build_filament_mapping(params.ams_mapping2);
     if (!filament_mapping.empty() && !supports_feature(params.dev_id, "project_file_mapping")) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped cloud print, connector does not advertise project_file_mapping";
-        // 85004004: filament mapping is unavailable or invalid.
-        CloudRequestError mapping_error;
-        mapping_error.code = 0x85004004u;
-        report_cloud_print_error(update_fn, mapping_error);
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 
@@ -2341,19 +2420,31 @@ int read_file_in_ranges(const OrcaFileApiTarget& target, const std::string& path
     }
 }
 
-// A files.* reply when it reports success; nullopt, logged under `what`, when the command
-// failed or got no reply.
-std::optional<nlohmann::json> file_command_answer(const char* what, std::optional<nlohmann::json> reply)
+// The classified outcome of a files.* reply; the answer is kept only on success.
+struct FileCommandAnswer
+{
+    int                           result = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+    std::optional<nlohmann::json> answer;
+};
+
+FileCommandAnswer file_command_answer(const char* what, std::optional<nlohmann::json> reply)
 {
     if (!reply) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " got no reply";
-        return std::nullopt;
+        return {};
     }
-    if (OPCP::reply_succeeded(*reply))
-        return reply;
-    BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " failed result=" << reply->value("result", nlohmann::json()).dump()
-                               << " reason=" << json_string(*reply, "reason");
-    return std::nullopt;
+    const FilesReplyClassification classification = classify_files_reply(*reply);
+    if (classification.kind == FilesReplyKind::invalid) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " got a malformed reply result="
+                                   << reply->value("result", nlohmann::json()).dump();
+        return {BAMBU_NETWORK_ERR_INVALID_RESULT, std::nullopt};
+    }
+    if (classification.kind == FilesReplyKind::rejection) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " failed result=" << classification.code
+                                   << " reason=" << json_string(*reply, "reason");
+        return {ORCA_NETWORK_ERR_REQUEST_FAILED, std::nullopt};
+    }
+    return {BAMBU_NETWORK_SUCCESS, std::move(reply)};
 }
 
 // True for the connectivity check's upload: every caller names it "verify_job" (the print and
@@ -2737,7 +2828,7 @@ int OrcaPrinterAgent::send_file_command(const std::string& dev_id, const std::st
                                         std::string& sequence_id)
 {
     sequence_id = next_command_sequence_id();
-    m_file_replies->expect(sequence_id);
+    m_file_replies->expect(dev_id, sequence_id);
     const int result = route_send(/*is_lan=*/true, dev_id, build_files_request(sequence_id, command, fields));
     if (result != BAMBU_NETWORK_SUCCESS)
         m_file_replies->forget(sequence_id);
@@ -2746,7 +2837,7 @@ int OrcaPrinterAgent::send_file_command(const std::string& dev_id, const std::st
 
 int OrcaPrinterAgent::dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command,
                                             const nlohmann::json& fields, const CloudFileRoute& cloud_route,
-                                            std::function<void(std::optional<nlohmann::json>)> done)
+                                            std::function<void(int, std::optional<nlohmann::json>)> done)
 {
     QueueOnMainFn queue;
     bool          lan_live = false;
@@ -2762,10 +2853,10 @@ int OrcaPrinterAgent::dispatch_file_command(const std::string& dev_id, const cha
                                      [what, done = std::move(done)](const OrcaFileApiAnswer& answer) {
                                          if (answer.status < 200 || answer.status >= 300) {
                                              log_file_request_failure(what, answer);
-                                             done(std::nullopt);
+                                             done(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, std::nullopt);
                                              return;
                                          }
-                                         done(nlohmann::json::parse(answer.body, nullptr, false));
+                                         done(BAMBU_NETWORK_SUCCESS, nlohmann::json::parse(answer.body, nullptr, false));
                                      });
 
     std::string sequence_id;
@@ -2773,11 +2864,11 @@ int OrcaPrinterAgent::dispatch_file_command(const std::string& dev_id, const cha
     if (result != BAMBU_NETWORK_SUCCESS)
         return result;
     std::thread([replies = m_file_replies, sequence_id, what, queue, done = std::move(done)]() {
-        std::optional<nlohmann::json> answer = file_command_answer(what, replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+        FileCommandAnswer answer = file_command_answer(what, replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
         if (queue)
-            queue([done, answer = std::move(answer)]() { done(answer); });
+            queue([done, result = answer.result, payload = std::move(answer.answer)]() { done(result, payload); });
         else
-            done(std::move(answer));
+            done(answer.result, std::move(answer.answer));
     }).detach();
     return BAMBU_NETWORK_SUCCESS;
 }
@@ -2793,12 +2884,13 @@ bool OrcaPrinterAgent::read_free_space(const std::string& dev_id, std::uint64_t&
     std::string sequence_id;
     if (send_file_command(dev_id, "space", nlohmann::json::object(), sequence_id) != BAMBU_NETWORK_SUCCESS)
         return false;
-    const std::optional<nlohmann::json> answer =
+    const FileCommandAnswer answer =
         file_command_answer("free-space check", m_file_replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
-    if (!answer)
+    if (answer.result != BAMBU_NETWORK_SUCCESS)
         return false;
-    if (!parse_files_space_answer(*answer, free_bytes)) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed free-space reply " << answer->dump().substr(0, 256);
+    if (!answer.answer || !parse_files_space_answer(*answer.answer, free_bytes)) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed free-space reply "
+                                   << (answer.answer ? answer.answer->dump().substr(0, 256) : "<none>");
         return false;
     }
     return true;
@@ -2813,15 +2905,18 @@ int OrcaPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileR
     if (offset > 0)
         fields["offset"] = offset;
     const int result = dispatch_file_command(dev_id, "file list", "list", fields, {false, "/files/list?" + root_query(root, path), {}},
-                                             [callback](std::optional<nlohmann::json> answer) {
+                                             [callback](int result, std::optional<nlohmann::json> answer) {
                                                  std::vector<PrinterFileEntry> files;
                                                  bool                          truncated = false;
-                                                 const bool ok = answer && parse_files_list_answer(*answer, files, &truncated);
-                                                 if (answer && !ok)
+                                                 const bool parsed = result == BAMBU_NETWORK_SUCCESS && answer &&
+                                                                     parse_files_list_answer(*answer, files, &truncated);
+                                                 if (result == BAMBU_NETWORK_SUCCESS && answer && !parsed)
                                                      BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed file list answer";
+                                                 const int final_result =
+                                                     parsed ? BAMBU_NETWORK_SUCCESS
+                                                            : result != BAMBU_NETWORK_SUCCESS ? result : BAMBU_NETWORK_ERR_INVALID_RESULT;
                                                  if (callback)
-                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
-                                                              std::move(files), truncated);
+                                                     callback(final_result, std::move(files), truncated);
                                              });
     if (result != BAMBU_NETWORK_SUCCESS && callback)
         callback(result, {}, false);
@@ -2896,9 +2991,9 @@ int OrcaPrinterAgent::delete_printer_file(const std::string& dev_id, PrinterFile
 {
     const nlohmann::json fields{{"root", root_name(root)}, {"path", path}};
     const int result = dispatch_file_command(dev_id, "file delete", "delete", fields, {true, "/files/delete", fields.dump()},
-                                             [callback](std::optional<nlohmann::json> answer) {
+                                             [callback](int result, std::optional<nlohmann::json>) {
                                                  if (callback)
-                                                     callback(answer ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+                                                     callback(result);
                                              });
     if (result != BAMBU_NETWORK_SUCCESS && callback)
         callback(result);
@@ -2910,13 +3005,17 @@ int OrcaPrinterAgent::get_printer_file_metadata(const std::string& dev_id, const
     const nlohmann::json fields{{"root", "gcodes"}, {"path", path}};
     const int result = dispatch_file_command(dev_id, "file metadata", "metadata", fields,
                                              {false, "/files/metadata?" + gcodes_query(path), {}},
-                                             [callback](std::optional<nlohmann::json> answer) {
+                                             [callback](int result, std::optional<nlohmann::json> answer) {
                                                  PrinterFileMetadata meta;
-                                                 const bool          ok = answer && parse_files_metadata_answer(*answer, meta);
-                                                 if (answer && !ok)
+                                                 const bool          parsed = result == BAMBU_NETWORK_SUCCESS && answer &&
+                                                                              parse_files_metadata_answer(*answer, meta);
+                                                 if (result == BAMBU_NETWORK_SUCCESS && answer && !parsed)
                                                      BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: malformed file metadata answer";
+                                                 const int final_result =
+                                                     parsed ? BAMBU_NETWORK_SUCCESS
+                                                            : result != BAMBU_NETWORK_SUCCESS ? result : BAMBU_NETWORK_ERR_INVALID_RESULT;
                                                  if (callback)
-                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, meta);
+                                                     callback(final_result, meta);
                                              });
     if (result != BAMBU_NETWORK_SUCCESS && callback)
         callback(result, {});
@@ -2927,15 +3026,20 @@ PrinterFileChange OrcaPrinterAgent::read_file_change_reply(const std::optional<n
 {
     PrinterFileChange change;
     change.result = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
-    if (!reply || !reply->is_object())
+    if (!reply)
         return change;
-    const auto result_it = reply->find("result");
-    if (result_it == reply->end() || !result_it->is_number_integer())
+    const FilesReplyClassification classification = classify_files_reply(*reply);
+    if (classification.kind == FilesReplyKind::invalid) {
+        change.result = BAMBU_NETWORK_ERR_INVALID_RESULT;
         return change;
+    }
     change.answered = true;
-    change.result   = result_it->get<int>();
-    if (change.result != 0)
+    change.result   = classification.code;
+    if (classification.kind == FilesReplyKind::rejection)
         change.reason = json_string(*reply, "reason");
+    std::uint32_t err_code = 0;
+    if (read_uint32_field(*reply, "err_code", err_code))
+        change.err_code = err_code;
     return change;
 }
 

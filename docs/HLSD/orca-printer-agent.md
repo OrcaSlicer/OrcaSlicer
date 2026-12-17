@@ -370,7 +370,7 @@ answers its command "unsupported command" ([Replies and refusals](#replies-and-r
 - **Console** opens the *G-code Console*. What the user types or pastes goes as one `print.gcode_line`,
   each non-blank line ended with `\n`, so a pasted script runs whole. The window shows each line sent after
   a `>`, then the reply's `output` lines, a note when the Printer left output out or is still running the
-  script, or the Printer's reason for refusing it; the console's replies raise no notice of their own. It
+  script, or the Printer's reason for refusing it; the console raises no separate refusal notice. It
   keeps the last 2000 lines, takes input only while the Printer is connected, and closes when another
   printer is selected ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
 
@@ -382,12 +382,17 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
 
 - A refusal of a command the user asked for (job control, motion, temperatures, fans, the lamp, filament,
   calibration-table and print-option controls, a print start, a tool switch) shows the Printer's `reason`
-  in a notice, or a generic notice when it gives none. A refused load keeps its own notices for `-2` and
-  `-4`, a refused home its own text, and a refused tool switch also leaves no switch pending, so the
-  selector offers the tools again. Another client's refusals raise no notice.
-- A reply's positive `err_code` opens the error dialog with that code. For an OPCP Printer that dialog
-  sends nothing, since it reports a command's failure and not a fault the Printer holds: its buttons only
-  close it, apart from those that open another page, and closing it sends no `system.uiop`.
+  in a notice, or a generic notice when it gives none. Temperature conditions use `err_code`, not the
+  command's `result`. A refused home has its own text, and a refused tool switch also leaves no switch
+  pending, so the selector offers the tools again. Another client's refusals raise no notice.
+- A reply's `err_code` describes a device condition independently of the command's `result`.
+  A level `D` condition uses a notification, never the error dialog, on success or failure. The
+  command's outcome still controls its state changes and refusal handling, without a second
+  notification for the same reply.
+- Other nonzero `err_code` values use the error dialog unless the catalogue suppresses the entry.
+  The command's failure can also be shown as supplementary detail. For an OPCP Printer the
+  command-error dialog sends nothing: its buttons only close it, apart from those that open
+  another page, and closing it sends no `system.uiop`.
 - A refused `system.print_cache_set` or `system.set_door_stat` puts its switch back, since no status field
   reports either setting. A camera setting's switch takes a reply's value only from a successful reply.
 - `-19` with the `reason` "unsupported command", which a Printer gives a command it does not implement
@@ -403,16 +408,17 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
 
 ### The inbound path
 
-Every message from either session reaches the device layer through the agent, which does two things on
-the way, and forwards the message unchanged:
+The agent processes each message from either session before forwarding it to the device layer:
 
-1. A `push_status` from the selected LAN printer updates the agent's camera state from
+1. A matching `files` reply settles the file request. Ordinary successes are consumed; request failures
+   and replies with a device condition are also presented as request diagnostics.
+2. A `push_status` from the selected LAN printer updates the agent's camera state from
    `ipcam.streams` and its orientation ([Camera](#camera)).
-2. Every usable `get_capabilities`, a reply or one the Printer pushed, replaces the capability cache,
+3. Every usable `get_capabilities`, a reply or one the Printer pushed, replaces the capability cache,
    and a `push_status` can make the agent request the manifest again
    ([Gating and lifetime](#gating-and-lifetime)).
 
-A message the agent cannot place is dropped before either step: one that carries more than one of OPCP's
+A message the agent cannot place is dropped before these steps: one that carries more than one of OPCP's
 namespaces, since nothing tells which command it answers, and a `push_status` without an integer `msg` of 0
 or 1, since nothing tells what to merge it into ([Envelope](../OPCP/opcp/03-message-envelope.md#envelope),
 [Full snapshots and diffs](../OPCP/opcp/04-status-reporting.md#full-snapshots-and-diffs)). A message that is
@@ -500,23 +506,33 @@ stays ready ([Version reporting](../OPCP/opcp/04-status-reporting.md#version-rep
 
 ### The error dialog
 
-The device page reads `print_error` about once a second while it is shown and opens the error dialog
-when the value changes to a new positive one other than the cancel code `0x0300400C`, which reports a
-cancelled job and no fault ([L-SLICER-21](#l-slicer-21)), showing the code as
-`XXXX-XXXX` and a message on the job panel. Its `print.clean_print_error`, `print.idle_ignore` and
-`print.ignore` buttons, and the `system.uiop` `close` that dismissing it — its *OK* button or closing it —
-or dismissing the job-panel error sends with the code shown, go only while status `print_error` is still a
-fault, so a fault the Printer has cleared meanwhile is not dismissed again. *OK* also sends
-`print.clean_print_error`. A reply with a positive `err_code` to one of the app's own `print` or `upgrade` commands
-opens the same dialog, which then sends nothing ([Replies and refusals](#replies-and-refusals)).
+A level `D` `print_error` uses a notification rather than the error dialog or job-panel error.
+The device layer attempts one notification when the code first appears or changes, and a clear
+allows the same code to be reported again. Matching reply and status notices are combined in either arrival order. Status notifications
+follow the app's existing selected-printer and pending-notice rules.
 
-Texts and action buttons come from the error catalogue, keyed by the first three characters of the
-device id. Catalogues for Bambu serial prefixes ship in `resources/hms/`; others are fetched online only
-while the Bambu network plug-in is enabled and stealth mode is off. A device id such as
-`printer-0a1b2c3d4e` has no catalogue, so the dialog says "Unknown error." and offers no button, apart
-from eight AMS codes that always get *Retry* and *OK*; *OK* sends `print.clean_print_error` and
-`system.uiop`. Health items (`hms`) find their descriptions the same way
-([Errors](../OPCP/opcp/04-status-reporting.md#errors)).
+For other conditions, the device page reads `print_error` about once a second while it is shown
+and opens the error dialog when the value changes to a new active error
+([L-SLICER-21](#l-slicer-21)). The cancel code `0x0300400C` reports a cancelled job, not a fault.
+The device layer retains a numeric error without narrowing it; other values are carried as raw
+identities. The dialog and job panel show the code or raw value. A raw status error offers only
+navigation and dismissal, not printer actions.
+
+The `print.clean_print_error`, `print.idle_ignore` and `print.ignore` buttons, and the `system.uiop`
+`close` sent when dismissing the dialog or job-panel error, go only for the numeric fault still shown
+in status, so a cleared or changed fault is not dismissed again. *OK* also sends
+`print.clean_print_error`. A command reply can open a separate error dialog; for an OPCP Printer that
+dialog sends no printer action ([Replies and refusals](#replies-and-refusals)).
+
+For error text, the device layer asks the owning printer agent, then the advertised model's vendor
+catalogue, then Orca's bundled catalogue, using the numeric code or raw identity as the key. If no
+source has it, the dialog shows an unknown error and that value. Health items (`hms`) use the same
+lookup order ([Errors](../OPCP/opcp/04-status-reporting.md#errors)). Vendor resources live in
+`resources/hms/<vendor>/`, and Orca's fallback lives in `resources/hms/orca/`.
+
+The Bambu agent handles its own serial-prefix-specific catalogues, updates and action data. It
+fetches updates only when the Bambu network plug-in is enabled and stealth mode is off. Other
+agents may supply their own messages; the default agent lookup and update hooks do nothing.
 
 ### Firmware update
 
@@ -943,10 +959,10 @@ Printer made, and names the Printer's reason for one it refused. The Cloud has n
 so a printer selected through the Cloud is not offered them
 ([Deleting and moving files](../OPCP/opcp/07-files-and-print-jobs.md#deleting-and-moving-files)).
 
-The agent matches each `files` reply to its command by `sequence_id` and keeps it: the device layer never
-sees that namespace. A command waits 15 s for its reply, and every command still waiting fails at once
-when the session ends. A failed listing, picture, metadata or delete shows nothing of its reason, which
-goes to the log. *Print* is offered only on a `.gcode` or `.gcode.3mf` card, the files a Printer can start
+The agent matches each `files` reply to its request by printer and `sequence_id`. A command waits 15 s
+for its reply, and every command still waiting fails at once when the session ends. A matched failure or
+device condition is also presented through the request-error path; it is not printer status and does not
+change liveness. *Print* is offered only on a `.gcode` or `.gcode.3mf` card, the files a Printer can start
 ([File types](../OPCP/opcp/07-files-and-print-jobs.md#file-types)). A project's plates come from
 `files.metadata`, its `plates` field: a project with one asks the user to confirm, one with several asks
 which to print, and one with none, or whose metadata cannot be read, is not started and says so. The print
@@ -1103,9 +1119,8 @@ control this printer.", `RATE_LIMITED` as "Too many requests. Please wait a mome
 rather than something the user can act on, so it goes to the log only. A reply for a `pushing.*` command
 is swallowed without a notice.
 
-OPCP describes relay replies only from the revision after the one `docs/OPCP` pins. That revision also
-rewrites the REST status, console and LAN file contracts, so the pin stays until those changes are
-reviewed; this section states the behaviour the Cloud already serves.
+The pinned OPCP specification does not describe relay replies; this section states the behaviour the
+Cloud already serves.
 
 ### What OrcaSlicer does through the Cloud
 

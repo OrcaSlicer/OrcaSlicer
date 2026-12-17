@@ -1,5 +1,9 @@
 #include <catch2/catch_test_macros.hpp>
 
+// PrinterFileSystem uses the dynamic form of the tunnel API.
+#define BAMBU_DYNAMIC
+#include <slic3r/GUI/Printer/BambuTunnel.h>
+#include <memory>
 #include <slic3r/GUI/Printer/OpcpFileTunnel.hpp>
 #include <slic3r/GUI/Printer/PrinterFileSystem.h>
 #include <slic3r/Utils/IPrinterAgent.hpp>

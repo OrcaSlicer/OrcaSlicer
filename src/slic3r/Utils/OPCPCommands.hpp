@@ -31,7 +31,7 @@ json pushing(int sequence_id, const std::string& command);
 namespace system {
 json get_access_code(int sequence_id);
 // Closes the print-error dialog for `print_error` on the printer's screen.
-json close_print_error_dialog(int sequence_id, int print_error);
+json close_print_error_dialog(int sequence_id, uint32_t print_error);
 json ledctrl(int sequence_id, const std::string& led_node, const std::string& led_mode, int on_time, int off_time, int loops, int interval);
 // `config`: 0 off, 1 warn, 2 pause the print.
 json set_door_stat(int sequence_id, int config);
@@ -45,7 +45,7 @@ json start(int sequence_id, const std::string& url, const std::string& module, c
 } // namespace upgrade
 
 namespace print {
-json clean_print_error(int sequence_id, const std::string& subtask_id, int print_error);
+json clean_print_error(int sequence_id, const std::string& subtask_id, uint32_t print_error);
 json skip_objects(int sequence_id, const std::vector<int>& object_ids);
 json stop(int sequence_id);
 json stop_job(int sequence_id, const std::string& job_id);
@@ -113,7 +113,8 @@ std::string gcode_script(const std::string& text);
 // on failure (OPCP 03, Reply fields and Error model). A message without an integer `result`, such as
 // a status report, neither succeeded nor failed.
 bool reply_succeeded(const json& reply);
-// The negative code of a failed reply, or 0 when the reply did not fail.
+// The negative code of a failed reply, -1 for an unrecognized positive result,
+// or 0 when the reply did not fail.
 int reply_failure(const json& reply);
 
 // An OPCP tool id, "T3", as its tool index 3; -1 for anything else (OPCP 06, Topology).
