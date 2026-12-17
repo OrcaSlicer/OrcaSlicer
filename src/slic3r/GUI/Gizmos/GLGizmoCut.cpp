@@ -9,6 +9,7 @@
 #include <cassert>
 #include <cstdlib>
 #include <functional>
+#include <limits>
 #include <Eigen/Geometry>
 #include <boost/log/trivial.hpp>
 #include <glad/gl.h>

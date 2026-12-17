@@ -10,9 +10,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <numeric>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace Slic3r {
 

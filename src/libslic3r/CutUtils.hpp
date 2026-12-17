@@ -5,6 +5,7 @@
 #include "Point.hpp"
 #include "Model.hpp"
 
+#include <cstddef>
 #include <optional>
 #include <vector>
 
