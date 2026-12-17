@@ -1615,6 +1615,12 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSlice);
         } else if (opt_key == "enable_support") {
             steps.emplace_back(posSupportMaterial);
+            // Orca: with supports, Auto picks no waves for the bridges.
+            for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+                const PrintRegionConfig &config = this->printing_region(region_id).config();
+                if (config.bridge_pattern == ipAuto || config.one_sided_bridge_pattern == ipAuto)
+                    steps.emplace_back(posInfill);
+            }
             if (m_config.support_top_z_distance == 0.) {
             	// Enabling / disabling supports while soluble support interface is enabled.
             	// This changes the bridging logic (bridging enabled without supports, disabled with supports).

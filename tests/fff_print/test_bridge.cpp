@@ -166,8 +166,8 @@ const LayerRegion *roof_region(const Print &print)
     return nullptr;
 }
 
-// A 30x20x2mm deck on a 10x20x5mm block at one of its ends, so that it reaches 20mm out into the air.
-void cantilever(Print &print, Model &model, const DynamicPrintConfig &bridge_config)
+// A 30x20x2mm deck on a 10x20x5mm block at one of its ends, so that it reaches 20mm out into the air. Returns the config.
+DynamicPrintConfig cantilever(Print &print, Model &model, const DynamicPrintConfig &bridge_config)
 {
     TriangleMesh mesh = make_cube(10., 20., 5.);
     TriangleMesh deck = make_cube(30., 20., 2.);
@@ -183,6 +183,7 @@ void cantilever(Print &print, Model &model, const DynamicPrintConfig &bridge_con
     config.apply(bridge_config);
     init_print({ mesh }, print, model, config);
     print.process();
+    return config;
 }
 
 DynamicPrintConfig bridge_fill_config(const char *pattern, const char *order = "default", bool global_fill = false)
@@ -969,4 +970,24 @@ TEST_CASE("One-way Rectilinear starts a one-sided bridge where it is held", "[Br
         ++ lines;
     });
     CHECK(lines > 30);
+}
+
+TEST_CASE("Auto follows the supports when they are turned on or off", "[Bridge]")
+{
+    const bool supports = GENERATE(false, true);
+    CAPTURE(supports);
+
+    DynamicPrintConfig config = bridge_fill_config("auto");
+    config.set_deserialize_strict({ { "enable_support", ! supports } });
+    Print print;
+    Model model;
+    config = cantilever(print, model, config);
+    config.set_deserialize_strict({ { "enable_support", supports } });
+    print.apply(model, config);
+    print.process();
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    const auto [wave_lines, other_lines] = wave_and_other_lines(*deck);
+    CHECK((wave_lines > 100.) == ! supports);
+    CHECK((other_lines > 100.) == supports);
 }
