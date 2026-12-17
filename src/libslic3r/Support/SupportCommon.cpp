@@ -441,6 +441,27 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
     return base_and_interface_layers;
 }
 
+Polygons widen_support_first_layer(const PrintObject &object, const SupportParameters &support_params,
+    Polygons polygons, const float inflate, const bool round_corners)
+{
+    // BBS: if first layer of support is intersected with object island, it must have the same function as brim unless
+    // in nobrim mode. brim_object_gap is changed to 0 by default, it's no longer appropriate to use it to determine the
+    // gap of first layer support.
+    const Polygons trimming = offset(object.layers().front()->lslices,
+        (float) scale_(support_params.gap_xy_first_layer), SUPPORT_SURFACES_OFFSET_PARAMETERS);
+    const JoinType join     = round_corners ? jtRound : DefaultJoinType;
+    const double   join_arg = round_corners ? scale_(0.01) : DefaultMiterLimit;
+    if (inflate > SCALED_EPSILON) {
+        // Inflate in multiple steps to avoid leaking of the support 1st layer through object walls.
+        auto  nsteps = std::max(5, int(ceil(inflate / support_params.first_layer_flow.scaled_width())));
+        float step   = inflate / nsteps;
+        for (int i = 0; i < nsteps; ++ i)
+            polygons = diff(expand(polygons, step, join, join_arg), trimming);
+    } else
+        polygons = diff(polygons, trimming);
+    return polygons;
+}
+
 SupportGeneratorLayersPtr generate_raft_base(
     const PrintObject                 &object,
     const SupportParameters           &support_params,
@@ -597,19 +618,8 @@ SupportGeneratorLayersPtr generate_raft_base(
     } else {
         if (columns_base != nullptr) {
             // Expand the bases of the support columns in the 1st layer.
-            Polygons &raft     = columns_base->polygons;
-            Polygons  trimming;
-            // BBS: if first layer of support is intersected with object island, it must have the same function as brim unless in nobrim mode.
-            // brim_object_gap is changed to 0 by default, it's no longer appropriate to use it to determine the gap of first layer support.
-            trimming = offset(object.layers().front()->lslices, (float) scale_(support_params.gap_xy_first_layer), SUPPORT_SURFACES_OFFSET_PARAMETERS);
-            if (inflate_factor_1st_layer > SCALED_EPSILON) {
-                // Inflate in multiple steps to avoid leaking of the support 1st layer through object walls.
-                auto  nsteps = std::max(5, int(ceil(inflate_factor_1st_layer / support_params.first_layer_flow.scaled_width())));
-                float step   = inflate_factor_1st_layer / nsteps;
-                for (int i = 0; i < nsteps; ++ i)
-                    raft = diff(expand(raft, step, inflate_join, inflate_join_arg), trimming);
-            } else
-                raft = diff(raft, trimming);
+            columns_base->polygons = widen_support_first_layer(object, support_params,
+                std::move(columns_base->polygons), inflate_factor_1st_layer, round_inflation);
             if (! interface_polygons.empty())
                 columns_base->polygons = diff(columns_base->polygons, interface_polygons);
         }

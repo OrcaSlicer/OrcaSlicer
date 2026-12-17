@@ -3289,6 +3289,150 @@ TEST_CASE("Organic roofs of an overhang a few layers over the bed stand on it", 
     }
 }
 
+TEST_CASE("Organic tips low over the bed leave the first layer to the body they land on", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A pad 0.26 mm over the bed is carried by the roofs of single tips down to the second layer, and one more disc of
+    // roof stands under them on the first, see the test above. Here the pad lies under the middle of a wide one 2 mm
+    // over the bed, whose body covers the first layer round it. A disc of roof on that body would cut the flange,
+    // leaving slivers of it beside the disc, and the layer above would lie on the sparse roof instead of the flange:
+    // the flange prints there, and no roof.
+    const Contact low{50., 100., .5, .5, 0.26};
+    const Fixture input{"low_on_body", {{50., 100., 10., 10., 2.}, low}};
+    Print print;
+    const auto beads = process(input, "default", print);
+    double roof = 0.;
+    for (const Bead &bead : beads)
+        if (std::abs(bead.z - first_layer_height) <= geometry_tolerance && bead.role == erSupportMaterialInterface)
+            roof += unscaled<double>(Line(bead.a, bead.b).length());
+    CHECK_THAT(roof, Catch::Matchers::WithinAbs(0., geometry_tolerance));
+    // The first layer under the low pad prints all the same.
+    const Polygons under = intersection(at_z(beads, first_layer_height), Polygons{low.polygon()});
+    CHECK(area(under) > .9 * low.polygon().area());
+}
+
+TEST_CASE("Organic tips low over the bed print the first layer the flange round them leaves open", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // As above, but the flange widens by 0.6 mm only: the body leaves a hole round the low pad wider than that, and the
+    // flange covers the disc of roof under the pad in part. The rest of the disc prints as roof, not cut out of it.
+    const Contact low{50., 100., .5, .5, 0.26};
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"raft_first_layer_expansion", 0.6}});
+    const auto first_layer_roof = [&overrides](const Fixture &input) {
+        Print print;
+        Polygons roof;
+        for (const Bead &bead : process(input, "default", print, &overrides))
+            if (std::abs(bead.z - first_layer_height) <= geometry_tolerance && bead.role == erSupportMaterialInterface)
+                append(roof, footprint(bead));
+        return area(union_(roof)) * SCALING_FACTOR * SCALING_FACTOR;
+    };
+    const double alone = first_layer_roof(Fixture{"low_alone", {low}});
+    const double in_flange = first_layer_roof(Fixture{"low_in_flange", {{50., 100., 10., 10., 2.}, low}});
+    CAPTURE(alone);
+    CHECK(in_flange > .25 * alone);
+    CHECK(in_flange < .9 * alone);
+}
+
+TEST_CASE("Organic tips low over the bed in a row print the first layer the flange leaves farther than its rim", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A shelf 0.26 mm over the bed along a wall is carried by a row of single tips, closer than their width at the top
+    // rate set here: the discs of roof under them merge into a strip narrower than two lines of the first layer, 0.7 mm
+    // wide here. The flange of a wide pad reaches the near end of the strip. That end is left to the flange, and the
+    // rest of the strip, farther from it than two lines, prints.
+    Fixture input{"shelf_by_flange", {{49.25, 100., .5, 6., 0.26}, {55., 110., 10., 10., 2.}}};
+    TriangleMesh wall = make_cube(3., 8., 3.);
+    wall.translate(46.f, 96.f, 0.f);
+    input.extra_solids.push_back(std::move(wall));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"initial_layer_line_width", 0.7}, {"tree_support_top_rate", "300%"}});
+    Print print;
+    Polygons roof;
+    for (const Bead &bead : process(input, "default", print, &overrides))
+        if (std::abs(bead.z - first_layer_height) <= geometry_tolerance && bead.role == erSupportMaterialInterface)
+            append(roof, footprint(bead));
+    const auto shelf = [](double y0, double y1) {
+        return Polygon({Point::new_scale(49., y0), Point::new_scale(49.5, y0), Point::new_scale(49.5, y1),
+                        Point::new_scale(49., y1)});
+    };
+    const Polygon far_end = shelf(97., 99.), near_end = shelf(102.8, 103.);
+    CHECK(area(intersection(roof, Polygons{far_end})) > .5 * far_end.area());
+    CHECK(area(intersection(roof, Polygons{near_end})) < .1 * near_end.area());
+}
+
+TEST_CASE("Organic roofs low over the bed stand on the flange that takes in the rim of the disc under them", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // The shelf of the test above at the top rate of the fixture: its tips stand apart, and the flange of the pad
+    // covers the disc of roof under the nearest one but for a rim narrower than two lines. The flange takes in that
+    // rim: left out, it would leave the roof of the second layer over it standing on nothing. In a first layer gap
+    // wider than the shelf, under wider lines of the first layer, the rim keeps off the wall by the gap as the flange
+    // does, and the roofs over the gap keep off what it leaves empty.
+    const bool   wide_gap    = GENERATE(false, true);
+    const double gap         = wide_gap ? .6 : .2;
+    const double first_width = wide_gap ? .35 : .22;
+    CAPTURE(gap, first_width);
+    Fixture input{"shelf_rim", {{49.25, 100., .5, 6., 0.26}, {55., wide_gap ? 106. : 110., 10., 10., 2.}}};
+    TriangleMesh wall = make_cube(3., 8., 3.);
+    wall.translate(46.f, 96.f, 0.f);
+    input.extra_solids.push_back(std::move(wall));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"support_object_first_layer_gap", gap},
+                                      {"initial_layer_line_width", first_width}});
+    Print print;
+    const auto                   beads        = process(input, "default", print, &overrides);
+    const PrintObject           &object       = *print.objects().front();
+    const double                 second_layer = first_layer_height + layer_height;
+    const std::vector<coordf_t>  floating     = floating_support_islands(object, organic_sliver_area(object));
+    CAPTURE(floating);
+    CHECK(std::none_of(floating.begin(), floating.end(),
+        [second_layer](const coordf_t z) { return std::abs(z - second_layer) <= geometry_tolerance; }));
+    // The base of the first layer keeps off the wall by the gap, but for a foot the gap leaves nothing of a line wide,
+    // which is kept whole.
+    const Polygon wall_box({Point::new_scale(46., 96.), Point::new_scale(49., 96.), Point::new_scale(49., 104.),
+                            Point::new_scale(46., 104.)});
+    Polylines first_base;
+    for (const Bead &bead : beads)
+        if (bead.role == erSupportMaterial && std::abs(bead.z - first_layer_height) <= geometry_tolerance)
+            first_base.emplace_back(Polyline({bead.a, bead.b}));
+    const double in_gap = unscaled<double>(total_length(intersection_pl(first_base,
+        offset(Polygons{wall_box}, scaled<float>(gap)))));
+    CHECK(in_gap < first_width);
+}
+
+TEST_CASE("Organic roofs low over the bed in the first layer gap stand on the disc of roof under them", "[TreeSupport][Organic][Interface][Regression]")
+{
+    using namespace organic_tdd;
+    // A ledge 0.26 mm over the bed along a wall standing on it is carried by the roofs of single tips down to the
+    // second layer, and by the disc of roof under them on the first, see above. The first layer keeps a gap of 0.6 mm
+    // from the wall, and the layers over it keep off the gap but where they stand on the first layer: on the disc, as
+    // on any roof there, though it is placed after the bodies are done.
+    const Contact ledge{49.25, 100., .5, 2., 0.26};
+    Fixture input{"ledge_by_wall", {ledge}};
+    TriangleMesh wall = make_cube(3., 6., 3.);
+    wall.translate(46.f, 97.f, 0.f);
+    input.extra_solids.push_back(std::move(wall));
+    DynamicPrintConfig overrides;
+    overrides.set_deserialize_strict({{"support_object_first_layer_gap", 0.6}});
+    Print print;
+    const auto beads = process(input, "default", print, &overrides);
+    const auto roof_area = [&beads](double z) {
+        Polygons roof;
+        for (const Bead &bead : beads)
+            if (std::abs(bead.z - z) <= geometry_tolerance && bead.role == erSupportMaterialInterface)
+                append(roof, footprint(bead));
+        return area(union_(roof)) * SCALING_FACTOR * SCALING_FACTOR;
+    };
+    const double disc = roof_area(first_layer_height);
+    REQUIRE(disc > 0.);
+    for (int layer = 1; layer < 3; ++ layer) {
+        const double z = first_layer_height + layer * layer_height;
+        CAPTURE(z);
+        CHECK(roof_area(z) > .9 * disc);
+    }
+}
+
 TEST_CASE("Organic tips print the roofs the lines of a sparse interface miss", "[TreeSupport][Organic][Interface][Regression]")
 {
     using namespace organic_tdd;

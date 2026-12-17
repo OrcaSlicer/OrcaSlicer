@@ -57,6 +57,11 @@ SupportGeneratorLayersPtr generate_raft_base(
 	const SupportGeneratorLayersPtr &base_layers,
 	SupportGeneratorLayerStorage    &layer_storage);
 
+// The first support layer widened by inflate into a flange on the bed, as generate_raft_base() widens it without a
+// raft: in steps, each kept off the model by the gap of the first layer, round at the corners or mitered.
+Polygons widen_support_first_layer(const PrintObject &object, const SupportParameters &support_params,
+    Polygons polygons, float inflate, bool round_corners);
+
 // Close the outer contour and holes counterclockwise and shorten each by clip_length for its seam.
 Polylines draw_perimeters(const ExPolygon &expoly, double clip_length);
 

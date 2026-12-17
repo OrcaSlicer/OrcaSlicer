@@ -161,7 +161,15 @@ the requested contact height and interface count. An overhang a few layers over
 the bed may take roofs on every layer below its contact, leaving no room for a
 branch; with no body on any layer, those roofs are kept as they are and stand on
 the bed, as in BambuStudio. The discs of roof of single tips go down to the bed
-as well. A recovered roof is the part
+as well. Without a raft the first layer widens into a flange, and a disc it
+reaches gives way to it: cut out of the flange, the disc would leave slivers of
+the flange beside it, and the layer above would lie on the sparse roof. The
+flange is predicted near the discs as it will widen. Of a disc it reaches only
+what it leaves open prints as roof, but for a rim narrower than two first-layer
+lines beside it, which the flange takes in, kept off the model as the rest of
+it: as roof the rim would print stubs of a line or two, and left out it would
+leave the roof over it on nothing. On a belt the discs print as roofs. A
+recovered roof is the part
 of the branch slice that the element sweeps since the layer below. The slices of
 a path that leaves a junction sideways also hold the round end of the junction,
 which for a wide trunk reaches up to the tip; it stays branch body.
@@ -397,6 +405,12 @@ the interface pattern gives them: one with Rectilinear and the default, two with
 Rectilinear Interlaced, which turns them from layer to layer, and with Grid. Their
 positions are not known before the paths, so the lines are taken a quarter of a
 line apart, each touching what lies within half a line less half that pitch of it.
+The fill keeps them half its spacing in from the outline of the roof, so the
+trees inside a hollow body hold no stretch nearer the outline than that less half
+the pitch, the farthest a line lies from one taken: a band of a roof reaching a
+little past the roof below it, as the roofs under a shallow face of the model
+widen a little a layer, gets no tree, whose tube would go down under the outer
+half of a bead at most.
 A stretch also stops short of that span by as much on both sides, so that a point
 midway still lies within half of the gap of the base plus half a line of what
 holds it. A concentric or spiral interface prints loops along its outline instead,
@@ -565,7 +579,14 @@ Going down, a tree that reaches the wall before the bottom of the body leans
 toward the nearest wall by the branch angle, half a line a layer at most, and
 goes into it until what is left of it inside is too thin to print: a small
 hanging part grows out of the wall, and the last bead of the tree, up to a
-line and a half across, lies beside the wall, fused with it. The inside of a
+line and a half across, lies beside the wall, fused with it. The wall, as a
+solid part of the body would, holds what the tree printed last beside it, once
+the tree prints nothing after its move toward the wall though it would where
+it stood: the thinnest part of a tree that prints a loop is a little deeper
+than a line, so that last part may reach a little farther from the wall than a
+line and the move of a layer, and taken for a load of its own, it would get a
+tree under it, which would go into the wall in turn and end short of it the
+same way, and so on down, a stack of short tubes along the wall. The inside of a
 body begins three quarters of a line in from its outline, so that bead lies
 on the wall below by a quarter of a line, the rest of it over the inside of
 the body. A tree goes on from what it printed on the layer above only: a part of
@@ -586,11 +607,17 @@ that part over nothing. Not the move of a layer: a tree going up along a face
 of the model steeper than the branch angle would be kept ever farther from it.
 Where the
 support may rest on the model, a tree stands on it within its least XY
-distance, and keeps out of the rest of the room only. Where a
-roof bars its way, a tree ends short of the wall, its last bead within a line
-of it but touching nothing: a part of a tree touching nothing below gets a tree
-under it, however
-near the wall it lies. Within a quarter of a line of the wall below it touches
+distance, and keeps out of the rest of the room only. Where a roof or the model
+bars its way to the wall, so that a leaning tree prints nothing after its move
+though it would where it stood, short of the wall, it goes on where it stood,
+down beside what bars its way: ending beside it, the last thing it printed would
+touch nothing below, and a tree growing under that would lean into it in turn,
+and so on down, a stack of short tubes. A part of a tree touching nothing below
+gets a tree under it, however near the wall it lies. It touches a roof below
+only where it reaches over the roof: a roof prints its lines inside its
+outline, and a tree keeps out of the roofs of its layer, so beside one it
+touches the outline of the roof below wherever that goes on as far down. Within
+a quarter of a line of the wall below it touches
 it, as the wall is printed that far beyond the material of the body and the tree
 that far into the wall beside it: the end of a tree going into a wall that lies
 a little farther out below does not get a tree under it. The loops of two trees
@@ -717,7 +744,12 @@ end in the air between them: a part of it that touches no trunk of its layer
 and stands on nothing below is not kept, nor what stands on that alone, up to
 where it touches the trunks; one that reaches the bed or meets the trunks again
 lower down stays, and so does one ending over the first layer as it grows on the
-bed. On a belt, whose floor slopes, a body is not kept whole.
+bed. Narrowing, the body may lag behind the top of a trunk that recedes faster
+going down, a corner of it standing out of the trunk narrower than a line: it
+prints no wall of its own, the walls turn sharply round its root, and a bead
+along its middle hangs over little or nothing below. Where the body stands out
+of a trunk it touches, it is added only where the layer prints it a line wide.
+On a belt, whose floor slopes, a body is not kept whole.
 
 The bodies keep their distance from the model on each layer alone. Where the
 model narrows going up, a body would move into the room it leaves at once, by
@@ -758,6 +790,23 @@ from it, and from a strip beside it too where that prints a bead, half a line
 wide at least, in a hollow body. A body over a part dropped does not reach from
 it; over such a part and a strip, it keeps within reach of the strip. On a belt
 a body is not limited either.
+
+A branch joining a body at an angle may leave a crack narrower than a line
+between them, and where the branch leans out of reach, the cut leaves the inner
+end of the crack, a sliver of the branch at most beside it. The walls turn into
+the crack and round its end, over the hollow inside the body below, where a
+tree grows to hold them. So once a hollow body standing on the layer below is
+limited, a crack narrower than a line, most of it within half a line of what the
+limit cut off and over what the layer below prints, is closed, off the model and
+the roofs of the layer. Going up, the branch stands within reach of the closed
+crack and is no longer cut, so a crack over one closed on the layer below is
+closed as well, up to where it ends, though it may lie out over the side of
+the body below, where the branch leans out. A crack the cut comes near at an
+end at most is left as it is: a notch between branches splitting going up, a
+hair of one cut off at most, closed, would print as a bridge whose hollow
+inside the walls of the gap stand over once it opens. Nor is a gap between two
+parts that print a bead closed. In a filled body the walls turning into a crack
+stand on the fill below.
 
 The first layer on the bed keeps the first layer gap from the model, which is
 cut out of it once the bodies are drawn, while the layers above come as near the
