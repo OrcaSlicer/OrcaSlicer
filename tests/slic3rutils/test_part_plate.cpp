@@ -381,6 +381,48 @@ TEST_CASE("On a belt printer a brim filament is a filament the plate uses only w
     CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
 }
 
+TEST_CASE("On a belt printer the outer wall filament of a part without walls is a filament the plate uses only when the belt brim prints", "[PartPlate]")
+{
+    // With no brim filament chosen, the belt brim prints with the outer wall filament.
+    const auto [rotation_axis, brim_width, leading_brim_length, expected] = GENERATE(table<BeltRotationAxis, double, double, std::vector<int>>({
+        {BeltRotationAxis::X, 0., 5., {1, 2}},
+        {BeltRotationAxis::None, 5., 0., {1}},
+    }));
+    ObjectOnPlate on_plate;
+    on_plate.part->config.set("wall_loops", 0);
+    on_plate.part->config.set("outer_wall_filament_id", 2);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+    config.set("belt_printer", true);
+    config.set_key_value("belt_slice_rotation", new ConfigOptionEnum<BeltRotationAxis>(rotation_axis));
+    config.set("belt_slice_rotation_angle", 45.);
+    config.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btOuterOnly));
+    config.set("brim_width", brim_width);
+    config.set("leading_brim_length", leading_brim_length);
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
+TEST_CASE("A layer range is a filament the plate uses when an instance on the plate reaches it", "[PartPlate]")
+{
+    // Turned 45 degrees about X, the 10 mm cube reaches 14.1 mm.
+    const auto [rotated_instance, first_instance_on_plate, expected] = GENERATE(table<int, bool, std::vector<int>>({
+        {1, true, {1, 2}},
+        {0, false, {1}},
+    }));
+    ObjectOnPlate on_plate;
+    on_plate.object->add_instance()->set_offset(Vec3d(95., 95., 0.));
+    on_plate.object->instances[rotated_instance]->set_rotation(Vec3d(PI / 4., 0., 0.));
+    on_plate.plate.add_instance(0, 1, false);
+    if (! first_instance_on_plate)
+        on_plate.plate.remove_instance(0, 0);
+    on_plate.object->layer_config_ranges[{11., 14.}].set("sparse_infill_filament_id", 2);
+    DynamicPrintConfig config = config_with_object_filaments_only();
+
+    CHECK(on_plate.plate.get_extruders(false, config, config) == expected);
+    CHECK(on_plate.plate.get_extruders_under_cli(false, config) == expected);
+}
+
 TEST_CASE("The support filament is a filament the plate uses when support is enforced for the first layers", "[PartPlate]")
 {
     ObjectOnPlate      on_plate;

@@ -552,6 +552,8 @@ public:
     bool contain_instance_totally(int obj_id, int instance_id) const;
     //judge whether any of the object's instances is totally included in plate or not
     bool contain_any_instance_totally(int obj_id) const;
+    //the object's instances that are totally included in plate
+    std::vector<const ModelInstance*> instances_totally_on_plate(int obj_id) const;
 
     //judge whether the plate's origin is at the left of instance or not
     bool is_left_top_of(int obj_id, int instance_id);

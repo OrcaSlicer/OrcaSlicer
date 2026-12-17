@@ -774,20 +774,16 @@ bool Print::append_support_extruders(const PrintObjectConfig &config, unsigned i
     return uses_current_extruder;
 }
 
-void Print::append_model_object_printing_extruders(const ModelObject &mo, const PrintConfig &print_config, const PrintObjectConfig &default_object_config,
-                                                   const PrintRegionConfig &default_region_config, size_t num_extruders,
-                                                   bool include_support_and_brim, std::vector<unsigned int> &extruders)
+void Print::append_model_object_printing_extruders(const ModelObject &mo, const Transform3d &instance_trafo, const PrintConfig &print_config,
+                                                   const PrintObjectConfig &default_object_config, const PrintRegionConfig &default_region_config,
+                                                   size_t num_extruders, bool include_support_and_brim, std::vector<unsigned int> &extruders)
 {
     std::vector<int>        variant_index;
     const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(default_object_config, mo, num_extruders, variant_index);
-    const bool              has_brim      = PrintObject::has_brim(object_config, mo);
+    const bool              flat_brim     = PrintObject::has_brim(object_config, mo) && ! print_config.belt_printer.value;
+    const bool              belt_brim     = PrintObject::has_belt_brim(object_config, Print::has_tilted_belt(print_config));
 
     // Convex hull boxes in the sliced object's frame, with Z measured from the bed like layer range heights.
-    Transform3d instance_trafo = Transform3d::Identity();
-    if (! mo.instances.empty()) {
-        instance_trafo = mo.instances.front()->get_matrix_no_offset();
-        instance_trafo.pretranslate(Vec3d(0., 0., mo.instances.front()->get_offset(Z)));
-    }
     std::vector<BoundingBoxf3> boxes;
     double                     object_height = 0.;
     for (const ModelVolume *mv : mo.volumes) {
@@ -817,6 +813,7 @@ void Print::append_model_object_printing_extruders(const ModelObject &mo, const 
 
     struct Region { PrintRegionConfig config; BoundingBoxf3 box; };
     std::vector<Region> regions;
+    int                 lowest_outer_wall_filament = 0;
     for (const auto &[span, range_config] : spans) {
         regions.clear();
         for (size_t i = 0; i < mo.volumes.size(); ++ i) {
@@ -836,8 +833,12 @@ void Print::append_model_object_printing_extruders(const ModelObject &mo, const 
                             config != regions[parent].config)
                             regions.push_back({ std::move(config), BoundingBoxf3(regions[parent].box.min.cwiseMax(box.min), regions[parent].box.max.cwiseMin(box.max)) });
         }
-        for (const Region &region : regions)
-            PrintRegion::collect_object_printing_extruders(num_extruders, region.config, has_brim && include_support_and_brim, extruders);
+        for (const Region &region : regions) {
+            PrintRegion::collect_object_printing_extruders(num_extruders, region.config, flat_brim && include_support_and_brim, extruders);
+            if (const int outer_wall_filament = region.config.outer_wall_filament_id.value;
+                outer_wall_filament > 0 && (lowest_outer_wall_filament == 0 || outer_wall_filament < lowest_outer_wall_filament))
+                lowest_outer_wall_filament = outer_wall_filament;
+        }
     }
 
     for (size_t i = 0; i < mo.volumes.size(); ++ i)
@@ -846,9 +847,11 @@ void Print::append_model_object_printing_extruders(const ModelObject &mo, const 
                 extruders.push_back((unsigned int)extruder);
     if (! include_support_and_brim)
         return;
-    if (object_config.brim_filament_id.value > 0 &&
-        ((has_brim && ! print_config.belt_printer.value) || PrintObject::has_belt_brim(object_config, Print::has_tilted_belt(print_config))))
+    if ((flat_brim || belt_brim) && object_config.brim_filament_id.value > 0)
         extruders.push_back((unsigned int)object_config.brim_filament_id.value - 1);
+    else if (belt_brim)
+        // Picks the belt brim filament as PrintObject::belt_brim_filament() does.
+        extruders.push_back((unsigned int)std::max(lowest_outer_wall_filament, 1) - 1);
     if (PrintObject::has_support_material(object_config))
         append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
 }

@@ -1140,10 +1140,11 @@ public:
     std::vector<unsigned int> support_material_extruders() const;
     std::vector<unsigned int> extruders(bool conside_custom_gcode = false) const;
     // Appends the 0-based filaments mo prints with, resolving its regions from the given print-wide defaults as apply() does.
-    // print_config gives the belt settings that decide whether the brim prints.
-    static void append_model_object_printing_extruders(const ModelObject &mo, const PrintConfig &print_config, const PrintObjectConfig &default_object_config,
-                                                       const PrintRegionConfig &default_region_config, size_t num_extruders, bool include_support_and_brim,
-                                                       std::vector<unsigned int> &extruders);
+    // instance_trafo places mo as one of its instances, without the XY offset, and print_config gives the belt settings
+    // that decide whether the brim prints.
+    static void append_model_object_printing_extruders(const ModelObject &mo, const Transform3d &instance_trafo, const PrintConfig &print_config,
+                                                       const PrintObjectConfig &default_object_config, const PrintRegionConfig &default_region_config,
+                                                       size_t num_extruders, bool include_support_and_brim, std::vector<unsigned int> &extruders);
     double              max_allowed_layer_height() const;
     bool                has_support_material() const;
     // Make sure the background processing has no access to this model_object during this call!

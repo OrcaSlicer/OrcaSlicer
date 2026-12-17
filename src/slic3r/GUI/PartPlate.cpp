@@ -3028,12 +3028,33 @@ static PrintWideConfigs print_wide_configs(const DynamicPrintConfig& glb_config,
     return configs;
 }
 
-static void append_object_filaments(const ModelObject& object, const PrintWideConfigs& configs, int filament_count, bool include_support_and_brim, std::vector<int>& filaments)
+// Resolves object once for each distinct transform among the given instances, as Print::apply() makes a print object for each.
+static void append_object_filaments(const ModelObject& object, const std::vector<const ModelInstance*>& instances, const PrintWideConfigs& configs,
+                                    int filament_count, bool include_support_and_brim, std::vector<int>& filaments)
 {
+    std::vector<Transform3d>  resolved;
     std::vector<unsigned int> extruders;
-    Print::append_model_object_printing_extruders(object, configs.print, configs.object, configs.region, size_t(filament_count), include_support_and_brim, extruders);
+    for (const ModelInstance* instance : instances) {
+        Transform3d trafo = instance->get_matrix_no_offset();
+        trafo.pretranslate(Vec3d(0., 0., instance->get_offset(Z)));
+        if (std::any_of(resolved.begin(), resolved.end(), [&trafo](const Transform3d& other) { return other.isApprox(trafo); }))
+            continue;
+        resolved.push_back(trafo);
+        Print::append_model_object_printing_extruders(object, trafo, configs.print, configs.object, configs.region, size_t(filament_count),
+                                                      include_support_and_brim, extruders);
+    }
     for (unsigned int extruder : extruders)
         filaments.push_back(int(extruder) + 1);
+}
+
+std::vector<const ModelInstance*> PartPlate::instances_totally_on_plate(int obj_id) const
+{
+    std::vector<const ModelInstance*> instances;
+    const ModelObject* object = m_model->objects[obj_id];
+    for (int instance_id = 0; instance_id < int(object->instances.size()); ++instance_id)
+        if (contain_instance_totally(obj_id, instance_id))
+            instances.push_back(object->instances[instance_id]);
+    return instances;
 }
 
 std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, bool expand_mixed_slots) const
@@ -3064,12 +3085,8 @@ std::vector<int> PartPlate::get_extruders(bool conside_custom_gcode, const Dynam
 	}
 	const int  filament_count = filament_slot_count(project_config);
 	const auto configs        = print_wide_configs(glb_config, printer_config ? *printer_config : glb_config, filament_count, reset_print_wide_ids);
-	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++) {
-		// Any instance on the plate counts, as PrintApply does: after an arrange, instance 0
-		// can sit on a different plate.
-		if (contain_any_instance_totally(obj_idx))
-			append_object_filaments(*m_model->objects[obj_idx], configs, filament_count, true, plate_extruders);
-	}
+	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++)
+		append_object_filaments(*m_model->objects[obj_idx], instances_totally_on_plate(obj_idx), configs, filament_count, true, plate_extruders);
 
 	if (conside_custom_gcode) {
 		//BBS
@@ -3114,12 +3131,15 @@ std::vector<int> PartPlate::get_extruders_under_cli(bool conside_custom_gcode, D
     std::vector<int> plate_extruders;
     const int  filament_count = filament_slot_count(full_config);
     const auto configs        = print_wide_configs(full_config, full_config, filament_count, false);
-    int last_obj_id = -1;
-    for (const auto& [obj_id, instance_id] : obj_to_instance_set)
-        if (obj_id != last_obj_id && valid_instance(obj_id, instance_id) && m_model->objects[obj_id]->instances[instance_id]->printable) {
-            append_object_filaments(*m_model->objects[obj_id], configs, filament_count, true, plate_extruders);
-            last_obj_id = obj_id;
-        }
+    for (auto it = obj_to_instance_set.begin(); it != obj_to_instance_set.end();) {
+        const int                         obj_id = it->first;
+        std::vector<const ModelInstance*> instances;
+        for (; it != obj_to_instance_set.end() && it->first == obj_id; ++it)
+            if (valid_instance(obj_id, it->second) && m_model->objects[obj_id]->instances[it->second]->printable)
+                instances.push_back(m_model->objects[obj_id]->instances[it->second]);
+        if (! instances.empty())
+            append_object_filaments(*m_model->objects[obj_id], instances, configs, filament_count, true, plate_extruders);
+    }
 
     if (conside_custom_gcode) {
         //BBS
@@ -3187,8 +3207,7 @@ std::vector<int> PartPlate::get_extruders_without_support(bool conside_custom_gc
 	const int  filament_count = filament_slot_count(project_config);
 	const auto configs        = print_wide_configs(glb_config, glb_config, filament_count, true);
 	for (int obj_idx = 0; obj_idx < m_model->objects.size(); obj_idx++)
-		if (contain_any_instance_totally(obj_idx))
-			append_object_filaments(*m_model->objects[obj_idx], configs, filament_count, false, plate_extruders);
+		append_object_filaments(*m_model->objects[obj_idx], instances_totally_on_plate(obj_idx), configs, filament_count, false, plate_extruders);
 
 	if (conside_custom_gcode) {
 		//BBS
