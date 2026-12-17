@@ -2965,6 +2965,21 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
     bool monotonic_infill = params.monotonic; // || params.density > 0.99;
     if (params.global_fill) {
         polylines_from_global_sweep(poly_with_offset, segs, params.pattern == ipOneWayRectilinear, polylines_out);
+        if (params.pattern == ipOneWayRectilinear && params.lower_slices != nullptr) {
+            // Start where the bridge is held.
+            BoundingBox bbox = get_extents(surface->expolygon);
+            bbox.offset(SCALED_EPSILON);
+            const ExPolygons lower = union_ex(ClipperUtils::clip_clipper_polygons_with_subject_bbox(*params.lower_slices, bbox));
+            auto held = [&lower, angle = double(rotate_vector.first)](const Point &point) {
+                return int(std::any_of(lower.begin(), lower.end(), [point = point.rotated(angle)](const ExPolygon &ex) { return ex.contains(point); }));
+            };
+            int  more_starts_held = 0;
+            for (auto it = polylines_out.begin() + n_polylines_out_initial; it != polylines_out.end(); ++ it)
+                more_starts_held += held(it->first_point()) - held(it->last_point());
+            if (more_starts_held < 0)
+                for (auto it = polylines_out.begin() + n_polylines_out_initial; it != polylines_out.end(); ++ it)
+                    it->reverse();
+        }
     } else if (monotonic_infill) {
         // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
         // This situation is not handled correctly by generate_montonous_regions().

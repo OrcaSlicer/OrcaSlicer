@@ -72,6 +72,9 @@ before the walls of the island. The walls of an overhang hang in the air as well
 waves are what they can hold on to. Everything else keeps its order, also the straight
 bridges of the same layer.
 
+One-way Rectilinear, the straight pattern whose lines print on their own, starts all of them
+at the end where more of them are held.
+
 A retraction after a wave line never wipes. The wipe would go back along the line, which is
 still soft and has nothing below it. The same goes for the lines of every other bridge printed
 in a fixed order, such as those of One-way Rectilinear.
