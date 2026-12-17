@@ -10,8 +10,9 @@ CREATE_DISCORD_POST is "true"; a dry run prints a preview. A Discord failure is 
       --repo OrcaSlicer/OrcaSlicer --repo-dir . [--apply]
 
 The clone needs origin/main, origin/rc/*, origin/release/* and the release tags. Once a milestone's
-vX.Y.Z tag exists, only its picks with a "(#N)" are read: a revert on it no longer moves a card back,
-and its commits are no longer reported.
+vX.Y.Z tag exists, only its picks with a "(#N)" or a "(cherry picked from commit ...)" line naming a
+commit on main are read: a revert on it no longer moves a card back, and its commits are no longer
+reported.
 """
 
 import argparse
@@ -22,8 +23,8 @@ import subprocess
 import sys
 from dataclasses import replace
 
-from release_pick_git import (branch_base, branch_picks, patch_id_matches, release_branches, release_tags,
-                              remote_branches)
+from release_pick_git import (branch_base, branch_picks, cherry_picked_from, patch_id_matches, release_branches,
+                              release_tags, remote_branches)
 from release_pick_discord import Discord, DiscordError, build_message
 from release_pick_github import GitHub, GitHubError
 from release_pick_rules import needs_attention, plan_changes, project_after
@@ -48,7 +49,9 @@ def collect_picks(gh, repo_dir, repo, milestones):
         picked_on_release = {p.subject for p in release_found}
         undone_on_release = {p.subject for p in release_undone}
         for branch, (found, undone) in read.items():
-            matches = {} if released else patch_id_matches(repo_dir, found + undone)
+            matches = cherry_picked_from(repo_dir, found + undone)
+            if not released:
+                matches.update(patch_id_matches(repo_dir, [p for p in found + undone if p.sha not in matches]))
 
             def number_of(pick):
                 if pick.pr is None and pick.sha in matches:

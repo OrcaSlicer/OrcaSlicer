@@ -4,7 +4,8 @@ release/vX.Y.Z), from a clone whose remote is "origin".
 
 A pick is matched by the "(#N)" at the end of its subject, which squash merges add and cherry-picks
 keep; for a revert, the one after the quoted subject (the revert pull request's own). A pick without
-one can be matched by its patch id against the commits on main.
+one is matched by the "(cherry picked from commit ...)" line "git cherry-pick -x" adds when that
+commit is on main, or else by its patch id against the commits on main.
 """
 
 import re
@@ -16,6 +17,7 @@ from release_pick_rules import parse_version
 _TRAILING_NUMBER = re.compile(r"\(#(\d+)\)\s*$")
 _REVERT = re.compile(r'^Revert "(.*)"')
 _REVERTED_SHA = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
+_CHERRY_PICKED_FROM = re.compile(r"\(cherry picked from commit ([0-9a-f]{40})\)")
 _VERSION_BUMP = re.compile(r"^set the version to ", re.IGNORECASE)
 
 
@@ -152,4 +154,26 @@ def patch_id_matches(repo_dir, picks, limit=50):
             if wanted and _patch_id(repo_dir, candidate) == wanted:
                 matches[pick.sha] = candidate
                 break
+    return matches
+
+
+def _on_main(repo_dir, sha):
+    return subprocess.run(["git", "-C", repo_dir, "merge-base", "--is-ancestor", sha, "origin/main"],
+                          capture_output=True).returncode == 0
+
+
+def cherry_picked_from(repo_dir, picks):
+    """{pick sha: main sha} for picks without a pull request number whose "(cherry picked from commit ...)"
+    line names a commit on main. A line naming a commit that is not on main is ignored."""
+    shas = [pick.sha for pick in picks if pick.pr is None]
+    if not shas:
+        return {}
+    matches = {}
+    for record in _git(repo_dir, "log", "--no-walk=unsorted", "--format=%H%x1f%b%x1e", *shas).split("\x1e"):
+        if not record.strip():
+            continue
+        sha, body = record.strip("\n").split("\x1f", 1)
+        source = next((s for s in _CHERRY_PICKED_FROM.findall(body) if _on_main(repo_dir, s)), None)
+        if source:
+            matches[sha] = source
     return matches

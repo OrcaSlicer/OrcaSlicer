@@ -65,7 +65,8 @@ class FakeGitHub:
         self._mutate("set_status", project_id, item_id, field_id, option_id)
 
 
-def git_stubs(picks=(), reverted=(), matches=None, branches=("rc/v2.5.2",), tags=(), branch_picks=None):
+def git_stubs(picks=(), reverted=(), matches=None, branches=("rc/v2.5.2",), tags=(), branch_picks=None,
+              sources=None):
     """Patches for the git side: by default one branch rc/v2.5.2 with the given picks."""
     by_branch = branch_picks or (lambda repo_dir, base, branch: (list(picks), list(reverted)))
     return [
@@ -74,6 +75,7 @@ def git_stubs(picks=(), reverted=(), matches=None, branches=("rc/v2.5.2",), tags
         mock.patch.object(sync, "branch_base", return_value="v2.5.1"),
         mock.patch.object(sync, "branch_picks", side_effect=by_branch),
         mock.patch.object(sync, "patch_id_matches", return_value=matches or {}),
+        mock.patch.object(sync, "cherry_picked_from", return_value=sources or {}),
     ]
 
 
@@ -303,6 +305,24 @@ class RunTest(unittest.TestCase):
                         commit_prs={"mainsha": [7]})
         code, out = self.run_sync(gh, picks=[Pick("eeeeeeeeeeee", "Fix reworded", None, "rc/v2.5.2")],
                                   matches={"eeeeeeeeeeee": "mainsha"})
+        self.assertIn("- #7: Ready to pick → Picked (on rc/v2.5.2)", out)
+
+    def test_cherry_picked_from_line_resolves_pr_before_patch_id(self):
+        gh = FakeGitHub([item(7, state="MERGED", status="Ready to pick", item_id="P7")], [item(7, state="MERGED")],
+                        commit_prs={"mainsha": [7]})
+        code, out = self.run_sync(gh, picks=[Pick("eeeeeeeeeeee", "Fix reworded", None, "rc/v2.5.2")],
+                                  sources={"eeeeeeeeeeee": "mainsha"})
+        self.assertIn("- #7: Ready to pick → Picked (on rc/v2.5.2)", out)
+        self.assertIn("## Unmatched commits\nnone", out)
+        self.assertEqual(sync.patch_id_matches.call_args.args[1], [])
+
+    def test_cherry_picked_from_line_is_read_on_a_tagged_release(self):
+        gh = FakeGitHub([item(7, state="MERGED", status="Ready to pick", item_id="P7")], [item(7, state="MERGED")],
+                        commit_prs={"mainsha": [7]})
+        code, out = self.run_sync(gh, tags=("v2.5.1", "v2.5.2"),
+                                  picks=[Pick("eeeeeeeeeeee", "Fix reworded", None, "rc/v2.5.2")],
+                                  sources={"eeeeeeeeeeee": "mainsha"})
+        sync.patch_id_matches.assert_not_called()
         self.assertIn("- #7: Ready to pick → Picked (on rc/v2.5.2)", out)
 
     def test_closed_without_merge_needs_attention(self):

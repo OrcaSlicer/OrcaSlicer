@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 from release_pick_git import (  # noqa: E402
     branch_base,
     branch_picks,
+    cherry_picked_from,
     patch_id_matches,
     pr_number_from_subject,
     release_branches,
@@ -78,7 +79,7 @@ class ScratchRepoTest(unittest.TestCase):
         self.fix_a = self.commit("a.txt", "a\nfix\n", "Fix A (#5)")
         self.fix_b = self.commit("b.txt", "b\n", "Fix B (#6)")
         git(self.work, "branch", "release/v1.1.0")
-        self.commit("c.txt", "c\n", "Fix C (#7)")
+        self.fix_c = self.commit("c.txt", "c\n", "Fix C (#7)")
 
         git(self.work, "checkout", "-q", "-b", "rc/v1.0.1", "v1.0.0")
         git(self.work, "cherry-pick", "-x", self.fix_a)
@@ -256,6 +257,21 @@ class ScratchRepoTest(unittest.TestCase):
         reworded = next(p for p in picks if p.subject == "Fix A for the release")
         side = next(p for p in picks if p.subject == "Side work")
         self.assertEqual(patch_id_matches(self.work, [reworded, side]), {reworded.sha: self.fix_a})
+
+    def test_cherry_picked_from_names_a_commit_on_main(self):
+        git(self.work, "checkout", "-q", "rc/v1.0.1")
+        git(self.work, "cherry-pick", "-x", self.fix_c)
+        # Changed after the pick, so the patch id no longer matches; the line still names the main commit.
+        reworked = self.commit("c.txt", "c\nrc only\n",
+                               f"Fix C for the release\n\n(cherry picked from commit {self.fix_c})")
+        missing = self.commit("d.txt", "d\n", "Fix D for the release\n\n(cherry picked from commit " + "1" * 40 + ")")
+        git(self.work, "checkout", "-q", "main")
+        self.push_rc()
+        picks, _ = branch_picks(self.work, "v1.0.0", "rc/v1.0.1")
+        unnumbered = [p for p in picks if p.sha in (reworked, missing)]
+        self.assertEqual(len(unnumbered), 2)
+        self.assertEqual(cherry_picked_from(self.work, unnumbered), {reworked: self.fix_c})
+        self.assertEqual(patch_id_matches(self.work, unnumbered), {})
 
 
 if __name__ == "__main__":
