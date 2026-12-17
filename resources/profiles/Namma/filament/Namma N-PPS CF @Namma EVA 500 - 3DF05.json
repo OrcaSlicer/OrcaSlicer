@@ -1,0 +1,25 @@
+{
+	"type": "filament",
+	"name": "Namma N-PPS CF @Namma EVA 500 - 3DF05",
+	"renamed_from": "Namma N-PPS CF Namma EVA 500 - 3DF05 - 0.4 nozzle;Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.4 nozzle;Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.6 nozzle;Namma N-PPS CF Namma EVA 500 - 3DF05 - 0.6 nozzle;Namma N-PPS CF @Namma EVA 500 - 3DF05 - 0.8 nozzle;Namma N-PPS CF Namma EVA 500 - 3DF05 - 0.8 nozzle",
+	"inherits": "fdm_filament_pps",
+	"from": "system",
+	"setting_id": "QIwPbegHuO2225Ha",
+	"filament_id": "OFamrgv1",
+	"instantiation": "true",
+	"compatible_printers": [
+		"Namma EVA 500 - 3DF05 - 0.4 nozzle",
+		"Namma EVA 500 - 3DF05 - 0.6 nozzle",
+		"Namma EVA 500 - 3DF05 - 0.8 nozzle"
+	],
+	"pressure_advance": [
+		"0.01",
+		"0.007",
+		"0.005"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
+}

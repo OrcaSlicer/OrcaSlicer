@@ -1,12 +1,29 @@
 {
-  "type": "filament",
-  "name": "Namma N-PETG-GF @Namma ANA 300XV2",
-  "renamed_from": "Namma N-PETG-GF @Namma ANA 300V2",
-  "inherits": "Namma N-PETG-GF @Namma ANA 300X",
-  "from": "system",
-  "setting_id": "OsdEU84n4Ht00gOD",
-  "filament_id": "OFBBUBcY",
-  "instantiation": "true",
-  "pressure_advance": ["0.02"],
-  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+	"type": "filament",
+	"name": "Namma N-PETG-GF @Namma ANA 300XV2",
+	"renamed_from": "Namma N-PETG-GF @Namma ANA 300V2;Namma N-PETG-GF @Namma ANA 300XV2 0.4 nozzle;Namma N-PETG-GF @Namma ANA 300V2 0.4 nozzle;Namma N-PETG-GF @Namma ANA 300XV2 0.6 nozzle;Namma N-PETG-GF @Namma ANA 300V2 0.6 nozzle",
+	"inherits": "Namma N-PETG-GF @Namma ANA 300X",
+	"from": "system",
+	"setting_id": "OsdEU84n4Ht00gOD",
+	"filament_id": "OFBBUBcY",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.04",
+		"0.028",
+		"0.02"
+	],
+	"compatible_printers": [
+		"Namma ANA 300X V2 0.4 nozzle",
+		"Namma ANA 300X V2 0.4 nozzle - COPY MODE",
+		"Namma ANA 300X V2 0.4 nozzle - MIRROR MODE",
+		"Namma ANA 300X V2 0.6 nozzle",
+		"Namma ANA 300X V2 0.6 nozzle - COPY MODE",
+		"Namma ANA 300X V2 0.6 nozzle - MIRROR MODE",
+		"Namma ANA 300X V2 0.8 nozzle"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8"
+	]
 }
