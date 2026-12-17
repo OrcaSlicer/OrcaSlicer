@@ -413,16 +413,21 @@ void UpdateHelperFrame::start()
     m_worker = std::thread([this]() { run(); });
 }
 
-void UpdateHelperFrame::on_cancel(wxCommandEvent& /*event*/)
+void UpdateHelperFrame::request_cancel()
 {
-    if (m_worker_done)
-        return;
     m_cancel_requested = true;
     if (m_cancel != nullptr)
         m_cancel->Hide();
     m_status_text = "Cancelling...";
     if (m_view != nullptr)
         m_view->SetText(m_status_text, -1);
+}
+
+void UpdateHelperFrame::on_cancel(wxCommandEvent& /*event*/)
+{
+    if (m_worker_done)
+        return;
+    request_cancel();
     m_log.write("cancel requested");
 }
 
@@ -441,12 +446,7 @@ void UpdateHelperFrame::on_close(wxCloseEvent& event)
         event.Veto();
         return;
     }
-    m_cancel_requested = true;
-    if (m_cancel != nullptr)
-        m_cancel->Hide();
-    m_status_text = "Cancelling...";
-    if (m_view != nullptr)
-        m_view->SetText(m_status_text, -1);
+    request_cancel();
     event.Veto();
 }
 
@@ -665,6 +665,21 @@ void UpdateHelperFrame::fail(int code, const std::string& message)
     finish(code, wxString::FromUTF8(message), !silent());
 }
 
+void UpdateHelperFrame::reject_artifact(const std::string& download_dir, const fs::path& artifact,
+                                        VerifyFailure failure, const std::string& error)
+{
+    m_log.write("verification failed: " + error);
+    if (failure == VerifyFailure::SizeMismatch || failure == VerifyFailure::DigestMismatch) {
+        // The bytes are wrong, so this file can never verify: drop it for the next run.
+        discard_download(download_dir, m_handoff.asset_name);
+        m_log.write("dropped the rejected download " + artifact.string());
+    } else if (failure == VerifyFailure::ReadError) {
+        // Unreadable says nothing about the bytes, so it is moved aside instead of dropped:
+        // the next run fetches it again rather than tripping over the same file for ever.
+        move_unreadable_aside(artifact, m_log);
+    }
+}
+
 bool UpdateHelperFrame::fetch_artifact(const fs::path& download_dir, const fs::path& part,
                                        const fs::path& artifact)
 {
@@ -758,19 +773,9 @@ bool UpdateHelperFrame::check_artifact(const fs::path& artifact)
     if (verify_artifact(artifact, error, &failure))
         return true;
 
-    m_log.write("verification failed: " + error);
-    const bool content_failure = failure == VerifyFailure::SizeMismatch || failure == VerifyFailure::DigestMismatch;
-    if (content_failure) {
-        // The bytes are wrong, so this file can never verify: drop it for the next run.
-        discard_download(updater_download_dir(), m_handoff.asset_name);
-        m_log.write("dropped the rejected download " + artifact.string());
-    } else if (failure == VerifyFailure::ReadError) {
-        // Unreadable says nothing about the bytes, so it is moved aside instead of dropped:
-        // the next run fetches it again rather than tripping over the same file for ever.
-        move_unreadable_aside(artifact, m_log);
-    } else if (failure == VerifyFailure::Missing && existed) {
+    reject_artifact(updater_download_dir(), artifact, failure, error);
+    if (failure == VerifyFailure::Missing && existed)
         m_log.write("the artifact disappeared while it was being verified");
-    }
 
     fail(1, error);
     return false;
@@ -874,16 +879,9 @@ void UpdateHelperFrame::run()
         std::string   verify_error;
         VerifyFailure verify_failure = VerifyFailure::None;
         if (!verify_artifact(artifact, verify_error, &verify_failure)) {
-            m_log.write("verification failed: " + verify_error);
             hold.close();
             // Closed before the delete: Windows cannot remove a file this process holds open.
-            if (verify_failure == VerifyFailure::SizeMismatch || verify_failure == VerifyFailure::DigestMismatch) {
-                // Only wrong bytes are dropped. A read error says nothing about the file.
-                discard_download(download_dir.string(), m_handoff.asset_name);
-                m_log.write("dropped the rejected download " + artifact.string());
-            } else if (verify_failure == VerifyFailure::ReadError) {
-                move_unreadable_aside(artifact, m_log);
-            }
+            reject_artifact(download_dir.string(), artifact, verify_failure, verify_error);
             fail(1, "The downloaded file is damaged.");
             return;
         }

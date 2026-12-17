@@ -373,6 +373,14 @@ namespace {
 // here so on_init can start it on a worker thread.
 std::string extract_updater_helper();
 std::string extract_updater_helper_from(const fs::path& exe_dir, const fs::path& helper_dir);
+
+// The updater's paths depend on where the app is installed: the helper writes into
+// <cache>/downloads/<install id>. Set them before anything reads them.
+void set_updater_paths()
+{
+    set_updater_cache_dir(update_cache_dir());
+    set_updater_install_root(app_install_root());
+}
 } // namespace
 
 // The OrcaCloud agent behind the shared NetworkAgent, or null when networking/OrcaCloud is not
@@ -3579,8 +3587,7 @@ bool GUI_App::on_init_inner()
         // <cache>/downloads/<install id>. Set them before anything reads them, or the
         // readiness check below looks in the shared directory and never finds the artifact
         // a previous session downloaded.
-        set_updater_cache_dir(update_cache_dir());
-        set_updater_install_root(app_install_root());
+        set_updater_paths();
 #ifdef _WIN32
         // The first extraction after an update copies the helper and the libraries it
         // imports. None of that needs the UI thread, so do it while the window is coming
@@ -3627,12 +3634,7 @@ bool GUI_App::on_init_inner()
                 BOOST_LOG_TRIVIAL(info) << "Update " << m_update_candidate.version_label << ": nothing to do";
                 if (request.skipped)
                     drop_cached_update(m_update_candidate.asset.name);
-                m_update_candidate = UpdateCandidate();
-                if (m_update_ready_timer)
-                    m_update_ready_timer->Stop();
-                m_update_notified_identity.clear();
-                if (NotificationManager* notifications = notification_manager())
-                    notifications->close_notification_of_type(NotificationType::AppUpdateReady);
+                clear_update_candidate();
                 return;
             case UpdateAction::NotifyReady:
                 // A click deserves an immediate answer; the automatic check posts the
@@ -5200,8 +5202,7 @@ void GUI_App::recreate_GUI(const wxString &msg_name)
     // has none. An update still on offer is announced again, or the identity guard would keep
     // it silent for the rest of the session after a language change.
     if (m_update_candidate.available) {
-        set_updater_cache_dir(update_cache_dir());
-        set_updater_install_root(app_install_root());
+        set_updater_paths();
         const bool verified = can_install_in_app(m_update_candidate, current_install_flavour()) &&
                               download_is_verified(updater_download_dir(), m_update_candidate.asset.name,
                                                    m_update_candidate.asset.digest, m_update_candidate.asset.size);
@@ -6727,14 +6728,9 @@ void GUI_App::check_new_version_sf(int by_user)
             // the old one must not clear the candidate of the new one.
             if (effective_update_channel(this->app_config->update_channel(), flavour) != channel)
                 return;
-            m_update_candidate = UpdateCandidate();
             // The notification is gone, so the same candidate must be able to notify
             // again once a later check resolves it.
-            m_update_notified_identity.clear();
-            if (m_update_ready_timer)
-                m_update_ready_timer->Stop();
-            if (NotificationManager* notifications = notification_manager())
-                notifications->close_notification_of_type(NotificationType::AppUpdateReady);
+            clear_update_candidate();
             if (by_user != 0) {
                 if (reason_is_up_to_date(reason))
                     no_new_version();
@@ -7282,6 +7278,28 @@ void clear_install_leftovers()
     release_install_lock(download_lock);
 }
 
+// Releases a lock acquired by this scope unless the caller keeps it held past return.
+struct ScopedInstallLock
+{
+    std::string path;
+    ~ScopedInstallLock() { release(); }
+    bool acquire(const std::string& lock_path)
+    {
+        if (!acquire_install_lock(lock_path))
+            return false;
+        path = lock_path;
+        return true;
+    }
+    void release()
+    {
+        if (path.empty())
+            return;
+        release_install_lock(path);
+        path.clear();
+    }
+    void keep() { path.clear(); }
+};
+
 } // namespace
 
 void GUI_App::set_skip_version(bool skip)
@@ -7289,24 +7307,17 @@ void GUI_App::set_skip_version(bool skip)
     BOOST_LOG_TRIVIAL(info) << "set_skip_version, skip = " << skip << ", version = " << m_update_candidate.version_label;
     // The cleanup below needs the asset name after the candidate is gone.
     const std::string asset_name = m_update_candidate.asset.name;
-    if (skip) {
-        if (NotificationManager* notifications = notification_manager())
-            notifications->close_notification_of_type(NotificationType::AppUpdateReady);
-        if (m_update_ready_timer)
-            m_update_ready_timer->Stop();
-        m_update_notified_identity.clear();
-        m_prefetching_artifact.clear();
-    }
-
     std::string skip_version = app_config->get("skip_version");
-    if (skip)
+    if (skip) {
         update_skip_values(m_update_candidate, skip_version);
-    else
+        m_prefetching_artifact.clear();
+    } else {
         skip_version.clear();
+    }
     app_config->set("skip_version", skip_version);
 
     if (skip) {
-        m_update_candidate = UpdateCandidate();
+        clear_update_candidate();
         // Skip means "do not tell me about this build", so the cached artifact goes too.
         drop_cached_update(asset_name);
     }
@@ -7321,8 +7332,7 @@ bool GUI_App::start_in_app_update()
         return false;
     }
 
-    set_updater_cache_dir(update_cache_dir());
-    set_updater_install_root(app_install_root());
+    set_updater_paths();
 
     // Refuse while this app has a local job: an install closes the app and would lose it.
     if (this->plater_ != nullptr && (this->plater_->is_background_process_slicing() ||
@@ -7334,8 +7344,8 @@ bool GUI_App::start_in_app_update()
         return false;
     }
 
-    const std::string lock_path = updater_lock_path();
-    if (!acquire_install_lock(lock_path)) {
+    ScopedInstallLock install_lock;
+    if (!install_lock.acquire(updater_lock_path())) {
         MessageDialog dlg(this->mainframe, _L("An update is already in progress."), _L("Update in progress"),
                           wxOK | wxICON_INFORMATION);
         dlg.ShowModal();
@@ -7345,21 +7355,24 @@ bool GUI_App::start_in_app_update()
     // A prefetch helper may still be writing this build's .part: a second helper would resume
     // it and the digest would fail. Its lock says so, and this one is held until the process
     // exits, so no prefetch starts again during the close.
-    const std::string download_lock = updater_download_lock_path();
-    if (!acquire_install_lock(download_lock)) {
-        release_install_lock(lock_path);
+    ScopedInstallLock download_lock;
+    if (!download_lock.acquire(updater_download_lock_path())) {
+        install_lock.release();
         MessageDialog dlg(this->mainframe, _L("The update is still downloading. Try again in a moment."),
                           _L("Update"), wxOK | wxICON_INFORMATION);
         dlg.ShowModal();
         return false;
     }
+    auto release_locks = [&] {
+        download_lock.release();
+        install_lock.release();
+    };
 
     const UpdateHandoff handoff = make_update_handoff(m_update_candidate);
     // The helper refuses a URL that is not the named asset of an OrcaSlicer release, and it
     // does so after this process has closed. Check the same rule here, while the dialog is open.
     if (!is_release_download_url(handoff.url, handoff.asset_name)) {
-        release_install_lock(lock_path);
-        release_install_lock(download_lock);
+        release_locks();
         MessageDialog dlg(this->mainframe, _L("Could not prepare the update."), _L("Update"), wxOK | wxICON_ERROR);
         dlg.ShowModal();
         return false;
@@ -7368,8 +7381,7 @@ bool GUI_App::start_in_app_update()
     // Extracted at startup on Windows, unless a previous update already took it.
     const std::string helper = take_updater_helper(m_updater_helper_future);
     if (helper.empty()) {
-        release_install_lock(lock_path);
-        release_install_lock(download_lock);
+        release_locks();
         MessageDialog dlg(this->mainframe,
                           _L("The updater is missing from this installation. Opening the release page instead."),
                           _L("Update"), wxOK | wxICON_WARNING);
@@ -7384,8 +7396,7 @@ bool GUI_App::start_in_app_update()
     write_updater_splash_logo();
 
     if (!write_handoff(handoff, updater_install_job)) {
-        release_install_lock(lock_path);
-        release_install_lock(download_lock);
+        release_locks();
         MessageDialog dlg(this->mainframe, _L("Could not prepare the update."), _L("Update"), wxOK | wxICON_ERROR);
         dlg.ShowModal();
         return false;
@@ -7398,8 +7409,7 @@ bool GUI_App::start_in_app_update()
     if (helper_pid <= 0 || !helper_is_running(helper_pid)) {
         if (helper_pid > 0)
             wxProcess::Kill(static_cast<int>(helper_pid));
-        release_install_lock(lock_path);
-        release_install_lock(download_lock);
+        release_locks();
         remove_handoff(updater_install_job);
         MessageDialog dlg(this->mainframe, _L("Could not start the updater."), _L("Update"), wxOK | wxICON_ERROR);
         dlg.ShowModal();
@@ -7411,11 +7421,13 @@ bool GUI_App::start_in_app_update()
     if (!mainframe || !mainframe->Close(false)) {
         // The close was refused, so the helper must not wait for a process that stays up.
         wxProcess::Kill(static_cast<int>(helper_pid));
-        release_install_lock(lock_path);
-        release_install_lock(download_lock);
+        release_locks();
         remove_handoff(updater_install_job);
         return false;
     }
+    // Held until this process exits: the helper takes them over once it has.
+    install_lock.keep();
+    download_lock.keep();
     return true;
 }
 
@@ -7427,8 +7439,7 @@ bool GUI_App::prefetch_update()
         return false;
     }
 
-    set_updater_cache_dir(update_cache_dir());
-    set_updater_install_root(app_install_root());
+    set_updater_paths();
 
     // A second check before the install finds the same artifact; it needs no second download.
     const std::string artifact = m_update_candidate.identity();
@@ -7483,6 +7494,8 @@ void GUI_App::show_update_dialog()
         ~ClearDialogFlag() { open = false; }
     } clear_dialog_flag{ m_update_dialog_open };
 
+    const bool install_in_app = can_install_in_app(m_update_candidate, current_install_flavour());
+
     // Destroyed before the action runs: the in-app update closes the main frame, which
     // would otherwise delete the dialog as a child and then again at scope exit.
     int answer = wxID_CANCEL;
@@ -7495,7 +7508,7 @@ void GUI_App::show_update_dialog()
         }
         dialog.set_channel_label(channel_label);
         dialog.set_release_url(wxString::FromUTF8(m_update_candidate.release_url));
-        dialog.set_install_in_app(can_install_in_app(m_update_candidate, current_install_flavour()));
+        dialog.set_install_in_app(install_in_app);
         dialog.set_downgrade(m_update_candidate.is_downgrade);
         dialog.set_same_version(m_update_candidate.same_version);
         dialog.update_version_info(wxString::FromUTF8(m_update_candidate.release_notes),
@@ -7506,7 +7519,7 @@ void GUI_App::show_update_dialog()
     if (answer == wxID_YES) {
         // Store builds get updates from the Microsoft Store and Flatpak builds from
         // Flathub. Download-only installs open the asset itself.
-        if (can_install_in_app(m_update_candidate, current_install_flavour())) {
+        if (install_in_app) {
             // A refused install leaves the candidate, its notification and its poll in place:
             // the release is still on offer, and the artifact may still finish downloading.
             if (!start_in_app_update())
@@ -7516,16 +7529,9 @@ void GUI_App::show_update_dialog()
         }
     }
     // The page, the helper or a dismissal answers for this candidate: nothing may remain
-    // armed for it.
-    m_update_candidate = UpdateCandidate();
-
-    // The dialog answered for this candidate: the notification and the poll have nothing
-    // left to watch. The notified identity is kept, so dismissing the dialog stays quiet
+    // armed for it. The notified identity is kept, so dismissing the dialog stays quiet
     // for this session.
-    if (NotificationManager* notifications = notification_manager())
-        notifications->close_notification_of_type(NotificationType::AppUpdateReady);
-    if (m_update_ready_timer)
-        m_update_ready_timer->Stop();
+    clear_update_candidate(/*keep_notified_identity=*/true);
 }
 
 void GUI_App::notify_update_ready(bool verified)
@@ -7556,8 +7562,7 @@ void GUI_App::notify_update_ready(bool verified)
 
 void GUI_App::drop_cached_update(const std::string& asset_name)
 {
-    set_updater_cache_dir(update_cache_dir());
-    set_updater_install_root(app_install_root());
+    set_updater_paths();
 
     const std::string dir = updater_download_dir();
     if (dir.empty())
@@ -7569,17 +7574,24 @@ void GUI_App::drop_cached_update(const std::string& asset_name)
     // A prefetch helper started before a restart may still be writing the artifact, and an
     // install helper may be using it. Both take their own lock; while either is held the
     // file stays, and the next skipped check retries.
-    const std::string install_lock = updater_lock_path();
-    if (!acquire_install_lock(install_lock))
+    ScopedInstallLock install_lock;
+    if (!install_lock.acquire(updater_lock_path()))
         return;
-    const std::string download_lock = updater_download_lock_path();
-    if (!acquire_install_lock(download_lock)) {
-        release_install_lock(install_lock);
+    ScopedInstallLock download_lock;
+    if (!download_lock.acquire(updater_download_lock_path()))
         return;
-    }
     remove_download(dir, asset_name);
-    release_install_lock(download_lock);
-    release_install_lock(install_lock);
+}
+
+void GUI_App::clear_update_candidate(bool keep_notified_identity)
+{
+    m_update_candidate = UpdateCandidate();
+    if (!keep_notified_identity)
+        m_update_notified_identity.clear();
+    if (m_update_ready_timer)
+        m_update_ready_timer->Stop();
+    if (NotificationManager* notifications = notification_manager())
+        notifications->close_notification_of_type(NotificationType::AppUpdateReady);
 }
 
 void GUI_App::start_update_ready_timer()
@@ -7623,8 +7635,7 @@ void GUI_App::on_update_ready_timer(wxTimerEvent&)
 
 void GUI_App::finish_pending_update()
 {
-    set_updater_cache_dir(update_cache_dir());
-    set_updater_install_root(app_install_root());
+    set_updater_paths();
     app_config->migrate_installed_artifact(app_install_root());
 
     // The record is shared by every copy of the app in this cache. Only the copy it names
@@ -10113,12 +10124,7 @@ void GUI_App::open_preferences(PreferencesTab tab, const std::string& highlight_
             // has left. The deletion takes the download lock, so a prefetch still writing the
             // old build is left alone and the file is swept on a later check.
             const std::string old_asset = m_update_candidate.asset.name;
-            if (NotificationManager* notifications = notification_manager())
-                notifications->close_notification_of_type(NotificationType::AppUpdateReady);
-            if (m_update_ready_timer)
-                m_update_ready_timer->Stop();
-            m_update_notified_identity.clear();
-            m_update_candidate = UpdateCandidate();
+            clear_update_candidate();
             if (!old_asset.empty())
                 drop_cached_update(old_asset);
             // Run once the dialog and any GUI rebuild are done, so the check's answer cannot

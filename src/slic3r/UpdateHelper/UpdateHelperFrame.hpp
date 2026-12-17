@@ -75,6 +75,7 @@ private:
     // a read error or an unsupported digest says nothing about the file.
     enum class VerifyFailure { None, Missing, SizeMismatch, DigestMismatch, BadDigest, ReadError };
 
+    void request_cancel();
     void on_cancel(wxCommandEvent& event);
     void on_close(wxCloseEvent& event);
     void on_size(wxSizeEvent& event);
@@ -89,6 +90,10 @@ private:
                         const boost::filesystem::path& part, const boost::filesystem::path& artifact);
     // Verifies the file this run or an earlier one fetched. Any failure is this run's failure.
     bool check_artifact(const boost::filesystem::path& artifact);
+    // Cleans up a file that failed verification: wrong bytes are dropped for the next
+    // run, an unreadable file is set aside.
+    void reject_artifact(const std::string& download_dir, const boost::filesystem::path& artifact,
+                         VerifyFailure failure, const std::string& error);
     // Ends a failed run: logged, and recorded for the next start when there is no window.
     void fail(int code, const std::string& message);
     WaitResult wait_for_parent();

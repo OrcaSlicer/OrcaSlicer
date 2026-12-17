@@ -14,7 +14,6 @@
 
 #include <wx/bitmap.h>
 #include <wx/colour.h>
-#include <wx/dc.h>
 #include <wx/event.h>
 #include <wx/eventfilter.h>
 #include <wx/font.h>
@@ -55,13 +54,6 @@ struct SplashArt
     // helper's Cancel button sits in it; the application's splash leaves it at zero.
     int           action_reserved_bottom = 0;
 };
-
-// Scales the version font for `window`, once, before the window paints.
-void prepare_splash_art(SplashArt& art, const wxWindow* window);
-
-// Paints `art` into `dc`, which covers `target`. `action_text` sits under the version line,
-// and `progress` (0 to 100) fills the bar along the bottom edge.
-void paint_splash(wxWindow& target, wxDC& dc, const SplashArt& art, const wxString& action_text, int progress);
 
 // A painted child window, for a window that supplies its own shell. The updater helper draws
 // this inside an ordinary frame. The logo is fitted to the panel when it paints, so the panel

@@ -14,7 +14,6 @@
 
 namespace {
 
-std::string s_feed_url;
 // The feed carries pre-release entries under this channel. Stable is the default channel,
 // which Sparkle always reads, so only Pre-Release has to be asked for.
 bool s_prerelease = false;
@@ -24,7 +23,6 @@ void refresh_feed()
     const std::string           key     = Slic3r::GUI::wxGetApp().app_config->update_channel();
     const Slic3r::UpdateChannel channel = Slic3r::update_channel_from_key(key);
     s_prerelease = !Slic3r::sparkle_channel_key(channel).empty();
-    s_feed_url   = ORCA_SPARKLE_FEED_URL;
 }
 
 } // namespace
@@ -37,8 +35,7 @@ void refresh_feed()
 - (NSString*)feedURLStringForUpdater:(SPUUpdater*)updater
 {
     (void)updater;
-    // Asked before every check, so a channel change needs nothing beyond the refreshed feed.
-    return [NSString stringWithUTF8String:s_feed_url.c_str()];
+    return [NSString stringWithUTF8String:ORCA_SPARKLE_FEED_URL];
 }
 
 - (NSSet<NSString*>*)allowedChannelsForUpdater:(SPUUpdater*)updater

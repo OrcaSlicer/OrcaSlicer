@@ -72,14 +72,15 @@ void scale_font(wxFont& font, float scale, const wxWindow* window, SplashArt::Fo
     font.Scale(scale);
 }
 
-} // namespace
-
+// Scales the version font for `window`, once, before the window paints.
 void prepare_splash_art(SplashArt& art, const wxWindow* window)
 {
     // Only the version line is scaled: it is the one piece of larger type.
     scale_font(art.version_font, 1.65f, window, art.scaler);
 }
 
+// Paints `art` into `dc`, which covers `target`. `action_text` sits under the version line,
+// and `progress` (0 to 100) fills the bar along the bottom edge.
 void paint_splash(wxWindow& target, wxDC& dc, const SplashArt& art, const wxString& action_text, int progress)
 {
     const wxSize c_sz = target.GetClientSize();
@@ -123,6 +124,8 @@ void paint_splash(wxWindow& target, wxDC& dc, const SplashArt& art, const wxStri
         dc.DrawRectangle(0, progress_rc.GetTop(), fill_width, art.progress_h);
     }
 }
+
+} // namespace
 
 // ---------------------------------------------------------------------------
 // SplashPanel

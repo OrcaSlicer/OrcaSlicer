@@ -148,24 +148,6 @@ UpdateAsset pick_asset(const json& release, const std::string& version, InstallF
     return UpdateAsset();
 }
 
-bool is_newer_version(const std::string& candidate_version, const std::string& running_version)
-{
-    auto candidate = Semver::parse(candidate_version);
-    auto running   = Semver::parse(running_version);
-    if (!candidate || !running)
-        return false;
-    return *candidate > *running;
-}
-
-bool is_same_version(const std::string& candidate_version, const std::string& running_version)
-{
-    auto candidate = Semver::parse(candidate_version);
-    auto running   = Semver::parse(running_version);
-    if (!candidate || !running)
-        return false;
-    return *candidate == *running;
-}
-
 } // namespace
 
 std::string update_channel_key(UpdateChannel channel)
@@ -360,16 +342,20 @@ UpdateCandidate resolve_update(const std::string& releases_json,
     const bool        inferred_channel = installed_channel.empty();
     const std::string source_channel =
         inferred_channel ? update_channel_key(channel_of_version(running_version)) : installed_channel;
+
+    const auto candidate_semver    = Semver::parse(candidate.version);
+    const auto running_semver      = Semver::parse(running_version);
+    const bool versions_comparable = candidate_semver && running_semver;
+    const bool release_is_newer    = versions_comparable && *candidate_semver > *running_semver;
+    const bool release_is_same     = versions_comparable && *candidate_semver == *running_semver;
+
     bool channel_switch = channel != UpdateChannel::PreRelease && source_channel != update_channel_key(channel);
     // An inferred switch must not downgrade: it would otherwise offer a hand-installed
     // 2.6.0-rc1 the newest stable, and a click would replace a newer build with an older one.
     // A version that cannot be compared takes no switch either: offering a channel's current
     // build without an ordering test is the same downgrade.
     if (channel_switch && inferred_channel)
-        channel_switch = is_newer_version(candidate.version, running_version);
-
-    bool release_is_newer = is_newer_version(candidate.version, running_version);
-    bool release_is_same  = is_same_version(candidate.version, running_version);
+        channel_switch = release_is_newer;
     // A switch that does not sort above the running build is still offered,
     // because that is what the user asked for, but it must be called out:
     // strictly older is a downgrade, and so is a version that cannot be

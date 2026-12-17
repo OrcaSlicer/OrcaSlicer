@@ -671,6 +671,8 @@ public:
     bool            prefetch_update();
     // Deletes a cached artifact the user no longer wants, unless a prefetch still writes it.
     void            drop_cached_update(const std::string& asset_name);
+    // Clears the candidate on offer, stopping its poll and removing its notification.
+    void            clear_update_candidate(bool keep_notified_identity = false);
     // Polls download_is_verified() while a prefetch runs and notifies when it is done.
     void            start_update_ready_timer();
     void            on_update_ready_timer(wxTimerEvent& event);
