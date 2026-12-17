@@ -724,3 +724,36 @@ TEST_CASE("Waves print before the walls that hold on to them", "[Bridge]")
     REQUIRE(wall != std::string::npos);
     CHECK((bridge < wall) == (std::string(pattern) != "rectilinear"));
 }
+
+TEST_CASE("Waves print at their share of the external bridge speed", "[Bridge]")
+{
+    const bool volumetric = GENERATE(false, true);
+    CAPTURE(volumetric);
+
+    // Feed rate of the first bridge line of the layer in the air, in mm/s.
+    auto bridge_speed = [volumetric](const char *pattern, const char *wave_speed) {
+        DynamicPrintConfig config = bridge_fill_config(pattern);
+        config.set_deserialize_strict({ { "bridge_speed", 40 }, { "wave_bridge_speed", wave_speed },
+                                        { "enable_volumetric_speeds", volumetric }, { "bridge_volumetric_flow", "3" },
+                                        { "filament_max_volumetric_speed", 20 },
+                                        { "slow_down_for_layer_cooling", 0 }, { "slow_down_layers", 0 } });
+        Print print;
+        Model model;
+        cantilever(print, model, config);
+        const std::string text   = gcode(print);
+        const size_t      layer  = text.find(";Z:5.2\n");
+        REQUIRE(layer != std::string::npos);
+        const size_t      bridge = text.find(";TYPE:Bridge", layer);
+        REQUIRE(bridge != std::string::npos);
+        const size_t      feed   = text.find("\nG1 F", bridge);
+        REQUIRE(feed != std::string::npos);
+        return std::stod(text.substr(feed + 5)) / 60.;
+    };
+    const double full = bridge_speed("wave", "100%");
+    CHECK_THAT(bridge_speed("wave", "50%"), Catch::Matchers::WithinRel(0.5 * full, 0.01));
+    CHECK_THAT(bridge_speed("wave", "2"), Catch::Matchers::WithinAbs(2., 0.01));
+    if (! volumetric) {
+        CHECK_THAT(full, Catch::Matchers::WithinAbs(40., 0.01));
+        CHECK_THAT(bridge_speed("rectilinear", "50%"), Catch::Matchers::WithinAbs(40., 0.01));
+    }
+}

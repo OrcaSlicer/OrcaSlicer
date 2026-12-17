@@ -2235,6 +2235,19 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(150, true)});
 
+    def = this->add("wave_bridge_speed", coFloatsOrPercents);
+    def->label = L("Wave bridge");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
+                     "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
+                     "The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "bridge_speed";
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(50, true)});
+
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
     def->category = L("Support");
@@ -2938,7 +2951,7 @@ void PrintConfigDef::init_fff_params()
                      "- Wave Zig Zag: The same lines, joined at their ends.\n\n"
                      "The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with "
                      "walls all around, such as round ones.\n\n"
-                     "Waves need time to cool: use a very low external bridge speed and full cooling. Their lines are round "
+                     "Waves need time to cool: use a very low wave bridge speed and full cooling. Their lines are round "
                      "and thicker than the layer, whatever Thick external bridges says.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values.push_back("auto");
@@ -10601,6 +10614,7 @@ std::set<std::string> print_options_with_variant = {
     "allow_overhang_speedup",
     "bridge_speed",
     "internal_bridge_speed",
+    "wave_bridge_speed", //coFloatsOrPercents
     "gap_infill_speed",
     "support_speed",
     "support_interface_speed",
