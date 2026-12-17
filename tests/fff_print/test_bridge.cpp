@@ -895,3 +895,50 @@ TEST_CASE("Retractions do not wipe over bridge lines that print one by one", "[B
     CHECK(lines.find("WIPE_START") == std::string::npos);
     CHECK(text.find("WIPE_START") != std::string::npos);
 }
+
+TEST_CASE("Bridges start from walls thinner than those of their layer", "[Bridge]")
+{
+    // The walls of the roof or the ledge reach past the wall below, so the bridge itself does not touch it.
+    const auto [thickness, wall_loops] = GENERATE(table<float, int>({ { 0.45f, 2 }, { 0.8f, 2 }, { 1.f, 3 }, { 1.2f, 3 } }));
+    const bool closed_box = GENERATE(false, true);
+    CAPTURE(thickness, wall_loops, closed_box);
+
+    TriangleMesh mesh = make_cube(thickness, 20., 5.);
+    if (closed_box) {
+        TriangleMesh opposite = make_cube(thickness, 20., 5.);
+        opposite.translate(20.f - thickness, 0.f, 0.f);
+        mesh.merge(opposite);
+        for (const float y : { 0.f, 20.f - thickness }) {
+            TriangleMesh side = make_cube(20., thickness, 5.);
+            side.translate(0.f, y, 0.f);
+            mesh.merge(side);
+        }
+    }
+    TriangleMesh deck = make_cube(20., 20., 2.);
+    deck.translate(0.f, 0.f, 5.f);
+    mesh.merge(deck);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", wall_loops }, { "enable_support", false },
+                                    { "inner_wall_line_width", 0.45 }, { "outer_wall_line_width", 0.42 }, { "bridge_pattern", "auto" } });
+    Print print;
+    init_and_process_print({ mesh }, print, config);
+    const LayerRegion *layer_region = roof_region(print);
+    REQUIRE(layer_region != nullptr);
+    const auto [wave_lines, other_lines] = wave_and_other_lines(*layer_region);
+    if (closed_box) {
+        CHECK(wave_lines == 0.);
+        CHECK(other_lines > 500.);
+        return;
+    }
+    CHECK(wave_lines > 500.);
+    CHECK(other_lines == 0.);
+    // The first wave lies beside the wall, not at the free edge.
+    const ExtrusionPath *first = nullptr;
+    for_each_extrusion_path(layer_region->fills, [&first](const ExtrusionPath &path) {
+        if (first == nullptr && path.role() == erBridgeInfill)
+            first = &path;
+    });
+    REQUIRE(first != nullptr);
+    const BoundingBox support = get_extents(layer_region->layer()->lower_layer->lslices);
+    CHECK(unscale<double>(get_extents(first->polyline.to_polyline()).max.x() - support.max.x()) < 1.);
+}
