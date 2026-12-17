@@ -3,6 +3,7 @@
 #include "Label.hpp"
 #include "../GUI_App.hpp"
 #include "../I18N.hpp"
+#include "../Utils/WxFontUtils.hpp"
 #include "StateColor.hpp"
 #include <wx/control.h>
 #include <wx/dcbuffer.h>
@@ -45,7 +46,7 @@ wxPen focus_wire_pen(const wxWindow& window, bool active, const FocusWireStyle& 
     if (active || !style.external)
         return wxPen(active ? active_colour : AMS_CONTROL_GRAY500, window.FromDIP(2), wxPENSTYLE_SOLID);
     const wxColour colour = style.colour.IsOk() ? style.colour : AMS_CONTROL_GRAY500;
-    return wxPen(colour, style.dotted ? 1 : window.FromDIP(2), style.dotted ? wxPENSTYLE_DOT : wxPENSTYLE_SOLID);
+    return wxPen(colour, window.FromDIP(2), style.dotted ? wxPENSTYLE_DOT : wxPENSTYLE_SOLID);
 }
 
 } // namespace
@@ -144,7 +145,7 @@ int AMSFocusToolRail::ContentWidth() const
 
 int AMSFocusToolRail::CellHeight() const
 {
-    return FromDIP(80);
+    return FromDIP(108);
 }
 
 int AMSFocusToolRail::cell_left(int index) const
@@ -161,8 +162,8 @@ AMSFocusToolRail::CellGeometry AMSFocusToolRail::cell_geometry(int index) const
     const wxSize icon_size = m_toolhead_icon.GetBmpSize();
     const int margin = FromDIP(2);
     const int icon_gap = FromDIP(4);
-    const int card_w = cell.ext_exists ? FromDIP(48) : 0;
-    const int line_gap = cell.ext_exists ? FromDIP(12) : 0;
+    const int card_w = cell.ext_exists ? FromDIP(52) : 0;
+    const int line_gap = cell.ext_exists ? FromDIP(20) : 0;
     const int avail = std::max(0, m_cell_w - margin * 2);
     wxClientDC dc(const_cast<AMSFocusToolRail*>(this));
     dc.SetFont(Label::Body_14);
@@ -181,9 +182,9 @@ AMSFocusToolRail::CellGeometry AMSFocusToolRail::cell_geometry(int index) const
     const int icon_y = (CellHeight() - icon_size.y) / 2;
     geometry.has_ext = cell.ext_exists;
     if (cell.ext_exists) {
-        const int title_h = FromDIP(14);
-        const int title_gap = FromDIP(2);
-        const int card_h = FromDIP(60);
+        const int title_h = FromDIP(20);
+        const int title_gap = FromDIP(4);
+        const int card_h = FromDIP(80);
         const int top = (CellHeight() - (title_h + title_gap + card_h)) / 2;
         geometry.ext_title = wxRect(group_x, top, card_w, title_h);
         geometry.swatch = wxRect(group_x, top + title_h + title_gap, card_w, card_h);
@@ -332,11 +333,12 @@ void AMSFocusToolRail::on_paint(wxPaintEvent& event)
             if (!ext_hover && !wxGetApp().dark_mode() && line_col.GetLuminance() > 0.9)
                 line_col = AMS_CONTROL_GRAY500;
             const int line_y = geometry.icon.y + geometry.icon.height / 2;
-            dc.SetPen(wxPen(line_col, cell.ext_loaded ? FromDIP(2) : 1,
+            dc.SetPen(wxPen(line_col, FromDIP(2),
                             cell.ext_loaded ? wxPENSTYLE_SOLID : wxPENSTYLE_DOT));
             dc.DrawLine(geometry.swatch.GetRight() + FromDIP(1), line_y, geometry.icon.x - FromDIP(2), line_y);
 
-            dc.SetFont(Label::Body_10);
+            dc.SetFont(Label::Body_13);
+            WxFontUtils::get_suitable_font_size(0.7 * FromDIP(28), dc);
             dc.SetTextForeground(ext_hover ? AMS_CONTROL_BRAND_COLOUR : StateColor::darkModeColorFor(AMS_CONTROL_GRAY800));
             const wxString ext_title = _L("Ext");
             const wxSize title_size = dc.GetTextExtent(ext_title);
@@ -392,7 +394,7 @@ AMSFocusWires::AMSFocusWires(wxWindow* parent)
 {
     SetName("Filament wires");
     SetBackgroundColour(panel_bg());
-    SetMinSize(wxSize(-1, FromDIP(24)));
+    SetMinSize(wxSize(-1, FromDIP(8)));
     Bind(wxEVT_PAINT, &AMSFocusWires::on_paint, this);
     Bind(wxEVT_SIZE, &AMSFocusWires::on_size, this);
 }

@@ -71,7 +71,7 @@ public:
     bool ToolCenterInClient(int tool, int& x) const;
     int  ContentWidth() const;
     int  CellHeight() const;
-    int  cell_width() const { return FromDIP(112); }
+    int  cell_width() const { return FromDIP(128); }
     int  cell_gap() const { return FromDIP(4); }
     void Relayout();
     void msw_rescale();

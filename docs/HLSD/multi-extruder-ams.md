@@ -234,14 +234,16 @@ The device-control widgets follow the same device-reported counts.
   by an AMS unit, and its wire uses the same filament-colour dotted or solid connector. Units and
   holders are ordered by the first and then the last tool each source feeds in
   device display order, keeping shared multi-tool units beside the narrower feeders and avoiding
-  crossed connectors; holder cards stretch to the row height so wires meet their bottom edge. The
-  wire band grows with the number of source tracks, and its tracks are ordered to avoid crossings
-  among the source and target intervals. When every tool has a unique single-tool source, each tool
-  tile is placed directly under its source card so the connector runs straight down; otherwise the
-  tool rail stays centered. The source row, wires and tool rail share one fixed-width horizontally
-  scrollable map with a visible scrollbar, so sources stay aligned with the single-row tool rail
-  and a wire touches both ends at every scroll position. Extra units, holders and toolheads scroll sideways instead
-  of shrinking their cards. When a printer has no AMS unit, the same row shows all its external
+  crossed connectors; holder cards reach the row bottom so wires meet their bottom edge, offset
+  below the unit header so their material tiles sit level with the unit lanes. The wire band grows
+  with the number of source tracks, and its tracks are ordered to avoid crossings among the source
+  and target intervals. When every tool has a unique single-tool source, the wire band shrinks to
+  a short gap and each tool tile is placed directly under its source card so the connector runs
+  straight down; otherwise the tool rail stays centered. The source row, wires and tool rail share
+  one fixed-width horizontally scrollable map with a visible scrollbar, so sources stay aligned
+  with the single-row tool rail and a wire touches both ends at every scroll position. Extra units,
+  holders and toolheads scroll sideways instead of shrinking their cards. When a printer has no AMS
+  unit, the same row shows all its external
   holders, each centered over its tool. There are no per-tool pages, copied shared boxes,
   focused-unit switching or tool-switch buttons above the panel.
 - `AMSinfo` carries the unit's `lane_count`, per-lane reach (`lane_tools`, from `DevAms::GetLaneTools`

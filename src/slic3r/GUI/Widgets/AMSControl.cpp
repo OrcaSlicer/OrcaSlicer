@@ -772,7 +772,6 @@ void AMSControl::LayoutFocusMap()
     }
     if (item_h <= 0)
         item_h = FromDIP(174);
-    const int wire_h = FromDIP(std::clamp(8 + static_cast<int>(row.size()) * 5, 24, 72));
     const int row_x = total_w < view_w ? (view_w - total_w) / 2 : 0;
 
     std::vector<int> item_xs(row.size(), 0);
@@ -820,7 +819,11 @@ void AMSControl::LayoutFocusMap()
         if (!all_dedicated)
             tool_centers.clear();
     }
+    const bool dedicated = !tool_centers.empty();
     m_focus_tools->SetToolCenters(std::move(tool_centers));
+    const int wire_h = dedicated
+        ? FromDIP(8)
+        : FromDIP(std::clamp(8 + static_cast<int>(row.size()) * 5, 24, 72));
 
     const int tools_w = m_focus_tools->ContentWidth();
     const int content_w = std::max(view_w, std::max(row_x + total_w, tools_w));
@@ -846,8 +849,10 @@ void AMSControl::LayoutFocusMap()
                 m_focus_tools->ToolCenterInClient(info->nozzle_id, center_x))
                 item_x = std::clamp(center_x - w / 2, 0, std::max(0, content_w - w));
         }
-        item->SetPosition(wxPoint(item_x, 0));
-        item->SetSize(w, item_h);
+        // External cards have no unit header; offset them so their tiles sit level with unit lanes.
+        const int head_top = has_units && is_focus_external_info(item->get_ams_id()) ? FromDIP(24) : 0;
+        item->SetPosition(wxPoint(item_x, head_top));
+        item->SetSize(w, item_h - head_top);
         item->Layout();
     }
     if (m_focus_map->GetMinSize() != wxSize(view_w, content_h)) {
