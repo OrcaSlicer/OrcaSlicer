@@ -911,7 +911,7 @@ bool PresetComboBox::selection_is_changed_according_to_physical_printers()
     if (old_printer_preset == preset_name) {
         // we need just to update according Plater<->Tab PresetComboBox
         if (dynamic_cast<PlaterPresetComboBox*>(this)!=nullptr) {
-            wxGetApp().get_tab(m_type)->update_preset_choice();
+            wxGetApp().get_tab(m_type)->update_tab_ui();
             // Synchronize config.ini with the current selections.
             m_preset_bundle->export_selections(*wxGetApp().app_config);
         }

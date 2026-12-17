@@ -6434,21 +6434,12 @@ void GLGizmoTextureDisplacement::smooth_model()
     Plater *plater = wxGetApp().plater();
     Plater::TakeSnapshot snapshot(plater, _u8L("Smooth texture displacement"), UndoRedo::SnapshotType::GizmoAction);
 
-    // No save/restore-painting dance here, unlike subdivide and remesh: smoothing only moves vertices,
-    // it does not touch the triangle list, so every paint channel still refers to exactly the triangles
-    // it did before. set_mesh() clears the extra facets, so this saves and puts back the
-    // texture-displacement masks verbatim - no remap needed, and none of them is lost.
-    std::optional<TriangleSelector::SavedPainting>                    saved_painting = mv->save_painting();
-    std::array<TriangleSelector::TriangleSplittingData, TEXTURE_DISPLACEMENT_MAX_LAYERS> saved_texture;
-    for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
-        saved_texture[size_t(i)] = mv->texture_displacement_facet(i).get_data();
-
+    // No save/restore-painting here, unlike subdivide and remesh: smoothing only moves vertices and keeps
+    // the triangle list, so every paint channel, texture-displacement mask and the UV channel still refer
+    // to the same triangles, and set_mesh() leaves them all in place.
     mv->set_mesh(TriangleMesh(std::move(smoothed)));
     mv->set_new_unique_id();
     mv->calculate_convex_hull();
-    mv->restore_painting(saved_painting);
-    for (int i = 0; i < int(TEXTURE_DISPLACEMENT_MAX_LAYERS); ++i)
-        mv->texture_displacement_facet(i).set_data(std::move(saved_texture[size_t(i)]));
 
     if (ObjectList *obj_list = wxGetApp().obj_list()) {
         const ModelObjectPtrs &objs = plater->model().objects;

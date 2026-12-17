@@ -470,6 +470,7 @@ Surfaces expand_merge_surfaces(
     SurfaceType surface_type,
     std::vector<ExpansionZone>& expansion_zones,
     const float closing_radius,
+    const ExPolygons& fill_boundaries,
     const double bridge_angle = -1
 )
 {
@@ -484,7 +485,6 @@ Surfaces expand_merge_surfaces(
     std::vector<RegionExpansion> expansions;
     for (ExpansionZone& expansion_zone : expansion_zones) {
         std::vector<RegionExpansion> zone_expansions = propagate_waves(src, expansion_zone.expolygons, expansion_zone.parameters);
-        expansion_zone.expanded_into = !zone_expansions.empty();
 
         for (RegionExpansion &expansion : zone_expansions)
             expansion.boundary_id += processed_expolygons_count;
@@ -497,11 +497,11 @@ Surfaces expand_merge_surfaces(
     //NOTE: The current regularization of the shells can create small unasigned regions in the object (E.G. benchy)
     // without the following closing operation, those regions will stay unfilled and cause small holes in the expanded surface.
     // look for narrow_ensure_vertical_wall_thickness_region_radius filter.
-    expanded = closing_ex(expanded, closing_radius);
-    // Trim the zones by the expanded expolygons.
+    // ORCA: the closing must not fuse the fills on both sides of a wall.
+    expanded = intersection_ex(closing_ex(expanded, closing_radius), fill_boundaries);
+    // Trim the zones by the expanded expolygons. ORCA: all of them, the closing reaches into zones not expanded into.
     for (ExpansionZone& expansion_zone : expansion_zones)
-        if (expansion_zone.expanded_into)
-            expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
+        expansion_zone.expolygons = diff_ex(expansion_zone.expolygons, expanded);
 
     Surface templ{ surface_type, {} };
     templ.bridge_angle = bridge_angle;
@@ -583,7 +583,7 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
                     polygons_append(other_regions_anchors, intersection(other->slices.surfaces, lower_layer->lslices));
 
         bridges.surfaces = (custom_angle_deg > 0.0 && !relative_angle) ?
-            expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, custom_angle_rad + align_offset_rad) :
+            expand_merge_surfaces(this->fill_surfaces.surfaces, stBottomBridge, expansion_zones, closing_radius, this->fill_expolygons, custom_angle_rad + align_offset_rad) :
             expand_bridges_detect_orientations(this->fill_surfaces.surfaces, expansion_zones, closing_radius, other_regions_anchors);
         if (custom_angle_deg > 0.0 && relative_angle) {
             for (Surface &bridge_surface : bridges.surfaces) {
@@ -610,10 +610,10 @@ void LayerRegion::process_external_surfaces(const Layer *lower_layer, const Poly
     expansion_zones.pop_back();
 
     expansion_zones.at(0).parameters = RegionExpansionParameters::build(expansion_bottom, expansion_step, max_nr_expansion_steps);
-    Surfaces bottoms = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottom, expansion_zones, closing_radius);
+    Surfaces bottoms = expand_merge_surfaces(this->fill_surfaces.surfaces, stBottom, expansion_zones, closing_radius, this->fill_expolygons);
 
     expansion_zones.at(0).parameters = RegionExpansionParameters::build(expansion_top, expansion_step, max_nr_expansion_steps);
-    Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius);
+    Surfaces tops = expand_merge_surfaces(this->fill_surfaces.surfaces, stTop, expansion_zones, closing_radius, this->fill_expolygons);
 
     // turn too small internal regions into solid regions according to the user setting
     if (!this->layer()->object()->print()->config().spiral_mode && !this->is_spiral_vase_active() && this->region().config().sparse_infill_density.value > 0) {

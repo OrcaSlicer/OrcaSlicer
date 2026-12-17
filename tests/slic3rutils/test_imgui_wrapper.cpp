@@ -1,4 +1,5 @@
 // How ImGuiWrapper turns wx mouse events into ImGui input, and when it reports that ImGui owns a key.
+// These tests also check which decimal separators ImGui's number fields accept.
 // ImGuiWrapper lives in libslic3r_gui; this is the suite that links it. Same Windows include prologue
 // as test_texture_color_palette.cpp (wx pulls in <windows.h>; keep WIN32_LEAN_AND_MEAN / NOMINMAX
 // ahead of it).
@@ -23,6 +24,7 @@
 
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/KeyChord.hpp"
+#include "test_utils.hpp"
 
 #include <cstddef>
 #include <optional>
@@ -71,13 +73,18 @@ struct ImGuiFrames
     }
 
     // SetKeyboardFocusHere() activates the field in the next frame that draws it.
-    void draw_input(bool focus)
+    template<class Draw> void draw_field(bool focus, Draw draw)
     {
         ImGui::Begin("window");
         if (focus)
             ImGui::SetKeyboardFocusHere();
-        ImGui::InputText("##text", text, sizeof(text));
+        draw();
         ImGui::End();
+    }
+
+    void draw_input(bool focus)
+    {
+        draw_field(focus, [this] { ImGui::InputText("##text", text, sizeof(text)); });
     }
 
     void draw_slider()
@@ -163,6 +170,58 @@ TEST_CASE("a mouse event replaces a modifier whose key-up went to another window
     move.SetControlDown(true);
     imgui.update_mouse_data(move);
     CHECK(ImGui::GetIO().KeyCtrl);
+}
+
+namespace {
+
+template<class Draw> void type_into(Draw draw, const std::string& typed)
+{
+    ImGuiFrames f;
+    f.frame([&] { f.draw_field(true, draw); });
+    f.frame([&] { f.draw_field(false, draw); });
+    ImGui::GetIO().AddInputCharactersUTF8(typed.c_str());
+    f.frame([&] { f.draw_field(false, draw); });
+}
+
+// Types `typed` into a BBLInputDouble, or an InputDouble when `bbl_field` is false, and returns the field's value.
+double typed_value(bool bbl_field, const std::string& typed)
+{
+    double value = 0.;
+    type_into(
+        [&] {
+            if (bbl_field)
+                ImGui::BBLInputDouble("##value", &value, 0., 0., "%.2f");
+            else
+                ImGui::InputDouble("##value", &value, 0., 0., "%.2f", ImGuiInputTextFlags_CharsDecimal);
+        },
+        typed);
+    return value;
+}
+
+} // namespace
+
+TEST_CASE("a number field takes a comma or a point as the decimal separator", "[ImGuiWrapper][Regression]")
+{
+    const bool        bbl_field = GENERATE(true, false);
+    const std::string typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
+    CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
+}
+
+TEST_CASE("a number field takes a comma or a point under a decimal comma locale", "[ImGuiWrapper][Regression]")
+{
+    const bool                bbl_field = GENERATE(true, false);
+    const std::string         typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
+    ProcessCommaNumericLocale comma;
+    if (!comma.apply())
+        SKIP("no locale with a comma decimal separator is installed");
+    CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
+}
+
+TEST_CASE("an integer field drops a thousands separator", "[ImGuiWrapper][Regression]")
+{
+    int value = 0;
+    type_into([&] { ImGui::InputInt("##value", &value, 0, 0); }, "1,500");
+    CHECK(value == 1500);
 }
 
 TEST_CASE("an InputText counts as active only while it holds the keyboard", "[ImGuiWrapper]")
