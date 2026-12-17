@@ -27,6 +27,8 @@ deps/build*/*
 **/.DS_Store
 install_*
 build_*/
+# build_*/ also matches scripts/build_win_steps/, which is source, not build output.
+!scripts/build_win_steps/
 SVG
 src/OrcaSlicer-doc/
 .idea/

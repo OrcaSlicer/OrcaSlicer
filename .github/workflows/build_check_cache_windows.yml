@@ -1,0 +1,90 @@
+name: Windows Build & Test
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      arch:
+        required: false
+        type: string
+      compiler:
+        required: false
+        type: string
+        default: msvc
+      build-deps-only:
+        required: false
+        type: boolean
+      force-build:
+        required: false
+        type: boolean
+      clean:
+        required: false
+        type: boolean
+        default: false
+
+jobs:
+  check_cache:
+    name: Check Cache
+    runs-on: ${{ inputs.os }}
+    outputs:
+      cache-key: ${{ steps.key.outputs.cache-key }}
+      cache-prefix: ${{ steps.key.outputs.cache-prefix }}
+      cache-path: ${{ steps.key.outputs.cache-path }}
+      valid-cache: ${{ steps.cache_deps.outputs.cache-hit }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          lfs: false
+          fetch-depth: 1
+          # Fetches deps/ and the build scripts the key hashes, and the action
+          # that computes it.
+          sparse-checkout: |
+            /deps/
+            /CMakeLists.txt
+            /build_win.ps1
+            /build_linux.sh
+            /build_release_macos.sh
+            /.github/workflows/build_deps.yml
+            /.github/actions/deps-cache-key/
+          sparse-checkout-cone-mode: false
+
+      - name: Deps cache key
+        id: key
+        uses: ./.github/actions/deps-cache-key
+        with:
+          # The compiler is part of the key: clang-cl and cl.exe cannot share a deps build.
+          cache-os: windows-${{ inputs.arch }}-${{ inputs.compiler }}
+          dep-folder: ${{ inputs.arch == 'arm64' && '-arm64/OrcaSlicer_dep' || '/OrcaSlicer_dep' }}
+
+      - name: load cache
+        id: cache_deps
+        uses: actions/cache@v6
+        with:
+          path: ${{ format('{0}/{1}', github.workspace, steps.key.outputs.cache-path) }}
+          key: ${{ steps.key.outputs.cache-key }}
+          restore-keys: |
+            ${{ steps.key.outputs.cache-prefix }}${{ github.base_ref }}_
+            ${{ steps.key.outputs.cache-prefix }}main_
+            ${{ steps.key.outputs.cache-prefix }}
+          lookup-only: true
+
+  build_deps:
+    name: Build
+    needs: [check_cache]
+    if: ${{ !cancelled() && needs.check_cache.result == 'success' }}
+    uses: ./.github/workflows/build_deps.yml
+    with:
+      cache-key: ${{ needs.check_cache.outputs.cache-key }}
+      cache-prefix: ${{ needs.check_cache.outputs.cache-prefix }}
+      cache-path: ${{ needs.check_cache.outputs.cache-path }}
+      valid-cache: ${{ needs.check_cache.outputs.valid-cache == 'true' }}
+      os: ${{ inputs.os }}
+      arch: ${{ inputs.arch }}
+      compiler: ${{ inputs.compiler }}
+      build-deps-only: ${{ inputs.build-deps-only }}
+      force-build: ${{ inputs.force-build }}
+      clean: ${{ inputs.clean }}
+    secrets: inherit

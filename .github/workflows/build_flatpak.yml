@@ -126,6 +126,7 @@ jobs:
         grep -q '^        CMAKE_CXX_COMPILER_LAUNCHER: ccache$' scripts/flatpak/com.orcaslicer.OrcaSlicer.yml
         mkdir -p .flatpak-builder/ccache
         export CCACHE_DIR=$PWD/.flatpak-builder/ccache
+        # 3G, because the working set does not fit in less.
         ccache --set-config=max_size=3G
         # The compiler is reinstalled every run, so its mtime means nothing.
         ccache --set-config=compiler_check=content
@@ -136,6 +137,9 @@ jobs:
         # Hash the includes the compiler reports instead of preprocessing every
         # miss before compiling it.
         ccache --set-config=depend_mode=true
+        # Level 1 is the default and leaves the archive about a fifth larger for
+        # the same objects; Important for forks with limited cache size limit, not consequential for main repo.
+        ccache --set-config=compression_level=8
         # The restored directory carries the previous run's counters.
         ccache -z
       shell: bash
@@ -159,19 +163,25 @@ jobs:
     # The build has just touched everything it can use, so an object untouched
     # for a week is dead, usually orphaned by a flag change.
     - name: Compiler cache statistics
+      id: ccache_stats
       if: always()
       run: |
         export CCACHE_DIR=$PWD/.flatpak-builder/ccache
         ccache --evict-older-than 7d
+        # Both legs of the save decision live here: how much this run compiled,
+        # and whether that is worth re-uploading the directory for.
+        misses=$(ccache --print-stats | awk -F'\t' '$1 == "cache_miss" { print $2 }')
+        echo "misses=${misses:-0}" >> "$GITHUB_OUTPUT"
         ccache -s -v || ccache -s
       shell: bash
     # Save the new entry first, then drop the older ones for this leg on this
     # ref, so a failed save leaves the previous entry in place. A cancelled or
     # failed build saves too, since what it compiled is still valid; a restore
     # that did not finish does not, since the directory may be a truncated copy.
+    # Not saves if not much changed, to help with cache spilling the limit on forks.
     - name: Save compiler cache
       id: ccache_save
-      if: ${{ always() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+      if: ${{ always() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' && steps.ccache_stats.outputs.misses != '' && fromJSON(steps.ccache_stats.outputs.misses) > 200 }}
       uses: actions/cache/save@v6
       with:
         path: .flatpak-builder/ccache
