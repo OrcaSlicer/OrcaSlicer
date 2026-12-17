@@ -1413,7 +1413,7 @@ public:
     NozzleKind filament_nozzle(int filament_id) const
     {
         const bool assigns_tools = filament_map_assigns_tools();
-        NozzleKind kind          = Slic3r::filament_nozzle(*topology(), m_config.filament_map.values, assigns_tools, filament_id);
+        NozzleKind kind          = Slic3r::filament_nozzle(*topology(), starting_filament_map(m_config), assigns_tools, filament_id);
         kind.diameter            = nozzle_diameter_for_filament(m_config, filament_id, assigns_tools);
         return kind;
     }

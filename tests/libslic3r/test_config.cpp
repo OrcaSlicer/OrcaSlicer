@@ -2202,3 +2202,24 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
+
+TEST_CASE("The automatic modes start a filament on an extruder its filament_printable allows", "[Config]")
+{
+    PrintConfig config;
+    config.nozzle_diameter.values = {0.4, 0.6};
+    config.filament_map.values    = {2, 1};
+    // Filament 1 may print only on the first extruder, filament 2 only on the second.
+    config.filament_printable.values = {1, 2};
+
+    SECTION("an automatic mode moves each filament to the extruder it allows") {
+        config.filament_map_mode.value = fmmAutoForFlush;
+        CHECK(starting_filament_map(config) == std::vector<int>{1, 2});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.4, 1e-9));
+        CHECK_THAT(nozzle_diameter_for_filament(config, 2, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+    SECTION("Manual keeps the map") {
+        config.filament_map_mode.value = fmmManual;
+        CHECK(starting_filament_map(config) == std::vector<int>{2, 1});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+}

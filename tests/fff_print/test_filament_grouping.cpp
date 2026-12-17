@@ -4,6 +4,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "libslic3r/Config.hpp"
@@ -445,18 +446,38 @@ TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was slice
     CHECK(group("0.4,0.6") == std::vector<int>{1, 1});
 }
 
-TEST_CASE("A filament barred from every tool by its nozzle diameter stops the slice with that diameter", "[FilamentGrouping]")
+TEST_CASE("The automatic modes keep a filament off the heads its filament_printable bars, at that head's diameter", "[FilamentGrouping]")
 {
     if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
         SKIP("shipped profiles not present: " << PROFILES_DIR);
-    // Filament 1 starts on the 0.6 head, and filament_printable allows it only on the 0.4 head.
+    // Filament 1 starts on one head and filament_printable allows it only on the other, whose nozzle differs.
+    const auto [map, printable, head, diameter] = GENERATE(table<const char *, const char *, int, double>({{"2,2", "1,3", 1, 0.4}, {"1,1", "2,3", 2, 0.6}}));
     const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
-                                  {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "2,2"}, {"nozzle_diameter", "0.4,0.6"},
-                                   {"filament_printable", "1,3"}},
+                                  {{"filament_map_mode", "Auto For Flush"}, {"filament_map", map}, {"nozzle_diameter", "0.4,0.6"},
+                                   {"filament_printable", printable}},
                                   {}, false};
+    // Four lanes, two to each head.
     ReportedCapabilities reported;
     reported.material_units.push_back({4, {0, 1}, {0, 0, 1, 1}});
     reported.takes_filament_mapping = true;
     Print print;
-    CHECK_THROWS_WITH(slice_fixture(fixture, print, &reported), Catch::Matchers::ContainsSubstring("filament 1 is sliced for a 0.6 mm nozzle"));
+    slice_fixture(fixture, print, &reported);
+    CHECK(print.get_filament_maps().front() == head);
+    CHECK_THAT(print.filament_nozzle(1).diameter, Catch::Matchers::WithinAbs(diameter, 1e-9));
+}
+
+TEST_CASE("Manual mode stops a filament the map puts on a head its filament_printable bars", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    const GroupingFixture fixture{"idex_manual", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
+                                  {{"filament_map_mode", "Manual"}, {"filament_map", "2,2"}, {"nozzle_diameter", "0.4,0.6"},
+                                   {"filament_printable", "1,3"}},
+                                  {}, false};
+    // Four lanes, two to each head.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {0, 1}, {0, 0, 1, 1}});
+    reported.takes_filament_mapping = true;
+    Print print;
+    CHECK_THROWS_WITH(slice_fixture(fixture, print, &reported), Catch::Matchers::ContainsSubstring("cannot be placed in the right nozzle"));
 }
