@@ -329,11 +329,6 @@ const ViewSwitch kViewSwitches[] = {
              if (canvas != nullptr && canvas->are_world_axes_shown() != on)
                  canvas->toggle_world_axes_visibility(false);
      }},
-    {"navigator", [](Plater&) { return wxGetApp().show_3d_navigator(); },
-     [](Plater&, bool on) {
-         if (wxGetApp().show_3d_navigator() != on)
-             wxGetApp().toggle_show_3d_navigator();
-     }},
 };
 
 // The section view of Prepare and the Preview, whose 3D views share it: on, as a right click on its toolbar button turns
@@ -863,8 +858,7 @@ void register_view_tools(CommandCatalog& catalog)
                        {"wireframe", prop("boolean", "The objects' wireframe (the 3D view's own menu).")},
                        {"gridlines", prop("boolean", "The plate's gridlines (View > Show Gridlines).")},
                        {"axes", prop("boolean", "The axes on the bed of Prepare and the Preview (the 3D view's own menu); the Design "
-                                                "view's are `world_axes`.")},
-                       {"navigator", prop("boolean", "The 3D navigator of Prepare and the Preview (View > Show 3D Navigator).")}}),
+                                                "view's are `world_axes`.")}}),
         [](const json& args, ToolContext& ctx) {
             const bool preview_args = args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") ||
                                       args.contains("layer_percent") || args.contains("view_type") || args.contains("legend") ||

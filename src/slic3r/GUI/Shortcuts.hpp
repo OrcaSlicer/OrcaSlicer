@@ -39,14 +39,15 @@ enum class Shortcut : uint8_t {
     // Gizmos
     GizmoMove, GizmoRotate, GizmoScale, GizmoFlatten, GizmoCut, GizmoMeshBoolean, GizmoFdmSupports, GizmoSeam, GizmoFuzzySkin,
     GizmoMmuSegmentation, GizmoEmboss, GizmoMeasure, GizmoAssembly, GizmoBrimEars, GizmoDisplacement,
-    // Sliders
+    // Timeline
     GoToLayer, LayerSliderUp, LayerSliderDown, MovesSliderLeft, MovesSliderRight, MovesSliderStart, MovesSliderEnd,
+    TimelinePlay, TimelineSetIn, TimelineResetIn,
     // Painting tools
     PaintToolCircle, PaintToolSphere, PaintToolFill, PaintToolGapFill, PaintToolTriangle, PaintToolHeightRange,
     // Camera
     ViewDefault, ViewTop, ViewBottom, ViewFront, ViewRear, ViewLeft, ViewRight, ViewPlate, ZoomIn, ZoomOut, Mouse3DSettings,
     // Display
-    ShowLabels, ShowCollisionVolumes, ShowWireframe, ToggleGcodeWindow, ToggleOneLayerMode, ToggleBeltRawGcode,
+    ShowLabels, ShowCollisionVolumes, ShowWireframe, ToggleGcodeWindow, ToggleLegend, TogglePrintSummary, ToggleOneLayerMode, ToggleBeltRawGcode,
     // Application
     Preferences, Search, SwitchView, CollapseSidebar, GoToHome,
 #ifdef SLIC3R_CAD
@@ -82,6 +83,9 @@ const ShortcutInfo&   shortcut_info(Shortcut shortcut);
 ShortcutSection       shortcut_section(Shortcut shortcut);
 const char*           section_name(ShortcutSection section);   // untranslated heading
 std::vector<Shortcut> shortcuts_in(ShortcutContext context);   // in table order
+// The preview's keys that only the timeline has, which the classic sliders leave to other bindings of the same chord.
+std::vector<Shortcut> timeline_only_shortcuts();
+bool                  classic_preview_navigation(const AppConfig& config);
 
 // Effective key bindings: the built-in defaults overlaid with the user's own. Owns the
 // chord -> shortcut index every dispatcher queries.
@@ -97,8 +101,9 @@ public:
     std::string with_key(const std::string& text, Shortcut shortcut) const;   // "text [Ctrl+N]", or text alone when unbound
     std::string accelerator(Shortcut shortcut) const;  // wx accelerator text for menu labels; empty when unbound or not menu-safe
 
-    // Matches a key event in one context. Global shortcuts are only found through the Global context.
-    std::optional<Shortcut> lookup(ShortcutContext context, const KeyChord& chord) const;
+    // Matches a key event in one context, past the shortcuts ignored there. Global shortcuts are only found through the
+    // Global context.
+    std::optional<Shortcut> lookup(ShortcutContext context, const KeyChord& chord, const std::vector<Shortcut>& ignored = {}) const;
 
     // lookup(), then the modifier_variants shortcuts, which also match with Shift or Ctrl added
     // to their binding; step_modifiers holds whichever of the two were added.
@@ -107,7 +112,7 @@ public:
         Shortcut shortcut;
         int      step_modifiers;
     };
-    std::optional<Match> match(ShortcutContext context, const KeyChord& chord) const;
+    std::optional<Match> match(ShortcutContext context, const KeyChord& chord, const std::vector<Shortcut>& ignored = {}) const;
 
     // Shortcuts other than shortcut bound to chord in a context it shares; Global shortcuts
     // share every context.

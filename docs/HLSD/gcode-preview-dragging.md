@@ -24,6 +24,13 @@ binding, never a rebuild. A change of mode does rebuild. Nothing is built while 
 is off, and the reduced buffers are then uploaded empty so that the last set does not stay
 allocated.
 
+With the mode off and no translucent segment, a range that keeps its start and extends its end, as a
+step up or playback does, walks only the vertices past the last end and appends them
+(`collect_enabled_entities()`), which matters when the gray layers below the shown ones are part of
+the walk. The buffers keep half again as much room as they hold, so a set of a similar size is written
+in place. Anything else, a reduced set or translucent segments, which reorder the set, walks the whole
+range.
+
 Whatever the mode leaves out, the layers at the bottom and top of the visible range are kept whole:
 they are the faces the range cuts open, and the top is what the user is looking at. An end layer
 with no infill of its own does not close the print there: infill combination prints the sparse

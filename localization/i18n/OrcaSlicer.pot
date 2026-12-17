@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PACKAGE VERSION\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-17 13:42+0100\n"
+"POT-Creation-Date: 2026-11-26 21:50+0200\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -448,6 +448,7 @@ msgstr ""
 msgid "Erase"
 msgstr ""
 
+#. TRN Variable layer height tool: the plain wheel resizes the edit area only with the cursor on a layer height bar.
 msgid "Mouse wheel"
 msgstr ""
 
@@ -612,6 +613,47 @@ msgid "Leaving Paint-on fuzzy skin"
 msgstr ""
 
 msgid "Paint-on fuzzy skin editing"
+msgstr ""
+
+msgid "Painted modifier"
+msgstr ""
+
+msgid "Modifier"
+msgstr ""
+
+msgid "New painted modifier"
+msgstr ""
+
+#. TRN - Input label. Be short as possible
+#. Size in emboss direction
+#. TRN - Input label. Be short as possible
+msgid "Depth"
+msgstr ""
+
+msgid ""
+"How far the painted area reaches into the part, measured from the painted surface.\n"
+"0 reaches across the whole part, up to the nearest unpainted surface."
+msgstr ""
+
+msgid "The part this modifier was painted on has been removed."
+msgstr ""
+
+msgid "Paint the modifier area"
+msgstr ""
+
+msgid "Erase the modifier area"
+msgstr ""
+
+msgid "Change painted modifier depth"
+msgstr ""
+
+msgid "Entering painted modifier"
+msgstr ""
+
+msgid "Leaving painted modifier"
+msgstr ""
+
+msgid "Painted modifier editing"
 msgstr ""
 
 msgid "Move"
@@ -850,12 +892,6 @@ msgid "Shape"
 msgstr ""
 
 #. TRN - Input label. Be short as possible
-#. Size in emboss direction
-#. TRN - Input label. Be short as possible
-msgid "Depth"
-msgstr ""
-
-#. TRN - Input label. Be short as possible
 #. Angle between Y axis and text line direction.
 #. TRN - Input label. Be short as possible
 msgid "Rotation"
@@ -1000,7 +1036,8 @@ msgstr ""
 msgid "Cut to parts"
 msgstr ""
 
-msgid "Reset cutting plane and remove connectors"
+#. TRN: Part assignments are the upper/lower cut groups changed by right-clicking parts.
+msgid "Reset the cutting plane, remove connectors, and clear part assignments."
 msgstr ""
 
 msgid "Reset Cut"
@@ -1272,9 +1309,6 @@ msgid "Cut"
 msgstr ""
 
 msgid "Click to change part type into negative volume."
-msgstr ""
-
-msgid "Modifier"
 msgstr ""
 
 msgid "Click to change part type into modifier."
@@ -1986,6 +2020,7 @@ msgstr ""
 msgid "Process"
 msgstr ""
 
+#. TRN The caption over the filament of the move of the playhead on the preview timeline: its colour, number and material.
 msgid "Filament"
 msgstr ""
 
@@ -2601,6 +2636,9 @@ msgstr ""
 msgid "Add Precise Seam"
 msgstr ""
 
+msgid "Add Painted Modifier"
+msgstr ""
+
 msgid "Add text"
 msgstr ""
 
@@ -2697,6 +2735,9 @@ msgid "Suggestion"
 msgstr ""
 
 msgid "Text"
+msgstr ""
+
+msgid "Add a modifier whose shape is painted on the part"
 msgstr ""
 
 msgid "Height Range Modifier"
@@ -2941,6 +2982,15 @@ msgid "Auto orient the object to improve print quality"
 msgstr ""
 
 msgid "Paste Process Settings"
+msgstr ""
+
+msgid "Edit Painting"
+msgstr ""
+
+msgid "Paint the area of the selected painted modifier"
+msgstr ""
+
+msgid "Delete the selected painted modifier"
 msgstr ""
 
 msgid "Edit"
@@ -3302,6 +3352,7 @@ msgstr ""
 msgid "Delete selected"
 msgstr ""
 
+#. TRN The caption over the layer of the playhead on the preview timeline.
 msgid "Layer"
 msgstr ""
 
@@ -3312,6 +3363,13 @@ msgid "If the first selected item is an object, the second should also be an obj
 msgstr ""
 
 msgid "If the first selected item is a part, the second should be a part in the same object."
+msgstr ""
+
+#, possible-boost-format
+msgid "Painted modifier %1%"
+msgstr ""
+
+msgid "Add painted modifier"
 msgstr ""
 
 msgid "The type of the last solid object part cannot be changed."
@@ -4922,6 +4980,9 @@ msgstr ""
 msgid "Select Gyroid infill with nonzero sparse infill density and disable adaptive density to use this setting."
 msgstr ""
 
+msgid "Select the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic or Support Cubic sparse infill pattern with nonzero sparse infill density to use this setting."
+msgstr ""
+
 msgid "The selected sparse infill pattern does not support multiline infill."
 msgstr ""
 
@@ -4958,7 +5019,7 @@ msgstr ""
 msgid "Set bottom shell layers above zero to use this setting."
 msgstr ""
 
-msgid "Use nonzero sparse infill density and an infill pattern and multiline setting that support infill smoothing."
+msgid "Use nonzero sparse infill density and an infill pattern, multiline and strategy setting that support infill smoothing."
 msgstr ""
 
 msgid "Set top surface expansion above zero to use this setting."
@@ -4983,6 +5044,12 @@ msgid "Disable spiral vase mode and set top shell layers above zero to edit top 
 msgstr ""
 
 msgid "Disable spiral vase mode and set bottom shell layers above zero to edit bottom shell thickness."
+msgstr ""
+
+msgid "Disable volumetric speeds to use this setting."
+msgstr ""
+
+msgid "Enable volumetric speeds to use this setting."
 msgstr ""
 
 msgid "Set default acceleration above zero to edit acceleration for individual extrusion roles."
@@ -5182,6 +5249,9 @@ msgid "Select Cyclic tool change ordering to use this setting."
 msgstr ""
 
 msgid "Enable the prime tower and either disable purging in the prime tower or disable single extruder multimaterial mode."
+msgstr ""
+
+msgid "The Type 1 prime tower takes the prime volume from each filament, on its Multimaterial page."
 msgstr ""
 
 msgid "Enable the prime tower to use this setting."
@@ -5776,6 +5846,9 @@ msgstr ""
 msgid "Invalid format. Expected vector format: \"%1%\""
 msgstr ""
 
+msgid "The excluded bed area is invalid. It must be a simple, non-self-intersecting polygon."
+msgstr ""
+
 msgid "System agents"
 msgstr ""
 
@@ -5801,9 +5874,6 @@ msgid "Configure (%d)"
 msgstr ""
 
 msgid "Pick"
-msgstr ""
-
-msgid "Summary"
 msgstr ""
 
 msgid "Layer Height"
@@ -5965,6 +6035,7 @@ msgstr ""
 msgid "Fan speed"
 msgstr ""
 
+#. TRN The caption over the print time of the playhead on the preview timeline.
 msgid "Time"
 msgstr ""
 
@@ -5980,43 +6051,613 @@ msgstr ""
 msgid "Last used"
 msgstr ""
 
-msgid "Statistics of All Plates"
+msgctxt "Move details"
+msgid "Line"
 msgstr ""
 
-msgid "Display"
+#. TRN Width × height of the extrusion line.
+msgid "W × H"
 msgstr ""
 
-msgid "Flushed"
+msgctxt "Move details"
+msgid "Motion"
 msgstr ""
 
-msgid "Tower"
+msgctxt "Move details"
+msgid "Extrusion"
 msgstr ""
 
-msgid "Total"
+msgctxt "Move details"
+msgid "Thermal"
 msgstr ""
 
-msgid "Total estimation"
+#. TRN Title of the speed chart of a move: its length in millimeters and its duration in seconds.
+#, possible-boost-format
+msgid "Actual speed profile · %1% mm · %2% s"
 msgstr ""
 
-msgid "Total time"
+msgid "Seams"
 msgstr ""
 
-msgid "Total cost"
+msgid "Filament changes"
 msgstr ""
 
 msgid "Automatically re-slice according to the optimal filament grouping, and the grouping results will be displayed after slicing."
 msgstr ""
 
-msgid "Filament Grouping"
+#. TRN Days and hours of a time in a column of the preview legend, as "2d3h".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%d%2%h"
 msgstr ""
 
-msgid "Please place filaments on the printer based on grouping result."
+#. TRN Hours and minutes of a time in a column of the preview legend, as "1h20m".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%h%2%m"
 msgstr ""
 
-msgid "Tips:"
+#. TRN Minutes and seconds of a time in a column of the preview legend, as "25m56s".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%m%2%s"
 msgstr ""
 
-msgid "Current grouping of slice result is not optimal."
+#. TRN Seconds of a time in a column of the preview legend, as "42s".
+#. TRN Seconds of the print time in the print summary and the statistics of all plates, as "42s".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%s"
+msgstr ""
+
+#. TRN A time under one second in the preview legend.
+msgctxt "Legend time"
+msgid "<1s"
+msgstr ""
+
+#. TRN Days and hours of the print time in the print summary and the statistics of all plates, as "2d 3h".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%d %2%h"
+msgstr ""
+
+#. TRN Hours and minutes of the print time in the print summary and the statistics of all plates, as "1h 27m".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%h %2%m"
+msgstr ""
+
+#. TRN Minutes and seconds of the print time in the print summary and the statistics of all plates, as "25m 56s".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%m %2%s"
+msgstr ""
+
+#. TRN A mass in grams in the preview legend.
+#, possible-boost-format
+msgctxt "Legend unit"
+msgid "%1% g"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend unit"
+msgid "%1% kg"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend unit"
+msgid "%1% oz"
+msgstr ""
+
+#. TRN A length in metres in the preview legend.
+#, possible-boost-format
+msgctxt "Legend unit"
+msgid "%1% m"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend unit"
+msgid "%1% mm"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend unit"
+msgid "%1% in"
+msgstr ""
+
+#. TRN How a filament's row of the preview legend or the print summary acts on a click.
+msgctxt "Legend"
+msgid "Click shows every filament again."
+msgstr ""
+
+msgctxt "Legend"
+msgid "Click keeps only this filament in colour."
+msgstr ""
+
+msgctxt "G-code window"
+msgid "View"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Highlighting"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Auto"
+msgstr ""
+
+#. TRN The number of G-code lines the window shows.
+msgctxt "G-code window"
+msgid "Lines"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Font size"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Current line"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Center"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Upper third"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Long lines"
+msgstr ""
+
+#. TRN Long G-code lines: cut at the window's edge, or continued on the next row.
+msgctxt "G-code window"
+msgid "Clip"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Wrap"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Comments"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "All"
+msgstr ""
+
+#. TRN Show only the tag comments Orca writes, such as ;TYPE: or ;WIPE_START.
+msgctxt "G-code window"
+msgid "Tags"
+msgstr ""
+
+#. TRN Show no comments.
+msgctxt "G-code window"
+msgid "None"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Align parameters in columns"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Color axis letters"
+msgstr ""
+
+#. TRN A coloured stripe left of each line, in the colour of its line type.
+msgctxt "G-code window"
+msgid "Line type stripe"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Shade lines not yet printed"
+msgstr ""
+
+#. TRN The number of settings of the G-code window that differ from their defaults.
+#, possible-boost-format
+msgctxt "G-code window"
+msgid "Changed: %1%"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Reset"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Copy line"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Copy visible lines"
+msgstr ""
+
+msgid "G-code"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Expand"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Collapse"
+msgstr ""
+
+msgctxt "G-code window"
+msgid "Settings"
+msgstr ""
+
+#. TRN A group of the preview legend's modes: line types and filaments.
+msgctxt "Legend modes"
+msgid "Categories"
+msgstr ""
+
+#. TRN A group of the preview legend's modes: speed, acceleration and jerk.
+msgctxt "Legend modes"
+msgid "Motion"
+msgstr ""
+
+msgctxt "Legend modes"
+msgid "Extrusion"
+msgstr ""
+
+msgctxt "Legend modes"
+msgid "Cooling and heat"
+msgstr ""
+
+#. TRN A group of the preview legend's modes: the time of layers.
+msgctxt "Legend modes"
+msgid "Time"
+msgstr ""
+
+#. TRN The scale of layer times in the preview legend: linear or logarithmic.
+msgctxt "Legend"
+msgid "Linear"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Log"
+msgstr ""
+
+#. TRN Speeds or flows in the preview legend: as the G-code asks for them, or as the printer reaches them.
+msgctxt "Legend"
+msgid "Planned"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Actual"
+msgstr ""
+
+#. TRN Where a value of the preview legend occurs: on one layer.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "layer %1%"
+msgstr ""
+
+#. TRN Where a value of the preview legend occurs: on a range of layers.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "layers %1%–%2%"
+msgstr ""
+
+#. TRN The filament a line type of the preview legend takes: its length and its mass.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Filament: %1%, %2%"
+msgstr ""
+
+#. TRN The time a line type or a move takes in the preview legend, and its share of the print time.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Time: %1%, %2% of the print"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Distance: %1%"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Count: %1%"
+msgstr ""
+
+#. TRN How a row of the preview legend's line types acts on a click.
+msgctxt "Legend"
+msgid "Click hides or shows it, Alt+click shows only it."
+msgstr ""
+
+msgctxt "Legend"
+msgid "Time"
+msgstr ""
+
+msgctxt "Legend unit"
+msgid "oz"
+msgstr ""
+
+msgctxt "Legend unit"
+msgid "g"
+msgstr ""
+
+msgctxt "Legend unit"
+msgid "in"
+msgstr ""
+
+msgctxt "Legend unit"
+msgid "m"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Line type"
+msgstr ""
+
+#. TRN A switch of the preview legend: whether travel moves are drawn and count in the scale.
+msgctxt "Legend"
+msgid "Include travel"
+msgstr ""
+
+msgctxt "Legend"
+msgid "on every move"
+msgstr ""
+
+#. TRN Under the only value of a mode in the preview legend, when its range is the visible layers.
+msgctxt "Legend"
+msgid "Constant in the visible layers, so there is no scale"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Constant in this file, so there is no scale"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Value"
+msgstr ""
+
+#. TRN The heading of the values column of the preview legend with their unit, as "Value, °C".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Value, %1%"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Layers"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Moves"
+msgstr ""
+
+msgctxt "Legend"
+msgid "weight · length"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Extruder %1%"
+msgstr ""
+
+#. TRN Why the last column of the preview legend's line types cannot be turned off.
+msgctxt "Legend"
+msgid "The line types keep at least one column"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Time column"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Share column"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Weight column"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Length column"
+msgstr ""
+
+#. TRN A setting of the preview legend: bars of the print time at each value above the bar of a scale.
+msgctxt "Legend"
+msgid "Histogram on scales"
+msgstr ""
+
+#. TRN A setting of the preview legend: a row under the mouse keeps its paths in colour in the 3D view and hides the rest.
+msgctxt "Legend"
+msgid "Highlight in 3D on hover"
+msgstr ""
+
+#. TRN A setting of the preview legend: what the scale of a mode spans, the whole print or the layers the slider shows.
+msgctxt "Legend"
+msgid "Scale range"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Whole print"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Visible layers"
+msgstr ""
+
+#. TRN A setting of the preview legend: the colours of the scales; perceptual ones read evenly, also to colour-blind eyes.
+msgctxt "Legend"
+msgid "Palette"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Classic"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Perceptual"
+msgstr ""
+
+#. TRN The number of settings of the preview legend that differ from their defaults.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Changed: %1%"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Reset"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Expand"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Collapse"
+msgstr ""
+
+#. TRN The tooltip of the preview legend's count of line types and moves hidden; a click shows them.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Hidden: %1%"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Click shows them all again."
+msgstr ""
+
+#. TRN Why the preview legend's count of hidden line types cannot be pressed.
+msgctxt "Legend"
+msgid "Nothing is hidden"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Legend settings"
+msgstr ""
+
+#. TRN In the menu of a row of the preview legend: hide every other line type.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Show only %1%"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Alt+click"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Hide"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Show"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Click"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Show all line types"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Hide all moves"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Copy statistics"
+msgstr ""
+
+#. TRN Under the preview legend's scale of layer times: the values kept in colour, and their share of the layers, as "77%".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Highlight %1% · %2% of the layers"
+msgstr ""
+
+#. TRN Under the preview legend's scale: the values kept in colour, and their share of the print time, as "77%".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Highlight %1% · %2% of the time"
+msgstr ""
+
+#. TRN Under the preview legend's scale of flow. %1% is a share of the print time, as "23%".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "%1% of the print runs at the filament limit: speed there is capped by flow, not by the speed settings."
+msgstr ""
+
+#. TRN Under the preview legend's scale of flow, when no move reaches the filament's maximum volumetric speed from its profile.
+msgctxt "Legend"
+msgid "No part of the print reaches the filament limit."
+msgstr ""
+
+#, possible-boost-format
+msgid "%1% layer is under %2% and was slowed down for cooling."
+msgid_plural "%1% layers are under %2% and were slowed down for cooling."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-boost-format
+msgid "%1% layer was slowed down for cooling."
+msgid_plural "%1% layers were slowed down for cooling."
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRN A bar of the preview legend's histogram of layer times: how many layers took that long, and their share of the layers.
+#, possible-boost-format
+msgid "%1% layer, %2% of the layers"
+msgid_plural "%1% layers, %2% of the layers"
+msgstr[0] ""
+msgstr[1] ""
+
+#. TRN A bar of the preview legend's histogram: the print time at these values, and its share.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "%1%, %2% of the time"
+msgstr ""
+
+#. TRN A line on the preview legend's scale of flow: the filament's maximum volumetric speed from its profile.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Max volumetric speed %1%"
+msgstr ""
+
+#. TRN A line on the preview legend's scale of layer times: the time under which a layer is slowed down for cooling.
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Layer time %1%"
+msgstr ""
+
+#. TRN The filament a limit of the profile belongs to, after the limit on the preview legend's scale, as "filament 2".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "filament %1%"
+msgstr ""
+
+#. TRN The filaments a limit of the profile belongs to, after the limit on the preview legend's scale, as "filaments 1, 3".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "filaments %1%"
+msgstr ""
+
+#. TRN A limit on the preview legend's scale and the filaments it belongs to, as "Max volumetric speed 12 · filaments 1, 3".
+#, possible-boost-format
+msgctxt "Legend"
+msgid "%1% · %2%"
+msgstr ""
+
+msgctxt "Legend"
+msgid "From"
+msgstr ""
+
+msgctxt "Legend"
+msgid "To"
+msgstr ""
+
+msgctxt "Legend"
+msgid "Apply"
+msgstr ""
+
+#. TRN The title of the box with the exact values the preview legend keeps in colour.
+msgctxt "Legend"
+msgid "Highlight range"
 msgstr ""
 
 #, possible-boost-format
@@ -6055,104 +6696,379 @@ msgid_plural "Increase %1%g filament and save %2% changes compared to a printer 
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Color change"
+msgstr ""
+
+#. TRN The cost of the print's filament in the print summary, after its time, weight and length.
+msgctxt "Print summary"
+msgid "cost"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "Model filament: %1%"
+msgstr ""
+
+#. TRN The time estimate in the print summary: for the printer's normal or its silent mode.
+msgctxt "Print summary"
+msgid "Normal"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Stealth"
+msgstr ""
+
+#. TRN In the print summary: the time the printer prepares, and the time it prints the model.
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "Prepare %1% · printing %2%"
+msgstr ""
+
+#. TRN A part of a filament's use in the print summary, with its mass.
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "model %1%"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "support %1%"
+msgstr ""
+
+#. TRN The filament flushed when changing to it, with its mass, in the print summary.
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "flush %1%"
+msgstr ""
+
+#. TRN The filament the prime tower takes, with its mass, in the print summary.
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "tower %1%"
+msgstr ""
+
+#. TRN The heading of the filaments in the print summary, with how many there are.
+#, possible-boost-format
+msgctxt "Print summary"
+msgid "Filaments · %1%"
+msgstr ""
+
+msgid "Total"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Changes"
+msgstr ""
+
+msgid "Tool changes"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Events"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Layer"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Time"
+msgstr ""
+
+#. TRN Clicking an event of the print summary moves the layer slider to its layer.
+msgctxt "Print summary"
+msgid "Go to its layer"
+msgstr ""
+
+msgid "Please place filaments on the printer based on grouping result."
+msgstr ""
+
+#. TRN Opens the wiki page about grouping filaments over the two nozzles.
+msgctxt "Print summary"
+msgid "How grouping works"
+msgstr ""
+
+msgid "Current grouping of slice result is not optimal."
+msgstr ""
+
 msgid "Set to Optimal"
 msgstr ""
 
 msgid "Regroup filament"
 msgstr ""
 
-#, possible-boost-format
-msgid "up to %1% mm"
+msgctxt "Print summary"
+msgid "Profiles in this file"
 msgstr ""
 
 #, possible-boost-format
-msgid "above %1% mm"
+msgctxt "Print summary"
+msgid "Filament %1%"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Expand"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Collapse"
+msgstr ""
+
+msgctxt "Print summary"
+msgid "Print summary"
+msgstr ""
+
+msgid "Speed profile"
+msgstr ""
+
+msgid "No speed profile for this move"
+msgstr ""
+
+#. TRN The button of the position card that lists the groups of properties left out for lack of room: their count.
+#, possible-boost-format
+msgid "%1% more"
+msgid_plural "%1% more"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Hide the move's properties"
+msgstr ""
+
+msgid "Show the move's properties"
+msgstr ""
+
+msgid "Start of the shown layers"
+msgstr ""
+
+#. TRN While a range is swept over the overview of the preview timeline: the layers it covers and when they print.
+#, possible-boost-format
+msgid "Layers %1%–%2% · %3% → %4%"
+msgstr ""
+
+#. TRN In the tooltip over the overview of the preview timeline: when the layer starts and how long it lasts.
+#, possible-boost-format
+msgid "Starts at %1%, lasts %2%"
+msgstr ""
+
+#. TRN The left nozzle, by its first letter, beside its filaments on the preview timeline.
+msgctxt "Nozzle"
+msgid "L"
+msgstr ""
+
+#. TRN The right nozzle, by its first letter, beside its filaments on the preview timeline.
+msgctxt "Nozzle"
+msgid "R"
+msgstr ""
+
+#. TRN A mark of the preview timeline that runs the template custom G-code of the printer before its layer.
+msgid "Custom Template"
+msgstr ""
+
+#. TRN The speed of the playback of the print in the preview, as a multiple of real time: "10×".
+#, possible-boost-format
+msgid "%1%×"
+msgstr ""
+
+#. TRN Whole days on the time ruler of the preview timeline, as "2d".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%d"
+msgstr ""
+
+#. TRN Whole hours on the time ruler of the preview timeline, as "3h".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%h"
+msgstr ""
+
+#. TRN Whole minutes on the time ruler of the preview timeline, as "10m".
+#, possible-boost-format
+msgctxt "Legend time"
+msgid "%1%m"
+msgstr ""
+
+#. TRN A layer of the print on the preview timeline: its number from 1 and its height, as "Layer 96 · Z 7.80 mm".
+#, possible-boost-format
+msgid "Layer %1% · Z %2% mm"
+msgstr ""
+
+#. TRN Over the field of the first layer of the range shown, in the popover of the preview timeline.
+msgctxt "Timeline range"
+msgid "First layer"
+msgstr ""
+
+#. TRN Over the field of the last layer of the range shown, in the popover of the preview timeline.
+msgctxt "Timeline range"
+msgid "Last layer"
+msgstr ""
+
+#. TRN Under the fields of the range of layers on the preview timeline: what they take.
+msgid "A layer number, or a height as 7.8mm"
+msgstr ""
+
+#. TRN A switch of the popover of the range of layers on the preview timeline.
+msgid "One layer only"
+msgstr ""
+
+#. TRN A button of the popover of the range of layers on the preview timeline: shows every layer.
+msgid "Whole print"
+msgstr ""
+
+#. TRN The title of the popover of the range of layers shown in the preview.
+msgid "Shown layers"
+msgstr ""
+
+#. TRN Why the field of the first layer is unavailable in the popover of the range on the preview timeline.
+msgid "Only the last layer is shown."
+msgstr ""
+
+#. TRN The prompt of the popover of the preview timeline that moves the playhead to a move of its layer: the
+#. number of moves of the layer.
+#, possible-boost-format
+msgid "Please enter the move number (1–%1%):"
+msgstr ""
+
+#. TRN The prompt of the popover of the preview timeline that moves the playhead to a layer: the number of
+#. layers.
+#, possible-boost-format
+msgid "Please enter the layer number (1–%1%):"
+msgstr ""
+
+msgid "Jump to move"
+msgstr ""
+
+#. TRN When a mark of the preview timeline runs: before its layer is printed.
+#, possible-boost-format
+msgid "Runs before layer %1% starts"
 msgstr ""
 
 #, possible-boost-format
-msgid "from %1% to %2% mm"
+msgid "Filament %1%"
 msgstr ""
 
-msgid "Usage"
+msgid "The filament cannot be changed in this print."
 msgstr ""
 
-msgid "Layer height (mm)"
+#. TRN A button of the preview timeline: moves the playhead one move back.
+msgid "Previous move"
 msgstr ""
 
-msgid "Line width (mm)"
+#. TRN A button of the preview timeline: moves the playhead one move forward.
+msgid "Next move"
 msgstr ""
 
-msgid "Speed (mm/s)"
+#. TRN A toggle of the preview timeline: the playhead and the range start stick to the ends of layers.
+msgid "Snap to layers"
 msgstr ""
 
-msgid "Actual Speed (mm/s)"
+msgid "Zoom in"
 msgstr ""
 
-msgid "Acceleration (mm/s²)"
+msgid "Zoom out"
 msgstr ""
 
-msgid "Jerk (mm/s)"
+#. TRN A button of the preview timeline: zooms the ribbon so that the layer of the playhead fills it.
+msgid "Fit the layer"
 msgstr ""
 
-msgid "Fan speed (%)"
+msgid "Playback speed"
 msgstr ""
 
-msgid "Temperature (℃)"
+#. TRN The label of the playhead on the preview timeline: its layer and height, as "96 · 19.20".
+#, possible-boost-format
+msgid "%1% · %2%"
 msgstr ""
 
-msgid "Volumetric flow rate (mm³/s)"
+#. TRN The share of a line type in the time of a layer, in the tooltip of the preview timeline: "Outer wall 30%".
+#, no-c-format, no-boost-format
+msgid "%1% %2%%%"
 msgstr ""
 
-msgid "Actual volumetric flow rate (mm³/s)"
+#. TRN The last line of the tooltip of a layer on the ribbon of the preview timeline.
+msgid "Double-click: one layer only"
 msgstr ""
 
-msgid "Seams"
+#. TRN The caption over the move of the playhead in its layer on the preview timeline.
+msgctxt "Timeline"
+msgid "Move"
 msgstr ""
 
-msgid "Filament changes"
+#. TRN The caption over the range of layers shown in the preview, on the timeline.
+msgid "Layers"
 msgstr ""
 
-msgid "Options"
+#. TRN A button of the preview timeline: opens the menu of the marks it adds before the layer of the playhead.
+msgid "Add mark"
 msgstr ""
 
-msgid "Cost"
+#. TRN The share of the print time up to the playhead on the preview timeline, as "21%".
+#, no-c-format, no-boost-format
+msgid "%1%%%"
 msgstr ""
 
-msgid "Filament change times"
+msgid "Show the ribbon"
 msgstr ""
 
-msgid "Tool changes"
+msgid "Hide the ribbon"
 msgstr ""
 
-msgid "Color change"
+msgid "Zoom of the ribbon"
 msgstr ""
 
-msgctxt "Noun"
-msgid "Print"
+#. TRN The range of layers shown in the preview under the caption "Layers" on the timeline: "21–96".
+#, possible-boost-format
+msgid "%1%–%2%"
 msgstr ""
 
-msgid "Time Estimation"
+#. TRN A button of the preview timeline: moves the playhead to the last move of the layer below.
+msgid "Previous layer"
 msgstr ""
 
-msgid "Normal mode"
+msgid "Stop"
 msgstr ""
 
-msgid "Total Filament"
+msgid "Play"
 msgstr ""
 
-msgid "Model Filament"
+msgid "Next layer"
 msgstr ""
 
-msgid "Prepare time"
+#. TRN The tooltip of the mark of the layer of the playhead on the preview timeline: the type of the mark, as "Pause: before this layer".
+#, possible-boost-format
+msgid "%1%: before this layer"
 msgstr ""
 
-msgid "Model printing time"
+msgid "Marks cannot be changed in a print by object."
 msgstr ""
 
-msgid "Show stealth mode"
+msgid "Marks cannot be changed in a G-code file."
 msgstr ""
 
-msgid "Show normal mode"
+msgid "This layer already has a mark. Delete it to add another one."
+msgstr ""
+
+#. TRN The tooltip of the button of the preview timeline that adds a mark before the layer of the playhead.
+msgid "Add a mark before this layer"
+msgstr ""
+
+msgid "Flushed"
+msgstr ""
+
+msgid "Tower"
+msgstr ""
+
+msgid "Statistics of All Plates"
+msgstr ""
+
+#, possible-boost-format
+msgctxt "Legend"
+msgid "Filament %1%"
+msgstr ""
+
+msgid "Total time"
+msgstr ""
+
+msgid "Total cost"
 msgstr ""
 
 msgid ""
@@ -6184,6 +7100,16 @@ msgstr ""
 msgid "Keep min"
 msgstr ""
 
+#. TRN Variable layer height tool, checkbox shown with several objects selected: give each object its own
+#. layer heights instead of one profile they all share.
+msgid "Each object separately"
+msgstr ""
+
+#. TRN Variable layer height tool: each selected object has a layer height bar at the right edge of the 3D view.
+#. Painting over an object in the 3D view, or over its bar, edits the layer heights of that object.
+msgid "Paint over an object or its bar to edit its layers."
+msgstr ""
+
 msgid "Add detail"
 msgstr ""
 
@@ -6197,6 +7123,13 @@ msgid "Smoothing"
 msgstr ""
 
 msgid "Increase/decrease edit area"
+msgstr ""
+
+msgid "Increase/decrease edit area on the bar"
+msgstr ""
+
+#. TRN "Adaptive", "Smooth" and "Reset" are the buttons of the variable layer height tool.
+msgid "Variable layer height: only the three tallest selected objects have a bar. The others still take Adaptive, Smooth and Reset."
 msgstr ""
 
 msgid "Sequence"
@@ -6328,44 +7261,6 @@ msgstr ""
 msgid "Align to Y axis"
 msgstr ""
 
-msgctxt "Axis"
-msgid "Y"
-msgstr ""
-
-msgctxt "Axis"
-msgid "Z"
-msgstr ""
-
-msgctxt "Axis"
-msgid "X"
-msgstr ""
-
-msgctxt "Camera View"
-msgid "Front"
-msgstr ""
-
-msgctxt "Camera View"
-msgid "Back"
-msgstr ""
-
-#. TRN To be shown in the main menu View->Top
-msgctxt "Camera View"
-msgid "Top"
-msgstr ""
-
-#. TRN To be shown in the main menu View->Bottom
-msgctxt "Camera View"
-msgid "Bottom"
-msgstr ""
-
-msgctxt "Camera View"
-msgid "Left"
-msgstr ""
-
-msgctxt "Camera View"
-msgid "Right"
-msgstr ""
-
 msgid "Add plate"
 msgstr ""
 
@@ -6423,52 +7318,6 @@ msgstr ""
 msgid "Section view"
 msgstr ""
 
-msgid "Fit camera to scene or selected object."
-msgstr ""
-
-msgid "3D Navigator"
-msgstr ""
-
-msgid "Zoom button"
-msgstr ""
-
-msgid "Overhangs"
-msgstr ""
-
-msgid "Outline"
-msgstr ""
-
-msgid "Wireframe"
-msgstr ""
-
-#. TRN View toggle that draws models see-through, so hidden parts show.
-msgid "X-Ray"
-msgstr ""
-
-msgid "Realistic View"
-msgstr ""
-
-msgid "Perspective"
-msgstr ""
-
-msgid "Axes"
-msgstr ""
-
-msgid "Gridlines"
-msgstr ""
-
-msgid "Focus mode"
-msgstr ""
-
-msgid "Labels"
-msgstr ""
-
-msgid "Center of mass"
-msgstr ""
-
-msgid "Show raw G-code (belt only)"
-msgstr ""
-
 msgid "Move section plane"
 msgstr ""
 
@@ -6485,6 +7334,9 @@ msgid "Middle click on icon"
 msgstr ""
 
 msgid "Set viewing angle"
+msgstr ""
+
+msgid "Follow camera"
 msgstr ""
 
 msgid "Paint Toolbar"
@@ -6571,6 +7423,234 @@ msgid "Click here to regroup"
 msgstr ""
 
 msgid "Flushing Volume"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Available only in Prepare"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Not available in Preview"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Not available in Assembly View"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Not available in Design"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Model"
+msgstr ""
+
+msgid "Overhangs"
+msgstr ""
+
+msgid "Outline"
+msgstr ""
+
+msgid "Wireframe"
+msgstr ""
+
+#. TRN View toggle that draws models see-through, so hidden parts show.
+msgid "X-Ray"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Realistic view"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Scene"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Preview"
+msgstr ""
+
+msgid "Axes"
+msgstr ""
+
+msgid "Gridlines"
+msgstr ""
+
+msgid "Labels"
+msgstr ""
+
+msgid "Center of mass"
+msgstr ""
+
+msgid "Focus mode"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Navigator background"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Belt printer"
+msgstr ""
+
+msgid "Show raw G-code (belt only)"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Default view"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Reset home view"
+msgstr ""
+
+#. TRN Why "Reset home view" is unavailable: no view was set as home.
+msgctxt "Navigator"
+msgid "No home view is set"
+msgstr ""
+
+msgid "Perspective"
+msgstr ""
+
+msgid "Orthographic"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Auto perspective"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Set current view as home"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Home view"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Rotate left by 90°"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Rotate right by 90°"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Views"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Fit view"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Display"
+msgstr ""
+
+msgctxt "Camera View"
+msgid "Right"
+msgstr ""
+
+msgctxt "Camera View"
+msgid "Left"
+msgstr ""
+
+msgctxt "Camera View"
+msgid "Rear"
+msgstr ""
+
+msgctxt "Camera View"
+msgid "Front"
+msgstr ""
+
+#. TRN To be shown in the main menu View->Top
+msgctxt "Camera View"
+msgid "Top"
+msgstr ""
+
+#. TRN To be shown in the main menu View->Bottom
+msgctxt "Camera View"
+msgid "Bottom"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Front right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Front left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Rear right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Rear left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top front"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top rear"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom front"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom rear"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top front right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top front left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top rear right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Top rear left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom front right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom front left"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom rear right"
+msgstr ""
+
+msgctxt "Navigator"
+msgid "Bottom rear left"
 msgstr ""
 
 msgid "Calibration step selection"
@@ -6784,10 +7864,6 @@ msgstr ""
 msgid "Front View"
 msgstr ""
 
-msgctxt "Camera View"
-msgid "Rear"
-msgstr ""
-
 msgid "Rear View"
 msgstr ""
 
@@ -6965,10 +8041,16 @@ msgstr ""
 msgid "Show G-code window in Preview scene."
 msgstr ""
 
-msgid "Show 3D Navigator"
+msgid "Show Legend"
 msgstr ""
 
-msgid "Show 3D navigator in Prepare and Preview scene."
+msgid "Show the legend in Preview scene."
+msgstr ""
+
+msgid "Show Print Summary"
+msgstr ""
+
+msgid "Show the print summary in Preview scene."
 msgstr ""
 
 msgid "Show Gridlines"
@@ -7195,6 +8277,36 @@ msgstr ""
 msgid "Synchronization"
 msgstr ""
 
+msgid "Legend on the Left"
+msgstr ""
+
+msgid "Show the legend at the left edge of the Preview scene."
+msgstr ""
+
+msgid "G-code Window on the Left"
+msgstr ""
+
+msgid "Show the G-code window at the left edge of the Preview scene."
+msgstr ""
+
+msgid "Print Summary on the Left"
+msgstr ""
+
+msgid "Show the print summary at the left edge of the Preview scene."
+msgstr ""
+
+msgid "G-code Window Above the Legend"
+msgstr ""
+
+msgid "When the legend and the G-code window are on the same side, show the G-code window first."
+msgstr ""
+
+msgid "Preview Layout"
+msgstr ""
+
+msgid "Choose where the legend, the print summary and the G-code window stand in the Preview scene."
+msgstr ""
+
 msgid "The device cannot handle more conversations. Please retry later."
 msgstr ""
 
@@ -7389,9 +8501,6 @@ msgstr ""
 msgid "Download waiting..."
 msgstr ""
 
-msgid "Play"
-msgstr ""
-
 msgid "Open Folder"
 msgstr ""
 
@@ -7574,9 +8683,6 @@ msgstr ""
 msgid "Parts Skip"
 msgstr ""
 
-msgid "Stop"
-msgstr ""
-
 msgid "Layer: N/A"
 msgstr ""
 
@@ -7653,6 +8759,10 @@ msgid "Cancel print"
 msgstr ""
 
 msgid "Are you sure you want to stop this print?"
+msgstr ""
+
+msgctxt "Axis"
+msgid "Z"
 msgstr ""
 
 msgid "The printer is busy with another print job."
@@ -8307,9 +9417,6 @@ msgstr ""
 msgid "Instance %d"
 msgstr ""
 
-msgid "Layers"
-msgstr ""
-
 #. TRN Object list item: plate number, then instance number
 #, possible-c-format, possible-boost-format
 msgid "[P%d]Instance %d"
@@ -8331,6 +9438,24 @@ msgid ""
 msgstr ""
 
 msgid "Error loading shaders"
+msgstr ""
+
+#. TRN The OpenGL context could not be made current, so nothing can be drawn in the 3D view.
+msgid "OpenGL could not be activated for the 3D view, so it cannot be shown."
+msgstr ""
+
+#. TRN %1% is the name of a graphics card or display adapter as Windows reports it, such as "Microsoft Basic Display Adapter".
+#, possible-boost-format
+msgid "The window is on a display driven by \"%1%\"."
+msgstr ""
+
+msgid "Make sure the display adapter driving this window's display is enabled and its driver is installed and up to date."
+msgstr ""
+
+msgid "If the computer has more than one graphics card, connecting the monitor to another one may help."
+msgstr ""
+
+msgid "If the problem remains, close any overlay or screen capture software and try again."
 msgstr ""
 
 msgctxt "Layers"
@@ -8574,9 +9699,6 @@ msgctxt "IDEX/IQEX modes"
 msgid "Tools"
 msgstr ""
 
-msgid "G-code"
-msgstr ""
-
 msgid "How the mode is labeled in the plate's IDEX/IQEX mode selector. Required — a mode with no name cannot be selected."
 msgstr ""
 
@@ -8743,6 +9865,9 @@ msgid "Used Filament (g)"
 msgstr ""
 
 msgid "Used Materials"
+msgstr ""
+
+msgid "Cost"
 msgstr ""
 
 msgid "Estimated time"
@@ -9056,6 +10181,9 @@ msgid "Do you want to sync the printer information and automatically switch the 
 msgstr ""
 
 msgid "This project contains a model made in the Design tab and no other geometry. Enable \"CAD feature (experimental)\" in Preferences and restart to see and edit it; it is kept when the project is saved."
+msgstr ""
+
+msgid "The invalid area has been removed, so please define it again using a valid polygon."
 msgstr ""
 
 msgid "Your object appears to be too large, do you want to scale it down to fit the print bed automatically?"
@@ -9632,6 +10760,9 @@ msgstr ""
 msgid "Triangles: %1%\n"
 msgstr ""
 
+msgid "Tips:"
+msgstr ""
+
 msgid "Use \"Fix Model\" to repair the mesh."
 msgstr ""
 
@@ -9852,6 +10983,9 @@ msgid "CAD feature (experimental)"
 msgstr ""
 
 msgid "With this option enabled, the Design tab is shown, where models can be built and edited parametrically. This feature is experimental and still under development."
+msgstr ""
+
+msgid "Filament Grouping"
 msgstr ""
 
 msgid "Pop up to select filament grouping mode"
@@ -10098,6 +11232,38 @@ msgid ""
 "You can still switch the view type in the preview afterwards."
 msgstr ""
 
+msgid "Preview navigation"
+msgstr ""
+
+msgid ""
+"How to move through the sliced preview.\n"
+"Classic: the layer slider on the right and the move slider at the bottom.\n"
+"Timeline: one bar at the bottom on the print-time axis, with an overview of the whole print, a zoomed ribbon around the current move, playback of the print and the marks of the layers."
+msgstr ""
+
+msgid "Classic"
+msgstr ""
+
+msgid "Timeline"
+msgstr ""
+
+msgid "Simplify preview while dragging"
+msgstr ""
+
+msgid ""
+"What the sliced preview draws while you drag the camera or a preview slider, or zoom with the mouse wheel, so that large prints stay responsive. The full toolpaths are restored as soon as you let go.\n"
+"Off: the full toolpaths.\n"
+"Solid model: the sliced objects and the prime tower as solid shapes in the colors of the current view, cut to the visible layer range, with its bottom and top layers and the supports drawn as toolpaths. Negative volumes are not cut out. A print made object by object, or one on a belt printer, keeps its full toolpaths.\n"
+"Shell only: every layer without its sparse infill, internal solid infill, internal bridges and gap fill, which lie under the walls and skins. Walls, top and bottom surfaces, bridges, supports and the prime tower are drawn whole, so the print looks the same from outside.\n"
+"The bottom and top layers of the visible range are always drawn whole; a layer with no infill of its own, as with infill combination, takes the layers down to the nearest one with infill along."
+msgstr ""
+
+msgid "Solid model"
+msgstr ""
+
+msgid "Shell only"
+msgstr ""
+
 msgid "Dim lower layers"
 msgstr ""
 
@@ -10275,6 +11441,9 @@ msgstr ""
 msgid "Draw the toolpaths of filaments whose color is partly transparent as see-through, as the 3D view draws their objects. Turn it off to draw every filament opaque."
 msgstr ""
 
+msgid "Realistic View"
+msgstr ""
+
 msgid "Phong shading"
 msgstr ""
 
@@ -10318,6 +11487,27 @@ msgstr ""
 msgid ""
 "Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
 "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view."
+msgstr ""
+
+msgid "Persistent"
+msgstr ""
+
+msgid "When Outline is enabled in the 3D canvas menu, outlines visible objects even when they are not selected."
+msgstr ""
+
+msgid "The configured outline color is invalid."
+msgstr ""
+
+msgid "Persistent color"
+msgstr ""
+
+msgid "Choose the color of the persistent outlines of unselected objects."
+msgstr ""
+
+msgid "Selection color"
+msgstr ""
+
+msgid "Choose the color of the outlines of selected objects."
 msgstr ""
 
 msgid "Anti-aliasing"
@@ -10814,13 +12004,13 @@ msgstr ""
 msgid "Preset Inside Project"
 msgstr ""
 
-msgid "Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."
-msgstr ""
-
 msgid "Detach from parent"
 msgstr ""
 
 msgid "Save without parent"
+msgstr ""
+
+msgid "Copies all inherited values from the parent into this preset and removes the parent relationship. Presets compatible only with the parent may become unsupported."
 msgstr ""
 
 msgid "Unique preset"
@@ -11829,6 +13019,9 @@ msgstr ""
 msgid "Top/bottom shells"
 msgstr ""
 
+msgid "Speed definition"
+msgstr ""
+
 msgid "First layer speed"
 msgstr ""
 
@@ -11843,6 +13036,9 @@ msgid "Overhang is the unsupported fraction of the wall line width. Speeds are i
 msgstr ""
 
 msgid "Set speed for external and internal bridges"
+msgstr ""
+
+msgid "Set volumetric speed for external and internal bridges"
 msgstr ""
 
 msgid "Travel speed"
@@ -12040,6 +13236,9 @@ msgstr ""
 msgid "Wipe tower parameters"
 msgstr ""
 
+msgid "Prime volume"
+msgstr ""
+
 msgid "Multi Filament"
 msgstr ""
 
@@ -12104,6 +13303,12 @@ msgid "The selected printer does not support chamber temperature control."
 msgstr ""
 
 msgid "Set nonzero volumetric speed coefficients before enabling adaptive volumetric speed."
+msgstr ""
+
+msgid "Select wipe tower Type 1 in the printer settings to use this setting."
+msgstr ""
+
+msgid "Select wipe tower Type 1 on a printer whose extruder holds more than one nozzle to use this setting."
 msgstr ""
 
 msgid "Enable multitool ramming to edit this setting."
@@ -12532,6 +13737,11 @@ msgctxt "Nozzle flow type"
 msgid "XHF"
 msgstr ""
 
+#. TRN Printer settings extruder tab: the extruder's name, e.g. "Extruder 2", and its nozzle flow tag, e.g. "HF".
+#, possible-c-format, possible-boost-format
+msgid "%s: %s"
+msgstr ""
+
 msgid "No modifications need to be copied."
 msgstr ""
 
@@ -12544,6 +13754,11 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Do you want to modify the following parameters of the %s to that of the %s?"
+msgstr ""
+
+#. TRN %1% is the extruder (or nozzle variant) the values are copied from, %2% the list of those they are copied to, as the switch names them, e.g. "T2 HF, T3 HF".
+#, possible-boost-format
+msgid "Do you want to copy the following parameters of %1% to %2%?"
 msgstr ""
 
 msgid "Click to reset current value and attach to the global value."
@@ -12667,6 +13882,15 @@ msgstr ""
 msgid ""
 "\n"
 "You can discard the preset values you have modified, or choose to transfer the modified values to the new project"
+msgstr ""
+
+msgid "Click the compare button to see the full value."
+msgstr ""
+
+msgid "Process settings"
+msgstr ""
+
+msgid "Compare the full values"
 msgstr ""
 
 msgid "Extruder count"
@@ -13222,6 +14446,15 @@ msgstr ""
 msgid "Scroll slider 5x faster"
 msgstr ""
 
+msgid "Step the timeline 5x faster"
+msgstr ""
+
+msgid "Scroll the timeline 5x faster"
+msgstr ""
+
+msgid "Zoom the ribbon of the timeline"
+msgstr ""
+
 msgid "Not customizable"
 msgstr ""
 
@@ -13334,9 +14567,6 @@ msgstr ""
 msgid "HTTPS CA file is optional. It is only needed if you use HTTPS with a self-signed certificate."
 msgstr ""
 
-msgid "This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."
-msgstr ""
-
 msgid "Printer model"
 msgstr ""
 
@@ -13353,6 +14583,9 @@ msgid "Connect"
 msgstr ""
 
 msgid "Manual Setup"
+msgstr ""
+
+msgid "This system uses HTTPS certificates from the system Certificate Store or Keychain. To use a custom CA file, import it there."
 msgstr ""
 
 msgid "IP and Access Code Verified! You may close the window"
@@ -13846,6 +15079,9 @@ msgstr ""
 msgid "Prime tower is too close to the clumping detection area. There may be collisions when printing."
 msgstr ""
 
+msgid "The extruder printable areas share no common area, so the prime tower cannot be printed.\n"
+msgstr ""
+
 msgid "Prime tower is partially outside the printable area, and it cannot be printed.\n"
 msgstr ""
 
@@ -13856,6 +15092,21 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr ""
 
 msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr ""
+
+msgid "A prime tower requires that all objects have the same layer height."
+msgstr ""
+
+msgid "A prime tower requires that all objects are printed over the same number of raft layers."
+msgstr ""
+
+msgid "The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."
+msgstr ""
+
+msgid "A prime tower requires that all objects are sliced with the same layer height."
+msgstr ""
+
+msgid "The prime tower is only supported if all objects have the same variable layer height."
 msgstr ""
 
 msgid "No extrusions under current settings."
@@ -13924,6 +15175,10 @@ msgstr ""
 msgid "The project contains multiple managed belt purge towers. Reload the plate or toggle the belt purge tower off and on to regenerate it."
 msgstr ""
 
+#. TRN "Precise Z height" is a print setting, "prime tower" the tower that purges the nozzle between filaments.
+msgid "Precise Z height is not applied: with the prime tower, objects of different heights that use variable layer height have to share their layers."
+msgstr ""
+
 msgid "Enabling both precise Z height and the prime tower may cause slicing errors."
 msgstr ""
 
@@ -13939,6 +15194,11 @@ msgstr ""
 #. TRN %1% is the object name.
 #, possible-boost-format
 msgid "Spiral vase mode needs no sparse infill, one wall loop and no top shell layers, but the object %1% uses other values, so it will not print as a continuous spiral."
+msgstr ""
+
+#. TRN %1% is the object name.
+#, possible-boost-format
+msgid "The sparse infill of the object %1% uses the Crossing strategy with more than 3 lines. Its walls overlap over a large area at every crossing, which can over-extrude there and make the nozzle scrape the infill. Use the Non-crossing strategy or fewer lines."
 msgstr ""
 
 #, possible-boost-format
@@ -13957,6 +15217,9 @@ msgid "The object %1% exceeds the maximum build volume height."
 msgstr ""
 
 msgid "Variable layer height is not supported with Organic supports."
+msgstr ""
+
+msgid "The brim filament cannot be a mixed filament."
 msgstr ""
 
 msgid "The wipe tower filament cannot be a mixed filament."
@@ -13981,21 +15244,6 @@ msgid "A prime tower is not supported when adaptive layer height is on. It requi
 msgstr ""
 
 msgid "A prime tower requires any “support gap” to be a multiple of layer height."
-msgstr ""
-
-msgid "A prime tower requires that all objects have the same layer height."
-msgstr ""
-
-msgid "A prime tower requires that all objects are printed over the same number of raft layers."
-msgstr ""
-
-msgid "The prime tower is only supported for multiple objects if they are printed with the same support_top_z_distance."
-msgstr ""
-
-msgid "A prime tower requires that all objects are sliced with the same layer height."
-msgstr ""
-
-msgid "The prime tower is only supported if all objects have the same variable layer height."
 msgstr ""
 
 msgid "One or more object were assigned an extruder that the printer does not have."
@@ -14845,10 +16093,15 @@ msgstr ""
 msgid ""
 "Speed of the externally visible bridge extrusions.\n"
 "\n"
-"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang."
+"In addition, if Slow down for curled perimeters is disabled, it will be the print speed of overhang walls that are supported by less than 13%, whether they are part of a bridge or an overhang.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
 msgstr ""
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "This is the distance from the model to the outermost brim line."
@@ -14918,6 +16171,11 @@ msgid "Combine brims"
 msgstr ""
 
 msgid "Combine multiple brims into one when they are close to each other. This can improve brim adhesion."
+msgstr ""
+
+msgid ""
+"Filament to print the brim.\n"
+"\"Default\" prints it with the first filament that prints the object on the first layer."
 msgstr ""
 
 msgid "Brim ears"
@@ -15291,13 +16549,19 @@ msgstr ""
 msgid "Line width of outer wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality."
+msgid ""
+"This is the printing speed for the outer walls of parts. These are generally printed slower than inner walls for higher quality.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
 msgstr ""
 
 msgid "Small perimeters"
 msgstr ""
 
-msgid "This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above."
+msgid ""
+"This separate setting will affect the speed of perimeters having radius <= small_perimeter_threshold (usually holes). If expressed as percentage (for example: 80%) it will be calculated on the outer wall speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
 msgstr ""
 
 msgid "Small perimeters threshold"
@@ -15309,13 +16573,91 @@ msgstr ""
 msgid "Small support perimeters"
 msgstr ""
 
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Small support perimeters threshold"
 msgstr ""
 
 msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr ""
+
+msgid "Volumetric speeds"
+msgstr ""
+
+msgid ""
+"Set the speed of each feature as a volumetric flow (mm³/s) instead of a linear speed (mm/s). Each line is then printed at its feature's flow divided by the line's cross section, so lines of different width or height extrude the same flow. A volumetric speed expressed as a percentage is calculated on the filament's \"Max volumetric speed\", which still limits every speed, as \"Max external volumetric speed\" does for the visible features.\n"
+"\n"
+"Small perimeter, overhang, ironing and travel speeds keep their own settings, applied over the resulting speeds. Calibration prints ignore this option."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\"."
+msgstr ""
+
+msgid ""
+"Volumetric flow of this feature when volumetric speeds are enabled. If expressed as a percentage, it is calculated on the filament's \"Max volumetric speed\".\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
+msgstr ""
+
+msgid "First layer volumetric speed"
+msgstr ""
+
+msgid "mm³/s or %"
+msgstr ""
+
+msgid "First layer infill"
+msgstr ""
+
+msgid "First layer infill volumetric speed"
+msgstr ""
+
+msgid "Outer wall volumetric speed"
+msgstr ""
+
+msgid "Inner wall volumetric speed"
+msgstr ""
+
+msgid "Sparse infill volumetric speed"
+msgstr ""
+
+msgid "Internal solid infill volumetric speed"
+msgstr ""
+
+msgid "Top surface volumetric speed"
+msgstr ""
+
+msgid "Gap infill volumetric speed"
+msgstr ""
+
+msgid "Support volumetric speed"
+msgstr ""
+
+msgid "Support interface volumetric speed"
+msgstr ""
+
+msgid "External bridge volumetric speed"
+msgstr ""
+
+msgid "Internal bridge volumetric speed"
 msgstr ""
 
 msgid "Walls printing order"
@@ -15582,6 +16924,15 @@ msgid "Volumetric speed when flushing filament. 0 indicates the max volumetric s
 msgstr ""
 
 msgid "This setting is the volume of filament that can be melted and extruded per second. Printing speed is limited by max volumetric speed, in case of too high and unreasonable speed setting. This value cannot be zero."
+msgstr ""
+
+msgid "Max external volumetric speed"
+msgstr ""
+
+msgid ""
+"Lower volumetric speed limit for the visible external features: outer walls, external bridges and overhang walls, and top surfaces that are not ironed. It applies on top of the max volumetric speed. 0 means no extra limit.\n"
+"\n"
+"Set it to the highest flow at which this material still prints glossy, to keep the surface finish while the rest of the print runs at the max volumetric speed."
 msgstr ""
 
 msgid "Filament load time"
@@ -15951,6 +17302,22 @@ msgstr ""
 msgid "Using multiple lines for the infill pattern, if supported by infill pattern."
 msgstr ""
 
+msgid "Sparse infill strategy"
+msgstr ""
+
+msgid ""
+"How the lines of the Grid, Triangles, Tri-hexagon, Cubic, Quarter Cubic, Adaptive Cubic and Support Cubic patterns meet.\n"
+" - Default: crossing with a single line, non-crossing with multiline infill.\n"
+" - Crossing: the lines run straight across each other. With multiline infill, the lines of two walls overlap where they cross.\n"
+" - Non-crossing: the lines turn back where they meet instead of crossing, so the walls touch without overlapping."
+msgstr ""
+
+msgid "Crossing"
+msgstr ""
+
+msgid "Non-crossing"
+msgstr ""
+
 msgid "Adaptive density (experimental)"
 msgstr ""
 
@@ -16155,13 +17522,16 @@ msgstr ""
 msgid "Height of the first layer. Making the first layer height thicker can improve build plate adhesion."
 msgstr ""
 
-msgid "This is the speed for the walls and brim of the first layer."
+msgid ""
+"This is the speed for the walls and brim of the first layer.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, on outer walls, \"Max external volumetric speed\"."
 msgstr ""
 
-msgid "First layer infill"
-msgstr ""
-
-msgid "This is the speed for the first layer except for walls and brim, such as infill, gap fill and support."
+msgid ""
+"This is the speed for the first layer except for walls and brim, such as infill, gap fill and support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "First layer travel speed"
@@ -16323,9 +17693,6 @@ msgid ""
 "Ripple: Uniform ripple pattern that ripples left and right of the original path. Repeating pattern, woven appearance."
 msgstr ""
 
-msgid "Classic"
-msgstr ""
-
 msgid "Perlin"
 msgstr ""
 
@@ -16396,7 +17763,10 @@ msgstr ""
 msgid "Don't print gap fill with a length is smaller than the threshold specified (in mm). This setting applies to top, bottom and solid infill and, if using the classic perimeter generator, to wall gap fill."
 msgstr ""
 
-msgid "This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly."
+msgid ""
+"This is the speed for gap infill. Gaps usually have irregular line width and should be printed more slowly.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Precise Z height"
@@ -16835,7 +18205,10 @@ msgstr ""
 msgid "Top solid infill area is enlarged slightly to overlap with wall for better bonding and to minimize the appearance of pinholes where the top infill meets the walls. A value of 25-30% is a good starting point, minimizing the appearance of pinholes. The percentage value is relative to the inner wall line width."
 msgstr ""
 
-msgid "This is the speed for internal sparse infill."
+msgid ""
+"This is the speed for internal sparse infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Inherits profile"
@@ -16931,7 +18304,10 @@ msgstr ""
 msgid "The distance to keep from the edges. A value of 0 sets this to half of the nozzle diameter."
 msgstr ""
 
-msgid "This is the print speed for ironing lines."
+msgid ""
+"This is the print speed for ironing lines.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Ironing angle offset"
@@ -17222,6 +18598,10 @@ msgstr ""
 msgid "DAA"
 msgstr ""
 
+msgctxt "Axis"
+msgid "X"
+msgstr ""
+
 msgid ""
 "Resonant frequency for the X axis input shaper.\n"
 "Zero will use the firmware frequency.\n"
@@ -17230,6 +18610,10 @@ msgid ""
 msgstr ""
 
 msgid "Hz"
+msgstr ""
+
+msgctxt "Axis"
+msgid "Y"
 msgstr ""
 
 msgid ""
@@ -17456,7 +18840,10 @@ msgstr ""
 msgid "Line width of inner wall. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the speed for inner walls."
+msgid ""
+"This is the speed for inner walls.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "This is the number of walls per layer."
@@ -17887,6 +19274,15 @@ msgid ""
 "This is useful when printing with Outer/Inner or Inner/Outer/Inner wall print order as in these modes it is more likely an external perimeter is printed immediately after a de-retraction move."
 msgstr ""
 
+msgid "Retract after outer wall"
+msgstr ""
+
+msgid ""
+"Always retract when the nozzle leaves an outer wall, even if the travel is shorter than the travel distance threshold.\n"
+"\n"
+"Without a retraction, a very short travel, for example to gap infill inside a thin wall, can drag the end of the outer wall inward and leave a visible dent at the seam."
+msgstr ""
+
 msgid "Wipe speed"
 msgstr ""
 
@@ -17984,7 +19380,10 @@ msgstr ""
 msgid "Line width of internal solid infill. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the speed for internal solid infill, not including the top or bottom surface."
+msgid ""
+"This is the speed for internal solid infill, not including the top or bottom surface.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "This enables spiraling, which smooths out the Z moves of the outer contour and turns a solid model into a single walled print with solid bottom layers. The final generated model has no seam."
@@ -18422,7 +19821,10 @@ msgstr ""
 msgid "This is the spacing of bottom interface lines. 0 means solid interface."
 msgstr ""
 
-msgid "This is the speed for support interfaces."
+msgid ""
+"This is the speed for support interfaces.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid "Base pattern"
@@ -18463,7 +19865,10 @@ msgstr ""
 msgid "Expand (+) or shrink (-) the horizontal span of normal support."
 msgstr ""
 
-msgid "This is the speed for support."
+msgid ""
+"This is the speed for support.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
 msgstr ""
 
 msgid ""
@@ -18771,7 +20176,10 @@ msgstr ""
 msgid "Line width for top surfaces. If expressed as a %, it will be computed over the nozzle diameter."
 msgstr ""
 
-msgid "This is the speed for solid top surface infill."
+msgid ""
+"This is the speed for solid top surface infill.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\" and, unless the surface is ironed, \"Max external volumetric speed\"."
 msgstr ""
 
 msgid "Top shell layers"
@@ -18868,9 +20276,6 @@ msgid "Flush multiplier (Fast mode)"
 msgstr ""
 
 msgid "The flush multiplier used in fast purge mode."
-msgstr ""
-
-msgid "Prime volume"
 msgstr ""
 
 msgid "This is the volume of material to prime the extruder with on the tower."
@@ -20163,9 +21568,6 @@ msgstr ""
 msgid "Retraction length still applied to the incoming extruder from when it was parked."
 msgstr ""
 
-msgid "Outer wall volumetric speed"
-msgstr ""
-
 msgid "Volumetric speed used for the outer wall."
 msgstr ""
 
@@ -21290,6 +22692,14 @@ msgid ""
 "Turn scaling off only if you wish to print the reference model exactly as-is."
 msgstr ""
 
+msgid "Filament: "
+msgstr ""
+
+#. TRN %1% is a filament preset name, %2% the number of the extruder that prints it.
+#, possible-boost-format
+msgid "%1% (Extruder %2%)"
+msgstr ""
+
 msgid "PA Calibration"
 msgstr ""
 
@@ -21348,27 +22758,6 @@ msgid "Not enabled yet on belt printers — use the PA Tower method instead."
 msgstr ""
 
 msgid "Temperature calibration"
-msgstr ""
-
-msgid "PLA"
-msgstr ""
-
-msgid "ABS/ASA"
-msgstr ""
-
-msgid "PETG"
-msgstr ""
-
-msgid "PCTG"
-msgstr ""
-
-msgid "TPU"
-msgstr ""
-
-msgid "PA-CF"
-msgstr ""
-
-msgid "PET-CF"
 msgstr ""
 
 msgid "Test model"
@@ -25017,6 +26406,15 @@ msgstr ""
 msgid "Constraints"
 msgstr ""
 
+msgid "No constraints yet"
+msgstr ""
+
+msgid "Zoom to selection"
+msgstr ""
+
+msgid "Delete constraint"
+msgstr ""
+
 msgid "Feature tree"
 msgstr ""
 
@@ -25041,9 +26439,6 @@ msgid "Move down"
 msgstr ""
 
 msgid "Show / hide"
-msgstr ""
-
-msgid "Zoom to selection"
 msgstr ""
 
 msgid "Check interference — find overlapping bodies"
@@ -25185,6 +26580,11 @@ msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid "Sketch %d"
+msgstr ""
+
+#. TRN %1% is the name of the sketch being edited, as its Feature tree row shows it.
+#, possible-boost-format
+msgid "Editing: %1%   ·   N = look normal to the plane   ·   Confirm or Cancel in the toolbar"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -25720,7 +27120,7 @@ msgstr ""
 msgid "  ·  Esc goes back to Select"
 msgstr ""
 
-msgid "  ·  click a constraint badge to remove it"
+msgid "  ·  click a constraint badge to select it"
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -26079,10 +27479,9 @@ msgstr ""
 msgid "Constraints (%d)"
 msgstr ""
 
-msgid "No constraints yet"
-msgstr ""
-
-msgid "Delete constraint"
+#. TRN Design tab status line. %1% names the selected sketch constraint, e.g. "Horizontal E0·P0 — E0·P1".
+#, possible-boost-format
+msgid "%1% selected — Delete removes it"
 msgstr ""
 
 msgid "Constraint deleted"
@@ -27138,22 +28537,19 @@ msgstr ""
 msgid "Gizmo texture displacement painting"
 msgstr ""
 
-msgid "Vertical slider - Move active thumb Up"
+msgid "First move of the layer"
 msgstr ""
 
-msgid "Vertical slider - Move active thumb Down"
+msgid "Last move of the layer"
 msgstr ""
 
-msgid "Horizontal slider - Move active thumb Left"
+msgid "Timeline - Play or stop"
 msgstr ""
 
-msgid "Horizontal slider - Move active thumb Right"
+msgid "Timeline - Show the layers from the current one"
 msgstr ""
 
-msgid "Horizontal slider - Move to start position"
-msgstr ""
-
-msgid "Horizontal slider - Move to last position"
+msgid "Timeline - Show the layers from the first one"
 msgstr ""
 
 msgid "Camera view - Default"
@@ -27180,19 +28576,19 @@ msgstr ""
 msgid "Camera view - Current plate"
 msgstr ""
 
-msgid "Zoom in"
-msgstr ""
-
-msgid "Zoom out"
-msgstr ""
-
 msgid "Show/Hide wireframe"
 msgstr ""
 
 msgid "On/Off G-code window"
 msgstr ""
 
-msgid "On/Off one layer mode of the vertical slider"
+msgid "On/Off legend"
+msgstr ""
+
+msgid "On/Off print summary"
+msgstr ""
+
+msgid "One layer only on/off"
 msgstr ""
 
 msgid "Switch between Prepare/Preview"
@@ -27252,10 +28648,13 @@ msgstr ""
 msgid "Gizmos"
 msgstr ""
 
-msgid "Sliders"
+msgid "Layers and moves"
 msgstr ""
 
 msgid "Painting tools"
+msgstr ""
+
+msgid "Display"
 msgstr ""
 
 msgid "Application"
@@ -30842,7 +32241,43 @@ msgctxt "Permission category"
 msgid "Events"
 msgstr ""
 
-msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but it does not cover create or delete events such as os.mkdir and os.remove. Without Full access, each such event outside allowed folders needs its own approval, which is never saved. When a plugin runs in the background, these events are denied without asking."
+msgid "Enter an absolute path on this computer. Add /* at the end to include the folder and everything below it; no other wildcard is accepted. A read/write grant can create files through open(), but does not cover create or delete events such as os.mkdir and os.remove."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Create"
+msgstr ""
+
+msgctxt "Permission access"
+msgid "Delete"
+msgstr ""
+
+msgid "File system: Create"
+msgstr ""
+
+msgid "File system: Delete"
+msgstr ""
+
+msgid "Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed."
+msgstr ""
+
+msgctxt "Permission access"
+msgid "None"
+msgstr ""
+
+msgid "Selected folders"
+msgstr ""
+
+msgid "All folders"
+msgstr ""
+
+msgid "Absolute folder path"
+msgstr ""
+
+msgid "Add a folder to save selected-folder access. No selected folders are saved until you add one."
+msgstr ""
+
+msgid "The wildcard is ignored when combined with folder paths. Remove it or choose all folders."
 msgstr ""
 
 msgid "C:\\path\\to\\directory\\*"
@@ -30854,10 +32289,10 @@ msgstr ""
 msgid "Enter a full http:// or https:// URL; only its scheme and host are saved, so the grant covers every port, path, and query on that host. A network socket grant also accepts a bare host name or IP address, with or without a port, and covers every port on that host. Other schemes are not accepted. Grants in either list are checked for HTTP and socket access."
 msgstr ""
 
-msgid "Enter the exact value recorded by the audit. It may be a Python representation of the command."
+msgid "Executable grants cover all arguments. CommandLine: entries cover only the exact command line."
 msgstr ""
 
-msgid "Exact audited value"
+msgid "Executable or command name"
 msgstr ""
 
 msgid "Allow this plugin to create threads."
@@ -30944,6 +32379,21 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Add value to %s"
+msgstr ""
+
+#. TRN %s is the original permission value that was removed outside this dialog.
+#, possible-c-format, possible-boost-format
+msgid "The original value is no longer granted: %s. Add the edited value or discard it."
+msgstr ""
+
+#. TRN %s is the original permission value before the user's unsaved edit.
+#, possible-c-format, possible-boost-format
+msgid "Unsaved edit of: %s"
+msgstr ""
+
+#. TRN %s is the original permission value whose unsaved edit will be discarded.
+#, possible-c-format, possible-boost-format
+msgid "Discard edit of %s"
 msgstr ""
 
 msgctxt "Permission value"
@@ -31047,11 +32497,39 @@ msgstr ""
 msgid "Invalid permission save request."
 msgstr ""
 
+#, possible-c-format, possible-boost-format
+msgid ""
+"Allow \"%s\" to delete entries in all folders?\n"
+"\n"
+"This includes deleting existing files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Allow \"%s\" to create entries in all folders?\n"
+"\n"
+"This includes creating files and folders accessible to your account. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+msgid "Failed to save permissions."
+msgstr ""
+
 #, possible-boost-format
 msgid "Cannot save \"%1%\": %2%"
 msgstr ""
 
-msgid "Failed to save permissions."
+#, possible-boost-format
+msgid ""
+"Allow \"%1%\" to delete entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including existing files and folders in nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Allow \"%1%\" to create entries throughout \"%2%\"?\n"
+"\n"
+"This covers the entire filesystem, drive, or network share named by this path, including nested folders. Protected paths remain blocked. Only allow this for a plugin you trust."
 msgstr ""
 
 #, possible-c-format, possible-boost-format
@@ -31169,10 +32647,6 @@ msgid "Plugin not found."
 msgstr ""
 
 msgid "Refusing to clear a plugin cache outside the local plugin directory."
-msgstr ""
-
-#, possible-boost-format
-msgid "Failed to clear plugin cache: %1%"
 msgstr ""
 
 msgid "Plugin failed to load."
@@ -31717,10 +33191,80 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
+"Plugin \"%s\" is requesting to create files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files anywhere on this computer.\n"
+"\n"
+"Paths the host denies stay blocked."
+msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
 "Plugin \"%s\" is requesting permission for the Python audit event \"%s\".\n"
 "\n"
 "This operation does not expose a target the audit hook can display."
 msgstr ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only. A target that is a filesystem, drive, or network share root, such as /*, C:\\*, or \\\\server\\share\\*, covers that entire filesystem, drive, or network share."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers creating entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside the listed folder. Only a target ending in /* or \\* also includes that folder's subfolders, at any depth. An exact folder target covers the entries directly inside that folder only."
+msgid_plural ""
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
+"%s\n"
+"\n"
+"Approval covers deleting entries directly inside each listed folder. Only targets ending in /* or \\* also include their folder's subfolders, at any depth. Exact folder targets cover the entries directly inside that folder only."
+msgstr[0] ""
+msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
@@ -31744,29 +33288,29 @@ msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
-"Plugin \"%s\" is requesting to create the following file:\n"
+"Plugin \"%s\" is requesting to create files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to create the following files:\n"
+"Plugin \"%s\" is requesting to create files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers creating entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
 msgstr[1] ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
-"Plugin \"%s\" is requesting to delete the following file:\n"
+"Plugin \"%s\" is requesting to delete files in the following folder:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside the listed folder. It does not cover its subfolders."
 msgid_plural ""
-"Plugin \"%s\" is requesting to delete the following files:\n"
+"Plugin \"%s\" is requesting to delete files in the following folders:\n"
 "%s\n"
 "\n"
-"This approval applies only to this operation and is not remembered."
+"Approval covers deleting entries directly inside each listed folder. It does not cover their subfolders."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -31788,11 +33332,43 @@ msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid ""
-"Plugin \"%s\" is requesting to run the following command:\n"
-"%s"
+"Plugin \"%s\" is requesting to run the following exact command line:\n"
+"%s\n"
+"\n"
+"Approval is saved for this exact command line, including its arguments, and covers only it. A different command line, including different arguments, asks again. The full command line is shown and saved, so it may contain sensitive values."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following exact command lines:\n"
+"%s\n"
+"\n"
+"Approval is saved for each exact command line, including its arguments, and covers only that line. A different command line, including different arguments, asks again. The full command lines are shown and saved, so they may contain sensitive values."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. A listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
 msgid_plural ""
 "Plugin \"%s\" is requesting to run the following commands:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers the listed executables with any arguments. Each listed exact command line is saved with its arguments and covers only that command line. Exact command lines are shown and saved in full, so they may contain sensitive values. Approving a shell allows it to run any command."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-c-format, possible-boost-format
+msgid ""
+"Plugin \"%s\" is requesting to run the following command:\n"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
+msgid_plural ""
+"Plugin \"%s\" is requesting to run the following commands:\n"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -31803,12 +33379,50 @@ msgstr ""
 #, possible-c-format, possible-boost-format
 msgid ""
 "Plugin \"%s\" is requesting to replace the running application with:\n"
-"%s"
+"%s\n"
+"\n"
+"Approval covers any arguments. Approving a shell allows it to run any command."
 msgstr ""
 
 #, possible-c-format, possible-boost-format
 msgid "Plugin \"%s\" is requesting permission for the Python audit event \"%s\"."
 msgstr ""
+
+#. TRN %1% is the path the plugin tried to create or delete; %2% is the folder saved as a
+#. grant if the user approves.
+#, possible-boost-format
+msgid ""
+"Target: %1%\n"
+"Saved folder: %2%"
+msgstr ""
+
+#, possible-boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to create the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers creating entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to create the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers creating entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+msgstr[1] ""
+
+#, possible-boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to delete the following entry:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with this target is saved as a grant for future operations. The grant covers deleting entries directly inside that folder. It does not cover the subfolders inside that folder."
+msgid_plural ""
+"Plugin \"%1%\" is requesting to delete the following entries:\n"
+"%2%\n"
+"\n"
+"If you approve, the folder shown with each target is saved as a grant for future operations. Each grant covers deleting entries directly inside its folder. It does not cover the subfolders inside that folder."
+msgstr[0] ""
+msgstr[1] ""
 
 msgid "Plugin permission request"
 msgstr ""
@@ -31816,42 +33430,36 @@ msgstr ""
 msgid "Plugin permissions"
 msgstr ""
 
-#, possible-c-format, possible-boost-format
+#, possible-boost-format
 msgid ""
-"Plugin \"%s\" tried to perform a file operation that requires permission.\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
 msgstr ""
 
-#, possible-c-format, possible-boost-format
+#, possible-boost-format
 msgid ""
-"Plugin \"%s\" tried to create the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to create the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-msgstr[1] ""
+"This target is a filesystem, drive, or network share root. Approval covers that entire filesystem, drive, or network share while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-#, possible-c-format, possible-boost-format
+#, possible-boost-format
 msgid ""
-"Plugin \"%s\" tried to delete the following file:\n"
-"%s\n"
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
 "\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgid_plural ""
-"Plugin \"%s\" tried to delete the following files:\n"
-"%s\n"
-"\n"
-"The operation was denied. Use an allowed location or enable Full access for this plugin if you trust it."
-msgstr[0] ""
-msgstr[1] ""
+"Approval covers deleting the entries in this folder and everything inside it, and applies to the next matching attempt within one minute after you approve. The current attempt has already been denied. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
+msgstr ""
 
-msgid "Plugin operation denied"
+#, possible-boost-format
+msgid ""
+"Plugin \"%1%\" is requesting to recursively delete the following folder:\n"
+"%2%\n"
+"\n"
+"Approval covers deleting the entries in this folder and everything inside it while this operation runs. It is not saved as a permission and cannot be reused for another operation. Protected paths stay blocked."
 msgstr ""
 
 msgid "The preset stores invalid plugin capability configuration JSON."
@@ -32020,6 +33628,11 @@ msgstr ""
 msgid "Resource texture directory could not be read"
 msgstr ""
 
+#. TRN %1% is the system error message.
+#, possible-boost-format
+msgid "Failed to clear plugin cache: %1%"
+msgstr ""
+
 #, possible-boost-format
 msgid "Slicing pipeline plugin '%1%' error: %2%"
 msgstr ""
@@ -32043,6 +33656,11 @@ msgstr ""
 
 #, possible-boost-format
 msgid "Plugin manifest is invalid: %1%"
+msgstr ""
+
+#. TRN %1% is the uv/installation error detail.
+#, possible-boost-format
+msgid "Failed to install plugin wheel: %1%"
 msgstr ""
 
 #, possible-boost-format
@@ -32123,6 +33741,9 @@ msgstr ""
 msgid "Plugin load is still in progress"
 msgstr ""
 
+msgid "Plugin update is in progress."
+msgstr ""
+
 #, possible-boost-format
 msgid "Plugin is invalid: %1%"
 msgstr ""
@@ -32151,19 +33772,43 @@ msgstr ""
 msgid "Subscribed cloud plugin was not returned by OrcaCloud."
 msgstr ""
 
-msgid "Failed to download cloud plugin."
+msgid "Failed to install cloud plugin."
 msgstr ""
 
-msgid "Failed to install cloud plugin."
+msgid "Failed to download cloud plugin."
 msgstr ""
 
 msgid "Only cloud plugins can be updated."
 msgstr ""
 
+msgid "A plugin update is already in progress."
+msgstr ""
+
 msgid "No update is available for this plugin."
 msgstr ""
 
+msgid "Sign in to OrcaCloud to update this plugin."
+msgstr ""
+
+#, possible-boost-format
+msgid "Failed to read plugin install state: %1%"
+msgstr ""
+
+msgid "The cloud account changed while the plugin was updating. Please try again."
+msgstr ""
+
 msgid "Refusing to delete a plugin outside the known plugin directories."
+msgstr ""
+
+#, possible-boost-format
+msgid "The previous version also failed to reload: %1%"
+msgstr ""
+
+msgid "The previous plugin files could not be restored."
+msgstr ""
+
+#, possible-boost-format
+msgid "Updated the plugin, but failed to reload it: %1%"
 msgstr ""
 
 msgid "Refusing to update a plugin outside the known plugin directories."
@@ -32171,10 +33816,6 @@ msgstr ""
 
 #, possible-boost-format
 msgid "Cannot keep plugin local: local plugin key already exists: %1%"
-msgstr ""
-
-#, possible-boost-format
-msgid "Failed to read plugin install state: %1%"
 msgstr ""
 
 #, possible-boost-format

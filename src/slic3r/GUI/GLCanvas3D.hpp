@@ -36,8 +36,11 @@
 #include "GLSelectionRectangle.hpp"
 #include "GLModel.hpp"
 #include "MeshUtils.hpp"
+#include "FrameStats.hpp"
 #include "GCodeViewer.hpp"
+#include "PreviewOverlayLayout.hpp"
 #include "Camera.hpp"
+#include "CanvasUi/Context.hpp"
 #include "SceneRaycaster.hpp"
 #include "SceneCache.hpp"
 #include "SelectionOutline.hpp"
@@ -100,6 +103,10 @@ class PresetBundle;
 namespace CustomGCode { struct Item; }
 
 namespace GUI {
+
+class Navigator3D;
+struct NavLayout;
+struct NavigatorToggleGroup;
 
 class Bed3D;
 class PartPlateList;
@@ -547,35 +554,6 @@ class GLCanvas3D
         FlushingVolumeZero
     };
 
-    class RenderStats
-    {
-    private:
-        std::chrono::time_point<std::chrono::high_resolution_clock> m_measuring_start;
-        int m_fps_out = -1;
-        int m_fps_running = 0;
-        // Frames that redrew the 3D scene rather than reusing the cached one.
-        int m_scene_fps_out = 0;
-        int m_scene_fps_running = 0;
-    public:
-        void increment_fps_counter() { ++m_fps_running; }
-        void increment_scene_fps_counter() { ++m_scene_fps_running; }
-        int get_fps() { return m_fps_out; }
-        int get_scene_fps() const { return m_scene_fps_out; }
-        int get_fps_and_reset_if_needed() {
-            auto cur_time = std::chrono::high_resolution_clock::now();
-            int elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(cur_time-m_measuring_start).count();
-            if (elapsed_ms > 1000  || m_fps_out == -1) {
-                m_measuring_start = cur_time;
-                m_fps_out = int (1000. * m_fps_running / elapsed_ms);
-                m_scene_fps_out = int (1000. * m_scene_fps_running / elapsed_ms);
-                m_fps_running = 0;
-                m_scene_fps_running = 0;
-            }
-            return m_fps_out;
-        }
-
-    };
-
     class Labels
     {
         bool m_enabled{ false };
@@ -714,7 +692,12 @@ public:
     enum ECursorType : unsigned char
     {
         Standard,
-        Cross
+        Cross,
+        // ORCA: what the toolkit's panels ask for over their parts: one that drags sideways, as the edges of the legend's
+        // range, one that is clicked, and a text field
+        ResizeHorizontal,
+        Hand,
+        TextInput
     };
 
     struct ArrangeSettings
@@ -782,6 +765,8 @@ private:
     wxTimer m_fps_overlay_timer;
     // True during the frame the timer requested, which is not counted.
     bool m_fps_overlay_tick{ false };
+    // So that the overlay, once turned on, tells of the frames built since.
+    bool m_fps_overlay_shown{ false };
     LayersEditing m_layers_editing;
     Mouse m_mouse;
     // Orca: Gesture pans have their own lifecycle and stable world-space anchor.
@@ -797,7 +782,8 @@ private:
     bool     m_plate_switcher_scrollbar{ false };
     mutable GLToolbar m_assemble_view_toolbar;
     mutable IMReturnToolbar m_return_toolbar;
-    mutable Vec2i32 m_canvas_toolbar_pos = {140, 5};
+    std::optional<PreviewOverlayLayout> m_preview_layout;
+    float                               m_plate_toolbar_right{0.f};
     mutable float m_sc{1};
     mutable float m_return_toolbar_right{0.f};
     // Filament bar: the cursor is still where a scroll arrow was when it hid, {left, right}.
@@ -911,9 +897,10 @@ private:
     bool m_toolpath_outside{ false };
     ECursorType m_cursor_type;
     GLSelectionRectangle m_rectangle_selection;
-    bool m_navigator_dragging{ false };
-    // whether a click on the navigator is still turning the camera, over the frames that follow it
-    bool m_navigator_animating{ false };
+    std::unique_ptr<Navigator3D> m_navigator;
+    CanvasUi::Context m_ui;
+    // when the toolkit wants a frame it asked for, such as the one a tooltip is due in
+    std::optional<std::chrono::steady_clock::time_point> m_ui_wake_at;
     // until when a wheel step keeps the preview's reduced set drawn
     std::chrono::time_point<std::chrono::steady_clock> m_preview_interaction_until{};
     // whether the frame that restores the toolpaths once that time is up is still owed
@@ -948,7 +935,7 @@ private:
 
     bool m_reload_delayed;
 
-    RenderStats m_render_stats;
+    FrameStats m_frame_stats;
     FrameProfiler m_frame_profiler;
     bool m_benchmarking{ false };
     std::chrono::time_point<std::chrono::steady_clock> m_last_frame_start_time{ std::chrono::steady_clock::now() };
@@ -1159,8 +1146,8 @@ private:
 public:
     //BBS
     GCodeViewer& get_gcode_viewer() { return m_gcode_viewer; }
-    // Hands the layers and moves sliders' positions to the toolpaths, which otherwise take them when the canvas next
-    // draws. Returns whether either slider had moved.
+    // Gives the toolpaths the layers and the move the sliders or the timeline changed to, which they otherwise take when
+    // the canvas next draws. Returns whether they had changed.
     bool apply_gcode_sliders();
     void init_gcode_viewer(ConfigOptionMode mode, Slic3r::PresetBundle* preset_bundle) { m_gcode_viewer.init(mode, preset_bundle); }
     void reset_gcode_toolpaths() { _set_shown_canvas_current(); m_gcode_viewer.reset(); }
@@ -1311,13 +1298,18 @@ public:
     bool  is_collapse_toolbar_on_left() const;
     float get_collapse_toolbar_width() const;
     float get_collapse_toolbar_height() const;
-    // What the corner takes at the left edge of the canvas: the 3D navigator, or else the canvas toolbar.
-    float get_canvas_corner_height() const;
     // What the one layer mode and preview menu buttons take at the bottom-right corner of the sliced preview.
     float get_preview_toolbar_height() const;
-    // Right edge, in canvas pixels, of the bottom-left corner the 3D navigator and the round
-    // canvas buttons own. An overlay along the bottom edge starts past it.
+    // Right edge, in canvas pixels, of the bottom-left corner the 3D navigator and the section view
+    // button own. An overlay along the bottom edge starts past it.
     float get_canvas_toolbar_right() const;
+    // get_scale() times the monitor's DPI factor on Windows, where the ImGui style does not follow it.
+    float get_ui_scale() const;
+    // Height the preview sliders keep clear under the bottom-left corner.
+    float preview_corner_offset() const;
+    NavLayout navigator_corner_layout() const;
+    // Height of the bottom-left corner above preview_corner_offset().
+    float navigator_corner_height() const;
 
     void update_volumes_colors_by_extruder();
 
@@ -1427,8 +1419,8 @@ public:
     void reset_gcode_layers_times_cache() { m_gcode_layers_times_cache.clear(); }
     void set_volumes_z_range(const std::array<double, 2>& range) { m_volumes.set_range(range[0] - 1e-6, range[1] + 1e-6); }
     size_t get_gcode_extruders_count() { return m_gcode_viewer.get_extruders_count(); }
-    // Hands the layer slider's tick edits, if any, to the plater (EVT_CUSTOMEVT_TICKSCHANGED), which writes
-    // them into the plate's custom G-codes. Each Preview frame calls it; so does MCP after editing ticks.
+    // Hands the marks edited on the layer slider or the timeline, if any, to the plater (EVT_CUSTOMEVT_TICKSCHANGED), which
+    // writes them into the plate's custom G-codes. Each Preview frame calls it; so does MCP after editing ticks.
     void send_layer_ticks_changes();
 
     std::vector<int> load_object(const ModelObject& model_object, int obj_idx, std::vector<int> instance_idxs);
@@ -1722,9 +1714,9 @@ private:
     bool _is_scene_cache_enabled() const;
     bool _is_scene_cacheable() const;
     bool _is_frame_skipping_enabled() const;
-    void _render_fps_overlay(int fps) const;
+    void _render_fps_overlay(const FrameStats::Summary& frames) const;
     void _render_fxaa_pass(unsigned int width, unsigned int height);
-    void _render_ssao_pass(unsigned int width, unsigned int height);
+    void _render_ssao_pass(const std::array<int, 4>& viewport);
     // scene_dirty is false only for a frame that its requester knows to be overlay-only.
     void _render_frame(bool scene_dirty, bool only_init = false);
     void _render_scene(const Camera& camera, const Size& cnv_size);
@@ -1771,6 +1763,13 @@ private:
     void _render_gcode_translucent(int canvas_width, int canvas_height);
     // Realistic view: binds, or unbinds, the shadow map the toolpaths read on texture unit 4. False without a map.
     bool _bind_gcode_shadow_map(bool bind) const;
+    // The height of the timeline docked along the bottom of the preview, zero where there is none.
+    float preview_timeline_height() const;
+    // Whether what the classic sliders changed was applied.
+    bool  _apply_classic_sliders();
+    // The wheel over a panel, for the panels of the next frame: vertical steps only, Shift faster, Ctrl zooming.
+    void  add_panel_wheel(const wxMouseEvent& evt);
+    void _update_preview_layout(const Size& cnv_size);
     void _render_gcode_overlay(int canvas_width, int canvas_height);
     // decides whether the preview draws its reduced set this frame and returns whether what the scene
     // pass draws changed; runs before the cached scene is consulted
@@ -1802,6 +1801,8 @@ private:
     void _render_canvas_toolbar();
     void _render_preview_toolbar();
     void _render_section_view_panel(const ImVec2& bottom_left);
+    std::vector<NavigatorToggleGroup> _navigator_display_toggles();
+    void _fit_camera();
     void _render_separator_toolbar_right() const;
     void _render_separator_toolbar_left() const;
     bool _is_mouse_over_top_toolbar(const Vec2d& mouse_pos) const;

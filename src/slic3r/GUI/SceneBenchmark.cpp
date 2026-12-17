@@ -8,7 +8,6 @@
 #include "GUI_App.hpp"
 #include "GUI_Factories.hpp"
 #include "I18N.hpp"
-#include "IMSlider.hpp"
 #include "MainFrame.hpp"
 #include "MsgDialog.hpp"
 #include "NotificationManager.hpp"
@@ -331,7 +330,7 @@ void SceneBenchmarkDialog::begin_scene(GLCanvas3D* canvas, Stage stage)
                stage == Stage::Preview ? _L("Turning the camera in Preview") :
                                          _L("Moving through the layers in Preview"));
     if (stage == Stage::Layers) {
-        m_saved_top_layer = canvas->get_gcode_viewer().get_layers_slider()->GetHigherValue();
+        m_saved_top_layer = int(canvas->get_gcode_viewer().top_layer());
         set_camera(0);
     }
     canvas->set_benchmarking(true);
@@ -362,7 +361,7 @@ void SceneBenchmarkDialog::stop_scene()
     if (m_restore_swap_interval && m_canvas->make_current_for_postinit())
         m_canvas->get_wxglcanvas()->SetSwapInterval(m_swap_interval);
     if (m_saved_top_layer >= 0) {
-        m_canvas->get_gcode_viewer().get_layers_slider()->SetHigherValue(m_saved_top_layer);
+        m_canvas->get_gcode_viewer().show_up_to_layer(size_t(m_saved_top_layer));
         m_saved_top_layer = -1;
     }
     m_canvas->set_benchmarking(false);
@@ -399,11 +398,13 @@ void SceneBenchmarkDialog::set_camera(size_t pass_frame)
 
 void SceneBenchmarkDialog::set_top_layer(size_t pass_frame)
 {
-    // Down to the first layer and back up, as dragging the top of the layer slider does.
-    IMSlider*    slider = m_canvas->get_gcode_viewer().get_layers_slider();
+    // Down to the first layer and back up, as dragging the top of the layer slider or the playhead does.
+    GCodeViewer& viewer = m_canvas->get_gcode_viewer();
     const double t      = double(pass_frame) / double(PASS_FRAMES);
-    const int    span   = slider->GetMaxValue() - slider->GetMinValue();
-    slider->SetHigherValue(slider->GetMinValue() + int(std::lround(span * std::abs(1.0 - 2.0 * t))));
+    const size_t count = viewer.layers_count();
+    if (count == 0)
+        return;
+    viewer.show_up_to_layer(size_t(std::lround(double(count - 1) * std::abs(1.0 - 2.0 * t))));
 }
 
 void SceneBenchmarkDialog::set_status(const wxString& status)

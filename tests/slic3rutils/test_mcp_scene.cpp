@@ -854,7 +854,7 @@ TEST_CASE("view_set takes the display switches, the sidebar, and the Preview's l
     REQUIRE(view != nullptr);
     const json& properties = view->input_schema.at("properties");
     for (const char* name : {"sidebar_collapsed", "legend_collapsed", "gcode_window", "labels", "overhangs", "outline", "wireframe",
-                             "gridlines", "axes", "navigator"}) {
+                             "gridlines", "axes"}) {
         INFO(name);
         REQUIRE(properties.contains(name));
         CHECK(properties.at(name).at("type") == "boolean");

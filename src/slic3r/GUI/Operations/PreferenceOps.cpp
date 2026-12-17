@@ -339,6 +339,11 @@ std::vector<Preference> build_table()
                 "Last used: the view type you selected last.\n"
                 "Any other value always opens that view type.\n"
                 "You can still switch the view type in the preview afterwards.")});
+    t.choice("preview_navigation", L("Preview navigation"), {{"classic", L("Classic")}, {"timeline", L("Timeline")}},
+             {L("How to move through the sliced preview.\n"
+                "Classic: the layer slider on the right and the move slider at the bottom.\n"
+                "Timeline: one bar at the bottom on the print-time axis, with an overview of the whole print, a zoomed ribbon around the "
+                "current move, playback of the print and the marks of the layers.")});
     t.choice("preview_reduced_detail_mode", L("Simplify preview while dragging"),
              {{"off", L("Off")}, {"solid", L("Solid model")}, {"shell", L("Shell only")}},
              {L("What the sliced preview draws while you drag the camera or a preview slider, or zoom with the mouse wheel, so that large "
@@ -844,6 +849,11 @@ void apply_preference(const std::string& key)
         // ORCA: apply the new brightness immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
             canvas->get_gcode_viewer().set_dim_previous_layers_brightness(0.01f * std::atoi(config.get(key).c_str()));
+            redraw_preview(*canvas);
+        }
+    } else if (key == "preview_navigation") {
+        if (GLCanvas3D* canvas = preview_canvas()) {
+            canvas->get_gcode_viewer().apply_slider_style();
             redraw_preview(*canvas);
         }
     } else if (key == "preview_reduced_detail_mode") {

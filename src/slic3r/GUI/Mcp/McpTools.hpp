@@ -669,7 +669,7 @@ nlohmann::json preferences_settings(const AppConfig& config, const std::vector<O
 // What view_set sets outside the Design tab, as app_state's view gives it, under the names of view_set's arguments so
 // that it can be passed back: sidebar_collapsed and sidebar_width (pixels), legend_collapsed and gcode_window, the 3D
 // camera's projection (perspective or orthographic), the section view of Prepare and the Preview ({on}), and the display
-// switches labels, overhangs, outline, wireframe, gridlines, axes and navigator. UI thread.
+// switches labels, overhangs, outline, wireframe, gridlines and axes. UI thread.
 nlohmann::json view_state(Plater& plater);
 
 // The page of the main window's notebook that view_set's `tab` names, of `pages`, the notebook's page ids: the page

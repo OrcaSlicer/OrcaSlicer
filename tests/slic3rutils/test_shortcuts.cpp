@@ -474,3 +474,39 @@ TEST_CASE("Unreadable config entries fall back to the default binding", "[Shortc
     CHECK_FALSE(registry.is_customized(Shortcut::Arrange));
     CHECK(registry.lookup(ShortcutContext::Plater, { 'A' }) == Shortcut::Arrange);
 }
+
+TEST_CASE("The timeline plays on P and sets the start of the shown layers on Shift+I, without taking Space or I", "[Shortcuts]")
+{
+    const ShortcutRegistry registry;
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'P' }) == Shortcut::TimelinePlay);
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'I', wxMOD_SHIFT }) == Shortcut::TimelineSetIn);
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'I', wxMOD_ALT | wxMOD_SHIFT }) == Shortcut::TimelineResetIn);
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'I' }) == Shortcut::ZoomIn);
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'L' }) == Shortcut::ToggleOneLayerMode);
+    CHECK(registry.lookup(ShortcutContext::Plater, KeyChord{ 'P' }) == Shortcut::GizmoSeam);
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ WXK_SPACE }) != Shortcut::TimelinePlay);
+}
+
+TEST_CASE("A key the user also bound in the preview reaches it past the keys the classic sliders ignore", "[Shortcuts]")
+{
+    ShortcutRegistry registry;
+    registry.bind(Shortcut::ToggleGcodeWindow, KeyChord{ 'P' });
+    const std::vector<Shortcut> classic = timeline_only_shortcuts();
+
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'P' }) == Shortcut::TimelinePlay);
+    CHECK(registry.lookup(ShortcutContext::Preview, KeyChord{ 'P' }, classic) == Shortcut::ToggleGcodeWindow);
+    const std::optional<ShortcutRegistry::Match> match = registry.match(ShortcutContext::Preview, KeyChord{ 'P' }, classic);
+    REQUIRE(match.has_value());
+    CHECK(match->shortcut == Shortcut::ToggleGcodeWindow);
+}
+
+TEST_CASE("The classic sliders are the preview's navigation until the timeline is chosen", "[Shortcuts]")
+{
+    AppConfig config;
+    config.set("preview_navigation", "classic");
+    CHECK(classic_preview_navigation(config));
+    config.set("preview_navigation", "timeline");
+    CHECK_FALSE(classic_preview_navigation(config));
+    for (const Shortcut shortcut : timeline_only_shortcuts())
+        CHECK((shortcut_info(shortcut).contexts & context_bit(ShortcutContext::Preview)) != 0);
+}

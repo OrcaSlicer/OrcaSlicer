@@ -281,7 +281,7 @@ double Camera::get_fov() const
 
 void Camera::set_viewport(int x, int y, unsigned int w, unsigned int h)
 {
-    m_viewport = { 0, 0, int(w), int(h) };
+    m_viewport = { x, y, int(w), int(h) };
 }
 
 void Camera::apply_viewport() const

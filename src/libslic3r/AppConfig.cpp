@@ -224,6 +224,9 @@ void AppConfig::set_defaults()
     if (get("seq_top_layer_only").empty())
         set("seq_top_layer_only", "1");
 
+    if (get("preview_navigation") != "timeline")
+        set("preview_navigation", "classic");
+
     // what the preview draws while the user drags it
     {
         const std::string mode = get("preview_reduced_detail_mode");
@@ -265,6 +268,9 @@ void AppConfig::set_defaults()
     // picked last, any other value is a fixed view type name, see GCodeViewer::view_type_to_config_name().
     if (get("preview_default_view_type").empty())
         set("preview_default_view_type", "auto");
+    // The print summary panel took over the Summary view, so a saved Summary opens as Filament.
+    else if (get("preview_default_view_type") == "summary")
+        set("preview_default_view_type", "color_print");
 
     if (get("filaments_area_preferred_count").empty())
         set("filaments_area_preferred_count", "10");
@@ -406,9 +412,10 @@ void AppConfig::set_defaults()
 
     if (get("show_gcode_window").empty())
         set_bool("show_gcode_window", true);
-
-    if (get("show_3d_navigator").empty())
-        set_bool("show_3d_navigator", true);
+    if (get("show_legend").empty())
+        set_bool("show_legend", true);
+    if (get("show_print_summary").empty())
+        set_bool("show_print_summary", true);
 
     // Show the one-time "Filament Track Switch is ready" tip until it has been seen once.
     if (get("show_fila_switch_tips").empty())
@@ -552,10 +559,6 @@ void AppConfig::set_defaults()
 
     if (get("auto_calculate_flush").empty()){
         set("auto_calculate_flush","all");
-    }
-
-    if (get("show_canvas_zoom_button").empty()) {
-        set_bool("show_canvas_zoom_button", true);
     }
 
     if (get("remember_printer_config").empty()) {

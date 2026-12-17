@@ -2,6 +2,8 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Layer.hpp"
 #include "IMSlider.hpp"
+#include "PreviewTimeline.hpp"
+#include "TimelineModel.hpp"
 #include "GUI_Preview.hpp"
 #include "GUI_App.hpp"
 #include <wx/slider.h>
@@ -18,9 +20,11 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cassert>
+#include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include <cmath>
+#include <optional>
 #include <cstdint>
 #if ENABLE_OPENGL_AUTO_AA_SAMPLES
 #include "GUI_Init.hpp"
@@ -383,10 +387,15 @@ void Preview::refresh_belt_view()
     IMSlider *layers_slider = m_canvas->get_gcode_viewer().get_layers_slider();
     const int lower  = layers_slider->GetLowerValue();
     const int higher = layers_slider->GetHigherValue();
+    PreviewTimeline& timeline = m_canvas->get_gcode_viewer().timeline();
+    const size_t     in       = timeline.in_layer();
+    const size_t     top      = timeline.playhead_layer();
     m_loaded_print = nullptr;
     load_print(true /*keep_z_range*/, m_only_gcode);
     if (higher <= layers_slider->GetMaxValue())
         layers_slider->SetSelectionSpan(lower, higher);
+    if (top < timeline.layers_count())
+        timeline.set_range(in, top);
 }
 
 //BBS: always load shell at preview
@@ -539,8 +548,12 @@ void Preview::update_layers_slider_mode()
         }
     }
 
-    IMSlider *m_layers_slider = m_canvas->get_gcode_viewer().get_layers_slider();
-    m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder, can_change_color);
+    const CustomGCode::Mode mode = !one_extruder_printed_model ? CustomGCode::MultiExtruder :
+                                   only_extruder < 0            ? CustomGCode::SingleExtruder :
+                                                                  CustomGCode::MultiAsSingle;
+    const bool spiral_vase = wxGetApp().preset_bundle->prints.get_edited_preset().config.opt_bool("spiral_mode");
+    m_canvas->get_gcode_viewer().timeline().marks().set_mode(mode, only_extruder, can_change_color, spiral_vase);
+    m_canvas->get_gcode_viewer().get_layers_slider()->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder, can_change_color);
 }
 
 void Preview::update_layers_slider(const std::vector<double>& layers_z, bool keep_z_range)
@@ -559,6 +572,15 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     bool snap_to_min = force_sliders_full_range || m_layers_slider->is_lower_at_min();
     bool snap_to_max = force_sliders_full_range || m_layers_slider->is_higher_at_max();
 
+    PreviewTimeline& timeline = m_canvas->get_gcode_viewer().timeline();
+    const std::optional<TimelineAnchor> previous = timeline.previous_anchor();
+    const bool  from_file = !wxGetApp().is_editor() || wxGetApp().plater()->only_gcode_mode();
+    const std::string source = std::to_string(wxGetApp().plater()->get_partplate_list().get_curr_plate_index()) +
+                               (from_file ? "|" + m_gcode_result->filename : std::string());
+    bool show_all = timeline.set_source(source) || !previous.has_value();
+    if (!keep_z_range)
+        show_all |= layers_z.empty() || std::abs(layers_z.back() - double(timeline.previous_top_z())) > epsilon();
+
     // Detect and set manipulation mode for double slider
     update_layers_slider_mode();
 
@@ -574,7 +596,8 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     check_layers_slider_values(ticks_info_from_curr_plate.gcodes, layers_z);
 
     // first of all update extruder colors to avoid crash, when we are switching printer preset from MM to SM
-    m_layers_slider->SetExtruderColors(plater->get_extruder_colors_from_plater_config(wxGetApp().is_editor() ? nullptr : m_gcode_result));
+    const std::vector<std::string> extruder_colors = plater->get_extruder_colors_from_plater_config(wxGetApp().is_editor() ? nullptr : m_gcode_result);
+    m_layers_slider->SetExtruderColors(extruder_colors);
     m_layers_slider->SetSliderValues(layers_z);
     assert(m_layers_slider->GetMinValue() == 0);
     m_layers_slider->SetMaxValue(layers_z.empty() ? 0 : layers_z.size() - 1);
@@ -638,6 +661,20 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
             if (i < min_solid_height) continue;
         }
     }
+
+    TimelineMarks&            marks   = timeline.marks();
+    const DynamicPrintConfig& printer = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+    marks.set_extruder_colors(extruder_colors);
+    marks.set_layers_z(layers_z);
+    marks.set_sequential(sequential_print);
+    marks.set_gcodes(printer.opt_string("machine_pause_gcode"), printer.opt_string("template_custom_gcode"));
+    marks.set(ticks_info_from_curr_plate, plater->only_gcode_mode() || plater->using_exported_file());
+    // Both views drop the marks a print cannot take; only the shown one reports it.
+    if (m_canvas->get_gcode_viewer().classic_sliders())
+        marks.take_change();
+    else
+        m_layers_slider->reset_post_tick_event();
+    timeline.restore(show_all ? TimelineAnchor{} : *previous);
 }
 
 //BBS: add only gcode mode
