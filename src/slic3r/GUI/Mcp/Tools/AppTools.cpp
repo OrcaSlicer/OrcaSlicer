@@ -60,6 +60,7 @@
 #include <wx/string.h>
 
 #include <boost/filesystem/path.hpp>
+#include <boost/nowide/convert.hpp>
 #include <boost/nowide/fstream.hpp>
 
 #include <nlohmann/json.hpp>
@@ -69,6 +70,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <cwctype>
 #include <deque>
 #include <functional>
 #include <initializer_list>
@@ -741,9 +743,9 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "app_notify", L("Show a notification"),
         "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or "
         "under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until "
-        "closed, by the `Close` button `widget_list` lists in the notification's window. The same text again moves the open "
-        "notification to the end of the list instead of adding one, and it keeps its level. `app_state.notifications` lists "
-        "it. Reply: shown, the text, and level, the one it shows.",
+        "closed, by the `Close` button `widget_list` lists in the notification's window. The same text again, spaces aside, "
+        "moves the open notification to the end of the list instead of adding one; it keeps its level, and "
+        "`app_state.notifications` its first text. Reply: shown and level, as `app_state.notifications` lists them.",
         object_schema({{"text", prop("string", "What the notification says.")},
                        {"level", enum_prop({"info", "warning", "error"}, "How it looks and whether it fades (default info).")}},
                       {"text"}),
@@ -752,7 +754,7 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
             const std::string level = args.value("level", "info");
             if (text.find_first_not_of(" \t\r\n") == std::string::npos)
                 throw ToolFailure("text is empty: give what the notification says");
-            const json shown_level = ctx.run_ui([&]() -> json {
+            const json shown = ctx.run_ui([&]() -> json {
                 Plater& plater = ui_plater();
                 using Level    = NotificationManager::NotificationLevel;
                 const Level shown = level == "error" ? Level::ErrorNotificationLevel :
@@ -761,14 +763,20 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
                 notifications.push_notification(NotificationType::CustomNotification, shown, text);
                 if (GLCanvas3D* canvas = plater.get_current_canvas3D())
                     canvas->set_as_dirty();
-                // Reads the level back, since the same text already open keeps its own.
+                // Reads back the open notification compare_text() matches, which ignores spaces, since it keeps its own
+                // level and listed text.
+                const auto squeezed = [](const std::string& s) {
+                    std::wstring w = boost::nowide::widen(s);
+                    w.erase(std::remove_if(w.begin(), w.end(), ::iswspace), w.end());
+                    return w;
+                };
                 const std::vector<NotificationSummary> open = notifications.summaries();
                 const auto it = std::find_if(open.rbegin(), open.rend(), [&](const NotificationSummary& n) {
-                    return n.type == int(NotificationType::CustomNotification) && n.text == text;
+                    return n.type == int(NotificationType::CustomNotification) && squeezed(n.text) == squeezed(text);
                 });
-                return it != open.rend() ? it->level : level;
+                return it != open.rend() ? json{{"shown", it->text}, {"level", it->level}} : json{{"shown", text}, {"level", level}};
             });
-            return ToolResult::ok(json{{"shown", text}, {"level", shown_level}});
+            return ToolResult::ok(shown);
         }));
 
     NativeCommand cancel = mutate_tool(

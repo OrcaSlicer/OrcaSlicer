@@ -428,7 +428,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   items a view does not offer (Overhangs in the Preview) read `[disabled]`. `widget_set_value` on an item clicks it
   when its state differs and reads the state back a frame later, since the menu reads an item's state before it acts
   on the click. The two dragging items of the Preview menu change in a call the app queues, so
-  `widget_set_value` reads an item that has not changed yet once more after the queue's calls have run. The layers and moves sliders list as the sliders `Layers`, whose
+  `widget_set_value` keeps reading an item that has not changed until it does or the app has nothing queued, for up to 2 s. The layers and moves sliders list as the sliders `Layers`, whose
   value is the shown range `first-last` (1-based, as `app_state.preview.layers`), and `Moves`, whose value is the
   number its label shows; they take no typed value: `view_set` sets them, or `mouse_gesture` drags them.
 - **Gizmos.** A `gizmo` locator takes the name `app_state.gizmo` gives, or the English title of its toolbar button
@@ -492,7 +492,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `undo`, `redo` | `history` | project, design; left out, the Design tab's while it is shown, else the project's |
 | `app_wait` | `for` | ready, idle, dialog, no_dialog, job |
 | `app_open_web_page` | `page` | wiki, youtube, plugin_hub |
-| `app_notify` | `level` | info, which fades about 10 s after it shows; warning, error, which stay until closed; left out, info. Text already shown keeps its level, which the reply gives |
+| `app_notify` | `level` | info, which fades about 10 s after it shows; warning, error, which stay until closed; left out, info. Text already shown, spaces aside, keeps its level and its listed text, which the reply gives |
 | `project_export` | `format` | gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; left out, the path's extension says which |
 | `object_add_primitive`, `part_add` | `shape` | cube, cylinder, sphere, cone, disc, torus |
 | `object_add_handy_model` | `model` | orca_cube, orcasliced_combo, orca_badge, orca_tolerance_test, 3dbenchy, cali_cat, autodesk_fdm_test, voron_cube, stanford_bunny, orca_string_hell |
@@ -1004,8 +1004,8 @@ set as it is):
   at the new top layer's last move, so `view_set` takes `moves` in a call without the fields that change what the
   Preview shows (the layers, `one_layer`, `view_type`, `legend`, `time_mode`, `belt_raw_gcode`). A refused `moves` leaves
   the slider where it was, though the call still shows the Preview;
-  `one_layer`, as the Preview toolbar's button, is set before the layers. Both need the Preview's toolpaths, except
-  `one_layer` false. A refused Preview field leaves the others as they were. `belt_raw_gcode` is null, and refused
+  `one_layer`, as the Preview toolbar's button, is set before the layers. Both need the toolpaths of the plate
+  selected, except `one_layer` false. A refused Preview field leaves the others as they were. `belt_raw_gcode` is null, and refused
   by `view_set`, unless the Preview shows a belt printer's G-code; `idex_toolhead`, the View menu's Show IDEX/IQEX Toolhead, is an app setting that only an IDEX or
   IQEX printer's Preview draws. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
   it picks is also saved as the "Last used" preview default (`preview_last_view_type`), and before a slice it only

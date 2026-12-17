@@ -1296,11 +1296,17 @@ void register_gui_tools(CommandCatalog& catalog)
                 return runtime.inspector().input(t, args["value"], arg_bool(args, "submit", true));
             });
             if (out.contains("awaiting")) {
-                // An item that acts in a CallAfter() changes once that has run, and this second call to the UI thread
-                // runs after it.
-                const bool want = out["awaiting"].get<bool>();
-                const bool now  = ctx.run_ui([&] { return json(runtime.inspector().imgui_checked(runtime.inspector().resolve(args["target"]))); })
-                                     .get<bool>();
+                // An item that acts in a CallAfter() changes once that has run, and wx can run a read queued on the app
+                // before that CallAfter, since wx empties one handler's queue before the next one's.
+                const bool want   = out["awaiting"].get<bool>();
+                const json result = poll_until(
+                    ctx,
+                    [&] {
+                        const bool now = runtime.inspector().imgui_checked(runtime.inspector().resolve(args["target"]));
+                        return now == want || wxTheApp == nullptr || !wxTheApp->HasPendingEvents() ? json(now) : json();
+                    },
+                    std::chrono::seconds(2), std::chrono::milliseconds(10));
+                const bool now = result.is_null() ? !want : result.get<bool>();
                 if (now != want)
                     throw ToolFailure("\"" + label + "\" is still " + (now ? "on" : "off") + " after a click");
                 out = {{"checked", now}};

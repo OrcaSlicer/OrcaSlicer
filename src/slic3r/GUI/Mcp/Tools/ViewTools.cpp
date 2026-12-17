@@ -63,6 +63,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <limits>
@@ -1035,6 +1036,10 @@ void register_view_tools(CommandCatalog& catalog)
                     if ((args.contains("legend") || args.contains("time_mode") || one_layer_on || args.contains("moves")) &&
                         !viewer.has_data())
                         throw ToolFailure("legend, time_mode, one_layer true and moves need the Preview's toolpaths; slice first");
+                    // The viewer keeps the last plate's toolpaths while an unsliced plate is selected.
+                    if (one_layer_on || args.contains("moves"))
+                        if (const Ops::Outcome<int> count = Ops::layer_count(); !count)
+                            throw refused(count.refusal());
                     // Keeps a refused moves from leaving the other fields applied.
                     if (args.contains("moves"))
                         for (const char* changes : {"layer", "layer_range", "layer_z", "layer_percent", "one_layer", "view_type",
@@ -1122,11 +1127,11 @@ void register_view_tools(CommandCatalog& catalog)
                         // Applies a layer change not drawn yet, so the moves slider's range is the top layer's.
                         canvas->apply_gcode_sliders();
                         IMSlider* moves = viewer.get_moves_slider();
-                        const int to    = args["moves"].get<int>();
-                        if (to > moves->GetMaxValue())
+                        const std::uint64_t to = args["moves"].get<std::uint64_t>();
+                        if (to > std::uint64_t(moves->GetMaxValue()))
                             throw ToolFailure("moves " + std::to_string(to) + " is past the top layer's last move, " +
                                               std::to_string(moves->GetMaxValue()));
-                        moves->SetHigherValue(to);
+                        moves->SetHigherValue(int(to));
                         moves->set_as_dirty();
                         canvas->apply_gcode_sliders();
                         done["moves"] = {moves->GetHigherValue(), moves->GetMaxValue() + 1};

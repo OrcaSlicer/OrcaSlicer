@@ -30,6 +30,7 @@ BASELINE_VIEW = {"gridlines": True, "axes": True, "navigator": True, "gcode_wind
                  "one_layer": False, "idex_toolhead": True}
 LAYERS = 125  # the Add Cube action's 25 mm cube at 0.2 mm layers
 NOTICE = "Canvas toolbar test notice"
+SPACED = NOTICE.replace(" ", "  ", 1)
 
 # One widget_list line: [ref] kind "label" = "value" (class) name=... [flags] @x,y wxh
 LINE = re.compile(r'^ *\[(?P<ref>[^\]]*)\] (?P<kind>\w+)(?: "(?P<label>.*?)")?(?: = "(?P<value>.*?)")?'
@@ -354,16 +355,43 @@ def main():
             t.equal(f"{s} 22: the layers after {field}", preview()["layers"], [1, 60])
         # 23
         run(client, "app_notify", text=NOTICE, level="warning")
-        reply = run(client, "app_notify", text=NOTICE, level="error")
+        reply = run(client, "app_notify", text=SPACED, level="error")
         t.equal(f"{s} 23: the reply", reply, {"shown": NOTICE, "level": "warning"})
         t.equal(f"{s} 23: app_state", notices(), [{"text": NOTICE, "level": "warning"}])
-        label = next((w for w, n in windows().items() if w.startswith("!!Ntfctn") and NOTICE in n["texts"]), None)
+        t.equal(f"{s} 23: no notice with the spaced text",
+                [n for n in client.call("app_state")["notifications"] if n["text"] == SPACED], [])
+        # The notification draws the text shown last.
+        label = next((w for w, n in windows().items() if w.startswith("!!Ntfctn") and SPACED in n["texts"]), None)
+        t.check(f"{s} 23: its window", label is not None)
         click({"imgui_name": "Close", "window": label})
         try:
             until(lambda: notices() == [], "the notice is closed")
             t.check(f"{s} 23: the notice is closed", True)
         except TimeoutError as e:
             t.check(f"{s} 23: the notice is closed", False, str(e))
+        def at_last_move(name):
+            moves = preview().get("moves") or [None, None]
+            t.check(name, isinstance(moves[1], int) and moves[0] == moves[1] - 1, moves)
+
+        # 24
+        t.refused(f"{s} 24: moves past an int", lambda: client.call("view_set", moves=4294967296),
+                  words="past the top layer's last move")
+        at_last_move(f"{s} 24: the moves")
+        # 25
+        run(client, "view_set", tab="prepare")
+        run(client, "plate_add")
+        t.equal(f"{s} 25: the new plate selected", client.call("app_state")["plates"], {"count": 2, "current": 1})
+        # On the Prepare tab, so the Preview keeps plate 0's toolpaths.
+        for field in ({"moves": 0}, {"one_layer": True}):
+            t.refused(f"{s} 25: {field} on an unsliced plate", lambda: client.call("view_set", tab="prepare", **field),
+                      code="no_layers")
+        t.equal(f"{s} 25: no preview", client.call("app_state").get("preview"), None)
+        run(client, "plate_select", plate=0)
+        run(client, "plate_delete", plate=1)
+        t.equal(f"{s} 25: the one plate", client.call("app_state")["plates"], {"count": 1, "current": 0})
+        t.equal(f"{s} 25: plate 0's layers", preview().get("layers"), [1, 60])
+        at_last_move(f"{s} 25: plate 0's moves")
+        t.equal(f"{s} 25: one layer mode off", view()["one_layer"], False)
 
     wait(client, "ready", 50)
     t.scenario("Prepare's toolbar and menu", prepare)

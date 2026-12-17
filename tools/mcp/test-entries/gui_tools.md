@@ -377,9 +377,11 @@ moves sliders with the values they show. Each menu item reads as a checkbox whos
 one reads `[disabled]`, and the two popups list under their names. Each control is clicked by its ref, or by a locator
 with the popup's name as its `window`, and the click is read back through `app_state.view` or `app_state.preview`,
 and the item's state through a second listing. It also checks `view_set`'s `one_layer`, `moves`, `idex_toolhead` and
-`belt_raw_gcode` and what `app_state` reads of them, and that a `view_set` refused for one field changes none; and
-`app_notify`, with the Preview menu drawn over the notification it shows, the notification closed by its `Close`
-button, and the level a repeated text keeps.
+`belt_raw_gcode` and what `app_state` reads of them, that a `view_set` refused for one field changes none, and that
+`one_layer` and `moves` are refused for an unsliced plate while the Preview still holds another plate's toolpaths,
+and a `moves` past an int's range is refused; and `app_notify`, with the Preview menu drawn over the notification it
+shows, the notification closed by its `Close` button, and the level an open notification keeps, with the text
+`app_state` keeps for it, when the same text but for its spaces is shown again.
 
 **Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
 filaments: [GENERIC_PLA]}`: neither IDEX nor a belt printer. It reads back the baseline's values its checks depend on:
@@ -391,8 +393,8 @@ Dim lower layers show. The Preview scenario starts with `start(c)` again, adds t
 "Uniform scale" auto-answer rule (OK) registered, deselects it (`object_select {none: true}`), since a selected
 object's info notification stays as long as it is selected, and slices it with `plate_slice`.
 
-**Leaves:** The Preview shown, at layers 1 to 60 of the cube's 125, one layer mode off, the section view off and its
-panel closed, with no menu and no notification of its own open: each scenario closes its menus
+**Leaves:** Prepare shown, with the one plate, whose Preview is at layers 1 to 60 of the cube's 125; one layer mode
+off, the section view off and its panel closed, with no menu and no notification of its own open: each scenario closes its menus
 with a click on empty canvas. The display switches as the baseline has them, each one the test turns off turned on
 again. The "Uniform scale" auto-answer rule, which the next `start()` clears.
 
@@ -405,7 +407,8 @@ items in order: `3D Navigator`, `Zoom button`, `Axes`, `Gridlines`, `Overhangs`,
 `Realistic View`, `Perspective`, `Focus mode`, `Center of mass`, `Labels`. `FIXED` is the items whose state the
 baseline fixes, with it: `3D Navigator`, `Axes`, `Gridlines` and `Perspective` checked; `Overhangs`, `Outline`,
 `Wireframe` and `Labels` unchecked. `NOTICE` is the text `Canvas toolbar test notice`, which nothing else shows. `notices(c)` gives the `text` and
-`level` of each `app_state.notifications` entry whose text is `NOTICE`. `panel(c)` is whether any window of `windows(c)`
+`level` of each `app_state.notifications` entry whose text is `NOTICE`. `SPACED` is `NOTICE` with its first space
+doubled. `panel(c)` is whether any window of `windows(c)`
 lists `Follow camera`, the section view panel's checkbox. `windows(c)` also gives each window's
 rectangle and its texts. `CLOSE` is `mouse_gesture {action: "click", x: 800, y: 150}` on the canvas shown,
 empty space above the bed: a pixel given as `x`/`y` is not refused for the open popup, as a point given as `at` is.
@@ -462,10 +465,13 @@ keep the range an earlier one showed. The start is checked:
 | 20 | `widget_click {target: {imgui_name: "Close", window: "!!Ntfctn<n>"}}` | `notices(c)` `[]`, waited for with `until()` for up to 30 s |
 | 21 | `app_notify {text: " "}`, then `app_notify {text: "\t\r\n"}` | both refused with "text is empty"; `notices(c)` `[]` |
 | 22 | `view_set {one_layer: true}` with, in turn, `legend: {"No such feature": false}`, `layer_range: [1]` and `layer_z: 1000` | refused with "Unknown legend item", "layer_range must be [first, last]" and "is above the top layer"; after each, `view(c).one_layer` false and `preview(c).layers` [1, 60]: a call refused for one field changes none, though `one_layer` comes first among the changes |
-| 23 | `app_notify {text: NOTICE, level: "warning"}`, then `app_notify {text: NOTICE, level: "error"}`, then `widget_click {target: {imgui_name: "Close", window: <its window>}}` | the second reply `shown` NOTICE, `level` `warning`; `notices(c)` exactly `[{text: NOTICE, level: "warning"}]` before the click: the open notification keeps its level, and the reply gives it; then `notices(c)` `[]`, waited for with `until()` for up to 30 s |
+| 23 | `app_notify {text: NOTICE, level: "warning"}`, then `app_notify {text: SPACED, level: "error"}`, then `widget_click {target: {imgui_name: "Close", window: <its window>}}` | the second reply `shown` NOTICE, `level` `warning`; before the click, `notices(c)` exactly `[{text: NOTICE, level: "warning"}]` and no `app_state.notifications` entry has the text SPACED: the open notification, whose text matches but for the spaces, keeps its level and `app_state` its first text, which the reply gives, and one `!!Ntfctn<n>` window's texts hold SPACED, the text shown last, which is the window the click names; then `notices(c)` `[]`, waited for with `until()` for up to 30 s |
+| 24 | `view_set {moves: 4294967296}` | refused with "past the top layer's last move"; `preview(c).moves[0]` is `moves[1] - 1`, where step 6 left it: a count past an int's range is refused, not wrapped to 0 |
+| 25 | `view_set {tab: "prepare"}`, `plate_add`, which selects the new plate, then `view_set {tab: "prepare", moves: 0}` and `view_set {tab: "prepare", one_layer: true}`, then `plate_select {plate: 0}` and `plate_delete {plate: 1}` | after `plate_add`, `app_state.plates` count 2, current 1; both refused with the code `no_layers`, and `preview(c)` None; at the end, `app_state.plates` count 1, current 0, `preview(c).layers` [1, 60], `preview(c).moves[0]` is `moves[1] - 1` and `view(c).one_layer` false: plate 0's toolpaths, which the Preview still holds, are left alone. `tab: "prepare"` keeps the Preview from loading plate 1, which would drop plate 0's toolpaths |
 
 **Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception. A listing is read after each step's call
-returns: `widget_list` draws the canvas first, so it lists what the step left. Each refusal is asserted by its words.
+returns: `widget_list` draws the canvas first, so it lists what the step left. Each refusal is asserted by its words,
+and step 25's by their code.
 
 **Not checked:**
 - The items whose state the baseline does not fix: `X-Ray`, `Realistic View`, `Focus mode` and `Center of mass`, and
@@ -481,7 +487,8 @@ returns: `widget_list` draws the canvas first, so it lists what the step left. E
   call, refused, is left out of a recording: every item here takes the state asked for.
 - The other refusals that come before `one_layer`: `time_mode: "silent"` on a print without a silent-mode estimate,
   which depends on the printer's estimates, and "Unknown view_type", which the schema's enum refuses first.
-- That step 18's reply comes from a second read and not a wait: both pass it.
+- That step 18's reply comes from a second read and not a wait: both pass it. Nor a dragging item clicked while other
+  events wait in the app's queue, whose read waits for them: nothing here fills the queue.
 - The toolbars' and menus' window names in a translated app: the test runs in English, where the shown titles and
   the names are the same.
 - `Show raw G-code` and `Toolhead`, the items a belt and an IDEX printer add, and `belt_raw_gcode` set: they need those
