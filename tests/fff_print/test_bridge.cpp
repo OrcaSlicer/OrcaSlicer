@@ -18,6 +18,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
+#include "libslic3r/Polyline.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Surface.hpp"
@@ -139,6 +140,19 @@ void roofed_frame(Print &print, const DynamicPrintConfig &bridge_config, bool wi
         { "top_shell_layers",              3 },
         { "enable_support",                false },
     });
+    config.apply(bridge_config);
+    init_and_process_print({ mesh }, print, config);
+}
+
+// A 2mm high disc of 18mm radius on a 5mm high post of 5mm radius, with edges as coarse as those of most models.
+void cap_on_a_post(Print &print, const DynamicPrintConfig &bridge_config)
+{
+    TriangleMesh mesh = make_cylinder(5., 5., 2. * PI / 96.);
+    TriangleMesh cap  = make_cylinder(18., 2., 2. * PI / 96.);
+    cap.translate(0.f, 0.f, 5.f);
+    mesh.merge(cap);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "layer_height", 0.2 }, { "initial_layer_print_height", 0.2 }, { "wall_loops", 2 }, { "enable_support", false } });
     config.apply(bridge_config);
     init_and_process_print({ mesh }, print, config);
 }
@@ -607,7 +621,7 @@ TEST_CASE("The bridge fill settings change only the external bridges", "[Bridge]
 TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridge]")
 {
     const char  *pattern = GENERATE("wave", "wavezigzag");
-    const char  *shape   = GENERATE("cantilever", "frame", "frame with a hole");
+    const char  *shape   = GENERATE("cantilever", "frame", "frame with a hole", "cap");
     const double density = GENERATE(100., 125.);
     CAPTURE(pattern, shape, density);
 
@@ -617,6 +631,8 @@ TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridg
     Model model;
     if (std::string(shape) == "cantilever")
         cantilever(print, model, config);
+    else if (std::string(shape) == "cap")
+        cap_on_a_post(print, config);
     else
         roofed_frame(print, config, std::string(shape) != "frame");
     const LayerRegion *deck = roof_region(print);
@@ -756,6 +772,31 @@ TEST_CASE("Waves print at their share of the external bridge speed", "[Bridge]")
         CHECK_THAT(full, Catch::Matchers::WithinAbs(40., 0.01));
         CHECK_THAT(bridge_speed("rectilinear", "50%"), Catch::Matchers::WithinAbs(40., 0.01));
     }
+}
+
+TEST_CASE("The waves of a straight ledge are straight lines", "[Bridge]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "wall_generator", wall_generator } });
+    Print print;
+    Model model;
+    cantilever(print, model, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    // The ledge reaches out along X, so its lines run along Y, from wall to wall.
+    size_t lines = 0;
+    for_each_extrusion_path(deck->fills, [&lines](const ExtrusionPath &path) {
+        if (path.role() != erBridgeInfill)
+            return;
+        const BoundingBox box = get_extents(path.polyline.to_polyline());
+        CHECK(unscale<double>(box.size().x()) < 0.02);
+        CHECK(unscale<double>(box.size().y()) > 17.);
+        ++ lines;
+    });
+    CHECK(lines > 50);
 }
 
 TEST_CASE("Retractions do not wipe over the lines of a wave", "[Bridge]")

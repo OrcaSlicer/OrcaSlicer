@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "FillBase.hpp"
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
@@ -41,11 +42,18 @@ void FillWave::_fill_surface_single(const FillParams              &params,
     // The edges of the surface are no front: there is a wall beside them.
     const Polygons inside        = offset(expolygon, -float(touching));
 
-    // The waves start from the edges that rest on the layer below, or from all of them if none does.
-    Polylines front = to_polylines(expolygon);
+    // The parts in the air and on the layer below. Slivers of air count as held only beside the support, never out in the air.
+    const BoundingBox bbox = get_extents(surface);
+    Polygons          lower;
     if (this->lower_slices != nullptr)
-        if (Polylines supported = intersection_pl(front, *this->lower_slices); ! supported.empty())
-            front = std::move(supported);
+        lower = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->lower_slices, bbox.inflated(distance));
+    const float    sliver = float(0.25 * distance);
+    const Polygons air    = opening(diff(surface, lower), sliver);
+    const Polygons held   = diff(intersection(offset(intersection(surface, lower), sliver), surface), air);
+    // What the waves cover up to a distance from the edge of the support, which is negative over the support.
+    auto covered_up_to = [&](double reach) {
+        return reach > 0. ? intersection(offset(held, float(reach), jtRound, arc_tolerance), surface) : diff(held, offset(air, float(-reach)));
+    };
 
     Polylines  lines;
     Polylines  fronts;
@@ -90,15 +98,30 @@ void FillWave::_fill_surface_single(const FillParams              &params,
         }
     };
 
-    Polygons covered = intersection(offset(front, float(touching), jtRound, arc_tolerance, etOpenRound), surface);
+    const double min_growth = 0.05 * distance * distance;
+    Polygons     covered;
+    double       reach = 0.;
+    if (area(air) > min_growth && area(held) > min_growth) {
+        // Start as far over the support as the surface goes.
+        for (double step = 0.5 * bbox.size().cast<double>().maxCoeff(); step > 0.05 * distance; step *= 0.5)
+            if (area(covered_up_to(reach - step)) > min_growth)
+                reach -= step;
+        covered = covered_up_to(reach);
+    } else {
+        // Nothing to start from, so the waves come in from the edges.
+        covered = intersection(offset(to_polylines(expolygon), float(3. * touching), jtRound, arc_tolerance, etOpenRound), surface);
+        reach   = distance;
+    }
     while (! covered.empty()) {
-        append_front(std::move(front));
-        Polygons next = intersection(offset(covered, float(distance), jtRound, arc_tolerance), surface);
-        if (area(next) < area(covered) + 0.05 * distance * distance)
-            break;
-        front = intersection_pl(to_polylines(next), inside);
+        Polylines front = intersection_pl(to_polylines(covered), inside);
         for (Polyline &piece : front)
             piece.simplify(std::min(0.05 * distance, scaled<double>(params.resolution)));
+        append_front(std::move(front));
+        // Past the edge of the support each front follows the one before it, also around holes.
+        reach += distance;
+        Polygons next = reach < distance ? covered_up_to(reach) : intersection(offset(covered, float(distance), jtRound, arc_tolerance), surface);
+        if (area(next) < area(covered) + min_growth)
+            break;
         covered = std::move(next);
     }
 
