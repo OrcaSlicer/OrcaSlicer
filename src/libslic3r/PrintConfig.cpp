@@ -2085,25 +2085,58 @@ void PrintConfigDef::init_fff_params()
                      "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\n"
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge.\n"
-                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75-87% overhang speed will be applied, limited by the bridge speed.");
+                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed.");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
 
+    def = this->add("allow_overhang_speedup", coBools);
+    def->label = L("Allow overhang speeds above wall speed");
+    def->category = L("Speed");
+    def->tooltip = L("Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, "
+                     "up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall "
+                     "print faster than it would without the overhang.\n"
+                     "Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, "
+                     "such as small perimeters or resonance avoidance, are never sped up.");
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionBoolsNullable{ false });
+
+    def = this->add("overhang_0_4_speed", coFloatsOrPercents);
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"0–10%");
+    def->category = L("Speed");
+    def->full_label = L(u8"0–10%");
     // xgettext:no-c-format, no-boost-format
-    const char *overhang_speed_tooltip = L("Speeds for walls that overhang the layer below, by how much of their line width overhangs. "
-                                           "The speed blends from the wall speed at 10% to each speed in turn, and reaches each one at the "
-                                           "top of its range.\n"
-                                           "Above 87%, the last speed holds while \"Slow down for curled perimeters\" is on. Otherwise the "
-                                           "speed blends into the external bridge speed at 100%.\n"
-                                           "A percentage is taken of the outer wall speed for outer walls, and of the inner wall speed for "
-                                           "inner walls. 0 keeps the wall speed at that point.");
+    def->tooltip = L("Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution "
+                     "plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne "
+                     "wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there "
+                     "to 10%, speed is linearly interpolated from the actual wall speed to this value. If the "
+                     "inaccuracy reaches 10%, the speed changes to this value at 10%. "
+                     "A value of 0 disables this initial interpolation. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "outer_wall_speed";
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_1_4_speed", coFloatsOrPercents);
-    def->label = "10-25%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"10–25%");
     def->category = L("Speed");
-    def->full_label = "10-25%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = L(u8"10–25%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2112,10 +2145,18 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_2_4_speed", coFloatsOrPercents);
-    def->label = "25-50%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"25–50%");
     def->category = L("Speed");
-    def->full_label = "25-50%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = L(u8"25–50%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2124,10 +2165,18 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_3_4_speed", coFloatsOrPercents);
-    def->label = "50-75%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"50–75%");
     def->category = L("Speed");
-    def->full_label = "50-75%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = L(u8"50–75%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -2136,10 +2185,22 @@ void PrintConfigDef::init_fff_params()
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
     def = this->add("overhang_4_4_speed", coFloatsOrPercents);
-    def->label = "75-87%";
+    // TRN Overhang speed setting: the range of the wall line width that is unsupported.
+    def->label = L(u8"75–100%");
     def->category = L("Speed");
-    def->full_label = "75-87%";
-    def->tooltip = overhang_speed_tooltip;
+    def->full_label = L(u8"75–100%");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip = L("Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, "
+                     "speed is linearly interpolated from the preceding control point to this value. "
+                     "With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% "
+                     "to the external bridge speed at 100%; the bridge target is limited to the original path speed. "
+                     "With it enabled, this value is used throughout the 87% to 100% range, except that a value above "
+                     "the wall speed falls back to the original path speed at 100%. "
+                     "A value of 0 uses the wall speed at this control point, subject to existing speed limits. "
+                     "Adjacent targets can still change the speed between control points. "
+                     "Values in % are relative to the reference wall speed. Targets above it print faster only with "
+                     "Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and "
+                     "curled-perimeter slowdown.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
@@ -8827,7 +8888,7 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("wipe_tower_filament", coInt);
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
-    def->label = L("Wipe tower");
+    def->label = L("Prime tower");
     def->category = L("Extruders");
     def->tooltip = L("The extruder to use when printing perimeter of the wipe tower. "
                      "Set to 0 to use the one that is available (non-soluble would be preferred).");
@@ -9097,7 +9158,8 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Minimum wall length");
     def->category = L("Quality");
     def->tooltip = L("Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. "
-    "The value is a multiple of the wall width. Higher values remove more and longer walls.\n\n"
+    "The value is a multiple of the wall width. Higher values remove more and longer walls. "
+    "A short wall that is all there is of an island, such as the tip of a spike, is always kept.\n\n"
     "NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. "
     "Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. "
     "'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled.");
@@ -9446,61 +9508,6 @@ void PrintConfigDef::init_extruder_option_keys()
         "z_hop_types"
     };
     assert(std::is_sorted(m_extruder_retract_keys.begin(), m_extruder_retract_keys.end()));
-}
-
-void PrintConfigDef::init_filament_option_keys()
-{
-    m_filament_option_keys = {
-        "default_filament_profile",
-        "deretraction_speed",
-        "filament_colour",
-        "filament_diameter",
-        "filament_retract_length_nc",
-        // "filament_seam_gap",
-        "long_retractions_when_cut",
-        "max_layer_height",
-        "min_layer_height",
-        "retract_after_wipe",
-        "retract_before_wipe",
-        "retract_length_toolchange",
-        "retract_lift_above",
-        "retract_lift_below",
-        "retract_lift_enforce",
-        "retract_restart_extra",
-        "retract_restart_extra_toolchange",
-        "retract_when_changing_layer",
-        "retraction_distances_when_cut",
-        "retraction_length",
-        "retraction_minimum_travel",
-        "retraction_speed",
-        "volumetric_speed_coefficients",
-        "wipe",
-        "wipe_distance",
-        "z_hop",
-        "z_hop_types",
-    };
-
-    m_filament_retract_keys = {
-        "deretraction_speed",
-        "filament_retract_length_nc",
-        "long_retractions_when_cut",
-        "retract_after_wipe",
-        "retract_before_wipe",
-        "retract_lift_above",
-        "retract_lift_below",
-        "retract_lift_enforce",
-        "retract_restart_extra",
-        "retract_when_changing_layer",
-        "retraction_distances_when_cut",
-        "retraction_length",
-        "retraction_minimum_travel",
-        "retraction_speed",
-        "wipe",
-        "wipe_distance",
-        "z_hop",
-        "z_hop_types"
-    };
-    assert(std::is_sorted(m_filament_retract_keys.begin(), m_filament_retract_keys.end()));
 }
 
 void PrintConfigDef::init_sla_params()
@@ -10514,11 +10521,13 @@ std::set<std::string> print_options_with_variant = {
     "internal_solid_infill_speed",
     "top_surface_speed",
     "enable_overhang_speed", //coBools
+    "overhang_0_4_speed",
     "overhang_1_4_speed",
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
     "slowdown_for_curled_perimeters",
+    "allow_overhang_speedup",
     "bridge_speed",
     "internal_bridge_speed",
     "gap_infill_speed",
@@ -10974,35 +10983,6 @@ void  handle_legacy_sla(DynamicPrintConfig &config)
     }
 }
 
-size_t DynamicPrintConfig::get_parameter_size(const std::string& param_name, size_t extruder_nums)
-{
-    constexpr size_t default_param_length = 1;
-    size_t filament_variant_length = default_param_length;
-    size_t process_variant_length = default_param_length;
-    size_t machine_variant_length = default_param_length;
-
-    if (this->has("filament_extruder_variant"))
-        filament_variant_length = this->option<ConfigOptionStrings>("filament_extruder_variant")->size();
-    if (this->has("print_extruder_variant"))
-        process_variant_length = this->option<ConfigOptionStrings>("print_extruder_variant")->size();
-    if (this->has("printer_extruder_variant"))
-        machine_variant_length = this->option<ConfigOptionStrings>("printer_extruder_variant")->size();
-
-    if (printer_options_with_variant_1.count(param_name) > 0) {
-        return machine_variant_length;
-    }
-    else if (printer_options_with_variant_2.count(param_name) > 0) {
-        return machine_variant_length * 2;
-    }
-    else if (filament_options_with_variant.count(param_name) > 0) {
-        return filament_variant_length;
-    }
-    else if (print_options_with_variant.count(param_name) > 0) {
-        return process_variant_length;
-    }
-    return extruder_nums;
-}
-
 // Orca: Special handling for extruder variants
 // BBL printers have extruder variants pre-defined in system profiles, however for customized multi-extruder profile,
 // we need to set up these parameters automatically, otherwise per-extruder options won't work properly.
@@ -11061,29 +11041,6 @@ void DynamicPrintConfig::set_num_extruders(unsigned int num_extruders)
         if (opt != nullptr && opt->is_vector()) {
             static_cast<ConfigOptionVectorBase*>(opt)->resize(get_parameter_size(key, num_extruders), defaults.option(key));
         }
-    }
-}
-
-// BBS
-void DynamicPrintConfig::set_num_filaments(unsigned int num_filaments)
-{
-    const auto& defaults = FullPrintConfig::defaults();
-    for (const std::string& key : print_config_def.filament_option_keys()) {
-        if (key == "default_filament_profile")
-            // Don't resize this field, as it is presented to the user at the "Dependencies" page of the Printer profile and we don't want to present
-            // empty fields there, if not defined by the system profile.
-            continue;
-        // A variant-bearing key holds one value per (slot, variant): its length is the preset's
-        // variant list, not the filament count. Resizing it here truncated every variant but the
-        // first, which the readers then hid by clamping to the first value. Preset::normalize
-        // skips the same keys in its own pass below this call.
-        if (filament_options_with_variant.count(key) != 0)
-            continue;
-        auto* opt = this->option(key, false);
-        assert(opt != nullptr);
-        assert(opt->is_vector());
-        if (opt != nullptr && opt->is_vector())
-            static_cast<ConfigOptionVectorBase*>(opt)->resize(num_filaments, defaults.option(key));
     }
 }
 
@@ -11227,7 +11184,7 @@ bool DynamicPrintConfig::support_different_extruders(int& extruder_count) const
         int size = nozzle_diameters_opt->size();
         extruder_count = size;
         auto extruder_variant_opt = dynamic_cast<const ConfigOptionStrings*>(this->option("extruder_variant_list"));
-        if (extruder_variant_opt != nullptr) {
+        if (extruder_variant_opt != nullptr && !extruder_variant_opt->values.empty()) {
             for (int index = 0; index < size; index++) {
                 std::string variant = extruder_variant_opt->get_at(index);
                 std::vector<std::string> variants_list;
@@ -11905,6 +11862,59 @@ void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_
     resize(config.option<ConfigOptionBools>("filament_mixed_gradient_per_part", true));
 }
 
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id)
+{
+    if (to_delete_filament_id == size_t(-1))
+        to_delete_filament_id = num_filaments;
+
+    // The old layout is read off the matrix itself: one block per nozzle, each old_filaments^2 cells. A matrix
+    // that is not that shape for the multiplier count has no per-nozzle blocks to read, so it is one block.
+    const std::vector<double> old_matrix   = config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values;
+    std::vector<double>      &multipliers  = config.option<ConfigOptionFloats>("flush_multiplier", true)->values;
+    const size_t stored_nozzle_nums        = multipliers.size();
+    size_t old_nozzle_nums                 = std::max<size_t>(stored_nozzle_nums, 1);
+    size_t old_number_of_filaments         = size_t(std::sqrt(double(old_matrix.size()) / double(old_nozzle_nums)) + EPSILON);
+    if (old_number_of_filaments * old_number_of_filaments * old_nozzle_nums != old_matrix.size()) {
+        old_nozzle_nums         = 1;
+        old_number_of_filaments = static_cast<size_t>(std::sqrt(static_cast<double>(old_matrix.size())) + EPSILON);
+    }
+    if (multipliers.size() != nozzle_nums)
+        multipliers.resize(nozzle_nums, 1.);
+
+    // The total size alone is not enough: another filament/nozzle split can give the same count
+    // (2 filaments x 4 nozzles and 4 x 1 are both 16 values), so the nozzle count must match too.
+    if (old_matrix.size() == num_filaments * num_filaments * nozzle_nums && stored_nozzle_nums == nozzle_nums)
+        return;
+
+    // Two values per filament: the flush it needs after another filament and before one.
+    std::vector<double> &filaments = config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values;
+    if (filaments.size() % 2 != 0)
+        filaments.pop_back(); // a value without its pair
+    while (filaments.size() < 2 * num_filaments) {
+        filaments.push_back(filaments.size() > 1 ? filaments[0] : 140.);
+        filaments.push_back(filaments.size() > 1 ? filaments[1] : 140.);
+    }
+    filaments.resize(2 * num_filaments);
+
+    const size_t        old_matrix_size = old_number_of_filaments * old_number_of_filaments;
+    const size_t        new_matrix_size = num_filaments * num_filaments;
+    std::vector<double> new_matrix(new_matrix_size * nozzle_nums, 0.);
+    for (size_t i = 0; i < num_filaments; ++i)
+        for (size_t j = 0; j < num_filaments; ++j) {
+            const bool   old_pair = i < old_number_of_filaments && j < old_number_of_filaments;
+            const size_t old_i    = i >= to_delete_filament_id ? i + 1 : i;
+            const size_t old_j    = j >= to_delete_filament_id ? j + 1 : j;
+            for (size_t nozzle_id = 0; nozzle_id < nozzle_nums; ++nozzle_id) {
+                double &cell = new_matrix[i * num_filaments + j + new_matrix_size * nozzle_id];
+                if (old_pair && nozzle_id < old_nozzle_nums && old_i < old_number_of_filaments && old_j < old_number_of_filaments)
+                    cell = old_matrix[old_i * old_number_of_filaments + old_j + old_matrix_size * nozzle_id];
+                else
+                    cell = i == j ? 0. : filaments[2 * i] + filaments[2 * j + 1];
+            }
+        }
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = new_matrix;
+}
+
 
 //used for object/region config
 //use the smallest of multiple to single
@@ -12086,7 +12096,7 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
 
     auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
     auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
-    if (!opt_extruder_type || !opt_nozzle_volume_type) {
+    if (!opt_extruder_type || !opt_nozzle_volume_type || opt_extruder_type->values.empty() || opt_nozzle_volume_type->values.empty()) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type or nozzle_volume_type option not found, skipping")%__LINE__;
         return variant_index;
     }
@@ -12162,6 +12172,9 @@ std::vector<int> DynamicPrintConfig::update_values_to_printer_extruders(DynamicP
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: can not find opt define for %2%")%__LINE__%key;
             continue;
         }
+        // An unset option with an empty default has no value to pick; leave it unset.
+        if (const auto *vec = dynamic_cast<const ConfigOptionVectorBase *>(this->option(key)); vec && vec->empty())
+            continue;
         switch (optdef->type) {
             case coStrings:
             {
@@ -12319,7 +12332,7 @@ void DynamicPrintConfig::update_values_to_printer_extruders_for_multiple_filamen
         //apply process settings
         auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
         auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
-        if (!opt_extruder_type || !opt_nozzle_volume_type) {
+        if (!opt_extruder_type || !opt_nozzle_volume_type || opt_extruder_type->values.empty() || opt_nozzle_volume_type->values.empty()) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type or nozzle_volume_type option not found, skipping")%__LINE__;
             return;
         }
@@ -12428,7 +12441,7 @@ void DynamicPrintConfig::update_filament_config_values_for_multiple_extruders(Dy
     size_t filament_count = filament_maps.size();
     auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("extruder_type"));
     auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(printer_config.option("nozzle_volume_type"));
-    if (!opt_extruder_type || !opt_nozzle_volume_type) {
+    if (!opt_extruder_type || !opt_nozzle_volume_type || opt_extruder_type->values.empty() || opt_nozzle_volume_type->values.empty()) {
         BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << boost::format(", Line %1%: extruder_type or nozzle_volume_type option not found, skipping")%__LINE__;
         return;
     }

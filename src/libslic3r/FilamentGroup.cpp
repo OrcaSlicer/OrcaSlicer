@@ -4,6 +4,7 @@
 #include "FlushVolPredictor.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "PrintConfig.hpp"
+#include "PortableRandom.hpp"
 #include "libslic3r.h"
 #include <queue>
 #include <cstdint>
@@ -758,7 +759,7 @@ namespace Slic3r
         // shuffle the filaments and transfer placeable,unplaceable limits
         {
             std::mt19937 rng(seed);
-            std::shuffle(l_nodes.begin(), l_nodes.end(), rng);
+            portable::shuffle(l_nodes.begin(), l_nodes.end(), rng);
 
             std::unordered_map<int, int>idx_transfer;
             for (size_t idx = 0; idx < l_nodes.size(); ++idx){
