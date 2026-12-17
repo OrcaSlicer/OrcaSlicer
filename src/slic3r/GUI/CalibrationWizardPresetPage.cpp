@@ -2117,11 +2117,7 @@ void CalibrationPresetPage::on_cali_finished_job()
 void CalibrationPresetPage::on_cali_cancel_job()
 {
     BOOST_LOG_TRIVIAL(info) << "CalibrationWizard::print_job: enter canceled";
-    if (CalibUtils::print_worker) {
-            BOOST_LOG_TRIVIAL(info) << "calibration_print_job: canceled";
-        CalibUtils::print_worker->cancel_all();
-        CalibUtils::print_worker->wait_for_idle();
-    }
+    CalibUtils::stop_print_worker();
 
     m_sending_panel->reset();
     m_sending_panel->Show(false);

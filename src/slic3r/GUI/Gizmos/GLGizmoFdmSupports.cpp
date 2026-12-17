@@ -127,6 +127,7 @@ bool GLGizmoFdmSupports::on_init()
     m_desc["gap_fill"]           = _L("Gap fill");
     m_desc["cursor_size"]        = _L("Brush size");
     m_desc["smart_fill_angle"]   = _L("Smart fill angle");
+    m_desc["planar_fill_offset"] = _L("Plane offset");
     m_desc["gap_area"]           = _L("Gap area");
 
 
@@ -149,6 +150,13 @@ bool GLGizmoFdmSupports::on_init()
         block_shortcut, 
         remove_shortcut,
         {ctrl + _L("Mouse wheel"),  m_desc["smart_fill_angle"]}
+    };
+
+    m_shortcuts_planar_fill = {
+        enforce_shortcut, 
+        block_shortcut, 
+        remove_shortcut,
+        {ctrl + _L("Mouse wheel"),  m_desc["planar_fill_offset"]}
     };
 
     m_shortcuts_gap_fill = {
@@ -250,7 +258,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
     const float on_overhangs_only_width  = m_imgui->calc_text_size(m_desc["on_overhangs_only"]).x + m_imgui->scaled(1.5f);
     const float filter_btn_width        = m_imgui->calc_text_size(m_desc.at("perform")).x + m_imgui->scaled(1.5f);
     const float gap_area_txt_width = m_imgui->calc_text_size(m_desc.at("gap_area")).x + m_imgui->scaled(1.5f);
-    const float smart_fill_angle_txt_width = m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x + m_imgui->scaled(1.5f);
+    const float smart_fill_angle_txt_width = std::max(m_imgui->calc_text_size(m_desc.at("smart_fill_angle")).x, m_imgui->calc_text_size(m_desc.at("planar_fill_offset")).x) + m_imgui->scaled(1.5f);
     const float buttons_width           = filter_btn_width + m_imgui->scaled(1.5f);
     const float empty_button_width      = m_imgui->calc_button_size("").x;
 
@@ -284,7 +292,8 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
     else
         icons = { ImGui::CircleButtonIcon, ImGui::SphereButtonIcon, ImGui::FillButtonIcon, ImGui::GapFillIcon };
 
-    std::array<wxString, 4> tool_tips = { _L("Circle"), _L("Sphere"), _L("Fill"), _L("Gap Fill") };
+    // English, as the tools are named for automation; the tooltips translate them.
+    std::array<const char*, 4> tool_names = { L("Circle"), L("Sphere"), L("Fill"), L("Gap Fill") };
     for (int i = 0; i < tool_ids.size(); i++) {
         //std::string  str_label = std::string("##");
         //std::wstring btn_name = icons[i] + boost::nowide::widen(str_label);
@@ -301,7 +310,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         ImGui::PushStyleColor(ImGuiCol_ButtonActive , is_active ? ImVec4(0.f, .59f, .53f, .30f) : ImVec4(0,0,0,0));         // ORCA
         ImGui::PushStyleColor(ImGuiCol_Border       , is_active ? ImGuiWrapper::COL_ORCA        : ImVec4(0,0,0,0));         // ORCA
         ImGui::PushStyleColor(ImGuiCol_BorderActive , is_active ? ImGuiWrapper::COL_ORCA        : ImVec4(0,0,0,0));         // ORCA matched color for fixing flicker on click
-        bool btn_clicked = m_imgui->glyph_button(icons[i], ImVec2(16.f  * scale, 16.f  * scale)); // ORCA glyph_button for fixing unequal paddings
+        bool btn_clicked = m_imgui->glyph_button(icons[i], ImVec2(16.f  * scale, 16.f  * scale), tool_names[i]); // ORCA glyph_button for fixing unequal paddings
         ImGui::PopStyleColor(6);
         ImGui::PopStyleVar(3);
 
@@ -314,7 +323,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         }
 
         if (ImGui::IsItemHovered()) {
-            m_imgui->tooltip(tool_tips[i], max_tooltip_width);
+            m_imgui->tooltip(_(tool_names[i]), max_tooltip_width);
         }
     }
 
@@ -336,16 +345,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         ImGui::PushItemWidth(1.5 * slider_icon_width);
         ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
 
-        if (m_imgui->bbl_checkbox(_L("Vertical"), m_vertical_only)) {
-            if (m_vertical_only) {
-                m_horizontal_only = false;
-            }
-        }
-        if (m_imgui->bbl_checkbox(_L("Horizontal"), m_horizontal_only)) {
-            if (m_horizontal_only) {
-                m_vertical_only = false;
-            }
-        }
+        render_ortho_switch(scale);
     } else if (m_current_tool == ImGui::SphereButtonIcon) {
         m_cursor_type = TriangleSelector::CursorType::SPHERE;
         m_tool_type = ToolType::BRUSH;
@@ -359,36 +359,32 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         ImGui::PushItemWidth(1.5 * slider_icon_width);
         ImGui::BBLDragFloat("##cursor_radius_input", &m_cursor_radius, 0.05f, 0.0f, 0.0f, "%.2f");
 
-        if (m_imgui->bbl_checkbox(_L("Vertical"), m_vertical_only)) {
-            if (m_vertical_only) {
-                m_horizontal_only = false;
-            }
-        }
-        if (m_imgui->bbl_checkbox(_L("Horizontal"), m_horizontal_only)) {
-            if (m_horizontal_only) {
-                m_vertical_only = false;
-            }
-        }
+        render_ortho_switch(scale);
     } else if (m_current_tool == ImGui::FillButtonIcon) {
         m_cursor_type = TriangleSelector::CursorType::POINTER;
         m_tool_type = ToolType::SMART_FILL;
 
-        ImGui::AlignTextToFramePadding();
-        m_imgui->text(m_desc["smart_fill_angle"]);
-        std::string format_str = std::string("%.f") + I18N::translate_utf8("°",
-                                                                            "Face angle threshold,"
-                                                                            "placed after the number with no whitespace in between.");
-        ImGui::SameLine(sliders_left_width);
-        ImGui::PushItemWidth(sliders_width);
-        if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax,
-                                            format_str.data(), 1.0f, true))
-            for (auto& triangle_selector : m_triangle_selectors) {
-                triangle_selector->seed_fill_unselect_all_triangles();
-                triangle_selector->request_update_render_data();
-            }
-        ImGui::SameLine(drag_left_width + sliders_left_width);
-        ImGui::PushItemWidth(1.5 * slider_icon_width);
-        ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+        render_fill_mode_switch(scale);
+        if (m_fill_mode == FillMode::Smart) {
+            ImGui::AlignTextToFramePadding();
+            m_imgui->text(m_desc["smart_fill_angle"]);
+            std::string format_str = std::string("%.f") + I18N::translate_utf8("°",
+                                                                                "Face angle threshold,"
+                                                                                "placed after the number with no whitespace in between.");
+            ImGui::SameLine(sliders_left_width);
+            ImGui::PushItemWidth(sliders_width);
+            if (m_imgui->bbl_slider_float_style("##smart_fill_angle", &m_smart_fill_angle, SmartFillAngleMin, SmartFillAngleMax,
+                                                format_str.data(), 1.0f, true))
+                for (auto& triangle_selector : m_triangle_selectors) {
+                    triangle_selector->seed_fill_unselect_all_triangles();
+                    triangle_selector->request_update_render_data();
+                }
+            ImGui::SameLine(drag_left_width + sliders_left_width);
+            ImGui::PushItemWidth(1.5 * slider_icon_width);
+            ImGui::BBLDragFloat("##smart_fill_angle_input", &m_smart_fill_angle, 0.05f, 0.0f, 0.0f, "%.2f");
+        } else if (m_fill_mode == FillMode::Planar) {
+            render_planar_fill_options(m_desc["planar_fill_offset"], sliders_left_width, drag_left_width, sliders_width, slider_icon_width);
+        }
     } else if (m_current_tool == ImGui::GapFillIcon) {
         m_tool_type = ToolType::GAP_FILL;
         m_cursor_type = TriangleSelector::CursorType::POINTER;
@@ -417,6 +413,8 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         }
     }
 
+    ImGui::Separator();
+
     if (m_current_tool != ImGui::GapFillIcon) {
         m_imgui->bbl_checkbox(m_desc["on_overhangs_only"], m_paint_on_overhangs_only);
         if (ImGui::IsItemHovered())
@@ -424,8 +422,6 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
                              max_tooltip_width);
     }
 
-
-    ImGui::Separator();
     float position_before_text_y = ImGui::GetCursorPos().y;
     ImGui::AlignTextToFramePadding();
     m_imgui->text(m_desc["highlight_by_angle"]);
@@ -517,7 +513,7 @@ void GLGizmoFdmSupports::render_tooltip_button(float x, float y) {
             case ImGui::SphereButtonIcon:
                 return m_shortcuts_brush;
             case ImGui::FillButtonIcon:
-                return m_shortcuts_bucket_fill;
+                return m_fill_mode == FillMode::Planar ? m_shortcuts_planar_fill : m_shortcuts_bucket_fill;
             case ImGui::GapFillIcon:
                 return m_shortcuts_gap_fill;
             default:

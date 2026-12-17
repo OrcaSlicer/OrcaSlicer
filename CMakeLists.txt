@@ -409,6 +409,9 @@ if (MSVC)
             message(FATAL_ERROR "Visual Studio 2019 16.8 (MSVC 19.28) or newer is required; detected MSVC ${MSVC_VERSION}.")
         endif ()
         add_compile_options(/Zc:lambda)
+        # Omit unreferenced inline definitions to keep libslic3r_gui.lib below
+        # the 4 GiB archive limit. Without this, MSVC fails with LNK1248.
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/Zc:inline>")
     endif ()
     # /bigobj (Increase Number of Sections in .Obj file)
     add_compile_options(-bigobj)
@@ -872,6 +875,12 @@ if (SLIC3R_GUI)
     endif()
 
     find_package(LibDataChannel CONFIG REQUIRED)
+
+    # Header-only MQTT protocol layer used by OrcaMqttConnection.
+    find_path(ASYNC_MQTT_INCLUDE_DIR async_mqtt/protocol/rv_connection.hpp)
+    if (NOT ASYNC_MQTT_INCLUDE_DIR)
+        message(FATAL_ERROR "async_mqtt not found; build the dependencies (the dep_AsyncMqtt target).")
+    endif()
 endif()
 
 

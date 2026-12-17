@@ -36,6 +36,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/PortableRandom.hpp"
 #include "FillRectilinear.hpp"
 
 // #define SLIC3R_DEBUG
@@ -2436,7 +2437,7 @@ static std::vector<MonotonicRegionLink> chain_monotonic_regions(
             // Pick randomly the first from the queue at random orientation.
             //FIXME picking the 1st monotonic region should likely be done based on accumulated pheromone level as well,
             // but the inefficiency caused by the random pick of the 1st monotonic region is likely insignificant.
-            int first_idx = std::uniform_int_distribution<>(0, int(queue.size()) - 1)(rng);
+            int first_idx = int(portable::random_below(rng, queue.size()));
             path.emplace_back(MonotonicRegionLink{ queue[first_idx], rng() > rng.max() / 2 });
             *(queue.begin() + first_idx) = std::move(queue.back());
             queue.pop_back();
@@ -2750,6 +2751,49 @@ static void polylines_from_paths(const std::vector<MonotonicRegionLink> &path, c
     }
 }
 
+// Produce the lines from left to right in a single sweep across the holes, each vertical line in the direction opposite to the one before.
+static void polylines_from_global_sweep(const ExPolygonWithOffset &poly_with_offset, const std::vector<SegmentedIntersectionLine> &segs, Polylines &polylines_out)
+{
+    auto outer_point = [](const SegmentedIntersectionLine &vline, int inner) {
+        return Point(vline.pos, vline.intersections[vline.intersections[inner].is_low() ? inner - 1 : inner + 1].pos());
+    };
+    bool going_up = true;
+    // Where the previous vertical line ended, -1 if it has no lines.
+    int  prev_end = -1;
+    for (int i_vline = 0; i_vline < int(segs.size()); ++ i_vline) {
+        const SegmentedIntersectionLine &vline = segs[i_vline];
+        // First and last inner intersections of the lines, in the order they are printed.
+        std::vector<std::pair<int, int>> lines;
+        for (int low = 0, i = 0; i < int(vline.intersections.size()); ++ i)
+            if (vline.intersections[i].type == SegmentIntersection::OUTER_HIGH) {
+                // Like the monotonic regions, skip what does not reach into the inner contour.
+                if (i - low > 1 && vline.intersections[i].pos() - vline.intersections[low].pos() > SCALED_EPSILON)
+                    lines.emplace_back(low + 1, i - 1);
+                low = i + 1;
+            }
+        if (! going_up) {
+            std::reverse(lines.begin(), lines.end());
+            for (auto &line : lines)
+                std::swap(line.first, line.second);
+        }
+        for (const auto &[start, end] : lines) {
+            const SegmentIntersection *prev = prev_end == -1 ? nullptr : &segs[i_vline - 1].intersections[prev_end];
+            if (prev != nullptr && prev->right_horizontal() == start && prev->next_on_contour_quality == SegmentIntersection::LinkQuality::Valid) {
+                // Turn along the contour.
+                Polyline &polyline = polylines_out.back();
+                polyline.points.back() = Point(segs[i_vline - 1].pos, prev->pos());
+                emit_perimeter_prev_next_segment(poly_with_offset, segs, i_vline - 1, prev->iContour, prev_end, start, polyline, true);
+                polyline.points.emplace_back(outer_point(vline, end));
+            } else
+                polylines_out.emplace_back(outer_point(vline, start), outer_point(vline, end));
+            prev_end = -1;
+        }
+        prev_end = lines.empty() ? -1 : lines.back().second;
+        if (! lines.empty())
+            going_up = ! going_up;
+    }
+}
+
 bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillParams &params, float angleBase, float pattern_shift, Polylines &polylines_out)
 {
     // At the end, only the new polylines will be rotated back.
@@ -2860,7 +2904,9 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     //FIXME this is a hack to get the monotonic infill rolling. We likely want a smarter switch, likely based on user decison.
     bool monotonic_infill = params.monotonic; // || params.density > 0.99;
-    if (monotonic_infill) {
+    if (params.global_fill) {
+        polylines_from_global_sweep(poly_with_offset, segs, polylines_out);
+    } else if (monotonic_infill) {
         // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
         // This situation is not handled correctly by generate_montonous_regions().
         // Insert phony OUTER_HIGH / OUTER_LOW pairs at the position where the contour is pinched.

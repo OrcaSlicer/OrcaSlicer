@@ -754,7 +754,7 @@ wxArrayString NewCalibrationHistoryDialog::get_all_filaments(const MachineObject
             if (alias.empty())
                 continue;
 
-            filament_items.push_back(alias);
+            filament_items.push_back(from_u8(alias));
             FilamentInfos filament_infos;
             filament_infos.filament_id = filament_it->filament_id;
             filament_infos.setting_id  = filament_it->setting_id;
@@ -960,8 +960,8 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
     wxString nozzle_value_str = m_comboBox_nozzle_diameter->GetValue();
     nozzle_value_str.ToDouble(&nozzle_value);
 
-    std::string filament_name = m_comboBox_filament->GetValue().ToStdString();
-    if (filament_name.empty()) {
+    const auto filament_item = map_filament_items.find(into_u8(m_comboBox_filament->GetValue()));
+    if (filament_item == map_filament_items.end()) {
         MessageDialog msg_dlg(nullptr, _L("The filament must be selected."), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;
@@ -987,18 +987,14 @@ void NewCalibrationHistoryDialog::on_ok(wxCommandEvent &event)
         m_new_result.nozzle_volume_type = NozzleVolumeType(intptr_t(m_comboBox_nozzle_type->GetClientData(m_comboBox_nozzle_type->GetSelection())));
     }
 
-    auto filament_item = map_filament_items[m_comboBox_filament->GetValue().ToStdString()];
-    std::string filament_id   = filament_item.filament_id;
-    std::string setting_id    = filament_item.setting_id;
-
     m_new_result.name = name.ToUTF8().data();
     m_new_result.k_value  = k;
     m_new_result.tray_id = -1;
     m_new_result.cali_idx = -1;
 
     m_new_result.nozzle_diameter = nozzle_value;
-    m_new_result.filament_id = filament_id;
-    m_new_result.setting_id = setting_id;
+    m_new_result.filament_id = filament_item->second.filament_id;
+    m_new_result.setting_id = filament_item->second.setting_id;
     m_new_result.nozzle_pos_id = get_nozzle_combo_id_code();
 
     // Check for duplicate names from history

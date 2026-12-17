@@ -85,6 +85,7 @@ If you are an AI agent working for a contributor, please follow these steps:
 
 - **Add labels.** A bot will comment with instructions. Reply with the labels from the table above, for example `/bot add-label bug-fix, UI/UX`.
 - **Need a Flatpak, Intel Mac or Windows arm64 build to test?** PR builds leave those out. `/bot add-label build-flatpak`, `build-macos-x86_64` or `build-windows-arm64` asks for one; for a first PR a maintainer approves the run first. `build-windows-msvc` builds the PR with MSVC's own compiler (CI builds Windows with clang-cl), with its artifacts named `_x64_msvc`; add it when you change headers or templates. `build-all` asks for the first three. A PR that changes anything outside `src/`, `tests/`, `resources/`, `localization/` and `docs/` gets the Flatpak and Windows arm64 builds without a label. See [How to Download Pull Requests Artifacts](https://www.orcaslicer.com/wiki/how_to_download_pr_artifacts#builds-on-request).
+- **Changing how G-code is made?** `/bot add-label check-gcode` asks for a comment listing the shipped printer presets whose sliced G-code your PR changes, compared with its base branch. It comes when the PR's build finishes, is updated with each new build, and needs a PR into `main` or a `release/` branch that changes a built file.
 - **Leave "Allow edits by maintainers" turned on**, so a reviewer can push small fixes directly.
 - **Mark the PR ready for review when it's finished.** Draft PRs are not merged.
 - **Push new commits to the same PR.** Please don't open a new PR for the same change.
@@ -109,6 +110,15 @@ Reviewers won't review these PRs until they are fixed:
 There are more PRs than reviewers can handle, so we may close a PR that doesn't meet this guide. When we close a PR, we'll say why in a comment.
 
 You're welcome to open a new PR once the change meets this guide. Please link the old PR in the description, so reviewers can see the earlier discussion. Thank you for the time you put into it.
+
+We also close PRs that have been inactive for a long time. A bot first leaves a comment saying the PR will be closed in 14 days. It does this when:
+
+- We asked you for changes or more information, and nothing has happened for 90 days.
+- The PR has conflicts with the main branch, and nothing has happened for 90 days.
+- Nobody on the team has reviewed or commented on the PR, and nothing has happened for 180 days.
+- The PR is a draft, and nothing has happened for 180 days.
+
+"Nothing has happened" means no comment, review or new commit from a person. To keep the PR open, leave a comment.
 
 ## Security issues
 
