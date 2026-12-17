@@ -90,6 +90,23 @@ jobs:
           echo "CCACHE_LEG=$leg" >> "$GITHUB_ENV"
           echo "CCACHE_ENTRY=ccache-$leg-${{ github.run_id }}-${{ github.run_attempt }}" >> "$GITHUB_ENV"
 
+      # Preinstall the universal macOS ccache binary so ccache-action detects it
+      # in PATH instead of running `brew install ccache` (Homebrew dropped Intel
+      # Sequoia bottles, which otherwise compiles Python, Z3 and LLVM from source).
+      - name: Install prebuilt ccache on macOS
+        if: ${{ runner.os == 'macOS' && !inputs.macos-combine-only && !vars.SELF_HOSTED }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          if ! command -v ccache >/dev/null 2>&1; then
+            archive="$RUNNER_TEMP/ccache-4.11.3-darwin.tar.gz"
+            curl -fsSL --retry 5 --retry-all-errors --retry-delay 10 -o "$archive" \
+              "https://github.com/ccache/ccache/releases/download/v4.11.3/ccache-4.11.3-darwin.tar.gz"
+            echo "6f187a79fc57864d900aff28f9c3f93d020ed7a849be2f2ead6799959ccf30b0  $archive" | shasum -a 256 -c -
+            tar -xzf "$archive" -C "$RUNNER_TEMP"
+            echo "$RUNNER_TEMP/ccache-4.11.3-darwin" >> "$GITHUB_PATH"
+          fi
+
       # The action only installs and configures ccache. Restore and save go
       # through actions/cache with one path string, since the cache service
       # only matches entries saved under the identical path and the action
@@ -97,6 +114,7 @@ jobs:
       - name: Compiler cache
         id: ccache
         if: ${{ !inputs.macos-combine-only }}
+        timeout-minutes: 5
         continue-on-error: true
         uses: hendrikmuhs/ccache-action@v1.2.24
         with:
@@ -186,7 +204,9 @@ jobs:
         if: runner.os == 'macOS' && !inputs.macos-combine-only
         run: |
           if [ -z "${{ vars.SELF_HOSTED }}" ]; then
-            brew install libtool
+            if ! command -v glibtool >/dev/null 2>&1; then
+              HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_UPGRADE=1 brew install libtool
+            fi
             brew list
           fi
           mkdir -p ${{ github.workspace }}/deps/build/${{ inputs.arch }}
