@@ -12,7 +12,7 @@
 		"34.65"
 	],
 	"filament_notes": [
-		"\nPrusa INDX 2.5.10 tuning."
+		"\nPrusa INDX 2.5.20 tuning."
 	],
 	"slow_down_min_speed": [
 		"15"
@@ -72,5 +72,8 @@
 	],
 	"filament_extruder_variant": [
 		"Direct Drive High Flow"
+	],
+	"filament_retract_length_toolchange": [
+		"0.8"
 	]
 }
