@@ -2935,7 +2935,7 @@ void PrintConfigDef::init_fff_params()
                      "- Wave Zig Zag: The same lines, joined at their ends.\n\n"
                      "The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with "
                      "walls all around, such as round ones.\n\n"
-                     "Waves need time to cool: start with an external bridge speed of about 2 mm/s and full cooling. Their lines are round "
+                     "Waves need time to cool: use a very low external bridge speed and full cooling. Their lines are round "
                      "and thicker than the layer, whatever Thick external bridges says.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values.push_back("rectilinear");
