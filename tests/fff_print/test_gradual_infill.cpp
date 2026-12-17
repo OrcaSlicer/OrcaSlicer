@@ -26,28 +26,6 @@ using namespace Slic3r::Test;
 
 namespace {
 
-// Set up a single centred cube without going through Test::init_print(), whose arrange step
-// throws "Objects could not fit on the bed" in this checkout for every [PrintObject] test.
-static void process_cube(Slic3r::Print &print, Slic3r::Model &model,
-                         std::initializer_list<Slic3r::ConfigBase::SetDeserializeItem> config_items)
-{
-    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict(config_items);
-
-    ModelObject *object = model.add_object();
-    object->name = "cube.stl";
-    object->add_volume(Slic3r::Test::cube(20));
-    object->add_instance();
-    object->instances.front()->set_offset(Vec3d(100., 100., 0.));
-    object->ensure_on_bed();
-    print.auto_assign_extruders(object);
-
-    print.apply(model, config);
-    print.validate();
-    print.set_status_silent();
-    print.process();
-}
-
 // Extruded length of sparse infill per layer index. This is what actually reaches the
 // G-code, so it proves the density override is honoured by Fill.cpp and not merely recorded.
 static std::vector<double> sparse_infill_length(const Print &print)
@@ -83,12 +61,13 @@ SCENARIO("Gradual infill below top shells", "[GradualInfill]") {
     GIVEN("A 20mm cube at 10% rectilinear infill") {
         WHEN("max_infill_bridge_length is 0 (feature off)") {
             Slic3r::Print print; Slic3r::Model model;
-            process_cube(print, model, {
+            init_print({cube(20)}, print, model, {
                 { "sparse_infill_density",     10 },
                 { "sparse_infill_pattern",     "rectilinear" },
                 { "top_shell_layers",          3 },
                 { "max_infill_bridge_length",  0 },
             });
+            print.process();
             const auto overrides = collect_overrides(print);
             THEN("no fill surface carries a density override") {
                 for (const auto &layer : overrides)
@@ -98,13 +77,14 @@ SCENARIO("Gradual infill below top shells", "[GradualInfill]") {
 
         WHEN("max_infill_bridge_length is 2mm") {
             Slic3r::Print print; Slic3r::Model model;
-            process_cube(print, model, {
+            init_print({cube(20)}, print, model, {
                 { "sparse_infill_density",     10 },
                 { "sparse_infill_pattern",     "rectilinear" },
                 { "top_shell_layers",          3 },
                 { "max_infill_bridge_length",  2 },
                 { "sparse_infill_top_offset",  2 },
             });
+            print.process();
             const auto overrides = collect_overrides(print);
 
             size_t densified_layers = 0, topmost = 0, bottommost = overrides.size();
@@ -137,12 +117,13 @@ SCENARIO("Gradual infill below top shells", "[GradualInfill]") {
             AND_THEN("the extra density reaches the G-code: the densified layers really do "
                      "extrude more sparse infill, and no other layer is touched") {
                 Slic3r::Print baseline_print; Slic3r::Model baseline_model;
-                process_cube(baseline_print, baseline_model, {
+                init_print({cube(20)}, baseline_print, baseline_model, {
                     { "sparse_infill_density",     10 },
                     { "sparse_infill_pattern",     "rectilinear" },
                     { "top_shell_layers",          3 },
                     { "max_infill_bridge_length",  0 },
                 });
+                baseline_print.process();
                 const std::vector<double> baseline = sparse_infill_length(baseline_print);
                 const std::vector<double> densified = sparse_infill_length(print);
                 REQUIRE(baseline.size() == densified.size());
@@ -157,12 +138,13 @@ SCENARIO("Gradual infill below top shells", "[GradualInfill]") {
 
         WHEN("the pattern is one whose lines do not nest when the density doubles") {
             Slic3r::Print print; Slic3r::Model model;
-            process_cube(print, model, {
+            init_print({cube(20)}, print, model, {
                 { "sparse_infill_density",     10 },
                 { "sparse_infill_pattern",     "concentric" },
                 { "top_shell_layers",          3 },
                 { "max_infill_bridge_length",  2 },
             });
+            print.process();
             const auto overrides = collect_overrides(print);
             THEN("the feature leaves it alone") {
                 for (const auto &layer : overrides)
@@ -170,4 +152,29 @@ SCENARIO("Gradual infill below top shells", "[GradualInfill]") {
             }
         }
     }
+}
+
+TEST_CASE("Gradual infill pattern support", "[GradualInfill]") {
+    // Layers that keep their angle would lay the added lines beside the ones below, not across them.
+    CHECK(gradual_infill_spacing_factor(ipAlignedRectilinear, "") == 0.);
+    CHECK(gradual_infill_spacing_factor(ipLine, "") == 0.);
+    CHECK(gradual_infill_spacing_factor(ipRectilinear, "0") == 0.);
+    CHECK(gradual_infill_spacing_factor(ipRectilinear, "") > 0.);
+    CHECK(gradual_infill_spacing_factor(ipGrid, "0") > 0.);
+}
+
+TEST_CASE("Gradual infill densifies gyroid at its real line spacing", "[GradualInfill]") {
+    Slic3r::Print print; Slic3r::Model model;
+    init_print({cube(20)}, print, model, {
+        { "sparse_infill_density",    10 },
+        { "sparse_infill_pattern",    "gyroid" },
+        { "top_shell_layers",         3 },
+        { "max_infill_bridge_length", 2 },
+    });
+    print.process();
+    float densest = 0.f;
+    for (const auto &layer : collect_overrides(print))
+        for (float density : layer)
+            densest = std::max(densest, density);
+    CHECK(densest > 0.35f);
 }

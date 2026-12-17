@@ -48,8 +48,7 @@ public:
     unsigned short  thickness_layers;   // in layers
     double          bridge_angle;       // in radians, ccw, 0 = East, only 0+ (negative means undefined)
     unsigned short  extra_perimeters;
-    // Sparse infill density (fraction of 1) forced onto this surface by gradual_infill(),
-    // overriding PrintRegionConfig::sparse_infill_density. Negative means "no override".
+    // Sparse density (0..1) set by gradual_infill(); negative = no override.
     float           density_override;
 
     Surface(SurfaceType _surface_type = stInternal)
@@ -310,7 +309,6 @@ inline bool surfaces_could_merge(const Surface &s1, const Surface &s2)
         s1.thickness         == s2.thickness        &&
         s1.thickness_layers  == s2.thickness_layers &&
         s1.bridge_angle      == s2.bridge_angle  &&
-        // Merging surfaces of differing density would silently drop one of the two densities.
         s1.density_override  == s2.density_override;
 }
 

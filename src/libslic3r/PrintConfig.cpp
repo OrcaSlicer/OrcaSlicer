@@ -4141,14 +4141,11 @@ void PrintConfigDef::init_fff_params()
     def           = this->add("max_infill_bridge_length", coFloat);
     def->label    = L("Max infill bridge length");
     def->category = L("Strength");
-    def->tooltip  = L("Densify the sparse infill under top solid surfaces until no infill line is further than this "
-                      "from its neighbour, so the top shell never has to bridge a longer gap than this.\n\n"
-                      "This lets a model keep a low overall infill density without the top surface sagging: the extra "
-                      "density is added only in the layers just below a top shell, and only where a top shell is "
-                      "actually there. The density is raised in doubling steps, so every added line sits on the "
-                      "pattern the layer below already prints and is self supporting.\n\n"
-                      "Set to 0 to disable. Has no effect on Lightning infill, which already grows to support top "
-                      "surfaces on its own.");
+    def->tooltip  = L("Densify the sparse infill in the layers below top surfaces so that the top shell does not "
+                      "have to bridge more than about this distance. The density is raised in doubling steps, which "
+                      "keeps the lines the layer below already prints.\n\n"
+                      "Works with Rectilinear and Monotonic (without a rotation template), Grid, Triangles, Cubic "
+                      "and Gyroid. Set to 0 to disable.");
     def->sidetext = L("mm");
     def->min      = 0;
     def->max      = 100;
