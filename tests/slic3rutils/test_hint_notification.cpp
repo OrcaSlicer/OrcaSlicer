@@ -17,20 +17,20 @@ using namespace Slic3r::GUI;
 
 TEST_CASE("Known filament material tag matches the edited preset filament type", "[HintNotification]")
 {
-    REQUIRE(check_filament_material_tag("PLA", "PLA") == HintTagCheckResult::Affirmative);
-    REQUIRE(check_filament_material_tag("PETG", "PETG") == HintTagCheckResult::Affirmative);
+    REQUIRE(check_filament_material_tag("PLA", "PLA") == TagCheckAffirmative);
+    REQUIRE(check_filament_material_tag("PETG", "PETG") == TagCheckAffirmative);
 }
 
 TEST_CASE("Known filament material tag returns negative when the edited preset uses another material", "[HintNotification]")
 {
-    REQUIRE(check_filament_material_tag("PLA", "PETG") == HintTagCheckResult::Negative);
-    REQUIRE(check_filament_material_tag("ABS", "") == HintTagCheckResult::Negative);
+    REQUIRE(check_filament_material_tag("PLA", "PETG") == TagCheckNegative);
+    REQUIRE(check_filament_material_tag("ABS", "") == TagCheckNegative);
 }
 
 TEST_CASE("Unknown or partial filament material tag returns not compatible", "[HintNotification]")
 {
-    REQUIRE(check_filament_material_tag("UNKNOWN_MATERIAL", "PLA") == HintTagCheckResult::NotCompatible);
-    REQUIRE(check_filament_material_tag("UNKNOWN_MATERIAL", "UNKNOWN_MATERIAL") == HintTagCheckResult::NotCompatible);
-    REQUIRE(check_filament_material_tag("PL", "PLA") == HintTagCheckResult::NotCompatible);
-    REQUIRE(check_filament_material_tag("", "PLA") == HintTagCheckResult::NotCompatible);
+    REQUIRE(check_filament_material_tag("UNKNOWN_MATERIAL", "PLA") == TagCheckNotCompatible);
+    REQUIRE(check_filament_material_tag("UNKNOWN_MATERIAL", "UNKNOWN_MATERIAL") == TagCheckNotCompatible);
+    REQUIRE(check_filament_material_tag("PL", "PLA") == TagCheckNotCompatible);
+    REQUIRE(check_filament_material_tag("", "PLA") == TagCheckNotCompatible);
 }
