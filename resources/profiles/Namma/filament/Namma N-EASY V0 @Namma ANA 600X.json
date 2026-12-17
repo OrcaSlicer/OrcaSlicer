@@ -1,12 +1,42 @@
 {
-  "type": "filament",
-  "name": "Namma N-EASY V0 @Namma ANA 600X",
-  "renamed_from": "Namma N-EASY V0 @Namma ANA 600",
-  "inherits": "fdm_filament_easy_v0",
-  "from": "system",
-  "setting_id": "6nP5BXJoSKKIn7lt",
-  "filament_id": "OFzVpDS5",
-  "instantiation": "true",
-  "pressure_advance": ["0.015"],
-  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+	"type": "filament",
+	"name": "Namma N-EASY V0 @Namma ANA 600X",
+	"renamed_from": "Namma N-EASY V0 @Namma ANA 600;Namma N-EASY V0 @Namma ANA 600X 0.4 nozzle;Namma N-EASY V0 @Namma ANA 600 0.4 nozzle;Namma N-EASY V0 @Namma ANA 600X 0.6 nozzle;Namma N-EASY V0 @Namma ANA 600 0.6 nozzle",
+	"inherits": "fdm_filament_easy_v0",
+	"from": "system",
+	"setting_id": "6nP5BXJoSKKIn7lt",
+	"filament_id": "OFzVpDS5",
+	"instantiation": "true",
+	"pressure_advance": [
+		"0.03",
+		"0.021",
+		"0.015",
+		"0.015"
+	],
+	"compatible_printers": [
+		"Namma ANA 600X 0.4 nozzle",
+		"Namma ANA 600X 0.4 nozzle - COPY MODE",
+		"Namma ANA 600X 0.4 nozzle - MIRROR MODE",
+		"Namma ANA 600X 0.6 nozzle",
+		"Namma ANA 600X 0.6 nozzle - COPY MODE",
+		"Namma ANA 600X 0.6 nozzle - MIRROR MODE",
+		"Namma ANA 600X 0.8 nozzle",
+		"Namma ANA 600X 0.8 nozzle - COPY MODE",
+		"Namma ANA 600X 0.8 nozzle - MIRROR MODE",
+		"Namma ANA 600X 1.0 nozzle",
+		"Namma ANA 600X 1.0 nozzle - COPY MODE",
+		"Namma ANA 600X 1.0 nozzle - MIRROR MODE"
+	],
+	"filament_nozzle_variant": [
+		"0.4",
+		"0.6",
+		"0.8",
+		"1"
+	],
+	"filament_max_volumetric_speed": [
+		"15",
+		"20",
+		"20",
+		"20"
+	]
 }
