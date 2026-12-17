@@ -650,33 +650,35 @@ std::function<void(Session&)> cc2_broker(const BrokerScript& script, BrokerLog& 
             {0x90, 4, static_cast<std::uint8_t>(log.subscribe_packet_id >> 8), static_cast<std::uint8_t>(log.subscribe_packet_id), 1, 1});
 
         const std::string prefix = "elegoo/TESTSN01/" + log.client_id + "/";
-        for (;;) {
-            Slic3r::Mqtt::Packet packet;
-            try {
-                packet = session.read_packet();
-            } catch (const boost::system::system_error& error) {
-                // A client past its deadline closes the connection without DISCONNECT. Any other error still fails the test.
-                if (error.code() != boost::asio::error::eof)
-                    throw;
-                return;
+        try {
+            for (;;) {
+                const auto packet = session.read_packet();
+                if (packet.type == 14) {
+                    log.disconnected = true;
+                    return;
+                }
+                const auto publish = Slic3r::Mqtt::parse_publish(packet);
+                if (!publish)
+                    continue;
+                log.payloads.push_back(publish->payload);
+                if (ends_with(publish->topic, "/api_register") && !script.register_error.empty()) {
+                    const nlohmann::json answer = {{"client_id", log.client_id}, {"error", script.register_error}};
+                    session.send(Slic3r::Mqtt::encode_publish(prefix + "register_response", answer.dump()));
+                } else if (ends_with(publish->topic, "/api_request")) {
+                    const auto method = nlohmann::json::parse(publish->payload, nullptr, false).value("method", 0);
+                    if (const auto it = script.responses.find(method); it != script.responses.end())
+                        for (const auto& response : it->second)
+                            session.send(Slic3r::Mqtt::encode_publish(prefix + "api_response", response.dump()));
+                }
             }
-            if (packet.type == 14) {
-                log.disconnected = true;
-                return;
-            }
-            const auto publish = Slic3r::Mqtt::parse_publish(packet);
-            if (!publish)
-                continue;
-            log.payloads.push_back(publish->payload);
-            if (ends_with(publish->topic, "/api_register") && !script.register_error.empty()) {
-                const nlohmann::json answer = {{"client_id", log.client_id}, {"error", script.register_error}};
-                session.send(Slic3r::Mqtt::encode_publish(prefix + "register_response", answer.dump()));
-            } else if (ends_with(publish->topic, "/api_request")) {
-                const auto method = nlohmann::json::parse(publish->payload, nullptr, false).value("method", 0);
-                if (const auto it = script.responses.find(method); it != script.responses.end())
-                    for (const auto& response : it->second)
-                        session.send(Slic3r::Mqtt::encode_publish(prefix + "api_response", response.dump()));
-            }
+        } catch (const boost::system::system_error& error) {
+            // A client past its deadline closes the connection without DISCONNECT. The platform reports that as an end of
+            // file or a reset (Windows), or as a broken pipe when a write hits it. Any other error still fails the test.
+            namespace asio_error = boost::asio::error;
+            const auto code      = error.code();
+            if (code != asio_error::eof && code != asio_error::connection_reset && code != asio_error::connection_aborted &&
+                code != asio_error::broken_pipe)
+                throw;
         }
     };
 }
