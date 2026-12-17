@@ -1,7 +1,7 @@
 {
 	"type": "filament",
 	"name": "Elegoo PLA-CF @EN2 Series",
-	"inherits": "Elegoo PLA @base",
+	"inherits": "Elegoo PLA-CF @base",
 	"from": "system",
 	"setting_id": "vmxHMRDkf1EpLGx1",
 	"instantiation": "true",
@@ -46,9 +46,6 @@
 	],
 	"cool_plate_temp_initial_layer": [
 		"45"
-	],
-	"filament_density": [
-		"1.21"
 	],
 	"required_nozzle_HRC": [
 		"40"

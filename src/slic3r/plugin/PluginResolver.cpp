@@ -3,17 +3,25 @@
 #include "PluginManager.hpp"
 #include "../Utils/Http.hpp"
 #include "../Utils/OrcaCloudServiceAgent.hpp"
+#include "../Utils/NetworkAgent.hpp"
 #include "../GUI/GUI.hpp"
 #include "../GUI/GUI_App.hpp"
 #include "../GUI/I18N.hpp"
+#include "../GUI/format.hpp"
 #include "../GUI/Plater.hpp"
 #include "../GUI/NotificationManager.hpp"
 
 #include <boost/log/trivial.hpp>
+#include <cstddef>
 #include <libslic3r/Config.hpp>
+#include "libslic3r/Preset.hpp"
 #include <libslic3r/PresetBundle.hpp>
-#include <slic3r/plugin/PluginLoader.hpp>
+#include <memory>
+#include <string>
+#include "slic3r/plugin/PythonPluginInterface.hpp"
+#include <utility>
 #include <vector>
+#include <wx/app.h>
 #include <wx/utils.h>
 
 #include <algorithm>
@@ -23,6 +31,8 @@
 #include <thread>
 #include <tuple>
 #include <unordered_map>
+#include "libslic3r/PrintConfig.hpp"
+#include "slic3r/plugin/PluginDescriptor.hpp"
 
 namespace Slic3r {
 
@@ -105,7 +115,7 @@ std::vector<PluginCapabilityRef> referenced_capabilities(Preset::Type type, cons
     if (!is_tracked_type(type))
         return {};
 
-    const auto* manifest = dynamic_cast<const ConfigOptionStrings*>(preset.config.option("plugins"));
+    const auto* manifest = dynamic_cast<const ConfigOptionStrings*>(preset.config.option(preset.config.plugin_manifest_key()));
     if (manifest == nullptr)
         return {};
 
@@ -192,6 +202,9 @@ std::vector<PluginCapabilityId> capabilities_in_use(Preset::Type type, const Pre
 static std::string resolve_cloud_base_url()
 {
     std::string cloud_base_url = "https://cloud.orcaslicer.com";
+    // Without the app (unit tests, headless callers) there is no agent to ask: keep the default.
+    if (wxTheApp == nullptr)
+        return cloud_base_url;
     if (auto agent = GUI::wxGetApp().getAgent()) {
         if (auto orca_agent = std::dynamic_pointer_cast<OrcaCloudServiceAgent>(agent->get_cloud_agent())) {
             if (!orca_agent->get_cloud_base_url().empty())
@@ -228,7 +241,9 @@ static std::pair<bool, bool> loaded_capability_state(const std::string& plugin_k
 
 void refresh_missing_plugins(const PresetBundle& preset_bundle)
 {
-    const auto manifest_of = [](const Preset& preset) { return dynamic_cast<const ConfigOptionStrings*>(preset.config.option("plugins")); };
+    const auto manifest_of = [](const Preset& preset) {
+        return dynamic_cast<const ConfigOptionStrings*>(preset.config.option(preset.config.plugin_manifest_key()));
+    };
     const Preset& print_preset = preset_bundle.prints.get_edited_preset();
     refresh_missing_plugins(Preset::TYPE_PRINT, manifest_of(print_preset), &print_preset);
     const Preset& printer_preset = preset_bundle.printers.get_edited_preset();
@@ -370,13 +385,23 @@ bool has_broken_plugins()
     return false;
 }
 
+bool has_blocking_plugins()
+{
+    std::lock_guard<std::mutex> lock(s_missing_mutex);
+    for (const auto* sets : {&s_missing, &s_inactive, &s_broken})
+        for (const auto& [type, set] : *sets)
+            if (type != Preset::TYPE_PRINTER && !set.empty())
+                return true;
+    return false;
+}
+
 static void report_install_failure(const std::string& message)
 {
     GUI::wxGetApp().CallAfter([message]() {
         if (GUI::Plater* plater = GUI::wxGetApp().plater())
             plater->get_notification_manager()->push_notification(GUI::NotificationType::OrcaCloudAPIError,
                                                                   GUI::NotificationManager::NotificationLevel::ErrorNotificationLevel,
-                                                                  _u8L("Plugin installation failed") + ": " + message);
+                                                                  GUI::format(_u8L("Plugin installation failed: %1%"), message));
     });
 }
 
@@ -419,13 +444,14 @@ void resolve_missing_plugins(const std::vector<std::string>& refs, PluginInstall
             }
             PluginDescriptor descriptor;
             if (!mgr.try_get_plugin_descriptor(uuid, descriptor)) {
-                report_install_failure(uuid + ": installed plugin was not found in the catalog.");
+                // TRN %1% is the plugin's cloud ID.
+                report_install_failure(GUI::format(_u8L("%1%: installed plugin was not found in the catalog."), uuid));
                 continue;
             }
             mgr.load_plugin(descriptor.plugin_key, false);
             if (!mgr.wait_for_plugin_load(descriptor.plugin_key, std::chrono::minutes(5), error) ||
                 !mgr.is_plugin_loaded(descriptor.plugin_key)) {
-                report_install_failure(descriptor.name + ": " + (error.empty() ? "plugin failed to load." : error));
+                report_install_failure(descriptor.name + ": " + (error.empty() ? _u8L("Plugin failed to load.") : error));
             }
         }
         if (progress.on_finished)
