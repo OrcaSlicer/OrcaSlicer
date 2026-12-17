@@ -77,6 +77,11 @@ Contents: [Rules](#rules) Â· [The wx build Orca uses](#the-wx-build-orca-uses) Â
   `wxDisplayMSW::GetPPI()` and the Direct2D render target report that DPI, and `WM_DPICHANGED` only
   refreshes the frame. `orca-slicer.exe --ui-scale <percent>` sets the variable
   (`src/OrcaSlicer_app_msvc.cpp`), and `get_dpi_for_window()` returns the same override.
+- The macOS sRGB colour fix is part of the `Orca-deps-wxWidgets` fork itself, not a local patch: the
+  `wxColour` component getters (`wxNSColorRefData::Red/Green/Blue/Alpha` and `IsSolid`) convert the
+  `NSColor` with `[NSColorSpace sRGBColorSpace]` instead of `NSCalibratedRGBColorSpace`, so colours
+  read back on macOS match their sRGB values (custom-colour accuracy). Colour usage:
+  `references/colours-dark-mode.md`.
 - The checked-out source is the tree that every wx citation in this skill refers to:
   `deps/build/<arch>/dep_wxWidgets-prefix/src/dep_wxWidgets` on macOS and
   `deps/<tree>/dep_wxWidgets-prefix/src/dep_wxWidgets` on Linux and Windows (`deps/build` for a
