@@ -435,10 +435,10 @@ public:
 
     // Export selections (current print, current filaments, current printer) into config.ini
     void            export_selections(AppConfig &config);
+    void            export_bed_type(AppConfig &config, BedType bed_type) const;
 
-    // While one lives, export_selections() writes nothing, so a selection only shown for a while (the
-    // settings of a G-code being previewed) is not remembered as the user's. It also covers the
-    // exports the GUI makes on its own while refreshing.
+    // The settings of a G-code being previewed must not replace the user's selections.
+    // Block both full exports and the bed change sent when the sidebar refreshes.
     class SelectionExportBlocker
     {
     public:
