@@ -97,7 +97,7 @@ limits from `filament_printable`. The grouping then moves a filament only betwee
 with, and the map the grouping starts from decides that diameter. In the automatic modes a filament that the map
 starts on a tool `filament_printable` bars starts on a tool it allows, one with the same diameter where there is one
 (`starting_extruder_for_filament()`). Where the objects' positions bar every tool of that diameter, the diameter limit
-gives way, and the filament prints on a tool of another diameter with the line widths it was sliced with.
+is dropped if another tool remains, and the filament prints there with the line widths it was sliced with.
 
 ## Capacity: how many filaments a tool holds
 

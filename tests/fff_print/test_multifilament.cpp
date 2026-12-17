@@ -2848,6 +2848,31 @@ TEST_CASE("An apply keeps a loaded G-code file when no object was sliced", "[Mul
     CHECK(print.is_step_done(psGCodeExport));
 }
 
+TEST_CASE("The objects' positions lift the diameter limit only when that leaves a tool", "[MultiFilament]")
+{
+    // The filament starts on the 0.4 tool; the second tool has a 0.6 nozzle.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/1);
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.6");
+    config.set_deserialize_strict("filament_map", "1");
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    REQUIRE(print.filament_map_assigns_tools());
+
+    // The tools the objects' positions bar the filament from, and whether it may go to the 0.6 tool.
+    const auto [first_tool_barred, second_tool_barred, may_use_second] = GENERATE(table<bool, bool, bool>({
+        {false, false, false}, {true, false, true}, {true, true, false}}));
+    std::vector<std::set<int>> geometric(2);
+    if (first_tool_barred)
+        geometric[0].insert(0);
+    if (second_tool_barred)
+        geometric[1].insert(0);
+    print.set_geometric_unprintable_filaments(geometric);
+    CHECK(print.get_physical_unprintable_filaments({0})[1].count(0) == (may_use_second ? 0u : 1u));
+}
+
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {

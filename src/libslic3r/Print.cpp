@@ -5303,8 +5303,8 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
             return false;
         };
         std::vector<int> barred = barred_extruders(keeps_diameter);
-        // Where the objects' positions bar every tool the diameter leaves but not every tool, the filament may go to a
-        // tool of another diameter, and prints with the line widths of the diameter it was sliced with.
+        // Where the objects' positions bar every tool of the filament's diameter, the diameter limit is dropped if another
+        // tool remains, and the filament prints there with the line widths of the diameter it was sliced with.
         if (keeps_diameter && !leaves_a_tool(barred)) {
             std::vector<int> without_diameter = barred_extruders(false);
             if (leaves_a_tool(without_diameter))

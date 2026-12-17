@@ -2237,7 +2237,8 @@ TEST_CASE("A filament moved off a barred extruder starts on one with its nozzle 
         CHECK(starting_extruder_for_filament(config, 1) == 3);
     }
     SECTION("none with the same diameter") {
-        config.nozzle_diameter.values    = {0.6, 0.4};
+        config.nozzle_diameter.values = {0.6, 0.4};
+        // Extruder 2.
         config.filament_printable.values = {0b10};
         CHECK(starting_extruder_for_filament(config, 1) == 2);
     }
