@@ -832,7 +832,9 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
 
         switch (stage) {
             case SpaceMouseCalibration::Stage::Intro:
-                imgui.text_wrapped(_L("This measures your 3D mouse so that every direction moves the view evenly. Take your hand off the device, then click Start."), imgui.scaled(22.f));
+                imgui.text_wrapped(_L("This measures your 3D mouse so that every direction moves the view evenly. Every step ends with a "
+                                      "click on Confirm. Take your hand off the device, then click Start."),
+                                   imgui.scaled(22.f));
                 break;
             case SpaceMouseCalibration::Stage::Rest:
                 imgui.text_wrapped(_L("Keep your hands off the device."), imgui.scaled(22.f));
@@ -866,6 +868,26 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
                         imgui.text_wrapped(_L("The device did not stay still with the hands off. Please try again."), imgui.scaled(22.f));
                 }
                 break;
+        }
+
+        // What has been measured, or why Confirm is not available yet. Nothing advances without a click on Confirm.
+        if (stage == SpaceMouseCalibration::Stage::Rest || stage == SpaceMouseCalibration::Stage::Touch ||
+            stage == SpaceMouseCalibration::Stage::Motion) {
+            if (m_wizard->can_confirm()) {
+                if (stage == SpaceMouseCalibration::Stage::Motion)
+                    imgui.text_wrapped(
+                        format_wxstr(_L("Measured: axis %1% moved %2% units. Click Confirm, or repeat the motion to measure it again."),
+                                     names[std::clamp(m_wizard->measured_axis(), 0, 5)], static_cast<int>(m_wizard->measured_peak())),
+                        imgui.scaled(22.f));
+                else
+                    imgui.text_wrapped(_L("Measured. Click Confirm."), imgui.scaled(22.f));
+            } else if (stage != SpaceMouseCalibration::Stage::Motion) {
+                imgui.text_wrapped(_L("Measuring... wait until the bar is full."), imgui.scaled(22.f));
+            } else if (m_wizard->holding()) {
+                imgui.text_wrapped(_L("Keep holding, then let go."), imgui.scaled(22.f));
+            } else {
+                imgui.text_wrapped(_L("Move the cap and hold it, then let go."), imgui.scaled(22.f));
+            }
         }
 
         ImGui::ProgressBar(m_wizard->stage_progress(now), ImVec2(imgui.scaled(22.f), 0));
@@ -918,6 +940,11 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
             if (imgui.button(_L("Start")))
                 m_wizard->start(now);
         } else if (stage == SpaceMouseCalibration::Stage::Motion) {
+            imgui.disabled_begin(!m_wizard->can_confirm());
+            if (imgui.button(_L("Confirm")))
+                m_wizard->confirm(now);
+            imgui.disabled_end();
+            ImGui::SameLine();
             imgui.disabled_begin(m_wizard->step() == 0);
             if (imgui.button(_L_CONTEXT("Back", "Navigation")))
                 m_wizard->back();
@@ -925,6 +952,11 @@ void Mouse3DController::render_calibration_wizard(GLCanvas3D& canvas) const
             ImGui::SameLine();
             if (imgui.button(_L("Skip this axis")))
                 m_wizard->skip_axis();
+        } else if (stage == SpaceMouseCalibration::Stage::Rest || stage == SpaceMouseCalibration::Stage::Touch) {
+            imgui.disabled_begin(!m_wizard->can_confirm());
+            if (imgui.button(_L("Confirm")))
+                m_wizard->confirm(now);
+            imgui.disabled_end();
         } else if (stage == SpaceMouseCalibration::Stage::Review || stage == SpaceMouseCalibration::Stage::Failed) {
             if (imgui.button(_L("Start over")))
                 m_wizard->start(now);

@@ -81,14 +81,18 @@ class Wizard
 {
 public:
     void start(double now);                // Intro -> Rest (also from Failed/Review: clears everything first)
-    void feed(const Raw& raw, double now); // call every frame with the latest latched reading; ignored in Intro/Review/Failed
+    void feed(const Raw& raw, double now); // call every frame with the latest latched reading; measures, never advances
     void back();                           // Motion only, step > 0
     void skip_axis();                      // Motion only: skips both directions of axis step()/2
     void restart();                        // -> Intro, clears everything
+    bool can_confirm() const;              // the current stage has a finished measurement that Confirm would accept
+    bool confirm(double now);              // accepts it and moves on; false (and no change) when !can_confirm()
     Stage stage() const;
     int step() const;                        // 0..11, valid in Motion
     bool holding() const;                    // Motion: currently held out (for UI feedback)
     int early_releases() const;              // in the current step
+    int measured_axis() const;               // Motion, can_confirm(): raw axis that moved most (0..5)
+    double measured_peak() const;            // Motion, can_confirm(): its peak distance from rest, raw units
     double stage_progress(double now) const; // 0..1 for Rest/Touch; step()/StepCount in Motion; 1 in Review
     const SolveResult& result() const;       // valid in Review (calibration set) and Failed (error set)
 
@@ -100,6 +104,8 @@ private:
     Stage m_stage{Stage::Intro};
     Phase m_phase{Phase::Waiting};
     int m_step{0};
+    bool m_window_closed{false}; // Rest/Touch: the measuring time is over; After: the settling time is over
+    bool m_quiet{false};         // After: the cap came back to rest, so moving again is a new try
     int m_early_releases{0};
     double m_t0{0.};     // start of the current stage
     double m_t_hold{0.}; // start of the current hold

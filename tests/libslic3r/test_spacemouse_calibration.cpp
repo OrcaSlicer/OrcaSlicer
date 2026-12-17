@@ -124,6 +124,14 @@ struct Timeline
         for (int i = 0, n = int(std::lround(hold_s * 100)); i < n; ++i)
             push(reading(dev, deflection_of(step, 1.), 0));
     }
+    // Like motion(), but to a given fraction of full deflection.
+    void motion_to(const SynthDevice& dev, int step, double level, double hold_s)
+    {
+        for (int i = 0; i < 10; ++i)
+            push(reading(dev, deflection_of(step, level * (0.5 + 0.49 * i / 9.)), 0));
+        for (int i = 0, n = int(std::lround(hold_s * 100)); i < n; ++i)
+            push(reading(dev, deflection_of(step, level), 0));
+    }
     void level(const SynthDevice& dev, int step, double lvl, double seconds)
     {
         for (int i = 0, n = int(std::lround(seconds * 100)); i < n; ++i)
@@ -143,17 +151,32 @@ struct Timeline
 };
 
 // Feeds a timeline into the wizard; returns the stage sequence (consecutive duplicates removed).
-std::vector<Stage> feed_all(Wizard& wiz, const Timeline& tl, size_t from = 0, std::vector<int>* steps_seen = nullptr)
+// With confirm (default) the user clicks Confirm the moment it becomes available; without, nothing but the test advances.
+std::vector<Stage> feed_all(Wizard& wiz, const Timeline& tl, size_t from = 0, std::vector<int>* steps_seen = nullptr, bool confirm = true)
 {
     std::vector<Stage> stages;
     for (size_t i = from; i < tl.samples.size(); ++i) {
         wiz.feed(tl.samples[i].second, tl.samples[i].first);
+        if (confirm && wiz.can_confirm())
+            wiz.confirm(tl.samples[i].first);
         if (stages.empty() || stages.back() != wiz.stage())
             stages.push_back(wiz.stage());
         if (steps_seen != nullptr && wiz.stage() == Stage::Motion && (steps_seen->empty() || steps_seen->back() != wiz.step()))
             steps_seen->push_back(wiz.step());
     }
     return stages;
+}
+
+// A wizard that has finished Rest and Touch and waits in Motion step 0. tl holds the samples fed so far.
+Wizard wizard_in_motion(const SynthDevice& dev, Timeline& tl)
+{
+    tl.prelude(dev);
+    Wizard wiz;
+    wiz.start(0.);
+    feed_all(wiz, tl);
+    REQUIRE(wiz.stage() == Stage::Motion);
+    REQUIRE(wiz.step() == 0);
+    return wiz;
 }
 
 Calibration ideal_cal(int rest = 0, int dead_zone = 10, int full_neg = 300, int full_pos = 300)
@@ -620,6 +643,7 @@ TEST_CASE("Back clears the previous step", "[SpaceMouseCalibration][Wizard]")
     REQUIRE(wiz.step() == 3);
     wiz.back();
     CHECK(wiz.step() == 2);
+    CHECK_FALSE(wiz.can_confirm());
     CHECK_FALSE(wiz.holding());
     CHECK(wiz.early_releases() == 0);
 
@@ -647,6 +671,7 @@ TEST_CASE("Skip drops both directions of an axis", "[SpaceMouseCalibration][Wiza
     REQUIRE(wiz.step() == 6);
     wiz.skip_axis();
     CHECK(wiz.step() == 8);
+    CHECK_FALSE(wiz.can_confirm());
 
     Timeline rest;
     rest.tick = int(tl.samples.size());
@@ -702,4 +727,188 @@ TEST_CASE("The wizard fails when the device is not still during the rest stage",
     wiz.feed(Raw{}, 1.6); // only two samples in the rest stage
     CHECK(wiz.stage() == Stage::Failed);
     CHECK(wiz.result().error == Error::NoRest);
+}
+
+TEST_CASE("The rest stage waits for Confirm", "[SpaceMouseCalibration][Wizard]")
+{
+    const SynthDevice dev;
+    Timeline tl;
+    tl.rest_noisy(dev, 1.0);
+    Wizard wiz;
+    wiz.start(0.);
+    feed_all(wiz, tl, 0, nullptr, false);
+    CHECK_FALSE(wiz.can_confirm()); // 1.0 s of the 1.5 s rest time
+    CHECK_FALSE(wiz.confirm(1.0));
+    CHECK(wiz.stage() == Stage::Rest);
+
+    tl.rest_noisy(dev, 2.0); // well past the rest time
+    feed_all(wiz, tl, 100, nullptr, false);
+    CHECK(wiz.stage() == Stage::Rest); // nothing advances on its own
+    REQUIRE(wiz.can_confirm());
+    CHECK(wiz.confirm(tl.samples.back().first));
+    CHECK(wiz.stage() == Stage::Touch);
+    CHECK_FALSE(wiz.can_confirm());
+}
+
+TEST_CASE("The touch stage waits for Confirm", "[SpaceMouseCalibration][Wizard]")
+{
+    const SynthDevice dev;
+    Timeline tl;
+    tl.rest_noisy(dev, 1.6);
+    Wizard wiz;
+    wiz.start(0.);
+    feed_all(wiz, tl); // confirms the rest stage as soon as it can
+    REQUIRE(wiz.stage() == Stage::Touch);
+    size_t fed = tl.samples.size();
+
+    tl.touch(dev, 1.0);
+    feed_all(wiz, tl, fed, nullptr, false);
+    fed = tl.samples.size();
+    CHECK_FALSE(wiz.can_confirm());
+    CHECK_FALSE(wiz.confirm(tl.samples.back().first));
+    CHECK(wiz.stage() == Stage::Touch);
+
+    tl.touch(dev, 2.5);
+    feed_all(wiz, tl, fed, nullptr, false);
+    CHECK(wiz.stage() == Stage::Touch); // nothing advances on its own
+    REQUIRE(wiz.can_confirm());
+    CHECK(wiz.confirm(tl.samples.back().first));
+    CHECK(wiz.stage() == Stage::Motion);
+    CHECK(wiz.step() == 0);
+}
+
+TEST_CASE("A motion waits for Confirm, however long the user takes", "[SpaceMouseCalibration][Wizard]")
+{
+    const SynthDevice dev;
+    Timeline tl;
+    Wizard wiz    = wizard_in_motion(dev, tl);
+    size_t fed    = tl.samples.size();
+    auto feed_new = [&] {
+        feed_all(wiz, tl, fed, nullptr, false);
+        fed = tl.samples.size();
+    };
+
+    tl.still(dev, 0.5);
+    feed_new();
+    CHECK_FALSE(wiz.can_confirm()); // no motion yet
+    CHECK_FALSE(wiz.confirm(tl.samples.back().first));
+    CHECK(wiz.step() == 0);
+
+    tl.still(dev, 0.2);
+    tl.motion(dev, 0, 0.6);
+    tl.still(dev, 0.6);
+    feed_new();
+    CHECK(wiz.stage() == Stage::Motion);
+    CHECK(wiz.step() == 0); // the motion is done and valid, but the wizard stays on it
+    REQUIRE(wiz.can_confirm());
+    CHECK(wiz.measured_axis() == 0);
+    CHECK(wiz.measured_peak() == Catch::Approx(300.).margin(2.));
+
+    tl.still(dev, 2.0);
+    feed_new();
+    CHECK(wiz.step() == 0);
+    REQUIRE(wiz.can_confirm());
+    CHECK(wiz.confirm(tl.samples.back().first));
+    CHECK(wiz.step() == 1);
+    CHECK_FALSE(wiz.can_confirm());
+}
+
+TEST_CASE("Confirm is refused while the cap is held or released too early", "[SpaceMouseCalibration][Wizard]")
+{
+    const SynthDevice dev;
+    Timeline tl;
+    Wizard wiz    = wizard_in_motion(dev, tl);
+    size_t fed    = tl.samples.size();
+    auto feed_new = [&] {
+        feed_all(wiz, tl, fed, nullptr, false);
+        fed = tl.samples.size();
+    };
+
+    tl.still(dev, 0.2);
+    tl.motion(dev, 0, 0.2); // too short
+    tl.still(dev, 0.6);
+    feed_new();
+    CHECK(wiz.early_releases() == 1);
+    CHECK_FALSE(wiz.can_confirm());
+    CHECK_FALSE(wiz.confirm(tl.samples.back().first));
+    CHECK(wiz.step() == 0);
+
+    tl.motion(dev, 0, 0.6); // still held at the end of the feed
+    feed_new();
+    CHECK(wiz.holding());
+    CHECK_FALSE(wiz.can_confirm());
+
+    tl.still(dev, 0.6);
+    feed_new();
+    CHECK(wiz.can_confirm());
+}
+
+TEST_CASE("Repeating a motion before Confirm replaces the measurement", "[SpaceMouseCalibration][Wizard]")
+{
+    const SynthDevice dev;
+    Timeline tl;
+    Wizard wiz    = wizard_in_motion(dev, tl);
+    size_t fed    = tl.samples.size();
+    auto feed_new = [&](bool confirm) {
+        feed_all(wiz, tl, fed, nullptr, confirm);
+        fed = tl.samples.size();
+    };
+
+    tl.still(dev, 0.2);
+    tl.motion(dev, 0, 0.6);
+    tl.still(dev, 0.6);
+    feed_new(false);
+    REQUIRE(wiz.can_confirm());
+    CHECK(wiz.measured_peak() == Catch::Approx(300.).margin(2.));
+
+    tl.motion_to(dev, 0, 0.7, 0.6); // a weaker second try replaces the first, it does not add to it
+    tl.still(dev, 0.6);
+    feed_new(false);
+    CHECK(wiz.step() == 0);
+    REQUIRE(wiz.can_confirm());
+    CHECK(wiz.measured_peak() == Catch::Approx(210.).margin(3.));
+    REQUIRE(wiz.confirm(tl.samples.back().first));
+
+    for (int s = 1; s < StepCount; ++s)
+        tl.step(dev, s);
+    feed_new(true);
+    REQUIRE(wiz.stage() == Stage::Review);
+    REQUIRE(wiz.result().calibration.has_value());
+    CHECK(wiz.result().calibration->axes[0].full_pos > 150);
+    CHECK(wiz.result().calibration->axes[0].full_pos < 250);
+    CHECK(wiz.result().calibration->axes[1].full_pos == 300);
+}
+
+TEST_CASE("The last Confirm ends in the review and a skip discards the waiting measurement", "[SpaceMouseCalibration][Wizard]")
+{
+    const SynthDevice dev;
+    Timeline tl;
+    Wizard wiz = wizard_in_motion(dev, tl);
+    size_t fed = tl.samples.size();
+
+    for (int s = 0; s < StepCount - 1; ++s)
+        tl.step(dev, s);
+    feed_all(wiz, tl, fed);
+    fed = tl.samples.size();
+    REQUIRE(wiz.step() == StepCount - 1);
+
+    tl.step(dev, StepCount - 1);
+    feed_all(wiz, tl, fed, nullptr, false);
+    CHECK(wiz.stage() == Stage::Motion); // the last motion is measured but not accepted
+    CHECK(wiz.step() == StepCount - 1);
+    REQUIRE(wiz.can_confirm());
+    REQUIRE(wiz.confirm(tl.samples.back().first));
+    REQUIRE(wiz.stage() == Stage::Review);
+    CHECK(wiz.result().calibration.has_value());
+
+    // A measured but unconfirmed step is dropped by Skip.
+    Timeline tl2;
+    Wizard wiz2       = wizard_in_motion(dev, tl2);
+    const size_t fed2 = tl2.samples.size();
+    tl2.step(dev, 0);
+    feed_all(wiz2, tl2, fed2, nullptr, false);
+    REQUIRE(wiz2.can_confirm());
+    wiz2.skip_axis();
+    CHECK(wiz2.step() == 2);
+    CHECK_FALSE(wiz2.can_confirm());
 }

@@ -409,40 +409,31 @@ void Wizard::start(double now)
     m_t0    = now;
 }
 
+// Rest and Touch only measure; Confirm (see confirm()) accepts the measurement and moves on.
 void Wizard::feed(const Raw& raw, double now)
 {
     if (m_stage == Stage::Intro || m_stage == Stage::Review || m_stage == Stage::Failed)
         return;
     if (m_stage == Stage::Rest) {
+        if (m_window_closed)
+            return;
         m_rec.rest.push_back(raw);
         if (now - m_t0 >= RestSeconds) {
+            m_window_closed = true;
             if (static_cast<int>(m_rec.rest.size()) < MinRestSamples) {
                 m_stage        = Stage::Failed;
                 m_result.error = Error::NoRest;
-            } else {
-                m_rest  = rest_stats(m_rec.rest);
-                m_stage = Stage::Touch;
-                m_t0    = now;
             }
         }
         return;
     }
     if (m_stage == Stage::Touch) {
+        if (m_window_closed)
+            return;
         if (now - m_t0 >= TouchLandingSeconds)
             m_rec.touch.push_back(raw);
-        if (now - m_t0 >= TouchLandingSeconds + TouchSeconds) {
-            for (int r = 0; r < AxisCount; ++r) {
-                std::vector<double> deviations;
-                deviations.reserve(m_rec.touch.size());
-                for (const Raw& sample : m_rec.touch)
-                    deviations.push_back(std::fabs(static_cast<double>(sample[r]) - static_cast<double>(m_rest.mean[r])));
-                m_hold_threshold[r] = std::max(1., std::max(2. * m_rest.wander[r], 1.5 * p90(std::move(deviations))));
-            }
-            m_stage          = Stage::Motion;
-            m_step           = 0;
-            m_phase          = Phase::Waiting;
-            m_early_releases = 0;
-        }
+        if (now - m_t0 >= TouchLandingSeconds + TouchSeconds)
+            m_window_closed = true;
         return;
     }
 
@@ -455,6 +446,25 @@ void Wizard::feed(const Raw& raw, double now)
     for (int r = 0; r < AxisCount; ++r)
         if (std::fabs(off[r]) >= m_hold_threshold[r])
             out = true;
+
+    if (m_phase == Phase::After) {
+        if (!m_window_closed) {
+            if (!out)
+                m_rec.after_release[s].push_back(raw);
+            if (now - m_t_release >= PostReleaseSeconds)
+                m_window_closed = true;
+        }
+        if (!out) {
+            m_quiet = true;
+            return;
+        }
+        // Moving again after the cap came back to rest is a new try: it replaces the measurement.
+        if (!m_quiet || !m_window_closed)
+            return;
+        m_rec.held[s].clear();
+        m_rec.after_release[s].clear();
+        m_phase = Phase::Waiting;
+    }
 
     if (m_phase == Phase::Waiting) {
         if (!out)
@@ -477,36 +487,31 @@ void Wizard::feed(const Raw& raw, double now)
         m_rec.held[s].push_back(raw);
         return;
     }
-    if (m_phase == Phase::Held) {
-        m_rec.held[s].push_back(raw);
-        const int d        = m_dominant;
-        const double moved = std::fabs(off[d]);
-        if (moved > m_peak)
-            m_peak = moved;
-        const double moved_from_ref = std::fabs(static_cast<double>(raw[d]) - static_cast<double>(m_steady_ref));
-        if (moved_from_ref > std::max(2., 2. * m_rest.wander[d])) {
-            m_steady_ref   = raw[d];
-            m_steady_since = now;
-        }
-        const bool released = !out || (moved <= SteadyReleaseFraction * m_peak && now - m_steady_since >= SteadyReleaseSeconds);
-        if (released) {
-            if (now - m_t_hold < MinHoldSeconds) {
-                m_rec.held[s].clear();
-                ++m_early_releases;
-                m_phase = Phase::Waiting;
-            } else {
-                m_phase     = Phase::After;
-                m_t_release = now;
-            }
-        }
-        return;
-    }
 
-    // After: collect the settling samples, then move on once the device is quiet for a moment.
-    if (!out)
-        m_rec.after_release[s].push_back(raw);
-    if (now - m_t_release >= PostReleaseSeconds)
-        advance();
+    // Held
+    m_rec.held[s].push_back(raw);
+    const int d        = m_dominant;
+    const double moved = std::fabs(off[d]);
+    if (moved > m_peak)
+        m_peak = moved;
+    const double moved_from_ref = std::fabs(static_cast<double>(raw[d]) - static_cast<double>(m_steady_ref));
+    if (moved_from_ref > std::max(2., 2. * m_rest.wander[d])) {
+        m_steady_ref   = raw[d];
+        m_steady_since = now;
+    }
+    const bool released = !out || (moved <= SteadyReleaseFraction * m_peak && now - m_steady_since >= SteadyReleaseSeconds);
+    if (released) {
+        if (now - m_t_hold < MinHoldSeconds) {
+            m_rec.held[s].clear();
+            ++m_early_releases;
+            m_phase = Phase::Waiting;
+        } else {
+            m_phase         = Phase::After;
+            m_t_release     = now;
+            m_window_closed = false;
+            m_quiet         = false;
+        }
+    }
 }
 
 void Wizard::back()
@@ -525,6 +530,8 @@ void Wizard::back()
     }
     m_step           = p;
     m_phase          = Phase::Waiting;
+    m_window_closed  = false;
+    m_quiet          = false;
     m_early_releases = 0;
 }
 
@@ -542,6 +549,8 @@ void Wizard::skip_axis()
     while (m_step < StepCount && m_rec.skipped[m_step / 2])
         ++m_step;
     m_phase          = Phase::Waiting;
+    m_window_closed  = false;
+    m_quiet          = false;
     m_early_releases = 0;
     if (m_step >= StepCount) {
         m_result = solve(m_rec);
@@ -550,6 +559,50 @@ void Wizard::skip_axis()
 }
 
 void Wizard::restart() { clear(); }
+bool Wizard::can_confirm() const
+{
+    switch (m_stage) {
+    case Stage::Rest:
+    case Stage::Touch: return m_window_closed;
+    case Stage::Motion: return m_phase == Phase::After && m_window_closed;
+    case Stage::Intro:
+    case Stage::Review:
+    case Stage::Failed:
+    default: return false;
+    }
+}
+
+bool Wizard::confirm(double now)
+{
+    if (!can_confirm())
+        return false;
+    if (m_stage == Stage::Rest) {
+        m_rest          = rest_stats(m_rec.rest);
+        m_stage         = Stage::Touch;
+        m_t0            = now;
+        m_window_closed = false;
+    } else if (m_stage == Stage::Touch) {
+        for (int r = 0; r < AxisCount; ++r) {
+            std::vector<double> deviations;
+            deviations.reserve(m_rec.touch.size());
+            for (const Raw& sample : m_rec.touch)
+                deviations.push_back(std::fabs(static_cast<double>(sample[r]) - static_cast<double>(m_rest.mean[r])));
+            m_hold_threshold[r] = std::max(1., std::max(2. * m_rest.wander[r], 1.5 * p90(std::move(deviations))));
+        }
+        m_stage          = Stage::Motion;
+        m_step           = 0;
+        m_phase          = Phase::Waiting;
+        m_window_closed  = false;
+        m_quiet          = false;
+        m_early_releases = 0;
+        m_window_closed  = false;
+    } else {
+        advance();
+    }
+    return true;
+}
+int Wizard::measured_axis() const { return m_dominant; }
+double Wizard::measured_peak() const { return m_peak; }
 Stage Wizard::stage() const { return m_stage; }
 int Wizard::step() const { return m_step; }
 bool Wizard::holding() const { return m_stage == Stage::Motion && m_phase == Phase::Held; }
@@ -571,6 +624,8 @@ void Wizard::clear()
 {
     m_stage          = Stage::Intro;
     m_phase          = Phase::Waiting;
+    m_window_closed  = false;
+    m_quiet          = false;
     m_step           = 0;
     m_early_releases = 0;
     m_t0             = 0.;
@@ -593,6 +648,8 @@ void Wizard::advance()
         ++m_step;
     m_early_releases = 0;
     m_phase          = Phase::Waiting;
+    m_window_closed  = false;
+    m_quiet          = false;
     if (m_step >= StepCount) {
         m_result = solve(m_rec);
         m_stage  = m_result.calibration ? Stage::Review : Stage::Failed;
