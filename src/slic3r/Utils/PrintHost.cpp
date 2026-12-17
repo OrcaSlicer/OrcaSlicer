@@ -115,10 +115,10 @@ std::string PrintHost::get_print_host_webui(DynamicPrintConfig* config)
         webui_url = ElegooLink::get_print_host_webui(config);
         break;
     }
-    case htFlashforge: {
-        webui_url = Flashforge::get_print_host_webui(config);
-        break;
-    }
+    case htFlashforge:
+        // The built-in dashboard or nothing: no fallback to Device UI or to http://print_host (see
+        // Flashforge::get_print_host_webui).
+        return Flashforge::get_print_host_webui(config);
     default: break;
     }
 
