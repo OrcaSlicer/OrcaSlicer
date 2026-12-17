@@ -732,6 +732,8 @@ TEST_CASE("The bridge pattern depends on whether a bridge is held from both side
         { "cantilever",        "wave",        "rectilinear", false, false },
         { "frame",             "wave",        "rectilinear", false, true },
         { "cantilever",        "rectilinear", "rectilinear", false, false },
+        { "cantilever",        "rectilinear", "same",        false, false },
+        { "cantilever",        "wave",        "same",        false, true },
     }));
     CAPTURE(shape, pattern, one_sided, supports);
 

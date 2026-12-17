@@ -47,11 +47,12 @@ direction. The two shares are the ones the extra perimeters on overhangs use to 
 to the bridges. The 0.5 mm are for small bridges, such as the strips beside a counterbored
 hole, whose supports end just short of their open side.
 
-With a pattern other than Auto, that pattern is for the bridges held from both sides, and
-the others have their own (`one_sided_bridge_pattern`), which can be Auto too. With supports
-enabled Auto prints no waves, as the supports hold the bridge. A surface that lies on the
-layer below almost everywhere is the second layer of a bridge (`enable_extra_bridge_layer`),
-and it never prints as waves, which are too thick for it.
+With a pattern other than Auto, the bridges held from one side can have a pattern of their
+own (`one_sided_bridge_pattern`), which can be Auto too. By default it is the same one, so
+choosing waves also prints the ledges as waves. With supports enabled Auto prints no waves,
+as the supports hold the bridge. A surface that lies on the layer below almost everywhere is
+the second layer of a bridge (`enable_extra_bridge_layer`), and it never prints as waves,
+which are too thick for it.
 
 ## Flow and spacing
 

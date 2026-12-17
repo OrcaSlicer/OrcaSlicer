@@ -982,7 +982,9 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"), -1, _L("Use bottom shell layers, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
 
     const InfillPattern bridge_pattern = config->opt_enum<InfillPattern>("bridge_pattern");
-    const InfillPattern one_sided_pattern = bridge_pattern == ipAuto ? ipAuto : config->opt_enum<InfillPattern>("one_sided_bridge_pattern");
+    InfillPattern one_sided_pattern = config->opt_enum<InfillPattern>("one_sided_bridge_pattern");
+    if (bridge_pattern == ipAuto || one_sided_pattern == ipSame)
+        one_sided_pattern = bridge_pattern;
     toggle_line("one_sided_bridge_pattern", bridge_pattern != ipAuto, -1, _L("Use an external bridge pattern other than Auto."));
     toggle_line("bridge_fill_order", is_centered_fill(bridge_pattern) || is_centered_fill(one_sided_pattern), -1, _L("Use the Contour Concentric or Spiral Inset external bridge pattern."));
     toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || one_sided_pattern == ipRectilinear, -1, _L("Use the Rectilinear or Auto external bridge pattern."));
