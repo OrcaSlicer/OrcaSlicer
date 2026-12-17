@@ -604,6 +604,8 @@ int slice_grouping_fixtures(const PresetBundle &presets, const std::string &vend
     // The k-medoids search otherwise stops on a clock, so its grouping would depend on the machine's speed.
     const ClusteringBudget production_budget = default_clustering_budget();
     default_clustering_budget()              = ClusteringBudget{/*timeout_ms*/ 0, /*max_restarts*/ 4};
+    const char *const fixtures_hint = " (if a profile change caused this, the fixtures are defined in grouping_fixtures() in "
+                                      "src/dev-utils/OrcaSlicer_profile_validator.cpp)";
     int failures = 0;
     for (const GroupingFixture &fixture : grouping_fixtures()) {
         if (!vendor.empty() && vendor != fixture.vendor)
@@ -613,12 +615,13 @@ int slice_grouping_fixtures(const PresetBundle &presets, const std::string &vend
         try {
             const std::string gcode = slice_grouping_fixture(presets, fixture);
             if (gcode != slice_grouping_fixture(presets, fixture)) {
-                BOOST_LOG_TRIVIAL(error) << "Grouping fixture \"" << fixture.name << "\" sliced differently the second time";
+                BOOST_LOG_TRIVIAL(error) << "Grouping fixture \"" << fixture.name << "\" sliced differently the second time"
+                                         << fixtures_hint;
                 ++failures;
             } else if (!outdir.empty())
                 save_string_file(fs::path(outdir) / (std::string("grouping__") + fixture.name + ".gcode"), gcode);
         } catch (const std::exception &ex) {
-            BOOST_LOG_TRIVIAL(error) << "Grouping fixture \"" << fixture.name << "\" failed to slice: " << ex.what();
+            BOOST_LOG_TRIVIAL(error) << "Grouping fixture \"" << fixture.name << "\" failed to slice: " << ex.what() << fixtures_hint;
             ++failures;
         }
     }
