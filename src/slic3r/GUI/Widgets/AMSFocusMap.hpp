@@ -31,10 +31,24 @@ struct FocusToolCell
     bool operator!=(const FocusToolCell& o) const { return !(*this == o); }
 };
 
+struct FocusWireStyle
+{
+    bool     external{false};
+    bool     dotted{false};
+    wxColour colour;
+
+    bool operator==(const FocusWireStyle& o) const
+    {
+        return external == o.external && dotted == o.dotted && colour == o.colour;
+    }
+    bool operator!=(const FocusWireStyle& o) const { return !(*this == o); }
+};
+
 struct FocusToolWire
 {
-    int  tool{-1};
-    bool active{false};
+    int             tool{-1};
+    bool            active{false};
+    FocusWireStyle  style;
 };
 
 // One-row tool rail. Each cell has a toolhead icon and a tool label; when the matching external
@@ -65,6 +79,7 @@ public:
 private:
     struct CellGeometry
     {
+        wxRect   ext_title;
         wxRect   swatch;
         wxRect   edit;
         wxRect   icon;
@@ -103,9 +118,10 @@ private:
 
 struct FocusWire
 {
-    int  from_x{0};
-    int  x{0};
-    bool active{false};
+    int            from_x{0};
+    int            x{0};
+    bool           active{false};
+    FocusWireStyle style;
 };
 
 // Wires from every lane group down to the tools it feeds.

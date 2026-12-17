@@ -614,6 +614,7 @@ public:
 
     void OnVamsLoading(bool load, wxColour col = AMS_CONTROL_GRAY500);
     void SetPassRoadColour(wxColour col);
+    void SetExternalStyle(const wxColour& colour, bool dotted);
     void SetMode(AMSRoadShowMode mode);
     void OnPassRoad(std::vector<AMSPassRoadMode> prord_list);
     void UpdatePassRoad(std::string ams_index, std::string slot_index, AMSPassRoadType type, AMSPassRoadSTEP step);
@@ -639,6 +640,8 @@ private:
 
     wxColour m_road_def_color;
     wxColour m_road_color;
+    wxColour m_ext_colour{AMS_CONTROL_GRAY500};
+    bool     m_ext_dotted{false};
 
     std::vector<ScalableBitmap> ams_humidity_img;
 
@@ -759,6 +762,7 @@ public:
     // Orca: hide/show the road segment below the item; used to drop the external-spool road
     // when a Filament Track Switch is installed. Returns true if the visibility actually changed.
     bool     ShowRoad(bool show);
+    void     SetExternalRoadStyle(const wxColour& colour, bool dotted);
     void     show_sn_value(bool show);
     void     SetAmsStepExtra(wxString canid, AMSPassRoadType type, AMSPassRoadSTEP step);
     void     SetAmsStep(std::string amsid, std::string canid, AMSPassRoadType type, AMSPassRoadSTEP step);

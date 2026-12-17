@@ -428,7 +428,7 @@ protected:
         const int holderW = FromDIP(46);
         const int holderH = FromDIP(56);
         const int holderGap = FromDIP(4);
-        const int arrowW = FromDIP(10);
+        const int arrowW = FromDIP(20);
         const int toolGap = FromDIP(10);
         const int wireGap = FromDIP(std::clamp(44 + wire_source_count() * 14, 64, 220));
         const std::vector<int> loose = loose_external_indices();
@@ -750,7 +750,9 @@ protected:
                 const wxRect& holder = tg.holders[hi];
                 const int x1 = holder.GetRight() + 1;
                 const int y1 = holder.y + holder.height / 2;
-                const int x2 = tg.tile.x - 2;
+                const int x2 = tg.tile.x - FromDIP(2);
+                const int arrow_len = FromDIP(5);
+                const int arrow_base = x2 - arrow_len;
                 const int y2 = tg.tile.y + tg.tile.height / 2;
                 const bool active = tool.loaded_external && tool.loaded_ams_id == ext.ams_id;
                 const wxColour colour = active ? pal.accent : pal.wire;
@@ -760,11 +762,11 @@ protected:
                 // A tool fed by several holders shares its arrow-side entry; offset each line slightly.
                 const int spread = static_cast<int>(hi) - static_cast<int>(tg.holders.size()) / 2;
                 const int y2_here = y2 + spread * FromDIP(6);
-                dc.DrawLine(x1, y1, x2, y2_here);
+                dc.DrawLine(x1, y1, arrow_base, y2_here);
                 dc.SetPen(*wxTRANSPARENT_PEN);
                 dc.SetBrush(wxBrush(colour));
-                wxPoint pts[3] = { wxPoint(x2, y2_here), wxPoint(x2 - FromDIP(7), y2_here - FromDIP(4)),
-                                   wxPoint(x2 - FromDIP(7), y2_here + FromDIP(4)) };
+                wxPoint pts[3] = { wxPoint(x2, y2_here), wxPoint(arrow_base, y2_here - FromDIP(3)),
+                                   wxPoint(arrow_base, y2_here + FromDIP(3)) };
                 dc.DrawPolygon(3, pts);
             }
         }

@@ -227,11 +227,12 @@ The device-control widgets follow the same device-reported counts.
   from each source card down to the tools it feeds, with a separate horizontal track per source;
   and `AMSFocusToolRail` shows one compact tile per tool in device display order, each with a large
   toolhead icon and tool label, the wire meeting the top of the icon. When an AMS unit covers a
-  tool and hides its external holder card, the holder is shown as a full filament tile left of the
-  toolhead icon, joined to it by a line in the filament's colour that is solid while that holder
-  is loaded in the tool and dotted otherwise, with its edit pencil available directly.
-  In a mixed layout the row also shows every external holder whose tool is not reached by an AMS
-  unit. Units and holders are ordered by the first and then the last tool each source feeds in
+  tool and hides its external holder card, the holder is shown as a full filament tile headed
+  *Ext* left of the toolhead icon, joined to it by a line in the filament's colour that is solid
+  while that holder is loaded in the tool and dotted otherwise, with its edit pencil available
+  directly. In a mixed layout the row also shows every external holder whose tool is not reached
+  by an AMS unit, and its wire uses the same filament-colour dotted or solid connector. Units and
+  holders are ordered by the first and then the last tool each source feeds in
   device display order, keeping shared multi-tool units beside the narrower feeders and avoiding
   crossed connectors; holder cards stretch to the row height so wires meet their bottom edge. The
   wire band grows with the number of source tracks, and its tracks are ordered to avoid crossings
@@ -266,7 +267,8 @@ The device-control widgets follow the same device-reported counts.
   the tools without a wire. OPCP supplies
   the extra lane and switch fields; Bambu and generic agents show the same map with what they report,
   including absent topology units and unconfigured lanes. The dialog draws units above feeding tools
-  below, and each external spool holder beside its tool with an arrow into it, using the compact
+  below, and each external spool holder beside its tool with a dotted (solid while loaded) connector
+  and arrowhead into it, using the compact
   focus map's material tiles, toolhead icons and palette. Each source group gets its own horizontal
   wiring track and wires meeting the same tool enter at separate points, so routes stay readable
   when several sources feed one tool. The canvas opens at a larger default size and supports wheel

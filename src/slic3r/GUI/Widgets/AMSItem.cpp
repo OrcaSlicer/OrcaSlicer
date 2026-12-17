@@ -2218,6 +2218,15 @@ void AMSRoadUpPart::SetPassRoadColour(wxColour col)
     }
 }
 
+void AMSRoadUpPart::SetExternalStyle(const wxColour& colour, bool dotted)
+{
+    if (m_ext_colour == colour && m_ext_dotted == dotted)
+        return;
+    m_ext_colour = colour;
+    m_ext_dotted = dotted;
+    Refresh();
+}
+
 void AMSRoadUpPart::SetMode(AMSRoadShowMode mode)
 {
     if (m_road_mode != mode)
@@ -2314,6 +2323,9 @@ void AMSRoadUpPart::doRender(wxDC& dc)
     }
 
     if ((m_ams_model == N3S_AMS || m_ams_model == EXT_AMS) && m_amsinfo.cans.size() != 4){
+        if (m_ams_model == EXT_AMS)
+            dc.SetPen(wxPen(m_ext_colour, m_ext_dotted ? 1 : 2,
+                            m_ext_dotted ? wxPENSTYLE_DOT : wxPENSTYLE_SOLID));
         dc.DrawLine(((float)size.x / 2), (0), ((float)size.x / 2), (size.y));
         if (m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_2 || m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_3){
             dc.SetPen(wxPen(_get_diff_clr(this, m_amsinfo.cans[m_load_slot_index].material_colour), 4, wxPENSTYLE_SOLID));
@@ -3612,6 +3624,12 @@ bool AmsItem::ShowRoad(bool show)
     Layout();
     Refresh();
     return true;
+}
+
+void AmsItem::SetExternalRoadStyle(const wxColour& colour, bool dotted)
+{
+    if (m_panel_road)
+        m_panel_road->SetExternalStyle(colour, dotted);
 }
 
 void AmsItem::RenderLiteRoad(wxDC& dc, wxSize size) {

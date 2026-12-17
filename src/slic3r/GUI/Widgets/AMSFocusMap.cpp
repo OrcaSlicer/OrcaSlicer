@@ -40,6 +40,14 @@ wxString short_text(wxDC& dc, const wxString& text, int width)
     return wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, std::max(0, width));
 }
 
+wxPen focus_wire_pen(const wxWindow& window, bool active, const FocusWireStyle& style, const wxColour& active_colour)
+{
+    if (active || !style.external)
+        return wxPen(active ? active_colour : AMS_CONTROL_GRAY500, window.FromDIP(2), wxPENSTYLE_SOLID);
+    const wxColour colour = style.colour.IsOk() ? style.colour : AMS_CONTROL_GRAY500;
+    return wxPen(colour, style.dotted ? 1 : window.FromDIP(2), style.dotted ? wxPENSTYLE_DOT : wxPENSTYLE_SOLID);
+}
+
 } // namespace
 
 AMSFocusToolRail::AMSFocusToolRail(wxWindow* parent, ToolFn on_tool, ExtFn on_ext, ExtEditFn on_ext_edit)
@@ -98,7 +106,8 @@ void AMSFocusToolRail::SetWireStubs(std::vector<FocusToolWire> wires)
     bool changed = wires.size() != m_wire_stubs.size();
     if (!changed) {
         for (std::size_t i = 0; i < wires.size(); ++i)
-            if (wires[i].tool != m_wire_stubs[i].tool || wires[i].active != m_wire_stubs[i].active) {
+            if (wires[i].tool != m_wire_stubs[i].tool || wires[i].active != m_wire_stubs[i].active ||
+                wires[i].style != m_wire_stubs[i].style) {
                 changed = true;
                 break;
             }
@@ -172,8 +181,12 @@ AMSFocusToolRail::CellGeometry AMSFocusToolRail::cell_geometry(int index) const
     const int icon_y = (CellHeight() - icon_size.y) / 2;
     geometry.has_ext = cell.ext_exists;
     if (cell.ext_exists) {
-        const int card_h = FromDIP(76);
-        geometry.swatch = wxRect(group_x, (CellHeight() - card_h) / 2, card_w, card_h);
+        const int title_h = FromDIP(14);
+        const int title_gap = FromDIP(2);
+        const int card_h = FromDIP(60);
+        const int top = (CellHeight() - (title_h + title_gap + card_h)) / 2;
+        geometry.ext_title = wxRect(group_x, top, card_w, title_h);
+        geometry.swatch = wxRect(group_x, top + title_h + title_gap, card_w, card_h);
         geometry.edit = wxRect(geometry.swatch.x, geometry.swatch.GetBottom() - FromDIP(22), geometry.swatch.width, FromDIP(22));
         geometry.icon = wxRect(group_x + card_w + line_gap, icon_y, icon_size.x, icon_size.y);
     } else {
@@ -211,6 +224,8 @@ bool AMSFocusToolRail::hit_ext(const wxPoint& pt, int cell_index) const
         return false;
     wxRect swatch = geometry.swatch;
     swatch.Inflate(FromDIP(2));
+    swatch.y = geometry.ext_title.y;
+    swatch.height = geometry.swatch.GetBottom() - swatch.y + FromDIP(2);
     return swatch.Contains(pt);
 }
 
@@ -300,7 +315,7 @@ void AMSFocusToolRail::on_paint(wxPaintEvent& event)
         for (const FocusToolWire& stub : m_wire_stubs) {
             if (stub.tool != cell.tool)
                 continue;
-            dc.SetPen(wxPen(stub.active ? AMS_CONTROL_BRAND_COLOUR : AMS_CONTROL_GRAY500, FromDIP(2), wxPENSTYLE_SOLID));
+            dc.SetPen(focus_wire_pen(*this, stub.active, stub.style, AMS_CONTROL_BRAND_COLOUR));
             dc.DrawLine(geometry.icon.x + geometry.icon.width / 2, 0,
                         geometry.icon.x + geometry.icon.width / 2, geometry.icon.y);
             break;
@@ -320,6 +335,13 @@ void AMSFocusToolRail::on_paint(wxPaintEvent& event)
             dc.SetPen(wxPen(line_col, cell.ext_loaded ? FromDIP(2) : 1,
                             cell.ext_loaded ? wxPENSTYLE_SOLID : wxPENSTYLE_DOT));
             dc.DrawLine(geometry.swatch.GetRight() + FromDIP(1), line_y, geometry.icon.x - FromDIP(2), line_y);
+
+            dc.SetFont(Label::Body_10);
+            dc.SetTextForeground(ext_hover ? AMS_CONTROL_BRAND_COLOUR : StateColor::darkModeColorFor(AMS_CONTROL_GRAY800));
+            const wxString ext_title = _L("Ext");
+            const wxSize title_size = dc.GetTextExtent(ext_title);
+            dc.DrawText(ext_title, geometry.ext_title.x + (geometry.ext_title.width - title_size.x) / 2,
+                        geometry.ext_title.y + (geometry.ext_title.height - title_size.y) / 2);
 
             if (cell.ext_empty) {
                 dc.SetPen(wxPen(ext_hover ? AMS_CONTROL_BRAND_COLOUR : AMS_CONTROL_GRAY500, ext_hover ? 2 : 1));
@@ -486,8 +508,7 @@ void AMSFocusWires::on_paint(wxPaintEvent& event)
         for (const FocusWire& wire : m_wires) {
             if (static_cast<int>(wire.active) != pass)
                 continue;
-            const wxColour colour = wire.active ? m_active_colour : AMS_CONTROL_GRAY500;
-            dc.SetPen(wxPen(colour, FromDIP(2), wxPENSTYLE_SOLID));
+            dc.SetPen(focus_wire_pen(*this, wire.active, wire.style, m_active_colour));
             if (wire.from_x == wire.x) {
                 dc.DrawLine(wire.from_x, 0, wire.x, height);
             } else {
@@ -495,11 +516,6 @@ void AMSFocusWires::on_paint(wxPaintEvent& event)
                 dc.DrawLine(wire.from_x, 0, wire.from_x, y);
                 dc.DrawLine(wire.from_x, y, wire.x, y);
                 dc.DrawLine(wire.x, y, wire.x, height);
-            }
-            if (wire.active) {
-                dc.SetPen(*wxTRANSPARENT_PEN);
-                dc.SetBrush(wxBrush(colour));
-                dc.DrawCircle(wire.x, height - FromDIP(1), FromDIP(2));
             }
         }
     }

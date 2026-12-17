@@ -61,6 +61,17 @@ bool has_tool(const std::vector<int>& tools, int tool)
     return std::find(tools.begin(), tools.end(), tool) != tools.end();
 }
 
+bool external_loaded(DevExtderSystem* ext_sys, const std::string& ams_id, int tool)
+{
+    if (!ext_sys || tool < 0)
+        return false;
+    const auto ext = ext_sys->GetExtderById(tool);
+    if (!ext || !ext->HasFilamentInExt())
+        return false;
+    const DevAmsSlotInfo& now = ext->GetSlotNow();
+    return now.ams_id == ams_id && now.slot_id == "0";
+}
+
 } // namespace
 
 
@@ -889,32 +900,63 @@ void AMSControl::RefreshFocusWires()
         return;
     std::vector<FocusWire> wires;
     std::vector<FocusToolWire> stubs;
+    const bool dark = wxGetApp().dark_mode();
+    DeviceManager* dev = wxTheApp ? GUI::wxGetApp().getDeviceManager() : nullptr;
+    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    DevExtderSystem* ext_sys = obj ? obj->GetExtderSystem() : nullptr;
 
-    auto add_wires = [&](const AMSinfo& info) {
+    auto add_wires = [&](const AMSinfo& info, bool external) {
         AmsItem* item = find_item(info.ams_id);
         if (!item || !item->IsShown())
             return;
         const int from_x = item->GetPosition().x + item->GetSize().x / 2;
         const std::string selected_lane = info.ams_id == m_focus_unit_ams ? item->GetCurrentCan() : std::string();
         const std::vector<int> selected_reach = selected_lane.empty() ? std::vector<int>{} : FocusLaneReach(info.ams_id, selected_lane);
+        wxColour ext_colour;
+        FocusWireStyle ext_style;
+        bool ext_loaded = false;
+        if (external) {
+            const Caninfo* can = info.cans.empty() ? nullptr : &info.cans.front();
+            const bool empty = !can || can->is_empty || can->material_state == AMSCanType::AMS_CAN_TYPE_EMPTY ||
+                               can->material_state == AMSCanType::AMS_CAN_TYPE_NONE;
+            ext_colour = empty ? AMS_CONTROL_GRAY500 : can->material_colour;
+            if (!dark && ext_colour.GetLuminance() > 0.9)
+                ext_colour = AMS_CONTROL_GRAY500;
+            ext_loaded = external_loaded(ext_sys, info.ams_id, info.nozzle_id);
+            ext_style.external = true;
+            ext_style.dotted = !ext_loaded;
+            ext_style.colour = ext_colour;
+        }
+        bool ext_active = false;
         for (int tool : FocusUnitReach(info)) {
             int x = 0;
             if (!m_focus_tools->ToolCenterInClient(tool, x))
                 continue;
             const bool active = !selected_lane.empty() && tool == m_selected_tool && has_tool(selected_reach, tool);
-            wires.push_back({ from_x, x, active });
+            ext_active = ext_active || active;
+            FocusWire wire;
+            wire.from_x = from_x;
+            wire.x = x;
+            wire.active = active;
+            wire.style = ext_style;
+            wires.push_back(wire);
             auto stub_it = std::find_if(stubs.begin(), stubs.end(),
                                         [tool](const FocusToolWire& stub) { return stub.tool == tool; });
-            if (stub_it == stubs.end())
-                stubs.push_back({ tool, active });
-            else
+            if (stub_it == stubs.end()) {
+                stubs.push_back({ tool, active, ext_style });
+            } else {
                 stub_it->active = stub_it->active || active;
+                if (external)
+                    stub_it->style = ext_style;
+            }
         }
+        if (external)
+            item->SetExternalRoadStyle(ext_active ? AMS_CONTROL_BRAND_COLOUR : ext_colour, !ext_active && !ext_loaded);
     };
     for (const AMSinfo& info : m_ams_info)
-        add_wires(info);
+        add_wires(info, false);
     for (const AMSinfo& info : m_ext_info)
-        add_wires(info);
+        add_wires(info, true);
     m_focus_tools->SetWireStubs(std::move(stubs));
     m_focus_wires->SetWires(std::move(wires), AMS_CONTROL_BRAND_COLOUR);
 }
@@ -975,12 +1017,7 @@ void AMSControl::RefreshFocusView(MachineObject* obj)
                 } else {
                     cell.ext_empty = true;
                 }
-                if (ext_sys) {
-                    if (const auto ext = ext_sys->GetExtderById(tool); ext && ext->HasFilamentInExt()) {
-                        const DevAmsSlotInfo& now = ext->GetSlotNow();
-                        cell.ext_loaded = now.ams_id == ext_ams && now.slot_id == "0";
-                    }
-                }
+                cell.ext_loaded = external_loaded(ext_sys, ext_ams, tool);
             }
         }
         cells.push_back(std::move(cell));
