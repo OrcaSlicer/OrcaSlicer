@@ -19682,6 +19682,7 @@ msgid "Smoothing segment length"
 msgstr "Lunghezza del segmento di livellamento"
 
 # AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
@@ -20249,6 +20250,7 @@ msgstr "Soglia di sporgenza condizionale"
 
 # AI Translated
 #, no-c-format, no-boost-format
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
 msgstr "Questa opzione determina la soglia di sporgenza per l'applicazione di cuciture oblique. Se la porzione non supportata del perimetro è inferiore a questa soglia, verranno applicate cuciture oblique. La soglia è una percentuale della larghezza della parete esterna. Per motivi di prestazioni, il grado di sporgenza viene stimato."
 
@@ -21849,6 +21851,7 @@ msgid "Minimum wall length"
 msgstr "Lunghezza minima parete"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
