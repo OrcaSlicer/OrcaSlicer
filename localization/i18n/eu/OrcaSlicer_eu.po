@@ -17093,8 +17093,10 @@ msgstr "Ezarpen bereizi honek erradioa <= small_perimeter_threshold duten perime
 msgid "Small perimeters threshold"
 msgstr "Perimetro txikien atalasea"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Perimetro txikien luzeraren atalasea ezartzen du. Atalase lehenetsia 0 mm da."
+# AI Translated
+# Needs human review: Check the Basque word order of the radius sentences and that "begizta" reads as a wall loop.
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
+msgstr "Zein horma hartzen diren perimetro txikitzat zehazten du. Balioa erradio bat da, ez begiztaren luzera: hormako begizta itxi bat perimetro txikia da erradio horretako zirkulu baten zirkunferentzia baino luzeagoa ez bada, hau da, 2π × balio hau. Adibidez, 1 mm-k 2 mm-ko diametrorainoko begizta biribilak hartzen ditu (6,28 mm-ko luzera). Begiztak lerroaren erditik neurtzen dira; beraz, zulo baten kanpoko hormako begizta zuloa baino lerro-zabalera bat handiagoa da gutxi gorabehera. Perimetro txikiek \"Perimetro txikiak\" abiadura erabiltzen dute. 0 balioak funtzio hau desgaitzen du."
 
 msgid "Small support perimeters"
 msgstr "Euskarri-perimetro txikiak"

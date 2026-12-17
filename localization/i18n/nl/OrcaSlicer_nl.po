@@ -18602,8 +18602,9 @@ msgstr "Deze afzonderlijke instelling beïnvloedt de snelheid van perimeters met
 msgid "Small perimeters threshold"
 msgstr "Drempel voor kleine perimeters"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Dit stelt de drempel voor kleine omtreklengte in. De standaarddrempel is 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
+msgstr "Bepaalt welke wanden als kleine perimeters gelden. De waarde is een straal, niet de luslengte: een gesloten wandlus is een kleine perimeter als die niet langer is dan de omtrek van een cirkel met deze straal, dus 2π × deze waarde. Zo omvat 1 mm ronde lussen tot 2 mm diameter (6,28 mm lang). Lussen worden gemeten langs het midden van de lijn, dus de lus van de buitenste wand van een gat is ongeveer één lijnbreedte groter dan het gat. Voor kleine perimeters geldt de snelheid \"Kleine omtrek\". De waarde 0 schakelt dit uit."
 
 # AI Translated
 msgid "Small support perimeters"

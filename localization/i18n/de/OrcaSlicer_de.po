@@ -17278,8 +17278,10 @@ msgstr "Diese separate Einstellung beeinflusst die Geschwindigkeit von Umfängen
 msgid "Small perimeters threshold"
 msgstr "Schwelle für kleine Strukturen"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Dies legt die Schwelle für eine kleine Umfangslänge fest. Der Standardwert für die Schwelle beträgt 0 mm."
+# AI Translated
+# Needs human review: The glossary renders Perimeter as "Umfang", but the catalog labels these settings "kleine/feine Strukturen"; check which reads better here.
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
+msgstr "Legt fest, welche Wände als kleine Umfänge gelten. Der Wert ist ein Radius, nicht die Schleifenlänge: Eine geschlossene Wandschleife gilt als kleiner Umfang, wenn sie nicht länger ist als der Kreisumfang bei diesem Radius, also 2π × Wert. So erfasst 1 mm runde Schleifen bis 2 mm Durchmesser (6,28 mm lang). Gemessen wird entlang der Linienmitte, daher ist die Schleife der Außenwand eines Lochs etwa eine Linienbreite größer als das Loch. Für kleine Umfänge gilt die Geschwindigkeit „Feine Strukturen“. Der Wert 0 deaktiviert diese Funktion."
 
 # AI Translated
 msgid "Small support perimeters"

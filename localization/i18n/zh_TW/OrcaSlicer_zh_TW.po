@@ -18154,8 +18154,8 @@ msgid "Small perimeters threshold"
 msgstr "微小部位周長臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "設定微小部位周長的臨界值。預設臨界值為 0mm。"
+msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
+msgstr "設定哪些牆視為微小部位。此值是半徑，而非牆環長度：閉合牆環的長度不超過以此值為半徑之圓的圓周長（即 2π × 此值）時，便視為微小部位。例如，1 mm 涵蓋直徑不超過 2 mm（長 6.28 mm）的圓形牆環。牆環沿線條中心測量，因此孔洞的外牆環比孔洞本身大約寬一個線寬。微小部位會使用「微小部位」速度。設為 0 即可停用此功能。"
 
 # AI Translated
 msgid "Small support perimeters"
