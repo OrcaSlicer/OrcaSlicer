@@ -128,6 +128,13 @@ std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_confi
     return missing;
 }
 
+bool reported_hotend_present(uint64_t exist_bits, int id)
+{
+    if (id < 0 || id >= 64)
+        return true;
+    return ((exist_bits >> id) & 1u) != 0;
+}
+
 std::vector<int> place_rack_hotends(const std::vector<ReportedRackHotend> &hotends, int slot_count)
 {
     std::vector<int> placed(size_t(std::max(slot_count, 0)), -1);

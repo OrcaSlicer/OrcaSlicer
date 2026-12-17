@@ -13,6 +13,8 @@
 #include "libslic3r/FilamentGroup.hpp"
 #include "libslic3r/FilamentGroupUtils.hpp"
 
+#include <nlohmann/json.hpp>
+
 using namespace Slic3r;
 using namespace Slic3r::MultiNozzleUtils;
 
@@ -307,6 +309,40 @@ TEST_CASE("A synced rack puts each hotend at the address the printer reports", "
         const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 3);
         CHECK(placed == std::vector<int>{1, 2, -1});
     }
+}
+
+TEST_CASE("A hotend pulled from its dock is left out of the synced rack", "[MultiNozzle]")
+{
+    using Hotend = MultiNozzleUtils::ReportedRackHotend;
+
+    // An H3C's nozzle report with the 0.2 hotend (id 24, dock 8) pulled out: it is still listed, with
+    // status 1 like the TPU hotend in dock 7, but its bit in "exist" is clear.
+    const nlohmann::json report = nlohmann::json::parse(R"({"exist":1099528339456,"hc":511,"info":[
+        {"id":16,"addr_id":0,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":17,"addr_id":1,"diameter":0.6,"type":"HH01","stat":160},
+        {"id":18,"addr_id":2,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":19,"addr_id":3,"diameter":0.6,"type":"HH01","stat":0},
+        {"id":20,"addr_id":4,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":21,"addr_id":5,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":22,"addr_id":6,"diameter":0.4,"type":"HS01","stat":161},
+        {"id":23,"addr_id":7,"diameter":0.4,"type":"HT01","stat":1},
+        {"id":24,"addr_id":8,"diameter":0.2,"type":"HS01","stat":1}]})");
+    const uint64_t exist = report["exist"].get<uint64_t>();
+
+    std::vector<Hotend> present;
+    for (const auto &hotend : report["info"]) {
+        const int id = hotend["id"].get<int>();
+        CHECK(MultiNozzleUtils::reported_hotend_present(exist, id) == (id != 24));
+        if (MultiNozzleUtils::reported_hotend_present(exist, id))
+            present.push_back({false, id - 0x10, hotend["addr_id"].get<int>()});
+    }
+    const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(present, 9);
+    CHECK(placed == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, -1});
+
+    // Ids the mask cannot hold count as present.
+    CHECK(MultiNozzleUtils::reported_hotend_present(0, -1));
+    CHECK(MultiNozzleUtils::reported_hotend_present(0, 64));
+    CHECK_FALSE(MultiNozzleUtils::reported_hotend_present(0, 63));
 }
 
 TEST_CASE("normalize_fdm_1 clears the chosen nozzle sizes unless the printer offers several", "[MultiNozzle]")
