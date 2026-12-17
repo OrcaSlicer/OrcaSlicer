@@ -1024,6 +1024,43 @@ TEST_CASE("Listing local bundles returns only ids that reload accepts", "[Preset
     CHECK(bundle.prints.find_preset(std::string(PRESET_LOCAL_DIR) + "/valid-b/Listed Print", false, true) != nullptr);
 }
 
+TEST_CASE("A printer's default bed type comes from that printer and not the selected one", "[Preset][Bundle][Regression]")
+{
+    // get_default_bed_type() falls back to the printer's model id when the preset declares no
+    // default_bed_type. Reading that id off the *edited* preset answers for whichever printer
+    // happens to be selected, which is not the one being asked about: the CLI loads a printer
+    // without selecting it, so it would inherit the bed type of whatever a GUI session left behind.
+    PresetBundle bundle;
+    auto &vendor = bundle.vendors["Acme"];
+    vendor.id = vendor.name = "Acme";
+    vendor.models.emplace_back();
+    vendor.models.back().name     = "Bambu-like Printer";
+    vendor.models.back().model_id = "BL-P001";   // one of the ids the fallback maps to btPC
+    vendor.models.emplace_back();
+    vendor.models.back().name     = "Acme Printer";
+    vendor.models.back().model_id = "ACME-X";    // no special case, so it falls through to btPEI
+
+    for (const char *model : { "Bambu-like Printer", "Acme Printer" }) {
+        Preset &printer = add_inmemory_preset(bundle.printers, std::string(model) + " 0.4");
+        printer.is_system = true;
+        printer.vendor    = &vendor;
+        printer.config.option<ConfigOptionString>("printer_model", true)->value = model;
+        printer.config.option<ConfigOptionString>("default_bed_type", true)->value.clear();
+    }
+
+    // Ask each printer while the *other* one is selected, so a reply that followed the selection
+    // would be visibly wrong both ways round.
+    const bool select_bambu = GENERATE(false, true);
+    bundle.printers.select_preset_by_name(select_bambu ? "Bambu-like Printer 0.4" : "Acme Printer 0.4", true);
+
+    Preset *bambu = bundle.printers.find_preset("Bambu-like Printer 0.4");
+    Preset *acme  = bundle.printers.find_preset("Acme Printer 0.4");
+    REQUIRE(bambu != nullptr);
+    REQUIRE(acme != nullptr);
+    CHECK(bambu->get_default_bed_type(&bundle) == btPC);
+    CHECK(acme->get_default_bed_type(&bundle) == btPEI);
+}
+
 TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundle]")
 {
     PresetBundle bundle;
