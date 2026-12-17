@@ -18,6 +18,7 @@
 #include "libslic3r/CommonDefs.hpp"
 #include "slic3r/GUI/DeviceCore/DevFirmware.h"
 #include <cassert>
+#include <cstdint>
 #include <memory>
 #include <map>
 #include <vector>
