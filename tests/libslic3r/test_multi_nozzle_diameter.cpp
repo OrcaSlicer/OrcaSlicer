@@ -2,6 +2,7 @@
 #include <catch2/catch_approx.hpp>
 #include <vector>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
