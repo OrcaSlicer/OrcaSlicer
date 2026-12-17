@@ -185,9 +185,10 @@ const uint INSTANCE_SLICE_ERROR = 4u;
 
 // Reprojection of the interactive passes: the previous interactive frame, its camera and size. While
 // orbiting, each frame blends its one sample per pixel with what the previous frame saw at the same
-// surface point, over up to HISTORY_MAX_SAMPLES frames.
+// surface point, over up to history_max_samples frames.
 uniform bool history_valid;
 uniform int interactive_frame;
+uniform float history_max_samples;
 uniform ivec2 history_size;
 uniform vec3 history_camera_position;
 uniform vec3 history_camera_right;
@@ -202,6 +203,8 @@ uniform sampler2D history_bed_tex;
 uniform sampler2D history_normal_depth_tex;
 // Albedo (rgb) and class (a) of the first surfaces of the history.
 uniform sampler2D history_albedo_tex;
+// Second luminance moments (radiance, bed) of the history for per-pixel interactive SVGF variance.
+uniform sampler2D history_moment_tex;
 
 uniform int max_trans_bounces;
 uniform int shadow_max_hits;
@@ -270,9 +273,6 @@ const float CLASS_BED = 1.0 / 3.0;
 const float CLASS_OPAQUE = 2.0 / 3.0;
 const float CLASS_TRANSLUCENT = 1.0;
 const float BACKGROUND_DEPTH = 60000.0;
-// Frames the interactive history spans: few enough that the shading follows the camera bound key
-// light while orbiting.
-const float HISTORY_MAX_SAMPLES = 6.0;
 // Standard deviation of the pixel reconstruction filter, in pixels.
 const float PIXEL_FILTER_SIGMA = 0.45;
 
@@ -473,7 +473,7 @@ vec3 fill_light_dir()
 vec3 key_light_dir(int step)
 {
     vec3 base = key_light_base();
-    return g_interactive ? base : sample_cone(base, KEY_COS_MAX, sample_2d(vertex_dimension(step, D_LIGHT)));
+    return (g_interactive && !history_valid) ? base : sample_cone(base, KEY_COS_MAX, sample_2d(vertex_dimension(step, D_LIGHT)));
 }
 
 // Exact Fresnel reflectance of a dielectric interface, eta = n_transmitted / n_incident.
@@ -1436,8 +1436,9 @@ void contribute(vec3 c, int depth, float scale)
 {
     if (depth > 0) {
         float l = luminance(c);
-        // The single sample of the interactive pass caps harder: there a firefly is a visible speck.
-        float cap = g_interactive ? 1.0 : INDIRECT_CLAMP;
+        // Interactive disoccluded pixels only carry 1 sample, so cap softer than progressive
+        // while staying closer to INDIRECT_CLAMP than 1.0 to avoid a brightness jump on settle.
+        float cap = g_interactive ? 1.5 : INDIRECT_CLAMP;
         if (l > cap)
             c *= cap / l;
     }
@@ -2276,16 +2277,50 @@ vec2 pixel_filter_offset(vec2 u)
     return r * vec2(cos(phi), sin(phi));
 }
 
-// What the previous interactive frame saw at the surface point p, of normal n and the given albedo
-// and class, or at the background: its average radiance and coverage, and its bed term, from the
-// nearest pixel if it saw the same surface. Returns their sample count, 0 where the point was hidden
-// or off screen. Nearest, not bilinear: interpolating again every frame would blur the image even
-// with the camera still, and across translucent surfaces would blend what lies behind them in
-// neighboring pixels.
-float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4 color, out vec3 bed)
+bool validate_history_tap(ivec2 q, vec3 n, vec4 albedo_class, bool background, float expected, float tolerance,
+                          float max_hist, out vec4 color, out vec3 bed, out vec2 m2, out float count)
 {
     color = vec4(0.0);
     bed = vec3(0.0);
+    m2 = vec2(0.0);
+    count = 0.0;
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, history_size)))
+        return false;
+    vec4 nd = texelFetch(history_normal_depth_tex, q, 0);
+    if (background != (nd.w > 0.5 * BACKGROUND_DEPTH))
+        return false;
+    if (!background) {
+        if (abs(nd.w - expected) > tolerance || dot(nd.xyz, n) < 0.7 * length(nd.xyz))
+            return false;
+    }
+    // A pixel of another class of surface or another filament: on the edges of the parts and between
+    // the walls and infill of a print, the depth and normal tests let some through, and the surface
+    // took the color of the other one for frames.
+    vec4 history_albedo = texelFetch(history_albedo_tex, q, 0);
+    vec3 albedo_difference = history_albedo.rgb - albedo_class.rgb;
+    if (abs(history_albedo.a - albedo_class.a) > 0.17 || dot(albedo_difference, albedo_difference) > 0.01)
+        return false;
+    vec4 bed_acc = texelFetch(history_bed_tex, q, 0);
+    if (bed_acc.a < 0.5)
+        return false;
+    float inv_n = 1.0 / bed_acc.a;
+    color = texelFetch(history_accumulation_tex, q, 0) * inv_n;
+    bed = bed_acc.rgb * inv_n;
+    m2 = texelFetch(history_moment_tex, q, 0).rg * inv_n;
+    count = min(bed_acc.a, max(max_hist - 1.0, 1.0));
+    return true;
+}
+
+// What the previous interactive frame saw at the surface point p, of normal n and the given albedo
+// and class, or at the background: its average radiance, coverage, bed term and second luminance
+// moments. Tries the nearest pixel first (zero generational blur when valid); only if that tap is
+// rejected across a subpixel bead or silhouette boundary does it search the other three taps of
+// the 2x2 footprint and pick the closest valid single tap with identical geometry/material guards.
+float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4 color, out vec3 bed, out vec2 m2)
+{
+    color = vec4(0.0);
+    bed = vec3(0.0);
+    m2 = vec2(0.0);
     vec3 d = p - history_camera_position;
     float z = dot(d, history_camera_forward);
     if (!history_camera_orthographic && z <= 1e-4)
@@ -2296,13 +2331,9 @@ float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4
                dot(d, history_camera_up) / (0.5 * history_camera_orthographic_height))
         : vec2(dot(d, history_camera_right) / (z * history_camera_half_fov * aspect),
                dot(d, history_camera_up) / (z * history_camera_half_fov));
-    ivec2 q = ivec2(floor(vec2((ndc.x + 1.0) * 0.5 * float(history_size.x), (1.0 - ndc.y) * 0.5 * float(history_size.y))));
-    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, history_size)))
-        return 0.0;
-    vec4 nd = texelFetch(history_normal_depth_tex, q, 0);
-    if (background != (nd.w > 0.5 * BACKGROUND_DEPTH))
-        return 0.0;
+    vec2 fpos = vec2((ndc.x + 1.0) * 0.5 * float(history_size.x), (1.0 - ndc.y) * 0.5 * float(history_size.y));
     float expected = history_camera_orthographic ? z : length(d);
+    float tolerance = 0.0;
     if (!background) {
         // How far the depth of one surface moves within the jittered reach of a pixel: the pixel's
         // footprint, stretched where the surface turns away. A tolerance relative to the distance
@@ -2310,23 +2341,45 @@ float fetch_history(vec3 p, vec3 n, vec4 albedo_class, bool background, out vec4
         // motion of the camera.
         float pixel_size = (history_camera_orthographic ? history_camera_orthographic_height : 2.0 * history_camera_half_fov * z) / float(history_size.y);
         vec3 view = history_camera_orthographic ? history_camera_forward : d / max(expected, 1e-4);
-        float tolerance = 2.0 * pixel_size / max(abs(dot(n, view)), 0.05) + 0.01;
-        if (abs(nd.w - expected) > tolerance || dot(nd.xyz, n) < 0.7 * length(nd.xyz))
-            return 0.0;
+        tolerance = 2.0 * pixel_size / max(abs(dot(n, view)), 0.05) + 0.01;
     }
-    // A pixel of another class of surface or another filament: on the edges of the parts and between
-    // the walls and infill of a print, the depth and normal tests let some through, and the surface
-    // took the color of the other one for frames.
-    vec4 history_albedo = texelFetch(history_albedo_tex, q, 0);
-    vec3 albedo_difference = history_albedo.rgb - albedo_class.rgb;
-    if (abs(history_albedo.a - albedo_class.a) > 0.17 || dot(albedo_difference, albedo_difference) > 0.01)
-        return 0.0;
-    vec4 bed_acc = texelFetch(history_bed_tex, q, 0);
-    if (bed_acc.a < 0.5)
-        return 0.0;
-    color = texelFetch(history_accumulation_tex, q, 0) / bed_acc.a;
-    bed = bed_acc.rgb / bed_acc.a;
-    return min(bed_acc.a, HISTORY_MAX_SAMPLES - 1.0);
+
+    float max_hist = max(history_max_samples, 2.0);
+    ivec2 q0 = ivec2(floor(fpos));
+    vec4 c_cand;
+    vec3 b_cand;
+    vec2 m_cand;
+    float cnt_cand = 0.0;
+    if (validate_history_tap(q0, n, albedo_class, background, expected, tolerance, max_hist, c_cand, b_cand, m_cand, cnt_cand)) {
+        color = c_cand;
+        bed = b_cand;
+        m2 = m_cand;
+        return cnt_cand;
+    }
+
+    // Nearest tap rejected: fall back to the highest-weight valid neighbor in the 2x2 footprint.
+    ivec2 base = ivec2(floor(fpos - 0.5));
+    vec2 frac = clamp(fpos - 0.5 - vec2(base), vec2(0.0), vec2(1.0));
+    float best_w = -1.0;
+    float best_count = 0.0;
+    for (int dy = 0; dy <= 1; ++dy) {
+        for (int dx = 0; dx <= 1; ++dx) {
+            ivec2 q = base + ivec2(dx, dy);
+            if (q == q0)
+                continue;
+            float w = (dx == 0 ? 1.0 - frac.x : frac.x) * (dy == 0 ? 1.0 - frac.y : frac.y);
+            if (w <= best_w)
+                continue;
+            if (validate_history_tap(q, n, albedo_class, background, expected, tolerance, max_hist, c_cand, b_cand, m_cand, cnt_cand)) {
+                best_w = w;
+                best_count = cnt_cand;
+                color = c_cand;
+                bed = b_cand;
+                m2 = m_cand;
+            }
+        }
+    }
+    return best_count;
 }
 
 // Error of the average of a pixel's samples of a linear value, from their sum and the sum of their
@@ -2432,22 +2485,28 @@ void main()
             continue;
         vec4 sample_color = vec4(clamp(radiance, vec3(0.0), vec3(16.0)), coverage);
         vec3 sample_bed = clamp(bed_term, vec3(0.0), vec3(4.0));
+        float l = luminance(sample_color.rgb);
+        float l_bed = luminance(sample_bed);
         if (g_interactive && history_valid) {
             bool background = sample_normal_depth.w > 0.5 * BACKGROUND_DEPTH;
             vec3 p = ray.origin + ray.direction * (background ? 1e5 : sample_normal_depth.w);
             vec4 history_color;
             vec3 history_bed;
-            float history_count = fetch_history(p, sample_normal_depth.xyz, sample_albedo, background, history_color, history_bed);
-            float count = history_count + 1.0;
-            sum = (history_color + (sample_color - history_color) / count) * count;
-            bed_sum = vec4((history_bed + (sample_bed - history_bed) / count) * count, count);
-            // The interactive pass filters without following the variance.
-            moment = vec2(0.0);
+            vec2 history_m2;
+            float history_count = fetch_history(p, sample_normal_depth.xyz, sample_albedo, background, history_color, history_bed, history_m2);
+            if (history_count > 0.0) {
+                float count = history_count + 1.0;
+                sum = history_color * history_count + sample_color;
+                bed_sum = vec4(history_bed * history_count + sample_bed, count);
+                moment = history_m2 * history_count + vec2(l * l, l_bed * l_bed);
+            } else {
+                sum = sample_color;
+                bed_sum = vec4(sample_bed, 1.0);
+                moment = vec2(l * l, l_bed * l_bed);
+            }
         } else {
             sum += sample_color;
             bed_sum += vec4(sample_bed, 1.0);
-            float l = luminance(sample_color.rgb);
-            float l_bed = luminance(sample_bed);
             moment += vec2(l * l, l_bed * l_bed);
         }
         // An interactive frame keeps its own first surface, whatever its history.

@@ -570,6 +570,7 @@ struct SharedImagePool {
     unsigned int interactive_display_image{0};
     unsigned int interactive_trans_display_image{0};
     std::array<unsigned int, 4> history_images{0, 0, 0, 0};
+    unsigned int history_moment_image{0};
     std::array<unsigned int, 2> interactive_size{0, 0};
 
     const PathTraceRenderer* owner{nullptr};
@@ -605,7 +606,8 @@ struct SharedImagePool {
     {
         for (unsigned int* tex : { &interactive_display_image, &interactive_trans_display_image,
                                    &history_images[0], &history_images[1],
-                                   &history_images[2], &history_images[3] }) {
+                                   &history_images[2], &history_images[3],
+                                   &history_moment_image }) {
             if (*tex != 0) {
                 glsafe(::glDeleteTextures(1, tex));
                 *tex = 0;
@@ -682,7 +684,9 @@ bool allocate_texture_2d(unsigned int& tex, uint32_t width, uint32_t height, GLi
     glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter));
     glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
     glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
-    const GLenum format = (internal_format == GL_R32F) ? GL_RED : (internal_format == GL_RG32F ? GL_RG : GL_RGBA);
+    const GLenum format = (internal_format == GL_R32F || internal_format == GL_R16F) ? GL_RED
+                        : (internal_format == GL_RG32F || internal_format == GL_RG16F) ? GL_RG
+                        : GL_RGBA;
     return gl_allocates([&]() {
         ::glTexImage2D(GL_TEXTURE_2D, 0, internal_format, GLsizei(width), GLsizei(height), 0, format, type, nullptr);
     });
@@ -2367,13 +2371,12 @@ void PathTraceRenderer::resolve_image(GLShaderProgram& shader, bool interactive,
     SharedImagePool* pool = find_shared_pool(m_shared_pool_key);
     if (pool == nullptr)
         return;
-    // Progressive images follow the variance of each pixel, which limits the filter by itself: it
-    // blends what is still noisy and leaves converged edges and texture alone. Interactive frames do
-    // not keep that variance and are filtered at full strength, and so is the first progressive
-    // sample, whose variance is zero. With a single sample, the luminance edge stop is wide enough
-    // to smooth isolated bright pixels. The bed term has no variance and fades out as the samples
-    // converge.
-    const bool use_variance = !interactive && samples >= 2;
+    // Progressive and reprojected interactive images follow per-pixel luminance variance, which
+    // limits the filter by itself: it blends what is still noisy and leaves converged edges and
+    // texture alone. Single-sample frames (and freshly disoccluded interactive pixels, handled per
+    // pixel in the shader) have zero temporal variance and fall back to a wide luminance edge stop.
+    // The bed term has no variance and fades out as progressive samples converge.
+    const bool use_variance = samples >= 2;
     const float sqrt_samples = std::sqrt(float(std::max(1u, samples)));
     const float strength = interactive ? 1.0f : std::min(1.0f, 4.0f / sqrt_samples);
     // Interactive orbit frames run 2 a-trous passes (steps 1, 2); progressive/final run 3 (steps 1, 2, 4).
@@ -2388,7 +2391,7 @@ void PathTraceRenderer::resolve_image(GLShaderProgram& shader, bool interactive,
         glsafe(::glBindTexture(GL_TEXTURE_2D, inputs[i]));
     }
     glsafe(::glActiveTexture(GL_TEXTURE6));
-    glsafe(::glBindTexture(GL_TEXTURE_2D, pool->moment_image));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, input_set == 0 ? pool->moment_image : pool->history_moment_image));
     glsafe(::glBindImageTexture(2, interactive ? pool->interactive_display_image : m_gpu_display_image,
                                 0, GL_FALSE, 0, GL_WRITE_ONLY, GL_RGBA8));
     glsafe(::glBindImageTexture(3, interactive ? pool->interactive_trans_display_image : m_gpu_trans_display_image,
@@ -2454,7 +2457,7 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
     // need the low end of that range to keep orbiting at the 8 ms target.
     float tile_budget_ms = 10.0f;
     float min_orbit_scale = 0.18f;
-    float max_orbit_scale = 0.65f;
+    float max_orbit_scale = 1.00f;
     float adaptive_error = 2.0f;
     // Power-of-2 Owen-Sobol sample count for the Kubelka-Munk FILAMENT_LAYERS walk before
     // subsequent progressive samples reuse the accumulated mixed albedo.
@@ -2471,7 +2474,7 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
         quality_preset = 0;
         tile_budget_ms = 8.0f;
         min_orbit_scale = 0.15f;
-        max_orbit_scale = 0.50f;
+        max_orbit_scale = 0.75f;
         adaptive_error = 4.0f;
         layer_cache_samples = 16;
         auto_sample_ms = 40.0f;
@@ -2483,7 +2486,7 @@ PathTraceRenderer::QualitySettings PathTraceRenderer::quality_settings() const
         quality_preset = 2;
         tile_budget_ms = 12.0f;
         min_orbit_scale = 0.20f;
-        max_orbit_scale = 0.75f;
+        max_orbit_scale = 1.00f;
         adaptive_error = 1.0f;
         layer_cache_samples = 32;
         auto_sample_ms = 120.0f;
@@ -2782,7 +2785,8 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
                      allocate_texture_2d(pool->history_images[0], target_inter_w, target_inter_h, GL_RGBA32F, GL_FLOAT, GL_NEAREST) &&
                      allocate_texture_2d(pool->history_images[1], target_inter_w, target_inter_h, GL_RGBA32F, GL_FLOAT, GL_NEAREST) &&
                      allocate_texture_2d(pool->history_images[2], target_inter_w, target_inter_h, GL_RGBA16F, GL_FLOAT, GL_NEAREST) &&
-                     allocate_texture_2d(pool->history_images[3], target_inter_w, target_inter_h, GL_RGBA8, GL_UNSIGNED_BYTE, GL_NEAREST);
+                     allocate_texture_2d(pool->history_images[3], target_inter_w, target_inter_h, GL_RGBA8, GL_UNSIGNED_BYTE, GL_NEAREST) &&
+                     allocate_texture_2d(pool->history_moment_image, target_inter_w, target_inter_h, GL_RG32F, GL_FLOAT, GL_NEAREST);
             }
             glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
             return ok;
@@ -3484,13 +3488,14 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             glsafe(::glBindImageTexture(1, pool->aux_normal_depth_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
             glsafe(::glBindImageTexture(2, pool->trans_accumulation_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
             glsafe(::glBindImageTexture(3, pool->aux_albedo_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA8));
+            glsafe(::glBindImageTexture(4, pool->moment_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RG32F));
         } else {
             glsafe(::glBindImageTexture(0, pool->history_images[0], 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
             glsafe(::glBindImageTexture(1, pool->history_images[2], 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
             glsafe(::glBindImageTexture(2, pool->history_images[1], 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA32F));
             glsafe(::glBindImageTexture(3, pool->history_images[3], 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA8));
+            glsafe(::glBindImageTexture(4, pool->history_moment_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RG32F));
         }
-        glsafe(::glBindImageTexture(4, pool->moment_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RG32F));
         if (filament_layers)
             glsafe(::glBindImageTexture(5, pool->layer_albedo_image, 0, GL_FALSE, 0, GL_READ_WRITE, GL_RGBA16F));
 
@@ -3595,8 +3600,18 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             const bool use_history = m_history.valid && m_history.scene_signature == history_signature;
             interactive_history = use_history;
             const PathTraceCamera& history_camera = m_history.camera;
+            // With a world-fixed key light (Static/Off shadows), diffuse lighting does not move
+            // with the camera: allow a deeper temporal window during slow/steady motion and tighten
+            // toward 6 during rapid spins so view-dependent specular highlights stay responsive.
+            float history_max_samples = 6.0f;
+            if (m_canvas._shadow_mode() != GLCanvas3D::EShadowMode::Orbit) {
+                const float cos_rot = use_history ? std::clamp(camera_forward.dot(history_camera.forward), 0.0f, 1.0f) : 1.0f;
+                const float t = std::clamp((cos_rot - 0.9945f) / (0.99985f - 0.9945f), 0.0f, 1.0f);
+                history_max_samples = 6.0f + 6.0f * t;
+            }
             compute_shader->set_uniform("history_valid", use_history);
             compute_shader->set_uniform("interactive_frame", int(++m_history.frame & 0xFFFFu));
+            compute_shader->set_uniform("history_max_samples", history_max_samples);
             compute_shader->set_uniform("history_size", std::array<int, 2>{int(m_history.size[0]), int(m_history.size[1])});
             compute_shader->set_uniform("history_camera_position", history_camera.position);
             compute_shader->set_uniform("history_camera_right", history_camera.right);
@@ -3610,10 +3625,14 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             compute_shader->set_uniform("history_bed_tex", 1);
             compute_shader->set_uniform("history_normal_depth_tex", 2);
             compute_shader->set_uniform("history_albedo_tex", 3);
-            const std::array<unsigned int, 4> history_tex = (history_read_set == 0)
-                ? std::array<unsigned int, 4>{ pool->accumulation_image, pool->trans_accumulation_image,
-                                              pool->aux_normal_depth_image, pool->aux_albedo_image }
-                : pool->history_images;
+            compute_shader->set_uniform("history_moment_tex", 4);
+            const std::array<unsigned int, 5> history_tex = (history_read_set == 0)
+                ? std::array<unsigned int, 5>{ pool->accumulation_image, pool->trans_accumulation_image,
+                                              pool->aux_normal_depth_image, pool->aux_albedo_image,
+                                              pool->moment_image }
+                : std::array<unsigned int, 5>{ pool->history_images[0], pool->history_images[1],
+                                              pool->history_images[2], pool->history_images[3],
+                                              pool->history_moment_image };
             for (size_t i = 0; i < history_tex.size(); ++i) {
                 glsafe(::glActiveTexture(GL_TEXTURE0 + GLenum(i)));
                 glsafe(::glBindTexture(GL_TEXTURE_2D, history_tex[i]));
@@ -3656,7 +3675,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             resolve_interactive = true;
             interactive_resolve_set = interactive_write_set;
 
-            for (int i = int(pool->history_images.size()) - 1; i >= 0; --i) {
+            for (int i = 4; i >= 0; --i) {
                 glsafe(::glActiveTexture(GL_TEXTURE0 + GLenum(i)));
                 glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
             }

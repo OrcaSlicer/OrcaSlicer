@@ -84,13 +84,6 @@ vec4 resolve(ivec2 p, out vec3 bed)
     return resolve_acc(texelFetch(accumulation_tex, p, 0), texelFetch(bed_accumulation_tex, p, 0), bed);
 }
 
-// Variance of the average luminance of a pixel, from the sums of its samples' luminance and squares.
-float mean_variance(ivec2 p)
-{
-    return variance_from_sums(texelFetch(accumulation_tex, p, 0), texelFetch(bed_accumulation_tex, p, 0).a,
-                              texelFetch(moment_tex, p, 0).r);
-}
-
 // Demodulated radiance and coverage of a pixel, its bed term, and the variance of its luminance.
 vec4 load_color(ivec2 p, vec4 albedo_class, out vec3 bed, out float variance)
 {
@@ -100,7 +93,7 @@ vec4 load_color(ivec2 p, vec4 albedo_class, out vec3 bed, out float variance)
         vec4 c = resolve_acc(acc, bed_acc, bed);
         vec3 demod = demodulation(albedo_class);
         float scale = luminance(demod);
-        variance = use_variance ? variance_from_sums(acc, bed_acc.a, texelFetch(moment_tex, p, 0).r) / (scale * scale) : 0.0;
+        variance = (use_variance && bed_acc.a >= 1.5) ? variance_from_sums(acc, bed_acc.a, texelFetch(moment_tex, p, 0).r) / (scale * scale) : 0.0;
         return vec4(c.rgb / demod, c.a);
     }
     vec4 b = texelFetch(bed_in_tex, p, 0);
@@ -159,8 +152,11 @@ void main()
         }
         return;
     }
-    if (first_pass && use_variance && step_size > 0) {
-        // A single pixel's variance estimate is itself noisy: take that of its 3x3 neighborhood.
+    float samples_p = texelFetch(bed_accumulation_tex, p, 0).a;
+    bool pixel_has_var = use_variance && samples_p >= 1.5;
+    if (first_pass && pixel_has_var && step_size > 0) {
+        // A single pixel's variance estimate is itself noisy: take that of its 3x3 neighborhood,
+        // skipping freshly disoccluded 1-sample neighbors whose temporal variance is zero.
         float scale = luminance(demodulation(alb_p));
         float sum = 0.0;
         float count = 0.0;
@@ -169,7 +165,10 @@ void main()
                 ivec2 q = p + ivec2(dx, dy);
                 if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, image_size)))
                     continue;
-                sum += mean_variance(q);
+                float n_q = texelFetch(bed_accumulation_tex, q, 0).a;
+                if (n_q < 1.5)
+                    continue;
+                sum += variance_from_sums(texelFetch(accumulation_tex, q, 0), n_q, texelFetch(moment_tex, q, 0).r);
                 count += 1.0;
             }
         }
@@ -188,12 +187,19 @@ void main()
         float color_weight = 0.0;
         float bed_weight = 0.0;
         float variance_sum = 0.0;
-        float color_sigma = use_variance ? 4.0 * sqrt(variance_p) + 1e-4 : luminance_sigma;
+        // Disoccluded 1-sample pixels in interactive passes have no temporal variance yet: fall back
+        // to the wide 1-spp luminance stop so newly revealed bands smooth cleanly while tracked pixels
+        // keep sharp SVGF variance-guided filtering. For 2-3 samples (few degrees of freedom), apply
+        // a conservative floor so randomly agreeing pairs do not turn the filter off prematurely.
+        float pixel_lum_sigma = samples_p < 1.5 ? 6.0 : luminance_sigma;
+        float var_sigma = 4.0 * sqrt(variance_p) + 1e-4;
+        if (samples_p < 4.0)
+            var_sigma = max(var_sigma, 0.5 * inversesqrt(max(samples_p, 1.0)));
+        float color_sigma = pixel_has_var ? var_sigma : pixel_lum_sigma;
         // The layers of a print in Preview are a few pixels high, and the normals of their beads turn
         // across each: a sharp normal stop keeps a pixel from its neighbors above and below, and with few
         // samples their noise stays. Slightly softer from sample 1 onward, it avoids a sudden jump at
         // sample 2 while keeping curved highlights clean; the layers reach full sharpness at 16 samples.
-        float samples_p = texelFetch(bed_accumulation_tex, p, 0).a;
         float normal_power = mix(NORMAL_POWER_FEW, NORMAL_POWER, clamp((samples_p - 1.0) / (NORMAL_STOP_SAMPLES - 1.0), 0.0, 1.0));
         bool is_bg = alb_p.a < 0.17;
         float n_p_len2 = dot(nd_p.xyz, nd_p.xyz);
@@ -226,7 +232,7 @@ void main()
                 color_sum += w_color * color_q;
                 color_weight += w_color;
                 variance_sum += w_color * w_color * variance_q;
-                float w_bed = w * exp(-abs(bed_lum_p - luminance(bed_q)) / (0.5 * luminance_sigma));
+                float w_bed = w * exp(-abs(bed_lum_p - luminance(bed_q)) / (0.5 * pixel_lum_sigma));
                 bed_sum += w_bed * bed_q;
                 bed_weight += w_bed;
             }
