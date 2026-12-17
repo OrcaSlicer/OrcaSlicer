@@ -21,9 +21,6 @@ public:
     bool is_self_crossing() override { return false; }
     void fill_surface_extrusion(const Surface *surface, const FillParams &params, ExtrusionEntitiesPtr &out) override;
 
-    // Slices of the layer below.
-    const ExPolygons *lower_slices{ nullptr };
-
 protected:
     Fill* clone() const override { return new FillWave(*this); };
     void _fill_surface_single(

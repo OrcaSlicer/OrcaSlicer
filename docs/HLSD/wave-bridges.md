@@ -22,8 +22,11 @@ even distances from it. Past the edge of the support each front is a round offse
 before it inside the surface, so it never lies farther than one spacing from it, on any shape
 and around holes. All the pieces of a
 front print before the next one, even where that takes travels between them: a front that
-closes behind a hole needs both of its sides. Where nothing is supported, the waves come in
-from all the edges.
+closes behind a hole needs both of its sides.
+
+The surface begins inside the walls of its layer. Where the wall below is thinner than those,
+the surface does not reach it, so `FillWave` looks for the nearest support up to about 3 mm
+away and starts beside it. Where there is none, the waves come in from all the edges.
 
 Two waves can meet, or the last one end short of a wall, with less than a spacing between
 them. Where that leaves more than 0.65 of a spacing open, lines along the middle of the gap
@@ -35,8 +38,9 @@ line to the start of the next one where they are near.
 ## Where waves go
 
 Lines from support to support print faster and hang better than waves, so Auto keeps them
-where a bridge is held from both sides. `bridge_hold()` decides for each bridge surface. It
-is held from one side only when a hole in it touches no support, when at least a fifth of
+where a bridge is held from both sides. `bridge_hold()` decides for each bridge surface. Its
+edges are held where they touch the layer below, or where the walls beside them rest on it. It
+is held from one side only when nothing holds a hole in it, when at least a fifth of
 its hanging area lies more than 0.5 mm outside the convex hull of the supports around it, or
 when at least a fifth of its outline would be ends of lines in the air, even in the best
 direction. The two shares are the ones the extra perimeters on overhangs use to leave an area

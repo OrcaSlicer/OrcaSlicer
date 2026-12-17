@@ -42,14 +42,23 @@ void FillWave::_fill_surface_single(const FillParams              &params,
     // The edges of the surface are no front: there is a wall beside them.
     const Polygons inside        = offset(expolygon, -float(touching));
 
+    const double min_growth = 0.05 * distance * distance;
+
     // The parts in the air and on the layer below. Slivers of air count as held only beside the support, never out in the air.
-    const BoundingBox bbox = get_extents(surface);
-    Polygons          lower;
-    if (this->lower_slices != nullptr)
-        lower = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*this->lower_slices, bbox.inflated(distance));
-    const float    sliver = float(0.25 * distance);
-    const Polygons air    = opening(diff(surface, lower), sliver);
-    const Polygons held   = diff(intersection(offset(intersection(surface, lower), sliver), surface), air);
+    const BoundingBox bbox   = get_extents(surface);
+    const float       sliver = float(0.25 * distance);
+    Polygons          lower, air, held;
+    if (params.lower_slices != nullptr)
+        lower = ClipperUtils::clip_clipper_polygons_with_subject_bbox(*params.lower_slices, bbox.inflated(10. * distance));
+    // A wall thinner than those of this layer ends short of the surface, so look for a support farther and farther away.
+    for (int i = 0; i < 20; ++ i) {
+        air  = opening(diff(surface, lower), sliver);
+        // Anything thinner is lost when it is offset.
+        held = opening(diff(intersection(offset(intersection(surface, lower), sliver), surface), air), float(5. * touching));
+        if (lower.empty() || area(held) > min_growth)
+            break;
+        lower = expand(lower, float(0.5 * distance));
+    }
     // What the waves cover up to a distance from the edge of the support, which is negative over the support.
     auto covered_up_to = [&](double reach) {
         return reach > 0. ? intersection(offset(held, float(reach), jtRound, arc_tolerance), surface) : diff(held, offset(air, float(-reach)));
@@ -98,13 +107,12 @@ void FillWave::_fill_surface_single(const FillParams              &params,
         }
     };
 
-    const double min_growth = 0.05 * distance * distance;
-    Polygons     covered;
-    double       reach = 0.;
+    Polygons covered;
+    double   reach = 0.;
     if (area(air) > min_growth && area(held) > min_growth) {
         // Start as far over the support as the surface goes.
         for (double step = 0.5 * bbox.size().cast<double>().maxCoeff(); step > 0.05 * distance; step *= 0.5)
-            if (area(covered_up_to(reach - step)) > min_growth)
+            if (area(covered_up_to(reach - step - 5. * touching)) > min_growth)
                 reach -= step;
         covered = covered_up_to(reach);
     } else {
