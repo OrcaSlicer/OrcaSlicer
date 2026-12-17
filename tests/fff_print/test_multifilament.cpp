@@ -2839,6 +2839,8 @@ TEST_CASE("An apply keeps a loaded G-code file when no object was sliced", "[Mul
     Model model;
     print.set_machine(Machine::from_bambu_flag(true));
     init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    // The first apply() of the print's own config changes some of its options, which invalidates the export.
+    print.apply(model, print.full_print_config());
     print.set_gcode_file_ready();
     REQUIRE(print.filament_map_assigns_tools());
 
