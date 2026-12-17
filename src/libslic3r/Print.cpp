@@ -3285,6 +3285,16 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (!motion_warning.string.empty())
             add_warning(motion_warning);
     }
+    for (const PrintObject *object : m_objects)
+        for (size_t region_id = 0; region_id < object->num_printing_regions(); ++ region_id) {
+            const PrintRegionConfig &config = object->printing_region(region_id).config();
+            if (config.counterbore_hole_bridging == chbBridges && (config.bridge_pattern == ipContourConcentric || config.bridge_pattern == ipSpiralInset)) {
+                warn(L("Partially bridged counterbore holes do not print well with the Contour Concentric and Spiral Inset external bridge patterns in most cases: "
+                       "the loops run along the open side of each strip and leave small gaps. Auto, Rectilinear or One-way Rectilinear suit them better."),
+                     "bridge_pattern", object);
+                break;
+            }
+        }
     if (!this->has_same_shrinkage_compensations())
         warn(L("Filament shrinkage will not be used because filament shrinkage for the used filaments does not match."));
     return {};

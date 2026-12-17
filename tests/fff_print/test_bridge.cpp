@@ -20,6 +20,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Surface.hpp"
 #include "libslic3r/TriangleMesh.hpp"
@@ -816,6 +817,29 @@ TEST_CASE("The loops of the strips beside a counterbored hole start where they a
                 ++ loops;
             }
     CHECK(loops >= 2);
+}
+
+TEST_CASE("Partially bridged counterbore holes warn about loops", "[Bridge]")
+{
+    const auto [pattern, counterbore, warns] = GENERATE(table<const char *, const char *, bool>({
+        { "contourconcentric", "partiallybridge",  true },
+        { "spiralinset",       "partiallybridge",  true },
+        { "rectilinear",       "partiallybridge",  false },
+        { "auto",              "partiallybridge",  false },
+        { "contourconcentric", "none",             false },
+        { "contourconcentric", "sacrificiallayer", false },
+    }));
+    CAPTURE(pattern, counterbore);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // The default config fails validation on relative extrusion without a G92 E0 at each layer.
+    config.set_deserialize_strict({ { "use_relative_e_distances", 0 }, { "bridge_pattern", pattern }, { "counterbore_hole_bridging", counterbore } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string == "");
+    CHECK(std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &warning) { return warning.opt_key == "bridge_pattern"; }) == warns);
 }
 
 TEST_CASE("A bridge that lies on another one is not printed as waves", "[Bridge]")
