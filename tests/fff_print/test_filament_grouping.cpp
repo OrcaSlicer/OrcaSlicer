@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentGroup.hpp"
@@ -441,4 +443,20 @@ TEST_CASE("Grouping keeps each filament on a nozzle of the diameter it was slice
     REQUIRE(same.size() == 2);
     CHECK(same[0] != same[1]);
     CHECK(group("0.4,0.6") == std::vector<int>{1, 1});
+}
+
+TEST_CASE("A filament barred from every tool by its nozzle diameter stops the slice with that diameter", "[FilamentGrouping]")
+{
+    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
+        SKIP("shipped profiles not present: " << PROFILES_DIR);
+    // Filament 1 starts on the 0.6 head, and filament_printable allows it only on the 0.4 head.
+    const GroupingFixture fixture{"idex_auto", "Vivedino", "Xplorer IDEX 0.4 nozzle", 2, 4,
+                                  {{"filament_map_mode", "Auto For Flush"}, {"filament_map", "2,2"}, {"nozzle_diameter", "0.4,0.6"},
+                                   {"filament_printable", "1,3"}},
+                                  {}, false};
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {0, 1}, {0, 0, 1, 1}});
+    reported.takes_filament_mapping = true;
+    Print print;
+    CHECK_THROWS_WITH(slice_fixture(fixture, print, &reported), Catch::Matchers::ContainsSubstring("filament 1 is sliced for a 0.6 mm nozzle"));
 }

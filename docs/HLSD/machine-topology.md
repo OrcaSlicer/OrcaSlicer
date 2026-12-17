@@ -94,7 +94,8 @@ tool, from the topology. It returns no nozzle index, because which rack position
 grouping and the live state. The line widths are set before the grouping runs, so where the map assigns the tools,
 `get_physical_unprintable_filaments()` bars a filament from every tool with no nozzle of its diameter, next to the
 limits from `filament_printable`. The grouping then moves a filament only between tools of the diameter it was sliced
-with, and the map the grouping starts from decides that diameter.
+with, and the map the grouping starts from decides that diameter. When the two together bar a filament from every
+tool, the slice stops with an error that names the diameter.
 
 ## Capacity: how many filaments a tool holds
 

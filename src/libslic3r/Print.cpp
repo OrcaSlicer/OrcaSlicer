@@ -5271,7 +5271,7 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     };
 
     // The extruders a filament may not print on; filament_printable may be shorter than the filament count, and
-    // get_at() clamps. A filament barred from every extruder keeps its first limit only.
+    // get_at() clamps. A filament that filament_printable bars from every extruder keeps its first limit only.
     auto get_unprintable_extruder_ids = [&](unsigned int filament_idx) {
         const int        status   = m_config.filament_printable.get_at(filament_idx);
         const double     diameter = keeps_diameter ? this->filament_nozzle(int(filament_idx) + 1).diameter : 0.;
@@ -5279,8 +5279,14 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
         for (int i = 0; i < extruder_num; ++i)
             if (!filament_printable_on_extruder(status, i) || (keeps_diameter && !tool_has_diameter(i, diameter)))
                 barred.emplace_back(i);
-        if (barred.size() == size_t(extruder_num))
+        if (barred.size() == size_t(extruder_num)) {
+            for (int i = 0; i < extruder_num; ++i)
+                if (filament_printable_on_extruder(status, i))
+                    // TRN %1% is a filament number counted from 1, %2% a nozzle diameter in millimeters.
+                    throw Slic3r::RuntimeError(Slic3r::format(_u8L("Grouping error: filament %1% is sliced for a %2% mm nozzle, and no extruder it can be placed on has one"),
+                                                              filament_idx + 1, diameter));
             barred.resize(1);
+        }
         return barred;
     };
 
