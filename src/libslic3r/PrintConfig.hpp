@@ -798,11 +798,6 @@ extern MultiNozzleRackSlots build_multi_nozzle_rack_for_filaments(const ConfigBa
 // the per-extruder nozzle_diameter.
 extern bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder, const std::vector<int> &slot_counts,
                                                         const std::vector<double> &slot_diameters);
-// Multi nozzle diameter mode is on and the printer offers more than one nozzle size: per rack slot where that list is
-// authoritative, per extruder otherwise. Without it normalize_fdm_1() clears filament_diameter_map. Ported from
-// BambuStudio.
-extern bool has_multiple_configured_nozzle_diameters(const ConfigBase &config);
-
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type);
 
 static std::string bed_type_to_gcode_string(const BedType type)
