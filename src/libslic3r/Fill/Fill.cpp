@@ -987,6 +987,8 @@ static InfillPattern bridge_pattern(const ExPolygon &bridge, const LayerRegion &
     InfillPattern       one_sided = automatic ? ipAuto : config.one_sided_bridge_pattern.value;
     if (one_sided == ipAuto)
         one_sided = layer.object()->config().enable_support ? held : ipWave;
+    else if (one_sided == ipSame)
+        one_sided = held;
     if ((held == one_sided && ! is_wave_pattern(held)) || layer.lower_layer == nullptr)
         return held;
     switch (bridge_hold(bridge, layer.lower_layer->lslices, float(config.wall_loops * layerm.flow(frPerimeter).scaled_width()))) {
@@ -1712,6 +1714,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         switch (surface_fill.params.pattern) {
         case ipCount: continue; break;
         case ipAuto: continue; break;
+        case ipSame: continue; break;
         case ipSupportBase: continue; break;
         case ipConcentricInternal: continue; break;
         case ipLightning:

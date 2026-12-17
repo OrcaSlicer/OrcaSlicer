@@ -135,8 +135,8 @@ enum InfillPattern : int {
     ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
-    // Orca: no pattern of its own, but the one that suits each bridge.
-    ipAuto,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
 
 // Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.

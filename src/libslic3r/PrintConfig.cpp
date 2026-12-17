@@ -355,7 +355,8 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "wave", ipWave },
     { "wavezigzag", ipWaveZigZag },
     { "onewayrectilinear", ipOneWayRectilinear },
-    { "auto", ipAuto }
+    { "auto", ipAuto },
+    { "same", ipSame }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -2979,13 +2980,15 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->tooltip = L("Line pattern of the external bridges where lines from support to support would end in the air: those held from one "
                      "side only, such as a ledge, those held in the middle, such as a cap on a post, and those with a hole that nothing holds.\n"
-                     "Auto is Wave, or the external bridge pattern with supports enabled. The other patterns are those of the external "
-                     "bridge pattern.");
+                     "By default, it is the same as the external bridge pattern. Auto is Wave, or the external bridge pattern with supports "
+                     "enabled. The other patterns are those of the external bridge pattern.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values = def_bridge_pattern->enum_values;
     def->enum_labels = def_bridge_pattern->enum_labels;
+    def->enum_values.insert(def->enum_values.begin(), "same");
+    def->enum_labels.insert(def->enum_labels.begin(), L("Same as external bridge pattern"));
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipSame));
 
     def = this->add("bridge_fill_order", coEnum);
     def->label = L("External bridge fill order");
