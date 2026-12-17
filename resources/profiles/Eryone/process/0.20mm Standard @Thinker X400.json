@@ -180,7 +180,6 @@
 	"support_top_z_distance": "0.2",
 	"support_type": "normal(auto)",
 	"thick_bridges": "0",
-	"timelapse_type": "0",
 	"top_shell_layers": "5",
 	"top_shell_thickness": "1",
 	"top_solid_infill_flow_ratio": "1",

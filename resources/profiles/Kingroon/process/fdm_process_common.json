@@ -148,7 +148,6 @@
 	"support_top_z_distance": "0.2",
 	"support_type": "tree(auto)",
 	"thick_bridges": "0",
-	"timelapse_type": "0",
 	"top_shell_layers": "4",
 	"top_shell_thickness": "0.8",
 	"top_solid_infill_flow_ratio": "1",

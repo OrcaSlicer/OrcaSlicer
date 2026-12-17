@@ -19871,7 +19871,7 @@ void Plater::calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompt
     obj_cfg.set_key_value("brim_width", new ConfigOptionFloat(5.0));
     obj_cfg.set_key_value("brim_object_gap", new ConfigOptionFloat(0.0));
     obj_cfg.set_key_value("precise_z_height", new ConfigOptionBool(false));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("spiral_mode", new ConfigOptionBool(true));
     print_config->set_key_value("spiral_starting_flow_ratio", new ConfigOptionFloat(1));
     print_config->set_key_value("max_volumetric_extrusion_rate_slope", new ConfigOptionFloat(0));
@@ -20027,7 +20027,7 @@ void Plater::calib_VFA(const Calib_Params& params, Ops::Prompts prompts)
     printer_config->set_key_value("resonance_avoidance", new ConfigOptionBool{false});
     filament_config->set_key_value("slow_down_layer_time", new ConfigOptionFloats { 0.0 });
     set_config_values<bool, ConfigOptionBoolsNullable>(print_config, "enable_overhang_speed", false);
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("alternate_extra_wall", new ConfigOptionBool(false));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
@@ -20102,7 +20102,7 @@ void Plater::calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts p
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBool(true));
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercent(100));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
     print_config->set_key_value("bottom_shell_layers", new ConfigOptionInt(1));
@@ -20173,7 +20173,7 @@ void Plater::calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts p
     // A 100% factor sends Klipper MINIMUM_CRUISE_RATIO=0 with every acceleration change, for the whole test.
     print_config->set_key_value("accel_to_decel_enable", new ConfigOptionBool(true));
     print_config->set_key_value("accel_to_decel_factor", new ConfigOptionPercent(100));
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
     print_config->set_key_value("bottom_shell_layers", new ConfigOptionInt(1));
@@ -20245,7 +20245,7 @@ void Plater::Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts)
     const double filament_max_volumetric_speed = filament_config->option<ConfigOptionFloats>("filament_max_volumetric_speed")->get_at(0);
     filament_config->set_key_value("filament_max_volumetric_speed", new ConfigOptionFloats{std::max(filament_max_volumetric_speed, 200.0)});
     set_config_values<bool, ConfigOptionBools>(print_config, "enable_overhang_speed", false);
-    print_config->set_key_value("timelapse_type", new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    CalibUtils::avoid_smooth_timelapse(*print_config);
     print_config->set_key_value("wall_loops", new ConfigOptionInt(1));
     print_config->set_key_value("top_shell_layers", new ConfigOptionInt(0));
     print_config->set_key_value("bottom_shell_layers", new ConfigOptionInt(1));

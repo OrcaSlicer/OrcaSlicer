@@ -620,10 +620,12 @@ static const t_config_enum_values s_keys_map_BrimType = {
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(BrimType)
 
-// using 0,1 to compatible with old files
+// The keys are what files and the timelapse_type placeholder show: disabled is -1, as files already use "0" for
+// traditional.
 static const t_config_enum_values s_keys_map_TimelapseType = {
     {"0",       tlTraditional},
-    {"1",       tlSmooth}
+    {"1",       tlSmooth},
+    {"-1",      tlDisabled}
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(TimelapseType)
 
@@ -5714,7 +5716,27 @@ void PrintConfigDef::init_fff_params()
     def->full_width = true;
     def->height =5;
     def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionString());
+    // Used by every printer profile that sets no Timelapse G-code of its own, an empty one counting as its own. It
+    // calls OrcaSonar's M971 frame macro on Klipper printers; the skippable marks follow Bambu's. A Smooth frame parks
+    // the head 1 mm above the print: on a delta (a bed that is not four corners is round or six-sided) above the bed's
+    // centre, which it reaches at any height; on a bed slinger at the right edge with no Y, so the bed stays put;
+    // elsewhere at the left rear corner. A belt printer takes every frame where the head is: its G-code axes are
+    // remapped after slicing, which this text does not go through, so it cannot name a spot. In vase mode the frame
+    // is taken where the head is with D0, which the macro takes without waiting for the moves, so the head does not
+    // stop on the wall.
+    def->set_default_value(new ConfigOptionString(
+        "{if gcode_flavor == \"klipper\"}\n"
+        "; SKIPPABLE_START\n"
+        "; SKIPTYPE: timelapse\n"
+        "{if spiral_mode}M971 M0 D0\n"
+        "{elsif timelapse_type == 0 or belt_printer}M971 M0\n"
+        "{elsif printer_structure == \"delta\" or size(printable_area) != 4}"
+        "M971 M{timelapse_type} X{(print_bed_min[0] + print_bed_max[0]) / 2}"
+        " Y{(print_bed_min[1] + print_bed_max[1]) / 2} Z{max_layer_z + 1}\n"
+        "{elsif printer_structure == \"i3\"}M971 M{timelapse_type} X{print_bed_max[0] - 5} Z{max_layer_z + 1}\n"
+        "{else}M971 M{timelapse_type} X{print_bed_min[0] + 5} Y{print_bed_max[1] - 5} Z{max_layer_z + 1}\n"
+        "{endif}; SKIPPABLE_END\n"
+        "{endif}"));
 
     def             = this->add("wrapping_detection_gcode", coString);
     def->label      = L("Clumping detection G-code");
@@ -7346,14 +7368,18 @@ void PrintConfigDef::init_fff_params()
     def = this->add("timelapse_type", coEnum);
     def->label = L("Timelapse");
     // TRN: timelapse_type is the name of a G-code placeholder; leave it untranslated.
-    def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the printer's camera. All of these snapshots are composed into a timelapse video when printing completes.\n\nIf smooth mode is selected, the toolhead moves out of the camera's view for each snapshot. Since melted filament may leak from the nozzle while the toolhead is away, a prime tower is required for smooth mode to wipe the nozzle.\n\nThe snapshot is taken by the printer's Timelapse G-code, which can read the selected mode from the timelapse_type placeholder: 0 for traditional, 1 for smooth.");
+    def->tooltip = L("If smooth or traditional mode is selected, a timelapse video will be generated for each print. After each layer is printed, a snapshot is taken with the printer's camera. All of these snapshots are composed into a timelapse video when printing completes. If disabled, the printer's Timelapse G-code is left out of the print.\n\nIf smooth mode is selected, the toolhead moves out of the camera's view for each snapshot. Since melted filament may leak from the nozzle while the toolhead is away, a prime tower is required for smooth mode to wipe the nozzle.\n\nThe snapshot is taken by the printer's Timelapse G-code, which can read the selected mode from the timelapse_type placeholder: -1 for disabled, 0 for traditional, 1 for smooth.");
     def->enum_keys_map = &ConfigOptionEnum<TimelapseType>::get_enum_values();
     def->enum_values.emplace_back("0");
     def->enum_values.emplace_back("1");
+    def->enum_values.emplace_back("-1");
     def->enum_labels.emplace_back(L("Traditional"));
     def->enum_labels.emplace_back(L("Smooth"));
+    def->enum_labels.emplace_back(L("Disabled"));
     def->mode = comSimple;
-    def->set_default_value(new ConfigOptionEnum<TimelapseType>(tlTraditional));
+    // A printer takes a timelapse only where its profile, or its owner, chooses one: Bambu Lab's process presets
+    // choose traditional.
+    def->set_default_value(new ConfigOptionEnum<TimelapseType>(tlDisabled));
 
     // Farthest-point timelapse. Corexy-only refinement layered on top of the existing
     // timelapse_type: when enabled the traditional-mode snapshot is
