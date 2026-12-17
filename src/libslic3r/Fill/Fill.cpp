@@ -13,6 +13,7 @@
 #include <vector>
 #include <queue>
 #include <random>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
@@ -29,6 +30,8 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BridgeDetector.hpp"
+#include "libslic3r/Geometry/ConvexHull.hpp"
 #include "ExtrusionEntity.hpp"
 #include "Fill.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
@@ -932,6 +935,52 @@ void split_solid_surface(size_t layer_id, const SurfaceFill &fill, ExPolygons &n
 #endif
 }
 
+// Orca: what holds a bridge over the layer below.
+enum class BridgeHold { Everywhere, BothSides, OneSide };
+
+static BridgeHold bridge_hold(const ExPolygon &bridge, const ExPolygons &lower_slices)
+{
+    const float      reach   = scaled<float>(0.5);
+    const Polygons   lower   = ClipperUtils::clip_clipper_polygons_with_subject_bbox(lower_slices, get_extents(bridge).inflated(reach));
+    const ExPolygons hanging = opening_ex(diff_ex(bridge, lower), scaled<float>(0.05));
+    if (area(hanging) < 0.05 * bridge.area())
+        return BridgeHold::Everywhere;
+
+    const Polygons anchors = expand(intersection(to_polygons(bridge), lower), scaled<float>(0.1));
+    // Out of reach of lines between two supports, and the ends in the air of lines in the best direction. The limits are
+    // those the extra perimeters on overhangs use to leave an area to the bridges.
+    double out_of_reach = 0., open_ends = 0., outline = 0.;
+    for (const ExPolygon &piece : hanging) {
+        for (const Polygon &hole : piece.holes)
+            if (intersection_pl(Polylines{ hole.split_at_first_point() }, anchors).empty())
+                return BridgeHold::OneSide;
+        const Polygons polygons  = to_polygons(piece);
+        const Polygons anchoring = intersection(expand(polygons, reach), anchors);
+        out_of_reach += area(diff(polygons, Polygons{ Geometry::convex_hull(anchoring) }));
+        open_ends    += std::get<1>(detect_bridging_direction(polygons, anchors));
+        outline      += total_length(polygons);
+    }
+    return out_of_reach >= 0.2 * area(hanging) || open_ends >= 0.2 * outline ? BridgeHold::OneSide : BridgeHold::BothSides;
+}
+
+// Orca: the pattern of an external bridge, with Auto resolved.
+static InfillPattern bridge_pattern(const ExPolygon &bridge, const Layer &layer, const PrintRegionConfig &config)
+{
+    const bool          automatic = config.bridge_pattern == ipAuto;
+    const InfillPattern held      = automatic ? ipRectilinear : config.bridge_pattern.value;
+    InfillPattern       one_sided = automatic ? ipAuto : config.one_sided_bridge_pattern.value;
+    if (one_sided == ipAuto)
+        one_sided = layer.object()->config().enable_support ? held : ipWave;
+    if ((held == one_sided && ! is_wave_pattern(held)) || layer.lower_layer == nullptr)
+        return held;
+    switch (bridge_hold(bridge, layer.lower_layer->lslices)) {
+    case BridgeHold::OneSide:   return one_sided;
+    case BridgeHold::BothSides: return held;
+    // Waves are too thick for a bridge that lies on another one.
+    default:                    return is_wave_pattern(held) ? ipRectilinear : held;
+    }
+}
+
 std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_param)
 {
 	std::vector<SurfaceFill> surface_fills;
@@ -1001,8 +1050,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (surface.is_external() && (region_config.bridge_pattern != ipRectilinear || region_config.bridge_global_fill))
-                            params.pattern = region_config.bridge_pattern.value;
+                        const InfillPattern pattern = surface.is_external() ? bridge_pattern(surface.expolygon, layer, region_config) : ipRectilinear;
+                        if (pattern != ipRectilinear || (surface.is_external() && region_config.bridge_global_fill))
+                            params.pattern = pattern;
                         else if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
@@ -1643,6 +1693,7 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
 
         switch (surface_fill.params.pattern) {
         case ipCount: continue; break;
+        case ipAuto: continue; break;
         case ipSupportBase: continue; break;
         case ipConcentricInternal: continue; break;
         case ipLightning:

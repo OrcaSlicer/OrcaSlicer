@@ -174,8 +174,20 @@ void cantilever(Print &print, Model &model, const DynamicPrintConfig &bridge_con
 DynamicPrintConfig bridge_fill_config(const char *pattern, const char *order = "default", bool global_fill = false)
 {
     DynamicPrintConfig config;
-    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "bridge_fill_order", order }, { "bridge_global_fill", global_fill } });
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "one_sided_bridge_pattern", pattern },
+                                    { "bridge_fill_order", order }, { "bridge_global_fill", global_fill } });
     return config;
+}
+
+// Length of the bridge lines of a region, of those as thick as waves and of the others.
+std::pair<double, double> wave_and_other_lines(const LayerRegion &region)
+{
+    std::pair<double, double> lengths{ 0., 0. };
+    for_each_extrusion_path(region.fills, [&lengths](const ExtrusionPath &path) {
+        if (path.role() == erBridgeInfill)
+            (path.height > 0.4 ? lengths.first : lengths.second) += unscale<double>(path.length());
+    });
+    return lengths;
 }
 
 // Length of the paths of `entities` running closer to the Y axis than to the X axis, the direction of the
@@ -644,9 +656,60 @@ TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridg
     CHECK(area(diff_ex(bridge, union_(covered))) < 0.03 * area(bridge));
 }
 
+TEST_CASE("The bridge pattern depends on whether a bridge is held from both sides", "[Bridge]")
+{
+    const auto [shape, pattern, one_sided, supports, waves] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
+        { "frame",             "auto",        "rectilinear", false, false },
+        { "cantilever",        "auto",        "rectilinear", false, true },
+        // A hole in the middle, whose walls hang in the air.
+        { "frame with a hole", "auto",        "rectilinear", false, true },
+        { "cantilever",        "auto",        "rectilinear", true,  false },
+        { "frame",             "rectilinear", "wave",        false, false },
+        { "cantilever",        "rectilinear", "wave",        false, true },
+        { "cantilever",        "rectilinear", "auto",        false, true },
+        { "cantilever",        "rectilinear", "auto",        true,  false },
+        { "cantilever",        "wave",        "rectilinear", false, false },
+        { "frame",             "wave",        "rectilinear", false, true },
+        { "cantilever",        "rectilinear", "rectilinear", false, false },
+    }));
+    CAPTURE(shape, pattern, one_sided, supports);
+
+    DynamicPrintConfig config;
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "one_sided_bridge_pattern", one_sided }, { "enable_support", supports } });
+    Print print;
+    Model model;
+    if (std::string(shape) == "cantilever")
+        cantilever(print, model, config);
+    else
+        roofed_frame(print, config, std::string(shape) != "frame");
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    const auto [wave_lines, other_lines] = wave_and_other_lines(*deck);
+    CHECK((wave_lines > 100.) == waves);
+    CHECK((other_lines > 100.) == ! waves);
+}
+
+TEST_CASE("A bridge that lies on another one is not printed as waves", "[Bridge]")
+{
+    const char *pattern = GENERATE("auto", "wave");
+    CAPTURE(pattern);
+
+    DynamicPrintConfig config = bridge_fill_config(pattern);
+    config.set_deserialize_strict({ { "enable_extra_bridge_layer", "external_bridge_only" } });
+    Print print;
+    Model model;
+    cantilever(print, model, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    CHECK(wave_and_other_lines(*deck).first > 100.);
+    const auto [wave_lines, other_lines] = wave_and_other_lines(*deck->layer()->upper_layer->regions().front());
+    CHECK(wave_lines == 0.);
+    CHECK(other_lines > 100.);
+}
+
 TEST_CASE("Waves print before the walls that hold on to them", "[Bridge]")
 {
-    const char *pattern = GENERATE("rectilinear", "wave", "wavezigzag");
+    const char *pattern = GENERATE("rectilinear", "auto", "wave", "wavezigzag");
     CAPTURE(pattern);
 
     Print print;

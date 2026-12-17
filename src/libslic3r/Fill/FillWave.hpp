@@ -2,11 +2,12 @@
 #define slic3r_FillWave_hpp_
 
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
 #include "FillBase.hpp"
 #include <utility>
 #include "libslic3r/Polyline.hpp"
 
-namespace Slic3r { class Point; }
+namespace Slic3r { class Point; class Surface; }
 
 namespace Slic3r {
 
@@ -18,6 +19,7 @@ class FillWave : public Fill
 public:
     ~FillWave() override = default;
     bool is_self_crossing() override { return false; }
+    void fill_surface_extrusion(const Surface *surface, const FillParams &params, ExtrusionEntitiesPtr &out) override;
 
     // Slices of the layer below.
     const ExPolygons *lower_slices{ nullptr };
