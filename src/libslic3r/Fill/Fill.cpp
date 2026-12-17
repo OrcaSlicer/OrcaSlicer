@@ -39,6 +39,7 @@
 #include "FillTpmsD.hpp"
 #include "FillTpmsFK.hpp"
 #include "FillConcentric.hpp"
+#include "FillWave.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Line.hpp"
@@ -1142,7 +1143,13 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                 }
 				// Calculate flow spacing for infill pattern generation.
 		        if (surface.is_solid() || is_bridge) {
-		            params.spacing = params.flow.spacing();
+		            if (is_wave_pattern(params.pattern)) {
+		                // Orca: lines in the air stay round, and melt into the one beside them only when laid closer than they are
+		                // wide: 0.15 mm3/mm every 0.35 mm with a 0.4 mm nozzle, from the wave overhang research.
+		                params.flow    = Flow::bridging_flow(1.09f * layerm.bridging_flow(extrusion_role, true).width(), params.flow.nozzle_diameter());
+		                params.spacing = 0.8 * params.flow.width();
+		            } else
+		                params.spacing = params.flow.spacing();
 		            // Don't limit anchor length for solid or bridging infill.
 		            params.anchor_length = 1000.f;
 					params.anchor_length_max = 1000.f;
@@ -1456,8 +1463,11 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
             fill_concentric->print_object_config = &this->object()->config();
         } else if (surface_fill.params.pattern == ipLightning)
             dynamic_cast<FillLightning::Filler*>(f.get())->generator = lightning_generator;
+        else if (is_wave_pattern(surface_fill.params.pattern))
+            dynamic_cast<FillWave*>(f.get())->lower_slices = this->lower_layer != nullptr ? &this->lower_layer->lslices : nullptr;
         // calculate flow spacing for infill pattern generation
-        bool using_internal_flow = ! surface_fill.surface.is_solid() && ! surface_fill.params.bridge;
+        // Orca: the lines of a wave overlap, so their flow does not follow from their spacing either.
+        bool using_internal_flow = (! surface_fill.surface.is_solid() && ! surface_fill.params.bridge) || is_wave_pattern(surface_fill.params.pattern);
         double link_max_length = 0.;
         if (! surface_fill.params.bridge) {
 #if 0
@@ -1534,7 +1544,7 @@ void Layer::make_fills(const FillAdaptive::RegionOctrees* fill_octrees, FillLigh
         } else if (surface_fill.params.pattern == ip3DHoneycomb) {
             params.infill_complete_top = surface_fill.params.infill_complete_top;
         }
-		if (surface_fill.params.pattern == ipGrid)
+		if (surface_fill.params.pattern == ipGrid || is_wave_pattern(surface_fill.params.pattern))
 			params.can_reverse = false;
 		for (ExPolygon& expoly : surface_fill.expolygons) {
 
@@ -1660,6 +1670,8 @@ Polylines Layer::generate_sparse_infill_polylines_for_anchoring(const FillAdapti
         case ipHilbertCurve:
         case ipArchimedeanChords:
         case ipOctagramSpiral:
+        case ipWave:
+        case ipWaveZigZag:
         case ipZigZag:
         case ipCrossZag:
 		case ipLockedZag: break;

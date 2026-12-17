@@ -132,9 +132,13 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag,
     ipSupportBase, ipConcentricInternal,
     ipCount,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
 
 // Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
 inline bool is_global_fill_pattern(InfillPattern pattern)
