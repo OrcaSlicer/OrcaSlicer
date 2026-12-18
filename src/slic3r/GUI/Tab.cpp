@@ -4322,15 +4322,16 @@ void TabPrint::edit_overhang_speed_model()
         variants.push_back({wxEmptyString, size_t(current)});
         extruders[size_t(current)] = get_current_active_extruder();
     }
-    // Reset to defaults loads the curve of the parent preset's five overhang speed ranges, read as this preset reads.
+    // Reset to defaults loads the curve of the parent preset's five overhang speed ranges, read with the other
+    // settings edited here, such as the wall speed of the preset or of the object.
     const Preset* parent = m_preset_bundle->prints.get_selected_preset_parent();
-    const DynamicPrintConfig& defaults = parent != nullptr ? parent->config : *m_config;
+    const DynamicPrintConfig& parent_config = parent != nullptr ? parent->config : *m_config;
     std::vector<OverhangSpeedModelDialog::Column> columns;
     for (size_t column = 0; column < models->size(); ++column) {
         const double nozzle = printer_nozzle_diameter(*m_preset_bundle, extruders[column]);
         const double limit = overhang_speed_supported_limit(*m_config, nozzle);
         columns.push_back({models->get_at(column), wall_speeds->get_at(column),
-                           overhang_speed_curve_from_config(defaults, column, limit), limit});
+                           overhang_speed_default_curve(*m_config, parent_config, column, limit), limit});
     }
     OverhangSpeedModelDialog dialog(this, std::move(columns), std::move(variants), selected);
     if (dialog.ShowModal() == wxID_OK && dialog.values_modified())

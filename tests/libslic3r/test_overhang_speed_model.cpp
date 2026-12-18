@@ -619,6 +619,42 @@ TEST_CASE("A nozzle variant's curve of the five overhang speed ranges takes its 
     CHECK(overhang_speed_curve_from_config(config, 2, limit) == overhang_speed_curve_from_config(config, 0, limit));
 }
 
+TEST_CASE("The default curve takes the parent's five overhang speeds and the variant's own other settings",
+          "[OverhangSpeedModel]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"wall_generator", "classic"},
+        {"resolution", "0.012"},
+        {"outer_wall_line_width", "0.45"},
+        {"overhang_0_4_speed", "60,60"},
+        {"overhang_1_4_speed", "55,55"},
+        {"overhang_2_4_speed", "45,45"},
+        {"overhang_3_4_speed", "35,35"},
+        {"overhang_4_4_speed", "25,25"},
+        {"bridge_speed", "25,35"},
+        {"slowdown_for_curled_perimeters", "0,0"},
+        {"outer_wall_speed", "120,90"},
+    });
+    DynamicPrintConfig parent = config;
+    parent.set_deserialize_strict({
+        {"overhang_0_4_speed", "0,90%"},
+        {"overhang_1_4_speed", "0,70%"},
+        {"overhang_2_4_speed", "50,50%"},
+        {"overhang_3_4_speed", "30,40%"},
+        {"overhang_4_4_speed", "10,30%"},
+        {"bridge_speed", "50,50"},
+        {"slowdown_for_curled_perimeters", "1,1"},
+        {"outer_wall_speed", "200,200"},
+    });
+    const double limit = overhang_speed_supported_limit(config, 0.4);
+    // The ranges at the wall speed take the variant's 120mm/s, and the curve ends at its bridge speed of 25mm/s.
+    CHECK(overhang_speed_default_curve(config, parent, 0, limit) == "10,120;25,120;50,50;75,30;87,10;100,25");
+    // In %, ending at the variant's bridge speed of 35mm/s at its wall speed of 90mm/s.
+    CHECK(overhang_speed_default_curve(config, parent, 1, limit) ==
+          "3.22,100%;10,90%;25,70%;50,50%;75,40%;87,30%;100,38.89%");
+}
+
 TEST_CASE("The overhang speed model settings are expert speed settings of each nozzle variant",
           "[OverhangSpeedModel][Config]")
 {

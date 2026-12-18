@@ -171,7 +171,8 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     auto* actions_area = new_panel(footer);
     m_actions_panel = new_panel(actions_area);
     auto* sizer = new wxBoxSizer(wxVERTICAL);
-    auto* help = new wxStaticText(m_content, wxID_ANY, help_text);
+    m_help = new wxStaticText(m_content, wxID_ANY, help_text);
+    auto* help = m_help;
     help->SetFont(Label::Body_14);
     help->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#262E30")));
     help->Wrap(FromDIP(870));
@@ -537,7 +538,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
         }
         update_preview();
     });
-    add_button(_L("Reset to defaults"), "reset_gray", [this](wxCommandEvent&) {
+    m_reset = add_button(_L("Reset to defaults"), "reset_gray", [this](wxCommandEvent&) {
         finish_edit();
         load_points(m_model->default_rows());
         update_preview();
@@ -1087,6 +1088,37 @@ void CurveEditorDialog::layout_content()
     // Scrollbars can change the available width. Rewrap after the current layout completes.
     if (width != m_content->GetClientSize().x) m_content->SendSizeEvent(wxSEND_EVENT_POST);
     layout_actions();
+}
+
+void CurveEditorDialog::fit_content_height()
+{
+    layout_content();
+    const int missing = m_content->GetVirtualSize().y - m_content->GetClientSize().y;
+    // A maximized dialog keeps its size and place.
+    if (missing <= 0 || IsMaximized())
+        return;
+    wxRect rect = GetRect();
+    rect.height += missing;
+    // Until the dialog shows, GTK may place it on no display: the first one bounds it then, as when it is restored.
+    const int display = wxDisplay::GetFromWindow(this);
+    const wxRect area = wxDisplay(display == wxNOT_FOUND ? 0u : static_cast<unsigned>(display)).GetClientArea();
+    rect.height = std::min(rect.height, std::max(area.height, GetSize().y));
+    rect.y = std::max(area.y, std::min(rect.y, area.GetBottom() + 1 - rect.height));
+    SetSize(rect);
+}
+
+void CurveEditorDialog::set_help_font(const wxFont& font)
+{
+    m_help->SetFont(font);
+    // The help is not wrapped again at the width it was wrapped at in the old font: forget that width.
+    m_help->Wrap(-1);
+    // The content's size handler wraps the help and lays it out.
+    m_content->SendSizeEvent();
+}
+
+void CurveEditorDialog::set_reset_tooltip(const wxString& tooltip)
+{
+    m_reset->SetToolTip(tooltip);
 }
 
 int CurveEditorDialog::grid_height() const

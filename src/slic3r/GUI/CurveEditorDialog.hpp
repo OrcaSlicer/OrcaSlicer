@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 #include <wx/defs.h>
+#include <wx/font.h>
 #include <wx/gdicmn.h>
 #include <wx/recguard.h>
 #include <wx/string.h>
@@ -62,6 +63,13 @@ protected:
     void set_note(const wxString& note);
     // Rescales a widget on DPI and theme changes, as the editor's own widgets.
     void rescale_on_change(wxWindow* widget, std::function<void()> rescale);
+    // Grows the dialog, as far as its display allows, to show all of its content without scrolling, such as after
+    // another model brought a line more.
+    void fit_content_height();
+    // The font of the help above the graph, such as a smaller one for a dialog with more controls.
+    void set_help_font(const wxFont& font);
+    // The tooltip of Reset to defaults, such as where the default points come from.
+    void set_reset_tooltip(const wxString& tooltip);
 
 private:
     // Shows the accepted rows of the model and its view after the model or its unit changed.
@@ -91,6 +99,7 @@ private:
     std::unique_ptr<CurveModel> m_model;
     std::string m_geometry_key;
     wxScrolledWindow* m_content;
+    wxStaticText* m_help;
     wxPanel* m_header;
     wxStaticText* m_note;
     CurveEditorPanel* m_chart;
@@ -100,6 +109,7 @@ private:
     wxPanel* m_actions_panel;
     Button* m_add_point;
     Button* m_remove_point;
+    Button* m_reset;
     Button* m_export_csv;
     Button* m_ok;
     wxStaticText* m_status;

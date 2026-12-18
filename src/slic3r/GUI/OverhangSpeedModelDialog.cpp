@@ -61,12 +61,8 @@ OverhangSpeedModelDialog::OverhangSpeedModelDialog(wxWindow* parent, std::vector
                                                    std::vector<Variant> variants, size_t selected)
     : CurveEditorDialog(parent, _L("Overhang Speed Model"),
                         // xgettext:no-c-format, no-boost-format
-                        _L("Drag points on the graph or edit their overhang and speed in the table. The overhang is "
-                           "the unsupported part of the wall line width: 0% for a fully supported wall, 100% for a "
-                           "wall over nothing, where the last point is. The curve starts at the wall speed at 0% and "
-                           "passes smoothly through the points. Speeds above the wall speed print faster only with "
-                           "Allow overhang speeds above wall speed enabled. Reset to defaults loads the curve of the "
-                           "five overhang speeds of the parent preset."),
+                        _L("Drag points on the graph or edit them in the table. 0% overhang is a fully supported "
+                           "wall, 100% a wall over nothing."),
                         speed_appearance(OverhangSpeedModel(columns[variants[selected].column].value,
                                                             columns[variants[selected].column].wall_speed),
                                          columns[variants[selected].column].supported_limit),
@@ -75,6 +71,10 @@ OverhangSpeedModelDialog::OverhangSpeedModelDialog(wxWindow* parent, std::vector
       m_variant(selected)
 {
     m_models.resize(m_columns.size());
+    // One line of help in a smaller font leaves the graph the room of the header's controls.
+    set_help_font(Label::Body_13);
+    set_reset_tooltip(_L("Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds "
+                         "of these settings."));
     auto* row = new wxBoxSizer(wxHORIZONTAL);
     if (m_variants.size() > 1) {
         std::vector<wxString> labels;
@@ -113,6 +113,7 @@ OverhangSpeedModelDialog::OverhangSpeedModelDialog(wxWindow* parent, std::vector
     header()->SetSizer(row);
     show_variant();
     show_header();
+    fit_content_height();
 }
 
 std::vector<std::string> OverhangSpeedModelDialog::values() const
@@ -157,6 +158,8 @@ void OverhangSpeedModelDialog::select_variant(int selection)
     }
     m_variant = size_t(selection);
     show_variant();
+    // An empty model adds a line under the graph.
+    fit_content_height();
 }
 
 void OverhangSpeedModelDialog::select_unit(int selection)
