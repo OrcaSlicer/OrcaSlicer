@@ -1,10 +1,14 @@
 {
 	"name": "Sovol",
 	"url": "",
-	"version": "02.04.00.12",
+	"version": "02.04.00.13",
 	"force_update": "0",
 	"description": "Sovol configurations",
 	"machine_model_list": [
+		{
+			"name": "Sovol M1D",
+			"sub_path": "machine/Sovol M1D.json"
+		},
 		{
 			"name": "Sovol SV01",
 			"sub_path": "machine/Sovol SV01.json"
@@ -204,8 +208,28 @@
 			"sub_path": "process/0.50mm Standard @Sovol SV08 MAX 1.0 nozzle.json"
 		},
 		{
+			"name": "fdm_process_sovol_m1d",
+			"sub_path": "process/fdm_process_sovol_m1d.json"
+		},
+		{
 			"name": "fdm_process_zero",
 			"sub_path": "process/fdm_process_zero.json"
+		},
+		{
+			"name": "fdm_process_sovol_m1d_0.2",
+			"sub_path": "process/fdm_process_sovol_m1d_0.2.json"
+		},
+		{
+			"name": "fdm_process_sovol_m1d_0.4",
+			"sub_path": "process/fdm_process_sovol_m1d_0.4.json"
+		},
+		{
+			"name": "fdm_process_sovol_m1d_0.6",
+			"sub_path": "process/fdm_process_sovol_m1d_0.6.json"
+		},
+		{
+			"name": "fdm_process_sovol_m1d_0.8",
+			"sub_path": "process/fdm_process_sovol_m1d_0.8.json"
 		},
 		{
 			"name": "0.06mm Quality @Sovol Zero 0.2 nozzle",
@@ -270,9 +294,169 @@
 		{
 			"name": "0.70mm Fast @Sovol Zero 1.0 nozzle",
 			"sub_path": "process/0.70mm Fast @Sovol Zero 1.0 nozzle.json"
+		},
+		{
+			"name": "0.06mm High Quality @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.06mm High Quality @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.06mm Standard @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.06mm Standard @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.08mm High Quality @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.08mm High Quality @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.08mm Standard @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.08mm Standard @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.10mm High Quality @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.10mm High Quality @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.10mm Standard @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.10mm Standard @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.12mm Standard @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.12mm Standard @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.14mm Standard @Sovol M1D 0.2 nozzle",
+			"sub_path": "process/0.14mm Standard @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "0.08mm Extra Fine @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.08mm Extra Fine @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.08mm High Quality @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.08mm High Quality @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.12mm Fine @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.12mm Fine @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.12mm High Quality @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.12mm High Quality @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.16mm High Quality @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.16mm High Quality @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.16mm Optimal @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.16mm Optimal @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.20mm Standard @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.20mm Standard @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.20mm Strength @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.20mm Strength @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.24mm Draft @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.24mm Draft @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.28mm Extra Draft @Sovol M1D 0.4 nozzle",
+			"sub_path": "process/0.28mm Extra Draft @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "0.18mm Standard @Sovol M1D 0.6 nozzle",
+			"sub_path": "process/0.18mm Standard @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "0.24mm Standard @Sovol M1D 0.6 nozzle",
+			"sub_path": "process/0.24mm Standard @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "0.30mm Standard @Sovol M1D 0.6 nozzle",
+			"sub_path": "process/0.30mm Standard @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "0.30mm Strength @Sovol M1D 0.6 nozzle",
+			"sub_path": "process/0.30mm Strength @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "0.36mm Standard @Sovol M1D 0.6 nozzle",
+			"sub_path": "process/0.36mm Standard @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "0.42mm Standard @Sovol M1D 0.6 nozzle",
+			"sub_path": "process/0.42mm Standard @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "0.24mm Standard @Sovol M1D 0.8 nozzle",
+			"sub_path": "process/0.24mm Standard @Sovol M1D 0.8 nozzle.json"
+		},
+		{
+			"name": "0.32mm Standard @Sovol M1D 0.8 nozzle",
+			"sub_path": "process/0.32mm Standard @Sovol M1D 0.8 nozzle.json"
+		},
+		{
+			"name": "0.40mm Standard @Sovol M1D 0.8 nozzle",
+			"sub_path": "process/0.40mm Standard @Sovol M1D 0.8 nozzle.json"
+		},
+		{
+			"name": "0.48mm Standard @Sovol M1D 0.8 nozzle",
+			"sub_path": "process/0.48mm Standard @Sovol M1D 0.8 nozzle.json"
+		},
+		{
+			"name": "0.56mm Standard @Sovol M1D 0.8 nozzle",
+			"sub_path": "process/0.56mm Standard @Sovol M1D 0.8 nozzle.json"
 		}
 	],
 	"filament_list": [
+		{
+			"name": "fdm_sovol_m1d_pla",
+			"sub_path": "filament/fdm_sovol_m1d_pla.json"
+		},
+		{
+			"name": "fdm_sovol_m1d_tpu",
+			"sub_path": "filament/fdm_sovol_m1d_tpu.json"
+		},
+		{
+			"name": "Generic PLA @Sovol M1D 0.2 nozzle",
+			"sub_path": "filament/Generic PLA @Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "Generic PLA @Sovol M1D 0.4 nozzle",
+			"sub_path": "filament/Generic PLA @Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "Generic PLA @Sovol M1D 0.6 nozzle",
+			"sub_path": "filament/Generic PLA @Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "Generic PLA @Sovol M1D 0.8 nozzle",
+			"sub_path": "filament/Generic PLA @Sovol M1D 0.8 nozzle.json"
+		},
+		{
+			"name": "Generic TPU 80A @Sovol M1D",
+			"sub_path": "filament/Generic TPU 80A @Sovol M1D.json"
+		},
+		{
+			"name": "Generic TPU 85A @Sovol M1D",
+			"sub_path": "filament/Generic TPU 85A @Sovol M1D.json"
+		},
+		{
+			"name": "Generic TPU 90A @Sovol M1D",
+			"sub_path": "filament/Generic TPU 90A @Sovol M1D.json"
+		},
+		{
+			"name": "Generic TPU 95A @Sovol M1D",
+			"sub_path": "filament/Generic TPU 95A @Sovol M1D.json"
+		},
+		{
+			"name": "Generic ABS @Sovol M1D",
+			"sub_path": "filament/Generic ABS @Sovol M1D.json"
+		},
 		{
 			"name": "Generic ABS @Sovol SV06 ACE",
 			"sub_path": "filament/Generic ABS @Sovol SV06 ACE.json"
@@ -294,12 +478,32 @@
 			"sub_path": "filament/Generic ABS @Sovol Zero.json"
 		},
 		{
+			"name": "Generic ASA @Sovol M1D",
+			"sub_path": "filament/Generic ASA @Sovol M1D.json"
+		},
+		{
+			"name": "Generic PA @Sovol M1D",
+			"sub_path": "filament/Generic PA @Sovol M1D.json"
+		},
+		{
+			"name": "Generic PA-CF @Sovol M1D",
+			"sub_path": "filament/Generic PA-CF @Sovol M1D.json"
+		},
+		{
+			"name": "Generic PC @Sovol M1D",
+			"sub_path": "filament/Generic PC @Sovol M1D.json"
+		},
+		{
 			"name": "Generic PC @Sovol SV08 MAX",
 			"sub_path": "filament/Generic PC @Sovol SV08 MAX.json"
 		},
 		{
 			"name": "Generic PC @Sovol Zero",
 			"sub_path": "filament/Generic PC @Sovol Zero.json"
+		},
+		{
+			"name": "Generic PETG @Sovol M1D",
+			"sub_path": "filament/Generic PETG @Sovol M1D.json"
 		},
 		{
 			"name": "Generic PETG @Sovol SV06 ACE",
@@ -362,6 +566,10 @@
 			"sub_path": "filament/Generic PLA SPEEDBENCHY @Sovol Zero.json"
 		},
 		{
+			"name": "Generic PLA Silk @Sovol M1D",
+			"sub_path": "filament/Generic PLA Silk @Sovol M1D.json"
+		},
+		{
 			"name": "Generic PLA Silk @Sovol SV08 MAX",
 			"sub_path": "filament/Generic PLA Silk @Sovol SV08 MAX.json"
 		},
@@ -372,6 +580,14 @@
 		{
 			"name": "Generic PLA Silk @Sovol Zero Hardened Steel nozzle",
 			"sub_path": "filament/Generic PLA Silk @Sovol Zero Hardened Steel nozzle.json"
+		},
+		{
+			"name": "Generic PLA-CF @Sovol M1D",
+			"sub_path": "filament/Generic PLA-CF @Sovol M1D.json"
+		},
+		{
+			"name": "Generic PVA @Sovol M1D",
+			"sub_path": "filament/Generic PVA @Sovol M1D.json"
 		},
 		{
 			"name": "Generic TPU @Sovol SV06 ACE",
@@ -520,6 +736,10 @@
 			"sub_path": "machine/Sovol Zero 1.0 nozzle.json"
 		},
 		{
+			"name": "fdm_sovol_m1d",
+			"sub_path": "machine/fdm_sovol_m1d.json"
+		},
+		{
 			"name": "Sovol Zero 0.2 Hardened Steel nozzle",
 			"sub_path": "machine/Sovol Zero 0.2 Hardened Steel nozzle.json"
 		},
@@ -538,6 +758,22 @@
 		{
 			"name": "Sovol Zero 1.0 Hardened Steel nozzle",
 			"sub_path": "machine/Sovol Zero 1.0 Hardened Steel nozzle.json"
+		},
+		{
+			"name": "Sovol M1D 0.2 nozzle",
+			"sub_path": "machine/Sovol M1D 0.2 nozzle.json"
+		},
+		{
+			"name": "Sovol M1D 0.4 nozzle",
+			"sub_path": "machine/Sovol M1D 0.4 nozzle.json"
+		},
+		{
+			"name": "Sovol M1D 0.6 nozzle",
+			"sub_path": "machine/Sovol M1D 0.6 nozzle.json"
+		},
+		{
+			"name": "Sovol M1D 0.8 nozzle",
+			"sub_path": "machine/Sovol M1D 0.8 nozzle.json"
 		}
 	]
 }

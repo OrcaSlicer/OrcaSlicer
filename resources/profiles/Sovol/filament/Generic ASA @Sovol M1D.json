@@ -1,0 +1,141 @@
+{
+	"type": "filament",
+	"name": "Generic ASA @Sovol M1D",
+	"inherits": "fdm_filament_asa",
+	"from": "system",
+	"setting_id": "KXyT9JgvI40z7Zfu",
+	"filament_id": "OFLPAxz3",
+	"instantiation": "true",
+	"filament_cooling_final_speed": [
+		"3.5"
+	],
+	"filament_cooling_initial_speed": [
+		"10"
+	],
+	"filament_cooling_moves": [
+		"2"
+	],
+	"filament_loading_speed": [
+		"10"
+	],
+	"filament_loading_speed_start": [
+		"50"
+	],
+	"filament_multitool_ramming": [
+		"1"
+	],
+	"filament_multitool_ramming_flow": [
+		"40"
+	],
+	"filament_stamping_distance": [
+		"45"
+	],
+	"filament_stamping_loading_speed": [
+		"29"
+	],
+	"filament_unloading_speed": [
+		"100"
+	],
+	"filament_flow_ratio": [
+		"0.98"
+	],
+	"enable_pressure_advance": [
+		"0"
+	],
+	"pressure_advance": [
+		"0.035"
+	],
+	"filament_max_volumetric_speed": [
+		"15"
+	],
+	"nozzle_temperature_initial_layer": [
+		"260"
+	],
+	"nozzle_temperature": [
+		"255"
+	],
+	"nozzle_temperature_range_low": [
+		"220"
+	],
+	"nozzle_temperature_range_high": [
+		"260"
+	],
+	"chamber_temperature": [
+		"60"
+	],
+	"chamber_minimal_temperature": [
+		"60"
+	],
+	"supertack_plate_temp": [
+		"60"
+	],
+	"supertack_plate_temp_initial_layer": [
+		"60"
+	],
+	"cool_plate_temp": [
+		"60"
+	],
+	"cool_plate_temp_initial_layer": [
+		"60"
+	],
+	"textured_cool_plate_temp": [
+		"60"
+	],
+	"textured_cool_plate_temp_initial_layer": [
+		"60"
+	],
+	"eng_plate_temp": [
+		"100"
+	],
+	"eng_plate_temp_initial_layer": [
+		"100"
+	],
+	"hot_plate_temp": [
+		"100"
+	],
+	"hot_plate_temp_initial_layer": [
+		"100"
+	],
+	"textured_plate_temp": [
+		"100"
+	],
+	"textured_plate_temp_initial_layer": [
+		"100"
+	],
+	"fan_min_speed": [
+		"60"
+	],
+	"fan_max_speed": [
+		"60"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"slow_down_layer_time": [
+		"6"
+	],
+	"slow_down_min_speed": [
+		"10"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"overhang_fan_threshold": [
+		"50%"
+	],
+	"temperature_vitrification": [
+		"60"
+	],
+	"activate_air_filtration": [
+		"0"
+	],
+	"compatible_printers": [
+		"Sovol M1D 0.4 nozzle",
+		"Sovol M1D 0.2 nozzle",
+		"Sovol M1D 0.6 nozzle",
+		"Sovol M1D 0.8 nozzle"
+	]
+}

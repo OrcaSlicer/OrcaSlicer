@@ -1,0 +1,11 @@
+{
+	"type": "process",
+	"name": "0.24mm Standard @Sovol M1D 0.8 nozzle",
+	"inherits": "fdm_process_sovol_m1d_0.8",
+	"from": "system",
+	"setting_id": "5StpD2LShtzYowVr",
+	"instantiation": "true",
+	"internal_bridge_speed": "100%",
+	"initial_layer_speed": "30",
+	"layer_height": "0.24"
+}
