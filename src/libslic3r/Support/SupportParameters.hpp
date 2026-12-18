@@ -289,7 +289,8 @@ struct SupportParameters {
 
     // Pattern of the sparse infill including sparse raft layers.
     InfillPattern           base_fill_pattern;
-    // Pattern of the lines a branch distance apart along which Organic tree tips lie under an overhang no roof covers.
+    // Pattern of the lines along which Organic tree tips lie under an overhang no roof covers, as far apart as the
+    // branch distance and the spacing of a support line together.
     InfillPattern           organic_tip_fill_pattern;
     // Pattern of the top / bottom interface and contact layers.
     InfillPattern           interface_fill_pattern;

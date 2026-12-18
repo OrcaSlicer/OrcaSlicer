@@ -342,9 +342,10 @@ void organic_fill_covered_holes(SupportGeneratorLayersPtr &bodies, const std::ve
     coord_t line_width, const std::function<void()> &throw_on_cancel = {});
 
 // The first layer on the bed keeps gap from first_model, the model of its layer, see generate_raft_base(). The bodies
-// of the first layer are cut by it, but for a foot it leaves nothing of a line wide, which is kept whole with the
-// branch over it, and going up, the bodies and the roofs of the layers above keep within rate of the
-// support of the layer below over it, so that each stands on the one below, until that reach has crossed it. bodies
+// of the first layer are cut by it, but for a foot it leaves nothing of a line wide, which is kept whole, with the
+// branch over it where the foot is a line wide, and going up, the bodies and the roofs of the layers above keep within
+// rate of the support of the layer below over it, but for its parts narrower than a line, so that each stands on the
+// one below, until that reach has crossed it. bodies
 // hold a layer each and may hold nullptr, roof_layers the roof layers of each, and roofs their polygons, kept in step.
 // Returns the gap round first_model.
 Polygons organic_keep_off_first_layer_gap(SupportGeneratorLayersPtr &bodies,
@@ -354,11 +355,12 @@ Polygons organic_keep_off_first_layer_gap(SupportGeneratorLayersPtr &bodies,
 // Keep a body whole where it splits going down into the branches that merge into it going up, narrowing by move a layer
 // into them, away from the model on the layer and below it, but its end in the air between them where it comes apart
 // from them. bodies hold a layer each and may hold nullptr; model holds for each layer the model with the gaps around
-// it. Where the body stands out of a trunk it touches, it is kept where the layer prints it line_width wide.
+// it. Where the body stands out of a trunk it touches, a strip of it narrower than line_width is not kept, though a
+// corner of 39 degrees or more may be, its point narrower, see organic_whole_added().
 // first_layer_expansion is how far the first layer grows on the bed, see generate_raft_base(), which holds an end as
 // it grows. throw_on_cancel, if set, is called at each layer.
 void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &model,
-    coord_t move, coord_t line_width, coord_t first_layer_expansion = 0,
+    coord_t move, coord_t line_width, coord_t first_layer_expansion,
     const std::function<void()> &throw_on_cancel = {});
 
 // Keep each body that stands on the layer below within half a line_width, or move where that is more, of what it stands
@@ -369,8 +371,10 @@ void organic_keep_merged_bodies_whole(SupportGeneratorLayersPtr &bodies, const s
 // of its own or the model over it, or goes on up past the layers of bodies. A body over such a part and a strip of the
 // layer below reaches from the strip where it prints a bead, half a line wide at least, in a hollow body only. In a
 // hollow body standing on the layer below, a crack narrower than line_width, most of it within half of it of what the
-// limit cuts off and over what the layer below prints, is closed, off the model and the roofs of the layer, and so is
-// the crack over it going up. bodies, roofs and model hold their layers as for organic_widen_bodies_under_roofs().
+// limit cuts off and over what the layer below prints, is closed, off the model and the roofs of the layer, and so is a
+// crack going up that overlaps one closed on the layer below, cut or not. Only a crack with a part printing a bead on
+// one side of it alone is closed, see organic_close_cracks(). bodies, roofs and model hold their layers as for
+// organic_widen_bodies_under_roofs().
 // model_near holds them as model does, with the least gap the branches keep from it, which tells a ledge over a part
 // from the wall below it; empty, model does. throw_on_cancel, if set, is called at each layer.
 void organic_limit_body_growth(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
@@ -386,7 +390,8 @@ void organic_limit_body_shrink(SupportGeneratorLayersPtr &bodies, const std::vec
     const std::function<void()> &throw_on_cancel = {});
 
 // Whether layers of layer_height are fine for walls of line_width: lower than a sixth of a line, where a wall over the
-// wall below by half a line leans out over nothing by far more than 45 degrees, 80 degrees at 0.02 mm layers.
+// wall below by half a line leans out over nothing by far more than 45 degrees, 80 degrees at 0.02 mm layers and
+// 0.22 mm lines.
 inline bool organic_fine_layers(const coord_t layer_height, const coord_t line_width)
 {
     return 6 * layer_height < line_width;
@@ -491,48 +496,53 @@ Polygons organic_model_under(const PrintObject &object, const TreeModelVolumes &
 // organic_model_under(), unset where the support may not rest on the model; a body standing on none of them, or with no
 // layer right below it, widens as it is; a piece of a body narrower than half a line, which prints nothing, is no such
 // body, nor is a body standing on such pieces only, and it holds up nothing. Where the flare unclipped would hold the
-// roof but it then hangs, the bodies
-// widen by a step more, reaching as many layers lower down as the step holds moves, up to the widest, keeping the flare
-// that leaves the least of it hanging. The roof hangs where a line of it in the directions roof_angles, see
-// SupportParameters::support_interface_angle(), or with none, a loop of it along its outline, runs farther from that
-// material than a line between two lines of the base, or along a gap in it narrower than that, or than half a line
-// where it ends in the air or a loop bends away from the line between the ends of a stretch of it by more than a line;
-// and a part of it too narrow for a loop where a point of it lies farther than reach from that material, or where the
-// loop the fill prints along its middle hangs. Where base_roofs hold the parts of the roofs of a layer that a base
-// interface prints, those print lines in the directions base_angles, see organic_base_roof_angles(), and the loops of
-// the rest run along its outline; unprinted holds by layer the parts of the roofs that print nothing, the strip a base
-// interface leaves out beside a contact or an interface of its layer, held neither as lines nor as loops.
+// roof but it then hangs, the bodies widen by a step more, reaching as many layers lower down as the step holds moves,
+// up to the widest, keeping the flare that leaves the least of it hanging. The roof hangs where a line of it in the
+// directions roof_angles, see SupportParameters::support_interface_angle(), or with none, a loop of it along its
+// outline, runs farther from that material than a line between two lines of the base, or along a gap in it narrower
+// than that, or than half a line where it ends in the air; where a loop off that material bends away from the line
+// between the ends of a stretch of it by more than a line, the stretch then longer than two lines; and a part of it too
+// narrow for a loop that a loop the fill prints through it, along its middle and on into the rest of the roof, passes
+// over, where a point of it lies farther than reach from that material, or where that loop hangs. Where base_roofs hold
+// the parts of the roofs of a layer that a base interface prints, those print lines in the directions base_angles, see
+// organic_base_roof_angles(), and the loops of the rest run along its outline; unprinted holds by layer the parts of
+// the roofs that print nothing, the strip a base interface leaves out beside a contact or an interface of its layer,
+// held neither as lines nor as loops.
 // bodies hold a layer each, up to the layer above the top body, and may hold nullptr; roofs and model hold for each
 // layer the roofs printed on it and the model with the gaps around it. The widened tips, and the bands the wider bodies
 // widen by, are added to the solid polygons of their layers. throw_on_cancel, if set, is called at each roof, step and
 // layer a flare is tried on. first_layer_expansion is how far the first layer of the support grows on the bed, see
 // generate_raft_base(), which a piece of it prints with, in lines first_layer_width wide, or line_width if that is 0.
 // layer_height is the layer height the fill spaces the loops of a roof for, or if 0 the height of the layer under it,
-// and roof_loop_clip what the fill clips off the end of a loop, see organic_roof_loop_clip().
+// roof_loop_clip what the fill clips off the end of a loop, see organic_roof_loop_clip(), and roof_line_width the
+// width of the lines of a roof, which it spaces them for too, or line_width if that is 0. Nothing of what of a roof the
+// fill prints nothing of, an island none of whose loops it prints or a part too narrow for a loop that no loop it
+// prints passes over, is held, and it holds up nothing of the roof above it.
 void organic_widen_bodies_under_roofs(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const std::function<Polygons(size_t, const BoundingBox &)> &model_under,
     bool limit_growth, coord_t line_width, coord_t tip_radius, coord_t move, coord_t reach,
     const std::vector<double> &roof_angles = {}, const std::function<void()> &throw_on_cancel = {},
     const std::vector<Polygons> &base_roofs = {}, const std::vector<double> &base_angles = {},
     coord_t first_layer_expansion = 0, coord_t first_layer_width = 0, const std::vector<Polygons> &unprinted = {},
-    coord_t layer_height = 0, coord_t roof_loop_clip = 0);
+    coord_t layer_height = 0, coord_t roof_loop_clip = 0, coord_t roof_line_width = 0);
 
 // Grow trees inside the hollow bodies under what the layer above prints over their inside, roofs, walls and parts
 // printed solid: tips as many as it takes to hold every line or loop of a roof, see organic_roof_angles(), and to bring
-// every point of a roof within reach of what holds it, of a wall within a line and of a solid part within half a line,
-// and below them trees that lean by the branch angle toward the nearest wall until they stand on it, if they reach it
-// before the bed, and otherwise go straight down, merging by the preferred angle. bodies, roofs and model hold their
-// layers as for organic_widen_bodies_under_roofs(). The trees inside a body are added to the inner trees of their
-// layers, those that leave it below to the polygons. On the first layer inner_trees holds the feet of the trees coming
-// down onto it and lone_feet those of the tips grown on it, which start no tree, printed separately from a sparse
-// flange where its lines would not hold what they hold, see organic_fill_first_layer(). first_layer_width is the width
-// of the lines of the first layer.
+// every point of a roof that prints within reach of what holds it, see below, of a wall within a line and of a solid
+// part within half a line, and below them trees that lean by the branch angle toward the nearest wall until they stand
+// on it, if they reach it before the bed, and otherwise go straight down, merging by the preferred angle. bodies, roofs
+// and model hold their layers as for organic_widen_bodies_under_roofs(). The trees inside a body are added to the inner
+// trees of their layers, those that leave it below to the polygons. On the first layer inner_trees holds the feet of
+// the trees coming down onto it and lone_feet those of the tips grown on it, which start no tree, printed separately
+// from a sparse flange where its lines, with the interfaces the layer prints beside it, would not hold what they hold,
+// see organic_fill_first_layer(). first_layer_width is the width of the lines of the first layer.
 // The directions of the lines of the lowest roof layers: an interlaced pattern turns them from layer to layer, and the
 // contact layer of a grid crosses them; a roof printed in loops, concentric or as a spiral, has none, nor does one of
 // the default pattern right under the model, which prints loops there.
 std::vector<double> organic_roof_angles(const PrintObject &object, const SupportParameters &params);
-// What the fill clips off the end of the last loop of a roof printed in loops: half the distance between its loops for
-// a Spiral Inset, at least, see FillSpiralInset, and nothing for concentric loops.
+// What the fill clips off the end of the last loop of a roof printed in loops: for a Spiral Inset half the distance
+// between its loops, the least it clips, see FillSpiralInset, which clips more where the loop turns by 45 to 120
+// degrees at its seam, so that the trees hold a little more of such a loop than prints; nothing for concentric loops.
 coord_t organic_roof_loop_clip(const SupportParameters &params);
 // The parts of the roofs of each layer held as the lines of its base interfaces, see
 // organic_widen_bodies_under_roofs(): its base interfaces but, with margin set, as with no top Z distance and an
@@ -548,18 +558,23 @@ std::vector<double> organic_base_roof_angles(const PrintObject &object, const Su
 
 // roof_angles are the directions of the lines of the lowest roof layers, see organic_roof_angles():
 // the trees hold every one of those lines where the fill lays them, half its spacing in from the outline of the roof at
-// least; with none, every loop of a roof printed in loops along its outline, and the one the fill prints along the
-// middle of a part too narrow for one. Every point of a roof lies within reach of them as
-// well. base_roofs, base_angles and unprinted are as for organic_widen_bodies_under_roofs(). model_rest is, by layer,
-// the model with the least XY distance, where a tree may rest on it if the support may rest on the model: without it,
-// the trees widen over the top of the model as they like. roof_loop_clip is what the fill clips off the end of a loop
-// of a roof, see organic_roof_loop_clip().
+// least, probed a quarter of a line apart, but for a stretch nearer the outline than half the spacing less half that
+// pitch; with none, every loop of a roof printed in loops along its outline, and those the fill prints through a part
+// too narrow for one, along its middle and on into the rest of the roof. Every point of a roof lies within reach of
+// them as well, but what of a roof printed in loops the fill prints nothing of, as where the bodies widen, see
+// organic_widen_bodies_under_roofs(), where no roof of the layer above lies within reach of it: it holds that roof, as
+// the trees keep out of the roofs of their layer. base_roofs, base_angles and unprinted are as for
+// organic_widen_bodies_under_roofs(). model_rest is, by layer, the model with the least XY distance, where a tree may
+// rest on it if the support may rest on the model: without it, the trees widen over the top of the model as they like.
+// roof_loop_clip is what the fill clips off the end of a loop of a roof, see organic_roof_loop_clip(), and
+// roof_line_width the width of the lines of a roof, which the fill spaces its lines and loops for, or the support line
+// width if that is 0.
 void organic_grow_trees_inside_hollow_bodies(SupportGeneratorLayersPtr &bodies, const std::vector<Polygons> &roofs,
     const std::vector<Polygons> &model, const TreeSupportSettings &config, coord_t reach, coord_t first_layer_width,
     const std::vector<double> &roof_angles = {}, const std::function<void()> &throw_on_cancel = {},
     const std::vector<Polygons> &base_roofs = {}, const std::vector<double> &base_angles = {},
     const std::vector<Polygons> &model_rest = {}, const std::vector<Polygons> &unprinted = {},
-    coord_t roof_loop_clip = 0);
+    coord_t roof_loop_clip = 0, coord_t roof_line_width = 0);
 
 // Points on each of the input lines, the tips of trees along an overhang, distance apart at most and at least that far
 // from each other, both ends of a line among them; at least min_points of them, closer if need be. A short line gets

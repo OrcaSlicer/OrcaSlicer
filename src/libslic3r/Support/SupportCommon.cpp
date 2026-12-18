@@ -27,7 +27,6 @@
 
 #include "SupportCommon.hpp"
 #include "OrganicToolpaths.hpp"
-#include "../Geometry/MedialAxis.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Slicing.hpp"
@@ -429,13 +428,6 @@ std::pair<SupportGeneratorLayersPtr, SupportGeneratorLayersPtr> generate_interfa
         interface_layers      = merge_remove_empty(interface_layers,      top_interface_layers);
         base_interface_layers = merge_remove_empty(base_interface_layers, top_base_interface_layers);
         BOOST_LOG_TRIVIAL(debug) << "PrintObjectSupportMaterial::generate_interface_layers() in parallel - end";
-    } else if (support_params.has_interfaces()) {
-        // The roofs of an Organic overhang a few layers over the bed may fill every layer under it, leaving no room for
-        // a body: pass them through rather than leave the contact alone over empty layers. As in BambuStudio.
-        remove_empty_layers(top_interface_layers);
-        remove_empty_layers(top_base_interface_layers);
-        base_and_interface_layers.first  = std::move(top_interface_layers);
-        base_and_interface_layers.second = std::move(top_base_interface_layers);
     }
 
     return base_and_interface_layers;
@@ -1678,6 +1670,27 @@ static void throw_if_canceled(const SupportLayer &layer)
         throw CanceledException();
 }
 
+// Organic: appends to beads the bead of each path of entities, see organic_bead(), in the order of the paths.
+static void organic_append_beads(Polygons &beads, const ExtrusionEntitiesPtr &entities)
+{
+    for (const ExtrusionEntity *entity : entities)
+        for_each_extrusion_path(*entity, [&beads](const ExtrusionPath &path) {
+            polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
+        });
+}
+
+// Organic: appends to beads the bead of each path of entities that prints, see organic_bead(): not one of no flow, nor
+// one whose flow is set to nothing, see support_role_has_no_flow().
+static void organic_append_printed_beads(Polygons &beads, const ExtrusionEntitiesPtr &entities,
+                                         const PrintObjectConfig &config)
+{
+    for (const ExtrusionEntity *entity : entities)
+        for_each_extrusion_path(*entity, [&](const ExtrusionPath &path) {
+            if (path.mm3_per_mm > 0. && ! support_role_has_no_flow(config, path.role()))
+                polygons_append(beads, organic_bead(path.as_polyline(), scale_(path.width)));
+        });
+}
+
 void generate_support_toolpaths(
     SupportLayerPtrs                    &support_layers,
     const PrintObjectConfig             &config,
@@ -1816,9 +1829,7 @@ void generate_support_toolpaths(
                     trees = diff(trees, offset(diff(raft_layer.polygons, tree_polygons), std::max(
                         support_params.support_material_flow.scaled_width(), support_params.support_material_interface_flow.scaled_width())));
                 Polygons printed;
-                for_each_extrusion_path(support_layer.support_fills, [&](const ExtrusionPath &path) {
-                    polygons_append(printed, organic_bead(path.as_polyline(), scale_(path.width)));
-                });
+                organic_append_beads(printed, support_layer.support_fills.entities);
                 organic_generate_inner_tree_paths(support_layer.support_fills.entities, trees, printed,
                     support_params.support_material_flow.with_height(float(raft_layer.height)), &tree_paths);
             }
@@ -2130,10 +2141,7 @@ void generate_support_toolpaths(
                     if (strips.empty())
                         continue;
                     if (! walls_known) {
-                        for (const ExtrusionEntity *entity : base_layer.extrusions)
-                            for_each_extrusion_path(*entity, [&base_walls](const ExtrusionPath &path) {
-                                polygons_append(base_walls, organic_bead(path.as_polyline(), scale_(path.width)));
-                            });
+                        organic_append_beads(base_walls, base_layer.extrusions);
                         base_walls  = union_(base_walls);
                         walls_known = true;
                     }
@@ -2171,10 +2179,7 @@ void generate_support_toolpaths(
                 if (complete_thin) {
                     Polygons material;
                     for (const ExtrusionEntitiesPtr *entities : {&layer_ex.extrusions, &filling.entities})
-                        for (const ExtrusionEntity *entity : *entities)
-                            for_each_extrusion_path(*entity, [&](const ExtrusionPath &path) {
-                                polygons_append(material, organic_bead(path.as_polyline(), scale_(path.width)));
-                            });
+                        organic_append_beads(material, *entities);
                     material = union_(material);
                     for (const ExPolygon &region : union_safety_offset_ex(layer_ex.polygons_to_extrude()))
                         extrusion_entities_append_paths(filling.entities,
@@ -2187,9 +2192,7 @@ void generate_support_toolpaths(
                     // wall would pass over the fill again, and outside them
                     // the fill does not reach the axis.
                     Polygons fill_coverage;
-                    for_each_extrusion_path(filling, [&](const ExtrusionPath &path) {
-                        polygons_append(fill_coverage, organic_bead(path.as_polyline(), scale_(path.width)));
-                    });
+                    organic_append_beads(fill_coverage, filling.entities);
                     fill_coverage = union_(fill_coverage);
                     ExtrusionEntityCollection assigned_shell;
                     assigned_shell.entities.swap(layer_ex.extrusions);
@@ -2241,6 +2244,15 @@ void generate_support_toolpaths(
                 }
             };
             extrude_interface(top_contact_layer,    raft_layer ? InterfaceLayerType::RaftContact : top_interfaces ? InterfaceLayerType::TopContact : InterfaceLayerType::InterfaceAsBase);
+            // Organic irons what its contact prints, and the gaps narrower than a line between its parts, which the
+            // interface prints over as over the parts: not what of the contact the fill leaves bare, nor any of it
+            // where the flow of the interface is set to nothing, where the iron would pass over nothing.
+            if (organic_tree && ! layer_cache.polys_to_iron.empty()) {
+                Polygons printed;
+                organic_append_printed_beads(printed, top_contact_layer.extrusions, config);
+                layer_cache.polys_to_iron = intersection(closing(layer_cache.polys_to_iron,
+                    0.5f * float(support_params.support_material_interface_flow.scaled_width())), union_(printed));
+            }
             if (!organic_tree)
                 extrude_interface(bottom_contact_layer, bottom_interfaces ? InterfaceLayerType::BottomContact : InterfaceLayerType::InterfaceAsBase);
             const bool interface_layer_enabled = !interface_layer.empty() &&
@@ -2272,11 +2284,7 @@ void generate_support_toolpaths(
                 Polygons   shared_regions;
                 for (const SupportGeneratorLayerExtruded *item : shell_interfaces) {
                     polygons_append(shared_regions, item->polygons_to_extrude());
-                    for (const ExtrusionEntity *entity : item->extrusions)
-                        for_each_extrusion_path(*entity, [&](const ExtrusionPath &path) {
-                            if (path.mm3_per_mm > 0. && ! support_role_has_no_flow(config, path.role()))
-                                polygons_append(printed, organic_bead(path.as_polyline(), scale_(path.width)));
-                        });
+                    organic_append_printed_beads(printed, item->extrusions, config);
                 }
                 const float half = 0.5f * float(flow.scaled_width());
                 organic_extrude_solid_fill(base_layer.extrusions,
@@ -2325,18 +2333,15 @@ void generate_support_toolpaths(
                             base_layer.polygons_to_extrude(), base_layer.layer->solid_polygons, flow,
                             support_layer.object()->print()->config(), config, base_layer.layer),
                             flow, support_params, organic_double_walls ? &base_layer.layer->double_walls : nullptr);
-                    // The trees under the roofs over the inside of the body, as loops going inward, see
-                    // organic_generate_inner_tree_paths(): a loop shorter than a line is a dot. They fuse
-                    // by a quarter of a line with what this layer prints beside them, its walls and interfaces, and keep
-                    // off the rest of it, which the outline the trees were grown in may miss: a nozzle passing over a bead
-                    // of its own layer ploughs it.
+                    // The trees under the roofs over the inside of the body, as loops going inward and beads along the
+                    // middle of the gaps they leave open, see organic_generate_inner_tree_paths(): a loop shorter than
+                    // a line is a dot. They fuse by a quarter of a line with what this layer prints beside them, its
+                    // walls and interfaces, and keep off the rest of it, which the outline the trees were grown in may
+                    // miss: a nozzle passing over a bead of its own layer ploughs it.
                     if (! base_layer.layer->inner_trees.empty()) {
                         Polygons printed;
                         for (const SupportGeneratorLayerExtruded *item : { &base_layer, &top_contact_layer, &interface_layer, &base_interface_layer })
-                            for (const ExtrusionEntity *entity : item->extrusions)
-                                for_each_extrusion_path(*entity, [&printed](const ExtrusionPath &path) {
-                                    polygons_append(printed, organic_bead(path.as_polyline(), scale_(path.width)));
-                                });
+                            organic_append_beads(printed, item->extrusions);
                         // A tree grows in a hole of the body as in its inside, see organic_grow_trees_inside_hollow_bodies(),
                         // unless an interface of this layer lies there, or within the margin the base keeps off an
                         // interface of another material.

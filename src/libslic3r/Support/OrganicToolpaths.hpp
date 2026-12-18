@@ -34,16 +34,19 @@ class PrintObject;
 class SupportLayer;
 class ToolOrdering;
 
-// Reserve dense feet only in a sparse first-layer flange; fill a solid flange as one region. A foot is reserved only
-// where what the first layer prints, island by island, would leave what it holds over nothing: a lone foot, which
-// starts no tree, in part, the foot of a tree whole. beside holds the paths the layer prints beside the flange, which
-// hold what lies over them as its lines do.
+// Reserve dense feet only in a sparse first-layer flange; fill a solid flange as one region. A foot is reserved where
+// what the first layer prints, island by island, would leave what it holds over nothing: a lone foot, which starts no
+// tree, in part, the foot of a tree whole. Every foot is reserved where the lines of the flange lie too far apart to
+// hold a bead midway between them, and so is the foot of a tree found on no island, and of every tree after a few
+// starts of the check. beside holds the paths the layer prints beside the flange, which hold what lies over them as its
+// lines do.
 void organic_fill_first_layer(ExtrusionEntitiesPtr &dst, const Polygons &polygons, const Polygons &feet, const Polygons &lone_feet,
     Fill *filler, float density, ExtrusionRole role, const Flow &flow, const SupportParameters &support_params,
     const PrintObject &object, const ExtrusionEntitiesPtr &beside = {});
 
-// Print inner tree loops beside the material already printed on their layer, splicing loops touching a base wall into it.
-// The walls are the support paths of dst, or those given where dst holds fill lines too, as a raft layer does.
+// Print inner tree loops beside the material already printed on their layer, splicing loops touching a base wall into
+// it, and a bead along the middle of each gap the loops leave open half a line wide or more. The walls are the support
+// paths of dst, or those given where dst holds fill lines too, as a raft layer does.
 void organic_generate_inner_tree_paths(ExtrusionEntitiesPtr &dst, const Polygons &trees, const Polygons &printed, const Flow &flow,
     const ExtrusionEntitiesPtr *walls = nullptr);
 
@@ -186,6 +189,9 @@ bool organic_top_flow_depends_on_nozzle(const PrintObject &object);
 // Whether flushing into the object alone calls for the final check of its warning: switched off, flushing leaves a
 // warning that only generating the support again finds anew.
 bool organic_support_final_check_ends_with_flushing(const PrintObject &object);
+// Whether flushing into the object changes the tops its support may stand on: flushed into, a top prints from a nozzle
+// the tool plan picks, and stands where any nozzle delivers material on it.
+bool organic_flushing_changes_top_footing(const PrintObject &object);
 // The warning that the Organic support of object stands on nothing in places, naming the object and the first heights
 // of PrintObject::organic_support_heights(), or none where it keeps none.
 std::string organic_support_warning_message(const PrintObject &object);
