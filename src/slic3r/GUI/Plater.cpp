@@ -6049,63 +6049,11 @@ void Sidebar::add_custom_filament(wxColour new_col, const std::string& preset_na
     size_t      total          = insert_pos + bundle->num_mixed_filaments();
     int         filament_count = (int)(total + 1);
     std::string new_color      = new_col.GetAsString(wxC2S_HTML_SYNTAX).ToStdString();
-    bundle->set_num_filaments(filament_count, new_color);
-
-    bool process_changed = false;
-    // Maintain physical-first ordering: rotate the new slot from end to insert_pos.
-    // No mixed slots -> insert_pos == total -> every rotate below is a no-op.
-    if (insert_pos < total) {
-        auto& presets = wxGetApp().preset_bundle->filament_presets;
-        std::rotate(presets.begin() + insert_pos, presets.begin() + total, presets.end());
-
-        auto& project_config = wxGetApp().preset_bundle->project_config;
-        auto& ams_mc = wxGetApp().preset_bundle->ams_multi_color_filment;
-
-        auto rotate_strings = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionStrings>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-        auto rotate_ints = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionInts>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-        auto rotate_bools = [&](const char* key) {
-            if (auto* opt = project_config.option<ConfigOptionBools>(key))
-                if (opt->values.size() > total)
-                    std::rotate(opt->values.begin() + insert_pos, opt->values.begin() + total, opt->values.end());
-        };
-
-        rotate_strings("filament_colour");
-        rotate_strings("filament_multi_colour");
-        rotate_strings("filament_colour_type");
-        rotate_ints("filament_map");
-        rotate_ints("filament_nozzle_map");
-        rotate_ints("filament_volume_map");
-        rotate_bools("filament_is_mixed");
-        rotate_strings("filament_mixed_components");
-        rotate_strings("filament_mixed_sublayer_ratios");
-        rotate_bools("filament_mixed_gradient");
-        rotate_strings("filament_mixed_gradient_range");
-        rotate_strings("filament_mixed_gradient_curve");
-        rotate_bools("filament_mixed_gradient_per_part");
-
-        if (ams_mc.size() > total)
-            std::rotate(ams_mc.begin() + insert_pos, ams_mc.begin() + total, ams_mc.end());
-
-        // Model configs and paint states store one-based filament slots.
-        std::map<int, int> slots;
-        for (int i = int(insert_pos); i < int(total); ++i)
-            slots.emplace(i, i + 1);
-        Model &model = wxGetApp().model();
-        remap_model_filament_configs(model, slots, true);
-        process_changed = remap_feature_filaments(bundle->prints.get_edited_preset().config, slots);
-        auto ebt_threshold = EnforcerBlockerType(insert_pos + 1);
-        for (ModelObject *obj : model.objects)
-            for (ModelVolume *vol : obj->volumes)
-                vol->mmu_segmentation_facets.shift_states_above(*vol, ebt_threshold, +1);
-    }
+    const std::map<int, int> moved = bundle->insert_filament_slot(insert_pos, new_color);
+    bundle->update_multi_material_filament_presets();
+    // The mixed slots behind the new one moved up: re-point the model's extruder ids and paint.
+    Slic3r::remap_model_filament_slots(wxGetApp().plater()->model(), moved);
+    const bool process_changed = remap_feature_filaments(bundle->prints.get_edited_preset().config, moved);
 
     if (!preset_name.empty() &&
         wxGetApp().preset_bundle->filaments.find_preset(preset_name, false) &&
@@ -8752,28 +8700,7 @@ bool Plater::get_enable_wrapping_detection()
 
 wxColour Plater::get_next_color_for_filament()
 {
-    static int curr_color_filamenet = 0;
-    // refs to https://www.ebaomonthly.com/window/photo/lesson/colorList.htm
-    wxColour colors[FILAMENT_SYSTEM_COLORS_NUM] = {
-        // ORCA updated all color palette
-        wxColour("#00C1AE"),
-        wxColour("#F4E2C1"),
-        wxColour("#ED1C24"),
-        wxColour("#00FF7F"),
-        wxColour("#F26722"),
-        wxColour("#FFEB31"),
-        wxColour("#7841CE"),
-        wxColour("#115877"),
-        wxColour("#ED1E79"),
-        wxColour("#2EBDEF"),
-        wxColour("#345B2F"),
-        wxColour("#800080"),
-        wxColour("#FA8173"),
-        wxColour("#800000"),
-        wxColour("#F7B763"),
-        wxColour("#A4C41E"),
-    };
-    return colors[curr_color_filamenet++ % FILAMENT_SYSTEM_COLORS_NUM];
+    return wxColour(wxGetApp().preset_bundle->next_filament_colour());
 }
 
 wxString Plater::get_slice_warning_string(GCodeProcessorResult::SliceWarning& warning)

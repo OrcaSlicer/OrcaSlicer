@@ -1004,6 +1004,8 @@ PresetBundle& PresetBundle::operator=(const PresetBundle &rhs)
     physical_printers   = rhs.physical_printers;
 
     filament_presets    = rhs.filament_presets;
+    ams_multi_color_filment     = rhs.ams_multi_color_filment;
+    m_next_palette_colour       = rhs.m_next_palette_colour;
     project_config      = rhs.project_config;
     vendors             = rhs.vendors;
     obsolete_presets    = rhs.obsolete_presets;
@@ -4176,8 +4178,6 @@ void PresetBundle::update_selections(AppConfig &config, bool keep_project_filame
         }
     }
 
-    update_filament_count();
-
     std::vector<std::string> filament_colors;
     auto f_colors = config.get_printer_setting(initial_printer_profile_name, "filament_colors");
     if (keep) {
@@ -4348,8 +4348,6 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
             break;
         this->filament_presets.emplace_back(remove_ini_suffix(f_name));
     }
-
-    update_filament_count();
 
     // Load data from AppConfig to ProjectConfig when Studio is initialized.
     std::vector<std::string> filament_colors;
@@ -4576,55 +4574,133 @@ void PresetBundle::export_selections(AppConfig &config)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": printer %1%, print %2%, filaments[0] %3% ")%printers.get_selected_preset_name() % prints.get_selected_preset_name() %filament_presets[0];
 }
 
+// --- Filament slots ----------------------------------------------------------------------------
+
+const std::vector<std::string> &PresetBundle::filament_slot_keys()
+{
+    static const std::vector<std::string> keys = {
+        "filament_colour",
+        "filament_colour_type",
+        "filament_multi_colour",
+        "filament_map",
+        "filament_nozzle_map",
+        "filament_volume_map",
+        "filament_is_mixed",
+        "filament_mixed_components",
+        "filament_mixed_sublayer_ratios",
+        "filament_mixed_gradient",
+        "filament_mixed_gradient_range",
+        "filament_mixed_gradient_curve",
+        "filament_mixed_gradient_per_part",
+    };
+    return keys;
+}
+
+// Run f on the value vector of a slot array, whatever its element type.
+template<typename F> static void with_slot_values(ConfigOption *opt, F &&f)
+{
+    switch (opt->type()) {
+    case coStrings: f(static_cast<ConfigOptionStrings *>(opt)->values); break;
+    case coInts:    f(static_cast<ConfigOptionInts *>(opt)->values); break;
+    case coBools:   f(static_cast<ConfigOptionBools *>(opt)->values); break;
+    default:        assert(false);
+    }
+}
+
+std::string PresetBundle::next_filament_colour()
+{
+    static const char *const palette[] = {
+        "#00C1AE", "#F4E2C1", "#ED1C24", "#00FF7F", "#F26722", "#FFEB31", "#7841CE", "#115877",
+        "#ED1E79", "#2EBDEF", "#345B2F", "#800080", "#FA8173", "#800000", "#F7B763", "#A4C41E",
+    };
+    return palette[m_next_palette_colour++ % (sizeof(palette) / sizeof(palette[0]))];
+}
+
+bool PresetBundle::filament_slots_consistent() const
+{
+    const size_t n = num_filament_slots();
+    for (const std::string &key : filament_slot_keys()) {
+        const auto *opt = dynamic_cast<const ConfigOptionVectorBase *>(project_config.option(key));
+        if (opt == nullptr || opt->size() != n)
+            return false;
+    }
+    return ams_multi_color_filment.size() == n;
+}
+
+void PresetBundle::resize_filament_slot_arrays(size_t n, const std::string &new_colour)
+{
+    // Which slots are new is a fact about the colour array, not about filament_presets: a bundle
+    // that has not been given its selections yet runs the preset list ahead of the arrays.
+    auto        *colours = project_config.option<ConfigOptionStrings>("filament_colour", true);
+    const size_t old_n   = colours->values.size();
+    colours->values.resize(n);
+    for (size_t i = old_n; i < n; ++i)
+        colours->values[i] = new_colour.empty() ? next_filament_colour() : new_colour;
+
+    // Every other array keeps its first old_n values and is sized to n; an array that was shorter
+    // than the colours gets the missing entries seeded as well.
+    std::map<std::string, size_t> kept;
+    for (const std::string &key : filament_slot_keys()) {
+        if (key == "filament_colour")
+            continue;
+        with_slot_values(project_config.option(key, true), [&kept, &key, old_n, n](auto &values) {
+            kept[key] = std::min(old_n, values.size());
+            values.resize(kept[key]);
+            values.resize(n);
+        });
+    }
+    ams_multi_color_filment.resize(std::min(old_n, ams_multi_color_filment.size()));
+    ams_multi_color_filment.resize(n);
+
+    auto *colour_types = project_config.option<ConfigOptionStrings>("filament_colour_type");
+    auto *maps         = project_config.option<ConfigOptionInts>("filament_map");
+    auto *volume_maps  = project_config.option<ConfigOptionInts>("filament_volume_map");
+    for (size_t i = kept["filament_colour_type"]; i < n; ++i)
+        colour_types->values[i] = "1";
+    for (size_t i = kept["filament_map"]; i < n; ++i)
+        maps->values[i] = 1;
+    for (size_t i = kept["filament_volume_map"]; i < n; ++i)
+        volume_maps->values[i] = static_cast<int>(NozzleVolumeType::nvtStandard);
+    // A kept slot keeps its colour pack; only a new or missing entry starts as the single colour.
+    auto *multi_colours = project_config.option<ConfigOptionStrings>("filament_multi_colour");
+    for (size_t i = kept["filament_multi_colour"]; i < n; ++i)
+        multi_colours->values[i] = colours->values[i];
+}
+
 void PresetBundle::set_num_filaments(unsigned int n, std::string new_color)
 {
-    unsigned old_filament_count = this->filament_presets.size();
+    const size_t old_filament_count = this->filament_presets.size();
     if (n > old_filament_count && old_filament_count != 0) {
         // Copy the last physical filament: mixed slots sit after the physical ones.
         size_t source_slot = old_filament_count - 1;
         while (source_slot > 0 && is_mixed_filament(source_slot))
             --source_slot;
-        const std::string source_preset = filament_presets[source_slot];
-        filament_presets.resize(n, source_preset);
+        filament_presets.resize(n, filament_presets[source_slot]);
     } else {
         filament_presets.resize(n);
     }
-    ConfigOptionStrings* filament_color = project_config.option<ConfigOptionStrings>("filament_colour");
-    ConfigOptionStrings *filament_multi_color = project_config.option<ConfigOptionStrings>("filament_multi_colour");
-    ConfigOptionStrings* filament_color_type = project_config.option<ConfigOptionStrings>("filament_colour_type");
-    ConfigOptionInts* filament_map = project_config.option<ConfigOptionInts>("filament_map");
-    ConfigOptionInts* filament_nozzle_map = project_config.option<ConfigOptionInts>("filament_nozzle_map");
-    ConfigOptionInts* filament_volume_map = project_config.option<ConfigOptionInts>("filament_volume_map");
-
-    // Which slots are new is a fact about the arrays below, not about filament_presets: loading
-    // selections can move the preset list without moving the arrays, so the array being written
-    // is the only reliable new-slot boundary.
-    const size_t old_slot_count = filament_color->values.size();
-
-    filament_color->resize(n);
-    // Sync filament multi colour
-    filament_multi_color->values.resize(n);
-    for (size_t i = 0; i < n; i++) {
-        filament_multi_color->values[i] = filament_color->values[i];
-    }
-    filament_color_type->resize(n);
-    filament_map->values.resize(n, 1);
-    filament_nozzle_map->values.resize(n, 0);
-    filament_volume_map->values.resize(n, static_cast<int>(NozzleVolumeType::nvtStandard));
-    ams_multi_color_filment.resize(n);
-
-    resize_mixed_filament_metadata(project_config, old_slot_count, n);
-
-    //BBS set new filament color to new_color
-    if (!new_color.empty()) {
-        for (size_t i = old_slot_count; i < n; i++) {
-            filament_color->values[i] = new_color;
-            filament_multi_color->values[i] = new_color;
-            filament_color_type->values[i]  = "1";  // default color type
-        }
-    }
-
+    resize_filament_slot_arrays(n, new_color);
     update_multi_material_filament_presets();
+}
+
+std::map<int, int> PresetBundle::insert_filament_slot(size_t pos, const std::string &colour)
+{
+    const size_t n = num_filament_slots();
+    pos            = std::min(pos, n);
+    filament_presets.insert(filament_presets.begin() + pos,
+                            pos > 0 ? filament_presets[pos - 1] : filaments.first_visible().name);
+    // Append the seeded slot at the tail, then rotate it into place.
+    resize_filament_slot_arrays(n, std::string());
+    resize_filament_slot_arrays(n + 1, colour);
+    const auto rotate_in = [pos, n](auto &values) { std::rotate(values.begin() + pos, values.begin() + n, values.end()); };
+    for (const std::string &key : filament_slot_keys())
+        with_slot_values(project_config.option(key), rotate_in);
+    rotate_in(ams_multi_color_filment);
+
+    std::map<int, int> moved;
+    for (size_t i = pos; i < n; ++i)
+        moved.emplace(static_cast<int>(i), static_cast<int>(i + 1));
+    return moved;
 }
 
 void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
@@ -4647,44 +4723,6 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
         }
     }
 
-    ConfigOptionStrings *filament_color = project_config.option<ConfigOptionStrings>("filament_colour");
-    ConfigOptionStrings *filament_multi_color = project_config.option<ConfigOptionStrings>("filament_multi_colour");
-    ConfigOptionStrings *filament_color_type  = project_config.option<ConfigOptionStrings>("filament_colour_type");
-    ConfigOptionInts* filament_map = project_config.option<ConfigOptionInts>("filament_map");
-    ConfigOptionInts* filament_nozzle_map = project_config.option<ConfigOptionInts>("filament_nozzle_map");
-    ConfigOptionInts* filament_volume_map = project_config.option<ConfigOptionInts>("filament_volume_map");
-    if (filament_color->values.size() > to_del_flament_id) {
-        filament_color->values.erase(filament_color->values.begin() + to_del_flament_id);
-        if (filament_map->values.size() > to_del_flament_id) {
-            filament_map->values.erase(filament_map->values.begin() + to_del_flament_id);
-        }
-        if (filament_nozzle_map->values.size() > to_del_flament_id) {
-            filament_nozzle_map->values.erase(filament_nozzle_map->values.begin() + to_del_flament_id);
-        }
-        if (filament_volume_map->values.size() > to_del_flament_id) {
-            filament_volume_map->values.erase(filament_volume_map->values.begin() + to_del_flament_id);
-        }
-    }
-    else {
-        filament_color->values.resize(to_del_flament_id);
-        filament_map->values.resize(to_del_flament_id, 1);
-        filament_nozzle_map->values.resize(to_del_flament_id, 0);
-        filament_volume_map->values.resize(to_del_flament_id, static_cast<int>(NozzleVolumeType::nvtStandard));
-    }
-
-    // lambda function to erase or resize the container
-    auto erase_or_resize = [to_del_flament_id](auto& container) {
-        if (container.size() > to_del_flament_id) {
-            container.erase(container.begin() + to_del_flament_id);
-        } else {
-            container.resize(to_del_flament_id);
-        }
-    };
-
-    erase_or_resize(filament_multi_color->values);
-    erase_or_resize(filament_color_type->values);
-    erase_or_resize(ams_multi_color_filment);
-
     // Mixed-color metadata. Component IDs reference other slots by 1-based index, so a deleted
     // *physical* filament must be remapped out of every mix before the arrays themselves shrink.
     // Deleting a mixed slot needs no remap (nothing references a mixed slot as a component).
@@ -4698,23 +4736,21 @@ void PresetBundle::update_num_filaments(unsigned int to_del_flament_id)
                 remap_mixed_components_on_delete(is_mixed_opt->values, comp_opt->values,
                                                  to_del_flament_id + 1);
         }
-        if (is_mixed_opt)
-            erase_or_resize(is_mixed_opt->values);
-        if (comp_opt)
-            erase_or_resize(comp_opt->values);
     }
-    if (auto *opt = project_config.option<ConfigOptionStrings>("filament_mixed_sublayer_ratios"))
-        erase_or_resize(opt->values);
-    if (auto *opt = project_config.option<ConfigOptionBools>("filament_mixed_gradient"))
-        erase_or_resize(opt->values);
-    if (auto *opt = project_config.option<ConfigOptionStrings>("filament_mixed_gradient_range"))
-        erase_or_resize(opt->values);
-    if (auto *opt = project_config.option<ConfigOptionStrings>("filament_mixed_gradient_curve"))
-        erase_or_resize(opt->values);
-    if (auto *opt = project_config.option<ConfigOptionBools>("filament_mixed_gradient_per_part"))
-        erase_or_resize(opt->values);
 
-    update_multi_material_filament_presets(to_del_flament_id);
+    const auto erase_or_resize = [to_del_flament_id](auto &values) {
+        if (values.size() > to_del_flament_id)
+            values.erase(values.begin() + to_del_flament_id);
+        else
+            values.resize(to_del_flament_id);
+    };
+    for (const std::string &key : filament_slot_keys())
+        with_slot_values(project_config.option(key, true), erase_or_resize);
+    erase_or_resize(ams_multi_color_filment);
+
+    // Drop the deleted filament's rows and columns; the update below only resizes the matrix.
+    resize_flush_volumes_matrix(project_config, filament_presets.size(), get_printer_extruder_count(), to_del_flament_id);
+    update_multi_material_filament_presets();
 }
 
 bool PresetBundle::is_mixed_filament(size_t idx) const
@@ -4723,6 +4759,7 @@ bool PresetBundle::is_mixed_filament(size_t idx) const
     return opt && idx < opt->values.size() && opt->values[idx];
 }
 
+// Imported projects may have fewer mixed flags than slots. Missing flags mean physical filaments.
 size_t PresetBundle::num_mixed_filaments() const
 {
     const auto *opt = project_config.option<ConfigOptionBools>("filament_is_mixed");
@@ -5735,18 +5772,6 @@ int PresetBundle::get_printer_extruder_count() const
     int count = int(nozzle_diameter->values.size());
 
     return count;
-}
-
-void PresetBundle::update_filament_count()
-{
-    if (printers.get_edited_preset().printer_technology() != ptFFF)
-        return;
-    // A filament slot is not a tool: a printer may run more materials than it has extruders
-    // (several filaments feeding the same path, e.g. an AMS behind one nozzle) or fewer (a tool
-    // left unused). Only an empty list needs a seed: one slot keeps the FFF UI and full_config()
-    // valid, and the user owns the rest.
-    if (filament_presets.empty())
-        filament_presets.emplace_back(filaments.first_visible().name);
 }
 
 bool PresetBundle::support_different_extruders() const
@@ -7388,56 +7413,15 @@ void PresetBundle::load_config_file_config(const std::string &name_or_path, bool
                     published_config->material_replacements.emplace_back(
                         (boost::format(L("slot %1%: %2% -> %3%")) % slot % aliased_name % replacement).str());
                 }
-                // Grow the per-slot colour/type/map project vectors to the new slot count and
-                // seed the new entries so the slots render with colours instead of blank chips
-                // (mirrors set_num_filaments; existing values are left untouched).
+                // Grow the per-slot project arrays to the new slot count and seed the new entries
+                // so the slots render with colours instead of blank chips. Grow-only: the
+                // receiver's slot count never shrinks below its own setup.
                 ConfigOptionStrings* proj_colour       = this->project_config.opt<ConfigOptionStrings>("filament_colour");
                 ConfigOptionStrings* proj_multi_colour = this->project_config.opt<ConfigOptionStrings>("filament_multi_colour");
                 ConfigOptionStrings* proj_colour_type  = this->project_config.opt<ConfigOptionStrings>("filament_colour_type");
-                ConfigOptionInts* proj_map             = this->project_config.opt<ConfigOptionInts>("filament_map");
-                ConfigOptionInts* proj_nozzle_map      = this->project_config.opt<ConfigOptionInts>("filament_nozzle_map");
-                ConfigOptionInts* proj_volume_map      = this->project_config.opt<ConfigOptionInts>("filament_volume_map");
                 const size_t old_colour_count          = (proj_colour != nullptr) ? proj_colour->values.size() : 0;
-                // Grow-only: an already-larger project vector is left untouched (the receiver's
-                // slot count never shrinks below its own setup).
-                if (proj_colour && proj_colour->values.size() < target_slots)
-                    proj_colour->resize(target_slots);
-                if (proj_multi_colour && proj_multi_colour->values.size() < target_slots)
-                    proj_multi_colour->values.resize(target_slots);
-                if (proj_colour_type && proj_colour_type->values.size() < target_slots)
-                    proj_colour_type->values.resize(target_slots);
-                if (proj_map && proj_map->values.size() < target_slots)
-                    proj_map->values.resize(target_slots, 1);
-                if (proj_nozzle_map && proj_nozzle_map->values.size() < target_slots)
-                    proj_nozzle_map->values.resize(target_slots, 0);
-                if (proj_volume_map && proj_volume_map->values.size() < target_slots)
-                    proj_volume_map->values.resize(target_slots, static_cast<int>(NozzleVolumeType::nvtStandard));
-                // The mixed-color project arrays are parallel per-slot like filament_colour;
-                // grow them in lockstep so a published mix slot has room for its definition.
-                // Defaults mirror set_num_filaments (false / empty string).
-                if (auto* opt = this->project_config.opt<ConfigOptionBools>("filament_is_mixed"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, false);
-                if (auto* opt = this->project_config.opt<ConfigOptionStrings>("filament_mixed_components"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, std::string{});
-                if (auto* opt = this->project_config.opt<ConfigOptionStrings>("filament_mixed_sublayer_ratios"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, std::string{});
-                if (auto* opt = this->project_config.opt<ConfigOptionBools>("filament_mixed_gradient"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, false);
-                if (auto* opt = this->project_config.opt<ConfigOptionStrings>("filament_mixed_gradient_range"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, std::string{});
-                if (auto* opt = this->project_config.opt<ConfigOptionStrings>("filament_mixed_gradient_curve"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, std::string{});
-                if (auto* opt = this->project_config.opt<ConfigOptionBools>("filament_mixed_gradient_per_part"))
-                    if (opt->values.size() < target_slots)
-                        opt->values.resize(target_slots, false);
-                if (this->ams_multi_color_filment.size() < target_slots)
-                    this->ams_multi_color_filment.resize(target_slots);
+                this->resize_filament_slot_arrays(std::max(target_slots, old_colour_count),
+                                                  old_colour_count == 0 ? std::string() : proj_colour->values.front());
                 for (size_t slot = old_colour_count; slot < target_slots; ++slot) {
                     std::string seed;
                     for (const PublishedMaterialEntry& entry : published_config->material_keys)
@@ -8956,7 +8940,7 @@ void PresetBundle::on_extruders_count_changed(int extruders_count)
     extruder_ams_counts.resize(extruders_count);
 }
 
-void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filament_id)
+void PresetBundle::update_multi_material_filament_presets()
 {
     if (printers.get_edited_preset().printer_technology() != ptFFF)
         return;
@@ -8964,17 +8948,16 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
     // Orca: the filament slots are independent of the extruder count, so a list shorter than the
     // printer's nozzle count is left alone: the user may run fewer materials than it has tools,
     // and a project only carries the materials it used. Only an empty list is seeded with a safe
-    // default; otherwise full_config() and the FFF UI have nothing to bind to.
+    // default, its arrays sized with it; otherwise full_config() and the FFF UI have nothing to bind to.
     size_t num_filaments = this->filament_presets.size();
     if (num_filaments == 0) {
         this->filament_presets.emplace_back(this->filaments.first_visible().name);
+        resize_filament_slot_arrays(1, std::string());
         num_filaments = 1;
     }
-    if (to_delete_filament_id == -1)
-        to_delete_filament_id = num_filaments;
 
     // The flush matrix is used to deduce the number of extruders in the wipe tower generator.
-    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id);
+    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count());
 }
 
 // Rewrite a preset-name-list field (compatible_printers / compatible_prints) so references to a

@@ -405,19 +405,17 @@ TEST_CASE("Filament slots are independent of the printer's extruder count", "[Pr
 
     SECTION("fewer slots than extruders are kept") {
         bundle.filament_presets.assign(2, "My PLA");
-        bundle.update_filament_count();
         bundle.update_multi_material_filament_presets();
         CHECK(bundle.filament_presets.size() == 2);
     }
     SECTION("more slots than extruders are kept") {
         bundle.filament_presets.assign(5, "My PLA");
-        bundle.update_filament_count();
         bundle.update_multi_material_filament_presets();
         CHECK(bundle.filament_presets.size() == 5);
     }
     SECTION("an empty list is seeded with one usable slot") {
         bundle.filament_presets.clear();
-        bundle.update_filament_count();
+        bundle.update_multi_material_filament_presets();
         REQUIRE(bundle.filament_presets.size() == 1);
         CHECK(bundle.filaments.find_preset(bundle.filament_presets.front(), false) != nullptr);
     }
@@ -6635,7 +6633,7 @@ TEST_CASE("A saved mix survives a restart on a multi-tool printer", "[Preset][Bu
     SECTION("and through the GUI startup calls that follow it") {
         // GUI_App::load_current_presets only ensures a slot exists; it never resizes the list
         // to the nozzle count.
-        bundle.update_filament_count();
+        bundle.update_multi_material_filament_presets();
         CHECK(bundle.filament_presets.size() == 5);
         CHECK(bundle.num_mixed_filaments() == 1);
 
@@ -8721,7 +8719,6 @@ TEST_CASE("A project with fewer filaments than tools keeps its filament slots", 
         // Slots the user added must survive a sync that reports empty trays at those positions.
         bundle.set_num_filaments(static_cast<unsigned>(tool_count), "#00FF00");
         REQUIRE(colors.size() == tool_count);
-        const std::string kept_color = colors[2];
 
         Preset &filament = add_inmemory_preset(bundle.filaments, "Test PLA");
         filament.filament_id = "GFSL00";
@@ -8747,13 +8744,14 @@ TEST_CASE("A project with fewer filaments than tools keeps its filament slots", 
         std::vector<std::pair<DynamicPrintConfig *, std::string>> unknowns;
         std::map<int, AMSMapInfo> maps;
         MergeFilamentInfo merge_info;
+        const std::vector<std::string> kept_colors(colors.begin() + 2, colors.end());
         CHECK(bundle.sync_ams_list(unknowns, false, maps, false, merge_info) == tool_count);
 
         REQUIRE(colors.size() == tool_count);
         CHECK(colors[0] == "#123456");
         CHECK(colors[1] == "#654321");
-        CHECK(colors[2] == kept_color);
-        CHECK(colors[3] == kept_color);
+        CHECK(colors[2] == kept_colors[0]);
+        CHECK(colors[3] == kept_colors[1]);
     }
 }
 
