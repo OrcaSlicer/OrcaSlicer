@@ -36,6 +36,11 @@ struct AMSTopologyUnit
     bool                      has_topology = false; // described by the manifest topology
     bool                      dryer = false;
     bool                      rfid = false;
+    bool                      has_humidity = false;
+    int                       humidity_display_idx = 0;
+    int                       humidity_raw = -1;
+    bool                      support_drying = false;
+    int                       left_dry_time = 0;
     std::vector<int>          feeds;
     std::optional<int>        routed_tool;
     std::vector<AMSTopologyLane> lanes;

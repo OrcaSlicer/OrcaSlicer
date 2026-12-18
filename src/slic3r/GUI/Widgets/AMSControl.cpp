@@ -36,6 +36,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <set>
 #include <tuple>
 #include <wx/font.h>
@@ -429,6 +430,7 @@ void AMSControl::ClearAms() {
     m_ams_item_list.clear();
     m_tool_roads.clear();
     m_selected_tool = -1;
+    m_focus_machine = nullptr;
 }
 
 AmsItem* AMSControl::find_item(const std::string& ams_id) const
@@ -569,6 +571,56 @@ std::string AMSControl::FocusExtAmsForTool(int tool) const
     return {};
 }
 
+MachineObject* AMSControl::focus_machine() const
+{
+    if (m_focus_machine)
+        return m_focus_machine;
+    DeviceManager* dev = wxTheApp ? GUI::wxGetApp().getDeviceManager() : nullptr;
+    return dev ? dev->get_selected_machine() : nullptr;
+}
+
+std::string AMSControl::FocusLoadedLaneForTool(const AMSinfo& info, int tool, MachineObject* machine) const
+{
+    if (tool < 0)
+        return {};
+    MachineObject* obj = machine ? machine : focus_machine();
+    DevExtderSystem* ext_sys = obj ? obj->GetExtderSystem() : nullptr;
+    if (!ext_sys)
+        return {};
+    const auto ext = ext_sys->GetExtderById(tool);
+    if (!ext || !ext->HasFilamentInExt())
+        return {};
+    const DevAmsSlotInfo& now = ext->GetSlotNow();
+    if (now.ams_id != info.ams_id || now.slot_id.empty())
+        return {};
+    const int pos = info.can_position(now.slot_id);
+    if (is_focus_external_info(info.ams_id))
+        return pos >= 0 ? now.slot_id : std::string();
+    int slot = -1;
+    try { slot = std::stoi(now.slot_id); } catch (...) {}
+    const bool known_lane = pos >= 0 || (slot >= 0 && slot < static_cast<int>(info.lane_tools.size()));
+    if (!known_lane || !has_tool(FocusLaneReach(info.ams_id, now.slot_id), tool))
+        return {};
+    return now.slot_id;
+}
+
+std::pair<const AMSinfo*, std::string> AMSControl::FocusLoadedSourceForTool(int tool, MachineObject* machine) const
+{
+    if (tool < 0)
+        return { nullptr, {} };
+    for (const AMSinfo& info : m_ams_info) {
+        std::string lane = FocusLoadedLaneForTool(info, tool, machine);
+        if (!lane.empty())
+            return { &info, std::move(lane) };
+    }
+    for (const AMSinfo& info : m_ext_info) {
+        std::string lane = FocusLoadedLaneForTool(info, tool, machine);
+        if (!lane.empty())
+            return { &info, std::move(lane) };
+    }
+    return { nullptr, {} };
+}
+
 void AMSControl::ClearFocusView()
 {
     if (m_focus_body) {
@@ -589,7 +641,7 @@ void AMSControl::ClearFocusView()
     m_focus_rail_target = -2;
 }
 
-void AMSControl::CreateFocusView()
+void AMSControl::CreateFocusView(MachineObject* obj)
 {
     m_switcher->Hide();
 
@@ -618,9 +670,7 @@ void AMSControl::CreateFocusView()
     m_focus_wires->SetSize(0, FromDIP(198), FromDIP(548), FromDIP(24));
 
     m_focus_tools = new AMSFocusToolRail(m_focus_map_content,
-                                        [this](int tool) { OnFocusToolSelected(tool); },
-                                        [this](int tool) { OnFocusExtSelected(tool); },
-                                        [this](int tool) { OnFocusExtEdit(tool); });
+                                        [this](int tool) { OnFocusToolSelected(tool); });
     m_focus_tools->SetSize(0, FromDIP(222), FromDIP(548), FromDIP(46));
 
     auto wheel_to_map = [this](wxMouseEvent& event) { OnFocusMapWheel(event); };
@@ -672,7 +722,7 @@ void AMSControl::CreateFocusView()
     for (const auto& info : m_ext_info)
         add_detail_item(info, wxString());
 
-    RefreshFocusView(nullptr);
+    RefreshFocusView(obj);
     m_amswin->Layout();
     m_amswin->Fit();
 }
@@ -711,8 +761,7 @@ void AMSControl::LayoutFocusMap()
     const int gap = FromDIP(8);
     const bool has_units = !m_ams_info.empty();
 
-    DeviceManager* dev = wxTheApp ? GUI::wxGetApp().getDeviceManager() : nullptr;
-    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    MachineObject* obj = focus_machine();
     const auto display_rank = [obj](int tool) {
         if (!obj || tool < 0)
             return tool;
@@ -735,33 +784,54 @@ void AMSControl::LayoutFocusMap()
 
     struct RowEntry
     {
-        AmsItem* item;
+        AmsItem*        item;
+        const AMSinfo*  info;
+        bool            external;
         std::pair<int, int> sort_key;
     };
     std::vector<RowEntry> entries;
     if (has_units) {
         for (const AMSinfo& info : m_ams_info)
             if (AmsItem* item = find_item(info.ams_id))
-                entries.push_back({ item, unit_sort_key(info) });
+                entries.push_back({ item, &info, false, unit_sort_key(info) });
         for (const AMSinfo& info : m_ext_info) {
-            int own_tool = -1;
-            try { own_tool = VIRTUAL_TRAY_MAIN_ID - std::stoi(info.ams_id); } catch (...) {}
-            const bool hidden_own_holder = info.nozzle_id >= 0 && own_tool == info.nozzle_id &&
-                                           FocusToolCoveredByUnit(info.nozzle_id);
-            if (hidden_own_holder)
-                continue;
             if (AmsItem* item = find_item(info.ams_id)) {
                 const int rank = info.nozzle_id >= 0 ? display_rank(info.nozzle_id) : std::numeric_limits<int>::max();
-                entries.push_back({ item, { rank, rank } });
+                entries.push_back({ item, &info, true, { rank, rank } });
             }
         }
         std::stable_sort(entries.begin(), entries.end(),
-                         [](const RowEntry& a, const RowEntry& b) { return a.sort_key < b.sort_key; });
+                         [](const RowEntry& a, const RowEntry& b) {
+                             if (a.sort_key != b.sort_key)
+                                 return a.sort_key < b.sort_key;
+                             return a.external && !b.external;
+                         });
+        // Each tool's external holder sits left of the AMS unit it shares that tool with.
+        for (std::size_t i = 0; i < entries.size(); ++i) {
+            const RowEntry& entry = entries[i];
+            if (!entry.external || !entry.info || entry.info->nozzle_id < 0)
+                continue;
+            std::size_t first_unit = entries.size();
+            for (std::size_t j = 0; j < entries.size(); ++j) {
+                if (entries[j].external || !entries[j].info)
+                    continue;
+                if (has_tool(FocusUnitReach(*entries[j].info), entry.info->nozzle_id)) {
+                    first_unit = j;
+                    break;
+                }
+            }
+            if (first_unit < i) {
+                const RowEntry moved = entry;
+                entries.erase(entries.begin() + static_cast<std::ptrdiff_t>(i));
+                entries.insert(entries.begin() + static_cast<std::ptrdiff_t>(first_unit), moved);
+                --i;
+            }
+        }
     } else {
         for (const AMSinfo& info : m_ext_info)
             if (AmsItem* item = find_item(info.ams_id)) {
                 const int rank = info.nozzle_id >= 0 ? display_rank(info.nozzle_id) : std::numeric_limits<int>::max();
-                entries.push_back({ item, { rank, rank } });
+                entries.push_back({ item, &info, true, { rank, rank } });
             }
     }
 
@@ -808,6 +878,11 @@ void AMSControl::LayoutFocusMap()
         std::vector<std::vector<int>> reaches(row.size());
         for (std::size_t i = 0; i < row.size(); ++i) {
             const AMSinfo* info = FindFocusInfo(row[i]->get_ams_id());
+            // A holder sharing its tool with an AMS unit is an extra source; the unit stays the
+            // tool's aligned source and the holder sits left of it.
+            if (info && is_focus_external_info(info->ams_id) && info->nozzle_id >= 0 &&
+                FocusToolCoveredByUnit(info->nozzle_id))
+                continue;
             if (info)
                 reaches[i] = FocusUnitReach(*info);
         }
@@ -839,8 +914,29 @@ void AMSControl::LayoutFocusMap()
             tool_centers.clear();
     }
     const bool dedicated = !tool_centers.empty();
+    bool all_wires_aligned = dedicated;
+    if (all_wires_aligned) {
+        for (std::size_t i = 0; i < row.size() && all_wires_aligned; ++i) {
+            const AMSinfo* info = FindFocusInfo(row[i]->get_ams_id());
+            if (!info)
+                continue;
+            for (int tool : FocusUnitReach(*info)) {
+                int target_x = -1;
+                for (std::size_t cell_idx = 0; cell_idx < m_focus_tool_cells.size(); ++cell_idx) {
+                    if (m_focus_tool_cells[cell_idx].tool == tool && cell_idx < tool_centers.size()) {
+                        target_x = tool_centers[cell_idx];
+                        break;
+                    }
+                }
+                if (target_x != item_centers[i]) {
+                    all_wires_aligned = false;
+                    break;
+                }
+            }
+        }
+    }
     m_focus_tools->SetToolCenters(std::move(tool_centers));
-    const int wire_h = dedicated
+    const int wire_h = all_wires_aligned
         ? FromDIP(8)
         : FromDIP(std::clamp(8 + static_cast<int>(row.size()) * 5, 24, 72));
 
@@ -869,7 +965,7 @@ void AMSControl::LayoutFocusMap()
                 item_x = std::clamp(center_x - w / 2, 0, std::max(0, content_w - w));
         }
         // External cards have no unit header; offset them so their tiles sit level with unit lanes.
-        const int head_top = has_units && is_focus_external_info(item->get_ams_id()) ? FromDIP(24) : 0;
+        const int head_top = has_units && is_focus_external_info(item->get_ams_id()) ? FromDIP(30) : 0;
         item->SetPosition(wxPoint(item_x, head_top));
         item->SetSize(w, item_h - head_top);
         item->Layout();
@@ -924,9 +1020,9 @@ void AMSControl::RefreshFocusWires()
         return;
     std::vector<FocusWire> wires;
     std::vector<FocusToolWire> stubs;
+    std::map<int, int> enter_left_rank;
     const bool dark = wxGetApp().dark_mode();
-    DeviceManager* dev = wxTheApp ? GUI::wxGetApp().getDeviceManager() : nullptr;
-    MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+    MachineObject* obj = focus_machine();
     DevExtderSystem* ext_sys = obj ? obj->GetExtderSystem() : nullptr;
 
     auto add_wires = [&](const AMSinfo& info, bool external) {
@@ -949,9 +1045,16 @@ void AMSControl::RefreshFocusWires()
         }
         bool ext_active = false;
         for (int tool : FocusUnitReach(info)) {
+            const bool enter_left = external && FocusToolCoveredByUnit(tool);
             int x = 0;
-            if (!m_focus_tools->ToolCenterInClient(tool, x))
+            if (enter_left) {
+                wxRect icon;
+                if (!m_focus_tools->ToolIconRectInClient(tool, icon))
+                    continue;
+                x = icon.x - FromDIP(8) * (++enter_left_rank[tool]);
+            } else if (!m_focus_tools->ToolCenterInClient(tool, x)) {
                 continue;
+            }
             const bool active = !selected_lane.empty() && tool == m_selected_tool && has_tool(selected_reach, tool);
             ext_active = ext_active || active;
             FocusWireStyle style;
@@ -964,28 +1067,58 @@ void AMSControl::RefreshFocusWires()
             wire.x = x;
             wire.active = active;
             wire.style = style;
+            wire.tool = tool;
+            wire.enter_left = enter_left;
             wires.push_back(wire);
-            auto stub_it = std::find_if(stubs.begin(), stubs.end(),
-                                        [tool](const FocusToolWire& stub) { return stub.tool == tool; });
-            if (stub_it == stubs.end()) {
-                stubs.push_back({ tool, active, style });
-            } else {
-                stub_it->active = stub_it->active || active;
-                const bool loaded = style.colour.IsOk() && !style.dotted;
-                const bool stub_loaded = stub_it->style.colour.IsOk() && !stub_it->style.dotted;
-                if (loaded || (external && !stub_loaded))
-                    stub_it->style = style;
-            }
         }
-        if (external)
-            item->SetExternalRoadStyle(ext_active ? AMS_CONTROL_BRAND_COLOUR : ext_colour, !ext_active && !ext_loaded);
+        if (external) {
+            wxColour road_colour = ext_active ? AMS_CONTROL_BRAND_COLOUR : ext_colour;
+            if (!ext_active && m_selected_tool >= 0 && info.nozzle_id >= 0 && info.nozzle_id != m_selected_tool)
+                road_colour = StateColor::BlendColour(road_colour, StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR), 0.2);
+            item->SetExternalRoadStyle(road_colour, !ext_active && !ext_loaded);
+        }
     };
     for (const AMSinfo& info : m_ams_info)
         add_wires(info, false);
     for (const AMSinfo& info : m_ext_info)
         add_wires(info, true);
+
+    // Remaining wires feeding the same tool enter separate points on its top edge.
+    std::map<int, std::vector<FocusWire*>> top_wires;
+    for (FocusWire& wire : wires)
+        if (!wire.enter_left && wire.tool >= 0)
+            top_wires[wire.tool].push_back(&wire);
+    const int max_off = FromDIP(16);
+    for (auto& [tool, group] : top_wires) {
+        if (group.size() < 2)
+            continue;
+        int center = 0;
+        if (!m_focus_tools->ToolCenterInClient(tool, center))
+            continue;
+        int left_count = 0;
+        int right_count = 0;
+        for (const FocusWire* wire : group) {
+            if (wire->from_x < center)
+                ++left_count;
+            else if (wire->from_x > center)
+                ++right_count;
+        }
+        int left_rank = 0;
+        int right_rank = 0;
+        for (FocusWire* wire : group) {
+            if (wire->from_x < center)
+                wire->x = center - (max_off * ++left_rank) / (left_count + 1);
+            else if (wire->from_x > center)
+                wire->x = center + (max_off * ++right_rank) / (right_count + 1);
+        }
+    }
+    for (const FocusWire& wire : wires) {
+        if (wire.tool < 0)
+            continue;
+        stubs.push_back({ wire.tool, wire.active, wire.style, wire.x, wire.enter_left });
+    }
     m_focus_tools->SetWireStubs(std::move(stubs));
-    m_focus_wires->SetWires(std::move(wires), AMS_CONTROL_BRAND_COLOUR);
+    m_focus_wires->SetWires(std::move(wires), AMS_CONTROL_BRAND_COLOUR, m_selected_tool);
 }
 
 void AMSControl::RefreshFocusView(MachineObject* obj)
@@ -996,13 +1129,14 @@ void AMSControl::RefreshFocusView(MachineObject* obj)
         DeviceManager* dev = wxTheApp ? GUI::wxGetApp().getDeviceManager() : nullptr;
         obj = dev ? dev->get_selected_machine() : nullptr;
     }
+    m_focus_machine = obj;
 
     for (const AMSinfo& info : m_ams_info) {
         if (AmsItem* item = find_item(info.ams_id))
             item->set_header_text(FocusUnitHeader(info));
     }
 
-    // Tool rail cells and external holders.
+    // Tool rail cells.
     std::vector<int> tool_ids;
     std::vector<FocusToolCell> cells;
     DevExtderSystem* ext_sys = obj ? obj->GetExtderSystem() : nullptr;
@@ -1030,22 +1164,6 @@ void AMSControl::RefreshFocusView(MachineObject* obj)
             tool_ids.push_back(tool);
             if (ext_sys)
                 cell.current = ext_sys->GetCurrentExtderId() == tool;
-            // An external holder card is shown in the source row unless an AMS unit covers its tool.
-            // Only the hidden holder keeps a swatch on the tool tile so it stays reachable/editable.
-            const std::string ext_ams = FocusExtAmsForTool(tool);
-            if (!ext_ams.empty() && FocusToolCoveredByUnit(tool)) {
-                cell.ext_exists = true;
-                if (const AMSinfo* ext = FindFocusInfo(ext_ams); ext && !ext->cans.empty()) {
-                    const Caninfo& can = ext->cans.front();
-                    cell.ext_colour = can.material_colour;
-                    cell.ext_material = can.material_name;
-                    cell.ext_empty = can.is_empty || can.material_state == AMSCanType::AMS_CAN_TYPE_EMPTY ||
-                                     can.material_state == AMSCanType::AMS_CAN_TYPE_NONE;
-                } else {
-                    cell.ext_empty = true;
-                }
-                cell.ext_loaded = external_loaded(ext_sys, ext_ams, tool);
-            }
         }
         cells.push_back(std::move(cell));
     }
@@ -1063,11 +1181,16 @@ void AMSControl::RefreshFocusView(MachineObject* obj)
         m_selected_tool = preferred;
     }
 
+    const auto loaded = FocusLoadedSourceForTool(m_selected_tool, obj);
+
     // Keep the focused source valid.
     if (FindFocusInfo(m_focus_unit_ams) == nullptr)
         m_focus_unit_ams.clear();
     if (m_focus_unit_ams.empty()) {
-        m_focus_unit_ams = FocusUnitForTool(m_selected_tool);
+        if (loaded.first)
+            m_focus_unit_ams = loaded.first->ams_id;
+        if (m_focus_unit_ams.empty())
+            m_focus_unit_ams = FocusUnitForTool(m_selected_tool);
         if (m_focus_unit_ams.empty()) {
             if (!m_ams_info.empty()) {
                 m_focus_unit_ams = m_ams_info.front().ams_id;
@@ -1077,6 +1200,20 @@ void AMSControl::RefreshFocusView(MachineObject* obj)
                 if (!chosen)
                     chosen = &m_ext_info.front();
                 m_focus_unit_ams = chosen->ams_id;
+            }
+        }
+    }
+
+    // Start with the active tool's loaded lane selected, matching a click on that tool.
+    if (m_selected_tool >= 0) {
+        const AMSinfo* info = loaded.first ? loaded.first : FindFocusInfo(m_focus_unit_ams);
+        AmsItem* item = info ? find_item(info->ams_id) : nullptr;
+        if (item && item->GetCurrentCan().empty()) {
+            if (!loaded.second.empty()) {
+                m_focus_unit_ams = info->ams_id;
+                item->SelectCan(loaded.second);
+            } else if (is_focus_external_info(info->ams_id)) {
+                select_first_can(item);
             }
         }
     }
@@ -1122,86 +1259,68 @@ void AMSControl::OnFocusToolSelected(int tool)
     if (tool < 0)
         return;
     m_selected_tool = tool;
-    bool keep_focus = false;
-    if (const AMSinfo* info = FindFocusInfo(m_focus_unit_ams)) {
-        const std::vector<int> reach = FocusUnitReach(*info);
-        keep_focus = has_tool(reach, tool);
-    }
-    if (!keep_focus) {
-        const std::string chosen = FocusUnitForTool(tool);
-        if (!chosen.empty()) {
-            FocusAms(chosen);
-        } else {
-            const std::string ext_ams = FocusExtAmsForTool(tool);
-            if (!ext_ams.empty())
-                FocusAms(ext_ams);
+    const auto loaded = FocusLoadedSourceForTool(tool, focus_machine());
+    if (loaded.first) {
+        if (m_focus_unit_ams != loaded.first->ams_id)
+            FocusAms(loaded.first->ams_id);
+        if (AmsItem* item = find_item(loaded.first->ams_id)) {
+            if (item->GetCurrentCan() != loaded.second)
+                item->SelectCan(loaded.second);
         }
-    }
-    if (const AMSinfo* info = FindFocusInfo(m_focus_unit_ams)) {
-        AmsItem* item = find_item(info->ams_id);
-        const std::string current_can = item ? item->GetCurrentCan() : std::string();
-        const std::vector<int> current_reach = current_can.empty() ? std::vector<int>{} : FocusLaneReach(info->ams_id, current_can);
-        const bool keep_lane = !current_can.empty() &&
-                               has_tool(current_reach, tool);
-        if (!keep_lane) {
-            if (is_focus_external_info(info->ams_id)) {
-                select_first_can(item);
+    } else {
+        bool keep_focus = false;
+        if (const AMSinfo* info = FindFocusInfo(m_focus_unit_ams)) {
+            const std::vector<int> reach = FocusUnitReach(*info);
+            keep_focus = has_tool(reach, tool);
+        }
+        if (!keep_focus) {
+            const std::string chosen = FocusUnitForTool(tool);
+            if (!chosen.empty()) {
+                FocusAms(chosen);
             } else {
-                std::string lane_id;
-                for (const Caninfo& can : info->cans) {
-                    const std::vector<int> tools = info->can_tools(can);
-                    if (has_tool(tools, tool)) {
-                        lane_id = can.can_id;
-                        break;
-                    }
-                }
-                if (lane_id.empty()) {
-                    for (int slot = 0; slot < static_cast<int>(info->lane_tools.size()); ++slot) {
-                        const auto& tools = info->lane_tools[static_cast<size_t>(slot)];
+                const std::string ext_ams = FocusExtAmsForTool(tool);
+                if (!ext_ams.empty())
+                    FocusAms(ext_ams);
+            }
+        }
+        if (const AMSinfo* info = FindFocusInfo(m_focus_unit_ams)) {
+            AmsItem* item = find_item(info->ams_id);
+            const std::string current_can = item ? item->GetCurrentCan() : std::string();
+            const std::vector<int> current_reach = current_can.empty() ? std::vector<int>{} : FocusLaneReach(info->ams_id, current_can);
+            const bool keep_lane = !current_can.empty() && has_tool(current_reach, tool);
+            if (!keep_lane) {
+                if (is_focus_external_info(info->ams_id)) {
+                    select_first_can(item);
+                } else {
+                    std::string lane_id;
+                    for (const Caninfo& can : info->cans) {
+                        const std::vector<int> tools = info->can_tools(can);
                         if (has_tool(tools, tool)) {
-                            lane_id = std::to_string(slot);
+                            lane_id = can.can_id;
                             break;
                         }
                     }
-                }
-                if (item) {
-                    if (!lane_id.empty())
-                        item->SelectCan(lane_id);
-                    else
-                        item->ClearSelection();
+                    if (lane_id.empty()) {
+                        for (int slot = 0; slot < static_cast<int>(info->lane_tools.size()); ++slot) {
+                            const auto& tools = info->lane_tools[static_cast<size_t>(slot)];
+                            if (has_tool(tools, tool)) {
+                                lane_id = std::to_string(slot);
+                                break;
+                            }
+                        }
+                    }
+                    if (item) {
+                        if (!lane_id.empty())
+                            item->SelectCan(lane_id);
+                        else
+                            item->ClearSelection();
+                    }
                 }
             }
         }
     }
     RefreshFocusRail();
     post_event(SimpleEvent(EVT_AMS_SWITCH));
-}
-
-void AMSControl::OnFocusExtSelected(int tool)
-{
-    const std::string ext_ams = FocusExtAmsForTool(tool);
-    if (ext_ams.empty())
-        return;
-    m_selected_tool = tool;
-    FocusAms(ext_ams);
-    select_first_can(find_item(ext_ams));
-    RefreshFocusRail();
-    post_event(SimpleEvent(EVT_AMS_SWITCH));
-}
-
-void AMSControl::OnFocusExtEdit(int tool)
-{
-    const std::string ext_ams = FocusExtAmsForTool(tool);
-    if (ext_ams.empty())
-        return;
-    m_selected_tool = tool;
-    FocusAms(ext_ams);
-    select_first_can(find_item(ext_ams));
-    wxCommandEvent evt(EVT_VAMS_ON_FILAMENT_EDIT);
-    try { evt.SetInt(std::stoi(ext_ams)); } catch (...) { evt.SetInt(atoi(ext_ams.c_str())); }
-    evt.SetString("0");
-    evt.SetEventObject(m_parent);
-    wxPostEvent(m_parent, evt);
 }
 
 void AMSControl::Reset()
@@ -1375,7 +1494,7 @@ void AMSControl::UpdateAms(const std::string   &series_name,
         m_dev_id = dev_id;
         if (fresh){
             ClearAms();
-            CreateFocusView();
+            CreateFocusView(obj);
             SetSize(wxSize(FromDIP(578), -1));
             SetMinSize(wxSize(FromDIP(578), -1));
             Layout();

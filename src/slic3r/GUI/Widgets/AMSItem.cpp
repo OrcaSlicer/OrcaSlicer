@@ -771,10 +771,11 @@ const wxBitmap &AMSExtImage::get_bmp(const std::string &printer_type, bool is_am
 {
     int pos_id = 0;
     if (pos == AMSPanelPos::LEFT_PANEL) { pos_id = 1;}
-    const std::string &image_name = DevPrinterConfigUtil::get_printer_ext_img(printer_type, pos_id);
-    if (image_name.empty()) { return wxNullBitmap; }
+    std::string image_name = DevPrinterConfigUtil::get_printer_ext_img(printer_type, pos_id);
+    if (image_name.empty())
+        image_name = "external_spool_badge";
 
-    int image_size = is_ams_ext ? 25 : 98;
+    int image_size = is_ams_ext ? 30 : 98;
     if ((m_ext_image.name() != image_name) || (m_ext_image.GetBmpWidth() != image_size)) {
         m_ext_image = ScalableBitmap(this, image_name, image_size);
     }
@@ -848,7 +849,8 @@ void AMSExtImage::doRender(wxDC& dc)
     if (m_show_ams_ext)
     {
         const wxBitmap &bmp = get_bmp(m_printer_type_name, true, m_ext_pos);
-        dc.DrawBitmap(bmp, wxPoint((size.x - ScalableBitmap::GetBmpSize(bmp).x) / 2, 0));
+        const wxSize bmp_size = ScalableBitmap::GetBmpSize(bmp);
+        dc.DrawBitmap(bmp, wxPoint((size.x - bmp_size.x) / 2, (size.y - bmp_size.y) / 2));
 
         Layout();
         return;
@@ -2171,7 +2173,8 @@ AMSRoadUpPart::AMSRoadUpPart(wxWindow* parent, wxWindowID id, AMSinfo info, AMSM
         create(parent, id, pos, wxSize(width, FromDIP(34)));
     }
     else{
-        create(parent, id, pos, wxSize(FromDIP(78), FromDIP(34)));
+        const int road_h = m_ams_model == EXT_AMS ? FromDIP(30) : FromDIP(34);
+        create(parent, id, pos, wxSize(FromDIP(78), road_h));
     }
     /*create(parent, id, pos, size);
     this->SetMinSize(AMS_SINGLE_CAN_SIZE);
@@ -2285,6 +2288,25 @@ void AMSRoadUpPart::render(wxDC& dc)
 void AMSRoadUpPart::doRender(wxDC& dc)
 {
     wxSize size = GetSize();
+    const bool dark = wxGetApp().dark_mode();
+    const int radius = FromDIP(10);
+    const wxColour body = StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR);
+    const wxColour panel = StateColor::darkModeColorFor(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    const wxColour edge = dark ? wxColour(86, 86, 98) : wxColour(214, 220, 228);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(panel));
+    dc.DrawRectangle(0, 0, size.x, size.y);
+    dc.SetBrush(wxBrush(body));
+    dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
+    dc.DrawRectangle(0, 0, size.x, radius);
+    dc.SetPen(wxPen(edge, 1, wxPENSTYLE_SOLID));
+    dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
+    dc.SetClippingRegion(0, std::max(0, size.y - radius), size.x, radius);
+    dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
+    dc.DestroyClippingRegion();
+    dc.DrawLine(0, 0, 0, std::max(0, size.y - radius));
+    dc.DrawLine(size.x - 1, 0, size.x - 1, std::max(0, size.y - radius));
+
     //dc.SetPen(wxPen(m_road_def_color, 2, wxPENSTYLE_SOLID));
     dc.SetPen(wxPen(AMS_CONTROL_GRAY500, 2, wxPENSTYLE_SOLID));
     dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
@@ -2972,7 +2994,7 @@ AmsItem::AmsItem(wxWindow *parent,AMSinfo info,  AMSModel model, AMSPanelPos pos
     m_info      = info;
     m_panel_pos = pos;
     m_header_text = header;
-    m_header_h = header.empty() ? 0 : FromDIP(24);
+    m_header_h = header.empty() ? 0 : FromDIP(32);
 
     if (m_ams_model == AMSModel::GENERIC_AMS || m_ams_model == AMSModel::N3F_AMS){
         const int lane_count = static_cast<int>(m_info.cans.size());
@@ -2992,7 +3014,8 @@ AmsItem::AmsItem(wxWindow *parent,AMSinfo info,  AMSModel model, AMSPanelPos pos
             SetMaxSize(generic_size);
     }
     else{
-        const wxSize single_size(AMS_SINGLE_CAN_SIZE.x, AMS_SINGLE_CAN_SIZE.y + m_header_h);
+        const int single_width = m_header_text.empty() ? AMS_SINGLE_CAN_SIZE.x : FromDIP(136);
+        const wxSize single_size(single_width, AMS_SINGLE_CAN_SIZE.y + m_header_h);
         wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, single_size);
         SetSize(single_size);
         SetMinSize(single_size);
@@ -3000,6 +3023,11 @@ AmsItem::AmsItem(wxWindow *parent,AMSinfo info,  AMSModel model, AMSPanelPos pos
     }
 
     create(parent);
+
+    if (m_header_h > 0) {
+        const int lane_count = m_info.lane_count > 0 ? m_info.lane_count : static_cast<int>(m_info.cans.size());
+        m_header_icon = ScalableBitmap(this, lane_count <= 1 ? "ams_single_badge" : "ams_unit_badge", 28);
+    }
 
     SetBackgroundColour(StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR));
     Bind(wxEVT_PAINT, &AmsItem::paintEvent, this);
@@ -3066,7 +3094,11 @@ void AmsItem::create(wxWindow *parent)
         else{
             if (m_ams_model == EXT_AMS){
                 m_ext_image = new AMSExtImage(this, m_panel_pos, 1, true);
-                sizer_item->Add(m_ext_image, 0, wxALIGN_CENTER, 0);
+                const wxSize ext_image_size(FromDIP(52), FromDIP(30));
+                m_ext_image->SetMinSize(ext_image_size);
+                m_ext_image->SetMaxSize(ext_image_size);
+                m_ext_image->SetSize(ext_image_size);
+                sizer_item->Add(m_ext_image, 0, wxALIGN_CENTER | wxTOP, FromDIP(2));
             }
         }
         m_panel_road = new AMSRoadUpPart(m_can_parent, wxID_ANY, m_info, m_ams_model);
@@ -3189,7 +3221,7 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
         if (m_ams_model == AMSModel::EXT_AMS){
             m_sizer_ams->Add(0, 0, 0, wxALIGN_CENTER_HORIZONTAL, 0);
             //m_sizer_ams->Add(m_panel_text, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, 4);
-            m_sizer_ams->Add(m_ext_text, 0, wxALIGN_CENTER_HORIZONTAL | wxDOWN, FromDIP(4));
+            m_sizer_ams->Add(m_ext_text, 0, wxALIGN_CENTER_HORIZONTAL | wxDOWN, 0);
             m_sizer_ams->Add(m_panel_lib, 0, wxALIGN_CENTER_HORIZONTAL, 0);
         }
     }
@@ -3594,13 +3626,30 @@ void AmsItem::render(wxDC& dc)
 void AmsItem::doRender(wxDC& dc)
 {
     wxSize     size = GetSize();
+    const bool dark = wxGetApp().dark_mode();
+    const int radius = FromDIP(10);
+    const wxColour body = StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR);
+    const wxColour panel = StateColor::darkModeColorFor(AMS_CONTROL_DEF_BLOCK_BK_COLOUR);
+    const wxColour edge = dark ? wxColour(86, 86, 98) : wxColour(214, 220, 228);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(panel));
+    dc.DrawRectangle(0, 0, size.x, size.y);
+    dc.SetPen(wxPen(edge, 1, wxPENSTYLE_SOLID));
+    dc.SetBrush(wxBrush(body));
+    dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
 
     if (!m_header_text.empty()) {
+        int text_x = FromDIP(8);
+        if (m_header_icon.bmp().IsOk()) {
+            const wxSize icon_size = m_header_icon.GetBmpSize();
+            dc.DrawBitmap(m_header_icon.bmp(), text_x, std::max(0, (m_header_h - icon_size.y) / 2), true);
+            text_x += icon_size.x + FromDIP(6);
+        }
         dc.SetFont(Label::Body_12);
-        dc.SetTextForeground(wxGetApp().dark_mode() ? wxColour(232, 234, 239) : AMS_CONTROL_GRAY800);
-        const wxString shown = wxControl::Ellipsize(m_header_text, dc, wxELLIPSIZE_END, std::max(0, size.x - FromDIP(12)));
+        dc.SetTextForeground(dark ? wxColour(232, 234, 239) : AMS_CONTROL_GRAY800);
+        const wxString shown = wxControl::Ellipsize(m_header_text, dc, wxELLIPSIZE_END, std::max(0, size.x - text_x - FromDIP(10)));
         const wxSize ts = dc.GetTextExtent(shown);
-        dc.DrawText(shown, FromDIP(6), std::max(0, (m_header_h - ts.y) / 2));
+        dc.DrawText(shown, text_x, std::max(0, (m_header_h - ts.y) / 2));
     }
 
     //road for extra
@@ -3748,6 +3797,8 @@ void AmsItem::msw_rescale()
     if (m_ext_image != nullptr) m_ext_image->msw_rescale(); //ext image upon the lib
 
     m_bitmap_extra_framework = ScalableBitmap(this, "ams_extra_framework_mid_new", 134);
+    if (m_header_icon.bmp().IsOk())
+        m_header_icon.msw_rescale();
 
     Layout();
     Refresh();

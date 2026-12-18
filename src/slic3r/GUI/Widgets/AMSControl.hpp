@@ -111,6 +111,7 @@ protected:
     std::string          m_focus_unit_ams;
     std::vector<FocusToolCell> m_focus_tool_cells;
     int                  m_focus_rail_target{-2};
+    MachineObject*       m_focus_machine{nullptr};
     struct ToolRoadState
     {
         std::string      ams_id;
@@ -120,7 +121,7 @@ protected:
     };
     std::map<int, ToolRoadState> m_tool_roads;
 
-    void CreateFocusView();
+    void CreateFocusView(MachineObject* obj = nullptr);
     void ClearFocusView();
     void RefreshFocusView(MachineObject* obj);
     void LayoutFocusMap();
@@ -132,11 +133,12 @@ protected:
     bool focus_is_external() const;
     bool is_focus_external_info(const std::string& ams_id) const;
     void OnFocusToolSelected(int tool);
-    void OnFocusExtSelected(int tool);
-    void OnFocusExtEdit(int tool);
     void UpdateFocusTargetFromLane(const std::string& ams_id, const std::string& slot_id);
     const AMSinfo* FindFocusInfo(const std::string& ams_id) const;
+    MachineObject* focus_machine() const;
     std::string FocusExtAmsForTool(int tool) const;
+    std::string FocusLoadedLaneForTool(const AMSinfo& info, int tool, MachineObject* machine = nullptr) const;
+    std::pair<const AMSinfo*, std::string> FocusLoadedSourceForTool(int tool, MachineObject* machine) const;
     std::vector<int> FocusLaneReach(const std::string& ams_id, const std::string& slot_id) const;
     std::vector<int> FocusUnitReach(const AMSinfo& info) const;
     std::string      FocusUnitForTool(int tool) const;

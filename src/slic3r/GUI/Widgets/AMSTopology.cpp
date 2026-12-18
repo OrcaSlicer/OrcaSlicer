@@ -162,6 +162,12 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
             if (!info.feeds.empty())
                 unit.feeds = info.feeds;
             unit.routed_tool = info.routed_tool;
+            unit.has_humidity = info.ams_type == AMSModel::GENERIC_AMS || info.ams_type == AMSModel::N3F_AMS ||
+                                info.ams_type == AMSModel::N3S_AMS;
+            unit.humidity_display_idx = unit.has_humidity ? info.get_humidity_display_idx() : 0;
+            unit.humidity_raw = info.ams_type == AMSModel::GENERIC_AMS ? -1 : info.humidity_raw;
+            unit.support_drying = info.support_drying();
+            unit.left_dry_time = info.left_dray_time;
         }
         unit.lane_count = topo ? topo->lane_count : (ams ? ams->GetSlotCount() : 0);
         if (!topo && present) {

@@ -796,6 +796,7 @@ public:
 
 private:
     ScalableBitmap  m_bitmap_extra_framework;
+    ScalableBitmap  m_header_icon;
     int             m_canlib_selection = { -1 };
     int             m_selection = { 0 };
     int             m_can_count = { 0 };
