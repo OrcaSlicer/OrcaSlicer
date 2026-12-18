@@ -28,6 +28,10 @@ namespace Slic3r { namespace MultiNozzleUtils {
 std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfig &print_config)
 {
     std::vector<NozzleInfo> ret;
+    // Orca: only a hotend-rack printer (H3C) slices with the per-slot rack. Another printer picked after an
+    // H3C slice keeps the rack keys in its full config and must not get the rack's nozzles.
+    if (!print_config.handle_hotend_as_extruder.value)
+        return ret;
 
     const std::vector<int>    &counts = print_config.extruder_nozzle_count.values;
     const std::vector<int>    &vtypes = print_config.extruder_nozzle_volume_type.values;
