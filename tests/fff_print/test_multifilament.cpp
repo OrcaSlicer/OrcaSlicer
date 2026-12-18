@@ -1809,7 +1809,7 @@ static std::set<std::string> pressure_advance_values(const std::string &gcode)
     std::istringstream stream(gcode);
     for (std::string line; std::getline(stream, line);)
         if (line.rfind(token, 0) == 0)
-            values.insert(line.substr(token.size(), line.find(';') - token.size()));
+            values.insert(line.substr(token.size(), line.find(" ;") - token.size()));
     return values;
 }
 
@@ -1989,7 +1989,7 @@ static std::vector<std::string> pressure_advance_sequence(const std::string &gco
         if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1]))
             current_tool = std::stoi(line.substr(1));
         else if (current_tool == tool && line.rfind(token, 0) == 0) {
-            std::string value = line.substr(token.size(), line.find(';') - token.size());
+            std::string value = line.substr(token.size(), line.find(" ;") - token.size());
             if (values.empty() || values.back() != value)
                 values.push_back(std::move(value));
         }
