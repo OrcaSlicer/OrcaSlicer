@@ -198,9 +198,12 @@ struct RecordedPrinter
         } else if (auto* generic = dynamic_cast<GenericAgent*>(agent.get())) {
             play_generic(*generic);
         } else {
-            // The Bambu plug-in hands each message to the device layer as it is.
+            // The Bambu plug-in's messages reach the device layer through the agent's inbound
+            // wrapper, as in the app.
+            const OnMessageFn deliver = BBLPrinterAgent::wrap_inbound(
+                [this](std::string, std::string payload) { CHECK(object->parse_report("lan", payload) == 0); });
             for (const json& message : report.at("messages"))
-                REQUIRE(object->parse_report("lan", message.dump()) == 0);
+                deliver(object->get_dev_id(), message.dump());
         }
     }
 
