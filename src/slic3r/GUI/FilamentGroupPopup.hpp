@@ -68,6 +68,7 @@ private:
     bool m_connected{ false };
     bool m_active{ false };
     bool m_close_on_leave{ true }; // Orca: false once PopupBelow() opened it
+    wxTimer m_close_timer;         // Orca: closes a popup opened by PopupBelow() shortly after a mode is chosen
 
     bool m_sync_plate{ false };
     bool m_slice_all{ false };

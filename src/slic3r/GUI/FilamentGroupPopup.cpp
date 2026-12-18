@@ -238,6 +238,7 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
     Bind(wxEVT_TIMER, &FilamentGroupPopup::OnTimer, this);
     Bind(wxEVT_ENTER_WINDOW, &FilamentGroupPopup::OnEnterWindow, this);
     Bind(wxEVT_LEAVE_WINDOW, &FilamentGroupPopup::OnLeaveWindow, this);
+    m_close_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent &) { if (IsShown()) Dismiss(); }); // Orca
 }
 
 void FilamentGroupPopup::DrawRoundedCorner(int radius)
@@ -370,10 +371,10 @@ void FilamentGroupPopup::OnRadioBtn(int idx)
         plater_ref->update();
         UpdateButtonStatus(m_mode);
     }
-    // Orca: a popup opened from FilamentGroupButton closes once a mode is chosen. Deferred, as this runs in a
-    // mouse handler of one of its own controls.
+    // Orca: a popup opened from FilamentGroupButton closes once a mode is chosen, after a moment so the new choice
+    // shows first. The timer also keeps the close out of this mouse handler of one of its own controls.
     if (!m_close_on_leave)
-        CallAfter([this] { if (IsShown()) Dismiss(); });
+        m_close_timer.StartOnce(200);
 }
 
 void FilamentGroupPopup::OnTimer(wxTimerEvent &event)
