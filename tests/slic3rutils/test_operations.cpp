@@ -2113,6 +2113,7 @@ const std::map<std::string, const char*> kExceptions = {
     {"project_set_settings", kOneEntryPoint},
     {"filament_set_colour", kOneEntryPoint},
     {"filament_set_flushing", kOneEntryPoint},
+    {"app_notify", kOneEntryPoint},
     // The commands made from menu items, which run their items' functions.
     {"object_add_handy_model", kMenuItemAdds},
     {"object_add_text", kMenuItemAdds},
