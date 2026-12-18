@@ -11,9 +11,11 @@
 #include <boost/algorithm/string/trim.hpp>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CurveModel.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/GCode/PchipInterpolatorHelper.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/format.hpp"
 
 namespace Slic3r {
 namespace {
@@ -24,6 +26,13 @@ constexpr double coordinate_step = 0.01;
 // Keeps samples at least 1/1024 of the span between two points apart, also for a tolerance of 0. Only tolerances of a
 // few thousandths of the unit can be missed at that bound.
 constexpr int maximum_bisections = 10;
+// How far slicing samples may stray from a curve in its unit: 0.25mm/s, and 0.05% of the wall speed, which is 0.25mm/s
+// at 500mm/s. The speeds of a path differ by whole mm/s.
+constexpr double percent_sample_tolerance = 0.05;
+constexpr double speed_sample_tolerance   = 0.25;
+// The samples slicing keeps at most. A curve in mm/s starts from the wall speed, which the volumetric limit can make
+// another one for every line width.
+constexpr size_t maximum_kept_samples = 256;
 
 const char* finite_number_message() { return L("Enter a finite number in each cell."); }
 
@@ -204,6 +213,37 @@ std::vector<std::pair<double, double>> sample_overhang_speed_curve(const Overhan
         }
     }
     return samples;
+}
+
+const OverhangSpeedCurves::Samples& OverhangSpeedCurves::samples(const std::string& value, double wall_speed)
+{
+    auto curve = m_curves.find(value);
+    if (curve == m_curves.end()) {
+        OverhangSpeedCurve read;
+        int point = -1;
+        if (const char* error = read_overhang_speed_curve(value, read, point)) {
+            std::string message = _u8L(error);
+            const std::vector<std::string> entries = split_entries(value);
+            // The first row of the editor's table is the point at 0%, which is not saved.
+            if (point >= 0 && point < int(entries.size()))
+                message = Slic3r::format(_u8L("Table row %d: %s"), point + 2, message) + " [" + entries[point] + "]";
+            // TRN %s is the reason the overhang speed model is invalid.
+            throw Slic3r::SlicingError(Slic3r::format(_u8L("Overhang speed model: %s"), message));
+        }
+        curve = m_curves.emplace(value, std::move(read)).first;
+    }
+    const bool percent = curve->second.unit == OverhangSpeedUnit::Percent;
+    const std::pair<std::string, double> key{value, percent ? 100. : wall_speed};
+    auto found = m_samples.find(key);
+    if (found == m_samples.end()) {
+        if (m_samples.size() >= maximum_kept_samples)
+            m_samples.clear();
+        Samples samples{curve->second.unit, sample_overhang_speed_curve(curve->second, key.second,
+                                                                        percent ? percent_sample_tolerance :
+                                                                                  speed_sample_tolerance)};
+        found = m_samples.emplace(key, std::move(samples)).first;
+    }
+    return found->second;
 }
 
 std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>& speeds, double bridge_speed,

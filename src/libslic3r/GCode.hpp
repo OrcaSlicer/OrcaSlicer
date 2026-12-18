@@ -25,6 +25,7 @@
 #include "GCode/ThumbnailData.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "GCode/ExtrusionProcessor.hpp"
+#include "GCode/OverhangSpeedModel.hpp"
 
 #include "GCode/PressureEqualizer.hpp"
 #include "GCode/SmallAreaInfillFlowCompensator.hpp"
@@ -761,6 +762,8 @@ protected:
     std::map<unsigned int, IslandOrderCacheEntry> m_ordering_cache;
 
     ExtrusionQualityEstimator m_extrusion_quality_estimator;
+    // The curves of the overhang speed models the walls print with.
+    OverhangSpeedCurves m_overhang_speed_curves;
     // Opt-in preview data, kept apart from the speed/fan estimate so that it never changes printer commands: walls are
     // measured against the layer directly below, infill against the material printed under it.
     ExtrusionQualityEstimator m_wall_overhang_estimator;

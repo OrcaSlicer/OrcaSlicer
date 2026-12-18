@@ -905,7 +905,10 @@ public:
                                                            // Overhang in mm that a supported wall may read because
                                                            // contours are simplified. Speeds that start at 0% start
                                                            // beyond it instead, except for curled edges.
-                                                           float                               contour_error = 0.f)
+                                                           float                               contour_error = 0.f,
+                                                           // Whether the last point is a speed of its own, which speeds
+                                                           // walls up like the others.
+                                                           bool                                last_speedup = false)
     {
         size_t                               speed_sections_count = std::min(overlaps.values.size(), speeds.values.size());
         std::vector<std::pair<float, float>> speed_sections;
@@ -937,9 +940,10 @@ public:
         if (max_speed <= 0.f || (path.role() != erExternalPerimeter && path.role() != erPerimeter))
             max_speed = original_speed;
         const auto is_speedup = [&](size_t i) {
-            // The last point, at 100%, is the bridge speed or, with the slowdown for curled perimeters, the 87% target.
-            // It is never a speed-up, so a fully unsupported wall keeps its path speed.
-            return max_speed > original_speed && speed_sections[i].second > ext_perimeter_speed && i + 1 < speed_sections.size();
+            // The last point, at 100%, is usually the bridge speed or, with the slowdown for curled perimeters, the 87%
+            // target. It is then never a speed-up, so a fully unsupported wall keeps its path speed.
+            return max_speed > original_speed && speed_sections[i].second > ext_perimeter_speed &&
+                (i + 1 < speed_sections.size() || last_speedup);
         };
         bool has_speedup = false;
         for (size_t i = 0; i < speed_sections.size() && !has_speedup; ++i)
