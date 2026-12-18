@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -38,6 +39,28 @@ const char* read_overhang_speed_curve(const std::string& value, OverhangSpeedCur
 // of the curve. The curve must have been read without error.
 std::vector<std::pair<double, double>> sample_overhang_speed_curve(const OverhangSpeedCurve& curve, double anchor,
                                                                    double tolerance);
+
+// The curves of the saved values a slice meets, each read once and sampled once for the speed it starts from.
+class OverhangSpeedCurves
+{
+public:
+    struct Samples
+    {
+        OverhangSpeedUnit                      unit = OverhangSpeedUnit::Percent;
+        // From 0% to the last point at 100%: overhang in %, speed in the unit of the curve.
+        std::vector<std::pair<double, double>> points;
+    };
+
+    // The samples of the curve of a saved value, from 100% at 0% in %, or from wall_speed in mm/s. Only the point at 0%
+    // for a blank value. Valid until the next call. Throws Slic3r::SlicingError, naming the row of the editor's table,
+    // for a value that does not read.
+    const Samples& samples(const std::string& value, double wall_speed);
+
+private:
+    std::map<std::string, OverhangSpeedCurve> m_curves;
+    // By value and the speed at 0%.
+    std::map<std::pair<std::string, double>, Samples> m_samples;
+};
 
 // The saved value of a curve with the shape the five overhang speed ranges give a nozzle variant: their targets at
 // 10%, 25%, 50%, 75% and 87%, the bridge speed at 100% (or, with the slowdown for curled perimeters, the 87% target),

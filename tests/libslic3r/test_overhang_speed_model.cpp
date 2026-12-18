@@ -2,10 +2,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_exception.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CurveModel.hpp"
+#include "libslic3r/Exception.hpp"
 #include "libslic3r/GCode/OverhangSpeedModel.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -195,6 +197,57 @@ TEST_CASE("Overhang speed curve sampling ends with no tolerance and with points 
     CHECK(samples.size() <= largest_count);
     for (size_t i = 1; i < samples.size(); ++i)
         CHECK(samples[i - 1].first < samples[i].first);
+}
+
+TEST_CASE("Slicing samples an overhang speed curve from the wall speed in its unit", "[OverhangSpeedModel]")
+{
+    // Within 0.05% of the wall speed in %, 0.25mm/s at 500mm/s, and within 0.25mm/s in mm/s.
+    const auto [value, unit, anchor, tolerance] = GENERATE(table<std::string, OverhangSpeedUnit, double, double>({
+        {"5,120%;10,90%;100,50%", OverhangSpeedUnit::Percent, 100., 0.05},
+        {"5,96;10,72;100,40", OverhangSpeedUnit::MillimetersPerSecond, 80., 0.25},
+    }));
+    INFO(value);
+    OverhangSpeedCurves curves;
+    const OverhangSpeedCurves::Samples samples = curves.samples(value, 80.);
+    CHECK(samples.unit == unit);
+    CHECK(samples.points == sample_overhang_speed_curve(read_curve(value), anchor, tolerance));
+}
+
+TEST_CASE("Slicing samples an overhang speed curve in mm/s again for each wall speed", "[OverhangSpeedModel]")
+{
+    OverhangSpeedCurves curves;
+    const auto start = [&curves](const std::string& value, double wall_speed) {
+        const OverhangSpeedCurves::Samples samples = curves.samples(value, wall_speed);
+        REQUIRE_FALSE(samples.points.empty());
+        return samples.points.front().second;
+    };
+    // More wall speeds than slicing keeps the samples of.
+    for (int i = 0; i < 300; ++i) {
+        const double wall_speed = 20. + i;
+        CHECK(start("10,40;100,20", wall_speed) == wall_speed);
+    }
+    CHECK(start("10,40;100,20", 50.) == 50.);
+    // A curve in % starts at 100% whatever the wall speed.
+    const OverhangSpeedCurves::Samples slow = curves.samples("10,40%;100,20%", 50.);
+    const OverhangSpeedCurves::Samples fast = curves.samples("10,40%;100,20%", 70.);
+    REQUIRE_FALSE(slow.points.empty());
+    CHECK(slow.points.front().second == 100.);
+    CHECK(fast.points == slow.points);
+}
+
+TEST_CASE("Slicing stops at an overhang speed curve that does not read, naming the row of the editor's table",
+          "[OverhangSpeedModel]")
+{
+    // The first row of the table is the locked point at 0%, so the second saved point is the third row.
+    const auto [value, message] = GENERATE(table<std::string, std::string>({
+        {"10,50%;90,40%", "Table row 3: The last overhang must be 100%. [90,40%]"},
+        {"10,50%; abc ", "Table row 3: Each point must be an overhang and a speed separated by a comma. [abc]"},
+        {"10,50%;100,40", "Table row 3: All speeds must be in % or all in mm/s. [100,40]"},
+    }));
+    INFO(value);
+    OverhangSpeedCurves curves;
+    REQUIRE_THROWS_MATCHES(curves.samples(value, 60.), SlicingError,
+                           Catch::Matchers::Message("Overhang speed model: " + message));
 }
 
 TEST_CASE("An overhang speed model shows the point at 0 percent first and saves only the others", "[OverhangSpeedModel]")
