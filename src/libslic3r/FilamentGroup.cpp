@@ -864,6 +864,12 @@ namespace Slic3r
         return labels;
     }
 
+    ClusteringBudget& default_clustering_budget()
+    {
+        static ClusteringBudget budget;
+        return budget;
+    }
+
     /*
     1.Select initial medoids randomly
     2.Iterate while the cost decreases:
