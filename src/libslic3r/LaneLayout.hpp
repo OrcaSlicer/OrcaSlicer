@@ -11,7 +11,7 @@ namespace Slic3r {
 class Print;
 class PrintConfig;
 
-// What a print flushes on a printer whose toolheads are fed from several lanes (lane_toolhead_map).
+// What a print flushes on a printer whose toolheads are fed from several lanes (lane_feeds).
 struct LaneLayoutCost
 {
     // Times a toolhead changes from one of its filaments to another.
@@ -63,14 +63,14 @@ struct LaneLayoutAdvice
 using FilamentSequenceOnToolheads = std::function<std::vector<unsigned int>(const std::vector<int> &toolhead_of_filament)>;
 
 // The layout of the filaments over the lanes that flushes least, among the layouts the lane counts
-// of the toolheads allow (lane_toolheads: the parsed lane_toolhead_map). A filament's flush volumes
+// of the toolheads allow (lane_toolheads: the parsed lane_feeds). A filament's flush volumes
 // stay with the filament. The layout that moves the fewest filaments wins a tie. With too many layouts
 // to try them all, the current layout is improved step by step instead, which may miss the best one.
 // Nothing without lanes or when a printed filament has no lane.
 std::optional<LaneLayoutAdvice> best_lane_layout(const FilamentSequenceOnToolheads &filament_sequence_on, const std::vector<int> &lane_toolheads,
                                                  const LaneFlushSettings &settings);
 
-// best_lane_layout() for a sliced print. Nothing without a lane_toolhead_map or when printing by object.
+// best_lane_layout() for a sliced print. Nothing without a configured lane_feeds or when printing by object.
 std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print);
 
 } // namespace Slic3r

@@ -431,8 +431,9 @@ DynamicPrintConfig PresetBundle::construct_full_config(
         filament_maps.resize(num_filaments, 1);
     }
 
-    // A printer that lists the toolhead of each lane overrides the plate's filament map.
-    const std::vector<int> filament_toolheads = active_lane_toolhead_map(out);
+    // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
+    // picks the extruder values of each filament.
+    const std::vector<int> filament_toolheads = configured_lane_feeds(out);
     for (size_t slot = 0; slot < std::min(filament_toolheads.size(), filament_maps.size()); ++slot)
         filament_maps[slot] = filament_toolheads[slot];
     if (filament_volume_maps.size() != num_filaments) {
@@ -5891,8 +5892,9 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
         assert(filament_maps.size() == num_filaments);
     }
 
-    // A printer that lists the toolhead of each lane overrides the plate's filament map.
-    const std::vector<int> filament_toolheads = active_lane_toolhead_map(out);
+    // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
+    // picks the extruder values of each filament.
+    const std::vector<int> filament_toolheads = configured_lane_feeds(out);
     for (size_t slot = 0; slot < std::min(filament_toolheads.size(), filament_maps.size()); ++slot)
         filament_maps[slot] = filament_toolheads[slot];
     if (filament_volume_maps.size() != num_filaments) {

@@ -1101,10 +1101,10 @@ bool NetworkAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync
     return false;
 }
 
-std::vector<int> NetworkAgent::filament_slot_extruder_indices() const
+std::vector<MachineTopology::MaterialUnit> NetworkAgent::material_units() const
 {
     if (m_printer_agent)
-        return m_printer_agent->filament_slot_extruder_indices();
+        return m_printer_agent->material_units();
     return {};
 }
 

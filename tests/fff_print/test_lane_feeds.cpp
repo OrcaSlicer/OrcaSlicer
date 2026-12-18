@@ -59,7 +59,7 @@ double filament_cross_section()
 
 // A non-BBL printer with `toolheads` toolheads and `filaments` filaments, no prime tower, whose change
 // G-code hands the flush length to the firmware the way an AFC setup does.
-DynamicPrintConfig lane_printer_config(const std::string &lane_toolhead_map, int toolheads = toolhead_count, int filaments = filament_count)
+DynamicPrintConfig lane_printer_config(const std::string &lane_feeds, int toolheads = toolhead_count, int filaments = filament_count)
 {
     DynamicPrintConfig config = multifilament_config(unsigned(filaments), {
         { "single_extruder_multi_material", "0" },
@@ -96,7 +96,7 @@ DynamicPrintConfig lane_printer_config(const std::string &lane_toolhead_map, int
 
     config.set_key_value("filament_map", new ConfigOptionInts(size_t(filaments), 1));
     config.set_key_value("change_filament_gcode", new ConfigOptionString("T[next_extruder] PURGE_LENGTH=[flush_length]\n"));
-    config.set_key_value("lane_toolhead_map", new ConfigOptionString(lane_toolhead_map));
+    config.set_key_value("lane_feeds", new ConfigOptionString(lane_feeds));
     return config;
 }
 
@@ -204,7 +204,7 @@ bool has_tool_count_warning(const std::vector<StringObjectException> &warnings)
 } // namespace
 
 TEST_CASE("The flush length of a filament change is taken from the filament last in the incoming toolhead",
-          "[lane_toolhead_map]")
+          "[lane_feeds]")
 {
     const std::vector<int> &toolhead_of = two_lanes_on_toolhead_1_values; // 1-based toolhead per 0-based filament
     const int               first_filament = 3;
@@ -238,7 +238,7 @@ TEST_CASE("The flush length of a filament change is taken from the filament last
     CHECK(replayed.changes_to_a_loaded_toolhead == 1);
 }
 
-TEST_CASE("The first tool of a print flushes for the other filament of its toolhead", "[lane_toolhead_map]")
+TEST_CASE("The first tool of a print flushes for the other filament of its toolhead", "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -285,7 +285,7 @@ DynamicPrintConfig lane_printer_config_with_ooze_prevention()
 
 } // namespace
 
-TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[lane_toolhead_map]")
+TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[lane_feeds]")
 {
     SECTION("no standby on a filament change within a toolhead") {
         Print print;
@@ -313,7 +313,7 @@ TEST_CASE("Ooze prevention leaves a toolhead hot while it changes filament", "[l
     }
 }
 
-TEST_CASE("Without a lane toolhead map the filaments are not placed by one", "[lane_toolhead_map]")
+TEST_CASE("Without a configured lane_feeds the filaments are not placed by one", "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -323,7 +323,7 @@ TEST_CASE("Without a lane toolhead map the filaments are not placed by one", "[l
     CHECK(filament_changes(gcode).size() >= 3);
 }
 
-TEST_CASE("Print::validate checks the lane toolhead map", "[lane_toolhead_map]")
+TEST_CASE("Print::validate checks lane_feeds", "[lane_feeds]")
 {
     SECTION("an entry that is not a toolhead of the printer is an error") {
         const std::string map = GENERATE(as<std::string>(), "1,1,2,9,4", "1,x", "0,1,2,3,4");
@@ -335,7 +335,7 @@ TEST_CASE("Print::validate checks the lane toolhead map", "[lane_toolhead_map]")
 
         const StringObjectException err = print.validate();
         REQUIRE_FALSE(err.string.empty());
-        CHECK(err.opt_key == "lane_toolhead_map");
+        CHECK(err.opt_key == "lane_feeds");
     }
 
     SECTION("a used filament past the end of the map is an error") {
@@ -440,7 +440,7 @@ std::vector<int> filaments_of(const std::vector<FilamentChange> &changes)
 
 } // namespace
 
-TEST_CASE("No lane layout advice without a lane toolhead map", "[lane_toolhead_map][lane_layout]")
+TEST_CASE("No lane layout advice without a configured lane_feeds", "[lane_feeds][lane_layout]")
 {
     Print print;
     Model model;
@@ -586,7 +586,7 @@ void check_advised_layout_cost(const LaneLayoutAdvice &advice, const DynamicPrin
         advised_lane_toolheads += (filament == 0 ? "" : ",") + std::to_string(advised_toolheads.back());
     }
     DynamicPrintConfig advised_config = config;
-    advised_config.set_key_value("lane_toolhead_map", new ConfigOptionString(advised_lane_toolheads));
+    advised_config.set_key_value("lane_feeds", new ConfigOptionString(advised_lane_toolheads));
 
     Print advised_print;
     Model advised_model;
@@ -597,7 +597,7 @@ void check_advised_layout_cost(const LaneLayoutAdvice &advice, const DynamicPrin
 
 } // namespace
 
-TEST_CASE("Every filament prints on every layer of its box when toolheads are fed by several lanes", "[lane_toolhead_map]")
+TEST_CASE("Every filament prints on every layer of its box when toolheads are fed by several lanes", "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -620,7 +620,7 @@ TEST_CASE("Every filament prints on every layer of its box when toolheads are fe
     CHECK(filament_selections_per_layer(gcode) == selections_of(orders));
 }
 
-TEST_CASE("Two toolheads fed by two lanes each print their filaments in turns from layer to layer", "[lane_toolhead_map]")
+TEST_CASE("Two toolheads fed by two lanes each print their filaments in turns from layer to layer", "[lane_feeds]")
 {
     // Filaments 1 and 2 share toolhead 1, filaments 3 and 4 toolhead 2. Toolhead 4 is not fed.
     const std::vector<int> toolhead_of{ 1, 1, 2, 2, 3 };
@@ -641,7 +641,7 @@ TEST_CASE("Two toolheads fed by two lanes each print their filaments in turns fr
 }
 
 TEST_CASE("A toolhead fed by two lanes changes filament once a layer when all five filaments print on every layer",
-          "[lane_toolhead_map]")
+          "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -652,7 +652,7 @@ TEST_CASE("A toolhead fed by two lanes changes filament once a layer when all fi
     CHECK(check_one_lane_swap_per_layer(orders, two_lanes_on_toolhead_1_values, 1, 0, 1) > 5);
 }
 
-TEST_CASE("Each layer starts with the filament the previous layer ended on when a toolhead has no lane", "[lane_toolhead_map]")
+TEST_CASE("Each layer starts with the filament the previous layer ended on when a toolhead has no lane", "[lane_feeds]")
 {
     // Toolhead 2 has no lane, so the toolheads with filaments are 1, 3 and 4. Filaments 1 and 3 print
     // on toolheads 1 and 3.
@@ -673,7 +673,7 @@ TEST_CASE("Each layer starts with the filament the previous layer ended on when 
     }
 }
 
-TEST_CASE("The lane layout advice of a print flushes and swaps lanes as its G-code does", "[lane_toolhead_map][lane_layout]")
+TEST_CASE("The lane layout advice of a print flushes and swaps lanes as its G-code does", "[lane_feeds][lane_layout]")
 {
     // The default flush settings, then a flush multiplier and a grab length on every toolhead.
     const auto [multiplier, grab_length] = GENERATE(table<double, double>({ { 1., 0. }, { 1.5, 5. } }));
@@ -700,7 +700,7 @@ TEST_CASE("The lane layout advice of a print flushes and swaps lanes as its G-co
 }
 
 TEST_CASE("Eight toolheads fed by twenty lanes in mixed order flush as the change rule says and as the lane layout advice promises",
-          "[lane_toolhead_map][lane_layout]")
+          "[lane_feeds][lane_layout]")
 {
     // Toolheads 4, 6, 7 and 8 are fed by two lanes, the others by three.
     const int              toolheads = 8, filaments = 20;
@@ -752,7 +752,7 @@ TEST_CASE("Eight toolheads fed by twenty lanes in mixed order flush as the chang
     check_advised_layout_cost(*advice, config, toolhead_of, boxes);
 }
 
-TEST_CASE("A custom layer filament sequence is kept on a toolhead fed by two lanes", "[lane_toolhead_map]")
+TEST_CASE("A custom layer filament sequence is kept on a toolhead fed by two lanes", "[lane_feeds]")
 {
     DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
     // Layers 3 to 5 print filament 2, then 3, then 1: toolhead 1 is left and taken up again.
@@ -785,7 +785,7 @@ TEST_CASE("A custom layer filament sequence is kept on a toolhead fed by two lan
     CHECK(other_layers_with_both > 5);
 }
 
-TEST_CASE("Printing by object with a lane toolhead map slices and gives no lane layout advice", "[lane_toolhead_map][lane_layout]")
+TEST_CASE("Printing by object with a configured lane_feeds slices and gives no lane layout advice", "[lane_feeds][lane_layout]")
 {
     DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
     config.set_deserialize_strict({ { "print_sequence", "by object" }, { "extruder_clearance_radius", "20" } });
@@ -845,7 +845,7 @@ int check_toolhead_order_per_layer(const std::vector<std::vector<unsigned int>> 
 } // namespace
 
 TEST_CASE("Cyclic ordering with reduced purging prints the toolheads in a fixed order and changes the lane of a toolhead once a layer",
-          "[lane_toolhead_map]")
+          "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -875,7 +875,7 @@ TEST_CASE("Cyclic ordering with reduced purging prints the toolheads in a fixed 
 }
 
 TEST_CASE("Cyclic ordering without reduced purging prints the filaments in ascending order and changes the lane of a toolhead twice a layer",
-          "[lane_toolhead_map]")
+          "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -899,7 +899,7 @@ TEST_CASE("Cyclic ordering without reduced purging prints the filaments in ascen
     }
 }
 
-TEST_CASE("Cyclic ordering with reduced purging ranks the toolheads by the custom cyclic order", "[lane_toolhead_map]")
+TEST_CASE("Cyclic ordering with reduced purging ranks the toolheads by the custom cyclic order", "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -914,7 +914,7 @@ TEST_CASE("Cyclic ordering with reduced purging ranks the toolheads by the custo
 }
 
 TEST_CASE("Cyclic ordering with reduced purging keeps the toolhead order when a filament of a toolhead stops printing",
-          "[lane_toolhead_map]")
+          "[lane_feeds]")
 {
     Print print;
     Model model;
@@ -944,7 +944,7 @@ TEST_CASE("Cyclic ordering with reduced purging keeps the toolhead order when a 
 }
 
 TEST_CASE("The lane layout advice of a print with cyclic ordering and reduced purging flushes and swaps lanes as its G-code does",
-          "[lane_toolhead_map][lane_layout]")
+          "[lane_feeds][lane_layout]")
 {
     const DynamicPrintConfig config = cyclic_lane_printer_config(true);
     Print print;

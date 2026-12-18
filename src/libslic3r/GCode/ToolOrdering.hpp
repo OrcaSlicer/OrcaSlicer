@@ -328,7 +328,7 @@ public:
     std::vector<LayerTools>& layer_tools() { return m_layer_tools; }
     bool 				has_wipe_tower() const { return ! m_layer_tools.empty() && m_first_printing_extruder != (unsigned int)-1 && m_layer_tools.front().has_wipe_tower; }
 
-    // For a printer with a lane_toolhead_map: the 0-based filaments in the order they would be
+    // For a printer that flushes per toolhead: the 0-based filaments in the order they would be
     // printed if filament f fed the 1-based toolhead toolhead_of_filament[f]. Empty otherwise.
     std::vector<unsigned int> filament_sequence_on_toolheads(const std::vector<int> &toolhead_of_filament) const
     {

@@ -191,7 +191,7 @@ public:
     bool requires_upload_check() const;
     bool needs_status_pull_before_ready() const;
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull);
-    std::vector<int> filament_slot_extruder_indices() const;
+    std::vector<MachineTopology::MaterialUnit> material_units() const;
     CameraStreamMode get_camera_stream_mode() const;
     std::string get_local_camera_stream_url() const;
     std::string to_orca_filament_id(const std::string& printer_filament_id) const;

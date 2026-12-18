@@ -245,9 +245,9 @@ bool is_flush_config_modified()
     // over the physical slots (mixed slots never flush): map each default cell to its config index.
     const auto   physical_indices = wxGetApp().preset_bundle->physical_filament_config_indices();
     const size_t full_n           = project_config.option<ConfigOptionStrings>("filament_colour")->values.size();
-    // With a lane toolhead map only filaments of one toolhead are flushed into each other, and
+    // With a configured lane_feeds only filaments of one toolhead are flushed into each other, and
     // the dialog shows no other pair.
-    const std::vector<int> toolheads = active_lane_toolhead_map(wxGetApp().preset_bundle->full_config());
+    const std::vector<int> toolheads = configured_lane_feeds(wxGetApp().preset_bundle->full_config());
     const auto never_flushed = [&toolheads](size_t from, size_t to) {
         return !toolheads.empty() && (from >= toolheads.size() || to >= toolheads.size() || toolheads[from] != toolheads[to]);
     };
@@ -363,10 +363,10 @@ wxString WipingDialog::BuildTableObjStr()
         filament_colors = std::move(physical_colors);
     }
 
-    // The dialog has one table per nozzle. A printer with a lane toolhead map has one table per
+    // The dialog has one table per nozzle. A printer with a configured lane_feeds has one table per
     // toolhead that feeds several filaments instead, as only those are flushed into each other. Its
     // tables show the first nozzle's matrix and multiplier, which are saved to every nozzle.
-    const std::vector<int> toolheads = active_lane_toolhead_map(full_config);
+    const std::vector<int> toolheads = configured_lane_feeds(full_config);
     m_nozzle_block_count            = std::max(1, nozzle_num);
     m_shared_matrix_for_all_nozzles = nozzle_num > 1 && !toolheads.empty();
     std::vector<int> table_toolheads;

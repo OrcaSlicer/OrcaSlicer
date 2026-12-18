@@ -61,7 +61,7 @@ add_executable(${_TEST_NAME}_tests
     test_fill_corner_smoothing.cpp
     test_filament_mixer.cpp
     test_lane_layout.cpp
-    test_lane_toolhead_map.cpp
+    test_lane_feeds.cpp
     test_fill_plane_path.cpp
     test_adaptive_infill_field.cpp
     test_geometry.cpp
@@ -72,6 +72,7 @@ add_executable(${_TEST_NAME}_tests
     test_imex_helpers.cpp
     test_imex_zones.cpp
     test_multimaterial_segmentation.cpp
+    test_machine_topology.cpp
     test_placeholder_parser.cpp
     test_png_read_write.cpp
     test_polygon.cpp

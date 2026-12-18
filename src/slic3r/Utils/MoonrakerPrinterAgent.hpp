@@ -77,7 +77,7 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
-    std::vector<int> filament_slot_extruder_indices() const override;
+    std::vector<MachineTopology::MaterialUnit> material_units() const override;
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);

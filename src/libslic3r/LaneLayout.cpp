@@ -307,7 +307,7 @@ std::optional<LaneLayoutAdvice> best_lane_layout(const FilamentSequenceOnToolhea
 std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
 {
     const PrintConfig     &config         = print.config();
-    const std::vector<int> lane_toolheads = active_lane_toolhead_map(config);
+    const std::vector<int> lane_toolheads = configured_lane_feeds(config);
     if (lane_toolheads.empty() || config.print_sequence.value == PrintSequence::ByObject)
         return std::nullopt;
 

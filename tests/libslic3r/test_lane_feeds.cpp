@@ -16,12 +16,12 @@ using namespace Slic3r;
 namespace {
 
 // A full config for a printer with `toolheads` nozzles and the given map text.
-DynamicPrintConfig printer_config(size_t toolheads, const std::string &lane_toolhead_map, bool single_extruder_multi_material = false)
+DynamicPrintConfig printer_config(size_t toolheads, const std::string &lane_feeds, bool single_extruder_multi_material = false)
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_key_value("nozzle_diameter", new ConfigOptionFloats(toolheads, 0.4));
     config.set_key_value("single_extruder_multi_material", new ConfigOptionBool(single_extruder_multi_material));
-    config.set_key_value("lane_toolhead_map", new ConfigOptionString(lane_toolhead_map));
+    config.set_key_value("lane_feeds", new ConfigOptionString(lane_feeds));
     return config;
 }
 
@@ -32,14 +32,14 @@ int filament_map_mode(const DynamicPrintConfig &config)
 
 } // namespace
 
-TEST_CASE("parse_lane_toolhead_map reads one 1-based toolhead per lane", "[lane_toolhead_map]")
+TEST_CASE("parse_lane_feeds reads one 1-based toolhead per lane", "[lane_feeds]")
 {
-    CHECK(parse_lane_toolhead_map("1,1,2,3,4", 4) == std::vector<int>({ 1, 1, 2, 3, 4 }));
-    CHECK(parse_lane_toolhead_map(" 1 , 1,2 ,3, 4 ", 4) == std::vector<int>({ 1, 1, 2, 3, 4 }));
-    CHECK(parse_lane_toolhead_map("2", 2) == std::vector<int>({ 2 }));
+    CHECK(parse_lane_feeds("1,1,2,3,4", 4) == std::vector<int>({ 1, 1, 2, 3, 4 }));
+    CHECK(parse_lane_feeds(" 1 , 1,2 ,3, 4 ", 4) == std::vector<int>({ 1, 1, 2, 3, 4 }));
+    CHECK(parse_lane_feeds("2", 2) == std::vector<int>({ 2 }));
 }
 
-TEST_CASE("parse_lane_toolhead_map rejects text that is not a list of the printer's toolheads", "[lane_toolhead_map]")
+TEST_CASE("parse_lane_feeds rejects text that is not a list of the printer's toolheads", "[lane_feeds]")
 {
     const std::string text = GENERATE(as<std::string>(),
         "",          // blank
@@ -51,20 +51,20 @@ TEST_CASE("parse_lane_toolhead_map rejects text that is not a list of the printe
         "0,1",       // toolheads are numbered from 1
         "-1,1");
     CAPTURE(text);
-    CHECK(parse_lane_toolhead_map(text, 4).empty());
+    CHECK(parse_lane_feeds(text, 4).empty());
 }
 
-TEST_CASE("active_lane_toolhead_map applies to multi-toolhead printers only", "[lane_toolhead_map]")
+TEST_CASE("configured_lane_feeds applies to multi-toolhead printers only", "[lane_feeds]")
 {
-    CHECK(active_lane_toolhead_map(printer_config(4, "1,1,2,3,4")) == std::vector<int>({ 1, 1, 2, 3, 4 }));
+    CHECK(configured_lane_feeds(printer_config(4, "1,1,2,3,4")) == std::vector<int>({ 1, 1, 2, 3, 4 }));
     // One nozzle, or one nozzle shared by every filament: there is no toolhead to choose.
-    CHECK(active_lane_toolhead_map(printer_config(1, "1,1")).empty());
-    CHECK(active_lane_toolhead_map(printer_config(4, "1,1,2,3,4", true)).empty());
-    CHECK(active_lane_toolhead_map(printer_config(4, "")).empty());
-    CHECK(active_lane_toolhead_map(printer_config(4, "1,1,2,9,4")).empty());
+    CHECK(configured_lane_feeds(printer_config(1, "1,1")).empty());
+    CHECK(configured_lane_feeds(printer_config(4, "1,1,2,3,4", true)).empty());
+    CHECK(configured_lane_feeds(printer_config(4, "")).empty());
+    CHECK(configured_lane_feeds(printer_config(4, "1,1,2,9,4")).empty());
 }
 
-TEST_CASE("apply_lane_toolhead_map writes the filament map and selects the manual mode", "[lane_toolhead_map]")
+TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode", "[lane_feeds]")
 {
     SECTION("slots past the end of the list keep their toolhead") {
         DynamicPrintConfig config = printer_config(4, "1,1,2,3,4");
@@ -72,7 +72,7 @@ TEST_CASE("apply_lane_toolhead_map writes the filament map and selects the manua
         config.set_key_value("filament_map", new ConfigOptionInts{ 4, 4, 4, 4, 1, 3 });
         config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
 
-        REQUIRE(apply_lane_toolhead_map(config));
+        REQUIRE(apply_lane_feeds(config));
         CHECK(config.option<ConfigOptionInts>("filament_map")->values == std::vector<int>({ 1, 1, 2, 3, 4, 3 }));
         CHECK(filament_map_mode(config) == int(fmmManual));
     }
@@ -84,28 +84,13 @@ TEST_CASE("apply_lane_toolhead_map writes the filament map and selects the manua
         config.set_key_value("filament_map", new ConfigOptionInts{ 4, 3, 2, 1, 1 });
         config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
 
-        REQUIRE_FALSE(apply_lane_toolhead_map(config));
+        REQUIRE_FALSE(apply_lane_feeds(config));
         CHECK(config.option<ConfigOptionInts>("filament_map")->values == std::vector<int>({ 4, 3, 2, 1, 1 }));
         CHECK(filament_map_mode(config) == int(fmmAutoForFlush));
     }
 }
 
-TEST_CASE("lane_toolhead_map_from_extruder_indices writes the list a printer reports", "[lane_toolhead_map]")
-{
-    SECTION("a reported list round-trips through the parser") {
-        const std::string text = lane_toolhead_map_from_extruder_indices({ 0, 0, 1, 2, 3 }, 4);
-        CHECK(text == "1,1,2,3,4");
-        CHECK(parse_lane_toolhead_map(text, 4) == std::vector<int>({ 1, 1, 2, 3, 4 }));
-    }
-
-    SECTION("no text without a complete list of this printer's extruders") {
-        CHECK(lane_toolhead_map_from_extruder_indices({}, 4).empty());
-        CHECK(lane_toolhead_map_from_extruder_indices({ 0, -1, 1, 2, 3 }, 4).empty());
-        CHECK(lane_toolhead_map_from_extruder_indices({ 0, 0, 1, 2, 4 }, 4).empty());
-    }
-}
-
-TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead that has several", "[lane_toolhead_map]")
+TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead that has several", "[lane_feeds]")
 {
     using FilamentsOfToolhead = std::map<int, std::vector<size_t>>;
 

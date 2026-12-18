@@ -89,7 +89,7 @@ private:
 	std::vector<size_t> m_physical_indices;
 	// Config indices of the filaments each table of the dialog shows, in table order.
 	std::vector<std::vector<size_t>> m_table_indices;
-	// With a lane toolhead map the dialog has one table per toolhead that feeds several
+	// With a configured lane_feeds the dialog has one table per toolhead that feeds several
 	// filaments (or one table of all filaments when no toolhead does) and one multiplier, which
 	// GetFlattenMatrix and GetMultipliers copy to every nozzle block of the config.
 	bool m_shared_matrix_for_all_nozzles{ false };

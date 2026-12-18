@@ -1902,7 +1902,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString,              machine_start_gcode))
     ((ConfigOptionStrings,             filament_start_gcode))
     ((ConfigOptionBool,                single_extruder_multi_material))
-    ((ConfigOptionString,              lane_toolhead_map))
+    ((ConfigOptionString,              lane_feeds))
     ((ConfigOptionBool,                manual_filament_change))
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers
     ((ConfigOptionBool,                is_imex))
@@ -2660,10 +2660,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
-// no concrete assignment.
+// and return ids are 0-based. Returns -1 while the slicer's automatic grouping
+// has no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool filament_map_assigns_tools, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2856,8 +2856,22 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
+// Whether a filament whose filament_printable value is printable may print on an extruder (0-based). The value
+// has one bit per extruder, and one with no bit past the second, such as the default 3, leaves every extruder past
+// the second printable.
+bool filament_printable_on_extruder(int printable, int extruder_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+// The extruder (1-based) filament_map gives a filament (1-based, with an entry in filament_map), where in the automatic
+// modes a filament on an extruder its filament_printable bars starts on one it allows, of the same nozzle diameter if
+// there is one.
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
+// filament_map with starting_extruder_for_filament() for each filament.
+std::vector<int> starting_filament_map(const PrintConfig& config);
+
+// The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
+// (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);
+
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {
@@ -2888,22 +2902,19 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
 
-// lane_toolhead_map lists the toolhead (1-based) each lane of a filament switcher feeds, in tool number
+// lane_feeds lists the toolhead (1-based) each lane of a filament switcher feeds, in tool number
 // order, on a multi-toolhead printer whose toolheads can be fed from more than one lane, e.g. "1,1,2,3,4".
 // Filament N prints from lane N, so the list also gives the toolhead of every filament.
 // Empty when the text is blank or an entry is not an integer in 1..toolhead_count.
-std::vector<int> parse_lane_toolhead_map(const std::string &text, int toolhead_count);
-// The lane_toolhead_map text for the 0-based extruder each lane feeds, as a printer reports it.
-// Empty when the list is empty or an entry is outside 0..toolhead_count-1.
-std::string lane_toolhead_map_from_extruder_indices(const std::vector<int> &extruder_index_of_slot, int toolhead_count);
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 // Of the filaments filament_indices, the ones each 1-based toolhead of the parsed list feeds, for the
 // toolheads that feed more than one. Only such filaments are ever flushed into each other.
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
-// The parsed list when it applies: more than one nozzle and not single extruder multi material.
-std::vector<int> active_lane_toolhead_map(const ConfigBase &config);
-// Writes an active list into filament_map (slots past the list keep their value) and selects the
-// manual filament map mode, so the engine uses it as given. Returns whether a list was applied.
-bool apply_lane_toolhead_map(DynamicPrintConfig &config);
+// The parsed lane_feeds when it applies: more than one nozzle and not single extruder multi material.
+std::vector<int> configured_lane_feeds(const ConfigBase &config);
+// Writes the configured lane_feeds into filament_map (slots past the list keep their value) and selects
+// the manual filament map mode, as the lanes fix the toolhead of each filament. Returns whether it did.
+bool apply_lane_feeds(DynamicPrintConfig &config);
 
 } // namespace Slic3r
 
