@@ -406,6 +406,7 @@ void FilamentGroupPopup::Dismiss() {
 
 void FilamentGroupPopup::OnLeaveWindow(wxMouseEvent &)
 {
+    if (!m_close_on_leave) return; // Orca
     wxPoint pos = this->ScreenToClient(wxGetMousePosition());
     if (this->GetClientRect().Contains(pos)) return;
     StartTimer();
@@ -514,6 +515,20 @@ void FilamentGroupPopup::UpdateSmartFilamentSection()
         auto *dynamic_filament = dynamic_cast<ConfigOptionBool *>(config.option("enable_filament_dynamic_map"));
         if (dynamic_filament) { m_smart_filament_switch->SetValue(dynamic_filament->value); }
     }
+}
+
+// Orca: the popup opens from FilamentGroupButton instead of on hovering the slice button.
+bool filament_group_popup_available() { return should_pop_up(); }
+
+void FilamentGroupPopup::PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all)
+{
+    m_close_on_leave = false;
+    const auto place = [this, anchor] { Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y)); };
+    // tryPopup() runs Init(), which can resize the popup, so place it again once it is shown.
+    place();
+    tryPopup(plater, partplate, slice_all);
+    if (IsShown())
+        place();
 }
 
 }} // namespace Slic3r::GUI

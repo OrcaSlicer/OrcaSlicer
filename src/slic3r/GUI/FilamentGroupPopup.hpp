@@ -22,6 +22,8 @@ class Plater;
 bool play_dual_extruder_slice_video();
 bool play_dual_extruder_print_tpu_video();
 bool open_filament_group_wiki();
+// Orca: whether the current printer uses filament grouping, so the popup can be opened.
+bool filament_group_popup_available();
 
 class FilamentGroupPopup : public PopupWindow
 {
@@ -30,6 +32,8 @@ public:
     ~FilamentGroupPopup() override;
     void tryPopup(Plater* plater,PartPlate* plate, bool slice_all);
     void tryClose();
+    // Orca: opens the popup under anchor for a button. It stays open until a click outside closes it.
+    void PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all);
     void Dismiss() override;
 
     FilamentMapMode GetSelectedMode() const { return m_mode; }
@@ -63,6 +67,7 @@ private:
 
     bool m_connected{ false };
     bool m_active{ false };
+    bool m_close_on_leave{ true }; // Orca: false once PopupBelow() opened it
 
     bool m_sync_plate{ false };
     bool m_slice_all{ false };

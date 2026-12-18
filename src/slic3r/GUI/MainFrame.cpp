@@ -36,6 +36,7 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/colour.h>
 #include "slic3r/GUI/FilamentGroupPopup.hpp"
+#include "slic3r/GUI/FilamentGroupButton.hpp"
 #include "slic3r/GUI/Widgets/SideMenuPopup.hpp"
 #include <utility>
 #include "libslic3r/libslic3r.h"
@@ -1540,6 +1541,8 @@ void MainFrame::update_title_colour_after_set_title()
 
 void MainFrame::show_option(bool show)
 {
+    if (m_filament_group_btn && m_filament_group_btn->update_visibility(show)) // ORCA
+        Layout();
     if (!show) {
         if (m_slice_btn->IsShown()) {
             m_slice_btn->Hide();
@@ -1872,32 +1875,48 @@ bool MainFrame::is_prepare_or_preview_tab() const
 
 void MainFrame::fit_tab_labels()
 {
-    if (!m_tabpanel || !m_slice_option_btn || !m_recording) // ignore layout change while the side tools are not built
+    if (!m_tabpanel || !m_slice_option_btn || !m_filament_group_btn || !m_recording) // ignore layout change while the side tools are not built
         return;
 
     auto* ctrl  = m_tabpanel->GetBtnsListCtrl();
     auto* sizer = ctrl->GetBtnsSizer();
     int   count = sizer->GetItemCount();
 
+    // The filament grouping button shows for printers that use filament grouping (this runs on printer change).
+    m_filament_group_btn->update_visibility(m_slice_btn->IsShown());
+
     // Restore all
+    m_filament_group_btn->set_compact(false);
     for (size_t i = 1; i < count; ++i)
         ctrl->SetCompact(i, false);
     m_tabpanel->Refresh();
     Layout();
 
-    // The side tools start at the REC pill while it shows, else at the slice button's dropdown.
+    // The side tools start at the REC pill while it shows, else at the filament grouping button, else at the slice button's dropdown.
     const wxWindow* side = m_slice_option_btn;
+    if (m_filament_group_btn->IsShown())
+        side = m_filament_group_btn;
     if (m_recording->IsShown())
         side = m_recording;
 
-    // Compact (last to first)
-    for (size_t i = count - 1; i >= 1; --i) {
+    const auto fits = [&]() {
         int right = ScreenToClient(side->ClientToScreen({})).x;
         int left  = sizer->GetSize().GetWidth();
         // The overflow button sits between the tab buttons and the side tools, so it is not free space.
         if (const wxWindow* overflow = ctrl->GetOverflowButton())
             left += overflow->GetSize().GetWidth();
-        if (right - left - FromDIP(15) > 0) return;
+        return right - left - FromDIP(15) > 0;
+    };
+
+    // The filament grouping button drops its label before any tab does.
+    if (m_filament_group_btn->IsShown() && !fits()) {
+        m_filament_group_btn->set_compact(true);
+        Layout();
+    }
+
+    // Compact (last to first)
+    for (size_t i = count - 1; i >= 1; --i) {
+        if (fits()) return;
         ctrl->SetCompact(i, true);
         m_tabpanel->Refresh();
         Layout();
@@ -2412,6 +2431,7 @@ wxBoxSizer* MainFrame::create_side_tools()
 
     m_slice_btn = new SideButton(slice_panel, _L("Slice plate"), "");
     m_slice_option_btn = new SideButton(slice_panel, "", "sidebutton_dropdown", 0, 14);
+    m_filament_group_btn = new FilamentGroupButton(slice_panel, [this] { return m_slice_select == eSliceAll; }); // ORCA
     m_print_btn = new SideButton(print_panel, _L("Print plate"), "");
     m_print_option_btn = new SideButton(print_panel, "", "sidebutton_dropdown", 0, 14);
 
@@ -2424,6 +2444,7 @@ wxBoxSizer* MainFrame::create_side_tools()
     }
 
     auto slice_sizer = new wxBoxSizer(wxHORIZONTAL);
+    slice_sizer->Add(m_filament_group_btn, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(15)); // ORCA
     slice_sizer->Add(m_slice_option_btn, 0, wxRIGHT | wxALIGN_CENTER_VERTICAL, FromDIP(1));
     slice_sizer->Add(m_slice_btn, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(1));
     slice_panel->SetSizer(slice_sizer);
@@ -2447,43 +2468,8 @@ wxBoxSizer* MainFrame::create_side_tools()
 
     sizer->Layout();
 
-    m_filament_group_popup = new FilamentGroupPopup(m_slice_btn);
-
-    auto try_hover_pop_up = [this]() {
-#ifdef __APPLE__
-        if (!IsActive()) {
-            return;
-        }
-#endif
-        wxPoint pos = m_slice_btn->ClientToScreen(wxPoint(0, 0));
-        pos.y += m_slice_btn->GetRect().height * 1.25;
-        pos.x -= (m_slice_option_btn->GetRect().width + FromDIP(380) * 0.6);
-        auto curr_plate = this->m_plater->get_partplate_list().get_curr_plate();
-        m_filament_group_popup->SetPosition(pos);
-        m_filament_group_popup->tryPopup(m_plater, curr_plate, m_slice_select == eSliceAll);
-        };
-
-#ifndef __linux__
-// in linux plateform, the pop up will taker over the mouse event and make the slice button cannot handle click event
-    // this pannel is used to trigger hover when button is disabled
-    slice_panel->Bind(wxEVT_ENTER_WINDOW, [this,try_hover_pop_up](auto& event) {
-        if(!m_slice_option_pop_up || !m_slice_option_pop_up->IsShown())
-            try_hover_pop_up();
-        });
-
-    slice_panel->Bind(wxEVT_LEAVE_WINDOW, [this](auto& event) {
-        m_filament_group_popup->tryClose();
-        });
-
-    m_slice_btn->Bind(wxEVT_ENTER_WINDOW, [this, try_hover_pop_up](auto& event) {
-        if (!m_slice_option_pop_up || !m_slice_option_pop_up->IsShown())
-            try_hover_pop_up();
-        });
-
-    m_slice_btn->Bind(wxEVT_LEAVE_WINDOW, [this](auto& event) {
-        m_filament_group_popup->tryClose();
-        });
-#endif
+    // ORCA: the popup opens from m_filament_group_btn on a click, not on hovering the slice button
+    m_filament_group_popup = m_filament_group_btn->popup();
 
     m_slice_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
         {

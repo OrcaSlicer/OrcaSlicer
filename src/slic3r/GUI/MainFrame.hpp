@@ -88,6 +88,7 @@ class ProjectPanel;
 class CalibrationPanel;
 class PrinterWebView;
 class FilamentGroupPopup;
+class FilamentGroupButton;
 class PA_Calibration_Dlg;
 class FlowRateCalibrationDialog;
 class Temp_Calibration_Dlg;
@@ -611,6 +612,7 @@ public:
     SidePopup*  m_slice_option_pop_up{ nullptr };
 
     FilamentGroupPopup* m_filament_group_popup{ nullptr };
+    FilamentGroupButton* m_filament_group_btn{ nullptr }; // ORCA
     mutable bool          m_slice_enable{ true };
     mutable bool          m_print_enable{ true };
     bool get_enable_slice_status();
