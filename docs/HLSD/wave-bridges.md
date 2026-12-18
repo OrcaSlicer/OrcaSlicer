@@ -64,8 +64,9 @@ scale from there. With `thick_wave_bridges` off, waves use the flow and spacing 
 external bridges instead.
 
 Waves need far less speed than straight bridges, and Auto can print both on one layer, so
-they have a speed of their own (`wave_bridge_speed`), by default a share of the external
-bridge speed. With volumetric speeds it is the same share of the speed those give.
+they have a speed of their own (`wave_bridge_speed`), by default 2 mm/s as in the wave
+overhang research. Set as a percentage, it is a share of the external bridge speed, and with
+volumetric speeds the same share of the speed those give.
 
 ## Print order
 

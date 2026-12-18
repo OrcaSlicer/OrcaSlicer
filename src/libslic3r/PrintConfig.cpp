@@ -2248,7 +2248,7 @@ void PrintConfigDef::init_fff_params()
     def->min = 1;
     def->mode = comAdvanced;
     def->nullable = true;
-    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(50, true)});
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(2, false)});
 
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
