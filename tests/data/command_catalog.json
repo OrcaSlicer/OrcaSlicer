@@ -87,7 +87,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Snapshot of OrcaSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, platform and display backend, whether it is ready, the main window, the displays (each one's work area x, y, width and height, as `window_set` takes positions, its scale and whether it is primary), the MCP endpoint (mcp), python (available: Python runs in this build; `scripts_unrestricted`: a script's own file, network, process and thread access is not held to OrcaSlicer's folders, which only a person turns on, in Preferences > AI features > Python scripts or for one run with --unrestricted-scripts), `design_tab` (the Design tab is on, and `tool_call` runs its commands, `tool_list`'s group Design) and, when they do not run, `cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and `config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, `sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section and the display switches labels, overhangs, outline, wireframe, gridlines, axes and navigator, under the names `view_set` takes them). The project: current tab and mode, printer technology, name, path and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D view it belongs to), slicing state, the Preview's view type, time mode and layer range (1-based, with their Z), and the camera of the 3D view shown (camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What is going on: open modal dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running recording.",
+   "description": "Snapshot of OrcaSlicer. Call it first and whenever you are unsure what the app is doing. The app: version, platform and display backend, whether it is ready, the main window, the displays (each one's work area x, y, width and height, as `window_set` takes positions, its scale and whether it is primary), the MCP endpoint (mcp), python (available: Python runs in this build; `scripts_unrestricted`: a script's own file, network, process and thread access is not held to OrcaSlicer's folders, which only a person turns on, in Preferences > AI features > Python scripts or for one run with --unrestricted-scripts), `design_tab` (the Design tab is on, and `tool_call` runs its commands, `tool_list`'s group Design) and, when they do not run, `cad_note`, how a person turns the CAD feature on; account (`signed_in` to the Orca cloud, `bambu_signed_in` to Bambu Lab's), `network_plugin` (installed, loaded, version, error: the Bambu network plug-in as the app found it) and `config_folder` (presets, app configuration and logs). The view outside the Design tab (view: `sidebar_collapsed`, `sidebar_width`, `legend_collapsed`, `gcode_window`, projection, section, the Preview's `one_layer` mode and, for a belt printer's G-code, `belt_raw_gcode`, and the display switches labels, overhangs, outline, wireframe, gridlines, axes, navigator and `idex_toolhead`, under the names `view_set` takes them). The project: current tab and mode, printer technology, name, path and unsaved changes, selected printer/process/filament presets, plates (count, current), object count, the selection (objects, the instances `[[object, instance]]` they are selected in and, when parts rather than whole instances are selected, parts `[[object, part]]`, in the indices `object_select` takes; `wipe_tower` when a prime tower is selected; canvas is the 3D view it belongs to), slicing state, the Preview's view type, time mode, layer range (1-based, with their Z) and moves slider (moves: the top layer's last move drawn, as the slider's label shows it, and the layer's count), and the camera of the 3D view shown (camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What is going on: open modal dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and selector options (*) / ( ), list rows \"- row | cells\", secrets [******], \" (disabled)\" after a disabled control; menus closed unseen (a menu a call opened that no reply listed), `dialog_auto_answer` rules in force, notifications, print host uploads (state, progress, error), the open gizmo, running jobs and a running recording.",
    "destructive": false,
    "group": "The app",
    "guard": "inspect",
@@ -725,6 +725,43 @@
    ],
    "read_only": false,
    "title": "Change preferences"
+  },
+  {
+   "completion": "immediate",
+   "description": "Show a notification on the 3D view with the text given, as the app shows its own, for checking what draws over or under one: info fades about 10 s after it shows, as a regular notification does; warning and error stay until closed, by the `Close` button `widget_list` lists in the notification's window. The same text again, spaces aside, moves the open notification to the end of the list instead of adding one; it keeps its level, and `app_state.notifications` its first text. Reply: shown and level, as `app_state.notifications` lists them.",
+   "destructive": false,
+   "group": "The app",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "level": {
+      "description": "How it looks and whether it fades (default info).",
+      "enum": [
+       "info",
+       "warning",
+       "error"
+      ],
+      "type": "string"
+     },
+     "text": {
+      "description": "What the notification says.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "type": "object"
+   },
+   "key": "app_notify",
+   "listed": true,
+   "open_world": false,
+   "operations": [],
+   "read_only": false,
+   "title": "Show a notification"
   },
   {
    "completion": "immediate",
@@ -7490,6 +7527,10 @@
       "description": "Design tab: the Bed row's eye.",
       "type": "boolean"
      },
+     "belt_raw_gcode": {
+      "description": "Preview of a belt printer's G-code: the raw machine-frame G-code (true) or the designed, upright view (false), as the Preview menu's Show raw G-code.",
+      "type": "boolean"
+     },
      "camera": {
       "description": "Direction or fit; `sketch_normal` (Design tab) looks along the open sketch's normal.",
       "enum": [
@@ -7523,6 +7564,10 @@
      },
      "gridlines": {
       "description": "The plate's gridlines (View > Show Gridlines).",
+      "type": "boolean"
+     },
+     "idex_toolhead": {
+      "description": "An IDEX or IQEX printer's Preview: the toolhead boxes around each active nozzle (View > Show IDEX/IQEX Toolhead, the Preview menu's Toolhead).",
       "type": "boolean"
      },
      "labels": {
@@ -7577,8 +7622,17 @@
       },
       "type": "array"
      },
+     "moves": {
+      "description": "Preview: the moves slider, the last move of the top layer drawn, as the slider's label shows it (0 is the layer's first move; `app_state.preview.moves` gives [this, count]). In a call of its own among the Preview fields: a change of the layers puts it back at the layer's last move.",
+      "minimum": 0,
+      "type": "integer"
+     },
      "navigator": {
       "description": "The 3D navigator of Prepare and the Preview (View > Show 3D Navigator).",
+      "type": "boolean"
+     },
+     "one_layer": {
+      "description": "Preview: one layer mode, which shows the top layer of the range alone (the One layer mode button). Before the layers.",
       "type": "boolean"
      },
      "orbit": {
