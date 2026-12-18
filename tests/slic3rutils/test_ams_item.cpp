@@ -21,7 +21,9 @@
 #include <vector>
 
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
+#include "slic3r/GUI/Widgets/AMSTopology.hpp"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -182,4 +184,297 @@ TEST_CASE("Bambu-style agents keep blank external slots as unknown", "[AMSItem]"
     AMSinfo info;
     info.parse_ext_info(&machine, empty_slot);
     CHECK_FALSE(info.cans[0].is_empty);
+}
+
+TEST_CASE("Extra external holders keep their slot ids and resolve only to reported tools", "[AMSItem]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "extra-holders-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+
+    const auto add_holders = [&machine](int first_id, int last_id) {
+        for (int id = last_id; id >= first_id; --id) {
+            json tray_json;
+            tray_json["id"]            = std::to_string(id);
+            tray_json["tray_type"]     = "PLA";
+            tray_json["tray_info_idx"] = "OFDSrzZ8";
+            tray_json["tray_color"]    = "FF0000FF";
+            DevAmsTray tray = machine.parse_vt_tray(tray_json);
+            grow_virtual_tray_slots(machine.vt_slot, static_cast<std::size_t>(id));
+            machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - id] = tray;
+        }
+    };
+
+    SECTION("single tool") {
+        REQUIRE(machine.GetExtderSystem()->GetTotalExtderCount() == 1);
+        add_holders(247, VIRTUAL_TRAY_MAIN_ID);
+
+        AMSinfo extra_info;
+        extra_info.parse_ext_info(&machine, machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - 247]);
+        CHECK(extra_info.ams_id == "247");
+        CHECK(extra_info.nozzle_id == 0);
+        CHECK(extra_info.feeds == std::vector<int>{0});
+        CHECK(extra_info.lane_tools == std::vector<std::vector<int>>{{0}});
+        CHECK(extra_info.cans[0].tool_ids == std::vector<int>{0});
+
+        AMSTopologyModel model = build_ams_topology(&machine);
+        REQUIRE(model.tools.size() == 1);
+        REQUIRE(model.externals.size() == 9);
+        REQUIRE(model.external(0) != nullptr);
+        CHECK(model.external(0)->ams_id == VIRTUAL_TRAY_MAIN_ID);
+        for (int id = 247; id <= VIRTUAL_TRAY_MAIN_ID; ++id) {
+            const AMSTopologyExternal* ext = model.external_by_slot(id);
+            REQUIRE(ext != nullptr);
+            CHECK(ext->tool == 0);
+            CHECK(ext->present);
+        }
+    }
+
+    SECTION("several tools") {
+        json extruder = {{"state", 2}, {"info", json::array()}};
+        for (int tool = 0; tool < 2; ++tool)
+            extruder["info"].push_back({{"id", tool}, {"temp", 25}, {"info", 8},
+                                        {"snow", (255 - tool) << 8}, {"star", (255 - tool) << 8}, {"spre", (255 - tool) << 8}, {"hnow", tool}});
+        REQUIRE(ExtderSystemParser::ParseOpcp(extruder, machine.GetExtderSystem()));
+        add_holders(253, VIRTUAL_TRAY_MAIN_ID);
+
+        AMSinfo slot254_info;
+        slot254_info.parse_ext_info(&machine, machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - 254]);
+        CHECK(slot254_info.nozzle_id == 1);
+
+        AMSinfo extra_info;
+        extra_info.parse_ext_info(&machine, machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - 253]);
+        CHECK(extra_info.ams_id == "253");
+        CHECK(extra_info.nozzle_id == -1);
+        CHECK(extra_info.feeds.empty());
+        CHECK(extra_info.cans[0].tool_ids.empty());
+
+        AMSinfo bad_info;
+        bad_info.parse_ext_info(&machine, machine.parse_vt_tray(json::parse(R"({"id":"247abc"})")));
+        CHECK(bad_info.nozzle_id == -1);
+
+        AMSTopologyModel model = build_ams_topology(&machine);
+        REQUIRE(model.tools.size() == 2);
+        REQUIRE(model.externals.size() == 3);
+        CHECK(model.external_by_slot(255)->tool == 0);
+        CHECK(model.external_by_slot(254)->tool == 1);
+        const AMSTopologyExternal* extra = model.external_by_slot(253);
+        REQUIRE(extra != nullptr);
+        CHECK(extra->tool == -1);
+        CHECK(extra->present);
+    }
+}
+
+
+// A lane-split box (feeds T1 and T3) must carry each lane's own tool into the device UI so the
+// compact focus map can tag each lane with its reach and wire the box to both tools.
+TEST_CASE("A shared OPCP box carries per-lane tool reach into the AMS model", "[AMSItem][OPCP]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "shared-box-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+    DevFilaSystemParser::ParseTopology(json::parse(R"({"material_units":[
+        {"ams_id":2,"model":"Box Turtle","lane_count":4,"feeds":["T1","T3"],
+         "lane_feeds":["T1","T1","T3","T3"],"dryer":false,"rfid":false}]})"),
+                                       machine.GetFilaSystem().get());
+    const json print_json = json::parse(R"({
+        "ams": { "ams": [ { "id": "2", "tray": [
+            { "id": "0", "tray_type": "PLA", "tray_info_idx": "OFDSrzZ8", "tray_color": "F2C12EFF" },
+            { "id": "1", "tray_type": "PETG", "tray_info_idx": "OFYPdQJh", "tray_color": "2850E0FF" },
+            { "id": "2", "tray_type": "", "tray_info_idx": "", "tray_color": "00000000" },
+            { "id": "3", "tray_type": "ABS", "tray_info_idx": "OFY9muEs", "tray_color": "E0E0E0FF" }
+        ] } ] }
+    })");
+    DevFilaSystemParser::ParseOpcp(print_json, &machine, machine.GetFilaSystem().get(), false);
+    auto* unit = machine.GetFilaSystem()->GetAmsById("2");
+    REQUIRE(unit != nullptr);
+
+    AMSinfo info;
+    REQUIRE(info.parse_ams_info(&machine, unit));
+    REQUIRE(info.lane_count == 4);
+    REQUIRE(info.lane_tools.size() == 4);
+    CHECK(info.lane_tools[0] == std::vector<int>{1});
+    CHECK(info.lane_tools[1] == std::vector<int>{1});
+    CHECK(info.lane_tools[2] == std::vector<int>{3});
+    CHECK(info.lane_tools[3] == std::vector<int>{3});
+    CHECK(info.feeds == std::vector<int>{1, 3});
+    CHECK(info.is_shared());
+    REQUIRE(info.cans.size() == 4);
+    CHECK(info.cans[0].tool_ids == std::vector<int>{1});
+    CHECK(info.cans[2].tool_ids == std::vector<int>{3});
+}
+
+TEST_CASE("The topology overview lists shared, absent and external sources for an OPCP printer", "[AMSItem][OPCP]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "topology-dialog-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+    json topology = json::parse(R"({
+        "tools":[{"id":"T0"},{"id":"T1"},{"id":"T2"},{"id":"T3"}],
+        "material_units":[
+            {"ams_id":0,"model":"Dryer Box 4","lane_count":4,"feeds":["T0"],"dryer":true,"dry_temp_min":45,"dry_temp_max":65,"rfid":true},
+            {"ams_id":1,"model":"Box 9","lane_count":9,"feeds":["T2"],"dryer":false,"rfid":false},
+            {"ams_id":2,"model":"Box Turtle","lane_count":4,"feeds":["T1","T3"],"lane_feeds":["T1","T1","T3","T3"],"dryer":false,"rfid":false}
+        ]})");
+    DevFilaSystemParser::ParseTopology(topology, machine.GetFilaSystem().get());
+
+    // Four reported tools, current tool 0; unit 1 is absent from status, units 0 and 2 present.
+    json extruder = {{"state", 4}, {"info", json::array()}};
+    for (int tool = 0; tool < 4; ++tool)
+        extruder["info"].push_back({{"id", tool}, {"temp", 25}, {"info", 8},
+                                    {"snow", (255 - tool) << 8}, {"star", (255 - tool) << 8}, {"spre", (255 - tool) << 8}, {"hnow", tool}});
+    REQUIRE(ExtderSystemParser::ParseOpcp(extruder, machine.GetExtderSystem()));
+    json print = json::parse(R"({
+        "ams": { "ams": [
+            { "id": "0", "tray": [ { "id": "0", "tray_type": "PLA", "tray_info_idx": "OFDSrzZ8", "tray_color": "000000FF" } ] },
+            { "id": "2", "tray": [
+                { "id": "0", "tray_type": "PLA", "tray_info_idx": "OFDSrzZ8", "tray_color": "F2C12EFF" },
+                { "id": "1", "tray_type": "PETG", "tray_info_idx": "OFYPdQJh", "tray_color": "2850E0FF" },
+                { "id": "2" },
+                { "id": "3", "tray_type": "ABS", "tray_info_idx": "OFY9muEs", "tray_color": "E0E0E0FF" }
+            ] }
+        ] },
+        "vir_slot": [
+            { "id": "255", "tray_type": "PETG", "tray_info_idx": "OFYPdQJh", "tray_color": "2850E0FF" },
+            { "id": "254" },
+            { "id": "253" },
+            { "id": "252" }
+        ]
+    })");
+    DevFilaSystemParser::ParseOpcp(print, &machine, machine.GetFilaSystem().get(), false);
+    for (const auto& entry : print["vir_slot"]) {
+        const int tray_id = std::atoi(entry["id"].get<std::string>().c_str());
+        auto vslot = machine.parse_vt_tray(entry);
+        grow_virtual_tray_slots(machine.vt_slot, static_cast<std::size_t>(tray_id));
+        machine.vt_slot[VIRTUAL_TRAY_MAIN_ID - tray_id] = vslot;
+    }
+
+    AMSTopologyModel model = build_ams_topology(&machine);
+    REQUIRE(model.tools.size() == 4);
+    CHECK(model.tools[0].current);
+    CHECK(model.tools[0].id == 0);
+    CHECK(model.tools[3].id == 3);
+
+    REQUIRE(model.units.size() == 3);
+    const AMSTopologyUnit* dry_box = model.unit(0);
+    const AMSTopologyUnit* box9    = model.unit(1);
+    const AMSTopologyUnit* turtle  = model.unit(2);
+    REQUIRE(dry_box != nullptr);
+    REQUIRE(box9 != nullptr);
+    REQUIRE(turtle != nullptr);
+    CHECK(dry_box->present);
+    CHECK(dry_box->lane_count == 4);
+    CHECK(dry_box->name == "Dryer Box 4");
+    CHECK(dry_box->dryer);
+    CHECK(dry_box->rfid);
+    CHECK_FALSE(box9->present);
+    CHECK(box9->has_topology);
+    CHECK(box9->lane_count == 9);
+    CHECK(turtle->present);
+    REQUIRE(turtle->lanes.size() == 4);
+    CHECK(turtle->lanes[0].tools == std::vector<int>{1});
+    CHECK(turtle->lanes[2].tools == std::vector<int>{3});
+    CHECK(turtle->lanes[0].label == "B1");
+    CHECK(turtle->lanes[2].label == "B3");
+    CHECK(box9->label == "#1");
+    // A lane not listed in status is still drawn as an unconfigured lane from lane_count.
+    CHECK_FALSE(box9->lanes.empty());
+    CHECK_FALSE(box9->lanes[0].configured);
+
+    // One external holder per reported tool, with its own tool id and address.
+    REQUIRE(model.externals.size() == 4);
+    const AMSTopologyExternal* ext0 = model.external(0);
+    const AMSTopologyExternal* ext1 = model.external(1);
+    REQUIRE(ext0 != nullptr);
+    REQUIRE(ext1 != nullptr);
+    CHECK(ext0->ams_id == 255);
+    CHECK(ext0->present);
+    CHECK(ext0->can.material_name == "PETG");
+    CHECK(ext1->ams_id == 254);
+    CHECK(ext1->present);
+}
+
+
+TEST_CASE("The topology overview falls back to the shared dialect for other printers", "[AMSItem]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "bambu-topology-device", "127.0.0.1");
+    machine.printer_agent_id = "bbl";
+    const json print_json = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "1", "tray_exist_bits": "f", "tray_is_bbl_bits": "f",
+            "tray_read_done_bits": "f", "tray_reading_bits": "0", "tray_now": "255",
+            "tray_pre": "255", "tray_tar": "255",
+            "ams": [ { "id": "0", "info": "0001", "humidity": "3", "temp": "24", "tray": [
+                { "id": "0", "tray_type": "PLA", "tray_info_idx": "OFDSrzZ8", "tray_color": "FFFFFFFF", "tag_uid": "0000000000000000" },
+                { "id": "1" }, { "id": "2" }, { "id": "3" } ] } ]
+        }
+    })");
+    machine.GetExtderSystem();
+    DevFilaSystemParser::ParseV1_0(print_json, &machine, machine.GetFilaSystem().get(), false);
+    { DevAmsTray tray = machine.parse_vt_tray(json::parse(R"({"id":"255","tray_type":"PLA","tray_info_idx":"OFDSrzZ8","tray_color":"FF0000FF"})")); machine.vt_slot[0] = tray; }
+
+    AMSTopologyModel model = build_ams_topology(&machine);
+    REQUIRE(model.tools.size() == 1);
+    CHECK(model.tools[0].id == 0);
+    REQUIRE(model.units.size() == 1);
+    const AMSTopologyUnit* unit = model.unit(0);
+    REQUIRE(unit != nullptr);
+    CHECK(unit->present);
+    CHECK_FALSE(unit->has_topology);
+    CHECK(unit->lane_count == 4);
+    REQUIRE(unit->lanes.size() == 4);
+    CHECK(unit->lanes[0].tools == std::vector<int>{0});
+    const AMSTopologyExternal* ext = model.external(0);
+    REQUIRE(ext != nullptr);
+    CHECK(ext->ams_id == 255);
+    CHECK(ext->present);
+    CHECK(ext->can.material_name == "PLA");
+}
+
+
+TEST_CASE("An OPCP unit without topology is bound to no tool", "[AMSItem][OPCP]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "unbound-opcp-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+    const json print_json = json::parse(R"({
+        "ams": { "ams": [ { "id": "2", "tray": [
+            { "id": "0", "tray_type": "PLA", "tray_info_idx": "OFDSrzZ8", "tray_color": "F2C12EFF" } ] } ] }
+    })");
+    machine.GetExtderSystem();
+    DevFilaSystemParser::ParseOpcp(print_json, &machine, machine.GetFilaSystem().get(), false);
+    DevAms* ams = machine.GetFilaSystem()->GetAmsById("2");
+    REQUIRE(ams != nullptr);
+    AMSinfo info;
+    REQUIRE(info.parse_ams_info(&machine, ams, false, false));
+    REQUIRE_FALSE(info.lane_tools.empty());
+    CHECK(info.lane_tools[0].empty());
+    REQUIRE_FALSE(info.cans.empty());
+    CHECK(info.cans[0].tool_ids.empty());
+
+    const AMSTopologyModel model = build_ams_topology(&machine);
+    const AMSTopologyUnit* unit = model.unit(2);
+    REQUIRE(unit != nullptr);
+    CHECK(unit->present);
+    REQUIRE_FALSE(unit->lanes.empty());
+    CHECK(unit->lanes[0].tools.empty());
+}
+
+TEST_CASE("A sparse OPCP unit without topology keeps its configured lane", "[AMSItem][OPCP]")
+{
+    MachineObject machine(nullptr, nullptr, "test", "sparse-unbound-opcp-device", "127.0.0.1");
+    machine.printer_agent_id = "orca";
+    const json print_json = json::parse(R"({
+        "ams": { "ams": [ { "id": "2", "tray": [
+            { "id": "5", "tray_type": "PETG", "tray_info_idx": "OFYPdQJh", "tray_color": "2850E0FF" } ] } ] }
+    })");
+    machine.GetExtderSystem();
+    DevFilaSystemParser::ParseOpcp(print_json, &machine, machine.GetFilaSystem().get(), false);
+    const AMSTopologyModel model = build_ams_topology(&machine);
+    const AMSTopologyUnit* unit = model.unit(2);
+    REQUIRE(unit != nullptr);
+    CHECK(unit->present);
+    CHECK_FALSE(unit->has_topology);
+    CHECK(unit->lane_count == 6);
+    REQUIRE(unit->lanes.size() == 6);
+    CHECK(unit->lanes[5].configured);
+    CHECK(unit->lanes[5].can.material_name == "PETG");
+    CHECK(unit->lanes[0].tools.empty());
+    CHECK(unit->lanes[5].tools.empty());
 }

@@ -710,6 +710,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebMediaController.hpp
     GUI/WebMediaController.cpp
     GUI/Widgets/AMSControl.cpp
+    GUI/Widgets/AMSTopology.cpp
+    GUI/Widgets/AMSTopology.hpp
+    GUI/Widgets/AMSTopologyDialog.cpp
+    GUI/Widgets/AMSTopologyDialog.hpp
+    GUI/Widgets/AMSFocusMap.cpp
+    GUI/Widgets/AMSFocusMap.hpp
     GUI/Widgets/AMSControl.hpp
     GUI/Widgets/AMSItem.cpp
     GUI/Widgets/AMSItem.hpp

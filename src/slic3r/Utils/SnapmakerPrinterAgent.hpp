@@ -20,8 +20,6 @@ public:
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
 
-    bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
-    FilamentSyncMode get_filament_sync_mode() const override;
     int command_start_camera(std::string dev_id) override;
     CameraStreamMode get_camera_stream_mode() const override { return CameraStreamMode::http_snapshot; }
     std::string get_camera_url() const override;
