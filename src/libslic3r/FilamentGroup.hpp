@@ -159,6 +159,10 @@ namespace Slic3r
         int max_restarts = 30;
     };
 
+    // The k-medoids budget every FilamentGroup starts with, which only a G-code comparison changes, and only while no
+    // slice is running.
+    ClusteringBudget& default_clustering_budget();
+
     class FilamentGroup
     {
         using MemoryedGroup = FilamentGroupUtils::MemoryedGroup;
@@ -197,7 +201,7 @@ namespace Slic3r
         FilamentGroupContext ctx;
         MemoryedGroupHeap m_memoryed_heap;
         std::vector<std::vector<int>> m_memoryed_groups;
-        ClusteringBudget m_clustering_budget;
+        ClusteringBudget m_clustering_budget = default_clustering_budget();
     public:
         std::optional<std::function<bool(int, std::vector<int>&)>> get_custom_seq;
     };
