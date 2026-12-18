@@ -80,6 +80,8 @@ struct OrcaDeviceCapabilities
     bool remote_dry       = false; // support_remote_dry
     bool air_purification = false; // support_air_purification, 1 or more
     bool tool_select      = false; // support_tool_select
+    bool files_batch      = false; // support_files_batch
+    bool history_delete   = false; // support_print_history_delete
     // The flags that offer a print's own options, each calibration at its level 0 to 2 (OPCP 07, Job options).
     bool timelapse                 = false; // support_timelapse
     int  bed_leveling              = 0;     // support_bed_leveling
@@ -143,6 +145,8 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
         return capabilities.air_purification;
     if (command == "print.select_extruder")
         return capabilities.tool_select;
+    if (command == "info.delete_print_history")
+        return capabilities.history_delete;
     return true;
 }
 
@@ -729,6 +733,8 @@ bool read_usable_manifest(const nlohmann::json& info, OrcaDeviceCapabilities& ca
             capabilities.pa_calibration            = read_level("support_pa_calibration");
             capabilities.nozzle_offset_calibration = read_level("support_nozzle_offset_calibration");
             read_bool(*flags_it, "support_tool_select", capabilities.tool_select);
+            read_bool(*flags_it, "support_files_batch", capabilities.files_batch);
+            read_bool(*flags_it, "support_print_history_delete", capabilities.history_delete);
         }
         if (const auto topology_it = caps_it->find("topology"); topology_it != caps_it->end() && topology_it->is_object()) {
             if (const auto units_it = topology_it->find("material_units"); units_it != topology_it->end() && units_it->is_array())
@@ -1165,6 +1171,10 @@ bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::st
             return capabilities.filament_mapping;
         if (feature == "project_file_mapping")
             return capabilities.project_file_mapping;
+        if (feature == "files_batch")
+            return capabilities.files_batch;
+        if (feature == "print_history_delete")
+            return capabilities.history_delete;
         return false;
     });
 }
@@ -2672,6 +2682,154 @@ bool OrcaPrinterAgent::parse_files_metadata_answer(const nlohmann::json& answer,
     return true;
 }
 
+namespace {
+
+constexpr std::size_t kFilesDeleteBatchMax  = 50;
+constexpr std::size_t kFilesMetadataBatchMax = 20;
+constexpr std::size_t kFilesBatchPathMax     = 512;
+constexpr std::size_t kFilesBatchBytesMax    = 48 * 1024;
+
+std::size_t files_batch_json_size(const std::string& path)
+{
+    const nlohmann::json value(path);
+    // The printer may count the string's UTF-8 bytes or its \u-escaped form; split by the larger.
+    return std::max(value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).size(),
+                    value.dump(-1, ' ', true, nlohmann::json::error_handler_t::replace).size());
+}
+
+bool files_batch_path_valid(const std::string& path)
+{
+    return !path.empty() && OPCP::utf8_length(path) <= kFilesBatchPathMax;
+}
+
+std::optional<nlohmann::json> wait_file_reply(const std::shared_ptr<OrcaFileCommandReplies>& replies, const std::string& sequence_id)
+{
+    return replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT);
+}
+
+void append_failed_paths(PrinterFileDeleteOutcome& outcome, const std::vector<std::string>& paths, int error)
+{
+    if (paths.empty())
+        return;
+    outcome.failed.insert(outcome.failed.end(), paths.begin(), paths.end());
+    if (outcome.result == 0)
+        outcome.result = error;
+}
+
+void append_failed_metadata(PrinterFileMetadataBatch& outcome, const std::vector<std::string>& paths, int error)
+{
+    for (const std::string& path : paths) {
+        PrinterFileMetadataEntry entry;
+        entry.path   = path;
+        entry.result = error;
+        outcome.results.push_back(std::move(entry));
+    }
+}
+
+} // namespace
+
+bool OrcaPrinterAgent::parse_files_metadata_batch_answer(const nlohmann::json& answer, PrinterFileMetadataBatch& outcome)
+{
+    outcome = PrinterFileMetadataBatch{};
+    if (!answer.is_object())
+        return false;
+    const FilesReplyClassification classification = classify_files_reply(answer);
+    if (classification.kind == FilesReplyKind::invalid)
+        return false;
+    outcome.request_result = BAMBU_NETWORK_SUCCESS;
+    outcome.result         = classification.kind == FilesReplyKind::success ? 0 : classification.code;
+    outcome.reason         = json_string(answer, "reason");
+
+    const auto results_it = answer.find("results");
+    if (results_it != answer.end()) {
+        if (!results_it->is_array())
+            return false;
+        for (const nlohmann::json& item : *results_it) {
+            if (!item.is_object())
+                return false;
+            const auto path_it = item.find("path");
+            const auto res_it  = item.find("result");
+            if (path_it == item.end() || !path_it->is_string() || res_it == item.end() || !res_it->is_number_integer())
+                return false;
+            const FilesReplyClassification entry_result = classify_files_reply(item);
+            if (entry_result.kind == FilesReplyKind::invalid)
+                return false;
+            PrinterFileMetadataEntry entry;
+            entry.path   = path_it->get<std::string>();
+            entry.result = entry_result.kind == FilesReplyKind::success ? 0 : entry_result.code;
+            entry.reason = json_string(item, "reason");
+            if (entry.result == 0)
+                parse_files_metadata_answer(item, entry.meta);
+            outcome.results.push_back(std::move(entry));
+        }
+    }
+    if (const auto deferred_it = answer.find("deferred"); deferred_it != answer.end()) {
+        if (!deferred_it->is_array())
+            return false;
+        for (const nlohmann::json& item : *deferred_it) {
+            if (!item.is_string())
+                return false;
+            outcome.deferred.push_back(item.get<std::string>());
+        }
+    }
+    return true;
+}
+
+bool OrcaPrinterAgent::parse_files_delete_batch_answer(const nlohmann::json& answer, const std::vector<std::string>& sent,
+                                                       PrinterFileDeleteOutcome& outcome)
+{
+    outcome = PrinterFileDeleteOutcome{};
+    if (!answer.is_object())
+        return false;
+    const FilesReplyClassification classification = classify_files_reply(answer);
+    if (classification.kind == FilesReplyKind::invalid)
+        return false;
+    outcome.answered = true;
+    outcome.result   = classification.kind == FilesReplyKind::success ? 0 : classification.code;
+    outcome.reason   = json_string(answer, "reason");
+
+    if (const auto failed_it = answer.find("failed"); failed_it != answer.end()) {
+        if (!failed_it->is_array())
+            return false;
+        for (const nlohmann::json& item : *failed_it) {
+            if (!item.is_string())
+                return false;
+            outcome.failed.push_back(item.get<std::string>());
+        }
+    }
+    if (!outcome.failed.empty()) {
+        // failed is the authority; a contradictory success result still leaves these entries.
+        if (outcome.result == 0)
+            outcome.result = -19;
+    } else if (classification.kind == FilesReplyKind::success) {
+        outcome.result = 0;
+    } else {
+        // A failure reply without failed deleted nothing.
+        outcome.failed = sent;
+    }
+    return true;
+}
+
+std::vector<std::vector<std::string>> OrcaPrinterAgent::split_files_batch(const std::vector<std::string>& paths, std::size_t max_entries)
+{
+    std::vector<std::vector<std::string>> batches;
+    std::vector<std::string>              current;
+    std::size_t                           bytes = 0;
+    for (const std::string& path : paths) {
+        const std::size_t size = files_batch_json_size(path);
+        if (!current.empty() && (current.size() >= max_entries || bytes + size > kFilesBatchBytesMax)) {
+            batches.push_back(std::move(current));
+            current.clear();
+            bytes = 0;
+        }
+        current.push_back(path);
+        bytes += size;
+    }
+    if (!current.empty())
+        batches.push_back(std::move(current));
+    return batches;
+}
+
 // Read the files.space answer: {"free_bytes": <uint64>}. A malformed answer, missing field or
 // negative/non-integer value is rejected so the upload fails closed rather than assuming the
 // printer has room.
@@ -3002,6 +3160,201 @@ int OrcaPrinterAgent::get_printer_file_metadata(const std::string& dev_id, const
     if (result != BAMBU_NETWORK_SUCCESS && callback)
         callback(result, {});
     return result;
+}
+
+bool OrcaPrinterAgent::supports_files_batch(const std::string& dev_id) const
+{
+    bool lan_live = false;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        lan_live = m_current_connection == LAN && m_lan_dev_id == dev_id;
+    }
+    return lan_live && read_capabilities(dev_id, [](const OrcaDeviceCapabilities& capabilities) { return capabilities.files_batch; });
+}
+
+int OrcaPrinterAgent::delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                           PrinterFileDeleteBatchFn callback)
+{
+    if (!supports_files_batch(dev_id))
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (paths.empty()) {
+        if (callback)
+            callback(PrinterFileDeleteOutcome{false, BAMBU_NETWORK_ERR_INVALID_HANDLE, {}, {}});
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+
+    std::vector<std::string> valid_paths, invalid_paths;
+    PrinterFileDeleteOutcome outcome;
+    for (const std::string& path : paths)
+        (files_batch_path_valid(path) ? valid_paths : invalid_paths).push_back(path);
+    append_failed_paths(outcome, invalid_paths, -19);
+    if (valid_paths.empty()) {
+        if (callback)
+            callback(outcome);
+        return outcome.result;
+    }
+
+    QueueOnMainFn queue;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        queue = queue_on_main_fn;
+    }
+
+    struct Batch
+    {
+        std::vector<std::string> paths;
+        std::string              sequence_id;
+    };
+    std::vector<Batch> sent;
+    for (std::vector<std::string>& batch_paths : split_files_batch(valid_paths, kFilesDeleteBatchMax)) {
+        const nlohmann::json fields{{"root", root_name(root)}, {"paths", batch_paths}};
+        std::string          sequence_id;
+        const int            sent_result = send_file_command(dev_id, "delete", fields, sequence_id);
+        if (sent_result != BAMBU_NETWORK_SUCCESS) {
+            append_failed_paths(outcome, batch_paths, sent_result);
+            continue;
+        }
+        sent.push_back({std::move(batch_paths), std::move(sequence_id)});
+    }
+    if (sent.empty()) {
+        if (callback)
+            callback(outcome);
+        return outcome.result != 0 ? outcome.result : BAMBU_NETWORK_SUCCESS;
+    }
+
+    std::thread([replies = m_file_replies, sent = std::move(sent), outcome = std::move(outcome), queue,
+                 callback = std::move(callback)]() mutable {
+        for (const Batch& batch : sent) {
+            const std::optional<nlohmann::json> reply = wait_file_reply(replies, batch.sequence_id);
+            if (!reply) {
+                append_failed_paths(outcome, batch.paths, BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+                continue;
+            }
+            PrinterFileDeleteOutcome batch_outcome;
+            if (!OrcaPrinterAgent::parse_files_delete_batch_answer(*reply, batch.paths, batch_outcome)) {
+                append_failed_paths(outcome, batch.paths, BAMBU_NETWORK_ERR_INVALID_RESULT);
+                continue;
+            }
+            outcome.answered = true;
+            outcome.failed.insert(outcome.failed.end(), batch_outcome.failed.begin(), batch_outcome.failed.end());
+            if (batch_outcome.result < 0 && outcome.result == 0)
+                outcome.result = batch_outcome.result;
+            if (outcome.reason.empty() && !batch_outcome.reason.empty())
+                outcome.reason = batch_outcome.reason;
+        }
+        if (outcome.failed.empty())
+            outcome.result = 0;
+        auto deliver = [callback = std::move(callback), outcome = std::move(outcome)]() mutable {
+            if (callback)
+                callback(outcome);
+        };
+        if (queue)
+            queue(std::move(deliver));
+        else
+            deliver();
+    }).detach();
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+int OrcaPrinterAgent::get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root,
+                                                      const std::vector<std::string>& paths, PrinterFileMetadataBatchFn callback)
+{
+    if (!supports_files_batch(dev_id))
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (paths.empty()) {
+        if (callback) {
+            PrinterFileMetadataBatch outcome;
+            outcome.request_result = BAMBU_NETWORK_ERR_INVALID_HANDLE;
+            callback(outcome);
+        }
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+
+    PrinterFileMetadataBatch outcome;
+    outcome.request_result   = BAMBU_NETWORK_SUCCESS;
+    std::vector<std::string> valid_paths, invalid_paths;
+    for (const std::string& path : paths)
+        (files_batch_path_valid(path) ? valid_paths : invalid_paths).push_back(path);
+    append_failed_metadata(outcome, invalid_paths, -19);
+    if (!invalid_paths.empty() && outcome.result == 0)
+        outcome.result = -19;
+    if (valid_paths.empty()) {
+        if (callback)
+            callback(outcome);
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+
+    QueueOnMainFn queue;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        queue = queue_on_main_fn;
+    }
+
+    struct Batch
+    {
+        std::vector<std::string> paths;
+        std::string              sequence_id;
+    };
+    std::vector<Batch> sent;
+    int                first_network_error = 0;
+    for (std::vector<std::string>& batch_paths : split_files_batch(valid_paths, kFilesMetadataBatchMax)) {
+        const nlohmann::json fields{{"root", root_name(root)}, {"paths", batch_paths}};
+        std::string          sequence_id;
+        const int            sent_result = send_file_command(dev_id, "metadata", fields, sequence_id);
+        if (sent_result != BAMBU_NETWORK_SUCCESS) {
+            append_failed_metadata(outcome, batch_paths, sent_result);
+            if (first_network_error == 0)
+                first_network_error = sent_result;
+            continue;
+        }
+        sent.push_back({std::move(batch_paths), std::move(sequence_id)});
+    }
+    if (sent.empty()) {
+        outcome.request_result = first_network_error != 0 ? first_network_error : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+        if (callback)
+            callback(outcome);
+        return outcome.request_result;
+    }
+
+    std::thread([replies = m_file_replies, sent = std::move(sent), outcome = std::move(outcome), first_network_error, queue,
+                 callback = std::move(callback)]() mutable {
+        bool usable_reply = false;
+        for (const Batch& batch : sent) {
+            const std::optional<nlohmann::json> reply = wait_file_reply(replies, batch.sequence_id);
+            if (!reply) {
+                append_failed_metadata(outcome, batch.paths, BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+                if (first_network_error == 0)
+                    first_network_error = BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+                continue;
+            }
+            PrinterFileMetadataBatch batch_outcome;
+            if (!OrcaPrinterAgent::parse_files_metadata_batch_answer(*reply, batch_outcome)) {
+                append_failed_metadata(outcome, batch.paths, BAMBU_NETWORK_ERR_INVALID_RESULT);
+                if (first_network_error == 0)
+                    first_network_error = BAMBU_NETWORK_ERR_INVALID_RESULT;
+                continue;
+            }
+            usable_reply = true;
+            for (PrinterFileMetadataEntry& entry : batch_outcome.results)
+                outcome.results.push_back(std::move(entry));
+            for (std::string& path : batch_outcome.deferred)
+                outcome.deferred.push_back(std::move(path));
+            if (batch_outcome.result < 0 && outcome.result == 0)
+                outcome.result = batch_outcome.result;
+            if (outcome.reason.empty() && !batch_outcome.reason.empty())
+                outcome.reason = batch_outcome.reason;
+        }
+        outcome.request_result = usable_reply || first_network_error == 0 ? BAMBU_NETWORK_SUCCESS : first_network_error;
+        auto deliver = [callback = std::move(callback), outcome = std::move(outcome)]() mutable {
+            if (callback)
+                callback(outcome);
+        };
+        if (queue)
+            queue(std::move(deliver));
+        else
+            deliver();
+    }).detach();
+    return BAMBU_NETWORK_SUCCESS;
 }
 
 PrinterFileChange OrcaPrinterAgent::read_file_change_reply(const std::optional<nlohmann::json>& reply)

@@ -29,10 +29,51 @@ json command(const char* ns, const std::string& name, int sequence_id)
 namespace info {
 json get_version(int sequence_id) { return command("info", "get_version", sequence_id); }
 
+json get_print_history(int sequence_id, const PrintHistoryQuery& query)
+{
+    json j = command("info", "get_print_history", sequence_id);
+    if (!query.filter.empty())
+        j["info"]["filter"] = query.filter;
+    if (!query.status.empty())
+        j["info"]["status"] = query.status;
+    if (query.since)
+        j["info"]["since"] = *query.since;
+    if (query.until)
+        j["info"]["until"] = *query.until;
+    if (query.offset > 0)
+        j["info"]["offset"] = query.offset;
+    j["info"]["limit"] = std::clamp(query.limit, 1, 50);
+    return j;
+}
+
 json get_print_history(int sequence_id, int limit)
 {
-    json j             = command("info", "get_print_history", sequence_id);
-    j["info"]["limit"] = std::clamp(limit, 1, 50);
+    PrintHistoryQuery query;
+    query.limit = limit;
+    return get_print_history(sequence_id, query);
+}
+
+json delete_print_history(int sequence_id, const std::vector<std::string>& ids)
+{
+    json j         = command("info", "delete_print_history", sequence_id);
+    j["info"]["ids"] = ids;
+    return j;
+}
+
+json delete_print_history_range(int sequence_id, std::optional<std::int64_t> since, std::optional<std::int64_t> until)
+{
+    json j = command("info", "delete_print_history", sequence_id);
+    if (since)
+        j["info"]["since"] = *since;
+    if (until)
+        j["info"]["until"] = *until;
+    return j;
+}
+
+json delete_print_history_all(int sequence_id)
+{
+    json j           = command("info", "delete_print_history", sequence_id);
+    j["info"]["all"] = true;
     return j;
 }
 } // namespace info
@@ -376,15 +417,40 @@ int tool_index(const json& id)
     return result.ec == std::errc{} && result.ptr == text.data() + text.size() && tool >= 0 ? tool : -1;
 }
 
-bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& truncated)
+std::size_t utf8_length(const std::string& text)
+{
+    std::size_t count = 0;
+    for (const unsigned char c : text)
+        if ((c & 0xC0) != 0x80)
+            ++count;
+    return count;
+}
+
+bool print_history_status_valid(const std::string& status)
+{
+    return status == "printing" || status == "paused" || status == "completed" || status == "cancelled" ||
+           status == "failed" || status == "interrupted";
+}
+
+bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& truncated, std::optional<std::int64_t>* total)
 {
     jobs.clear();
     truncated = false;
+    if (total)
+        *total = std::nullopt;
     if (!reply.is_object())
         return false;
     const auto jobs_it = reply.find("jobs");
     if (jobs_it == reply.end() || !jobs_it->is_array())
         return false;
+    if (total) {
+        const auto total_it = reply.find("total");
+        if (total_it != reply.end() && total_it->is_number_integer()) {
+            const std::int64_t value = total_it->get<std::int64_t>();
+            if (value >= 0)
+                *total = value;
+        }
+    }
     static const std::vector<std::string> statuses = {"printing", "paused", "completed", "cancelled", "failed", "interrupted"};
     const auto seconds = [](const json& job, const char* key) -> std::optional<std::int64_t> {
         const auto it = job.find(key);
@@ -401,7 +467,8 @@ bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& tr
         job.id     = id_it != item.end() && id_it->is_string() ? id_it->get<std::string>() : std::string();
         job.status = status_it != item.end() && status_it->is_string() ? status_it->get<std::string>() : std::string();
         const std::optional<std::int64_t> started = seconds(item, "started_time");
-        if (job.id.empty() || !started || std::find(statuses.begin(), statuses.end(), job.status) == statuses.end())
+        if (job.id.empty() || utf8_length(job.id) > 64 || !started ||
+            std::find(statuses.begin(), statuses.end(), job.status) == statuses.end())
             continue;
         job.started_time = *started;
         if (const auto name_it = item.find("file_name"); name_it != item.end() && name_it->is_string())
@@ -412,6 +479,37 @@ bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& tr
     }
     const auto truncated_it = reply.find("truncated");
     truncated               = truncated_it != reply.end() && truncated_it->is_boolean() && truncated_it->get<bool>();
+    return true;
+}
+
+bool read_print_history_delete(const json& reply, PrintHistoryDeleteOutcome& outcome)
+{
+    outcome = PrintHistoryDeleteOutcome{};
+    if (!reply.is_object())
+        return false;
+    const auto result_it = reply.find("result");
+    if (result_it == reply.end() || !result_it->is_number_integer())
+        return false;
+    outcome.result = reply_failure(reply);
+    if (const auto failed_it = reply.find("failed"); failed_it != reply.end()) {
+        if (!failed_it->is_array())
+            return false;
+        outcome.has_failed = true;
+        for (const json& item : *failed_it) {
+            if (!item.is_string())
+                return false;
+            outcome.failed.push_back(item.get<std::string>());
+        }
+    }
+    if (const auto deleted_it = reply.find("deleted"); deleted_it != reply.end()) {
+        if (!deleted_it->is_number_integer())
+            return false;
+        const std::int64_t value = deleted_it->get<std::int64_t>();
+        if (value >= 0)
+            outcome.deleted = value;
+    }
+    if (const auto reason_it = reply.find("reason"); reason_it != reply.end() && reason_it->is_string())
+        outcome.reason = reason_it->get<std::string>();
     return true;
 }
 

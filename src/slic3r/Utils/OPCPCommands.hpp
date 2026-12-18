@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -18,8 +19,27 @@ using json = nlohmann::json;
 
 namespace info {
 json get_version(int sequence_id);
+
+// The query of info.get_print_history (OPCP 05): the jobs matching each field given, newest
+// first, from `offset`, at most `limit`. An empty filter or status list matches every job.
+struct PrintHistoryQuery
+{
+    std::string              filter;
+    std::vector<std::string> status;
+    std::optional<std::int64_t> since;
+    std::optional<std::int64_t> until;
+    int offset = 0;
+    int limit  = 50;
+};
+
+json get_print_history(int sequence_id, const PrintHistoryQuery& query);
 // Asks for the newest `limit` jobs of the printer's print history, 1 to 50.
 json get_print_history(int sequence_id, int limit);
+
+// Delete jobs from the print history, by ids (1 to 50), by a started_time range, or all.
+json delete_print_history(int sequence_id, const std::vector<std::string>& ids);
+json delete_print_history_range(int sequence_id, std::optional<std::int64_t> since, std::optional<std::int64_t> until);
+json delete_print_history_all(int sequence_id);
 } // namespace info
 
 namespace pushing {
@@ -120,6 +140,9 @@ int reply_failure(const json& reply);
 // An OPCP tool id, "T3", as its tool index 3; -1 for anything else (OPCP 06, Topology).
 int tool_index(const json& id);
 
+// Number of characters in `text`: its UTF-8 code points, or the bytes of an invalid sequence.
+std::size_t utf8_length(const std::string& text);
+
 // One job of a printer's print history (OPCP 05, info.get_print_history). A value the printer sends as
 // null, because it does not know it or the job has not ended, is left empty.
 struct PrintJob
@@ -135,7 +158,29 @@ struct PrintJob
 
 // The jobs of a successful info.get_print_history reply, newest first as the printer lists them, and
 // whether the printer left older ones out. A job without an id, with a status the protocol does not
-// define or without a start time is left out. False for a reply without a jobs array.
-bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& truncated);
+// define or without a start time is left out. False for a reply without a jobs array. When `total`
+// is given it receives the reply's `total` (the number of matching jobs), or nullopt when the reply
+// carries none.
+bool read_print_history(const json& reply, std::vector<PrintJob>& jobs, bool& truncated,
+                        std::optional<std::int64_t>* total = nullptr);
+
+// A reply to info.delete_print_history: `result` is 0 on success and negative on failure;
+// `failed` holds the ids not known to be deleted (absent on a whole-request refusal and on
+// success), `deleted` the jobs a range or all deleted, and `reason` the printer's text.
+struct PrintHistoryDeleteOutcome
+{
+    int                         result   = 0;
+    bool                        has_failed = false;
+    std::vector<std::string>    failed;
+    std::optional<std::int64_t> deleted;
+    std::string                 reason;
+};
+
+// Reads a reply to info.delete_print_history. False when the reply is not an object or carries no
+// integer `result`.
+bool read_print_history_delete(const json& reply, PrintHistoryDeleteOutcome& outcome);
+
+// Whether `status` is one of the six statuses info.get_print_history defines.
+bool print_history_status_valid(const std::string& status);
 
 } // namespace Slic3r::OPCP

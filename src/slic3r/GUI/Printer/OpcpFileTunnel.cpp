@@ -277,6 +277,11 @@ Part picture_part(const std::string& path)
     };
 }
 
+std::string metadata_payload(const PrinterFileMetadata& meta)
+{
+    return json{{"estimated_time", meta.estimated_time}, {"filament_weight_total", meta.filament_weight}}.dump();
+}
+
 // A G-code file's metadata, in the fields of OPCP's `files.metadata` that a card shows:
 // PrinterFileSystem::ParseMetadata reads them.
 Part metadata_part(const std::string& path)
@@ -288,12 +293,69 @@ Part metadata_part(const std::string& path)
                 return;
             std::string payload;
             if (result == BAMBU_NETWORK_SUCCESS)
-                payload = json{{"estimated_time", meta.estimated_time}, {"filament_weight_total", meta.filament_weight}}.dump();
+                payload = metadata_payload(meta);
             answer({{"path", path}, {"size", payload.size()}, {"mimetype", "application/json"}}, std::move(payload));
         };
         if (state->agent->get_printer_file_metadata(state->dev_id, path, finish) != BAMBU_NETWORK_SUCCESS)
             finish(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {});
     };
+}
+
+// The metadata of several files in one files.metadata request when the printer accepts paths,
+// asking again for the entries it defers. Answers one part per file, in the order of `files`.
+struct ZipMetadata
+{
+    std::vector<std::string>                        files;
+    std::map<std::string, PrinterFileMetadataEntry> done;
+    int                                             attempts = 0;
+};
+constexpr int ZIP_METADATA_DEFERRED_ATTEMPTS = 8;
+
+void answer_zip_metadata(const State& state, std::uint32_t sequence, std::shared_ptr<ZipMetadata> metadata)
+{
+    if (state->stopped(sequence))
+        return;
+    for (const std::string& file : metadata->files) {
+        const auto it = metadata->done.find(file);
+        std::string payload;
+        if (it != metadata->done.end() && it->second.result == 0)
+            payload = metadata_payload(it->second.meta);
+        const bool last = &file == &metadata->files.back();
+        state->reply(frame(sequence, last ? FS::SUCCESS : FS::CONTINUE,
+                           {{"path", file}, {"size", payload.size()}, {"mimetype", "application/json"}}, payload));
+    }
+}
+
+void request_zip_metadata(const State& state, std::uint32_t sequence, std::shared_ptr<ZipMetadata> metadata,
+                          std::shared_ptr<const std::vector<std::string>> pending)
+{
+    if (pending->empty() || state->stopped(sequence)) {
+        answer_zip_metadata(state, sequence, metadata);
+        return;
+    }
+    const Once once = make_once();
+    auto       finish = [state, sequence, metadata, pending, once](const PrinterFileMetadataBatch& outcome) {
+        if (once->exchange(true))
+            return;
+        if (state->stopped(sequence))
+            return;
+        for (const PrinterFileMetadataEntry& entry : outcome.results)
+            if (std::find(metadata->files.begin(), metadata->files.end(), entry.path) != metadata->files.end())
+                metadata->done.emplace(entry.path, entry);
+        std::vector<std::string> deferred;
+        for (const std::string& path : outcome.deferred)
+            if (metadata->done.count(path) == 0 &&
+                std::find(deferred.begin(), deferred.end(), path) == deferred.end())
+                deferred.push_back(path);
+        if (!deferred.empty() && ++metadata->attempts < ZIP_METADATA_DEFERRED_ATTEMPTS)
+            request_zip_metadata(state, sequence, metadata, std::make_shared<std::vector<std::string>>(std::move(deferred)));
+        else
+            answer_zip_metadata(state, sequence, metadata);
+    };
+    const int sent = state->agent->get_printer_file_metadata_batch(
+        state->dev_id, PrinterFileRoot::GCodes, *pending, finish);
+    if (sent != BAMBU_NETWORK_SUCCESS)
+        finish(PrinterFileMetadataBatch{BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED});
 }
 
 // Parts of files: `<path>#thumbnail` is a file's picture. A request with `zip` asks for parts of a
@@ -307,6 +369,12 @@ void read_parts(const State& state, std::uint32_t sequence, const json& request)
         for (const std::string& part_path : string_list(request, "paths"))
             if (const std::string file = file_of(part_path); std::find(files.begin(), files.end(), file) == files.end())
                 files.push_back(file);
+        if (files.size() > 1 && state->agent->supports_files_batch(state->dev_id)) {
+            auto metadata = std::make_shared<ZipMetadata>();
+            metadata->files = files;
+            request_zip_metadata(state, sequence, metadata, std::make_shared<std::vector<std::string>>(files));
+            return;
+        }
         for (const std::string& file : files)
             parts->push_back(metadata_part(file));
     } else {
@@ -387,6 +455,61 @@ void delete_files(const State& state, std::uint32_t sequence, std::shared_ptr<co
         next(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
 }
 
+// Deletes several files in files.delete requests with `paths`, grouping by root since one request
+// names one root, and answers once with the first failure. A path not in `failed` was deleted or
+// was already gone, so its card is dropped.
+using DeleteGroup = std::pair<PrinterFileRoot, std::vector<std::string>>;
+struct DeleteBatch
+{
+    State                             state;
+    std::uint32_t                     sequence = 0;
+    std::vector<DeleteGroup>          groups;
+};
+void delete_next_group(const std::shared_ptr<DeleteBatch>& batch, std::size_t index, int failure)
+{
+    if (index == batch->groups.size() || batch->state->stopped(batch->sequence)) {
+        batch->state->reply(frame(batch->sequence, failure, json::object()));
+        return;
+    }
+    const DeleteGroup& group = batch->groups[index];
+    const Once         once  = make_once();
+    auto               next  = [batch, index, failure, once](const PrinterFileDeleteOutcome& outcome) {
+        if (once->exchange(true))
+            return;
+        if (batch->state->stopped(batch->sequence))
+            return;
+        std::set<std::string> failed(outcome.failed.begin(), outcome.failed.end());
+        {
+            std::lock_guard<std::mutex> lock(batch->state->mutex);
+            for (const std::string& path : batch->groups[index].second)
+                if (failed.count(path) == 0)
+                    batch->state->files.erase(path);
+        }
+        const int result = outcome.failed.empty() && outcome.result == 0 ? FS::SUCCESS : FS::ERROR_PIPE;
+        delete_next_group(batch, index + 1, failure ? failure : result);
+    };
+    if (batch->state->agent->delete_printer_files(batch->state->dev_id, group.first, group.second, next) != BAMBU_NETWORK_SUCCESS)
+        next(PrinterFileDeleteOutcome{false, BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {}, group.second});
+}
+void delete_files_batched(const State& state, std::uint32_t sequence, std::shared_ptr<const std::vector<std::string>> paths)
+{
+    auto batch = std::make_shared<DeleteBatch>();
+    batch->state    = state;
+    batch->sequence = sequence;
+    for (const std::string& path : *paths) {
+        const PrinterFileRoot root = state->find(path).root;
+        auto                 it   = std::find_if(batch->groups.begin(), batch->groups.end(),
+                                                 [root](const DeleteGroup& group) { return group.first == root; });
+        if (it == batch->groups.end()) {
+            batch->groups.push_back({root, {path}});
+            it = std::prev(batch->groups.end());
+        } else {
+            it->second.push_back(path);
+        }
+    }
+    delete_next_group(batch, 0, FS::SUCCESS);
+}
+
 void cancel_tasks(const State& state, std::uint32_t sequence, const json& request)
 {
     json tasks = json::array();
@@ -431,7 +554,10 @@ void OpcpFileTunnel::send_message(const std::string& message)
         case FS::FILE_DOWNLOAD: download_file(m_state, sequence, request); break;
         case FS::FILE_DEL: {
             auto paths = std::make_shared<std::vector<std::string>>(string_list(request, "paths"));
-            delete_files(m_state, sequence, paths, 0, FS::SUCCESS);
+            if (paths->size() > 1 && m_state->agent->supports_files_batch(m_state->dev_id))
+                delete_files_batched(m_state, sequence, paths);
+            else
+                delete_files(m_state, sequence, paths, 0, FS::SUCCESS);
             break;
         }
         case FS::TASK_CANCEL: cancel_tasks(m_state, sequence, request); break;

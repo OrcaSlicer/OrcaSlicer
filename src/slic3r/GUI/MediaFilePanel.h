@@ -34,7 +34,9 @@ class Button;
 class SwitchButton;
 class Label;
 class StaticBox;
+class TextInput;
 class PrinterFileSystem;
+class wxCheckBox;
 class wxDataViewListCtrl;
 
 namespace Slic3r {
@@ -92,9 +94,18 @@ private:
     void updateRoom(MachineObject* obj);
 
     // The History view of an OPCP printer, beside its videos and models.
+    MachineObject* selectedHistoryObject(bool require_delete) const;
+    void           showHistoryMessage(const wxString& message);
     void showHistory(bool show);
+    void applyHistoryFilters();
+    bool readHistoryDates(std::optional<std::int64_t>& since, std::optional<std::int64_t>& until);
     void requestHistory();
+    void requestMoreHistory();
+    void deleteHistorySelected();
+    void deleteHistoryRange();
+    void deleteHistoryAll();
     void updateHistory(MachineObject* obj);
+    void updateHistoryControls(MachineObject* obj);
 
     // Shows the OPCP printer's folder bar, New folder and the cards' Move and Delete folder where its
     // model view offers them.
@@ -137,9 +148,26 @@ private:
     ::Label  *m_history_status = nullptr;
     wxDataViewListCtrl *m_history_list = nullptr;
     bool      m_history_shown = false;
+    // The query the view sends, and the jobs whose rows are shown, in row order.
+    OPCP::info::PrintHistoryQuery           m_history_query;
+    std::vector<std::string>          m_history_job_ids;
     // The printer's history state and update count the view shows.
     MachineObject::PrintHistoryState m_history_view_state   = MachineObject::PrintHistoryState::None;
     int                              m_history_view_updates = -1;
+    MachineObject::PrintHistoryDeleteState m_history_delete_view_state   = MachineObject::PrintHistoryDeleteState::None;
+    int                                    m_history_delete_view_updates = -1;
+    wxString                               m_history_delete_message;
+    // The history's search, date range, status and deletion controls.
+    ::TextInput*              m_history_filter = nullptr;
+    ::TextInput*              m_history_since  = nullptr;
+    ::TextInput*              m_history_until  = nullptr;
+    ::Button*                 m_history_apply  = nullptr;
+    ::Button*                 m_history_more   = nullptr;
+    ::Button*                 m_history_delete_selected = nullptr;
+    ::Button*                 m_history_delete_range    = nullptr;
+    ::Button*                 m_history_delete_all      = nullptr;
+    std::vector<wxCheckBox*>  m_history_status_checks;
+    std::vector<std::string>  m_history_status_values;
 
     // The folder of the model view: the folder shown, and the way up.
     ::StaticBox *m_folder_panel      = nullptr;

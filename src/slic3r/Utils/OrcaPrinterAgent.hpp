@@ -56,7 +56,12 @@ public:
     int read_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, std::uint64_t size,
                           PrinterFileChunkFn chunk, PrinterFileReadFn done) override;
     int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback) override;
+    bool supports_files_batch(const std::string& dev_id) const override;
+    int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                             PrinterFileDeleteBatchFn callback) override;
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback) override;
+    int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                        PrinterFileMetadataBatchFn callback) override;
     int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback) override;
     int move_printer_file(const std::string& dev_id, const std::string& path, const std::string& to, PrinterFileChangeFn callback) override;
     int make_printer_directory(const std::string& dev_id, const std::string& path, PrinterFileChangeFn callback) override;
@@ -258,6 +263,23 @@ protected:
     // Pure files.metadata answer parser. Missing or non-numeric values count as 0; returns
     // false for an answer that is not a JSON object. protected static for the Probe.
     static bool parse_files_metadata_answer(const nlohmann::json& answer, PrinterFileMetadata& meta);
+
+    // Pure files.metadata answer parser for a request with `paths` (OPCP 07, Metadata of several
+    // files): fills `outcome` with `request_result`, the reply's top-level result, `results` and
+    // `deferred`. False when the reply is not an object or carries no integer result.
+    // protected static for the Probe.
+    static bool parse_files_metadata_batch_answer(const nlohmann::json& answer, PrinterFileMetadataBatch& outcome);
+
+    // Pure files.delete answer parser for a request with `paths` (OPCP 07, Deleting several
+    // files): fills `outcome` from the reply and from the entries `sent` (a failure reply without
+    // `failed` deleted nothing, so all entries are failed). False when the reply is malformed.
+    // protected static for the Probe.
+    static bool parse_files_delete_batch_answer(const nlohmann::json& answer, const std::vector<std::string>& sent,
+                                                PrinterFileDeleteOutcome& outcome);
+
+    // Splits `paths` into requests that stay within the protocol's limits: at most `max_entries`
+    // and 48 KiB of entries written as JSON strings. protected static for the Probe.
+    static std::vector<std::vector<std::string>> split_files_batch(const std::vector<std::string>& paths, std::size_t max_entries);
 
     // Pure reader of the reply to files.move, files.mkdir or files.rmdir, or nullopt when none came:
     // the printer's result and reason; a reply without an integer result is malformed, and without
