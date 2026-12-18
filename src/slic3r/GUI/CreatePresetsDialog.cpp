@@ -3036,6 +3036,11 @@ wxWindow *CreatePrinterPresetDialog::create_page2_dialog_buttons(wxWindow *paren
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << " bisic info is not rewritten, may be printer_model, printer_variant, or nozzle_diameter";
         }
         preset_bundle->printers.save_current_preset(printer_preset_name, true, false, m_printer_preset);
+        // Orca: the preset is a nozzle size of the user printer named by its model, which a first
+        // nozzle size makes. A nozzle size added to a built-in printer stays a preset of its own.
+        if (const std::vector<std::string> system_models = preset_bundle->printers.system_printer_models();
+            std::find(system_models.begin(), system_models.end(), printer_model_name) == system_models.end())
+            preset_bundle->printers.add_preset_to_user_printer(printer_preset_name, printer_model_name);
         preset_bundle->update_compatible(PresetSelectCompatibleType::Always);
         EndModal(wxID_OK);
 
@@ -4029,11 +4034,21 @@ void ExportConfigsDialog::select_curr_radiobox(std::vector<std::pair<RadioBox *,
     update_include_bed_assets_enabled();
 }
 
+// Orca: a folder for the copies PrinterPresetCollection::standalone_file() writes, removed with the guard.
+struct StandaloneFileDir
+{
+    boost::filesystem::path path = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("orca-export-%%%%-%%%%");
+    StandaloneFileDir() { boost::filesystem::create_directories(path); }
+    ~StandaloneFileDir() { boost::system::error_code ec; boost::filesystem::remove_all(path, ec); }
+    std::string file_of(const Preset &preset) const { return wxGetApp().preset_bundle->printers.standalone_file(preset, path.string()); }
+};
+
 ExportConfigsDialog::ExportCase ExportConfigsDialog::archive_preset_bundle_to_file(const wxString &path, bool include_bed_assets)
 {
     std::string export_path = initial_file_path(path, "");
     if (export_path.empty() || "initial_failed" == export_path) return ExportCase::EXPORT_CANCEL;
     BOOST_LOG_TRIVIAL(info) << "Export printer preset bundle";
+    const StandaloneFileDir standalone_dir;
 
     for (std::pair<::CheckBox *, Preset *> checkbox_preset : m_preset) {
         if (checkbox_preset.first->GetValue()) {
@@ -4063,7 +4078,7 @@ ExportConfigsDialog::ExportCase ExportConfigsDialog::archive_preset_bundle_to_fi
                 return ExportCase::INITIALIZE_FAIL;
             }
 
-            boost::filesystem::path printer_file_path      = boost::filesystem::path(printer_preset->file);
+            boost::filesystem::path printer_file_path      = boost::filesystem::path(standalone_dir.file_of(*printer_preset));
             std::string             preset_path       = printer_file_path.make_preferred().string();
             if (preset_path.empty()) {
                 BOOST_LOG_TRIVIAL(info) << "Export printer preset: " << printer_preset->name << " skip because of the preset file path is empty.";
@@ -4253,6 +4268,7 @@ ExportConfigsDialog::ExportCase ExportConfigsDialog::archive_filament_bundle_to_
 ExportConfigsDialog::ExportCase ExportConfigsDialog::archive_printer_preset_to_file(const wxString &path)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << "start exprot printer presets";
+    const StandaloneFileDir standalone_dir;
     std::string export_file = "Printer presets.zip";
     export_file             = initial_file_name(path, export_file);
     if (export_file.empty() || "initial_failed" == export_file) return ExportCase::EXPORT_CANCEL;
@@ -4262,7 +4278,7 @@ ExportConfigsDialog::ExportCase ExportConfigsDialog::archive_printer_preset_to_f
     for (std::pair<::CheckBox *, Preset *> checkbox_preset : m_preset) {
         if (checkbox_preset.first->GetValue()) {
             Preset *    printer_preset = checkbox_preset.second;
-            std::string preset_path    = boost::filesystem::path(printer_preset->file).make_preferred().string();
+            std::string preset_path    = boost::filesystem::path(standalone_dir.file_of(*printer_preset)).make_preferred().string();
             if (preset_path.empty()) {
                 BOOST_LOG_TRIVIAL(info) << "Export printer preset: " << printer_preset->name << " skip because of the preset file path is empty.";
                 continue;

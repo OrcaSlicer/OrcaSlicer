@@ -216,8 +216,8 @@ a code above the top layer.
 |---|---|---|
 | `preset_list` | Printer, process or filament presets, each with what it is and whether it is selected | `type`: printer, process, filament; `query`, `source`, `vendor`, `printer`, `filament_type`; `include_incompatible`, `include_uninstalled` |
 | `preset_select` | Select a preset, as its selector does; a filament for a slot | `type`, `name`; `filament_slot`; `preset_changes`: transfer, discard |
-| `preset_save` | Save the preset being edited, with its unsaved changes, under a name, as the tab's Save does | `type`, `name`; `filament_slot`, `overwrite`, `inside_project`, `detach` |
-| `preset_delete` | Delete a user preset or one inside the project, its file and its cloud copy | `type`, `name`; `delete_attached` |
+| `preset_save` | Save the preset being edited, with its unsaved changes, under a name, as the tab's Save does | `type`, `name`; `filament_slot`, `scope`, `overwrite`, `inside_project`, `detach` |
+| `preset_delete` | Delete a user preset or one inside the project, its file and its cloud copy | `type`, `name`; `scope`, `delete_attached` |
 | `settings_list` | Every setting of a type: the edited preset's, a saved one's or a slot's; or those an object, a part or a height range takes | `type`: process, printer, filament, object, region; `preset`, `filament_slot`, `where` |
 | `settings_list_pages` | The pages of a type's settings tab and the groups on each, with how many settings each holds: the places `settings_list` takes as `where` | `type`: process, printer, filament, object, region |
 | `settings_get` | The settings named, with what each does; or what an object, a part or a height range overrides, and where each value comes from | `keys`, `compare`; `type`; `target`: global, object, part, height_range |
@@ -250,6 +250,14 @@ printer preset while a physical printer is selected, whose Delete only takes the
 `preset_save` of a printer preset points the selected physical printer at the new preset, as the dialog's default
 does. `preset_select` of a printer the selectors hid also shows its model's default filaments when no shown filament
 suits it, so the switch lands on one of them.
+
+A user printer keeps the machine's settings once for all of its nozzle sizes and each size's in a preset
+([user-printer-presets.md](user-printer-presets.md)). `scope` on `settings_set`, `preset_save` and `preset_delete`
+is the Printer settings' Nozzle/Printer switch: `nozzle` (default) acts on the selected size's preset, `printer` on
+the printer. `preset_save`'s `name` names what the scope saves, so a call without `scope` saves a preset of the
+name it gives. While the switch is on the printer, `settings_get` without `preset` reads the printer's values, also
+of what the selected size sets itself. `settings_get`'s `compare: ":parent"` and `settings_set`'s `reset_to: "parent"` take the system
+preset the printer preset inherits from in both scopes, not the printer-wide value.
 
 ### Filaments
 
