@@ -87,6 +87,12 @@ double overhang_speed_supported_limit(const DynamicPrintConfig& config, double n
 // outer wall speed as the wall speed. A column the settings do not have takes their first.
 std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, size_t column, double supported_limit);
 
+// The curve Reset to defaults loads: that of overhang_speed_curve_from_config() with the five overhang speeds of parent
+// and the other settings of config, so that a range at the wall speed, or a speed in %, follows the variant's own wall
+// speed, and the curve ends at its own bridge speed.
+std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const DynamicPrintConfig& parent,
+                                         size_t column, double supported_limit);
+
 // The editing rules of one nozzle variant's curve. Its rows start with the point at 0% overhang, which shows the wall
 // speed: 100 in %, wall_speed in mm/s. That point is locked and is not saved.
 class OverhangSpeedModel : public CurveModel
