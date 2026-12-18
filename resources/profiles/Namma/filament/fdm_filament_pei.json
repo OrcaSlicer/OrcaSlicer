@@ -1,0 +1,67 @@
+{
+	"type": "filament",
+	"name": "fdm_filament_pei",
+	"inherits": "fdm_filament_common",
+	"from": "system",
+	"instantiation": "false",
+	"default_filament_colour": [
+		"#FFB300"
+	],
+	"filament_notes": [
+		"N-PEI 9085"
+	],
+	"filament_type": [
+		"PEI"
+	],
+	"filament_max_volumetric_speed": [
+		"5.4"
+	],
+	"filament_density": [
+		"1.28"
+	],
+	"temperature_vitrification": [
+		"181"
+	],
+	"chamber_temperature": [
+		"90"
+	],
+	"chamber_minimal_temperature": [
+		"90"
+	],
+	"idle_temperature": [
+		"335"
+	],
+	"nozzle_temperature_range_low": [
+		"340"
+	],
+	"nozzle_temperature_range_high": [
+		"370"
+	],
+	"nozzle_temperature_initial_layer": [
+		"360"
+	],
+	"nozzle_temperature": [
+		"360"
+	],
+	"hot_plate_temp_initial_layer": [
+		"160"
+	],
+	"hot_plate_temp": [
+		"160"
+	],
+	"fan_min_speed": [
+		"0"
+	],
+	"fan_max_speed": [
+		"0"
+	],
+	"overhang_fan_speed": [
+		"0"
+	],
+	"additional_cooling_fan_speed": [
+		"70"
+	],
+	"filament_flow_ratio": [
+		"0.96"
+	]
+}

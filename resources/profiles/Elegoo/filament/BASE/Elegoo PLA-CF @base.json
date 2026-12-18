@@ -7,5 +7,11 @@
 	"instantiation": "false",
 	"filament_type": [
 		"PLA-CF"
+	],
+	"filament_density": [
+		"1.24"
+	],
+	"nozzle_temperature_range_low": [
+		"210"
 	]
 }

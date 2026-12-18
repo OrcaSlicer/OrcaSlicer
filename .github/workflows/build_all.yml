@@ -266,7 +266,10 @@ jobs:
   # system process/filament whose templates no printer's own slice reaches, so
   # every custom g-code and filename_format shipped is expanded (names in {if}
   # branches not taken included) - catches slicing regressions the static
-  # profile checks and unit tests can't see.
+  # profile checks and unit tests can't see. The cube slices group at most
+  # two filaments onto nozzles, and none on a multi-nozzle Bambu printer, so
+  # --grouping also slices multi-material prints, most of them on
+  # multi-nozzle printers.
   # Profile-only PRs are covered by check_profiles.yml's nightly binary; this
   # covers src/engine PRs with the PR-built binary.
   # The G-code is kept and fingerprinted (scripts/gcode_fingerprint.py), and the
@@ -297,7 +300,7 @@ jobs:
           ORCA_SOURCE_DATE_EPOCH: 1000000000
         run: |
           chmod +x validator-bin/OrcaSlicer_profile_validator
-          ./validator-bin/OrcaSlicer_profile_validator -p "${{ github.workspace }}/resources/profiles" -s -l 2 -o "${{ runner.temp }}/sliced-gcode"
+          ./validator-bin/OrcaSlicer_profile_validator -p "${{ github.workspace }}/resources/profiles" -s --grouping -l 2 -o "${{ runner.temp }}/sliced-gcode"
       # The fingerprints are for comparing builds, not a check: none of the
       # steps below may fail the job.
       - name: Fingerprint the sliced G-code
