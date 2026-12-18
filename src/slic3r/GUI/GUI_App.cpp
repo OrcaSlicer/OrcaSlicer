@@ -4884,14 +4884,22 @@ void GUI_App::select_machine(const std::string& agent_id)
     // Generate dev_id from host and port
     std::string dev_id = MachineObject::dev_id_from_address(print_host, port);
 
-    // Check if already exists by dev_id
+    // Check if already exists by dev_id. A removed entry is not a match: it should not come back
+    // until the user binds it again or a scan finds it.
     MachineObject* existing = m_device_manager->get_local_machine(dev_id);
+    bool           removed  = existing && existing->is_access_revoked();
+    if (removed)
+        existing = nullptr;
 
     // If not found by dev_id, search by full_addr
     if (!existing) {
         auto local_machines = m_device_manager->get_local_machinelist();
         for (auto& [id, machine] : local_machines) {
             if (machine && machine->get_dev_ip() == dev_id) {
+                if (machine->is_access_revoked()) {
+                    removed = true;
+                    continue;
+                }
                 existing = machine;
                 break;
             }
@@ -4902,6 +4910,23 @@ void GUI_App::select_machine(const std::string& agent_id)
     // type must be that id, not the model name. A model no vendor profile lists has no id; the
     // dialog accepts any printer then, and the name stays.
     const std::string model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
+
+    // An agent that scans the LAN connects only to a printer it has already found: a print_host
+    // alone is not a printer. A printer the user removed is not brought back by its preset either.
+    // Keep a selected printer, or restore the last selected one; otherwise let the user connect
+    // on the Device page.
+    if (!existing) {
+        const auto preset_agent = NetworkAgentFactory::find_cached_printer_agent(agent_id);
+        if (removed || (preset_agent && preset_agent->discovers_on_lan())) {
+            BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << (removed ? ": removed printer at " : ": no printer found at ")
+                                    << dev_id << " for agent " << agent_id;
+            const std::string previous = m_device_manager->get_user_last_machine();
+            if (!m_device_manager->get_selected_machine() && !previous.empty() &&
+                m_device_manager->get_selectable_machine_list().count(previous) != 0)
+                select_dev(previous);
+            return;
+        }
+    }
 
     // If machine doesn't exist, create it first. The Orca agent never connects, so an entry saved
     // under it holds no binding; re-insert it for the active agent, whose machine list can't see
@@ -4933,7 +4958,7 @@ void GUI_App::select_machine(const std::string& agent_id)
     }
     m_device_manager->migrate_local_machine_model(*existing, agent_id, preset.config.opt_string("printer_model"), model_id);
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
-    select_dev(dev_id);
+    select_dev(existing->get_dev_id());
 }
 
 bool GUI_App::dark_mode()

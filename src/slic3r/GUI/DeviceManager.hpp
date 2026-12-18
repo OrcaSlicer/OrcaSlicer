@@ -282,6 +282,8 @@ public:
 
     /*access code*/
     bool has_access_right() const;
+    bool is_access_revoked() const { return m_access_revoked; }
+    void clear_access_revocation() { m_access_revoked = false; }
     void revoke_access();
     std::string get_access_code() const;
     void set_access_code(std::string code, bool only_refresh = true);

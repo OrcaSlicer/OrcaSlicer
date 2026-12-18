@@ -2268,6 +2268,7 @@ void SyncAmsInfoDialog::update_user_printer()
         MachineObject *mobj = elem.second;
 
         /* do not show printer bind state is empty */
+        if (mobj->is_access_revoked()) continue;
         if (!mobj->is_avaliable()) continue;
         if (!mobj->is_online()) continue;
         if (!mobj->is_lan_mode_printer()) continue;

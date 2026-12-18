@@ -136,9 +136,18 @@ protected:
     void doRender(wxDC &dc);
     // Width reserved at the right edge for the selected checkmark, 0 when not selected.
     int selected_check_width() const;
+    bool can_unbind() const
+    {
+        return m_is_my_devices && m_show_bind && m_bind_state == ALLOW_UNBIND &&
+               (m_usable || (m_info && m_info->is_lan_mode_printer()));
+    }
     void on_mouse_enter(wxMouseEvent &evt);
     void on_mouse_leave(wxMouseEvent &evt);
     void on_mouse_left_up(wxMouseEvent &evt);
+    void on_unbind_machine(wxCommandEvent &evt);
+    void on_connect_lan_print(wxCommandEvent &evt);
+    void on_bind_machine(wxCommandEvent &evt);
+    void on_edit_printer_name(wxCommandEvent &evt);
 };
 
 class MachinePanel

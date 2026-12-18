@@ -104,11 +104,16 @@ access code for Moonraker) differs from the one last applied, so editing other p
 or loading a plugin never replaces a printer picked on the Device page. A preset with no host resets the
 target last applied, and a printer reconnected at startup counts the preset's host as applied. With
 nothing connected, a preset change installs the preset's agent and selects its printer as it does with
-the setting off. The host connects through the preset's agent, unless another agent already owns its
-`dev_id`, in which case it keeps that owner; a record owned by the Orca agent, which never connects, is
-re-inserted under the preset's agent. A printer added by IP address is detected through, and recorded
-under, the preset's agent. If the live agent has been unregistered (a plugin unloaded), the preset
-change tears the connection down and installs the preset's agent.
+the setting off. An agent that connects to the host the preset names (the Moonraker family) creates a
+record for that host through the preset's agent, unless another agent already owns its `dev_id`, in
+which case it keeps that owner; a record owned by the Orca agent, which never connects, is re-inserted
+under the preset's agent. An agent that scans the LAN (the Orca agent and a Python agent that opts in)
+never creates a record from `print_host`: it selects the saved or discovered printer already known at
+that address and, when there is none, keeps a selected printer or restores the last selected one under
+the agent, otherwise leaving the selection alone for the user to connect on the Device page. A printer
+added by IP address is detected through, and recorded under, the preset's agent. If the live agent has
+been unregistered (a plugin unloaded), the preset change tears the connection down and installs the
+preset's agent.
 
 ### Startup reconnect
 
@@ -535,7 +540,10 @@ The printer picker lists every agent's printers: the active agent's first, then 
 registration order. Only the active agent's printers can be selected; the others carry a hint to select
 a matching preset. A discovered LAN printer is listed among the other devices, locked, until the user
 enters its access code, and among the user's own devices afterwards. A discovered device is listed only
-while its `bind_state` is `free`.
+while its `bind_state` is `free`. A LAN printer of the user's own is listed while offline too and can be
+removed: removal erases its saved record and hides it from both lists until the user binds it again or a
+discovery finds it anew. A printer removed while its preset still names its `print_host` is not recreated
+by that preset in the same session.
 
 ### The discovery record
 
