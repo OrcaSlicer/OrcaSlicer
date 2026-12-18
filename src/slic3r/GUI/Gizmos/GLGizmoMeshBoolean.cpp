@@ -911,12 +911,8 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
 
     int operation_mode = int(m_operation_mode);
-    if (m_imgui->multi_switch("##boolean_mode", labels, operation_mode, max_tab_width)) {
-        set_mode(operation_mode == 0 ? MeshBooleanOperation::Union
-               : operation_mode == 1 ? MeshBooleanOperation::Difference
-               : operation_mode == 2 ? MeshBooleanOperation::Intersection
-               : MeshBooleanOperation::Union);
-    }
+    if (m_imgui->multi_switch("##boolean_mode", labels, operation_mode, max_tab_width))
+        set_mode(MeshBooleanOperation(operation_mode));
     const float wrap_width = ImGui::GetItemRectSize().x;
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
