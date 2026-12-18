@@ -3,11 +3,23 @@
 #include <string>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/ConfigValueFormatter.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
+
+TEST_CASE("Comparing printer presets shows missing extruder offsets as undefined", "[ConfigValueFormatter][Regression]")
+{
+    DynamicPrintConfig config;
+    config.set_key_value("extruder_offset", new ConfigOptionPoints());
+    CHECK(get_string_value("extruder_offset#0", config) == "Undefined");
+
+    config.set_key_value("extruder_offset", new ConfigOptionPoints{Vec2d(3, 4)});
+    CHECK(get_string_value("extruder_offset#0", config).utf8_string() == "[3,4]");
+    CHECK(get_string_value("extruder_offset#1", config) == "Undefined");
+}
 
 TEST_CASE("An enum vector index past the end of the vector reads as undefined", "[ConfigValueFormatter][Regression]")
 {
