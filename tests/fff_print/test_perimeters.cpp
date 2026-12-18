@@ -1220,6 +1220,39 @@ TEST_CASE("Only one wall on top surfaces keeps the top fill off an inner wall wi
     CHECK(inner_wall_over_top_fill(*top) < 1.0);
 }
 
+TEST_CASE("A sparse infill modifier keeps top fill off rerouted inner walls", "[Perimeters][Regression]")
+{
+    const DynamicPrintConfig config = rerouted_walls_config("classic");
+    Print print;
+    Model model;
+    base_with_blocks(print, model, config,
+                     { { { 10., 5. }, { 18., 15. } }, { { 20., 5. }, { 28., 15. } } });
+    TriangleMesh modifier = make_cube(20., 20., 6.);
+    model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+        ->config.set_key_value("sparse_infill_density", new ConfigOptionPercent(60.));
+    print.apply(model, config);
+    print.process();
+
+    const Layer *top = layer_at(print, ledge_z);
+    REQUIRE(top != nullptr);
+    REQUIRE(std::count_if(top->regions().begin(), top->regions().end(), [](const LayerRegion *region) {
+        return !region->fill_expolygons.empty();
+    }) > 1);
+    REQUIRE(top_fill_length(*top) > 0.);
+    REQUIRE(inner_wall_length(*top) > 0.);
+    Polygons fill;
+    for (const LayerRegion *region : top->regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (is_top_surface(entity->role()))
+                append(fill, entity->polygons_covered_by_width());
+    double overlap = 0.;
+    for (const LayerRegion *region : top->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (is_internal_perimeter(entity->role()))
+                overlap += total_length(intersection_pl(entity->as_polylines(), fill));
+    CHECK(unscale<double>(overlap) < 1.0);
+}
+
 // The numbers of the Orca Tolerance Test leave slivers of sparse infill under them that the top surface's gap closing
 // covers but its expansion never reaches. They were printed as solid infill inside the top surface, and the concentric
 // top fill circled them.
