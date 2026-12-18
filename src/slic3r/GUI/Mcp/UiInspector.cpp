@@ -1009,7 +1009,7 @@ std::string covered_by(GLCanvas3D& canvas, const wxPoint& pixel, const std::stri
     ImGuiWindow*        cover = hit != nullptr ? hit : own.empty() && g.OpenPopupStack.Size > 0 ? g.OpenPopupStack.back().Window : nullptr;
     if (cover == nullptr)
         return {};
-    return imgui_window_description(cover->RootWindow->Name, imgui->recorded_texts(&canvas));
+    return imgui_window_description(cover->RootWindow->Name, imgui->recorded_texts(&canvas), imgui->recorded_items(&canvas));
 }
 
 // The camera `canvas` was last drawn with.
@@ -2289,10 +2289,19 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
         node.ref = "-";
         nodes.push_back(std::move(node));
     };
+    // The name the code gave a window (a popup's), else its ImGui name's label.
+    auto window_label = [&](const std::string& window) {
+        for (const Entry& e : entries[window]) {
+            const std::string& named = e.item < 0 ? texts[e.text].window_name : items[std::size_t(e.item)].window_name;
+            if (!named.empty())
+                return named;
+        }
+        return imgui_window_label(window);
+    };
     for (const std::string& window : windows) {
         UiNode header;
         header.kind  = "imgui_window";
-        header.label = imgui_window_label(window);
+        header.label = window_label(window);
         header.depth = depth;
         // A child window is "<parent>/<name>_<8 hex digits>"; its name says which part of the panel it is.
         if (const auto slash = window.rfind('/'); slash != std::string::npos) {
@@ -2342,6 +2351,7 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
             node.name  = name == node.label ? std::string() : name;
             node.value = imgui_value(item);
             node.focused = item.focused;
+            node.enabled = !item.disabled;
             if (item.flags & ImGuiItemStatusFlags_Checkable)
                 node.checked = (item.flags & ImGuiItemStatusFlags_Checked) ? 1 : 0;
             if ((node.cls == "slider" || node.cls == "drag") && (item.flags & ImGuiItemStatusFlags_Inputable) == 0)
@@ -2363,10 +2373,10 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
             // The shown label when no other item in its window shares it, else the name when that is
             // unique, else both (Cut's "Keep" checkboxes, named by their row); locator_for() adds an
             // index when even both repeat.
-            const std::string wlabel = imgui_window_label(item.window);
+            const std::string wlabel = imgui_item_window(item);
             int               same_label = 0, same_name = 0;
             for (std::size_t j = 0; j < items.size(); ++j)
-                if (imgui_window_label(items[j].window) == wlabel) {
+                if (imgui_item_window(items[j]) == wlabel) {
                     same_label += labels[j] == node.label ? 1 : 0;
                     same_name += imgui_item_name(items[j]) == name ? 1 : 0;
                 }
@@ -2997,7 +3007,7 @@ std::vector<std::pair<GLCanvas3D*, ImGuiWrapper::RecordedItem>> UiInspector::mat
         const auto labels = by_label ? imgui_display_labels(items, wxGetApp().imgui()->recorded_texts(c)) : std::vector<std::string>();
         for (std::size_t i = 0; i < items.size(); ++i)
             if ((!by_label || labels[i] == label) && (!by_name || imgui_item_name(items[i]) == name) &&
-                (window.empty() || imgui_window_label(items[i].window) == window))
+                (window.empty() || imgui_item_window(items[i]) == window))
                 out.emplace_back(c, items[i]);
     }
     return out;
@@ -3283,6 +3293,8 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         if (const std::string cover = covered_by(*shown.canvas, pos, shown.imgui_window); !cover.empty())
             throw ToolFailure("\"" + shown.imgui_label + "\" is under " + cover +
                               ", which would take the click; close it, or enlarge the window with window_set size");
+        if (imgui_record(shown).disabled)
+            throw ToolFailure("\"" + shown.imgui_label + "\" is disabled");
         canvas_click(*shown.canvas, pos, o);
         return {{"clicked", shown.imgui_label}, {"at", {pos.x, pos.y}}};
     }
@@ -3543,11 +3555,15 @@ json UiInspector::imgui_input(UiTarget t, const json& value, bool submit)
     const std::string text = value.is_string() ? value.get<std::string>() : value.is_boolean() ? (value.get<bool>() ? "true" : "false") : value.dump();
     if ((item.flags & ImGuiItemStatusFlags_Checkable) != 0) {
         const bool want = value.is_boolean() ? value.get<bool>() : (text == "1" || lower(text) == "true");
-        if (((item.flags & ImGuiItemStatusFlags_Checked) != 0) != want)
+        if (((item.flags & ImGuiItemStatusFlags_Checked) != 0) != want) {
             click(t, ClickOptions{});
+            // A canvas menu item draws its state before it acts on the click, so the new state shows a frame later.
+            t.canvas->set_as_dirty();
+            t.canvas->render();
+        }
         const bool now = (imgui_record(t).flags & ImGuiItemStatusFlags_Checked) != 0;
         if (now != want)
-            throw ToolFailure("\"" + t.imgui_label + "\" is still " + (now ? "on" : "off") + " after a click");
+            return {{"checked", now}, {"awaiting", want}};
         return {{"checked", now}};
     }
 
@@ -4107,9 +4123,23 @@ std::vector<std::string> imgui_display_labels(const std::vector<ImGuiWrapper::Re
     return out;
 }
 
+bool UiInspector::imgui_checked(const UiTarget& t)
+{
+    if (is_live_canvas(t.canvas)) {
+        t.canvas->set_as_dirty();
+        t.canvas->render();
+    }
+    return (imgui_record(t).flags & ImGuiItemStatusFlags_Checked) != 0;
+}
+
 std::string imgui_item_name(const ImGuiWrapper::RecordedItem& item)
 {
     return item.name.empty() ? imgui_label_name(item.label) : item.name;
+}
+
+std::string imgui_item_window(const ImGuiWrapper::RecordedItem& item)
+{
+    return item.window_name.empty() ? imgui_window_label(item.window) : item.window_name;
 }
 
 int imgui_twins(const std::vector<ImGuiWrapper::RecordedItem>& items, const std::string& name, const std::string& window)
@@ -4185,7 +4215,9 @@ ImGuiWindow* imgui_window_at(const ImVec2& pos)
     return nullptr;
 }
 
-std::string imgui_window_description(const std::string& window, const std::vector<ImGuiWrapper::RecordedText>& texts)
+std::string imgui_window_description(const std::string&                             window,
+                                     const std::vector<ImGuiWrapper::RecordedText>& texts,
+                                     const std::vector<ImGuiWrapper::RecordedItem>& items)
 {
     // NotificationManager names its windows "!!Ntfctn<id>"; their text tells which one it is.
     if (window.rfind("!!Ntfctn", 0) == 0) {
@@ -4203,7 +4235,18 @@ std::string imgui_window_description(const std::string& window, const std::vecto
         }
         return "a notification";
     }
-    const std::string label = imgui_window_label(window);
+    const auto in_window = [&](const std::string& w) { return w == window || w.rfind(window + "/", 0) == 0; };
+    std::string label     = imgui_window_label(window);
+    for (const ImGuiWrapper::RecordedText& t : texts)
+        if (!t.window_name.empty() && in_window(t.window)) {
+            label = t.window_name;
+            break;
+        }
+    for (const ImGuiWrapper::RecordedItem& i : items)
+        if (!i.window_name.empty() && in_window(i.window)) {
+            label = i.window_name;
+            break;
+        }
     return label.empty() ? std::string("an ImGui window") : "the \"" + label + "\" window";
 }
 
