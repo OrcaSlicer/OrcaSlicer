@@ -14,6 +14,7 @@
 #include "format.hpp"
 
 #include "GCode/Thumbnails.hpp"
+#include "FilamentNozzleValues.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -3359,7 +3360,7 @@ void PrintConfigDef::init_fff_params()
     def->max = 2;
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionFloats { 0.02 });
-    
+
     // Orca: Adaptive pressure advance option and calibration values
     def = this->add("adaptive_pressure_advance", coBools);
     def->label = L("Enable adaptive pressure advance (beta)");
@@ -6881,6 +6882,18 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = "Filament's extruder variant.";
     def->set_default_value(new ConfigOptionStrings { "Direct Drive Standard" });
     def->cli = ConfigOptionDef::nocli;
+
+    // Orca: the pressure advance settings and volumetric speed limits hold one value per extruder variant and nozzle diameter.
+    def = this->add("filament_nozzle_variant", coFloats);
+    def->label = L("Nozzle diameters");
+    def->tooltip = L("The nozzle diameters at which the pressure advance settings and the volumetric speed limits have their own "
+                     "values, for each extruder type. A nozzle diameter between two listed ones gets a value interpolated between "
+                     "them, one outside them the value of the nearest. Adaptive pressure advance and its measurements always come "
+                     "from the nearest one. 0 means that the values apply to every nozzle.");
+    def->sidetext = L("mm");
+    def->min = 0;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionFloats { 0. });
 
     def = this->add("filament_self_index", coInts);
     // internal use only, don't need translation
@@ -10722,7 +10735,9 @@ std::set<std::string> filament_dev_options = {
     "filament_dev_chamber_drying_bed_temperature",
     "filament_dev_chamber_drying_time",
     "filament_dev_drying_softening_temperature",
-    "filament_dev_drying_cooling_temperature"
+    "filament_dev_drying_cooling_temperature",
+    // Orca: not a device option, but as variable in length: one value per nozzle diameter of the filament
+    "filament_nozzle_variant"
 };
 
 DynamicPrintConfig DynamicPrintConfig::full_print_config()
@@ -12643,9 +12658,16 @@ void DynamicPrintConfig::update_non_diff_values_to_base_config(DynamicPrintConfi
         variant_index = map_variant_indices(target_extruder_variants, target_extruder_ids, cur_extruder_variants, cur_extruder_ids);
     }
 
+    // Orca: both configs' values per nozzle diameter are read at one list of diameters before they are merged: this
+    // config's if it is one of its changed keys, or else the base's.
+    DynamicPrintConfig base_nozzle_values;
+    base_nozzle_values.apply_only(new_config, filament_nozzle_layout_keys(), true);
+    const std::vector<double> diameters = nozzle_variant_diameters(different_keys.count("filament_nozzle_variant") > 0 ? *this : new_config);
+    relayout_nozzle_values(*this, diameters);
+    relayout_nozzle_values(base_nozzle_values, diameters);
     for (auto& opt : keys) {
         ConfigOption *opt_src = this->option(opt);
-        const ConfigOption *opt_target = new_config.option(opt);
+        const ConfigOption *opt_target = base_nozzle_values.has(opt) ? base_nozzle_values.option(opt) : new_config.option(opt);
         if (opt_src && opt_target && (*opt_src != *opt_target)) {
             BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(" change key %1% from old_value %2% to inherit's value %3%")
                     %opt %(opt_src->serialize()) %(opt_target->serialize());
@@ -12672,14 +12694,13 @@ void DynamicPrintConfig::update_non_diff_values_to_base_config(DynamicPrintConfi
                         continue;
                     }
 
-                    int stride = 1;
-                    if (key_set2.find(opt) != key_set2.end())
-                        stride = 2;
+                    const bool limit_pairs = key_set2.find(opt) != key_set2.end();
+                    const int  stride      = limit_pairs ? 2 : is_filament_nozzle_value_key(opt) ? int(std::max<size_t>(1, diameters.size())) : 1;
 
                     const size_t restore_n     = variant_index.size();
                     const size_t expected_size = restore_n * size_t(stride);
 
-                    if (stride == 2) {
+                    if (limit_pairs) {
                         // Options in key_set2 are machine limits stored as (normal,silent) pairs per printer variant.
                         if (opt_src->type() != coFloats || opt_target->type() != coFloats)
                             throw ConfigurationError((boost::format("%1%: key '%2%' is expected to be ConfigOptionFloats for stride=2.") % __FUNCTION__ % opt).str());
@@ -12773,6 +12794,11 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
         variant_index = map_variant_indices(cur_extruder_variants, cur_extruder_ids, target_extruder_variants, target_extruder_ids);
     }
 
+    // Orca: the parent's values per nozzle diameter are read at the child's diameters before they are merged.
+    if (new_config.has("filament_nozzle_variant"))
+        relayout_nozzle_values(*this, nozzle_variant_diameters(new_config));
+    const int nozzle_count = int(nozzle_variant_count(*this));
+
     const t_config_option_keys &keys = new_config.keys();
     for (auto& opt : keys) {
         if ((opt == extruder_id_name) || (opt == extruder_variant_name))
@@ -12790,7 +12816,7 @@ void DynamicPrintConfig::update_diff_values_to_child_config(DynamicPrintConfig& 
             else {
                 ConfigOptionVectorBase* opt_vec_src = static_cast<ConfigOptionVectorBase*>(opt_src);
                 const ConfigOptionVectorBase* opt_vec_dest = static_cast<const ConfigOptionVectorBase*>(opt_target);
-                int stride = 1;
+                int stride = is_filament_nozzle_value_key(opt) ? nozzle_count : 1;
                 if (key_set2.find(opt) != key_set2.end())
                     stride = 2;
                 // set_only_diff() requires the base vector length to equal variant_index.size()*stride, where

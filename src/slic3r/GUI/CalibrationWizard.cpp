@@ -9,6 +9,7 @@
 #include "Tabbook.hpp"
 #include "CaliHistoryDialog.hpp"
 #include <wx/event.h>
+#include <cstddef>
 #include <wx/string.h>
 #include <map>
 #include "libslic3r/Preset.hpp"
@@ -1782,7 +1783,11 @@ void MaxVolumetricSpeedWizard::on_cali_save()
         return;
 
     std::map<std::string, ConfigOption *> key_value_map;
-    key_value_map.insert(std::make_pair("filament_max_volumetric_speed", new ConfigOptionFloats{ value }));
+    // The result applies to every variant and nozzle diameter of the preset.
+    const Preset *old_preset = wxGetApp().preset_bundle->filaments.find_preset(old_preset_name);
+    const auto   *old_speed  = old_preset != nullptr ? old_preset->config.option<ConfigOptionFloats>("filament_max_volumetric_speed") : nullptr;
+    key_value_map.insert(std::make_pair("filament_max_volumetric_speed",
+                                        new ConfigOptionFloats(old_speed != nullptr ? std::max<size_t>(1, old_speed->size()) : 1, value)));
 
     wxString message;
     if (!save_preset(old_preset_name, new_preset_name, key_value_map, message)) {

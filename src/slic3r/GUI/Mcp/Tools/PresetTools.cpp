@@ -37,6 +37,7 @@
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/FilamentNozzleValues.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/LocalesUtils.hpp"
@@ -1312,6 +1313,9 @@ json variant_entries(const std::string& key, const DynamicPrintConfig& config, c
         variant_key = "print_extruder_variant";
     } else if (filament_options_with_variant.count(key) > 0) {
         variant_key = "filament_extruder_variant"; // a filament's variants carry no extruder
+        // Orca: some settings hold a value per variant and nozzle diameter.
+        if (is_filament_nozzle_value_key(key))
+            stride = unsigned(nozzle_variant_count(config));
     } else if (printer_options_with_variant_1.count(key) > 0 || printer_options_with_variant_2.count(key) > 0) {
         id_key      = "printer_extruder_id";
         variant_key = "printer_extruder_variant";
@@ -1327,17 +1331,23 @@ json variant_entries(const std::string& key, const DynamicPrintConfig& config, c
             names.push_back("extruder " + std::to_string(i + 1));
         return {{"variants", std::move(names)}};
     }
-    const auto* ids      = id_key.empty() ? nullptr : config.option<ConfigOptionInts>(id_key);
-    const auto* variants = config.option<ConfigOptionStrings>(variant_key);
+    const auto* ids       = id_key.empty() ? nullptr : config.option<ConfigOptionInts>(id_key);
+    const auto* variants  = config.option<ConfigOptionStrings>(variant_key);
+    const auto  diameters = is_filament_nozzle_value_key(key) ? nozzle_variant_diameters(config) : std::vector<double>();
     for (std::size_t i = 0; i < values->size(); ++i) {
         const std::size_t v    = i / stride;
         std::string       name = variants != nullptr && v < variants->size() ? variants->values[v] : "entry " + std::to_string(i);
         if (extruder_types.size() > 1 && ids != nullptr && v < ids->size())
             name = "extruder " + std::to_string(ids->values[v]) + ": " + name;
-        if (stride == 2)
+        if (!diameters.empty())
+            name += " (" + float_to_string_decimal_point(diameters[i % stride]) + " mm nozzle)";
+        else if (stride == 2)
             name += i % stride == 0 ? " (normal mode)" : " (silent mode)";
         names.push_back(std::move(name));
     }
+    // Which of a variant's values per nozzle diameter prints depends on the printer's nozzles.
+    if (!diameters.empty())
+        return {{"variants", std::move(names)}};
     // The entry each extruder prints with, as the slicer and the tab's variant switch pick it.
     json active = json::array();
     for (std::size_t e = 0; e < extruder_types.size(); ++e) {
@@ -1439,7 +1449,9 @@ json preset_diff(const Preset& left, const Preset& right, const std::vector<std:
         const std::string suffix = "_settings_id";
         return key.size() > suffix.size() && key.compare(key.size() - suffix.size(), suffix.size(), suffix) == 0;
     };
-    json items = json::array();
+    DynamicPrintConfig        fitted;
+    const DynamicPrintConfig& other = fit_nozzle_values(right.config, left.config, fitted);
+    json                      items = json::array();
     for (const std::string& id : dirty) {
         const auto [key, index] = option_entry(id);
         if (settings_id(key) || std::find(keys.begin(), keys.end(), key) == keys.end())
@@ -1448,7 +1460,7 @@ json preset_diff(const Preset& left, const Preset& right, const std::vector<std:
         if (index >= 0)
             item["index"] = index;
         item["value"] = entry_value(left.config, key, index);
-        item["other"] = entry_value(right.config, key, index);
+        item["other"] = entry_value(other, key, index);
         items.push_back(std::move(item));
     }
     return items;
