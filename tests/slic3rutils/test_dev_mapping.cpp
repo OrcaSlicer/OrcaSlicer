@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "libslic3r/ProjectTask.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include <vector>
 #include <optional>
 #include <catch2/catch_message.hpp>

@@ -1,11 +1,52 @@
+#include <algorithm>
+#include <Eigen/Geometry>
+#include <Eigen/Core>
 #include <atomic>
+#include <boost/date_time/posix_time/posix_time_types.hpp>
+#include <cassert>
 #include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cmath>
+#include <deque>
+#include <filesystem>
 #include <functional>
+#include <limits>
+#include <map>
+#include <list>
+#include <iterator>
 #include <math.h>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <ratio>
+#include <set>
+#include <sstream>
+#include <string>
 
+#include <boost/date_time/posix_time/posix_time.hpp>
+#include <vector>
+#include <utility>
+#include <unordered_set>
+#include <unordered_map>
+#include <tuple>
+
+#include "Line.hpp"
+#include "Polygon.hpp"
+#include "ExPolygon.hpp"
+#include "PrintConfig.hpp"
+#include "Polyline.hpp"
+#include "Flow.hpp"
+#include "Point.hpp"
+#include "Surface.hpp"
+#include "AABBTreeIndirect.hpp"
+#include "Geometry.hpp"
+#include "AdaptiveLayerMerge.hpp"
+#include "TriangleSelector.hpp"
+#include "ExtrusionEntity.hpp"
+#include "SupportMergePlan.hpp"
+#include "Utils.hpp"
 #include "format.hpp"
 #include "AABBTreeLines.hpp"
 #include "BuildVolume.hpp"
@@ -22,6 +63,7 @@
 #include "TreeSupportCommon.hpp"
 #include "TreeSupportBS.hpp"
 #include "TreeSupportBSCompat.hpp"
+#include "libslic3r.h"
 
 // Vendored from Bambu Studio; kept close to the original text.
 #if defined(__clang__)
