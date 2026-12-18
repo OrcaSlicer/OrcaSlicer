@@ -37,7 +37,8 @@ public:
 
     Rows rows() const { return decode_rows(m_parameters); }
     void accept_rows(const Rows& rows);
-    bool is_modified() const { return m_parameters != m_initial_parameters; }
+    // Models with editable state outside the rows, such as a unit, also count its changes.
+    virtual bool is_modified() const { return m_parameters != m_initial_parameters; }
     const std::vector<std::string>& parameters() const { return m_parameters; }
     const std::string& serialized_parameters() const { return m_serialized_parameters; }
 

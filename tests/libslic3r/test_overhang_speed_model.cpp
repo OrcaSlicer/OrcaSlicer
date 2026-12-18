@@ -1,0 +1,506 @@
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
+
+#include "libslic3r/Config.hpp"
+#include "libslic3r/CurveModel.hpp"
+#include "libslic3r/GCode/OverhangSpeedModel.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+using Rows = CurveModel::Rows;
+
+namespace {
+
+// The value of the polyline through the samples at x.
+double polyline_at(const std::vector<std::pair<double, double>>& samples, double x)
+{
+    const auto before = [](double value, const std::pair<double, double>& sample) { return value < sample.first; };
+    auto next = std::upper_bound(samples.begin(), samples.end(), x, before);
+    if (next == samples.begin()) return samples.front().second;
+    if (next == samples.end()) return samples.back().second;
+    const auto& [x0, y0] = *(next - 1);
+    const auto& [x1, y1] = *next;
+    return y0 + (y1 - y0) * (x - x0) / (x1 - x0);
+}
+
+OverhangSpeedCurve read_curve(const std::string& value)
+{
+    OverhangSpeedCurve curve;
+    int point = -2;
+    const char* error = read_overhang_speed_curve(value, curve, point);
+    INFO(value);
+    REQUIRE(error == nullptr);
+    return curve;
+}
+
+const char* validate(const OverhangSpeedModel& model, const Rows& rows, int& row)
+{
+    std::vector<double> x, y;
+    return model.read_points(rows, x, y, row);
+}
+
+std::array<FloatOrPercent, 5> mm_per_s(double s0, double s1, double s2, double s3, double s4)
+{
+    return {FloatOrPercent{s0, false}, FloatOrPercent{s1, false}, FloatOrPercent{s2, false}, FloatOrPercent{s3, false},
+            FloatOrPercent{s4, false}};
+}
+
+} // namespace
+
+TEST_CASE("A saved overhang speed curve reads its points and unit", "[OverhangSpeedModel]")
+{
+    SECTION("percent of the wall speed") {
+        const OverhangSpeedCurve curve = read_curve("3.5,100%;10,90%;100,12.5%");
+        CHECK(curve.unit == OverhangSpeedUnit::Percent);
+        CHECK(curve.x == std::vector<double>{3.5, 10, 100});
+        CHECK(curve.y == std::vector<double>{100, 90, 12.5});
+    }
+    SECTION("millimeters per second, with spaces, line breaks and a closing semicolon") {
+        const OverhangSpeedCurve curve = read_curve(" 10 , 50 ;\n100,25;");
+        CHECK(curve.unit == OverhangSpeedUnit::MillimetersPerSecond);
+        CHECK(curve.x == std::vector<double>{10, 100});
+        CHECK(curve.y == std::vector<double>{50, 25});
+    }
+    SECTION("a blank value has no points") {
+        const std::string value = GENERATE(std::string(), std::string(" ; \n"));
+        const OverhangSpeedCurve curve = read_curve(value);
+        CHECK(curve.x.empty());
+        CHECK(curve.y.empty());
+    }
+}
+
+TEST_CASE("A saved overhang speed curve that breaks a rule names the offending point", "[OverhangSpeedModel]")
+{
+    const auto [value, expected_point] = GENERATE(table<std::string, int>({
+        {"10,50%;100,25", 1},          // one unit for all points
+        {"10,abc;100,25", 0},          // a speed that is not a number
+        {"10;100,25", 0},              // a point without a speed
+        {"10,50,7;100,25", 0},         // more than two numbers
+        {"0,50;100,25", 0},            // the point at 0% is not saved
+        {"-5,50;100,25", 0},           // a negative overhang
+        {"50,50;40,40;100,25", 1},     // overhangs that do not increase
+        {"50,50;50,40;100,25", 1},     // two points at one overhang
+        {"50,50;90,25", 1},            // the last point is not at 100%
+        {"50,50;100,25;120,10", 2},    // an overhang above 100%
+        {"50,0;100,25", 0},            // a speed of 0
+        {"50,-5;100,25", 0},           // a negative speed
+        {"50,1001%;100,25%", 0},       // a speed above the largest one
+        {"50,2001;100,25", 0},         // a speed above the largest one
+        {"50,nan;100,25", 0},          // a speed that is not finite
+    }));
+    OverhangSpeedCurve curve;
+    int point = -2;
+    INFO(value);
+    CHECK(read_overhang_speed_curve(value, curve, point) != nullptr);
+    CHECK(point == expected_point);
+}
+
+TEST_CASE("The largest overhang speeds are 1000 percent and 2000 mm/s", "[OverhangSpeedModel]")
+{
+    CHECK(OverhangSpeedModel::maximum_speed(OverhangSpeedUnit::Percent) == 1000.);
+    CHECK(OverhangSpeedModel::maximum_speed(OverhangSpeedUnit::MillimetersPerSecond) == 2000.);
+    read_curve("50,1000%;100,25%");
+    read_curve("50,2000;100,25");
+}
+
+TEST_CASE("Overhang speed curve samples follow the editor's curve within the tolerance", "[OverhangSpeedModel]")
+{
+    const auto [value, anchor, tolerance] = GENERATE(table<std::string, double, double>({
+        {"3.5,100%;10,90%;25,80%;50,60%;75,40%;87,20%;100,12.5%", 100., 0.1},
+        {"5,120%;10,90%;100,50%", 100., 0.1},       // a speed-up before the slowdown
+        {"1,98%;2,90%;4,95%;8,60%;100,20%", 100., 0.05},
+        {"50,40;100,20", 200., 0.25},                // mm/s, from the wall speed
+    }));
+    INFO(value);
+    const OverhangSpeedCurve curve = read_curve(value);
+    const auto samples = sample_overhang_speed_curve(curve, anchor, tolerance);
+    REQUIRE(samples.size() >= curve.x.size() + 1);
+    CHECK(samples.size() < 2000);
+    CHECK(samples.front() == std::pair<double, double>{0., anchor});
+    CHECK(samples.back() == std::pair<double, double>{100., curve.y.back()});
+    for (size_t i = 1; i < samples.size(); ++i)
+        CHECK(samples[i - 1].first < samples[i].first);
+    for (size_t i = 0; i < curve.x.size(); ++i) {
+        INFO("point " << i);
+        const std::pair<double, double> point{curve.x[i], curve.y[i]};
+        CHECK(std::find(samples.begin(), samples.end(), point) != samples.end());
+    }
+
+    // The editor draws the model's interpolation through the point at 0% and the saved points.
+    std::vector<double> x{0.}, y{anchor};
+    x.insert(x.end(), curve.x.begin(), curve.x.end());
+    y.insert(y.end(), curve.y.begin(), curve.y.end());
+    const auto drawn = OverhangSpeedModel().make_interpolator(x, y);
+    double worst = 0.;
+    for (int i = 0; i <= 20000; ++i) {
+        const double at = i * 0.005;
+        worst = std::max(worst, std::abs(polyline_at(samples, at) - drawn(at)));
+    }
+    CHECK(worst <= tolerance);
+}
+
+TEST_CASE("Overhang speed curve samples stay between the speeds of the points around them", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedCurve curve = read_curve("5,120%;10,90%;30,95%;100,50%");
+    const auto samples = sample_overhang_speed_curve(curve, 100., 0.1);
+    REQUIRE(samples.size() > curve.x.size());
+    std::vector<double> x{0.}, y{100.};
+    x.insert(x.end(), curve.x.begin(), curve.x.end());
+    y.insert(y.end(), curve.y.begin(), curve.y.end());
+    for (const auto& [at, speed] : samples) {
+        const size_t next = std::max<size_t>(1, std::lower_bound(x.begin(), x.end(), at) - x.begin());
+        const size_t i = std::min(next, x.size() - 1);
+        INFO("sample at " << at);
+        CHECK(speed >= std::min(y[i - 1], y[i]) - 1e-9);
+        CHECK(speed <= std::max(y[i - 1], y[i]) + 1e-9);
+    }
+}
+
+TEST_CASE("An overhang speed curve stays at the wall speed up to a point at the wall speed", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedCurve curve = read_curve("3.5,100%;10,60%;100,20%");
+    const auto samples = sample_overhang_speed_curve(curve, 100., 0.1);
+    REQUIRE(samples.size() > curve.x.size());
+    for (const auto& [at, speed] : samples)
+        if (at <= 3.5) {
+            INFO("sample at " << at);
+            CHECK(speed == 100.);
+        }
+    CHECK(polyline_at(samples, 3.6) < 100.);
+}
+
+TEST_CASE("Overhang speed curve sampling ends with no tolerance and with points a few ULPs apart", "[OverhangSpeedModel]")
+{
+    const auto [value, tolerance, largest_count] = GENERATE(table<std::string, double, size_t>({
+        {"50,40%;100,20%", 0., 2 * 1024 + 1},
+        {"50,100%;50.00000000000003,10%;100,20%", 0.1, 3 * 1024 + 1},
+    }));
+    INFO(value);
+    const OverhangSpeedCurve curve = read_curve(value);
+    REQUIRE(curve.x[1] > curve.x[0]);
+    const auto samples = sample_overhang_speed_curve(curve, 100., tolerance);
+    CHECK(samples.size() <= largest_count);
+    for (size_t i = 1; i < samples.size(); ++i)
+        CHECK(samples[i - 1].first < samples[i].first);
+}
+
+TEST_CASE("An overhang speed model shows the point at 0 percent first and saves only the others", "[OverhangSpeedModel]")
+{
+    SECTION("percent") {
+        const OverhangSpeedModel model("10,90%;100,50%", 200.);
+        CHECK(model.unit() == OverhangSpeedUnit::Percent);
+        CHECK(model.anchor() == 100.);
+        CHECK(model.rows() == Rows{{"0", "100"}, {"10", "90"}, {"100", "50"}});
+    }
+    SECTION("millimeters per second at the wall speed") {
+        const OverhangSpeedModel model("10,90;100,50", 200.);
+        CHECK(model.unit() == OverhangSpeedUnit::MillimetersPerSecond);
+        CHECK(model.anchor() == 200.);
+        CHECK(model.rows() == Rows{{"0", "200"}, {"10", "90"}, {"100", "50"}});
+    }
+    SECTION("millimeters per second with no known wall speed start flat") {
+        const OverhangSpeedModel model("10,90;100,50", 0.);
+        CHECK(model.anchor() == 90.);
+        const Rows rows = model.rows();
+        REQUIRE_FALSE(rows.empty());
+        CHECK(rows.front() == CurveModel::Row{"0", "90"});
+    }
+    SECTION("a blank value") {
+        const OverhangSpeedModel model("", 200.);
+        CHECK(model.rows().empty());
+        CHECK(model.value().empty());
+        CHECK(model.empty_message() != nullptr);
+    }
+}
+
+TEST_CASE("An unchanged overhang speed model gives back the value it read", "[OverhangSpeedModel]")
+{
+    const std::string value = GENERATE(std::string(" 10 , 90% ;100,50%;"), std::string("10,90;\n100,50"));
+    OverhangSpeedModel model(value, 200.);
+    model.accept_rows(model.rows());
+    CHECK_FALSE(model.is_modified());
+    CHECK(model.value() == value);
+}
+
+TEST_CASE("An overhang speed model rewrites a saved value that slicing rejects but its rows hide", "[OverhangSpeedModel]")
+{
+    const auto [value, expected] = GENERATE(table<std::string, std::string>({
+        {"10,50;100,25%", "10,50;100,25"},  // a point in the other unit
+        {"10,50,7;100,25", "10,50;100,25"}, // a third field
+    }));
+    INFO(value);
+    const OverhangSpeedModel model(value, 200.);
+    int row = -2;
+    CHECK(validate(model, model.rows(), row) == nullptr);
+    CHECK(model.is_modified());
+    CHECK(model.value() == expected);
+    read_curve(model.value());
+}
+
+TEST_CASE("Switching the unit modifies an overhang speed model even when its rows read the same", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,90%;100,50%", 100.);
+    Rows rows = model.rows();
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(rows == model.rows());
+    model.accept_rows(rows);
+    CHECK(model.is_modified());
+    CHECK(model.value() == "10,90;100,50");
+}
+
+TEST_CASE("An edited overhang speed model saves its points in its unit", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,90%;100,50%", 200.);
+    model.accept_rows({{"0", "100"}, {"10", "60,5"}, {"55", "40"}, {"100", "50"}});
+    CHECK(model.is_modified());
+    CHECK(model.value() == "10,60.5%;55,40%;100,50%");
+    model.accept_rows({});
+    CHECK(model.value().empty());
+
+    OverhangSpeedModel absolute("10,90;100,50", 200.);
+    absolute.accept_rows({{"0", "200"}, {"20", "90"}, {"100", "50"}});
+    CHECK(absolute.value() == "20,90;100,50");
+}
+
+TEST_CASE("Overhang speed model validation names the row that breaks a rule", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedModel model("10,90%;100,50%", 200.);
+    int row = -2;
+    CHECK(validate(model, {{"0", "100"}, {"10", "90"}, {"100", "50"}}, row) == nullptr);
+    CHECK(validate(model, {}, row) == nullptr);
+
+    const auto [rows, expected_row] = GENERATE(table<Rows, int>({
+        {{{"0", "100"}}, 0},                                  // a lone point
+        {{{"1", "100"}, {"100", "50"}}, 0},                   // the first point is not at 0%
+        {{{"0", "90"}, {"100", "50"}}, 0},                    // the first point is not at the wall speed
+        {{{"0", "100"}, {"60", "90"}, {"50", "80"}, {"100", "50"}}, 2},
+        {{{"0", "100"}, {"60", "90"}, {"90", "50"}}, 2},      // the last point is not at 100%
+        {{{"0", "100"}, {"60", "0"}, {"100", "50"}}, 1},
+        {{{"0", "100"}, {"60", "1000.5"}, {"100", "50"}}, 1},
+        {{{"0", "100"}, {"60", "x"}, {"100", "50"}}, 1},
+    }));
+    CHECK(validate(model, rows, row) != nullptr);
+    CHECK(row == expected_row);
+}
+
+TEST_CASE("Overhang speed model drag bounds lock the point at 0 percent and the overhang of the last", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedModel model("10,90%;50,60%;100,50%", 200.);
+    const std::vector<double> x{0, 10, 50, 100}, y{100, 90, 60, 50};
+    const CurveView view{0, 100, 0, 200};
+
+    const CurveView first = model.drag_bounds(0, x, y, view);
+    CHECK(first.min_x == 0.);
+    CHECK(first.max_x == 0.);
+    CHECK(first.min_y == 100.);
+    CHECK(first.max_y == 100.);
+
+    const CurveView last = model.drag_bounds(3, x, y, view);
+    CHECK(last.min_x == 100.);
+    CHECK(last.max_x == 100.);
+    CHECK_THAT(last.min_y, WithinAbs(0.01, 1e-12));
+    CHECK(last.max_y == 200.);
+
+    // A point stays a step of the two-decimal grid away from its neighbours.
+    const CurveView middle = model.drag_bounds(2, x, y, view);
+    CHECK_THAT(middle.min_x, WithinAbs(10.01, 1e-12));
+    CHECK_THAT(middle.max_x, WithinAbs(99.99, 1e-12));
+    CHECK_THAT(middle.min_y, WithinAbs(0.01, 1e-12));
+
+    std::vector<double> moved_x = x, moved_y = y;
+    CurveModel::Row point{"50", "60"};
+    REQUIRE(model.move_point(2, 5., 0., view, moved_x, moved_y, point));
+    CHECK(moved_x[2] > 10.);
+    CHECK(moved_y[2] > 0.);
+    int row = -2;
+    CHECK(model.validate_points(moved_x, moved_y, row) == nullptr);
+}
+
+TEST_CASE("Overhang speed model points use at most two decimals", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedModel model;
+    CHECK(model.format_point_number(3.14159) == "3.14");
+    CHECK(model.format_point_number(-0.001) == "0");
+    CHECK(model.format_point_number(87.) == "87");
+}
+
+TEST_CASE("Overhang speed model rows convert between percent and mm/s through the wall speed", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,90%;100,12.5%", 200.);
+    Rows rows = model.rows();
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(model.unit() == OverhangSpeedUnit::MillimetersPerSecond);
+    CHECK(model.anchor() == 200.);
+    CHECK(rows == Rows{{"0", "200"}, {"10", "180"}, {"100", "25"}});
+    model.accept_rows(rows);
+    CHECK(model.value() == "10,180;100,25");
+
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::Percent));
+    CHECK(rows == Rows{{"0", "100"}, {"10", "90"}, {"100", "12.5"}});
+    model.accept_rows(rows);
+    CHECK_FALSE(model.is_modified());
+    CHECK(model.value() == "10,90%;100,12.5%");
+}
+
+TEST_CASE("The point at 0 percent stays the wall speed when rows convert at a wall speed with more decimals",
+          "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,90;100,50", 66.666);
+    Rows rows = model.rows();
+    REQUIRE(rows.front() == CurveModel::Row{"0", "66.67"});
+    int row = -2;
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::Percent));
+    CHECK(rows.front() == CurveModel::Row{"0", "100"});
+    CHECK(validate(model, rows, row) == nullptr);
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(rows.front() == CurveModel::Row{"0", "66.67"});
+    CHECK(validate(model, rows, row) == nullptr);
+}
+
+TEST_CASE("Overhang speed model rows do not convert without a wall speed or with a broken row", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel unknown("10,90%;100,12.5%", 0.);
+    Rows rows = unknown.rows();
+    CHECK_FALSE(unknown.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(unknown.unit() == OverhangSpeedUnit::Percent);
+    CHECK(rows == unknown.rows());
+
+    OverhangSpeedModel broken("10,90%;100,12.5%", 200.);
+    Rows broken_rows{{"0", "100"}, {"10", "x"}, {"100", "12.5"}};
+    const Rows before = broken_rows;
+    CHECK_FALSE(broken.convert_rows(broken_rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(broken.unit() == OverhangSpeedUnit::Percent);
+    CHECK(broken_rows == before);
+}
+
+TEST_CASE("Overhang speed model defaults and seeds are valid curves in the model's unit", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedModel percent("", 200., "10,90%;100,50%");
+    CHECK(percent.default_rows() == Rows{{"0", "100"}, {"10", "90"}, {"100", "50"}});
+    CHECK(percent.seed_rows() == Rows{{"0", "100"}, {"100", "100"}});
+
+    const OverhangSpeedModel absolute("10,90;100,50", 200., "10,90%;100,50%");
+    CHECK(absolute.default_rows() == Rows{{"0", "200"}, {"10", "180"}, {"100", "100"}});
+    CHECK(absolute.seed_rows() == Rows{{"0", "200"}, {"100", "200"}});
+
+    // Blank defaults, or ones that do not convert, reset to an empty model, which slices with the five ranges.
+    const OverhangSpeedModel no_defaults("", 200.);
+    CHECK(no_defaults.default_rows().empty());
+    CHECK(OverhangSpeedModel("10,90;100,50", 0., "10,90%;100,50%").default_rows().empty());
+    OverhangSpeedModel reset("10,90%;100,50%", 200.);
+    reset.accept_rows(reset.default_rows());
+    CHECK(reset.value().empty());
+
+    // With no known wall speed, the defaults start at the speed of the model's own point at 0%.
+    const OverhangSpeedModel unknown_wall("10,90;100,50", 0., "10,120;100,60");
+    CHECK(unknown_wall.default_rows() == Rows{{"0", "90"}, {"10", "120"}, {"100", "60"}});
+
+    for (const OverhangSpeedModel* model : {&percent, &absolute, &no_defaults, &unknown_wall}) {
+        int row = -2;
+        CHECK(validate(*model, model->default_rows(), row) == nullptr);
+        CHECK(validate(*model, model->seed_rows(), row) == nullptr);
+    }
+}
+
+TEST_CASE("Adding a point to an overhang speed model keeps it valid", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedModel model("100,50%", 200.);
+    Rows rows = model.rows();
+    int row = 1;
+    REQUIRE(model.insert_point(rows, row));
+    CHECK(row == 1);
+    CHECK(rows.size() == 3);
+    int error_row = -2;
+    CHECK(validate(model, rows, error_row) == nullptr);
+}
+
+TEST_CASE("The overhang speed model view spans all overhangs and every speed", "[OverhangSpeedModel]")
+{
+    const OverhangSpeedModel model("10,150%;100,50%", 200.);
+    const CurveViewLimits limits = model.view_limits();
+    CHECK(limits.bounds.min_x == 0.);
+    CHECK(limits.bounds.max_x == 100.);
+    CHECK(limits.bounds.min_y == 0.);
+    CHECK(limits.bounds.max_y == OverhangSpeedModel::maximum_speed(OverhangSpeedUnit::Percent));
+    CHECK(limits.minimum_span <= 0.1);
+
+    const CurveView view = model.fitted_view({0, 10, 100}, {100, 150, 50});
+    CHECK(view.min_x == 0.);
+    CHECK(view.max_x == 100.);
+    CHECK(view.min_y == 0.);
+    CHECK(view.max_y > 150.);
+    CHECK(view.max_y <= limits.bounds.max_y);
+}
+
+TEST_CASE("The five overhang speed ranges give a curve through their targets", "[OverhangSpeedModel]")
+{
+    SECTION("targets in mm/s; 0 is the wall speed and the bridge speed ends it") {
+        CHECK(overhang_speed_curve_from_ranges(mm_per_s(0, 0, 50, 15, 10), 25., false, 200., 3.5) ==
+              "10,200;25,200;50,50;75,15;87,10;100,25");
+    }
+    SECTION("targets in percent; the bridge speed converts through the wall speed") {
+        const std::array<FloatOrPercent, 5> speeds{FloatOrPercent{0, false}, FloatOrPercent{80, true},
+                                                   FloatOrPercent{60, true}, FloatOrPercent{40, true},
+                                                   FloatOrPercent{20, true}};
+        CHECK(overhang_speed_curve_from_ranges(speeds, 25., false, 200., 3.5) ==
+              "10,100%;25,80%;50,60%;75,40%;87,20%;100,12.5%");
+        SECTION("with the slowdown for curled perimeters the 87% target ends it") {
+            CHECK(overhang_speed_curve_from_ranges(speeds, 25., true, 200., 3.5) ==
+                  "10,100%;25,80%;50,60%;75,40%;87,20%;100,20%");
+        }
+    }
+    SECTION("a 0-10% target starts slowing down where readings stop counting as inaccuracy") {
+        const std::array<FloatOrPercent, 5> speeds{FloatOrPercent{90, true}, FloatOrPercent{80, true},
+                                                   FloatOrPercent{60, true}, FloatOrPercent{40, true},
+                                                   FloatOrPercent{20, true}};
+        CHECK(overhang_speed_curve_from_ranges(speeds, 25., true, 200., 3.456) ==
+              "3.46,100%;10,90%;25,80%;50,60%;75,40%;87,20%;100,20%");
+        CHECK(overhang_speed_curve_from_ranges(speeds, 25., true, 200., 12.) ==
+              "10,90%;25,80%;50,60%;75,40%;87,20%;100,20%");
+        // An edge that rounds to 10% leaves the speed at the wall speed up to the 10% point anyway.
+        CHECK(overhang_speed_curve_from_ranges(speeds, 25., true, 200., 9.996) ==
+              "10,90%;25,80%;50,60%;75,40%;87,20%;100,20%");
+        CHECK(overhang_speed_curve_from_ranges(mm_per_s(50, 40, 30, 20, 10), 25., false, 200., 3.5) ==
+              "3.5,200;10,50;25,40;50,30;75,20;87,10;100,25");
+        SECTION("percent targets with the slowdown need no wall speed, a bridge speed to convert does") {
+            CHECK(overhang_speed_curve_from_ranges(speeds, 25., true, 0., 3.5) ==
+                  "3.5,100%;10,90%;25,80%;50,60%;75,40%;87,20%;100,20%");
+            CHECK(overhang_speed_curve_from_ranges(speeds, 25., false, 0., 3.5).empty());
+        }
+    }
+    SECTION("a bridge speed above the wall speed ends at the wall speed") {
+        CHECK(overhang_speed_curve_from_ranges(mm_per_s(0, 0, 50, 15, 10), 300., false, 200., 3.5) ==
+              "10,200;25,200;50,50;75,15;87,10;100,200");
+    }
+    SECTION("the unit of most set targets wins, a tie goes to percent") {
+        CHECK(overhang_speed_curve_from_ranges({FloatOrPercent{0, false}, FloatOrPercent{100, false},
+                                                FloatOrPercent{50, true}, FloatOrPercent{30, false},
+                                                FloatOrPercent{10, true}},
+                                               300., false, 200., 3.5) ==
+              "10,100%;25,50%;50,50%;75,15%;87,10%;100,100%");
+        CHECK(overhang_speed_curve_from_ranges({FloatOrPercent{0, false}, FloatOrPercent{100, false},
+                                                FloatOrPercent{50, true}, FloatOrPercent{30, false},
+                                                FloatOrPercent{20, false}},
+                                               25., false, 200., 3.5) ==
+              "10,200;25,100;50,100;75,30;87,20;100,25");
+    }
+    SECTION("a conversion with no known wall speed gives no curve") {
+        CHECK(overhang_speed_curve_from_ranges(mm_per_s(0, 0, 50, 15, 10), 25., false, 0., 3.5).empty());
+    }
+    SECTION("every generated curve reads back") {
+        const std::string value = overhang_speed_curve_from_ranges(mm_per_s(30, 0, 50, 300, 10), 25., false, 200., 3.5);
+        INFO(value);
+        CHECK(read_curve(value).x.size() == 7);
+    }
+}

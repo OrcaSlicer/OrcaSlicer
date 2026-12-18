@@ -1,0 +1,105 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+#include "libslic3r/Config.hpp"
+#include "libslic3r/CurveModel.hpp"
+
+namespace Slic3r {
+
+enum class OverhangSpeedUnit {
+    // Percent of the speed the wall prints at without the overhang.
+    Percent,
+    MillimetersPerSecond,
+};
+
+// One nozzle variant's value of the overhang speed model: points "x,y" separated by ';'. x is the overhang, the part of
+// the wall line width that is unsupported, in %, above 0 and up to 100, where the last point must be. y is the speed
+// there: in % of the wall speed when it ends in '%', otherwise in mm/s, one unit for all points. The point at 0% is
+// not saved: it is the speed of the wall itself. A blank value has no points; the overhang speeds of the five ranges
+// apply then.
+struct OverhangSpeedCurve
+{
+    OverhangSpeedUnit   unit = OverhangSpeedUnit::Percent;
+    std::vector<double> x;
+    std::vector<double> y;
+};
+
+// Reads a saved value. Returns nullptr on success, a blank value included, otherwise the message of the first error,
+// with point set to the zero-based index of the entry it refers to, or -1.
+const char* read_overhang_speed_curve(const std::string& value, OverhangSpeedCurve& curve, int& point);
+
+// Points of the PCHIP curve through (0, anchor) and the points of the curve, from 0% to 100%, close enough together
+// that the polyline through them stays within tolerance (in the curve's unit) of the curve, unless that needs samples
+// closer than 1/1024 of the distance between two points, or two points are a few ULPs apart. They include every point
+// of the curve. The curve must have been read without error.
+std::vector<std::pair<double, double>> sample_overhang_speed_curve(const OverhangSpeedCurve& curve, double anchor,
+                                                                   double tolerance);
+
+// The saved value of a curve with the shape the five overhang speed ranges give a nozzle variant: their targets at
+// 10%, 25%, 50%, 75% and 87%, the bridge speed at 100% (or, with the slowdown for curled perimeters, the 87% target),
+// and a point at the wall speed where readings stop counting as slicing inaccuracy (supported_limit, in %), if that
+// is below 10% and the 0-10% speed is set. A target of 0 is the wall speed. The curve takes the unit of most set
+// targets; wall_speed converts the others. Empty when that needs a wall speed and none is known.
+std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>& speeds, double bridge_speed,
+                                             bool slowdown_for_curled_perimeters, double wall_speed,
+                                             double supported_limit);
+
+// The editing rules of one nozzle variant's curve. Its rows start with the point at 0% overhang, which shows the wall
+// speed: 100 in %, wall_speed in mm/s. That point is locked and is not saved.
+class OverhangSpeedModel : public CurveModel
+{
+public:
+    // value: the saved value of the variant. wall_speed: its outer wall speed in mm/s, or 0 when unknown, which
+    // places the point at 0% in mm/s and converts units. defaults: the saved value that Reset to defaults loads; when
+    // blank, or in another unit with no known wall speed, it loads an empty model, which slices with the five ranges.
+    explicit OverhangSpeedModel(const std::string& value = {}, double wall_speed = 0.0, std::string defaults = {});
+
+    OverhangSpeedUnit unit() const { return m_unit; }
+    double            wall_speed() const { return m_wall_speed; }
+    // The speed of the point at 0% in the unit of the model.
+    double            anchor() const;
+    // Also after a unit switch, and from the start for a saved value that slicing rejects but the rows do not show,
+    // such as one with points in both units, so that saving rewrites it from the rows.
+    bool              is_modified() const override;
+    // The saved value of the accepted rows: the value read while the model is not modified.
+    std::string       value() const;
+    // Converts rows to the unit through the wall speed and makes it the unit of the model. Fails, changing nothing,
+    // when the wall speed is unknown or a row does not hold numbers.
+    bool              convert_rows(Rows& rows, OverhangSpeedUnit unit);
+
+    const char* validate_points(const std::vector<double>& x, const std::vector<double>& y, int& row) const override;
+    std::string format_point_number(double value) const override;
+    size_t maximum_point_count() const override { return 50; }
+    CurveView fitted_view(const std::vector<double>& x, const std::vector<double>& y) const override;
+    CurveViewLimits view_limits() const override;
+    std::array<const char*, 2> csv_column_names() const override { return {"overhang", "speed"}; }
+    CurveView drag_bounds(int row, const std::vector<double>& x, const std::vector<double>& y,
+                          const CurveView& view) const override;
+    Rows default_rows() const override;
+    Rows seed_rows() const override;
+    const char* empty_message() const override;
+
+    // The largest speed a point may have.
+    static double maximum_speed(OverhangSpeedUnit unit);
+
+private:
+    OverhangSpeedModel(std::pair<std::vector<std::string>, OverhangSpeedUnit> parameters, const std::string& value,
+                       double wall_speed, std::string defaults);
+    // The text of the speed of the point at 0%.
+    std::string anchor_text() const;
+
+    OverhangSpeedUnit m_unit;
+    OverhangSpeedUnit m_initial_unit;
+    double            m_wall_speed;
+    std::string       m_value;
+    std::string       m_defaults;
+    // In mm/s with no known wall speed, the point at 0% takes the speed of the first saved point.
+    std::string       m_fallback_anchor;
+    bool              m_value_readable = true;
+};
+
+} // namespace Slic3r
