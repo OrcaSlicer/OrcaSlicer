@@ -10,6 +10,7 @@
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -1362,6 +1363,14 @@ int NetworkAgent::read_project_file(const std::string& dev_id, const std::string
     if (m_printer_agent)
         return m_printer_agent->read_project_file(dev_id, rel_path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate,
+                                          PrinterFileThumbnailFn callback)
+{
+    if (plate > 0 && boost::algorithm::iends_with(gcode_file, ".3mf"))
+        return read_project_file(dev_id, "Metadata/plate_" + std::to_string(plate) + ".png", callback);
+    return get_printer_file_thumbnail(dev_id, PrinterFileRoot::GCodes, gcode_file, callback);
 }
 
 } // namespace Slic3r

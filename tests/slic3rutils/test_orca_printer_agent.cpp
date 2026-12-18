@@ -10,6 +10,7 @@
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <slic3r/Utils/OrcaCloudPrintError.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
+#include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
 #include "catch2/matchers/catch_matchers.hpp"
@@ -67,6 +68,7 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::prepare_outgoing_request;
     using OrcaPrinterAgent::parse_files_list_answer;
     using OrcaPrinterAgent::read_lan_file_in_ranges;
+    using OrcaPrinterAgent::small_file_result;
     using OrcaPrinterAgent::read_cloud_file;
     using OrcaPrinterAgent::parse_files_space_answer;
     using OrcaPrinterAgent::parse_files_metadata_answer;
@@ -1413,6 +1415,42 @@ TEST_CASE("a printer file is read a range at a time, each with the access code",
                                              8) == BAMBU_NETWORK_ERR_CANCELED);
         CHECK(server.requests().size() == 1);
     }
+}
+
+TEST_CASE("a file the printer does not have is told from a printer that could not be asked", "[OrcaPrinterAgent]") {
+    CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, 200) == BAMBU_NETWORK_SUCCESS);
+    CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, 204) == BAMBU_NETWORK_SUCCESS);
+    for (const unsigned status : {400u, 403u, 404u, 409u})
+        CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, status) == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    for (const unsigned status : {0u, 401u, 429u, 500u, 503u})
+        CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, status) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+    CHECK(Probe::small_file_result(ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED, 0) == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+}
+
+TEST_CASE("the running job's picture is that of the plate that runs", "[OrcaPrinterAgent]") {
+    // Keeps what was asked of it instead of asking a printer.
+    struct Asked : OrcaPrinterAgent
+    {
+        using OrcaPrinterAgent::OrcaPrinterAgent;
+        std::vector<std::string> asked;
+        int read_project_file(const std::string&, const std::string& rel_path, Slic3r::PrinterProjectFileFn) override
+        {
+            asked.push_back("project " + rel_path);
+            return BAMBU_NETWORK_SUCCESS;
+        }
+        int get_printer_file_thumbnail(const std::string&, Slic3r::PrinterFileRoot, const std::string& path, Slic3r::PrinterFileThumbnailFn) override
+        {
+            asked.push_back("file " + path);
+            return BAMBU_NETWORK_SUCCESS;
+        }
+    };
+    const auto           agent = std::make_shared<Asked>("/tmp");
+    Slic3r::NetworkAgent network(nullptr, agent);
+    // A project comes from one plate or holds several; a plain G-code has no plate, whatever the last job had.
+    network.get_running_job_picture("dev-1", "sub/Cube.gcode.3mf", 2, {});
+    network.get_running_job_picture("dev-1", "Cube.gcode", 2, {});
+    network.get_running_job_picture("dev-1", "Cube.gcode.3mf", -1, {});
+    CHECK(agent->asked == std::vector<std::string>{"project Metadata/plate_2.png", "file Cube.gcode", "file Cube.gcode.3mf"});
 }
 
 TEST_CASE("the file browser's commands go out on the LAN session and come back by sequence_id", "[OrcaPrinterAgent]") {

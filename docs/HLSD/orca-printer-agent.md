@@ -931,6 +931,26 @@ file of that name was uploaded since), `PROJECT_FILE_UNSUPPORTED` (the Printer's
 project), `CONNECTOR_OFFLINE`, `PRINTER_BUSY`, `FORBIDDEN`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE` and
 `VALIDATION_ERROR`. Any other refusal shows its HTTP status. A numeric code is looked up in the error catalogue.
 
+### The running job's picture
+
+On the LAN the job panel loads the picture from status `thumbnail_url`. Through the Cloud the status has none, as
+the address is one on the Printer's network, so the panel reads the picture over the WebRTC connection
+([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)):
+
+- a sliced project's is `Metadata/plate_<N>.png` for the plate N of status `plate_idx`, read with
+  `/files/project_file` as the files of the [skip window](#skipping-objects) are. The stored file's own picture
+  would not do: it shows the first plate the project holds G-code for, and the file may have been replaced since
+  the job started.
+- a plain G-code's is the picture of the file that status `gcode_file` names. So is that of a project whose status
+  names no plate, as of one started from the Printer's own web page.
+
+The picture is read once for each job, while the panel is on screen. A job is known by its file, its plate and a
+count of the job starts seen, so a job that prints the same file name again gets its own picture, and so does one
+found running after the printer was selected again. The panel shows its placeholder until the picture is there,
+and keeps it when the Printer has none or serves no files through the Cloud. A Printer that could not be asked is
+asked twice more, 15 s apart. Reading the picture opens the connection when nothing else has, and does not keep it
+open.
+
 ### Skipping objects
 
 The job panel shows *Skip* while the manifest's `support_skip_objects` is true and the job's file, status
@@ -1222,7 +1242,7 @@ the main thread.
 | Print, store-only send | Yes, the Printer downloads the file from the Cloud and is started as on the LAN ([A Cloud print](#a-cloud-print)) |
 | Listing, deleting, moving and renaming files, folders | Yes, the `files` commands on the account session ([The Storage tab](#the-storage-tab)) |
 | Free-space check before a print or a send | No, a Printer without the room refuses to store the file and says so |
-| File pictures, downloads, timelapse videos, *Skip* | Yes, over WebRTC, from an OrcaSonar that serves files there ([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)) |
+| File pictures, the running job's picture, downloads, timelapse videos, *Skip* | Yes, over WebRTC, from an OrcaSonar that serves files there ([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)) |
 | Print history | Yes, `info.get_print_history` on the account session |
 | Camera | Yes, over the same WebRTC connection |
 | Pairing, rename, removal, sharing, printer information, the Cloud's console route, REST commands | No |

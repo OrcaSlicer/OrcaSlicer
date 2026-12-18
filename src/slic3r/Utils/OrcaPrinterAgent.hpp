@@ -231,6 +231,10 @@ protected:
     // `truncated`, when given, says whether the printer left out entries after the last it sent. Returns false for an answer
     // without an entries array. protected static for the Probe.
     static bool parse_files_list_answer(const nlohmann::json& answer, std::vector<PrinterFileEntry>& files, bool* truncated = nullptr);
+    // What a request for a picture or a project's file returns: `not_sent` when it never went out, otherwise by
+    // the answer's HTTP `status`. A refusal that asking again would not change, as of a file the printer does
+    // not have, is BAMBU_NETWORK_ERR_FILE_NOT_EXIST, unlike a printer that could not be reached or is busy.
+    static int small_file_result(int not_sent, unsigned status);
     // Reads `path_and_query` from the file API at `origin`, `range_bytes` at a time: what
     // read_printer_file runs over a LAN session.
     static int read_lan_file_in_ranges(const std::string& origin, const std::string& access_code, const std::string& path_and_query,

@@ -245,6 +245,10 @@ public:
     int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
     int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
+    // The picture of the running job, whose status names the file `gcode_file` and the plate `plate`. A
+    // project's is that of the plate that runs, from the project the job was started from: the picture of the
+    // stored file shows the first plate it has G-code for, and the file may have been replaced since.
+    int get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate, PrinterFileThumbnailFn callback);
 
 private:
     struct PrinterCallbacks {

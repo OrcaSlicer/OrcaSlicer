@@ -3219,18 +3219,27 @@ int OrcaPrinterAgent::list_printer_files(const std::string& dev_id, PrinterFileR
     return result;
 }
 
+int OrcaPrinterAgent::small_file_result(int not_sent, unsigned status)
+{
+    if (not_sent != BAMBU_NETWORK_SUCCESS)
+        return not_sent;
+    if (status == 200 || status == 204)
+        return BAMBU_NETWORK_SUCCESS;
+    const bool refused = status >= 400 && status < 500 && status != 401 && status != 429;
+    return refused ? BAMBU_NETWORK_ERR_FILE_NOT_EXIST : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED;
+}
+
 // The file's picture: 200 carries it, and 204 says the file has none, which is an empty image.
 int OrcaPrinterAgent::get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
                                                  PrinterFileThumbnailFn callback)
 {
     const int result = dispatch_file_request(dev_id, "/files/download?" + root_query(root, path) + "&part=thumbnail",
                                              [callback](const OrcaFileApiAnswer& answer) {
-                                                 const bool ok = answer.status == 200 || answer.status == 204;
-                                                 if (!ok)
+                                                 const int result = small_file_result(answer.not_sent, answer.status);
+                                                 if (result != BAMBU_NETWORK_SUCCESS)
                                                      log_file_request_failure("thumbnail fetch", answer);
                                                  if (callback)
-                                                     callback(ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
-                                                              answer.status == 200 ? answer.body : std::string());
+                                                     callback(result, answer.status == 200 ? answer.body : std::string());
                                              });
     if (result != BAMBU_NETWORK_SUCCESS && callback)
         callback(result, {});
@@ -3243,13 +3252,11 @@ int OrcaPrinterAgent::read_project_file(const std::string& dev_id, const std::st
 {
     const int result = dispatch_file_request(dev_id, "/files/project_file?file_rel_path=" + Http::url_encode(rel_path),
                                              [callback](const OrcaFileApiAnswer& answer) {
-                                                 const bool ok = answer.status == 200;
-                                                 if (!ok)
+                                                 const int result = small_file_result(answer.not_sent, answer.status);
+                                                 if (result != BAMBU_NETWORK_SUCCESS)
                                                      log_file_request_failure("project file read", answer);
                                                  if (callback)
-                                                     callback(answer.not_sent != BAMBU_NETWORK_SUCCESS ? answer.not_sent :
-                                                              ok ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED,
-                                                              ok ? answer.body : std::string());
+                                                     callback(result, answer.status == 200 ? answer.body : std::string());
                                              });
     if (result != BAMBU_NETWORK_SUCCESS && callback)
         callback(result, {});

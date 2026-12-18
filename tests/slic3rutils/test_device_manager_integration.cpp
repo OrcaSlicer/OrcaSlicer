@@ -2454,6 +2454,45 @@ TEST_CASE("An OPCP printer's print_percent and print_remain_time give the job's 
     CHECK(object.mc_print_error_code == 0);
 }
 
+TEST_CASE("Each job a printer starts is counted, also one that prints the same file again", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"FINISH","gcode_file":"Cube.gcode.3mf")");
+    const int before = object.job_start_count;
+
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    CHECK(object.job_start_count == before + 1);
+    // Pausing, resuming and a full report belong to the same job.
+    rig.report(1, R"("gcode_state":"PAUSE")");
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cube.gcode.3mf")");
+    CHECK(object.job_start_count == before + 1);
+
+    rig.report(1, R"("gcode_state":"FAILED")");
+    rig.report(1, R"("gcode_state":"PREPARE")");
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    CHECK(object.job_start_count == before + 2);
+
+    // Another job may have started while the printer was not followed.
+    object.reset();
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cube.gcode.3mf")");
+    CHECK(object.job_start_count == before + 3);
+}
+
+TEST_CASE("A job without a plate does not keep the plate of the job before it", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cube.gcode.3mf","plate_idx":2)");
+    CHECK(object.m_plate_index == 2);
+    // A diff leaves out what has not changed.
+    rig.report(1, R"("print_percent":26)");
+    CHECK(object.m_plate_index == 2);
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cone.gcode.3mf")");
+    CHECK(object.m_plate_index == -1);
+}
+
 TEST_CASE("A printer that reports no homed_axes keeps the home_flag rules", "[DeviceManager][integration]")
 {
     MachineObject object(nullptr, nullptr, "test", "home-flag-device", "192.0.2.51");

@@ -495,8 +495,9 @@ public:
     }
 
     /**
-     * Fetch one file's picture, delivered asynchronously via callback. Agents without
-     * thumbnail support report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     * Fetch one file's picture, delivered asynchronously via callback: empty for a file without one, and
+     * BAMBU_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without thumbnail support
+     * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
     virtual int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
                                            PrinterFileThumbnailFn callback)
@@ -539,7 +540,8 @@ public:
 
     /**
      * Read the file `rel_path` inside the project the printer's running job was started from, such as
-     * "Metadata/slice_info.config", delivered asynchronously via callback. Agents without it report
+     * "Metadata/slice_info.config", delivered asynchronously via callback:
+     * BAMBU_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without it report
      * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
     virtual int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)
