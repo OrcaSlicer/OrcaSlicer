@@ -891,6 +891,8 @@ set(SLIC3R_GUI_SOURCES
     Utils/CalibUtils.hpp
     Utils/CloudDeleteQueue.cpp
     Utils/CloudDeleteQueue.hpp
+    Utils/CloudPrinterConnection.cpp
+    Utils/CloudPrinterConnection.hpp
     Utils/ColorSpaceConvert.cpp
     Utils/ColorSpaceConvert.hpp
     Utils/CrealityCfs.cpp

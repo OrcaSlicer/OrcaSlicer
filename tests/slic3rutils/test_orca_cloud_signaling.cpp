@@ -424,10 +424,13 @@ private:
                 }
                 response.result(m_mint_status);
                 if (m_mint_status == http::status::ok) {
-                    const nlohmann::json ice_servers = nlohmann::json::array({{{"urls", "stun:stun.example.test:3478"}}});
+                    const nlohmann::json ice_servers = nlohmann::json::array(
+                        {{{"urls", "stun:stun.example.test:3478"}},
+                         {{"urls", {"turn:turn.example.test:3478", "turns:turn.example.test:443"}}, {"username", "user"}, {"credential", "secret"}}});
                     response.body() = nlohmann::json{{"token", "live-" + std::to_string(m_mints.size())},
                                                      {"expires_at", 4102444800},
-                                                     {"ice_servers", ice_servers}}
+                                                     {"ice_servers", ice_servers},
+                                                     {"ice_servers_ttl_seconds", 600}}
                                           .dump();
                 } else {
                     response.body() = R"({"error":"unavailable"})";
@@ -511,7 +514,12 @@ class ChannelLog : WatchedState
 public:
     void attach(ICameraSignalingChannel& channel)
     {
-        channel.on_ready       = [this](std::vector<CameraIceServer>) { record([this] { ++m_ready; }); };
+        channel.on_ready       = [this](std::vector<CameraIceServer> servers) {
+            record([&] {
+                ++m_ready;
+                m_servers = std::move(servers);
+            });
+        };
         channel.on_answer      = [this](std::string) { record([this] { ++m_answers; }); };
         channel.on_unavailable = [this](CameraUnavailableReason reason, std::string) {
             record([&] { m_unavailable.push_back(reason); });
@@ -528,6 +536,11 @@ public:
         return m_unavailable.front();
     }
 
+    std::vector<CameraIceServer> servers() const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_servers;
+    }
     size_t ready_count() const
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -542,6 +555,7 @@ public:
 private:
     size_t                               m_ready{0};
     size_t                               m_answers{0};
+    std::vector<CameraIceServer>         m_servers;
     std::vector<CameraUnavailableReason> m_unavailable;
 };
 
@@ -752,6 +766,22 @@ TEST_CASE_METHOD(SignalingFixture, "The live-token request carries the bearer, i
     CHECK(cloud.last_mint_authorization() == std::string("Bearer ") + FAR_FUTURE_JWT);
     CHECK(cloud.last_mint_header(http::field::content_type) == "application/json");
     CHECK(cloud.last_mint_header(http::field::host) == cloud.url().substr(std::string("http://").size()));
+}
+
+TEST_CASE_METHOD(SignalingFixture, "The ICE servers come with how long their credentials last", "[OrcaCloudSignalingChannel]")
+{
+    open_channel();
+    const std::vector<CameraIceServer> servers = log.servers();
+    REQUIRE(servers.size() == 3);
+    CHECK(servers[0].urls == "stun:stun.example.test:3478");
+    CHECK(servers[0].lifetime == 0s); // nothing to lapse
+    CHECK(servers[1].urls == "turn:turn.example.test:3478");
+    CHECK(servers[2].urls == "turns:turn.example.test:443");
+    for (int i : {1, 2}) {
+        CHECK(servers[i].username == "user");
+        CHECK(servers[i].credential == "secret");
+        CHECK(servers[i].lifetime == 600s);
+    }
 }
 
 TEST_CASE_METHOD(SignalingFixture, "A signaling socket lost before the peer connects ends the session", "[OrcaCloudSignalingChannel]")

@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <libslic3r/ProjectTask.hpp>
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
+#include <slic3r/Utils/CloudPrinterConnection.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <slic3r/Utils/OrcaCloudPrintError.hpp>
@@ -12,6 +13,7 @@
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
 #include "catch2/matchers/catch_matchers.hpp"
+#include "fake_cloud_printer.hpp"
 #include "orca_cloud_test_utils.hpp"
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
@@ -65,6 +67,7 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::prepare_outgoing_request;
     using OrcaPrinterAgent::parse_files_list_answer;
     using OrcaPrinterAgent::read_lan_file_in_ranges;
+    using OrcaPrinterAgent::read_cloud_file;
     using OrcaPrinterAgent::parse_files_space_answer;
     using OrcaPrinterAgent::parse_files_metadata_answer;
     using OrcaPrinterAgent::read_file_change_reply;
@@ -2163,6 +2166,10 @@ struct CloudRig
             return {200, nlohmann::json{{"job_id", "job-1"}, {"upload_url", origin + "/storage/job-1"}}.dump()};
         if (request.target == "/storage/job-1")
             return {200, ""};
+        if (request.target == "/api/v1/printers/dev-1/status")
+            return {200, R"({"id":"dev-1","access_role":"owner","connectors":[
+                {"revoked_time":1793000000,"capabilities":{"webrtc_files":true}},
+                {"revoked_time":null,"capabilities":{"camera":true}}]})"};
         if (request.target == "/api/v1/printers/dev-1/print-jobs/job-1/start") {
             if (on_start)
                 on_start(request);
@@ -2299,6 +2306,87 @@ TEST_CASE("a store whose reply is missed is settled by asking the printer for th
     REQUIRE(sent.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
     CHECK(sent.get() == BAMBU_NETWORK_SUCCESS);
     CHECK(answered == 3);
+}
+
+TEST_CASE("a cloud printer's files need an OrcaSonar that serves them", "[OrcaPrinterAgent][OrcaCloud]") {
+    CloudRig rig;
+    rig.open_session(true);
+
+    // The Cloud is asked once for what the printer can do, not for each file.
+    for (int i = 0; i < 2; ++i) {
+        std::promise<int> read;
+        REQUIRE(rig.agent.read_project_file("dev-1", "Metadata/slice_info.config", [&](int result, std::string) { read.set_value(result); }) ==
+                BAMBU_NETWORK_SUCCESS);
+        CHECK(read.get_future().get() == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+    }
+    std::promise<int> done;
+    REQUIRE(rig.agent.read_printer_file("dev-1", Slic3r::PrinterFileRoot::Timelapse, "video_1.mp4", 100, [](std::uint64_t, std::string) { return true; },
+                                        [&](int result) { done.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+    CHECK(done.get_future().get() == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+    CHECK(rig.api.requests().size() == 1);
+}
+
+TEST_CASE("a file of a cloud printer is read on one channel and resumed where it broke off", "[OrcaPrinterAgent][OrcaCloud]") {
+    using orca_cloud_test::FakeCloudPrinter;
+    const std::string target  = "/files/download?root=timelapse&path=video_1.mp4";
+    const std::string video   = make_gcode(1000000);
+    const auto        printer = FakeCloudPrinter::create();
+    const auto        connection = std::make_shared<Slic3r::CloudPrinterConnection>(printer->signaling());
+    connection->set_serves_files(true);
+
+    std::string received;
+    const auto  keep = [&](std::uint64_t offset, std::string bytes) {
+        if (!bytes.empty())
+            CHECK(offset == received.size());
+        received += bytes;
+        return true;
+    };
+
+    SECTION("whole") {
+        printer->serve(target, {video});
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_SUCCESS);
+        CHECK(received == video);
+        CHECK(printer->requests().size() == 1);
+    }
+    SECTION("broken off once") {
+        FakeCloudPrinter::File file{video};
+        file.stop_after = 400 * 1024;
+        printer->serve(target, file);
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_SUCCESS);
+        CHECK(received == video);
+        const auto requests = printer->requests();
+        REQUIRE(requests.size() == 2);
+        CHECK(requests[0].headers.empty());
+        CHECK(requests[1].headers.at("Range") == "bytes=" + std::to_string(400 * 1024) + "-");
+        CHECK(requests[1].headers.at("If-Range") == "\"1\"");
+    }
+    SECTION("a file that changed meanwhile is not patched together") {
+        FakeCloudPrinter::File file{video};
+        file.stop_after = 400 * 1024;
+        printer->serve(target, file);
+        const auto change = [&](std::uint64_t offset, std::string bytes) {
+            printer->serve(target, {make_gcode(1000000), "\"2\""});
+            return keep(offset, std::move(bytes));
+        };
+        CHECK(Probe::read_cloud_file(connection, target, change) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        CHECK(received.size() < video.size());
+    }
+    SECTION("stopped by its reader") {
+        FakeCloudPrinter::File file{video};
+        file.bytes_per_s = 500000;
+        printer->serve(target, file);
+        CHECK(Probe::read_cloud_file(connection, target, [](std::uint64_t, std::string bytes) { return bytes.empty(); }) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(printer->wait([&] { return printer->open_files() == 0; }));
+    }
+    SECTION("refused") {
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        CHECK(printer->requests().size() == 1);
+        CHECK(received.empty());
+    }
+    SECTION("empty") {
+        printer->serve(target, {std::string()});
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_SUCCESS);
+    }
 }
 
 TEST_CASE("the Cloud's refusal of a store names its cause and starts nothing", "[OrcaPrinterAgent][OrcaCloud]") {

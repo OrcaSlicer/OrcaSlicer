@@ -84,6 +84,7 @@ public:
         MD5_COMPARE_ERR          = 23,
         FILE_RENAME_ERR          = 24,
         SEND_ERR                 = 25,
+        PRINTER_UPDATE_REQUIRED  = 26,
     };
 
 

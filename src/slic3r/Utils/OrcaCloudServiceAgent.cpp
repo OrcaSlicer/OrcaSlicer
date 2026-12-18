@@ -1,7 +1,7 @@
 #include "OrcaCloudServiceAgent.hpp"
 #include "CloudProvider.hpp"
 #include "Http.hpp"
-#include "ICameraSignalingChannel.hpp"
+#include "CloudPrinterConnection.hpp"
 #include "OrcaCloudPrintError.hpp"
 #include "OrcaCloudSignalingChannel.hpp"
 #include "OrcaMqttConnection.hpp"
@@ -120,6 +120,9 @@ constexpr const char* ORCA_PLUGINS_MINE        = "/api/v1/plugins/mine";
 constexpr const char* ORCA_PLUGINS_BASE        = "/api/v1/plugins";
 constexpr const char* ORCA_PLUGIN_DOWNLOAD_URL = "/api/v1/plugins/download";
 constexpr const char* ORCA_CLOUD_PRINTER       = "/api/v1/printers";
+// A printer that did not serve files is asked about again after this long.
+constexpr std::chrono::seconds PRINTER_CAPABILITIES_RETRY{30};
+constexpr int                  PRINTER_CAPABILITIES_TIMEOUT_S = 10;
 
 // The Cloud has no pre-signed upload host configured, so the client must use the single-request
 // upload route: the error's code word, or the numeric code 87004018.
@@ -581,6 +584,10 @@ OrcaCloudServiceAgent::OrcaCloudServiceAgent(std::string log_dir)
 
 OrcaCloudServiceAgent::~OrcaCloudServiceAgent()
 {
+    // A file being read can keep a connection alive past this agent, whose session it signs in with.
+    for (auto& [id, printer] : cloud_printers)
+        if (printer.connection)
+            printer.connection->shut_down();
     if (mqtt_connection)
         mqtt_connection->stop();
     stop_health_check();
@@ -2787,6 +2794,15 @@ void OrcaCloudServiceAgent::clear_session(bool all_backends)
         std::lock_guard<std::mutex> lock(subscriptions_cache_mutex);
         subscriptions_cache = SubscriptionsCache{};
     }
+    {
+        // The connections are the account's.
+        std::lock_guard<std::mutex> lock(cloud_printers_mutex);
+        for (auto& [id, printer] : cloud_printers) {
+            if (printer.connection)
+                printer.connection->close();
+            printer.read_at.reset();
+        }
+    }
     clear_user_secret(all_backends);
 }
 
@@ -3471,6 +3487,7 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
             if (role.empty() || role == "viewer")
                 continue;
 
+            note_printer_capabilities(printer);
             device["dev_id"]   = printer.value("id", "");
             device["dev_name"] = printer.value("name", "");
             if (printer.contains("model") && printer["model"].is_string())
@@ -3591,8 +3608,69 @@ int OrcaCloudServiceAgent::get_camera_url(std::string dev_id, std::function<void
     return BAMBU_NETWORK_SUCCESS;
 }
 
-std::unique_ptr<ICameraSignalingChannel> OrcaCloudServiceAgent::create_camera_signaling_channel(const std::string& dev_id)
-{ return std::make_unique<OrcaCloudSignalingChannel>(this, dev_id); }
+std::shared_ptr<CloudPrinterConnection> OrcaCloudServiceAgent::get_printer_connection(const std::string& dev_id)
+{
+    if (dev_id.empty())
+        return nullptr;
+    std::lock_guard<std::mutex> lock(cloud_printers_mutex);
+    CloudPrinter&               printer = cloud_printers[dev_id];
+    if (!printer.connection) {
+        printer.connection = std::make_shared<CloudPrinterConnection>([this, dev_id] { return std::make_unique<OrcaCloudSignalingChannel>(this, dev_id); });
+        printer.connection->set_serves_files(printer.serves_files);
+    }
+    return printer.connection;
+}
+
+void OrcaCloudServiceAgent::note_printer_capabilities(const nlohmann::json& printer)
+{
+    const std::string dev_id = get_json_string_field(printer, "id");
+    if (dev_id.empty())
+        return;
+    bool serves_files = false;
+    if (const auto connectors = printer.find("connectors"); connectors != printer.end() && connectors->is_array())
+        for (const nlohmann::json& connector : *connectors) {
+            // A printer paired again leaves its earlier connectors behind, revoked.
+            if (!connector.is_object() || (connector.contains("revoked_time") && !connector["revoked_time"].is_null()))
+                continue;
+            const auto capabilities = connector.find("capabilities");
+            if (capabilities == connector.end() || !capabilities->is_object())
+                continue;
+            const auto files = capabilities->find("webrtc_files");
+            serves_files     = serves_files || (files != capabilities->end() && files->is_boolean() && files->get<bool>());
+        }
+    std::lock_guard<std::mutex> lock(cloud_printers_mutex);
+    CloudPrinter&               known = cloud_printers[dev_id];
+    known.serves_files                = serves_files;
+    known.read_at                     = std::chrono::steady_clock::now();
+    if (known.connection)
+        known.connection->set_serves_files(serves_files);
+}
+
+std::optional<bool> OrcaCloudServiceAgent::printer_serves_files(const std::string& dev_id)
+{
+    const auto known = [&]() -> std::optional<bool> {
+        std::lock_guard<std::mutex> lock(cloud_printers_mutex);
+        const auto                  it = cloud_printers.find(dev_id);
+        if (it == cloud_printers.end() || !it->second.read_at)
+            return std::nullopt;
+        if (!it->second.serves_files && std::chrono::steady_clock::now() - *it->second.read_at >= PRINTER_CAPABILITIES_RETRY)
+            return std::nullopt;
+        return it->second.serves_files;
+    };
+    if (const auto serves_files = known())
+        return serves_files;
+    std::string  response;
+    unsigned int http_code = 0;
+    const int    result = http_get(std::string(ORCA_CLOUD_PRINTER) + "/" + Http::url_encode(dev_id) + "/status", &response, &http_code, {}, nullptr,
+                                   PRINTER_CAPABILITIES_TIMEOUT_S, /*report_http_error=*/false);
+    const nlohmann::json printer = nlohmann::json::parse(response, nullptr, false);
+    if (result != BAMBU_NETWORK_SUCCESS || http_code != 200 || !printer.is_object()) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaCloudServiceAgent: no capabilities for dev_id=" << dev_id << " http_code=" << http_code;
+        return std::nullopt;
+    }
+    note_printer_capabilities(printer);
+    return known();
+}
 
 int OrcaCloudServiceAgent::get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback)
 {

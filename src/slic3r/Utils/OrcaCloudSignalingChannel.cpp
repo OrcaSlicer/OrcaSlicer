@@ -22,6 +22,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <exception>
 #include <functional>
@@ -74,19 +75,23 @@ std::string camera_mode_message(const std::string& viewer_id)
 std::vector<CameraIceServer> parse_ice_servers(const nlohmann::json& token_response)
 {
     std::vector<CameraIceServer> ice_servers;
+    std::chrono::seconds         credentials_lifetime{0};
+    if (const auto ttl = token_response.find("ice_servers_ttl_seconds"); ttl != token_response.end() && ttl->is_number_integer())
+        credentials_lifetime = std::chrono::seconds(std::clamp<std::int64_t>(ttl->get<std::int64_t>(), 0, 24 * 3600));
     if (token_response.contains("ice_servers") && token_response["ice_servers"].is_array()) {
         for (const auto& entry : token_response["ice_servers"]) {
             if (entry.is_string()) {
-                ice_servers.push_back({entry.get<std::string>(), {}, {}});
+                ice_servers.push_back({entry.get<std::string>(), {}, {}, {}});
             } else if (entry.is_object()) {
                 // RTCIceServer.urls is "string | string[]" (Cloudflare
                 // Realtime returns an array). Emit one CameraIceServer per
                 // URL, sharing the credentials.
                 const std::string username   = entry.value("username", std::string{});
                 const std::string credential = entry.value("credential", std::string{});
+                const std::chrono::seconds lifetime = credential.empty() ? std::chrono::seconds(0) : credentials_lifetime;
                 const auto        add_url    = [&](const nlohmann::json& url) {
                     if (url.is_string() && !url.get<std::string>().empty())
-                        ice_servers.push_back({url.get<std::string>(), username, credential});
+                        ice_servers.push_back({url.get<std::string>(), username, credential, lifetime});
                 };
                 const auto urls = entry.find("urls");
                 if (urls != entry.end()) {
@@ -105,7 +110,7 @@ std::vector<CameraIceServer> parse_ice_servers(const nlohmann::json& token_respo
     // another network cannot reach, so fall back to the public STUN servers
     // the OrcaCloud web client uses in that case.
     if (ice_servers.empty())
-        ice_servers = {{"stun:stun.cloudflare.com:3478", {}, {}}, {"stun:stun.l.google.com:19302", {}, {}}};
+        ice_servers = {{"stun:stun.cloudflare.com:3478", {}, {}, {}}, {"stun:stun.l.google.com:19302", {}, {}, {}}};
     return ice_servers;
 }
 
@@ -371,6 +376,7 @@ void OrcaCloudSignalingChannel::unavailable(CameraUnavailableReason reason, std:
     case CameraUnavailableReason::Disabled: reason_name = "disabled"; break;
     case CameraUnavailableReason::Closed: reason_name = "closed"; break;
     case CameraUnavailableReason::SignInRefused: reason_name = "sign_in_refused"; break;
+    case CameraUnavailableReason::PeerFailed: reason_name = "peer_failed"; break;
     }
     PrinterCommLogger::instance().log_event("video", "signaling_unavailable",
                                             {{"dev_id", m_dev_id}, {"reason", reason_name}, {"detail", detail}});

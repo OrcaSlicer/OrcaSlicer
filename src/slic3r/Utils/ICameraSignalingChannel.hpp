@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -10,6 +11,8 @@ struct CameraIceServer {
     std::string urls;
     std::string username;
     std::string credential;
+    // How long the credential lasts from when the server was given; 0 when it does not lapse.
+    std::chrono::seconds lifetime{0};
 };
 
 enum class CameraUnavailableReason {
@@ -19,6 +22,8 @@ enum class CameraUnavailableReason {
     Closed,
     // OrcaCloud refused the sign-in, even after a refresh; retrying won't help until the user acts.
     SignInRefused,
+    // The peer connection to the printer could not be made, or dropped.
+    PeerFailed,
 };
 
 class ICameraSignalingChannel {

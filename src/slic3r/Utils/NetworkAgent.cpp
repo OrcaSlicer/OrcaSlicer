@@ -17,7 +17,6 @@
 #include <utility>
 #include "CloudProvider.hpp"
 #include "ICloudServiceAgent.hpp"
-#include "ICameraSignalingChannel.hpp"
 #include "IPrinterAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "bambu_networking.hpp"
@@ -727,13 +726,10 @@ int NetworkAgent::get_camera_url(std::string dev_id, std::function<void(std::str
     return -1;
 }
 
-std::unique_ptr<ICameraSignalingChannel>
-NetworkAgent::create_camera_signaling_channel(const std::string& dev_id, const std::string& provider)
+std::shared_ptr<CloudPrinterConnection> NetworkAgent::get_printer_connection(const std::string& dev_id, const std::string& provider)
 {
     const auto cloud_agent = get_cloud_agent(provider);
-    if (cloud_agent)
-        return cloud_agent->create_camera_signaling_channel(dev_id);
-    return nullptr;
+    return cloud_agent ? cloud_agent->get_printer_connection(dev_id) : nullptr;
 }
 
 int NetworkAgent::get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback, const std::string& provider)

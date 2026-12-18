@@ -2,7 +2,6 @@
 #define __ORCA_CLOUD_SERVICE_AGENT_HPP__
 
 #include "CloudProvider.hpp"
-#include "ICameraSignalingChannel.hpp"
 #include "ICloudServiceAgent.hpp"
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
@@ -344,7 +343,11 @@ public:
     // ICloudServiceAgent Interface Implementation - Model Mall & Publishing
     // ========================================================================
     int get_camera_url(std::string dev_id, std::function<void(std::string)> callback) override;
-    std::unique_ptr<ICameraSignalingChannel> create_camera_signaling_channel(const std::string& dev_id) override;
+    std::shared_ptr<CloudPrinterConnection> get_printer_connection(const std::string& dev_id) override;
+    // Whether the printer's OrcaSonar serves files on its WebRTC connection, from the capabilities the Cloud
+    // holds of it; nullopt when the Cloud did not say. A printer that did not is asked about again, as its
+    // OrcaSonar may have been updated since. Blocking: call from a worker thread.
+    std::optional<bool> printer_serves_files(const std::string& dev_id);
     int get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback) override;
     int start_publish(PublishParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, std::string* out) override;
     int get_model_publish_url(std::string* url) override;
@@ -636,6 +639,18 @@ private:
     };
     SubscriptionsCache subscriptions_cache;
     std::mutex subscriptions_cache_mutex;
+
+    // Takes the capabilities of a printer from its entry in the Cloud's printer list.
+    void note_printer_capabilities(const nlohmann::json& printer);
+    struct CloudPrinter
+    {
+        std::shared_ptr<CloudPrinterConnection> connection;
+        bool                                    serves_files = false;
+        // When serves_files was last read.
+        std::optional<std::chrono::steady_clock::time_point> read_at;
+    };
+    std::map<std::string, CloudPrinter> cloud_printers; // by printer id
+    std::mutex                          cloud_printers_mutex;
 
     // Refresh diagnostics (see docs/analysis/refresh_token_already_used.md). Epoch seconds so the
     // refresh-failure log can report token staleness without holding a lock or logging any token.

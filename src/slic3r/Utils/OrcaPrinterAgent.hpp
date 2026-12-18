@@ -26,7 +26,8 @@ namespace Slic3r {
 
 class OrcaCloudServiceAgent;
 struct OrcaFileApiAnswer;     // the answer to one HTTP file request, defined in OrcaPrinterAgent.cpp
-struct OrcaFileApiTarget;     // where one HTTP file request goes, defined in OrcaPrinterAgent.cpp
+struct OrcaFileApiTarget;     // where one file request goes, defined in OrcaPrinterAgent.cpp
+class CloudPrinterConnection;
 class OrcaFileCommandReplies; // the replies awaited for files.* commands, defined in OrcaPrinterAgent.cpp
 class OrcaCloudFetchFrames;   // the Cloud's reports of job downloads, defined in OrcaPrinterAgent.cpp
 
@@ -234,6 +235,9 @@ protected:
     // read_printer_file runs over a LAN session.
     static int read_lan_file_in_ranges(const std::string& origin, const std::string& access_code, const std::string& path_and_query,
                                        std::uint64_t size, const PrinterFileChunkFn& chunk, std::uint64_t range_bytes);
+    // The same for a printer reached through the Cloud.
+    static int read_cloud_file(const std::shared_ptr<CloudPrinterConnection>& connection, const std::string& path_and_query,
+                               const PrinterFileChunkFn& chunk);
 
     // Pure files.space answer parser: {"free_bytes": <uint64>}. Returns false for a malformed
     // answer, a missing field, or a negative/non-integer value so the upload fails closed
@@ -331,13 +335,12 @@ private:
     int  m_camera_rotation        = 0;     // guarded by state_mutex
     bool m_camera_orientation_known = false; // guarded by state_mutex
 
-    // Sends one HTTP file request for dev_id on a detached worker that holds no `this`: to the
-    // printer's live LAN session, or to the Cloud while a Cloud printer is selected. A GET, or
-    // with `post` a POST of the JSON `json_body`. `done` runs once with the answer on the UI
-    // thread (the worker when no queue is set). Returns BAMBU_NETWORK_SUCCESS when the request
-    // was sent; otherwise `done` never runs.
-    int dispatch_file_request(const std::string& dev_id, bool post, const std::string& path_and_query,
-                              const std::string& json_body, std::function<void(const OrcaFileApiAnswer&)> done);
+    // Downloads `path_and_query`, one of OPCP's download requests, from dev_id on a detached worker that
+    // holds no `this`: over HTTP from its live LAN session, or on the WebRTC connection to it while it is
+    // selected through the Cloud. `done` runs once with the answer on the UI thread (the worker when no
+    // queue is set). Returns BAMBU_NETWORK_SUCCESS when it was handed on; otherwise `done` never runs.
+    int dispatch_file_request(const std::string& dev_id, const std::string& path_and_query,
+                              std::function<void(const OrcaFileApiAnswer&)> done);
     // Fills `target` and `queue` for a file request to dev_id; BAMBU_NETWORK_SUCCESS when the
     // printer can be reached for one.
     int resolve_file_target(const std::string& dev_id, OrcaFileApiTarget& target, QueueOnMainFn& queue);

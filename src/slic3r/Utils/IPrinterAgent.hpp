@@ -22,6 +22,7 @@
 // What can go wrong once a job is uploaded to OrcaCloud, which the printer then downloads it from.
 #define ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED -7120 // the printer could not download or store the file
 #define ORCA_NETWORK_ERR_CLOUD_FETCH_TIMEOUT -7130 // the printer never said whether it has the file
+#define ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED -7140 // the printer's OrcaSonar is too old to send files through OrcaCloud
 #include <string>
 #include <memory>
 #include <optional>
@@ -165,7 +166,8 @@ using PrinterFileListFn = std::function<void(int result, std::vector<PrinterFile
 using PrinterFileThumbnailFn = std::function<void(int result, std::string image)>;
 
 // One range of a printer file being read: its bytes from `offset`, in order. Called on the
-// transfer's own thread; returning false stops the read.
+// transfer's own thread; returning false stops the read. Without bytes it only asks whether to go
+// on, while the printer keeps the read waiting.
 using PrinterFileChunkFn = std::function<bool(std::uint64_t offset, std::string bytes)>;
 // The outcome of a read that started, invoked once on the transfer's own thread after its last
 // range. A read that cannot start reports its error as read_printer_file's result instead.

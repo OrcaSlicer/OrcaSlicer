@@ -116,7 +116,8 @@ static std::map<int, std::string> error_messages = {
      {PrinterFileSystem::FILE_WRITE_ERR, L("File write failed, please try again.")},
      {PrinterFileSystem::MD5_COMPARE_ERR, L("MD5 verification failed, please try again.")},
      {PrinterFileSystem::FILE_RENAME_ERR, L("File renaming failed, please try again.")},
-     {PrinterFileSystem::SEND_ERR, L("File upload failed, please try again.")}
+     {PrinterFileSystem::SEND_ERR, L("File upload failed, please try again.")},
+     {PrinterFileSystem::PRINTER_UPDATE_REQUIRED, L("OrcaSonar on the printer is too old to send files through OrcaCloud. Please update OrcaSonar, then try again.")}
 };
 
 struct StaticBambuLib : BambuLib {
