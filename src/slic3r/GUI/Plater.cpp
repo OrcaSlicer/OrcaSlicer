@@ -393,6 +393,11 @@ wxDEFINE_EVENT(EVT_NOTICE_FULL_SCREEN_CHANGED, IntEvent);
 #define PRINTER_PANEL_RADIUS (6) // ORCA
 #define BTN_SYNC_SIZE (wxSize(FromDIP(96), FromDIP(98)))
 
+// Bambu Studio leaves the P3C's AMS-3P out of the AMS count: it is the rack's built-in feeder, each slot feeding one
+// hotend, not an AMS that feeds the AMS-fed nozzle. Counted, a P3C with only the AMS-3P would slice as if that nozzle
+// had an AMS.
+static bool is_built_in_rack_feeder(const DevAms &ams) { return ams.GetAmsType() == DevAmsType::ZMULTI_B; }
+
 static std::string get_diameter_string(float diameter)
 {
     std::ostringstream stream; // ORCA ensure 0.25 returned as 0.25. previous code returned as 0.2 because of std::setprecision(1)
@@ -3018,6 +3023,8 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 if (extruder_id != switcher_id)
                     continue;
             }
+            if (is_built_in_rack_feeder(*ams.second))
+                continue;
             const bool is_n3s = ams.second->GetAmsType() == DevAms::N3S;
             // Main (first) extruder is id 0, deputy is id 1.
             if (extruder_id == 0) {
@@ -3248,7 +3255,7 @@ void Sidebar::priv::update_sync_status(const MachineObject *obj)
             extruder_id = uniq_extruder_id.value();
         }
 
-        if (extruder_id >= machine_extruder_infos.size())
+        if (extruder_id >= machine_extruder_infos.size() || is_built_in_rack_feeder(*item.second))
             continue;
 
         if (item.second->GetAmsType() == DevAms::N3S)
@@ -16206,6 +16213,8 @@ bool Plater::priv::check_ams_status_impl(bool is_slice_all)
         ams_count_info.resize(2);
         int deputy_4 = 0, main_4 = 0, deputy_1 = 0, main_1 = 0;
         for (auto ams : obj->GetFilaSystem()->GetAmsList()) {
+            if (is_built_in_rack_feeder(*ams.second))
+                continue;
             // Main (first) extruder at right
             if (ams.second->GetExtruderId() == 0) {
                 if (ams.second->GetAmsType() == DevAms::N3S) // N3S
