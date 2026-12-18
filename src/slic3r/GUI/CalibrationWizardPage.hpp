@@ -100,6 +100,8 @@ public:
     CalibrationFilamentMode get_select_mode() { return m_mode; }
     void load_tray_from_ams(int id, DynamicPrintConfig& tray);
     void update_from_preset();
+    // the rack hotend this slot feeds (direct-connected rack); empty hides it
+    void set_nozzle_info(const wxString& info);
     int get_index() { return m_index; }
     int get_tray_id() { return m_tray_id; }
     bool is_bbl_filament() { return m_is_bbl_filamnet; }
@@ -126,6 +128,7 @@ protected:
     CheckBox* m_checkBox{ nullptr };
     wxRadioButton* m_radioBox{ nullptr };
     CalibrateFilamentComboBox* m_comboBox{ nullptr };
+    Label* m_nozzle_info{ nullptr };
     CalibrationFilamentMode m_mode { CalibrationFilamentMode::CALI_MODEL_SINGLE };
 };
 

@@ -4,6 +4,7 @@
 #include "../GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include <map>
 #include <string>
 #include <memory>
 #include <wx/string.h>
@@ -18,6 +19,17 @@ namespace GUI {
 extern const double MIN_PA_K_VALUE;
 extern const double MAX_PA_K_VALUE;
 
+// A calibration's nozzle_pos_id for a rack (H3C) hotend is RACK_NOZZLE_POS_BASE | its 0-based rack slot.
+constexpr int RACK_NOZZLE_POS_BASE  = 0x10;
+constexpr int RACK_NOZZLE_SLOT_MASK = 0x0f;
+inline bool is_rack_nozzle_pos(int nozzle_pos_id) { return nozzle_pos_id >= RACK_NOZZLE_POS_BASE; }
+// the 1-based hotend number the printer shows
+inline int rack_hotend_number(int nozzle_pos_id) { return (nozzle_pos_id & RACK_NOZZLE_SLOT_MASK) + 1; }
+inline bool is_high_flow_volume(NozzleVolumeType type)
+{
+    return type == NozzleVolumeType::nvtHighFlow || type == NozzleVolumeType::nvtTPUHighFlow || type == NozzleVolumeType::nvtE3DHighFlow;
+}
+
 class CalibInfo
 {
 public:
@@ -26,6 +38,8 @@ public:
     int                                ams_id = 0;
     int                                slot_id = 0;
     float                              nozzle_diameter = 0.0f;
+    int                                nozzle_pos_id = -1; // -1: none; 0/1: the toolhead's nozzle; 0x10 + n: rack nozzle n
+    std::string                        nozzle_sn;
     ExtruderType                       extruder_type{ExtruderType::etDirectDrive};
     NozzleVolumeType                   nozzle_volume_type;
     Calib_Params                       params;
@@ -72,6 +86,9 @@ public:
     static void set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &calib_info, DynamicPrintConfig &full_config, Model &model);
 
     static bool calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_info, wxString & error_message);
+
+    // printer slots keyed by tray id (DevFilaSystem::GetTrayIdByAmsSlotId), as Bambu Studio CalibUtils
+    static std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     static bool calib_generic_PA(const CalibInfo &calib_info, wxString &error_message);
     static void calib_temptue(const CalibInfo &calib_info, wxString &error_message);
     static void calib_max_vol_speed(const CalibInfo &calib_info, wxString &error_message);

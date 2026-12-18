@@ -34,6 +34,7 @@ public:
     void update(MachineObject* obj);
 protected:
     void sync_history_data();
+    void fit_to_table();
     void enbale_action_buttons(bool enable);
     float get_nozzle_value();
     int get_extruder_id();

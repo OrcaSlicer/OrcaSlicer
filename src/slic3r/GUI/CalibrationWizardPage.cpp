@@ -307,6 +307,11 @@ FilamentComboBox::FilamentComboBox(wxWindow* parent, int index, const wxPoint& p
     main_sizer->Add(m_comboBox->clr_picker, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
     main_sizer->Add(m_comboBox, 0, wxALIGN_CENTER);
 
+    m_nozzle_info = new Label(this, "");
+    m_nozzle_info->SetFont(Label::Body_13);
+    m_nozzle_info->Hide();
+    main_sizer->Add(m_nozzle_info, 0, wxALIGN_CENTER | wxLEFT, FromDIP(8));
+
     this->SetSizer(main_sizer);
     this->Layout();
     main_sizer->Fit(this);
@@ -365,6 +370,13 @@ void FilamentComboBox::load_tray_from_ams(int id, DynamicPrintConfig& tray)
 }
 
 void FilamentComboBox::update_from_preset() { m_comboBox->update(); }
+
+void FilamentComboBox::set_nozzle_info(const wxString& info)
+{
+    m_nozzle_info->SetLabel(info);
+    m_nozzle_info->Show(!info.empty());
+    GetSizer()->Fit(this);
+}
 
 bool FilamentComboBox::Show(bool show)
 {
