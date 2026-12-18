@@ -589,7 +589,9 @@ class GizmosTest:
         self.texture(f"{s} 17: one layer in slot 0", layers("0 ? 0"))
         self.run("gizmo_pick_file", action="texture_import", path=HEIGHTMAP)
         self.texture(f"{s} 18", layers("0 H 0"), depth=0.4)
+        # Add layer opens a menu of the kinds of layer; this scenario's second layer is a relief one.
         self.press({"imgui_name": "add_layer"})
+        self.press({"imgui": "Relief layer"})
         self.texture(f"{s} 19", layers("0 H 0", "1 ? 0"))
         self.c.call("mouse_gesture", action="drag", at={"object": 0, "spot": "top"},
                     waypoints=[{"object": 0, "point": [6, 0, 10]}], to={"object": 0, "point": [6, 6, 10]})

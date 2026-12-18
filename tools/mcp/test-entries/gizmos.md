@@ -205,7 +205,7 @@ own first copy.
 | 16 | `redo`, then Done | as after 14 | no texture layer |
 | 17 | Texture Displacement opened, then `view_set {look_at: [108, 92, 10], zoom: 12}`, then `widget_click {target: {imgui_name: "mode_relief"}}`, the mode picker's Displacement card | layers `0 ? 0` | the card gives a part without layers one layer in slot 0, though the part has other painting |
 | 18 | `gizmo_pick_file {action: "texture_import", path: heightmap.png}` | `0 H 0` | `depth_mm` 0.4 (the default) |
-| 19 | `widget_click {target: {imgui_name: "add_layer"}}` | `0 H 0` · `1 ? 0` | |
+| 19 | `widget_click {target: {imgui_name: "add_layer"}}`, then `widget_click {target: {imgui: "Relief layer"}}` in the menu of layer kinds it opens | `0 H 0` · `1 ? 0` | |
 | 20 | a stroke from `{spot: "top"}` through `[6, 0, 10]` to `[6, 6, 10]`, then idle | `0 H 0` · `1 ? >0` | the new layer, slot 1, is the active one, and a stroke paints only the active layer |
 | 21 | `widget_click {target: {imgui_name: "Layer 1"}}`, the first layer's row | as after 20 | `panel()` lists the item `midlevel`: the card now open shows all its settings |
 | 22 | a stroke from `{spot: "front"}` through `[6, -10, 0]` to `[6, -10, 6]`, then idle | `0 H >0` · `1 ? >0` | the paint went to slot 0: the click made the first layer the active one |
