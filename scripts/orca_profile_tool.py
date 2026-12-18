@@ -99,7 +99,8 @@ model_id policy:
     changes the id BY DESIGN.
   * BBL keeps the codes its printers report about themselves (N1, BL-P001),
     which resources/printers/<model_id>.json is named after; the tool never
-    writes them and check only requires one.
+    writes them and check only requires one. Flashforge keeps its codes too
+    (Flashforge-Creator-5-Pro), which its firmware checks.
   * Ids are unique across the tree ignoring case, so two names in one bundle
     that differ only by punctuation are an error check reports; the remedy is
     a rename.
@@ -152,9 +153,13 @@ OFL = "OrcaFilamentLibrary"
 USER_DIR = "user"
 
 # Bambu (BBL) is the only vendor exempt from the setting_id rule, keeping its
-# authoritative "G*" cloud ids, and from the model_id rule, keeping the model
-# codes its printers report. No vendor is exempt from the filament_id rule.
+# authoritative "G*" cloud ids. No vendor is exempt from the filament_id rule.
 RESERVED_VENDORS = {"BBL"}
+
+# Vendors whose printers know their models by ids of their own, which the tool
+# never mints. Flashforge's firmware refuses a sliced file whose
+# printer_model_id it does not know (E0169, "Printer model mismatch").
+DEVICE_MODEL_ID_VENDORS = {"BBL", "Flashforge"}
 
 # The profile types that carry a setting_id; the subdir name is also the type
 # name, matching Preset::get_type_string() on the C++ side.
@@ -1043,12 +1048,13 @@ def check_machine_model_ids(profiles_dir):
     OrcaCloud look printer models up by it. So every model needs one, and no two
     may share one.
 
-    Outside BBL the id is generate_model_id(vendor, name), so it is checked for
-    equality with that mint. BBL keeps the codes its printers report about
-    themselves (N1, BL-P001), which resources/printers/<model_id>.json is named
-    after; those are only required to be present. Uniqueness, over the whole tree,
-    ignores case: case-insensitive file systems fold per-id file names, and an id
-    is typed by hand when a printer is set up.
+    Outside DEVICE_MODEL_ID_VENDORS the id is generate_model_id(vendor, name),
+    so it is checked for equality with that mint. BBL keeps the codes its
+    printers report about themselves (N1, BL-P001), which
+    resources/printers/<model_id>.json is named after, and Flashforge the ids its
+    firmware checks; those are only required to be present. Uniqueness, over
+    the whole tree, ignores case: case-insensitive file systems fold per-id file
+    names, and an id is typed by hand when a printer is set up.
 
     Cross-vendor by nature, so it always runs over the whole tree, never narrowed
     by --vendor. Returns the error count.
@@ -1059,11 +1065,11 @@ def check_machine_model_ids(profiles_dir):
         name = data.get("name")
         model_id = data.get("model_id")
         where = f'{rel}: machine_model "{name or ""}"'
-        if vendor in RESERVED_VENDORS:
+        if vendor in DEVICE_MODEL_ID_VENDORS:
             if not isinstance(model_id, str) or not model_id.strip():
                 errors += 1
                 print_error(f"{where} has no model_id; a {vendor} model carries the "
-                            f"code its printers report about themselves")
+                            f"code its printers know it by")
                 continue
         elif isinstance(name, str) and name:
             expected = generate_model_id(vendor, name)
@@ -2590,7 +2596,7 @@ def generate_model_ids(profiles_dir=PROFILES_DIR, vendors=None, dry_run=False,
                        changed_paths=None):
     """Make every machine_model carry the model_id its bundle and name mint.
 
-    BBL's models are left alone: they keep the codes their printers report.
+    DEVICE_MODEL_ID_VENDORS' models are left alone: they keep their own codes.
     `changed_paths`, when a set is passed, collects the files that changed.
     Returns (files_changed, errors).
     """
@@ -2605,13 +2611,13 @@ def generate_model_ids(profiles_dir=PROFILES_DIR, vendors=None, dry_run=False,
                 print_error(f'unknown vendor "{v}" in {profiles_dir}')
             return 0, len(unknown)
         names = [v for v in names if v in wanted]
-        for v in sorted(wanted & RESERVED_VENDORS):
-            print_info(f"{v} keeps the model_ids its printers report")
+        for v in sorted(wanted & DEVICE_MODEL_ID_VENDORS):
+            print_info(f"{v} keeps the model_ids its printers know")
 
     verb = "would " if dry_run else ""
     files_changed = errors = 0
     for vendor in names:
-        if vendor in RESERVED_VENDORS:
+        if vendor in DEVICE_MODEL_ID_VENDORS:
             continue
         for path, _sub in iter_profile_files(os.path.join(profiles_dir, vendor)):
             if os.path.basename(path) in NON_PROFILE_FILES:
@@ -3906,7 +3912,7 @@ def build_parser():
         "Write the id every profile should carry: filament_id from each filament's\n"
         "(filament_vendor, filament_type, name) triple, setting_id from each preset's\n"
         "(vendor, type, name), model_id from each printer model's (vendor, name),\n"
-        "BBL's models excepted. Idempotent and byte-preserving.\n"
+        "BBL's and Flashforge's models excepted. Idempotent and byte-preserving.\n"
         "\n"
         "The id is a function of the triple alone, so a narrowed run writes exactly\n"
         "what a full one would; check reports whatever it left outside.")
