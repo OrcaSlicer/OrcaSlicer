@@ -17,14 +17,25 @@
 
 namespace Slic3r { namespace GUI {
 
-// The mode names the popup uses for its choices.
-static wxString mode_label(FilamentMapMode mode)
+// The mode names the popup uses for its choices, for the tooltip and the accessible name.
+static wxString mode_name(FilamentMapMode mode)
 {
     switch (mode) {
     case fmmAutoForMatch: return _L("Convenience Mode");
     case fmmManual:
     case fmmNozzleManual: return _L("Custom Mode");
     default: return _L("Filament-Saving Mode");
+    }
+}
+
+// The same names without "Mode", short enough for the top bar.
+static wxString mode_label(FilamentMapMode mode)
+{
+    switch (mode) {
+    case fmmAutoForMatch: return _L_CONTEXT("Convenience", "Filament grouping mode");
+    case fmmManual:
+    case fmmNozzleManual: return _L_CONTEXT("Custom", "Filament grouping mode");
+    default: return _L_CONTEXT("Filament-Saving", "Filament grouping mode");
     }
 }
 
@@ -130,10 +141,10 @@ void FilamentGroupButton::on_update_ui(wxUpdateUIEvent& event)
 
 void FilamentGroupButton::update_label()
 {
-    m_mode                = current_mode();
-    const wxString label  = mode_label(m_mode);
-    SetLabel(m_compact ? wxString() : label);
-    SetToolTip(m_compact ? label : _L("Filament grouping"));
+    m_mode = current_mode();
+    SetLabel(m_compact ? wxString() : mode_label(m_mode));
+    // The tooltip names the full mode, which also names the icon-only button for screen readers.
+    SetToolTip(mode_name(m_mode));
     // Every mode label gets the same width, so the top bar does not move when the mode changes.
     SetMinSize(wxSize(m_compact ? 0 : m_full_width, FromDIP(24)));
     InvalidateBestSize();
