@@ -418,6 +418,23 @@ void DevNozzleSystem::ClearFirmwareInfoWTM()
     m_nozzle_rack->ClearNozzleFirmwareInfo();
 }
 
+std::optional<DevNozzle> DevNozzleSystem::GetNozzleOptByAddrId(int addr_id) const
+{
+    if (addr_id < 0) {
+        return std::nullopt;
+    }
+
+    for (const auto* nozzles : {&m_ext_nozzles, &m_nozzle_rack->GetRackNozzles()}) {
+        for (const auto& [id, nozzle] : *nozzles) {
+            if (nozzle.GetAddrId() == addr_id) {
+                return nozzle;
+            }
+        }
+    }
+
+    return std::nullopt;
+}
+
 void DevNozzleSystem::ClearNozzles()
 {
     m_ext_nozzles.clear();
@@ -441,6 +458,22 @@ static std::unordered_map<std::string, NozzleType> _str2_nozzle_type = {
     {"01", NozzleType::ntHardenedSteel},
     {"05", NozzleType::ntTungstenCarbide}
 };
+
+// Orca: tool classification as Bambu Studio does it (s_parse_nozzle_type there): "H..." is a hotend,
+// "C..." a cutting tool whose second letter 'E' marks a pen, anything else an unknown tool.
+static DevNozzle::ToolKind s_parse_tool_kind(const std::string& nozzle_type_str)
+{
+    if (NozzleTypeStrToEumn.count(nozzle_type_str) != 0 || nozzle_type_str == "N/A")
+        return DevNozzle::ToolKind::Hotend;
+    if (nozzle_type_str.length() < 4)
+        return DevNozzle::ToolKind::Unknown;
+
+    switch (nozzle_type_str[0]) {
+    case 'H': return DevNozzle::ToolKind::Hotend;
+    case 'C': return nozzle_type_str[1] == 'E' ? DevNozzle::ToolKind::Pen : DevNozzle::ToolKind::Cutter;
+    default: return DevNozzle::ToolKind::Unknown;
+    }
+}
 
 static void s_parse_nozzle_type(const std::string& nozzle_type_str, DevNozzle& nozzle)
 {
@@ -528,12 +561,27 @@ void DevNozzleSystemParser::ParseV1_0(const nlohmann::json& nozzletype_json,
 
 void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* system)
 {
+    // The rack comes first so the nozzle parsing below knows the rack type (as Bambu Studio does).
+    if (device_json.contains("holder"))
+    {
+        system->m_nozzle_rack->ParseRackInfo(device_json["holder"]);
+    }
+
     if (device_json.contains("nozzle"))
     {
         const json& nozzle_json = device_json["nozzle"];
+        // Orca: per-position presence (bit = raw nozzle id) and holder-connected (bit = addr_id) flags
+        std::optional<int> nozzle_exist_bits;
         if (nozzle_json.contains("exist"))
         {
             system->m_extder_exist = DevUtil::get_flag_bits(nozzle_json["exist"].get<int>(), 0, 16);
+            nozzle_exist_bits = nozzle_json["exist"].get<int>();
+        }
+
+        std::optional<int> hc_bits;
+        if (nozzle_json.contains("hc") && nozzle_json["hc"].is_number_integer())
+        {
+            hc_bits = nozzle_json["hc"].get<int>();
         }
 
         if (nozzle_json.contains("state"))
@@ -574,13 +622,48 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             nozzle_obj.m_nozzle_id = DevUtil::get_hex_bits(njon["id"].get<int>(), 0);
             nozzle_obj.m_diameter = njon["diameter"].get<float>();
             s_parse_nozzle_type(njon["type"].get<std::string>(), nozzle_obj);
+            nozzle_obj.m_tool_kind = s_parse_tool_kind(njon["type"].get<std::string>());
             if (njon.contains("stat"))/*maybe not contains*/
             {
                 nozzle_obj.SetStatus(njon["stat"].get<int>());
+                // Orca: on a direct-connected rack (H3C) stat bit 5, or a non-zero bits 6-8, says
+                // filament sits in this hotend's inlet.
+                if (system->m_nozzle_rack->IsDirectConnectedRack())
+                {
+                    const int stat = njon["stat"].get<int>();
+                    nozzle_obj.m_has_filament_in_nozzle = DevUtil::get_flag_bits(stat, 5, 1) == 1 || DevUtil::get_flag_bits(stat, 6, 3) != 0;
+                }
+            }
+
+            if (njon.contains("snow") && njon["snow"].is_number_integer())
+            {
+                const int snow = njon["snow"].get<int>();
+                if (DevUtil::get_flag_bits(snow, 0, 8) != 0xff)
+                    nozzle_obj.m_slot_now = DevAmsSlotId{DevUtil::get_flag_bits(snow, 8, 8), DevUtil::get_flag_bits(snow, 0, 8)};
+                else
+                    nozzle_obj.m_slot_now.reset();
+            }
+
+            if (njon.contains("bind_ams") && njon["bind_ams"].is_array())
+            {
+                for (const auto& bind_ams : njon["bind_ams"])
+                {
+                    if (bind_ams.is_number_integer())
+                        nozzle_obj.m_bind_ams.push_back(bind_ams.get<int>());
+                }
             }
 
             DevJsonValParser::ParseVal(njon, "fila_id", nozzle_obj.m_fila_id);
+            DevJsonValParser::ParseVal(njon, "addr_id", nozzle_obj.m_addr_id, -1);
             DevJsonValParser::ParseVal(njon, "wear", nozzle_obj.m_wear);
+            if (nozzle_exist_bits.has_value())
+            {
+                nozzle_obj.m_is_exist = DevUtil::get_flag_bits(nozzle_exist_bits.value(), njon["id"].get<int>()) == 1;
+            }
+            if (hc_bits.has_value() && nozzle_obj.m_addr_id >= 0)
+            {
+                nozzle_obj.m_hc_state = DevUtil::get_flag_bits(hc_bits.value(), nozzle_obj.m_addr_id) == 1;
+            }
             if (njon.contains("p_t"))/*maybe not contains*/
             {
                 nozzle_obj.m_nozzle_print_time = njon["p_t"].get<int>();
@@ -599,11 +682,6 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 system->m_ext_nozzles[nozzle_obj.m_nozzle_id] = nozzle_obj;
             }
         }
-    }
-
-    if (device_json.contains("holder"))
-    {
-        system->m_nozzle_rack->ParseRackInfo(device_json["holder"]);
     }
 }
 };

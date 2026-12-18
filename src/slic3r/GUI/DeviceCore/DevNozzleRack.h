@@ -23,6 +23,7 @@ class DevNozzleSystem;
 class DevNozzleRack: public wxEvtHandler
 {
 public:
+    // Values as the printer reports them (holder.stat), matching Bambu Studio 2.9.
     enum RackStatus : int
     {
         RACK_STATUS_UNKNOWN = -1,
@@ -30,12 +31,15 @@ public:
         RACK_STATUS_HOTEND_CENTRE = 1,
         RACK_STATUS_TOOLHEAD_CENTRE = 2,
         RACK_STATUS_CALIBRATE_HOTEND_RACK = 3,
-        RACK_STATUS_CUT_MATERIAL = 4,
-        RACK_STATUS_UNLOCK_HOTEND = 5,
-        RACK_STATUS_LIFT_HOTEND_RACK = 6,
-        RACK_STATUS_PLACE_HOTEND = 7,
-        RACK_STATUS_PICK_HOTEND = 8,
-        RACK_STATUS_LOCK_HOTEND = 9,
+        RACK_STATUS_WAIT_HOTEND_HEATING = 4,
+        RACK_STATUS_CUT_MATERIAL = 5,
+        RACK_STATUS_UNLOCK_HOTEND = 6,
+        RACK_STATUS_LIFT_HOTEND_RACK = 7,
+        RACK_STATUS_PLACE_HOTEND = 8,
+        RACK_STATUS_PICK_HOTEND = 9,
+        RACK_STATUS_LOCK_HOTEND = 10,
+        RACK_STATUS_MOVE = 11,
+        RACK_STATUS_HOTEND_INFO_REFRESH = 12,
         RACK_STATUS_END,
     };
 
@@ -55,6 +59,17 @@ public:
         Rack_CALI_OK = 1,
     };
 
+    // Orca: the kind of rack (holder.info2 bits 1-4). AB is the H2C's two-row lifting rack; A and B are racks
+    // wired straight to an AMS 3H (H3C), one hotend per AMS slot.
+    enum RackType : int
+    {
+        RACK_TYPE_NONE = -1,
+        RACK_TYPE_AB = 0,
+        RACK_TYPE_A = 1,
+        RACK_TYPE_B = 2,
+        RACK_TYPE_C = 3,
+    };
+
 public:
     DevNozzleRack(DevNozzleSystem* nozzle_system);
     ~DevNozzleRack() = default;
@@ -70,6 +85,13 @@ public:
     RackPos     GetPosition() const { return m_position; }
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
+    RackType    GetRackType() const { return m_rack_type; }
+    bool        IsDirectConnectedRack() const { return m_rack_type > RACK_TYPE_AB; }
+    int         GetRackSlotCount() const;
+
+    // Orca: docking calibration per rack position (holder.info2 bit 5 + addr_id), H3C
+    bool        IsHotendDockingCalibrated(int addr_id) const;
+    bool        HasHotendSlotDockingCalibrated() const;// any position calibrated
 
     DevNozzle GetNozzle(int idx) const;
     const std::map<int, DevNozzle>& GetRackNozzles() const { return m_rack_nozzles; }
@@ -128,6 +150,8 @@ private:
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
+    RackType m_rack_type = RACK_TYPE_NONE;
+    int m_rack_cali_detail_bits = 0; // holder.info2 as reported
 
     std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;
