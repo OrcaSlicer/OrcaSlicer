@@ -1818,18 +1818,22 @@ TEST_CASE("a plugin refresh is pending until its work returns", "[Operations]")
     // the case reads the order on its own thread.
     std::promise<void>       release;
     std::shared_future<void> held = release.get_future().share();
-    std::mutex               events_mutex;
-    std::vector<std::string> events;
-    const auto note = [&events_mutex, &events](const char* event) {
-        std::lock_guard<std::mutex> lock(events_mutex);
-        events.emplace_back(event);
+    // The works share the log, since the queue's thread can run them after the case ends.
+    auto       events_mutex = std::make_shared<std::mutex>();
+    auto       events       = std::make_shared<std::vector<std::string>>();
+    const auto note         = [events_mutex, events](const char* event) {
+        std::lock_guard<std::mutex> lock(*events_mutex);
+        events->emplace_back(event);
     };
-    const auto noted = [&events_mutex, &events] {
-        std::lock_guard<std::mutex> lock(events_mutex);
-        return events;
+    const auto noted = [events_mutex, events] {
+        std::lock_guard<std::mutex> lock(*events_mutex);
+        return *events;
     };
-    const RefreshRun::Ticket first = run.start([held, note] {
+    std::promise<void>       begins;
+    std::future<void>        first_began = begins.get_future();
+    const RefreshRun::Ticket first       = run.start([held, note, began = std::make_shared<std::promise<void>>(std::move(begins))] {
         note("first begins");
+        began->set_value();
         held.wait();
         note("first returns");
     });
@@ -1837,6 +1841,8 @@ TEST_CASE("a plugin refresh is pending until its work returns", "[Operations]")
     // A second refresh while the first runs is a run of its own, which waits for the first.
     const RefreshRun::Ticket second = run.start([note] { note("second begins"); });
     CHECK(second != first);
+    REQUIRE(first_began.wait_for(10s) == std::future_status::ready);
+    // Leaves time for a second work that runs alongside the first to begin.
     std::this_thread::sleep_for(50ms);
     CHECK(run.status(first).state == RefreshRun::State::Pending);
     CHECK(run.status(second).state == RefreshRun::State::Pending);
@@ -2107,6 +2113,7 @@ const std::map<std::string, const char*> kExceptions = {
     {"project_set_settings", kOneEntryPoint},
     {"filament_set_colour", kOneEntryPoint},
     {"filament_set_flushing", kOneEntryPoint},
+    {"app_notify", kOneEntryPoint},
     // The commands made from menu items, which run their items' functions.
     {"object_add_handy_model", kMenuItemAdds},
     {"object_add_text", kMenuItemAdds},
