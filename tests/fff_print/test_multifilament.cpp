@@ -1810,14 +1810,23 @@ TEST_CASE("A tool change transfers cooling to its new carriage", "[MultiFilament
         { "imex_parallel_mode", "primary" },
         { "single_extruder_multi_material", "0" },
         { "gcode_flavor", "klipper" },
+        { "reduce_fan_stop_start_freq", "1,1,1,1,1,1,1" },
         { "fan_min_speed", "50,50,50,50,50,50,50" },
         { "fan_max_speed", "50,50,50,50,50,50,50" },
         { "close_fan_the_first_x_layers", "0,0,0,0,0,0,0" },
         { "full_fan_speed_layer", "0,0,0,0,0,0,0" },
     });
     const std::string gcode = slice_with_object_overrides({cube(10), cube(10)}, config, {{{"extruder", 1}}, {{"extruder", 7}}});
-    CHECK(gcode.find("T6\nSET_FAN_SPEED FAN=fan0 SPEED=0\nSET_FAN_SPEED FAN=fan1 SPEED=0.5") != std::string::npos);
-    CHECK(gcode.find("T0\nSET_FAN_SPEED FAN=fan1 SPEED=0\nSET_FAN_SPEED FAN=fan0 SPEED=0.5") != std::string::npos);
+    const auto check_transfer = [&](const std::string& tool, const std::string& commands) {
+        const auto fans = gcode.find(commands);
+        REQUIRE(fans != std::string::npos);
+        // Tool commands can carry a trailing comment.
+        const auto line = gcode.rfind('\n', fans - 1);
+        REQUIRE(line != std::string::npos);
+        CHECK(gcode.substr(line + 1, tool.size()) == tool);
+    };
+    check_transfer("T6", "\nSET_FAN_SPEED FAN=fan0 SPEED=0\nSET_FAN_SPEED FAN=fan1 SPEED=0.5\n");
+    check_transfer("T0", "\nSET_FAN_SPEED FAN=fan1 SPEED=0\nSET_FAN_SPEED FAN=fan0 SPEED=0.5\n");
 }
 
 TEST_CASE("Interchangeable parallel tools must match the carriage and primary nozzle", "[MultiFilament][IMEX]")
