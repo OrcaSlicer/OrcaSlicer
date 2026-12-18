@@ -23,7 +23,7 @@
    "shows_chamber_temp": false,
    "supports_extrusion_cali": false
   },
-  "is_bbl_agent_printer": true,
+  "is_bbl_agent_printer": false,
   "is_opcp": true,
   "knows_own_agent": false,
   "nozzles": [
@@ -40,10 +40,6 @@
    ]
   },
   "tray_index_map": {
-   "254": [
-    254,
-    0
-   ],
    "255": [
     255,
     0

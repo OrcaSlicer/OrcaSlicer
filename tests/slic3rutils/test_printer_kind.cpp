@@ -91,8 +91,6 @@ struct Printer
         , manager(&network, false, &config)
     {
         config.set_bool("use_printer_agents", state.use_printer_agents);
-        if (state.preset != SelectedPreset::none)
-            set_dev_selected_preset(state.preset == SelectedPreset::bambu ? &bambu : &other);
         BBLocalMachine machine;
         machine.dev_id   = "state-device";
         machine.dev_name = "State device";
@@ -100,25 +98,29 @@ struct Printer
         object           = manager.insert_local_device(machine, "lan", "free", "", "access-code");
         REQUIRE(object != nullptr);
         object->printer_agent_id = state.printer_id;
+        if (state.preset != SelectedPreset::none)
+            set_dev_selected_preset(state.preset == SelectedPreset::bambu ? &bambu : &other);
     }
     ~Printer() { set_dev_selected_preset(nullptr); }
     Printer(const Printer&)            = delete;
     Printer& operator=(const Printer&) = delete;
 };
 
-// Today's rule for the two helpers, written out: the printer's own id, or the live agent's when it has
-// none, says whether it is OPCP; the printer's id says whether it is Bambu when the setting is on and it
-// has one, and the selected preset's vendor says so otherwise.
+// The rule for the two helpers, written out: the printer's own id, or the live agent's when it has none,
+// says whether it is OPCP; an OPCP printer is not Bambu; otherwise the printer's id says whether it is
+// Bambu when the setting is on and it has one, and the selected preset's vendor says so otherwise.
 bool expected_opcp(const State& s) { return (s.printer_id.empty() ? live_id(s.live) : s.printer_id) == ORCA_PRINTER_AGENT_ID; }
 bool knows_own_agent(const State& s) { return s.use_printer_agents && !s.printer_id.empty(); }
 bool expected_bbl(const State& s)
 {
+    if (expected_opcp(s))
+        return false;
     return knows_own_agent(s) ? s.printer_id == BBL_PRINTER_AGENT_ID : s.preset == SelectedPreset::bambu;
 }
 
 } // namespace
 
-TEST_CASE("Whether a printer is OPCP or Bambu follows today's rule in every state", "[DeviceManager][printer_kind]")
+TEST_CASE("Whether a printer is OPCP or Bambu follows one rule in every state", "[DeviceManager][printer_kind]")
 {
     int rows = 0;
     for (const bool setting : {false, true})
@@ -157,7 +159,29 @@ TEST_CASE("A printer with no manager and the id orca is OPCP", "[DeviceManager][
     CHECK(machine.is_opcp());
     CHECK_FALSE(machine.is_bbl_agent_printer());
 
+    TestPreset bambu{true};
+    set_dev_selected_preset(&bambu);
+    CHECK(machine.is_opcp());
+    CHECK_FALSE(machine.is_bbl_agent_printer());
+
     machine.printer_agent_id = "moonraker";
     CHECK_FALSE(machine.is_opcp());
+    CHECK(machine.is_bbl_agent_printer());
+    set_dev_selected_preset(nullptr);
     CHECK_FALSE(machine.is_bbl_agent_printer());
+}
+
+TEST_CASE("A manager with no app and no settings of its own reads the setting as off", "[DeviceManager][printer_kind]")
+{
+    DeviceManager  manager(nullptr, false);
+    BBLocalMachine machine;
+    machine.dev_id   = "no-app-device";
+    machine.dev_name = "No-app device";
+    machine.dev_ip   = "192.0.2.62";
+    MachineObject* object = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(object != nullptr);
+    object->printer_agent_id = BBL_PRINTER_AGENT_ID;
+    CHECK_FALSE(manager.cross_agent_selection());
+    CHECK_FALSE(object->knows_own_agent());
+    CHECK_FALSE(object->is_bbl_agent_printer());
 }
