@@ -2171,15 +2171,19 @@ TEST_CASE("the cloud relay session asks the Cloud for relay replies", "[OrcaPrin
     const unsigned short    port = reserved.local_endpoint().port();
     reserved.close(); // closed again before the agent dials it, so the connect is refused, never served
 
+    // A plain http:// API address, as a local OrcaCloud has, makes the relay plain too.
+    const auto [api_scheme, relay_scheme] = GENERATE(table<std::string, std::string>({
+        {"", "wss://"}, {"https://", "wss://"}, {"http://", "ws://"}}));
+
     Slic3r::OrcaCloudServiceAgent cloud("/tmp");
-    cloud.set_api_base_url("127.0.0.1:" + std::to_string(port));
+    cloud.set_api_base_url(api_scheme + "127.0.0.1:" + std::to_string(port));
     REQUIRE(cloud.set_user_session(Slic3r::FAR_FUTURE_JWT, "relay-url-test",
                                    /*username=*/"", /*nickname=*/"", /*avatar=*/"",
                                    /*refresh_token=*/"", /*persist=*/false));
 
     cloud.configure_selected_printer_mqtt("printer-uuid-1");
     CHECK(cloud.selected_printer_mqtt_url() ==
-          "wss://127.0.0.1:" + std::to_string(port) + "/api/v1/printers/mqtt?relay_replies=1");
+          relay_scheme + "127.0.0.1:" + std::to_string(port) + "/api/v1/printers/mqtt?relay_replies=1");
 }
 
 // Hidden: spawns the connect worker and attempts a real (failing) connect.

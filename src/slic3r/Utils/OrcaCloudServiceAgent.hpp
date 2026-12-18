@@ -526,7 +526,8 @@ public:
         return mqtt_connection.get();
     }
 
-    // Account-scoped cloud socket: wss://<api_base_url>/api/v1/printers/mqtt?relay_replies=1.
+    // Account-scoped cloud socket: wss://<API host>/api/v1/printers/mqtt?relay_replies=1, or ws://
+    // when the API base URL is plain http://, as a local OrcaCloud's is.
     // configure_ blocks for the duration of the initial connect attempt, so callers
     // drive it off the UI thread; teardown_ is synchronous. The dev_id argument is
     // retained for source compatibility with the printer-agent lifecycle; it does
@@ -534,7 +535,7 @@ public:
     int         configure_selected_printer_mqtt(const std::string& dev_id,
                                                 OrcaMqttConnection::StateHandler state_handler = {});
     void        teardown_selected_printer_mqtt();
-    // Test hook: the wss:// URL of the current fleet socket ("" when none).
+    // Test hook: the URL of the current fleet socket ("" when none).
     std::string selected_printer_mqtt_url() const;
 
 private:

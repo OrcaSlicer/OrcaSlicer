@@ -1095,7 +1095,8 @@ the Cloud, so the Cloud's name returns with the next list.
 ### The relay session
 
 The cloud agent opens one account session, `wss://<API host>/api/v1/printers/mqtt?relay_replies=1`, the
-first time the user selects a printer through the Cloud, and keeps it across selections. The upgrade carries the access
+first time the user selects a printer through the Cloud, and keeps it across selections. The session is
+plain `ws` only when the configured API address is plain `http`, as a local OrcaCloud's is. The upgrade carries the access
 token as a bearer, `User-Agent: OrcaSlicer/<version>` and `Sec-WebSocket-Protocol: mqtt`. The CONNECT carries a
 clean session, keep-alive 300 s, client id `OrcaSlicer` and no credentials; PINGREQ goes every 150 s and
 a PINGRESP must follow within 150 s. The attempt deadline, retries and terminal return codes are those
