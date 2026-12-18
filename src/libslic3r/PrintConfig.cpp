@@ -46,6 +46,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/thread.hpp>
 #include <float.h>
+#include <exception>
 #include <string>
 #include <vector>
 #include <utility>
@@ -145,16 +146,45 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
     return 0;
 }
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id)
+{
+    const int extruder = config.filament_map.get_at(size_t(filament_id - 1));
+    if (!is_auto_filament_map_mode(config.filament_map_mode.value) || config.filament_printable.empty())
+        return extruder;
+    const int printable = config.filament_printable.get_at(size_t(filament_id - 1));
+    if (filament_printable_on_extruder(printable, extruder - 1))
+        return extruder;
+    const double diameter      = config.nozzle_diameter.get_at(size_t(extruder - 1));
+    int          first_allowed = 0;
+    for (int candidate = 1; candidate <= int(config.nozzle_diameter.size()); ++candidate) {
+        if (!filament_printable_on_extruder(printable, candidate - 1))
+            continue;
+        if (is_approx(config.nozzle_diameter.get_at(size_t(candidate - 1)), diameter))
+            return candidate;
+        if (first_allowed == 0)
+            first_allowed = candidate;
+    }
+    return first_allowed != 0 ? first_allowed : extruder;
+}
+
+std::vector<int> starting_filament_map(const PrintConfig& config)
+{
+    std::vector<int> map(config.filament_map.size());
+    for (size_t filament = 0; filament < map.size(); ++filament)
+        map[filament] = starting_extruder_for_filament(config, int(filament) + 1);
+    return map;
+}
+
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
     int extruder = filament_id;
     const bool explicit_layer_heights = std::any_of(config.extruder_layer_height.values.begin(), config.extruder_layer_height.values.end(),
                                                     [](double height) { return height > 0.; });
     const bool manual_layers = explicit_layer_heights &&
         (config.filament_map_mode == fmmManual || config.filament_map_mode == fmmNozzleManual);
-    if ((is_bbl_printer || manual_layers) && config.nozzle_diameter.size() > 1 &&
+    if ((assigns_tools || manual_layers) && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
-        extruder = config.filament_map.get_at(filament_id - 1);
+        extruder = starting_extruder_for_filament(config, filament_id);
     return config.nozzle_diameter.get_at(extruder - 1);
 }
 
@@ -172,6 +202,14 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+bool filament_printable_on_extruder(int printable, int extruder_id)
+{
+    if (extruder_id < 0 || extruder_id >= 32)
+        return true;
+    if (extruder_id >= 2 && (unsigned(printable) >> 2) == 0)
+        return true;
+    return (printable >> extruder_id & 1) != 0;
+}
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
@@ -906,8 +944,13 @@ std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::st
         for (const std::string& ams_info : ams_infos) {
             std::vector<std::string> numbers;
             boost::algorithm::split(numbers, ams_info, boost::algorithm::is_any_of("#"));
-            assert(numbers.size() == 2);
-            ams_count_info.insert(std::make_pair(stoi(numbers[0]), stoi(numbers[1])));
+            // Every Print::apply() reads this, so a malformed entry is skipped.
+            if (numbers.size() != 2)
+                continue;
+            try {
+                ams_count_info.insert(std::make_pair(std::stoi(numbers[0]), std::stoi(numbers[1])));
+            } catch (const std::exception &) {
+            }
         }
         extruder_ams_counts.emplace_back(ams_count_info);
     }
@@ -14720,19 +14763,18 @@ static std::vector<BedExcludeRegion> flatten_bed_excluded_regions(
 
 int bed_exclusion_extruder_for_filament(
     const size_t filament_id, const std::vector<int> &configured_map, const FilamentMapMode map_mode,
-    const bool is_bambu, const bool automatic_map_resolved, const size_t extruder_count)
+    const bool filament_map_assigns_tools, const bool automatic_map_resolved, const size_t extruder_count)
 {
     if (extruder_count == 0)
         return -1;
 
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    if (automatic && is_bambu && !automatic_map_resolved)
+    if (automatic && filament_map_assigns_tools && !automatic_map_resolved)
         return -1;
 
-    // Generic multi-tool printers use filament ids as tool ids. Their global
-    // filament_map still carries the Bambu grouping seed [1, 1, ...], which is
-    // not a meaningful assignment for these machines.
-    if (automatic && !is_bambu && filament_id < extruder_count)
+    // Where filament_map does not assign the tools, filament ids are tool ids,
+    // and filament_map holds only the [1, 1, ...] grouping seed.
+    if (automatic && !filament_map_assigns_tools && filament_id < extruder_count)
         return int(filament_id);
 
     if (filament_id < configured_map.size() && configured_map[filament_id] > 0 &&
