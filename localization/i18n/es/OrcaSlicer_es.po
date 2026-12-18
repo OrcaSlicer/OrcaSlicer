@@ -16916,8 +16916,8 @@ msgid "Small perimeters threshold"
 msgstr "Umbral de Perímetros pequeños"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Define qué perímetros se consideran pequeños. El valor es un radio, no la longitud del bucle: un bucle de perímetro cerrado es pequeño si no es más largo que la circunferencia de un círculo de este radio, es decir, 2π × este valor. Por ejemplo, 1 mm abarca bucles redondos de hasta 2 mm de diámetro (6,28 mm de longitud). Los bucles se miden por el centro de la línea, así que el bucle del perímetro externo de un orificio es aproximadamente un ancho de línea más grande que el orificio. Los perímetros pequeños usan la velocidad «Perímetros pequeños». El valor 0 lo desactiva."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Define qué perímetros se consideran pequeños. Un bucle de perímetro cerrado se imprime a la velocidad «Perímetros pequeños» si no es más largo que la circunferencia de un círculo de este radio (2π × este valor). Por ejemplo, 1 mm abarca bucles redondos de hasta 2 mm de diámetro. Ajústelo a 0 para desactivarlo."
 
 msgid "Small support perimeters"
 msgstr "Perímetros pequeños de soporte"

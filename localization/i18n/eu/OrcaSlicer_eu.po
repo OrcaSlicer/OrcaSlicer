@@ -17094,9 +17094,9 @@ msgid "Small perimeters threshold"
 msgstr "Perimetro txikien atalasea"
 
 # AI Translated
-# Needs human review: Check the Basque word order of the radius sentences and that "begizta" reads as a wall loop.
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Zein horma hartzen diren perimetro txikitzat zehazten du. Balioa erradio bat da, ez begiztaren luzera: hormako begizta itxi bat perimetro txikia da erradio horretako zirkulu baten zirkunferentzia baino luzeagoa ez bada, hau da, 2π × balio hau. Adibidez, 1 mm-k 2 mm-ko diametrorainoko begizta biribilak hartzen ditu (6,28 mm-ko luzera). Begiztak lerroaren erditik neurtzen dira; beraz, zulo baten kanpoko hormako begizta zuloa baino lerro-zabalera bat handiagoa da gutxi gorabehera. Perimetro txikiek \"Perimetro txikiak\" abiadura erabiltzen dute. 0 balioak funtzio hau desgaitzen du."
+# Needs human review: Check the Basque word order of the second sentence and that "begizta" reads as a wall loop.
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Zein horma hartzen diren perimetro txikitzat zehazten du. Hormako begizta itxi bat \"Perimetro txikiak\" abiaduran inprimatzen da, erradio horretako zirkulu baten zirkunferentzia (2π × balio hau) baino luzeagoa ez bada. Adibidez, 1 mm-k 2 mm-ko diametrorainoko begizta biribilak hartzen ditu. Ezarri 0 desgaitzeko."
 
 msgid "Small support perimeters"
 msgstr "Euskarri-perimetro txikiak"

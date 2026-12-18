@@ -17751,8 +17751,8 @@ msgid "Small perimeters threshold"
 msgstr "Próg małego obrysu"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Określa, które ściany są uznawane za małe obrysy. Wartość to promień, a nie długość pętli: zamknięta pętla ściany jest małym obrysem, jeśli nie jest dłuższa niż obwód okręgu o tym promieniu, czyli 2π × ta wartość. Na przykład 1 mm obejmuje okrągłe pętle o średnicy do 2 mm (o długości 6,28 mm). Pętle są mierzone środkiem linii, więc pętla zewnętrznej ściany otworu jest o około jedną szerokość linii większa niż sam otwór. Do małych obrysów stosowana jest prędkość „Małe obrysy”. Wartość 0 wyłącza tę funkcję."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Określa, które ściany są uznawane za małe obrysy. Zamknięta pętla ściany jest drukowana z prędkością „Małe obrysy”, jeśli nie jest dłuższa niż obwód okręgu o tym promieniu (2π × ta wartość). Na przykład 1 mm obejmuje okrągłe pętle o średnicy do 2 mm. Ustaw 0, aby wyłączyć."
 
 # AI Translated
 msgid "Small support perimeters"

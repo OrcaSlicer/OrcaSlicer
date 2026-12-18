@@ -17366,8 +17366,8 @@ msgid "Small perimeters threshold"
 msgstr "Soglia perimetri piccoli"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Stabilisce quali pareti contano come perimetri piccoli. Il valore è un raggio, non la lunghezza dell'anello: un anello di parete chiuso è un perimetro piccolo se non è più lungo della circonferenza di un cerchio di questo raggio, cioè 2π × questo valore. Ad esempio, 1 mm comprende anelli rotondi fino a 2 mm di diametro (lunghi 6,28 mm). Gli anelli sono misurati al centro della linea, quindi l'anello della parete esterna di un foro è più largo del foro di circa una larghezza di linea. Ai perimetri piccoli si applica la velocità \"Perimetri piccoli\". Il valore 0 disattiva questa funzione."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Stabilisce quali pareti contano come perimetri piccoli. Un anello di parete chiuso viene stampato alla velocità \"Perimetri piccoli\" se non è più lungo della circonferenza di un cerchio di questo raggio (2π × questo valore). Ad esempio, 1 mm comprende anelli rotondi fino a 2 mm di diametro. Imposta a 0 per disattivare."
 
 # AI Translated
 msgid "Small support perimeters"

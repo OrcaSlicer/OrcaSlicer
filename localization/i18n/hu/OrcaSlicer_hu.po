@@ -17455,8 +17455,8 @@ msgid "Small perimeters threshold"
 msgstr "Kis kerületek küszöbértéke"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Meghatározza, mely falak számítanak kis kerületnek. Az érték sugár, nem a hurok hossza: egy zárt falhurok akkor kis kerület, ha nem hosszabb egy ilyen sugarú kör kerületénél, azaz 2π × az érték. Például 1 mm a legfeljebb 2 mm átmérőjű (6,28 mm hosszú) kör alakú hurkokat fedi le. A hurkokat a vonal közepén mérjük, ezért egy furat külső falának hurka körülbelül egy vonalszélességgel nagyobb a furatnál. A kis kerületekre a „Kis peremek” sebesség vonatkozik. A 0 érték kikapcsolja ezt a funkciót."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Meghatározza, mely falak számítanak kis kerületnek. Egy zárt falhurok a „Kis peremek” sebességgel nyomtatódik, ha nem hosszabb egy ilyen sugarú kör kerületénél (2π × az érték). Például 1 mm a legfeljebb 2 mm átmérőjű kör alakú hurkokat fedi le. A kikapcsoláshoz állítsd 0-ra."
 
 # AI Translated
 msgid "Small support perimeters"

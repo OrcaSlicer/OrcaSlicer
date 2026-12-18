@@ -18097,8 +18097,8 @@ msgid "Small perimeters threshold"
 msgstr "Ngưỡng chu vi nhỏ"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Xác định thành nào được coi là chu vi nhỏ. Giá trị này là bán kính, không phải chiều dài vòng: một vòng thành khép kín là chu vi nhỏ khi nó không dài hơn chu vi của đường tròn có bán kính này, tức là 2π × giá trị này. Ví dụ, 1 mm bao gồm các vòng tròn có đường kính đến 2 mm (dài 6,28 mm). Vòng được đo dọc theo tâm của đường, nên vòng thành ngoài của một lỗ lớn hơn lỗ khoảng một độ rộng đường. Chu vi nhỏ dùng tốc độ \"Chu vi nhỏ\". Đặt 0 để tắt tính năng này."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Xác định thành nào được coi là chu vi nhỏ. Một vòng thành khép kín được in với tốc độ \"Chu vi nhỏ\" khi nó không dài hơn chu vi của đường tròn có bán kính này (2π × giá trị này). Ví dụ, 1 mm bao gồm các vòng tròn có đường kính đến 2 mm. Đặt 0 để tắt."
 
 # AI Translated
 msgid "Small support perimeters"

@@ -18792,8 +18792,8 @@ msgid "Small perimeters threshold"
 msgstr "Tröskel för små perimetrar"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Anger vilka väggar som räknas som små perimetrar. Värdet är en radie, inte slingans längd: en sluten väggslinga är en liten perimeter om den inte är längre än omkretsen av en cirkel med den här radien, alltså 2π × värdet. Till exempel omfattar 1 mm runda slingor med upp till 2 mm diameter (6,28 mm långa). Slingor mäts längs linjens mitt, så slingan för den yttre väggen runt ett hål är ungefär en linjebredd större än hålet. Små perimetrar använder hastigheten \"Små perimetrar\". Värdet 0 stänger av funktionen."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Anger vilka väggar som räknas som små perimetrar. En sluten väggslinga skrivs ut med hastigheten \"Små perimetrar\" om den inte är längre än omkretsen av en cirkel med den här radien (2π × värdet). Till exempel omfattar 1 mm runda slingor med upp till 2 mm diameter. Sätt till 0 för att inaktivera."
 
 # AI Translated
 msgid "Small support perimeters"

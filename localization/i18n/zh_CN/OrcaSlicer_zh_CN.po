@@ -17816,8 +17816,8 @@ msgid "Small perimeters threshold"
 msgstr "微小部位周长阈值"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "设置哪些墙算作微小部位。该值是半径，而不是墙环长度：闭合墙环的长度不超过以此值为半径的圆的周长（即 2π × 此值）时，即视为微小部位。例如，1 mm 涵盖直径不超过 2 mm（长 6.28 mm）的圆形墙环。墙环沿线条中心测量，因此孔的外墙环比孔本身大约宽一个线宽。微小部位使用“微小部位”速度。设为 0 则关闭此功能。"
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "设置哪些墙算作微小部位。闭合墙环的长度不超过以此值为半径的圆的周长（2π × 此值）时，以“微小部位”速度打印。例如，1 mm 涵盖直径不超过 2 mm 的圆形墙环。设置为 0 以禁用。"
 
 # AI Translated
 msgid "Small support perimeters"

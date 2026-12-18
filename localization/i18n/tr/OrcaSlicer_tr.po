@@ -17285,8 +17285,8 @@ msgid "Small perimeters threshold"
 msgstr "Küçük çevre (perimeter) eşiği"
 
 # AI Translated
-msgid "Sets which walls count as small perimeters. The value is a radius, not the loop length: a closed wall loop is a small perimeter when it is no longer than the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter (6.28 mm long). Loops are measured along the middle of the line, so the outer wall loop of a hole is about one line width wider than the hole. Small perimeters use the \"Small perimeters\" speed. Setting this to 0 turns it off."
-msgstr "Hangi duvarların küçük çevre sayılacağını belirler. Değer döngü uzunluğu değil, yarıçaptır: kapalı bir duvar döngüsü, bu yarıçaptaki bir çemberin uzunluğundan, yani 2π × bu değerden uzun değilse küçük çevre sayılır. Örneğin 1 mm, çapı 2 mm'ye kadar (6,28 mm uzunluğunda) olan yuvarlak döngüleri kapsar. Döngüler çizginin ortasından ölçülür, bu nedenle bir deliğin dış duvar döngüsü delikten yaklaşık bir çizgi genişliği kadar büyüktür. Küçük çevrelere \"Küçük çevre (perimeter)\" hızı uygulanır. 0 değeri bunu kapatır."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Hangi duvarların küçük çevre sayılacağını belirler. Kapalı bir duvar döngüsü, bu yarıçaptaki bir çemberin uzunluğundan (2π × bu değer) uzun değilse \"Küçük çevre (perimeter)\" hızıyla yazdırılır. Örneğin 1 mm, çapı 2 mm'ye kadar olan yuvarlak döngüleri kapsar. Devre dışı bırakmak için 0'a ayarlayın."
 
 # AI Translated
 msgid "Small support perimeters"
