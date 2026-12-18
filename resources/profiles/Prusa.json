@@ -1139,12 +1139,28 @@
 			"sub_path": "process/0.55mm Draft @Prusa XL 5T 0.8.json"
 		},
 		{
+			"name": "0.10mm FAST DETAIL @MK4 MMU3 0.4",
+			"sub_path": "process/0.10mm FAST DETAIL @MK4 MMU3 0.4.json"
+		},
+		{
+			"name": "0.15mm SPEED @MK4 MMU3 0.4",
+			"sub_path": "process/0.15mm SPEED @MK4 MMU3 0.4.json"
+		},
+		{
+			"name": "0.15mm STRUCTURAL @MK4 MMU3 0.4",
+			"sub_path": "process/0.15mm STRUCTURAL @MK4 MMU3 0.4.json"
+		},
+		{
 			"name": "0.20mm SPEED @MK4 MMU3 0.4",
 			"sub_path": "process/0.20mm SPEED @MK4 MMU3 0.4.json"
 		},
 		{
 			"name": "0.20mm SPEED @MK4 MMU3 HF0.4",
 			"sub_path": "process/0.20mm SPEED @MK4 MMU3 HF0.4.json"
+		},
+		{
+			"name": "0.20mm STRUCTURAL @MK4 MMU3 0.4",
+			"sub_path": "process/0.20mm STRUCTURAL @MK4 MMU3 0.4.json"
 		},
 		{
 			"name": "0.25mm SPEED @MK4 MMU3 0.6",
