@@ -842,6 +842,34 @@ TEST_CASE("Partially bridged counterbore holes warn about loops", "[Bridge]")
     CHECK(std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &warning) { return warning.opt_key == "bridge_pattern"; }) == warns);
 }
 
+TEST_CASE("Waves are round unless Thick wave bridges is off", "[Bridge]")
+{
+    const auto [thick_waves, thick_bridges, height] = GENERATE(table<bool, bool, float>({
+        { true,  false, 0.436f },
+        { true,  true,  0.436f },
+        { false, false, 0.2f },
+        { false, true,  0.4f },
+    }));
+    CAPTURE(thick_waves, thick_bridges);
+
+    DynamicPrintConfig config = bridge_fill_config("wave");
+    config.set_deserialize_strict({ { "thick_wave_bridges", thick_waves }, { "thick_bridges", thick_bridges } });
+    Print print;
+    Model model;
+    cantilever(print, model, config);
+    const LayerRegion *deck = roof_region(print);
+    REQUIRE(deck != nullptr);
+    const float expected = height;
+    double      length   = 0.;
+    for_each_extrusion_path(deck->fills, [&](const ExtrusionPath &path) {
+        if (path.role() != erBridgeInfill)
+            return;
+        CHECK_THAT(path.height, Catch::Matchers::WithinAbs(expected, 0.005));
+        length += unscale<double>(path.length());
+    });
+    CHECK(length > 500.);
+}
+
 TEST_CASE("A bridge that lies on another one is not printed as waves", "[Bridge]")
 {
     const char *pattern = GENERATE("auto", "wave");
