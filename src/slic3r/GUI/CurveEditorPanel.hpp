@@ -26,6 +26,9 @@ struct CurveEditorAppearance {
     wxString reference_label;
     double fill_min = 0.0;
     double fill_max = 1.0;
+    // An x range hatched behind the curve, such as readings the model treats apart; none while empty.
+    double shaded_min_x = 0.0;
+    double shaded_max_x = 0.0;
 };
 
 // A numeric XY plot. It owns interaction and presentation, not model constraints or serialization.
@@ -39,6 +42,8 @@ public:
                   const std::vector<wxString>& tooltips, Interpolator interpolate);
     void set_view(const CurveEditorView& view);
     void set_view_limits(const CurveViewLimits& limits);
+    // Labels, the reference line and the shaded range. The plot is laid out again for the new labels.
+    void set_appearance(const CurveEditorAppearance& appearance);
     const CurveEditorView& view() const { return m_view; }
     void select_point(int row);
     void finish_drag();

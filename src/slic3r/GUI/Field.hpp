@@ -19,6 +19,7 @@
 #include <memory>
 #include <cstdint>
 #include <functional>
+#include <utility>
 #include <boost/any.hpp>
 #include "I18N.hpp"
 
@@ -629,6 +630,40 @@ private:
     ::Button*   m_button { nullptr };
     std::string m_json;              // the option's raw text; "" when the preset overrides nothing
     int         m_preset_type { -1 };
+};
+
+// The button of a curve kept as one string per nozzle variant, such as the overhang speed model. The field holds the
+// string of the variant the tab shows; the editor its button opens (OptionsGroup::edit_curve) edits all of them.
+class CurveField : public Field {
+    using Field::Field;
+public:
+    CurveField(const ConfigOptionDef& opt, const t_config_option_key& id) : Field(opt, id) {}
+    CurveField(wxWindow* parent, const ConfigOptionDef& opt, const t_config_option_key& id) : Field(parent, opt, id) {}
+    ~CurveField() {}
+
+    void BUILD() override;
+
+    // Opens the editor for the field with the id. Set by the option group.
+    void set_editor(std::function<void(const std::string& opt_id)> editor) { m_editor = std::move(editor); }
+
+    void set_value(const boost::any& value, bool change_event = false) override;
+    boost::any& get_value() override;
+
+    void enable() override;
+    void disable() override;
+
+    // The button is the whole field (the ColourPicker idiom, as PluginConfigField).
+    wxWindow* getWindow() override { return window; }
+
+    void msw_rescale() override;
+
+private:
+    void size_button();
+
+    wxWindow*   window { nullptr };  // == m_button; the base class hands this to the option group
+    ::Button*   m_button { nullptr };
+    std::string m_text;
+    std::function<void(const std::string& opt_id)> m_editor;
 };
 
 class ColourPicker : public Field {
