@@ -225,8 +225,9 @@ settings. `ironing_filament` is one of the per-feature filament keys
 (`feature_filament_keys`): it is remapped when filaments are deleted, reordered or
 relocated as mixed slots, reset when it points past the last slot, and offered every slot,
 mixed ones included, since the extruder is resolved per layer. `support_ironing_filament`
-goes with the other support keys: physical slots only, and reset or renumbered when its
-slot goes away.
+goes with the other support keys: physical slots only, reset or renumbered when its slot
+goes away, and counted as a support filament by the multi-nozzle grouping, which puts a
+filament used only for support on a Bowden nozzle.
 
 Support ironing needs one extra step in `process_layer()`. A support layer is split into
 extruder groups: a base group and an interface group. The ironing pass joins whichever
