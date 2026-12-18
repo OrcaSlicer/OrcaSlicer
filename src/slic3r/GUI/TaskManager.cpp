@@ -120,14 +120,12 @@ TaskStateInfo::TaskStateInfo(PrintParams param)
             if (const auto marked = OrcaCloudPrintError::parse(msg)) {
                 const std::string dev_id      = m_params.dev_id;
                 const std::string device_name = m_params.dev_name.empty() ? m_params.dev_id : m_params.dev_name;
-                const uint32_t    code        = marked->code;
-                const unsigned    http        = marked->http_status;
-                GUI::wxGetApp().CallAfter([dev_id, device_name, code, http] {
+                GUI::wxGetApp().CallAfter([dev_id, device_name, refusal = *marked] {
                     if (GUI::wxGetApp().is_closing())
                         return;
                     DeviceManager* manager = GUI::wxGetApp().getDeviceManager();
                     MachineObject* obj     = manager ? manager->get_my_machine(dev_id) : nullptr;
-                    const wxString error   = GUI::cloud_print_error_text(obj, code, http);
+                    const wxString error   = GUI::cloud_print_error_text(obj, refusal.code, refusal.http_status, refusal.name);
                     // TRN: A Cloud print-job request failed on a named printer. %1% is the
                     // printer name, %2% is the error text, which includes its full code.
                     const wxString text = GUI::format_wxstr(_L("Print job failed on %1%: %2%"), wxString::FromUTF8(device_name), error);

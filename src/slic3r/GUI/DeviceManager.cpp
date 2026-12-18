@@ -3266,6 +3266,8 @@ void MachineObject::reset()
 void MachineObject::set_print_state(std::string status)
 {
     const bool changed = (print_status != status);
+    if (is_in_printing_status(status) && !is_in_printing_status(print_status))
+        ++job_start_count;
     print_status = status;
     if (changed) {
         LifecycleEventContext ctx;
@@ -6169,6 +6171,9 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
             // Error state comes from the report's own fields, not the merged copy:
             // a diff's restored message and err2 belong to the previous fault.
             const bool full_snapshot = msg == 0;
+            // A full snapshot names the plate of a job started with print.project_file, and none for another.
+            if (full_snapshot && !print_pre.contains("plate_idx"))
+                m_plate_index = -1;
             const auto error_it      = print_pre.find("print_error");
             const bool has_reported_identity = error_it != print_pre.end();
             PrintErrorIdentity reported_identity;

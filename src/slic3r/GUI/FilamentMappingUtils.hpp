@@ -112,28 +112,19 @@ inline bool manual_mapping_selection_changed(const FilamentInfo& current,
     return current.ams_id != ams_id || current.slot_id != slot_id;
 }
 
-// The per-print mapping capability is advertised per transport: LAN puts the map
-// on print.gcode_file.filament_mapping, Cloud on print.project_file. Accept either
-// at the GUI gate; the transport agent enforces the one it actually sends.
+// Whether the printer takes a filament mapping on a print start, which its manifest says with
+// support_filament_mapping. The start is the same command on the LAN and through the Cloud.
 inline bool printer_supports_per_print_mapping(const MachineObject* obj)
 {
-    return obj && (obj->printer_supports_feature("filament_mapping") ||
-                   obj->printer_supports_feature("project_file_mapping"));
-}
-
-// Whether the printer takes a mapping on the transport this print goes by: filament_mapping
-// for a LAN start, project_file_mapping for a Cloud one.
-inline bool printer_takes_mapping_on_its_transport(const MachineObject* obj)
-{
-    return obj && obj->printer_supports_feature(obj->is_lan_mode_printer() ? "filament_mapping" : "project_file_mapping");
+    return obj && obj->printer_supports_feature("filament_mapping");
 }
 
 // Whether an OPCP start carries the print dialog's mapping even when the user picked no slot: the
-// printer reports a box and takes a mapping on this transport (OPCP 06, What the Slicer sends).
+// printer reports a box and takes a mapping (OPCP 06, What the Slicer sends).
 // Otherwise the start goes unmapped and the tool numbers decide.
 inline bool sends_automatic_filament_mapping(MachineObject* obj)
 {
-    return obj && obj->printer_uses_filament_mapping() && obj->HasAms() && printer_takes_mapping_on_its_transport(obj);
+    return obj && obj->printer_uses_filament_mapping() && obj->HasAms() && printer_supports_per_print_mapping(obj);
 }
 
 // A used filament with no target would be silently dropped from the wire
@@ -174,10 +165,10 @@ enum class MappingSendError {
 // An OPCP start carries the mapping the print dialog shows, automatic or picked
 // (OPCP 06, What the Slicer sends): one entry per used filament, never a map that
 // covers only some of them, and nothing to a printer with no box. When the printer
-// does not take a mapping on this transport, an automatic mapping is dropped and the
-// start goes unmapped, while a slot the user picked is refused rather than silently
-// dropped. `has_user_selection` says whether the user picked a different slot for at
-// least one filament.
+// does not take a mapping, an automatic mapping is dropped and the start goes
+// unmapped, while a slot the user picked is refused rather than silently dropped.
+// `has_user_selection` says whether the user picked a different slot for at least
+// one filament.
 inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
                                                           std::string& ams_mapping2,
                                                           const std::vector<FilamentInfo>& mapping_result,
@@ -191,7 +182,7 @@ inline MappingSendError prepare_filament_mapping_for_send(MachineObject* obj,
     // the capability gate so it cannot refuse a print nobody mapped.
     drop_forced_external_selection(obj->HasAms(), ams_mapping2);
 
-    if (!has_user_selection && (ams_mapping2.empty() || !printer_takes_mapping_on_its_transport(obj))) {
+    if (!has_user_selection && (ams_mapping2.empty() || !printer_supports_per_print_mapping(obj))) {
         // Clear the whole serialized map instead of emitting sentinel entries: an
         // empty string is what makes the agent omit the field, not an array that
         // happens to contain only {255,255}.

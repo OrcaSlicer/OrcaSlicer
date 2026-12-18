@@ -42,6 +42,7 @@
 #include <wx/string.h>
 #include <wx/webrequest.h>
 #include <wx/weakref.h>
+#include <chrono>
 #include <memory>
 #include <wx/webview.h>
 #include <wx/dialog.h>
@@ -738,6 +739,10 @@ protected:
     wxString     m_request_url;
     bool         m_start_loading_thumbnail = false;
     bool         m_load_sdcard_thumbnail = false;
+    // The read of a cloud printer's job picture that is under way; an answer to another read is dropped.
+    std::shared_ptr<int>                  m_job_picture_read;
+    int                                   m_job_picture_tries = 0; // left for the job m_request_url names
+    std::chrono::steady_clock::time_point m_job_picture_next_try;
     int          m_last_sdcard    = -1;
     int          m_last_recording = -1;
     int          m_last_timelapse = -1;
@@ -872,6 +877,8 @@ protected:
     void update_partskip_subtask(MachineObject *obj);
     void update_cloud_subtask(MachineObject *obj);
     void update_sdcard_subtask(MachineObject *obj);
+    void read_cloud_job_picture(MachineObject *obj);
+    void show_loaded_thumbnail(const wxImage &img);
     void update_temp_ctrl(MachineObject *obj);
     void check_extruder_count_mismatch(MachineObject* obj);
     void update_misc_ctrl(MachineObject *obj);

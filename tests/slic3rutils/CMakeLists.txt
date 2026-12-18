@@ -41,6 +41,7 @@ add_executable(${_TEST_NAME}_tests
     test_scene_raycaster.cpp
     test_scene_benchmark.cpp
     test_preview_frame_rate_monitor.cpp
+    test_job_worker.cpp
     test_lazy.cpp
     test_labeled_static_box.cpp
     test_mcp_activity_log.cpp
@@ -61,6 +62,7 @@ add_executable(${_TEST_NAME}_tests
     test_error_lookup.cpp
     test_orca_cloud_agent.cpp
     test_orca_cloud_signaling.cpp
+    test_cloud_printer_connection.cpp
     test_action_source.cpp
     test_command_catalog.cpp
     test_option_state_registry.cpp

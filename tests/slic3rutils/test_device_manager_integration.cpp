@@ -969,33 +969,30 @@ TEST_CASE("A legacy printer agent keeps its mapping payload untouched", "[Device
 }
 
 namespace {
-// An OPCP printer for the per-print mapping policy: on LAN or Cloud, with or without a box, and
-// advertising what `features` names: filament_mapping as the manifest flag support_filament_mapping, and
-// the Cloud's project_file_mapping as its connector advertises it.
+// An OPCP printer for the per-print mapping policy: on LAN or Cloud, with or without a box, and taking a
+// filament mapping or not, which its manifest says with the flag support_filament_mapping.
 struct MappingRig
 {
     std::shared_ptr<TestPrinterAgent> agent = std::make_shared<TestPrinterAgent>("orca");
     NetworkAgent                      network{nullptr, agent};
     MachineObject                     obj{nullptr, &network, "test", "orca-mapping-rig", "127.0.0.1"};
 
-    MappingRig(bool lan, bool has_box, const std::string& features)
+    MappingRig(bool lan, bool has_box, bool takes_mapping = true)
     {
         obj.printer_agent_id    = "orca";
         obj.dev_connection_type = lan ? "lan" : "cloud";
         if (has_box)
             obj.GetFilaSystem()->GetAmsList()["0"] = new DevAms("0", 0, DevAms::AMS);
-        const json given    = json::parse(features);
         const json manifest = {{"info",
                                 {{"command", "get_capabilities"},
                                  {"result", 0},
-                                 {"supported_features", {{"project_file_mapping", given.value("project_file_mapping", false)}}},
-                                 {"capabilities", {{"flags", {{"support_filament_mapping", given.value("filament_mapping", false)}}}}}}}};
+                                 {"capabilities", {{"flags", {{"support_filament_mapping", takes_mapping}}}}}}}};
         agent->deliver_to_sink(obj.get_dev_id(), manifest.dump(), false);
     }
 };
 } // namespace
 
-TEST_CASE("An OPCP printer gets the automatic mapping when it has a box and takes a mapping on the print's transport",
+TEST_CASE("An OPCP printer with a box that takes a mapping gets the automatic one, on the LAN and through the Cloud",
           "[DeviceManager][integration]")
 {
     using Slic3r::GUI::sends_automatic_filament_mapping;
@@ -1003,11 +1000,8 @@ TEST_CASE("An OPCP printer gets the automatic mapping when it has a box and take
     FilamentInfo second; second.ams_id = "0"; second.slot_id = "1";
     const std::string automatic_map = R"([{"ams_id":0,"slot_id":4,"extruder_id":0},{"ams_id":0,"slot_id":1,"extruder_id":0}])";
 
-    // A LAN printer that advertises filament_mapping, and a Cloud print to one that advertises
-    // project_file_mapping.
-    const auto [lan, features] = GENERATE(std::make_pair(true, std::string(R"({"filament_mapping":true})")),
-                                          std::make_pair(false, std::string(R"({"project_file_mapping":true})")));
-    MappingRig rig(lan, /*has_box=*/true, features);
+    const bool lan = GENERATE(true, false);
+    MappingRig rig(lan, /*has_box=*/true);
     CHECK(sends_automatic_filament_mapping(&rig.obj));
     std::string automatic = automatic_map;
     CHECK(prepare_filament_mapping_for_send(&rig.obj, automatic, {first, second}, /*has_user_selection=*/false) ==
@@ -1022,32 +1016,25 @@ TEST_CASE("An automatic mapping is left out where the printer takes none, and a 
     FilamentInfo first; first.ams_id = "0"; first.slot_id = "0";
     const std::string map = R"([{"ams_id":0,"slot_id":0}])";
 
-    // The capability of the other transport does not count: a LAN start carries the map on
-    // print.gcode_file, which only filament_mapping covers, and a Cloud start needs project_file_mapping.
-    const auto [lan, features] = GENERATE(std::make_pair(true, std::string(R"({})")),
-                                          std::make_pair(true, std::string(R"({"project_file_mapping":true})")),
-                                          std::make_pair(false, std::string(R"({"filament_mapping":true})")));
-    MappingRig rig(lan, /*has_box=*/true, features);
+    const bool lan = GENERATE(true, false);
+    MappingRig rig(lan, /*has_box=*/true, /*takes_mapping=*/false);
     CHECK_FALSE(sends_automatic_filament_mapping(&rig.obj));
 
     std::string automatic = map;
     CHECK(prepare_filament_mapping_for_send(&rig.obj, automatic, {first}, /*has_user_selection=*/false) == MappingSendError::none);
     CHECK(automatic.empty());
 
-    if (features == "{}") {
-        // No transport takes a mapping, so a slot the user picked is refused rather than dropped.
-        std::string chosen = map;
-        CHECK(prepare_filament_mapping_for_send(&rig.obj, chosen, {first}, /*has_user_selection=*/true) ==
-              MappingSendError::unsupported);
-        CHECK(chosen == map);
-    }
+    // A slot the user picked is refused rather than dropped.
+    std::string chosen = map;
+    CHECK(prepare_filament_mapping_for_send(&rig.obj, chosen, {first}, /*has_user_selection=*/true) == MappingSendError::unsupported);
+    CHECK(chosen == map);
 }
 
 TEST_CASE("A printer with no box gets no mapping, automatic or picked", "[DeviceManager][integration]")
 {
     using Slic3r::GUI::sends_automatic_filament_mapping;
     // A toolchanger without boxes: every filament comes from a tool's spool holder, which the tool numbers decide.
-    MappingRig rig(/*lan=*/true, /*has_box=*/false, R"({"filament_mapping":true})");
+    MappingRig rig(/*lan=*/true, /*has_box=*/false);
     CHECK_FALSE(sends_automatic_filament_mapping(&rig.obj));
     FilamentInfo holder; holder.ams_id = "251"; holder.slot_id = "0";
 
@@ -1059,7 +1046,7 @@ TEST_CASE("A printer with no box gets no mapping, automatic or picked", "[Device
 
 TEST_CASE("A calibration print names the tool of each slot on an OPCP printer with a box", "[DeviceManager][integration]")
 {
-    MappingRig rig(/*lan=*/true, /*has_box=*/true, R"({"filament_mapping":true})");
+    MappingRig rig(/*lan=*/true, /*has_box=*/true);
     GUI::CalibInfo lane{};
     lane.ams_id      = 0;
     lane.slot_id     = 2;
@@ -1076,7 +1063,7 @@ TEST_CASE("A calibration print names the tool of each slot on an OPCP printer wi
 TEST_CASE("A calibration print sends no mapping to an OPCP printer without a box", "[DeviceManager][integration]")
 {
     // Every filament comes from a tool's spool holder, which the tool number decides.
-    MappingRig rig(/*lan=*/true, /*has_box=*/false, R"({"filament_mapping":true})");
+    MappingRig rig(/*lan=*/true, /*has_box=*/false);
     GUI::CalibInfo holder{};
     holder.ams_id  = 255;
     holder.slot_id = 0;
@@ -1104,7 +1091,7 @@ TEST_CASE("A Bambu calibration print keeps its slot mapping", "[DeviceManager][i
 TEST_CASE("A mapping that leaves a used filament without a slot is refused, automatic or picked",
           "[DeviceManager][integration]")
 {
-    MappingRig rig(/*lan=*/true, /*has_box=*/true, R"({"filament_mapping":true})");
+    MappingRig rig(/*lan=*/true, /*has_box=*/true);
     FilamentInfo mapped;   mapped.ams_id = "0"; mapped.slot_id = "0";
     FilamentInfo unmapped;
 
@@ -1120,29 +1107,11 @@ TEST_CASE("A mapping that leaves a used filament without a slot is refused, auto
 TEST_CASE("A mapping with no used filament on a slot puts no filament_mapping on the start", "[DeviceManager][integration]")
 {
     using Slic3r::GUI::has_engaged_filament_mapping;
-    MappingRig rig(/*lan=*/true, /*has_box=*/true, R"({"filament_mapping":true})");
+    MappingRig rig(/*lan=*/true, /*has_box=*/true);
 
     std::string sentinels = R"([{"ams_id":255,"slot_id":255},{"ams_id":255,"slot_id":255}])";
     CHECK(prepare_filament_mapping_for_send(&rig.obj, sentinels, {}, /*has_user_selection=*/false) == MappingSendError::none);
     CHECK_FALSE(has_engaged_filament_mapping(sentinels));
-}
-
-// Cloud sends its map through print.project_file and advertises
-// project_file_mapping instead of the LAN filament_mapping key. The shared GUI
-// gate accepts either; the transport enforces the one it actually uses.
-TEST_CASE("A Cloud-only connector passes the GUI mapping gate", "[DeviceManager][integration]")
-{
-    using Slic3r::GUI::printer_supports_per_print_mapping;
-
-    MappingRig rig(/*lan=*/false, /*has_box=*/true, R"({"project_file_mapping":true})");
-    REQUIRE(rig.obj.printer_supports_feature("project_file_mapping"));
-    REQUIRE_FALSE(rig.obj.printer_supports_feature("filament_mapping"));
-    CHECK(printer_supports_per_print_mapping(&rig.obj));
-
-    std::string selected = R"([{"ams_id":0,"slot_id":0}])";
-    CHECK(prepare_filament_mapping_for_send(&rig.obj, selected, {}, /*has_user_selection=*/true) ==
-          MappingSendError::none);
-    CHECK(selected == R"([{"ams_id":0,"slot_id":0}])");
 }
 
 // A legacy agent never speaks the per-print dialect, so the new decision is inert
@@ -2483,6 +2452,45 @@ TEST_CASE("An OPCP printer's print_percent and print_remain_time give the job's 
     CHECK(object.mc_print_stage == 0);
     CHECK(object.mc_print_sub_stage == 0);
     CHECK(object.mc_print_error_code == 0);
+}
+
+TEST_CASE("Each job a printer starts is counted, also one that prints the same file again", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"FINISH","gcode_file":"Cube.gcode.3mf")");
+    const int before = object.job_start_count;
+
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    CHECK(object.job_start_count == before + 1);
+    // Pausing, resuming and a full report belong to the same job.
+    rig.report(1, R"("gcode_state":"PAUSE")");
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cube.gcode.3mf")");
+    CHECK(object.job_start_count == before + 1);
+
+    rig.report(1, R"("gcode_state":"FAILED")");
+    rig.report(1, R"("gcode_state":"PREPARE")");
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    CHECK(object.job_start_count == before + 2);
+
+    // Another job may have started while the printer was not followed.
+    object.reset();
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cube.gcode.3mf")");
+    CHECK(object.job_start_count == before + 3);
+}
+
+TEST_CASE("A job without a plate does not keep the plate of the job before it", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cube.gcode.3mf","plate_idx":2)");
+    CHECK(object.m_plate_index == 2);
+    // A diff leaves out what has not changed.
+    rig.report(1, R"("print_percent":26)");
+    CHECK(object.m_plate_index == 2);
+    rig.report(0, R"("gcode_state":"RUNNING","gcode_file":"Cone.gcode.3mf")");
+    CHECK(object.m_plate_index == -1);
 }
 
 TEST_CASE("A printer that reports no homed_axes keeps the home_flag rules", "[DeviceManager][integration]")

@@ -32,6 +32,7 @@
 #include <boost/log/trivial.hpp>
 #include "libslic3r/Utils.hpp"
 #include "slic3r/GUI/CameraPopup.hpp"
+#include <iterator>
 #include <memory>
 #include "slic3r/GUI/WebMediaController.hpp"
 #include "slic3r/GUI/MediaPlayCtrl.h"
@@ -84,6 +85,7 @@
 #include <wx/choice.h>
 #include <wx/display.h>
 #include <wx/image.h>
+#include <wx/log.h>
 #include <wx/gdicmn.h>
 #include <wx/event.h>
 #include <wx/object.h>
@@ -3196,26 +3198,31 @@ void StatusPanel::on_print_error_clean(wxCommandEvent &event)
         obj->command_clean_print_error_uiop(skip_print_error);
 }
 
+// Shows the picture m_request_url names, once it has arrived, and keeps it.
+void StatusPanel::show_loaded_thumbnail(const wxImage &img)
+{
+    if (m_current_print_mode != PrintingTaskType::CALIBRATION ||(m_calib_mode == CalibMode::Calib_Flow_Rate && m_calib_method == CalibrationMethod::CALI_METHOD_MANUAL)) {
+        img_list.insert(std::make_pair(m_request_url, img));
+        wxImage resize_img = img.Scale(m_project_task_panel->get_bitmap_thumbnail()->GetSize().x, m_project_task_panel->get_bitmap_thumbnail()->GetSize().y, wxIMAGE_QUALITY_HIGH);
+        m_project_task_panel->set_thumbnail_img(resize_img, "");
+        m_project_task_panel->set_brightness_value(get_brightness_value(resize_img));
+    }
+    if (obj) {
+        m_project_task_panel->set_plate_index(obj->m_plate_index);
+    } else {
+        m_project_task_panel->set_plate_index(-1);
+    }
+    task_thumbnail_state = ThumbnailState::TASK_THUMBNAIL;
+}
+
 void StatusPanel::on_webrequest_state(wxWebRequestEvent &evt)
 {
     BOOST_LOG_TRIVIAL(trace) << "monitor: monitor_panel web request state = " << evt.GetState();
+    // A request given up for a picture that no address loads must not draw over that picture.
+    if (!web_request.IsOk())
+        return;
     switch (evt.GetState()) {
-    case wxWebRequest::State_Completed: {
-        if (m_current_print_mode != PrintingTaskType::CALIBRATION ||(m_calib_mode == CalibMode::Calib_Flow_Rate && m_calib_method == CalibrationMethod::CALI_METHOD_MANUAL)) {
-            wxImage img(*evt.GetResponse().GetStream());
-            img_list.insert(std::make_pair(m_request_url, img));
-            wxImage resize_img = img.Scale(m_project_task_panel->get_bitmap_thumbnail()->GetSize().x, m_project_task_panel->get_bitmap_thumbnail()->GetSize().y, wxIMAGE_QUALITY_HIGH);
-            m_project_task_panel->set_thumbnail_img(resize_img, "");
-            m_project_task_panel->set_brightness_value(get_brightness_value(resize_img));
-        }
-        if (obj) {
-            m_project_task_panel->set_plate_index(obj->m_plate_index);
-        } else {
-            m_project_task_panel->set_plate_index(-1);
-        }
-        task_thumbnail_state = ThumbnailState::TASK_THUMBNAIL;
-        break;
-    }
+    case wxWebRequest::State_Completed: show_loaded_thumbnail(wxImage(*evt.GetResponse().GetStream())); break;
     case wxWebRequest::State_Failed:
     case wxWebRequest::State_Cancelled:
     case wxWebRequest::State_Unauthorized: {
@@ -4789,7 +4796,13 @@ void StatusPanel::update_sdcard_subtask(MachineObject *obj)
         return;
     }
 
-    if (!m_load_sdcard_thumbnail || !m_request_url.IsEmpty()) {
+    // The status of a printer reached through OrcaCloud gives no address, as the picture comes over the
+    // connection to the printer. The job's name here stands in for the address, so it is unique to the job.
+    static const wxString JOB_PICTURE = "job picture ";
+    wxString job_picture;
+    if (obj->is_opcp() && obj->is_cloud_mode_printer())
+        job_picture = JOB_PICTURE + from_u8((boost::format("%1%/%2%/%3%/%4%") % obj->get_dev_id() % obj->job_start_count % obj->m_plate_index % obj->m_gcode_file).str());
+    if (!m_load_sdcard_thumbnail || m_request_url != job_picture) {
         update_calib_bitmap();
         if (m_current_print_mode != PrintingTaskType::CALIBRATION) {
             m_project_task_panel->get_bitmap_thumbnail()->SetBitmap(m_thumbnail_sdcard.bmp());
@@ -4797,8 +4810,62 @@ void StatusPanel::update_sdcard_subtask(MachineObject *obj)
         }
         task_thumbnail_state = ThumbnailState::SDCARD_THUMBNAIL;
         m_load_sdcard_thumbnail = true;
-        m_request_url.clear();
+        m_request_url = job_picture;
+        m_job_picture_read.reset();
+        m_job_picture_tries    = 3;
+        m_job_picture_next_try = {};
+        if (!job_picture.IsEmpty()) {
+            if (web_request.IsOk() && web_request.GetState() == wxWebRequest::State_Active)
+                web_request.Cancel();
+            web_request = wxWebRequest();
+            // The picture of an earlier job is never asked for again.
+            for (auto it = img_list.begin(); it != img_list.end();)
+                it = it->first.StartsWith(JOB_PICTURE) && it->first != job_picture ? img_list.erase(it) : std::next(it);
+        }
     }
+    if (job_picture.IsEmpty())
+        return;
+    if (task_thumbnail_state == ThumbnailState::SDCARD_THUMBNAIL)
+        m_project_task_panel->set_plate_index(-1);
+    read_cloud_job_picture(obj);
+}
+
+// Reads the picture of the running job over the connection to its printer, and shows it. One answer settles it
+// for the job, also when there is no picture; a printer that could not be asked is asked again, a few times.
+void StatusPanel::read_cloud_job_picture(MachineObject *obj)
+{
+    if (task_thumbnail_state == ThumbnailState::TASK_THUMBNAIL || m_job_picture_read || m_job_picture_tries == 0 ||
+        std::chrono::steady_clock::now() < m_job_picture_next_try)
+        return;
+    if (img_list.count(m_request_url) != 0) {
+        load_thumbnail_from_url(m_request_url, obj);
+        return;
+    }
+    NetworkAgent *agent = wxGetApp().getAgent();
+    if (!agent)
+        return;
+
+    --m_job_picture_tries;
+    m_job_picture_read = std::make_shared<int>(0);
+    // The agent answers on the main thread, or before it returns.
+    agent->get_running_job_picture(obj->get_dev_id(), obj->m_gcode_file, obj->m_plate_index,
+                                   [this, current = std::weak_ptr<int>(m_job_picture_read), job = m_request_url](int result, std::string bytes) {
+        if (current.expired())
+            return;
+        m_job_picture_read.reset();
+        if (result != BAMBU_NETWORK_SUCCESS && result != BAMBU_NETWORK_ERR_FILE_NOT_EXIST && result != ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED) {
+            m_job_picture_next_try = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+            return;
+        }
+        m_job_picture_tries = 0;
+        // The panel may show another printer by now, or none.
+        if (bytes.empty() || !m_load_sdcard_thumbnail || m_request_url != job)
+            return;
+        wxLogNull           no_message; // for a picture that cannot be read
+        wxMemoryInputStream stream(bytes.data(), bytes.size());
+        if (const wxImage img(stream); img.IsOk())
+            show_loaded_thumbnail(img);
+    });
 }
 
 void StatusPanel::reset_printing_values()

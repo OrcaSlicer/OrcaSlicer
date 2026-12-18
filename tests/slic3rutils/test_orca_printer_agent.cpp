@@ -5,13 +5,16 @@
 #include <cstddef>
 #include <libslic3r/ProjectTask.hpp>
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
+#include <slic3r/Utils/CloudPrinterConnection.hpp>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/OPCPCommands.hpp>
 #include <slic3r/Utils/OrcaCloudPrintError.hpp>
 #include <slic3r/Utils/OrcaCloudServiceAgent.hpp>
+#include <slic3r/Utils/NetworkAgent.hpp>
 #include <slic3r/Utils/OrcaPrinterAgent.hpp>
 
 #include "catch2/matchers/catch_matchers.hpp"
+#include "fake_cloud_printer.hpp"
 #include "orca_cloud_test_utils.hpp"
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
@@ -65,12 +68,15 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::prepare_outgoing_request;
     using OrcaPrinterAgent::parse_files_list_answer;
     using OrcaPrinterAgent::read_lan_file_in_ranges;
+    using OrcaPrinterAgent::small_file_result;
+    using OrcaPrinterAgent::read_cloud_file;
     using OrcaPrinterAgent::parse_files_space_answer;
     using OrcaPrinterAgent::parse_files_metadata_answer;
     using OrcaPrinterAgent::read_file_change_reply;
     using OrcaPrinterAgent::parse_upload_create_answer;
     using OrcaPrinterAgent::wait_for_lan_session;
     using OrcaPrinterAgent::note_manifest_requested;
+    using OrcaPrinterAgent::m_cloud_fetch_silence;
 
     bool observe_manifest(const std::string& dev_id, const std::string& payload,
                           std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now())
@@ -609,34 +615,6 @@ TEST_CASE("OrcaPrinterAgent gates the filament commands on the manifest's flags 
     CHECK(agent.supports_command("orca-caps", "print.gcode_file"));
 }
 
-// The Cloud print-job map rides print.project_file and is gated by its own manifest
-// key; a connector may accept it there without accepting the LAN print.gcode_file field.
-TEST_CASE("Cloud project_file_mapping is tracked apart from LAN filament_mapping", "[OrcaPrinterAgent]") {
-    Probe agent("/tmp");
-
-    agent.deliver_to_sink("cloud-map", R"({
-        "info": {
-            "command": "get_capabilities",
-            "result": 0,
-            "supported_features": {"project_file_mapping": true},
-            "capabilities": {"flags": {"support_filament_mapping": false}}
-        }
-    })", false);
-    CHECK_FALSE(agent.supports_feature("cloud-map", "filament_mapping"));
-    CHECK(agent.supports_feature("cloud-map", "project_file_mapping"));
-
-    agent.deliver_to_sink("cloud-map", R"({
-        "info": {
-            "command": "get_capabilities",
-            "result": 0,
-            "supported_features": {"project_file_mapping": false},
-            "capabilities": {"flags": {"support_filament_mapping": true}}
-        }
-    })", false);
-    CHECK(agent.supports_feature("cloud-map", "filament_mapping"));
-    CHECK_FALSE(agent.supports_feature("cloud-map", "project_file_mapping"));
-}
-
 // The active LAN printer's camera orientation, as OPCP's ipcam object reports it.
 TEST_CASE("OrcaPrinterAgent records the active LAN camera's orientation", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
@@ -1160,7 +1138,7 @@ TEST_CASE("file requests for a printer without a session report it unsupported",
     CHECK(metadata_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
     CHECK(project_result == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 
-    // The storage changes have no Cloud route: without the LAN session they are not sent, and say so once.
+    // Without a session the storage changes are not sent, and say so once.
     std::vector<Slic3r::PrinterFileChange> changes;
     const auto record = [&](Slic3r::PrinterFileChange change) { changes.push_back(change); };
     CHECK(agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode", record) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
@@ -1437,6 +1415,42 @@ TEST_CASE("a printer file is read a range at a time, each with the access code",
                                              8) == BAMBU_NETWORK_ERR_CANCELED);
         CHECK(server.requests().size() == 1);
     }
+}
+
+TEST_CASE("a file the printer does not have is told from a printer that could not be asked", "[OrcaPrinterAgent]") {
+    CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, 200) == BAMBU_NETWORK_SUCCESS);
+    CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, 204) == BAMBU_NETWORK_SUCCESS);
+    for (const unsigned status : {400u, 403u, 404u, 409u})
+        CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, status) == BAMBU_NETWORK_ERR_FILE_NOT_EXIST);
+    for (const unsigned status : {0u, 401u, 429u, 500u, 503u})
+        CHECK(Probe::small_file_result(BAMBU_NETWORK_SUCCESS, status) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+    CHECK(Probe::small_file_result(ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED, 0) == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+}
+
+TEST_CASE("the running job's picture is that of the plate that runs", "[OrcaPrinterAgent]") {
+    // Keeps what was asked of it instead of asking a printer.
+    struct Asked : OrcaPrinterAgent
+    {
+        using OrcaPrinterAgent::OrcaPrinterAgent;
+        std::vector<std::string> asked;
+        int read_project_file(const std::string&, const std::string& rel_path, Slic3r::PrinterProjectFileFn) override
+        {
+            asked.push_back("project " + rel_path);
+            return BAMBU_NETWORK_SUCCESS;
+        }
+        int get_printer_file_thumbnail(const std::string&, Slic3r::PrinterFileRoot, const std::string& path, Slic3r::PrinterFileThumbnailFn) override
+        {
+            asked.push_back("file " + path);
+            return BAMBU_NETWORK_SUCCESS;
+        }
+    };
+    const auto           agent = std::make_shared<Asked>("/tmp");
+    Slic3r::NetworkAgent network(nullptr, agent);
+    // A project comes from one plate or holds several; a plain G-code has no plate, whatever the last job had.
+    network.get_running_job_picture("dev-1", "sub/Cube.gcode.3mf", 2, {});
+    network.get_running_job_picture("dev-1", "Cube.gcode", 2, {});
+    network.get_running_job_picture("dev-1", "Cube.gcode.3mf", -1, {});
+    CHECK(agent->asked == std::vector<std::string>{"project Metadata/plate_2.png", "file Cube.gcode", "file Cube.gcode.3mf"});
 }
 
 TEST_CASE("the file browser's commands go out on the LAN session and come back by sequence_id", "[OrcaPrinterAgent]") {
@@ -2014,33 +2028,24 @@ TEST_CASE("an engaged mapping is refused when the connector never advertised fil
     CHECK(agent.start_sdcard_print(params, {}, {}) == BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED);
 }
 
-// The Cloud /start route forwards the map into print.project_file, gated by its own
-// manifest key. A mapped Cloud print is refused visibly, with the catalogue code for
-// an unavailable mapping, rather than started with the map dropped.
-TEST_CASE("an engaged mapping is refused for a cloud print without project_file_mapping", "[OrcaPrinterAgent]") {
+// The same gate for a Cloud print, before anything is uploaded.
+TEST_CASE("an engaged mapping is refused for a cloud print when the manifest takes none", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     agent.set_cloud_agent(std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp"));
+    agent.observe_manifest("cloud-no-map", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{}}}})");
 
     ScopedTemporaryFile gcode(".gcode");
-    { std::ofstream out(gcode.string()); out << "; generated by a slicer\n"; }
+    write_file(gcode.string(), make_gcode(100));
 
     Slic3r::PrintParams params;
-    params.dev_id       = "cloud-no-project-map";
+    params.dev_id       = "cloud-no-map";
     params.dst_file     = gcode.string();
     params.ams_mapping2 = R"([{"ams_id":0,"slot_id":2}])";
 
-    int         error_stage = -1;
-    std::string error_info;
-    auto        update = [&](int stage, int, std::string info) {
-        if (stage == Slic3r::PrintingStageERROR) {
-            error_stage = stage;
-            error_info  = std::move(info);
-        }
-    };
-
+    int        updates = 0;
+    const auto update  = [&](int, int, std::string) { ++updates; };
     CHECK(agent.start_print(params, update, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(error_stage == -1);
-    CHECK(error_info.empty());
+    CHECK(updates == 0);
 }
 
 // The FTP "send with record" transport does not exist on OrcaSonar. It must
@@ -2159,6 +2164,463 @@ TEST_CASE("a LAN session sends neither pushing.start nor pushing.stop", "[OrcaPr
     }
 }
 
+namespace {
+
+// dev-1 reached through a stand-in OrcaCloud: `relay` is the account's MQTT session and `api` the REST
+// API and the storage an upload goes to. The relay and the API share an address in the real Cloud; here
+// the session is up before the address moves on to the API.
+struct CloudRig
+{
+    orca_mqtt_test::MockBroker                       relay;
+    std::shared_ptr<Slic3r::OrcaCloudServiceAgent>   cloud = std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp");
+    Probe                                            agent{"/tmp"};
+    std::function<void(const FileApiServer::Request&)> on_start; // runs before the store is answered
+    FileApiServer                                    api{[this](const FileApiServer::Request& request, const std::string& origin) {
+        return serve(request, origin);
+    }};
+
+    CloudRig()
+    {
+        cloud->set_api_base_url("http://127.0.0.1:" + std::to_string(relay.port()));
+        REQUIRE(cloud->set_user_session(Slic3r::FAR_FUTURE_JWT, "cloud-rig", "", "", "", "", /*persist=*/false));
+        agent.set_cloud_agent(cloud);
+    }
+    ~CloudRig() { agent.set_user_selected_machine(""); }
+
+    // Opens the session as selecting a Cloud printer does, or as a job for another printer finds it.
+    void open_session(bool selected)
+    {
+        if (selected) {
+            agent.set_user_selected_machine("dev-1");
+            REQUIRE(relay.wait_subscribed("device/dev-1/report"));
+        } else {
+            REQUIRE(cloud->configure_selected_printer_mqtt("dev-1") == BAMBU_NETWORK_SUCCESS);
+        }
+        cloud->set_api_base_url("http://" + api.address());
+    }
+
+    FileApiServer::Response serve(const FileApiServer::Request& request, const std::string& origin)
+    {
+        if (request.target == "/api/v1/printers/dev-1/print-jobs/uploads")
+            return {200, nlohmann::json{{"job_id", "job-1"}, {"upload_url", origin + "/storage/job-1"}}.dump()};
+        if (request.target == "/storage/job-1")
+            return {200, ""};
+        if (request.target == "/api/v1/printers/dev-1/status")
+            return {200, R"({"id":"dev-1","access_role":"owner","connectors":[
+                {"revoked_time":1793000000,"capabilities":{"webrtc_files":true}},
+                {"revoked_time":null,"capabilities":{"camera":true}}]})"};
+        if (request.target == "/api/v1/printers/dev-1/print-jobs/job-1/start") {
+            if (on_start)
+                on_start(request);
+            return {200, R"({"accepted":true,"job_id":"job-1","sequence_id":"7001","filename":"Cube.gcode.3mf","size":100})"};
+        }
+        return {404, R"({"error":{"code":"NOT_FOUND"}})"};
+    }
+
+    // A report of the store the Cloud numbered 7001.
+    void report_store(nlohmann::json fields)
+    {
+        fields["command"]     = "project_file";
+        fields["sequence_id"] = "7001";
+        relay.push_report("dev-1", nlohmann::json{{"print", fields}}.dump());
+    }
+
+    // The commands of `space` that reached the printer.
+    std::vector<nlohmann::json> commands(const char* space) const
+    {
+        std::vector<nlohmann::json> commands;
+        for (const std::string& payload : relay.received_requests())
+            if (const nlohmann::json envelope = nlohmann::json::parse(payload, nullptr, false); envelope.is_object() && envelope.contains(space))
+                commands.push_back(envelope[space]);
+        return commands;
+    }
+    std::vector<nlohmann::json> print_commands() const { return commands("print"); }
+
+    // Answers the last command `command` of `space` as the printer does, once there are `count` of them.
+    void answer(const char* space, const char* command, nlohmann::json fields, std::size_t count = 1)
+    {
+        for (int i = 0; i < 1000; ++i) {
+            auto asked = commands(space);
+            asked.erase(std::remove_if(asked.begin(), asked.end(), [&](const nlohmann::json& one) { return one.value("command", "") != command; }),
+                        asked.end());
+            if (asked.size() >= count) {
+                fields["command"]     = command;
+                fields["sequence_id"] = asked.back()["sequence_id"];
+                relay.push_report("dev-1", nlohmann::json{{space, fields}}.dump());
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        FAIL_CHECK("no " << space << "." << command << " came");
+    }
+};
+
+const nlohmann::json MAPPING_MANIFEST = nlohmann::json::parse(
+    R"({"result":0,"capabilities":{"flags":{"support_filament_mapping":true,"support_timelapse":true}}})");
+
+// A sliced project to print on dev-1 through the Cloud.
+Slic3r::PrintParams cloud_job_params(const std::string& file)
+{
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-1";
+    params.filename        = file;
+    params.project_name    = "Cube.gcode.3mf";
+    params.connection_type = "cloud";
+    params.plate_index     = 2;
+    return params;
+}
+
+} // namespace
+
+TEST_CASE("a cloud print stores the file, waits for the printer and starts it as on the LAN", "[OrcaPrinterAgent][OrcaCloud]") {
+    const bool selected = GENERATE(true, false);
+    CAPTURE(selected);
+    ScopedTemporaryFile file(".gcode.3mf");
+    write_file(file.string(), make_gcode(100));
+    CloudRig rig;
+    rig.open_session(selected);
+
+    Slic3r::PrintParams params   = cloud_job_params(file.string());
+    params.print_type            = "from_normal";
+    params.task_record_timelapse = true;
+    params.ams_mapping2          = R"([{"ams_id":0,"slot_id":2}])";
+    if (selected)
+        rig.agent.observe_manifest("dev-1", nlohmann::json{{"info", [] {
+            nlohmann::json info = MAPPING_MANIFEST;
+            info["command"]     = "get_capabilities";
+            return info;
+        }()}}.dump());
+
+    // The printer's frames can overtake the Cloud's own answer, and no command may start the file before
+    // the printer has it.
+    std::size_t started_early = 0;
+    rig.on_start = [&](const FileApiServer::Request& request) {
+        CHECK(nlohmann::json::parse(request.body) == nlohmann::json{{"filename", "Cube.gcode.3mf"}, {"start", false}});
+        rig.report_store({{"stage", "downloading"}, {"percent", 40}});
+        started_early = rig.print_commands().size();
+        rig.report_store({{"result", 0}, {"file", "Cube.gcode.3mf"}});
+    };
+
+    // A printer that is not the selected one tells its manifest to the job, and only the job hears its reply
+    // to the start.
+    const nlohmann::json start_reply = GENERATE(nlohmann::json{{"result", 0}}, nlohmann::json{{"result", -19}, {"reason", "a job is printing"}},
+                                                nlohmann::json{{"result", -1}, {"relay_code", "CONNECTOR_OFFLINE"}});
+    CAPTURE(start_reply);
+    auto sent = std::async(std::launch::async, [&] { return rig.agent.start_print(params, {}, {}, {}); });
+    if (!selected)
+        rig.answer("info", "get_capabilities", MAPPING_MANIFEST);
+    answer_file_command(rig.relay, "metadata", {{"result", -19}, {"reason", "no such file"}});
+    if (!selected)
+        rig.answer("print", "project_file", start_reply);
+    REQUIRE(sent.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(sent.get() == (selected || start_reply["result"] == 0 ? BAMBU_NETWORK_SUCCESS : BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED));
+    CHECK(started_early == 0);
+
+    const auto requests = rig.api.requests();
+    REQUIRE(requests.size() == 3);
+    CHECK(nlohmann::json::parse(requests[0].body) == nlohmann::json{{"filename", "Cube.gcode.3mf"}});
+    CHECK(requests[1].target == "/storage/job-1");
+    CHECK(requests[1].body == make_gcode(100));
+
+    for (int i = 0; i < 250 && rig.print_commands().empty(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const auto commands = rig.print_commands();
+    REQUIRE(commands.size() == 1);
+    CHECK(commands[0].value("command", "") == "project_file");
+    CHECK(commands[0].value("file", "") == "Cube.gcode.3mf");
+    CHECK(commands[0].value("param", "") == "Metadata/plate_2.gcode");
+    CHECK(commands[0].contains("filament_mapping"));
+    CHECK(commands[0].value("timelapse", false));
+
+    // A printer watched only for the job is let go again.
+    if (!selected)
+        CHECK(rig.relay.wait_unsubscribed("device/dev-1/report"));
+}
+
+TEST_CASE("a cloud print goes on when another printer is selected during its download", "[OrcaPrinterAgent][OrcaCloud]") {
+    ScopedTemporaryFile file(".gcode.3mf");
+    write_file(file.string(), make_gcode(100));
+    CloudRig rig;
+    rig.open_session(true);
+
+    auto sent = std::async(std::launch::async, [&] { return rig.agent.start_print(cloud_job_params(file.string()), {}, {}, {}); });
+    answer_file_command(rig.relay, "metadata", {{"result", -19}, {"reason", "no such file"}});
+    for (int i = 0; i < 1000 && rig.api.requests().size() < 3; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    rig.agent.set_user_selected_machine("dev-2");
+    REQUIRE(rig.relay.wait_subscribed("device/dev-2/report"));
+
+    // The job takes its subscription back, or the printer's reply to the store would not arrive.
+    for (int i = 0; i < 1000 && rig.commands("info").size() < 5; ++i) {
+        rig.report_store({{"result", 0}, {"file", "Cube.gcode.3mf"}});
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    const auto asked = rig.commands("info");
+    REQUIRE(asked.size() == 5);
+    CHECK(asked.back().value("command", "") == "get_capabilities"); // forgotten with the selection
+    rig.answer("info", "get_capabilities", MAPPING_MANIFEST, 3);
+    rig.answer("print", "project_file", {{"result", 0}});
+    REQUIRE(sent.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(sent.get() == BAMBU_NETWORK_SUCCESS);
+}
+
+TEST_CASE("sending a file through the cloud without printing starts nothing", "[OrcaPrinterAgent][OrcaCloud]") {
+    ScopedTemporaryFile file(".gcode.3mf");
+    write_file(file.string(), make_gcode(100));
+    CloudRig rig;
+    rig.open_session(true);
+    const auto [reply, expected] = GENERATE(table<nlohmann::json, int>({
+        {{{"result", 0}}, BAMBU_NETWORK_SUCCESS},
+        {{{"result", "success"}}, BAMBU_NETWORK_SUCCESS},
+        {{{"result", -19}, {"reason", "the download failed"}}, ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED},
+        {{{"result", "fail"}, {"reason", "the download failed"}}, ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED},
+    }));
+    CAPTURE(reply);
+    rig.on_start = [&rig, reply = reply](const FileApiServer::Request&) { rig.report_store(reply); };
+
+    // The printer's reason goes with the result, for the job's error panel.
+    std::vector<std::pair<int, std::string>> errors;
+    const auto update = [&errors](int stage, int code, std::string info) {
+        if (stage == Slic3r::PrintingStageERROR)
+            errors.emplace_back(code, info);
+    };
+    auto sent = std::async(std::launch::async, [&] { return rig.agent.start_send_gcode_to_sdcard(cloud_job_params(file.string()), update, {}, {}); });
+    answer_file_command(rig.relay, "metadata", {{"result", -19}, {"reason", "no such file"}});
+    REQUIRE(sent.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(sent.get() == expected);
+    CHECK(rig.print_commands().empty());
+    if (expected == BAMBU_NETWORK_SUCCESS)
+        CHECK(errors.empty());
+    else
+        CHECK(errors == std::vector<std::pair<int, std::string>>{{expected, "the download failed"}});
+}
+
+TEST_CASE("a file the Cloud could not ask for is not taken for the job", "[OrcaPrinterAgent][OrcaCloud]") {
+    ScopedTemporaryFile file(".gcode.3mf");
+    write_file(file.string(), make_gcode(100));
+    CloudRig rig;
+    rig.open_session(true);
+    rig.agent.m_cloud_fetch_silence = std::chrono::milliseconds(100);
+    // Whether the printer held a file of that name before the upload stays unknown.
+    const auto refusal = GENERATE(nlohmann::json{{"result", -19}, {"relay_code", "FORBIDDEN"}}, nlohmann::json{{"result", -4}, {"reason", "storage error"}});
+    CAPTURE(refusal);
+
+    std::atomic<bool> cancel{false};
+    auto sent = std::async(std::launch::async,
+                           [&] { return rig.agent.start_send_gcode_to_sdcard(cloud_job_params(file.string()), {}, [&cancel] { return cancel.load(); }, {}); });
+    answer_file_command(rig.relay, "metadata", refusal);
+    CHECK(sent.wait_for(std::chrono::seconds(2)) == std::future_status::timeout);
+    CHECK(file_commands(rig.relay).size() == 1);
+    cancel = true;
+    REQUIRE(sent.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(sent.get() == BAMBU_NETWORK_ERR_CANCELED);
+}
+
+TEST_CASE("the Storage tab's start of a file does not wait for a cloud session that is down", "[OrcaPrinterAgent][OrcaCloud]") {
+    CloudRig rig;
+    rig.open_session(true);
+    rig.relay.set_close_on_accept(true);
+    rig.relay.drop_client();
+    for (int i = 0; i < 500 && rig.cloud->get_mqtt_connection()->is_connected(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    REQUIRE_FALSE(rig.cloud->get_mqtt_connection()->is_connected());
+
+    Slic3r::PrintParams params;
+    params.dev_id          = "dev-1";
+    params.dst_file        = "Cube.gcode.3mf";
+    params.connection_type = "cloud";
+    const auto started = std::chrono::steady_clock::now();
+    CHECK(rig.agent.start_sdcard_print(params, {}, {}) != BAMBU_NETWORK_SUCCESS);
+    CHECK(std::chrono::steady_clock::now() - started < std::chrono::seconds(5));
+}
+
+TEST_CASE("a store whose reply is missed is settled by asking the printer for the file", "[OrcaPrinterAgent][OrcaCloud]") {
+    ScopedTemporaryFile file(".gcode.3mf");
+    write_file(file.string(), make_gcode(100));
+    CloudRig rig;
+    rig.open_session(true);
+    rig.agent.m_cloud_fetch_silence = std::chrono::milliseconds(100);
+
+    auto sent = std::async(std::launch::async, [&] { return rig.agent.start_send_gcode_to_sdcard(cloud_job_params(file.string()), {}, {}, {}); });
+    // The printer holds a file of that name already; only one modified since is the job.
+    std::size_t answered = 0;
+    for (int i = 0; i < 1000 && sent.wait_for(std::chrono::milliseconds(20)) != std::future_status::ready; ++i) {
+        const auto asked = file_commands(rig.relay);
+        for (; answered < asked.size(); ++answered)
+            rig.relay.push_report("dev-1", nlohmann::json{{"files", {{"command", "metadata"}, {"sequence_id", asked[answered]["sequence_id"]},
+                                                                     {"result", 0}, {"path", "Cube.gcode.3mf"}, {"size", 100},
+                                                                     {"modified", answered < 2 ? 1763012345 : 1763012400}}}}.dump());
+    }
+    REQUIRE(sent.wait_for(std::chrono::seconds(0)) == std::future_status::ready);
+    CHECK(sent.get() == BAMBU_NETWORK_SUCCESS);
+    CHECK(answered == 3);
+}
+
+TEST_CASE("a cloud printer's files need an OrcaSonar that serves them", "[OrcaPrinterAgent][OrcaCloud]") {
+    CloudRig rig;
+    rig.open_session(true);
+
+    // The Cloud is asked once for what the printer can do, not for each file.
+    for (int i = 0; i < 2; ++i) {
+        std::promise<int> read;
+        REQUIRE(rig.agent.read_project_file("dev-1", "Metadata/slice_info.config", [&](int result, std::string) { read.set_value(result); }) ==
+                BAMBU_NETWORK_SUCCESS);
+        CHECK(read.get_future().get() == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+    }
+    std::promise<int> done;
+    REQUIRE(rig.agent.read_printer_file("dev-1", Slic3r::PrinterFileRoot::Timelapse, "video_1.mp4", 100, [](std::uint64_t, std::string) { return true; },
+                                        [&](int result) { done.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+    CHECK(done.get_future().get() == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED);
+    CHECK(rig.api.requests().size() == 1);
+}
+
+TEST_CASE("a file of a cloud printer is read on one channel and resumed where it broke off", "[OrcaPrinterAgent][OrcaCloud]") {
+    using orca_cloud_test::FakeCloudPrinter;
+    const std::string target  = "/files/download?root=timelapse&path=video_1.mp4";
+    const std::string video   = make_gcode(1000000);
+    const auto        printer = FakeCloudPrinter::create();
+    const auto        connection = std::make_shared<Slic3r::CloudPrinterConnection>(printer->signaling());
+    connection->set_serves_files(true);
+
+    std::string received;
+    const auto  keep = [&](std::uint64_t offset, std::string bytes) {
+        if (!bytes.empty())
+            CHECK(offset == received.size());
+        received += bytes;
+        return true;
+    };
+
+    SECTION("whole") {
+        printer->serve(target, {video});
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_SUCCESS);
+        CHECK(received == video);
+        CHECK(printer->requests().size() == 1);
+    }
+    SECTION("broken off once") {
+        FakeCloudPrinter::File file{video};
+        file.stop_after = 400 * 1024;
+        printer->serve(target, file);
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_SUCCESS);
+        CHECK(received == video);
+        const auto requests = printer->requests();
+        REQUIRE(requests.size() == 2);
+        CHECK(requests[0].headers.empty());
+        CHECK(requests[1].headers.at("Range") == "bytes=" + std::to_string(400 * 1024) + "-");
+        CHECK(requests[1].headers.at("If-Range") == "\"1\"");
+    }
+    SECTION("a file that changed meanwhile is not patched together") {
+        FakeCloudPrinter::File file{video};
+        file.stop_after = 400 * 1024;
+        printer->serve(target, file);
+        const auto change = [&](std::uint64_t offset, std::string bytes) {
+            printer->serve(target, {make_gcode(1000000), "\"2\""});
+            return keep(offset, std::move(bytes));
+        };
+        CHECK(Probe::read_cloud_file(connection, target, change) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        CHECK(received.size() < video.size());
+    }
+    SECTION("stopped by its reader") {
+        FakeCloudPrinter::File file{video};
+        file.bytes_per_s = 500000;
+        printer->serve(target, file);
+        CHECK(Probe::read_cloud_file(connection, target, [](std::uint64_t, std::string bytes) { return bytes.empty(); }) == BAMBU_NETWORK_ERR_CANCELED);
+        CHECK(printer->wait([&] { return printer->open_files() == 0; }));
+    }
+    SECTION("refused") {
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        CHECK(printer->requests().size() == 1);
+        CHECK(received.empty());
+    }
+    SECTION("empty") {
+        printer->serve(target, {std::string()});
+        CHECK(Probe::read_cloud_file(connection, target, keep) == BAMBU_NETWORK_SUCCESS);
+    }
+}
+
+TEST_CASE("the Cloud's refusal of a store names its cause and starts nothing", "[OrcaPrinterAgent][OrcaCloud]") {
+    ScopedTemporaryFile file(".gcode.3mf");
+    write_file(file.string(), make_gcode(100));
+    orca_mqtt_test::MockBroker relay;
+    FileApiServer              api([](const FileApiServer::Request& request, const std::string& origin) -> FileApiServer::Response {
+        if (request.method == "PUT")
+            return {200, ""};
+        if (request.target == "/api/v1/printers/dev-1/print-jobs/uploads")
+            return {200, nlohmann::json{{"job_id", "job-1"}, {"upload_url", origin + "/storage/job-1"}}.dump()};
+        return {409, R"({"error":{"code":"PRINT_JOB_REPLACED","message":"replaced"}})"};
+    });
+    auto cloud = std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp");
+    cloud->set_api_base_url("http://127.0.0.1:" + std::to_string(relay.port()));
+    REQUIRE(cloud->set_user_session(Slic3r::FAR_FUTURE_JWT, "cloud-refusal", "", "", "", "", /*persist=*/false));
+    OrcaPrinterAgent agent("/tmp");
+    agent.set_cloud_agent(cloud);
+    agent.set_user_selected_machine("dev-1");
+    REQUIRE(relay.wait_subscribed("device/dev-1/report"));
+    cloud->set_api_base_url("http://" + api.address());
+
+    std::string refusal;
+    const auto  update = [&](int stage, int, std::string info) {
+        if (stage == Slic3r::PrintingStageERROR)
+            refusal = std::move(info);
+    };
+    auto sent = std::async(std::launch::async, [&] { return agent.start_print(cloud_job_params(file.string()), update, {}, {}); });
+    answer_file_command(relay, "metadata", {{"result", -19}, {"reason", "no such file"}});
+    REQUIRE(sent.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+    CHECK(sent.get() != BAMBU_NETWORK_SUCCESS);
+    const auto marked = Slic3r::OrcaCloudPrintError::parse(refusal);
+    REQUIRE(marked.has_value());
+    CHECK(marked->name == "PRINT_JOB_REPLACED");
+    CHECK(marked->http_status == 409);
+    agent.set_user_selected_machine("");
+}
+
+TEST_CASE("the storage commands go out on the cloud session as on the LAN's", "[OrcaPrinterAgent][OrcaCloud]") {
+    CloudRig rig;
+    rig.open_session(true);
+
+    SECTION("files.list with its paging") {
+        std::promise<std::pair<int, std::size_t>> listed;
+        REQUIRE(rig.agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "archive", 2,
+                                             [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
+                                                 listed.set_value({result, files.size()});
+                                             }) == BAMBU_NETWORK_SUCCESS);
+        const nlohmann::json request = answer_file_command(
+            rig.relay, "list",
+            {{"result", 0}, {"root", "gcodes"}, {"path", "archive"}, {"truncated", false},
+             {"entries", {{{"name", "Cube.gcode"}, {"path", "archive/Cube.gcode"}, {"is_dir", false}, {"size", 10}, {"modified", 1763012345}}}}});
+        CHECK(request.value("sort", "") == "modified");
+        CHECK(request.value("order", "") == "desc");
+        CHECK(request.value("offset", 0) == 2);
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        CHECK(result.get() == std::make_pair(BAMBU_NETWORK_SUCCESS, std::size_t(1)));
+    }
+
+    SECTION("files.move") {
+        std::promise<Slic3r::PrinterFileChange> moved;
+        REQUIRE(rig.agent.move_printer_file("dev-1", "Cube.gcode", "archive/Cube.gcode",
+                                            [&](Slic3r::PrinterFileChange change) { moved.set_value(change); }) == BAMBU_NETWORK_SUCCESS);
+        const nlohmann::json request = answer_file_command(rig.relay, "move", {{"result", 0}});
+        CHECK(request.value("to", "") == "archive/Cube.gcode");
+        auto result = moved.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        const Slic3r::PrinterFileChange change = result.get();
+        CHECK(change.answered);
+        CHECK(change.result == 0);
+    }
+
+    SECTION("a command the Cloud refuses fails at once") {
+        std::promise<int> deleted;
+        REQUIRE(rig.agent.delete_printer_file("dev-1", Slic3r::PrinterFileRoot::GCodes, "Cube.gcode",
+                                              [&](int result) { deleted.set_value(result); }) == BAMBU_NETWORK_SUCCESS);
+        answer_file_command(rig.relay, "delete", {{"result", "fail"}, {"relay_code", "connector_offline"}, {"reason", "offline"}});
+        auto result = deleted.get_future();
+        // Well before the 15 s a reply is waited for.
+        REQUIRE(result.wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        CHECK(result.get() != BAMBU_NETWORK_SUCCESS);
+    }
+    CHECK(rig.api.requests().empty());
+}
+
 // The default-suite copy of the check below: the same stored URL, through the same production
 // path, with an in-memory session and a loopback port nothing listens on. configure_ stores the
 // URL before it dials, and the attempt is refused at once, so this needs no network. The session
@@ -2171,15 +2633,19 @@ TEST_CASE("the cloud relay session asks the Cloud for relay replies", "[OrcaPrin
     const unsigned short    port = reserved.local_endpoint().port();
     reserved.close(); // closed again before the agent dials it, so the connect is refused, never served
 
+    // A plain http:// API address, as a local OrcaCloud has, makes the relay plain too.
+    const auto [api_scheme, relay_scheme] = GENERATE(table<std::string, std::string>({
+        {"", "wss://"}, {"https://", "wss://"}, {"http://", "ws://"}}));
+
     Slic3r::OrcaCloudServiceAgent cloud("/tmp");
-    cloud.set_api_base_url("127.0.0.1:" + std::to_string(port));
+    cloud.set_api_base_url(api_scheme + "127.0.0.1:" + std::to_string(port));
     REQUIRE(cloud.set_user_session(Slic3r::FAR_FUTURE_JWT, "relay-url-test",
                                    /*username=*/"", /*nickname=*/"", /*avatar=*/"",
                                    /*refresh_token=*/"", /*persist=*/false));
 
     cloud.configure_selected_printer_mqtt("printer-uuid-1");
     CHECK(cloud.selected_printer_mqtt_url() ==
-          "wss://127.0.0.1:" + std::to_string(port) + "/api/v1/printers/mqtt?relay_replies=1");
+          relay_scheme + "127.0.0.1:" + std::to_string(port) + "/api/v1/printers/mqtt?relay_replies=1");
 }
 
 // Hidden: spawns the connect worker and attempts a real (failing) connect.

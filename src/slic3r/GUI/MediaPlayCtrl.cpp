@@ -487,12 +487,12 @@ void MediaPlayCtrl::Play()
         if (is_webrtc) {
             BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::Play webrtc: last_state=" << m_last_state << " failed_retry=" << m_failed_retry
                                     << " shown=" << IsShownOnScreen();
-            auto channel = agent ? agent->create_camera_signaling_channel(m_machine, wxGetApp().get_printer_cloud_provider()) : nullptr;
-            if (!channel) {
+            auto connection = agent ? agent->get_printer_connection(m_machine, wxGetApp().get_printer_cloud_provider()) : nullptr;
+            if (!connection) {
                 Stop(_L("Sign in to OrcaCloud to view the camera."));
                 return;
             }
-            webrtc_ctrl->set_signalling_channel(std::move(channel));
+            webrtc_ctrl->set_connection(std::move(connection));
             m_media_ctrl->BeginExternalStream();
             m_last_state = MEDIASTATE_INITIALIZING;
             SetStatus(_L("Initializing..."), false);
@@ -810,6 +810,9 @@ void MediaPlayCtrl::on_webrtc_status(WebRtcMediaController::Status status)
         m_failed_code = 0;
         m_failed_retry = 0;
         SetStatus(_L("Playing..."), false);
+    } else if (status.kind == WebRtcMediaController::Status::Paused) {
+        // The picture comes back by itself when the download ends.
+        SetStatus(_L("The camera is paused while a large file downloads over a slow connection."), false);
     } else if (status.kind == WebRtcMediaController::Status::Failed) {
         // An attempt can report several failures, such as one per undecodable frame, or
         // the peer and its signaling failing together. The first stops it and schedules

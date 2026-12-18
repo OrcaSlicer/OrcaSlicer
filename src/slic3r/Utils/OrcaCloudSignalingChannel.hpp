@@ -20,20 +20,23 @@ namespace Slic3r {
 class Http;
 class OrcaCloudServiceAgent;
 
-// WebRTC signaling for one camera viewer through the OrcaCloud API: a live token
-// from /api/v1/printers/{id}/live-token, then the /camera/live WebSocket.
+// WebRTC signaling for one connection to a printer, which carries its camera and its
+// files, through the OrcaCloud API: a live token from /api/v1/printers/{id}/live-token,
+// then the /camera/live WebSocket.
 //
-// The socket is needed only to set the peer up; the video flows peer to peer. Once
+// The socket is needed only to set the peer up; the data flows peer to peer. Once
 // the consumer reports the peer connected, the channel declares the viewer's
 // transport as WebRTC, which makes the Cloud keep the printer's peer when the socket
 // closes. A lost socket is then reopened in the background and reattached to the
-// peer by the Cloud's viewer_id, so a signaling drop never interrupts the video.
+// peer by the Cloud's viewer_id, so a signaling drop never interrupts the video or a
+// transfer.
 //
-// close() runs on the GUI thread and joins the worker. The socket, its writes and the
-// wait before a reconnect end at once, but three steps block the worker, and on a bad
-// network close() waits for them: the live-token request until curl next looks for the
-// cancel (about a second once connected, up to the connect timeout before that), the
-// name lookup for the socket, and a sign-in refresh after the Cloud refused the token.
+// close() joins the worker, so it belongs on a thread that may wait, as the one of
+// CloudPrinterConnection. The socket, its writes and the wait before a reconnect end at
+// once, but three steps block the worker, and on a bad network close() waits for them:
+// the live-token request until curl next looks for the cancel (about a second once
+// connected, up to the connect timeout before that), the name lookup for the socket, and
+// a sign-in refresh after the Cloud refused the token.
 class OrcaCloudSignalingChannel : public ICameraSignalingChannel {
 public:
     OrcaCloudSignalingChannel(OrcaCloudServiceAgent* cloud, std::string dev_id);

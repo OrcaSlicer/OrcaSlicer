@@ -1,7 +1,6 @@
 #ifndef __I_CLOUD_SERVICE_AGENT_HPP__
 #define __I_CLOUD_SERVICE_AGENT_HPP__
 
-#include "ICameraSignalingChannel.hpp"
 #include "bambu_networking.hpp"
 #include "CloudProvider.hpp"
 #include "../../libslic3r/ProjectTask.hpp"
@@ -12,6 +11,8 @@
 #include <memory>
 
 namespace Slic3r {
+
+class CloudPrinterConnection;
 
 /**
  * ICloudServiceAgent - Interface for authentication and cloud service operations.
@@ -334,11 +335,11 @@ public:
     virtual int get_camera_url(std::string dev_id, std::function<void(std::string)> callback) = 0;
 
     /**
-     * Create a camera signaling channel object for P2P camera streaming over WebRTC.
-     * 
+     * The WebRTC connection to one printer, which its camera and its files share. The same object for
+     * every caller, as long as the agent lives; it connects only when it is used. Null for a cloud
+     * without one.
      */
-    virtual std::unique_ptr<ICameraSignalingChannel>
-    create_camera_signaling_channel(const std::string& dev_id)
+    virtual std::shared_ptr<CloudPrinterConnection> get_printer_connection(const std::string& dev_id)
     {
         (void) dev_id;
         return nullptr;

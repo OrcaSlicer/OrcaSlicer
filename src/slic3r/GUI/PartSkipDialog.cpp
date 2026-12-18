@@ -469,7 +469,7 @@ void PartSkipDialog::DownloadOpcpPartsFile()
     }
     NetworkAgent *agent = wxGetApp().getAgent();
     if (!agent) {
-        OnPartsFilesRead(false);
+        OnPartsFilesRead(BAMBU_NETWORK_ERR_INVALID_HANDLE);
         return;
     }
     auto read  = std::make_shared<int>(0);
@@ -493,29 +493,37 @@ void PartSkipDialog::DownloadOpcpPartsFile()
                 return;
             if (result == BAMBU_NETWORK_SUCCESS)
                 write(m_local_paths[0], bytes);
-            OnPartsFilesRead(true);
+            OnPartsFilesRead(BAMBU_NETWORK_SUCCESS);
         });
     };
-    if (agent->read_project_file(dev_id, m_target_paths[2], [this, current, write, read_pick](int result, std::string bytes) {
-            if (current.expired())
-                return;
-            if (result == BAMBU_NETWORK_SUCCESS && write(m_local_paths[2], bytes))
-                read_pick();
-            else
-                OnPartsFilesRead(false);
-        }) != BAMBU_NETWORK_SUCCESS)
-        OnPartsFilesRead(false);
+    const int sent = agent->read_project_file(dev_id, m_target_paths[2], [this, current, write, read_pick](int result, std::string bytes) {
+        if (current.expired())
+            return;
+        if (result == BAMBU_NETWORK_SUCCESS && !write(m_local_paths[2], bytes))
+            result = BAMBU_NETWORK_ERR_INVALID_RESULT;
+        if (result == BAMBU_NETWORK_SUCCESS)
+            read_pick();
+        else
+            OnPartsFilesRead(result);
+    });
+    if (sent != BAMBU_NETWORK_SUCCESS)
+        OnPartsFilesRead(sent);
 }
 
-void PartSkipDialog::OnPartsFilesRead(bool ok)
+void PartSkipDialog::OnPartsFilesRead(int result)
 {
     m_loading_icon->Stop();
-    if (ok) {
+    if (result == BAMBU_NETWORK_SUCCESS) {
         InitDialogUI();
         SetSimplebookPage(2);
-    } else {
-        SetSimplebookPage(1);
+        return;
     }
+    m_retry_label->SetLabel(result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED ?
+                                _L("OrcaSonar on the printer is too old to send files through OrcaCloud. Please update OrcaSonar, then try again.") :
+                                _L("Load skipping objects information failed. Please try again."));
+    m_retry_label->Wrap(FromDIP(600));
+    m_book_second_panel->Layout();
+    SetSimplebookPage(1);
 }
 
 // actor

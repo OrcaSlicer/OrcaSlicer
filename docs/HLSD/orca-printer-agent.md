@@ -31,10 +31,10 @@ place, and adds to inbound reports what the device layer expects in another plac
                             OrcaPrinterAgent
        discovery | LAN session | send path | capability cache | storage
                  |                     |                             |
-         OrcaMqttConnection     OrcaCloudServiceAgent       OrcaCloudSignalingChannel
-         (LAN, one per printer)  sign-in, printer list,      WebRTC signaling for the
-                 |               account relay session        Cloud camera
-                 |               (an OrcaMqttConnection)              |
+         OrcaMqttConnection     OrcaCloudServiceAgent         CloudPrinterConnection
+         (LAN, one per printer)  sign-in, printer list,       WebRTC, one per printer:
+                 |               account relay session,       camera and files
+                 |               print-job upload                    |
               Printer  <---------------- OrcaCloud ------------------+
 ```
 
@@ -45,8 +45,11 @@ place, and adds to inbound reports what the device layer expects in another plac
   worker thread, retry loop and keep-alive. The LAN session and the Cloud relay session are two
   instances that differ only in their configuration.
 - **`OrcaCloudServiceAgent`** is the OrcaCloud cloud agent: sign-in, tokens, the printer list, the
-  account's relay session and the Cloud print upload.
-- **`OrcaCloudSignalingChannel`** and `WebRtcMediaController` play a printer's camera through the Cloud.
+  account's relay session and the Cloud print upload. It owns the printers' `CloudPrinterConnection`s.
+- **`CloudPrinterConnection`** is the one WebRTC connection to a printer reached through the Cloud, which
+  the camera view, the skip window and the *Storage* tab share. `OrcaCloudSignalingChannel` negotiates it
+  ([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)), and `WebRtcMediaController`
+  plays its camera.
 
 ## Discovery
 
@@ -317,7 +320,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `print.project_file` | Yes | After a LAN upload; printing a plate of a stored project. `filament_mapping` only with `support_filament_mapping` |
 | `print.gcode_file` | Yes | Printing a stored plain G-code |
 | `files.space`, `files.list`, `files.metadata`, `files.delete` | Yes | The print and send path, and the *Storage* tab ([The Storage tab](#the-storage-tab)) |
-| `files.move`, `files.mkdir`, `files.rmdir` | Yes | The *Storage* tab's model view, on a LAN session only, until the Printer answers the command "unsupported command" |
+| `files.move`, `files.mkdir`, `files.rmdir` | Yes | The *Storage* tab's model view, until the Printer answers the command "unsupported command" |
 | `print.ams_*`, `print.auto_stop_ams_dry` | Gated | The manifest's filament flags ([Gating](#gating-and-lifetime)); drying starts only for a unit whose topology entry gives it a dryer, within its range, and a tag read only for a unit whose entry has `rfid` `true` ([Units and slots](#units-and-slots)) |
 | `camera.ipcam_record_set` | Gated | The camera settings' recording switch, shown while status `ipcam.ipcam_dev` is `"1"` or absent and `sdcard` is `true` |
 | `camera.ipcam_resolution_set` | Gated | `support_1080dpi` and more than one `ipcam.resolution_supported` value |
@@ -565,9 +568,8 @@ gated in the device layer ([Commands outside OPCP](#commands-outside-opcp)), and
 check, which reads `support_timelapse` from status as well as from the manifest. Every other command goes without a gate, and a
 Printer refuses one it does not implement. A reply with `result` `0` is usable and replaces the cache; a
 failed one advertises nothing and changes nothing
-([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)). For Cloud print jobs the
-agent also reads `supported_features.project_file_mapping`, which the Cloud's connector advertises outside
-OPCP. `protocol_version` and `schema_version` are not read.
+([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)). `protocol_version` and
+`schema_version` are not read.
 
 The agent keeps one manifest request in flight per printer. It sends one at connect, and another on the
 first report 10 s after the last request while no usable reply has arrived, because a request goes at most
@@ -758,9 +760,9 @@ the plate's filament map resolved through the printer preset's `physical_extrude
 `ams_mapping2` for an OPCP Printer only, and the agent copies it into `filament_mapping` in ascending
 `filament_index`; unused filaments are left out and nothing is renumbered. The start carries the mapping
 the print dialog shows, automatic or picked by the user, when the Printer reports a box and advertises
-`filament_mapping` for a LAN start or `project_file_mapping` for a Cloud one, and leaves the field out when
+`support_filament_mapping`, on the LAN and through the Cloud alike, and leaves the field out when
 no used filament has a slot. A map that leaves a used filament without a slot is refused. To a Printer
-with no box, or one that takes no mapping on the print's transport, the automatic mapping is not sent and
+with no box, or one that takes no mapping, the automatic mapping is not sent and
 the tool numbers decide; a slot the user picked is refused there rather than dropped. A calibration print
 names its slots the same way, each with the tool the calibration runs on, and sends no mapping to a
 Printer with no box. The agent itself refuses a mapped start the Printer does not advertise
@@ -896,8 +898,58 @@ failed one, or `is_enough` `true` sends the print. Otherwise, when the Printer h
 sends the print as it is. With no videos to delete, the print goes at once.
 
 A store-only send is the same without the start, and its notice names the file as the Printer stores it.
-There is no Cloud path: a printer selected through the Cloud has no LAN session to read the free space on,
-so its send fails.
+
+### A Cloud print
+
+A printer selected through the Cloud gets the same file under the same name and the same start command. Only
+the way the file travels differs: it goes to the Cloud, and the Printer downloads it from there.
+
+1. **Upload.** `POST /print-jobs/uploads` with the file's name answers a job id, a pre-signed URL and the
+   headers its signature covers, which the `PUT` of the bytes carries. When the Cloud has no pre-signed
+   uploads (`503 PRINT_JOB_UPLOAD_NOT_CONFIGURED`), one request with the file as its body does both. A file
+   over 200 MiB, the Cloud's limit, is refused before it is sent.
+2. **Store.** `POST /print-jobs/{job_id}/start` with the name and `start` `false` has the Printer download the
+   file and store it under that name. The answer carries the command's `sequence_id`.
+3. **Wait.** The Printer's progress and then its reply come on the account session as `print.project_file`
+   reports with that `sequence_id`, and the job shows the percentage. The Cloud repeats none of them, so the
+   agent has the session up and subscribed to the printer before it uploads, and keeps the reports that
+   overtake the answer of step 2. After 30 s without one it asks the Printer with `files.metadata` whether it
+   holds the file, of the right size and newer than the one it held before the upload. The job gives up after
+   16 minutes: the 10 a Printer has for the download, with room for the rest. When the Printer could not store
+   the file, the job's error panel shows the Printer's reason beside its own message.
+4. **Start.** The command of a LAN print on the account session, with its plate, filament mapping and job
+   options. A store-only send stops before it.
+
+A printer that is not the selected one, as in a print to several devices or when the user selects another
+during the upload, is subscribed for the job alone. The agent keeps the manifest of the selected printer only,
+so the job asks this one for its manifest, which says whether it takes the mapping and the job options. It also
+waits for the reply to the start, which the Device tab tells only for the selected printer, and fails when the
+Printer or the Cloud refused it.
+
+The Cloud names a refusal with a code word, which the job's message puts in words: `PRINT_JOB_REPLACED` (another
+file of that name was uploaded since), `PROJECT_FILE_UNSUPPORTED` (the Printer's OrcaSonar cannot print a sliced
+project), `CONNECTOR_OFFLINE`, `PRINTER_BUSY`, `FORBIDDEN`, `RATE_LIMITED`, `PAYLOAD_TOO_LARGE` and
+`VALIDATION_ERROR`. Any other refusal shows its HTTP status. A numeric code is looked up in the error catalogue.
+
+### The running job's picture
+
+On the LAN the job panel loads the picture from status `thumbnail_url`. Through the Cloud the status has none, as
+the address is one on the Printer's network, so the panel reads the picture over the WebRTC connection
+([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)):
+
+- a sliced project's is `Metadata/plate_<N>.png` for the plate N of status `plate_idx`, read with
+  `/files/project_file` as the files of the [skip window](#skipping-objects) are. The stored file's own picture
+  would not do: it shows the first plate the project holds G-code for, and the file may have been replaced since
+  the job started.
+- a plain G-code's is the picture of the file that status `gcode_file` names. So is that of a project whose status
+  names no plate, as of one started from the Printer's own web page.
+
+The picture is read once for each job, while the panel is on screen. A job is known by its file, its plate and a
+count of the job starts seen, so a job that prints the same file name again gets its own picture, and so does one
+found running after the printer was selected again. The panel shows its placeholder until the picture is there,
+and keeps it when the Printer has none or serves no files through the Cloud. A Printer that could not be asked is
+asked twice more, 15 s apart. Reading the picture opens the connection when nothing else has, and does not keep it
+open.
 
 ### Skipping objects
 
@@ -905,9 +957,11 @@ The job panel shows *Skip* while the manifest's `support_skip_objects` is true a
 `gcode_file`, is a `.gcode.3mf`: a plain G-code lists no objects ([Objects of a job](../OPCP/opcp/07-files-and-print-jobs.md#objects-of-a-job)).
 It opens the dialog Bambu printers use. For an OPCP Printer the dialog reads two files of the running job's
 project each time it opens, `Metadata/slice_info.config` and `Metadata/pick_<N>.png` for the plate N of
-status `plate_idx`, with `GET /files/project_file`, which serves them from the archive the job runs from
+status `plate_idx`, with `/files/project_file`, which serves them from the archive the job runs from
 whatever is stored under its name since ([Files of the current project](../OPCP/opcp/07-files-and-print-jobs.md#files-of-the-current-project)).
-Nothing is kept between openings. A slice info it cannot read leaves the dialog on its retry page; without the
+The request goes over HTTP on the LAN and on the WebRTC connection through the Cloud. Nothing is kept between
+openings. A slice info it cannot read leaves the dialog on its retry page, which asks for an OrcaSonar update
+when that is the cause ([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)); without the
 pick picture the objects are picked from the list alone.
 
 The dialog lists the plate's objects by name and shows those status `s_obj` reports as skipped. Its *Skip*
@@ -920,11 +974,12 @@ other command's.
 The *Storage* tab is Bambu's file browser for every printer. Its `PrinterFileSystem` speaks Bambu's file
 protocol over a tunnel; for an OPCP printer the tunnel is `OpcpFileTunnel`, which answers that protocol
 with the agent's file calls, so the browser's listing, grouping, selection, download queue, *Play* and
-*Open Folder* work unchanged. When the LAN session is the printer's, those calls send the `files`
-commands on that session and transfer over HTTP at the session's origin with the access code as
-`X-Api-Key` ([File commands and transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)).
-When the printer is selected through the Cloud, every request goes to the Cloud's routes under
-`/api/v1/printers/{printer_id}` with the account's token; otherwise a request fails locally.
+*Open Folder* work unchanged. Those calls send the `files` commands on the session the printer is selected
+by, its LAN session or the account's Cloud session. The bytes go over HTTP at the LAN session's origin with the
+access code as `X-Api-Key` ([File commands and transfers](../OPCP/opcp/07-files-and-print-jobs.md#file-commands-and-transfers)),
+or, through the Cloud, on the WebRTC connection to the printer, with the same requests and answers
+([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)). Without a session a request fails
+locally.
 
 The browser's *Timelapse* view is the top level of the `timelapse` root, its videos
 ([Timelapse](../OPCP/opcp/07-files-and-print-jobs.md#timelapse)). Its *Model* view shows one folder of
@@ -936,31 +991,32 @@ the entries received and shows the directory once it is whole, each path once, s
 between pages can move an entry to the next one. It reads at most 5000 entries; a directory with more, a
 Printer that answers a later page with nothing new or a page that fails ends the listing as cut short, which
 tells the user once that some files are not shown ([Listing a
-directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)). The Cloud's route takes neither
-order nor offset, so over the Cloud a list is its first page. A card's picture is
-`GET /files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
+directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)). A card's picture is
+`/files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
 from `files.metadata`. The browser asks for both only for the file cards on screen. Deleting a file is
 `files.delete` in the root it was listed from. The browser drops the deleted cards whatever the reply and
 then lists the folder again, so a file the Printer refused to delete, such as the video it is recording,
-comes back. A download, of a video or a model file, is `GET /files/download` in ranges of 2 MiB, each with
+comes back. A download over the LAN, of a video or a model file, is `GET /files/download` in ranges of 2 MiB, each with
 up to 120 s, so a file of any size never sits whole in memory; a Printer that answers the whole file at once
 is taken at the first range, and later ranges send `If-Range` with the first response's `ETag` so a changed
 file is not spliced; a transient range failure is retried up to twice, honouring `Retry-After`
-([Downloading a file](../OPCP/opcp/07-files-and-print-jobs.md#downloading-a-file)). The
+([Downloading a file](../OPCP/opcp/07-files-and-print-jobs.md#downloading-a-file)). Through the Cloud one
+request brings the whole file, and one that breaks off is taken up again where it stopped, with the same
+`If-Range`, up to three times in a row without a new byte. The
 *Timelapse* view also shows the storage's free and total room from status `device.cam.tl_free_kb` and
 `tl_total_kb` ([Timelapse storage](../OPCP/opcp/08-camera.md#timelapse-storage)).
 
-On a LAN session the *Model* view also changes the storage, each change until the Printer answers its
+The *Model* view also changes the storage, each change until the Printer answers its
 command "unsupported command" ([Replies and refusals](#replies-and-refusals)): *New folder* makes a folder
 in the one shown (`files.mkdir`), a folder card's delete removes it after a question, which says only an
 empty folder can be deleted (`files.rmdir`), and a file card's move takes a new path typed relative to
 `gcodes`, which also renames the file (`files.move`). The view lists the folder again after a change the
-Printer made, and names the Printer's reason for one it refused. The Cloud has no route for these changes,
-so a printer selected through the Cloud is not offered them
+Printer made, and names the Printer's reason for one it refused
 ([Deleting and moving files](../OPCP/opcp/07-files-and-print-jobs.md#deleting-and-moving-files)).
 
 The agent matches each `files` reply to its request by printer and `sequence_id`. A command waits 15 s
-for its reply, and every command still waiting fails at once when the session ends. A matched failure or
+for its reply, and every command still waiting fails at once when the session ends or when the Cloud answers
+that it did not pass the command on. A matched failure or
 device condition is also presented through the request-error path; it is not printer status and does not
 change liveness. *Print* is offered only on a `.gcode` or `.gcode.3mf` card, the files a Printer can start
 ([File types](../OPCP/opcp/07-files-and-print-jobs.md#file-types)). A project's plates come from
@@ -1020,34 +1076,22 @@ ignore the reported resolution for six reports and the reported recording state 
 switches ignore `xcam` for 3 s after `xcam.xcam_control_set`
 ([Camera control commands](../OPCP/opcp/08-camera.md#camera-control-commands)).
 
-A printer selected through the Cloud always plays over WebRTC:
+A printer selected through the Cloud always plays over WebRTC, on the connection its files share
+([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)):
 
-- The live token is requested with an empty body, and the signaling socket is opened before the peer
-  connection, both at the API base URL's scheme, host, port and path (`wss` for `https`, `ws` for
-  `http`). A `404` for the token ends the view: the printer was removed or is no longer shared.
-- The token's `ice_servers` are used, or the built-in STUN servers of Cloudflare and Google when it has
-  none. Local candidates trickle as objects; the Printer's candidates that arrive before its answer are
-  held until the answer is applied.
-- The socket sends a ping every 30 s and ignores `camera.started`, `camera.error` and `pong`.
-- Once the peer connects, the socket sends `camera.mode` `webrtc`, so the Cloud keeps the Printer's peer
-  when the socket closes. A socket lost after that is reopened with a new live token and reattached to the
-  peer with `camera.mode` carrying the `viewer_id` from the Printer's answer, and the video plays on. The
-  wait before reopening starts at 2 s and doubles up to 30 s; a socket that stayed open 30 s starts it
-  over. A socket lost before the peer connects ends the view.
-- When the API host refuses the access token for a live token, the cloud agent refreshes the sign-in
-  under its usual 401 policy and the camera tries again, at once for the first socket and after the usual
-  wait for a reopened one. A rejected refresh, or a refusal of the refreshed token, ends the view with
-  "OrcaCloud refused access to the camera." and no retry of its own. The camera never signs the user out.
-- Stopping the view sends `webrtc.closed` when an offer went out, best-effort: the frame is dropped when
-  others are still waiting to be written. Stop waits on the network only while the camera is in one of
-  three blocking steps: the live-token request (up to curl's 5 s connect timeout, about a second once
-  connected), the name lookup for the socket, and a sign-in refresh.
+- Starting the view opens the camera's channel and hiding or stopping it closes the channel, which is what
+  starts and stops the Printer's camera source. The connection itself stays for the files.
+- A channel the Printer cannot serve brings a reason: a busy printer, a camera that is turned off ("The
+  printer's camera is turned off.") or an error.
+- While a large file downloads over a slow connection the view is paused and says so, and it comes back by
+  itself when the download ends.
+- A refused sign-in ends the view with "OrcaCloud refused access to the camera." and no retry of its own. The
+  camera never signs the user out.
 - A failed view is retried on its own, waiting 5 s longer after each failure in a row, unless the printer
-  is busy, its camera is turned off ("The printer's camera is turned off.") or the sign-in was refused.
+  is busy, its camera is turned off or the sign-in was refused.
   The app-config key `liveview`/`auto_retry` set to `false` turns the retries off.
-- The data channel (protocol `orca-jpeg`) is unordered and reliable, and the peer connection advertises a
-  1 MiB message size. At most four frames wait for decoding, and frames under 33 ms apart are skipped.
-  No frame within about 16 s after connecting fails the view.
+- At most four frames wait for decoding, and frames under 33 ms apart are skipped. No frame within about 16 s
+  after the start, or after a pause, fails the view.
 
 ## OrcaCloud
 
@@ -1095,7 +1139,8 @@ the Cloud, so the Cloud's name returns with the next list.
 ### The relay session
 
 The cloud agent opens one account session, `wss://<API host>/api/v1/printers/mqtt?relay_replies=1`, the
-first time the user selects a printer through the Cloud, and keeps it across selections. The upgrade carries the access
+first time the user selects a printer through the Cloud, and keeps it across selections. The session is
+plain `ws` only when the configured API address is plain `http`, as a local OrcaCloud's is. The upgrade carries the access
 token as a bearer, `User-Agent: OrcaSlicer/<version>` and `Sec-WebSocket-Protocol: mqtt`. The CONNECT carries a
 clean session, keep-alive 300 s, client id `OrcaSlicer` and no credentials; PINGREQ goes every 150 s and
 a PINGRESP must follow within 150 s. The attempt deadline, retries and terminal return codes are those
@@ -1122,6 +1167,71 @@ is swallowed without a notice.
 The pinned OPCP specification does not describe relay replies; this section states the behaviour the
 Cloud already serves.
 
+### The connection to a Cloud printer
+
+The camera and every file of a printer selected through the Cloud travel peer to peer, over the one WebRTC
+connection the app holds to that printer. The Cloud carries neither; it only introduces the two sides. Sharing
+one connection keeps the setup, which takes a second or more, to the first use, and takes one viewer's place
+at the Printer instead of one for each window.
+
+**Lifetime.** The connection opens when the camera or a file is first asked for. Each use is a channel of its
+own, which closes when it is done; the connection stays for 60 s after the last one, so that closing the
+camera view does not cost the skip window a new setup. An OrcaSonar that serves no files ends the whole
+connection with the camera's channel, so there the connection closes with the view. A connection that cannot be
+made within 30 s, or drops, ends what was open on it with a reason, and the next use opens a new one; after a
+failed attempt the files asked for within 5 s fail at once, so that a tab full of pictures does not repeat it.
+Signing out closes every connection.
+
+**Relay credentials.** When the two sides cannot reach each other directly the data goes through a TURN relay,
+whose credentials last ten minutes. A connection that uses a relay is replaced a minute before they lapse: the
+camera goes on by itself, and a download holds the replacement back until ten seconds before the end and then
+resumes on the new connection. Credentials that last less are replaced halfway through.
+
+**Channels.**
+
+| Channel | Protocol | Carries |
+| --- | --- | --- |
+| `camera`, unordered and reliable | `orca-jpeg` | One JPEG per message, of at most 1 MiB. A Printer that cannot serve it sends a text with the reason and closes it. |
+| `file`, ordered and reliable, one per request | `orca-file-v1` | The request target and the `Range` and `If-Range` headers as one text message, the status and headers of the answer as another, then the body |
+
+At most four `file` channels are open at a time, as many as a Printer must serve; further files wait for one. A
+channel that brings nothing for 30 s is given up. Cancelling a download closes its channel, which is how the
+Printer learns of it.
+
+**A printer that serves no files.** The Cloud's printer list tells with the capability `webrtc_files` whether the
+Printer's OrcaSonar serves files this way. Where it does not, a download and the skip window say that OrcaSonar
+needs an update, and the file cards show no pictures. The agent asks the Cloud again, at most every 30 s, so an
+update takes effect without a restart.
+
+**A slow connection.** A large download takes the bandwidth the picture needs, and the picture slows the
+download. When at least 8 MiB are still to come and the files arrive at under 768 KiB/s over 3 s, the connection
+closes the camera's channel, and opens it again 2 s after the last file. A user who stops the paused view and
+starts it again gets the picture for the rest of the download.
+
+**Signaling.** `OrcaCloudSignalingChannel` negotiates the connection:
+
+- The live token is requested with an empty body, and the signaling socket is opened before the peer
+  connection, both at the API base URL's scheme, host, port and path (`wss` for `https`, `ws` for
+  `http`). A `404` for the token ends the connection: the printer was removed or is no longer shared.
+- The token's `ice_servers` are used, or the built-in STUN servers of Cloudflare and Google when it has
+  none. Local candidates trickle as objects; the Printer's candidates that arrive before its answer are
+  held until the answer is applied. Channels opened later need no new offer.
+- The socket sends a ping every 30 s and ignores `camera.started`, `camera.error` and `pong`.
+- Once the peer connects, the socket sends `camera.mode` `webrtc`, so the Cloud keeps the Printer's peer
+  when the socket closes. A socket lost after that is reopened with a new live token and reattached to the
+  peer with `camera.mode` carrying the `viewer_id` from the Printer's answer, and the data flows on. The
+  wait before reopening starts at 2 s and doubles up to 30 s; a socket that stayed open 30 s starts it
+  over. A socket lost before the peer connects ends the connection.
+- When the API host refuses the access token for a live token, the cloud agent refreshes the sign-in
+  under its usual 401 policy and the channel tries again, at once for the first socket and after the usual
+  wait for a reopened one. A rejected refresh, or a refusal of the refreshed token, ends the connection.
+- Closing the connection sends `webrtc.closed` when an offer went out, best-effort: the frame is dropped when
+  others are still waiting to be written.
+
+A `CloudPrinterConnection` does its setup and its closing on a worker thread of its own, so neither the camera
+view nor the windows wait for the network. The classes are free of the GUI; the callers bring their results to
+the main thread.
+
 ### What OrcaSlicer does through the Cloud
 
 | Flow | Performed |
@@ -1129,12 +1239,12 @@ Cloud already serves.
 | Printer list and presence | Yes, presence from `relay.connector_online` |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
-| Print | Uploads the sliced project as a `.gcode.3mf` (a plain file as `.gcode`), calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
-| Store-only send | No Cloud path; the LAN upload when the address is known |
-| File browser, thumbnails and downloads | Yes, through the Cloud's file routes ([The Storage tab](#the-storage-tab)) |
-| Making and removing folders, moving and renaming files | No; the *Storage* tab offers them on the LAN only |
+| Print, store-only send | Yes, the Printer downloads the file from the Cloud and is started as on the LAN ([A Cloud print](#a-cloud-print)) |
+| Listing, deleting, moving and renaming files, folders | Yes, the `files` commands on the account session ([The Storage tab](#the-storage-tab)) |
+| Free-space check before a print or a send | No, a Printer without the room refuses to store the file and says so |
+| File pictures, the running job's picture, downloads, timelapse videos, *Skip* | Yes, over WebRTC, from an OrcaSonar that serves files there ([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)) |
 | Print history | Yes, `info.get_print_history` on the account session |
-| Camera | Yes, over WebRTC |
+| Camera | Yes, over the same WebRTC connection |
 | Pairing, rename, removal, sharing, printer information, the Cloud's console route, REST commands | No |
 
 ## Where the Orca agent departs from OPCP
@@ -1203,8 +1313,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
   differs from tool 0's lists its entries only once the user picks its diameter too.
 - An access code the Printer refuses with CONNACK `5` is forgotten, and the printer shows locked until the
   user types a code again ([Losing and ending a session](#losing-and-ending-a-session)).
-- The *Storage* tab shows the newest 5000 entries of a folder, and over the Cloud only what the Printer puts
-  in one listing. A print history shows no more than its newest 50 jobs: OPCP offers no next page of it.
+- The *Storage* tab shows the newest 5000 entries of a folder. A print history shows no more than its newest 50 jobs: OPCP offers no next page of it.
 - A console script still running when its reply comes shows no more output: how it ends shows only in
   status.
 - A Cloud relay session that drops and comes back does not start the status afresh as a new LAN session
@@ -1221,8 +1330,10 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
   keep-alive for both legs
 - [`OrcaCloudServiceAgent`](../../src/slic3r/Utils/OrcaCloudServiceAgent.cpp) — sign-in, tokens, printer
   list, relay session, Cloud print upload
-- [`OrcaCloudSignalingChannel`](../../src/slic3r/Utils/OrcaCloudSignalingChannel.cpp) and
-  [`WebRtcMediaController`](../../src/slic3r/GUI/WebRtcMediaController.cpp) — Cloud camera
+- [`CloudPrinterConnection`](../../src/slic3r/Utils/CloudPrinterConnection.cpp) and
+  [`OrcaCloudSignalingChannel`](../../src/slic3r/Utils/OrcaCloudSignalingChannel.cpp) — the WebRTC connection
+  to a Cloud printer, its camera and file channels
+- [`WebRtcMediaController`](../../src/slic3r/GUI/WebRtcMediaController.cpp) — Cloud camera view
 - [`PrinterSequenceIds`](../../src/slic3r/Utils/PrinterSequenceIds.hpp) — the shared `sequence_id` counter
 - [`DeviceManager`](../../src/slic3r/GUI/DeviceCore/DevManager.cpp) and
   [`MachineObject`](../../src/slic3r/GUI/DeviceManager.cpp) — liveness timers, status merge, readiness,

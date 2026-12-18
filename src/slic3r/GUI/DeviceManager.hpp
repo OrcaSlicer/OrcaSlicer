@@ -734,6 +734,9 @@ public:
 
     /* printing status */
     std::string print_status;      /* enum string: FINISH, SLICING, RUNNING, PAUSE, INIT, FAILED */
+    // Goes up with each job that starts, and with one found running after reset(), so that two jobs of the
+    // same file are told apart.
+    int         job_start_count = 0;
     int queue_number = 0;
     std::string iot_print_status;  /* iot */
     int                printing_speed_mag = 100;
