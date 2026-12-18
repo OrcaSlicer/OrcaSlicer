@@ -336,34 +336,25 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
     const FuzzySkinType       effective_fuzzy_skin_state = has_object_fuzzy_override ? obj_cfg.opt_enum<FuzzySkinType>("fuzzy_skin")
                                                                                      : glb_cfg.opt_enum<FuzzySkinType>("fuzzy_skin");
     if (effective_fuzzy_skin_state == FuzzySkinType::Disabled_fuzzy) {
-        float font_size = ImGui::GetFontSize();
-        auto link_text = [&]() {
-            ImColor HyperColor = ImGuiWrapper::COL_ORCA;
-            ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
-            float parent_width = ImGui::GetContentRegionAvail().x;
-            m_imgui->text_wrapped(_L("Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!"), parent_width);
-            ImGui::PopStyleColor();
-            ImGui::PushStyleColor(ImGuiCol_Text, HyperColor.Value);
-            ImGui::Dummy(ImVec2(font_size * 1.8f, font_size * 1.3f));
-            ImGui::SameLine();
-            m_imgui->bold_text(_u8L("Enable painted fuzzy skin for this object"));
-            ImGui::PopStyleColor();
-            m_imgui->record_named_item("Enable painted fuzzy skin", "button");
-            ImVec2 line_end = ImGui::GetItemRectMax();
-            line_end.y -= 2.0f;
-            ImVec2 line_start = line_end;
-            line_start.x = ImGui::GetItemRectMin().x;
-            ImGui::GetWindowDrawList()->AddLine(line_start, line_end, HyperColor);
-            if (ImGui::IsMouseHoveringRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), true)
-                && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                DynamicPrintConfig new_conf = obj_cfg;
-                new_conf.set_key_value("fuzzy_skin", new ConfigOptionEnum<FuzzySkinType>(FuzzySkinType::None));
-                mo->config.assign_config(new_conf);
-            }
-        };
         ImGui::Separator();
 
-        link_text();
+        if (GLGizmoUtils::render_warning_row(m_parent, scale))
+            m_imgui->tooltip(
+                _u8L("Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!") + "\n" +
+                _u8L("Enable painted fuzzy skin for this object")
+           , ImGui::GetFontSize() * 20.0f);
+
+        GLGizmoUtils::push_warning_button_style();
+        if (m_imgui->button(_L("Enable")))
+            GLGizmoUtils::set_object_option_and_show(mo, 
+                "fuzzy_skin",
+                std::make_shared<ConfigOptionEnum<FuzzySkinType>>(FuzzySkinType::None),
+                _u8L("Enable painted fuzzy skin")
+            );
+        GLGizmoUtils::pop_warning_button_style();
+        m_imgui->record_named_item("Enable painted fuzzy skin", "button");
+        ImGui::SameLine();
+        m_imgui->text(_L("Fuzzy skin is not enabled"));
     }
     ImGui::PopStyleVar(1); // ImGuiStyleVar_FramePadding
     GizmoImguiEnd();

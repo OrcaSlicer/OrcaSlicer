@@ -783,50 +783,35 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
 
     if (brim_not_painted || has_invalid_ears) {
         ImGui::Separator();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
 
         float parent_width = ImGui::GetContentRegionAvail().x;
-        float font_size    = ImGui::GetFontSize();
 
         if (brim_not_painted) {
-            m_imgui->text_wrapped(_L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!"), parent_width);
+            if (GLGizmoUtils::render_warning_row(m_parent, f_scale))
+                m_imgui->tooltip(
+                    _L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!") + "\n" +
+                    _u8L("Set the brim type of this object to \"painted\"")
+               , ImGui::GetFontSize() * 20.0f);
 
-            ImColor HyperColor = ImGuiWrapper::COL_ORCA;
-            ImGui::PushStyleColor(ImGuiCol_Text, HyperColor.Value);
-
-            ImGui::Dummy(ImVec2(font_size * 1.8f, 0.0f)); // Horizontal indent
+            GLGizmoUtils::push_warning_button_style();
+            if (m_imgui->button(_L("Enable")))
+                GLGizmoUtils::set_object_option_and_show(mo,
+                    "brim_type",
+                    std::make_shared<ConfigOptionEnum<BrimType>>(btPainted),
+                    _u8L("Set brim type to painted")
+                );
+            GLGizmoUtils::pop_warning_button_style();
+            m_imgui->record_named_item("Set brim type to painted", "button");
             ImGui::SameLine();
-            m_imgui->bold_text(_u8L("Set the brim type of this object to \"painted\""));
-
-            ImVec2 min = ImGui::GetItemRectMin();
-            ImVec2 max = ImGui::GetItemRectMax();
-            ImGui::GetWindowDrawList()->AddLine(ImVec2(min.x, max.y - 2.0f), ImVec2(max.x, max.y - 2.0f), HyperColor);
-            m_imgui->record_named_item("Set brim type to painted", "button", min, max);
-
-            if (ImGui::IsMouseHoveringRect(min, max)) {
-                m_link_text_hover = true;
-                ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
-                    DynamicPrintConfig new_conf = obj_cfg;
-                    new_conf.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
-                    mo->config.assign_config(new_conf);
-                }
-            } else {
-                m_link_text_hover = false;
-            }
-            ImGui::PopStyleColor(1); // Pop HyperColor
+            m_imgui->text(_u8L("Brim type is not \"Painted\""));
         }
 
         if (has_invalid_ears) {
+            GLGizmoUtils::render_warning_row(m_parent, f_scale);
             const int n_invalid = int(m_single_brim.size());
-            wxString out = _L("Warning") + ": " + wxString::Format(_L_PLURAL("%d invalid brim ear", "%d invalid brim ears", n_invalid), n_invalid);
+            wxString out = wxString::Format(_L_PLURAL("%d invalid brim ear", "%d invalid brim ears", n_invalid), n_invalid);
             m_imgui->text_wrapped(out, parent_width);
         }
-
-        ImGui::PopStyleColor(1); // Pop Warning Color
-    } else {
-        // Reset hover state if no warnings are active
-        m_link_text_hover = false;
     }
 
     GizmoImguiEnd();

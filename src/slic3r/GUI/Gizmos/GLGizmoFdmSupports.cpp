@@ -487,6 +487,38 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         m_parent.reset_all_gizmos();
     }
 
+    if (ModelObject* mo = m_c->selection_info()->model_object()) {
+        const DynamicPrintConfig& obj_cfg = mo->config.get();
+        const DynamicPrintConfig& glb_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+        const bool enable_support = obj_cfg.option("enable_support") ? obj_cfg.opt_bool("enable_support") : glb_cfg.opt_bool("enable_support");
+
+        if (!enable_support) {
+            ImGui::Separator();
+
+            if (GLGizmoUtils::render_warning_row(m_parent, scale))
+                m_imgui->tooltip(_L("Support is disabled, painted supports will not take effect!") + "\n" +
+                                 _L("Enable support for this object"),
+                                 ImGui::GetFontSize() * 20.0f);
+            
+            GLGizmoUtils::push_warning_button_style();
+            if (m_imgui->button(_L("Enable"))) {
+                const SupportType type   = obj_cfg.option("support_type") ? obj_cfg.opt_enum<SupportType>("support_type")
+                                                                          : glb_cfg.opt_enum<SupportType>("support_type");
+                // painted areas only: keep normal/tree, drop the automatic part
+                const SupportType manual = type == stNormalAuto ? stNormal : type == stTreeAuto ? stTree : type;
+
+                GLGizmoUtils::ObjectOptions options{{"enable_support", std::make_shared<ConfigOptionBool>(true)}};
+                if (manual != type)
+                    options.emplace_back("support_type", std::make_shared<ConfigOptionEnum<SupportType>>(manual));
+                GLGizmoUtils::set_object_options_and_show(mo, options, _u8L("Enable support"));
+            }
+            GLGizmoUtils::pop_warning_button_style();
+            m_imgui->record_named_item("Enable support", "button");
+            ImGui::SameLine();
+            m_imgui->text(_L("Support is not enabled"));
+        }
+    }
+
     GizmoImguiEnd();
 
     // BBS

@@ -14,6 +14,12 @@
 #include <wx/utils.h>
 #include <boost/algorithm/string.hpp>
 #include "slic3r/GUI/GUI_Utils.hpp"
+#include <imgui/imgui_internal.h>
+#include "slic3r/GUI/Plater.hpp"
+#include "slic3r/GUI/GUI_ObjectList.hpp"
+#include "slic3r/GUI/ParamsPanel.hpp"
+#include "slic3r/GUI/Tab.hpp"
+#include "libslic3r/Model.hpp"
 
 #ifdef WIN32
 #include <wx/msw/winundef.h>
@@ -132,6 +138,43 @@ namespace Slic3r::GUI::GLGizmoUtils {
         return clicked;
     }
 
+    bool render_warning_row(const GLCanvas3D& canvas, float scale, float content_height)
+    {
+        const ImGuiStyle& style     = ImGui::GetStyle();
+        ImGuiWindow*      window    = ImGui::GetCurrentWindow();
+        ImDrawList*       dl        = window->DrawList;
+        const float       icon_h    = ImGui::GetTextLineHeight();
+        const float       content_h = content_height > 0.f ? content_height : icon_h;
+        const float       row_h     = std::max(ImGui::GetFrameHeight(), content_h);
+        const ImVec2      p         = ImGui::GetCursorScreenPos();
+
+        const float  pad_y = style.ItemSpacing.y * 0.5f;
+        const float  x0    = ImGui::GetWindowPos().x + pad_y;
+        const ImVec2 band_min(x0, p.y - pad_y);
+        const ImVec2 band_max(x0 + ImGui::GetWindowWidth() - pad_y * 2.f, p.y + row_h + pad_y);
+
+        ImVec4 col = ImGuiWrapper::to_ImVec4(decode_color_to_float_array("#F59B16"));
+        col.w      = 0.1f;
+
+        dl->PushClipRect(band_min, band_max, false);
+        dl->AddRectFilled(band_min, band_max, ImGui::GetColorU32(col), 4.f * scale);
+        dl->PopClipRect();
+
+        // icon, centred in the row
+        const float icon_top = p.y + (row_h - icon_h) * 0.5f;
+        ImTextureID icon     = canvas.get_gizmos_manager().get_icon_texture_id(GLGizmosManager::MENU_ICON_NAME::IC_WARNING_BANNER);
+        if (icon != nullptr)
+            dl->AddImage(icon, ImVec2(p.x, icon_top), ImVec2(p.x + icon_h, icon_top + icon_h));
+
+        window->DC.CurrLineTextBaseOffset = (row_h - content_h) * 0.5f;
+
+        ImGui::Dummy(ImVec2(icon_h, row_h));
+        ImGui::SameLine();
+
+        // clip = false: the band reaches into the window padding, outside the normal clip rect
+        return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(band_min, band_max, false);
+    }
+
     void begin_right_aligned_buttons(const std::vector<wxString>& labels)
     {
         float       total_width = 0.0f;
@@ -188,6 +231,54 @@ namespace Slic3r::GUI::GLGizmoUtils {
     {
         ImGui::PopStyleVar(1);
         ImGui::PopStyleColor(4);
+    }
+
+    void push_warning_button_style()
+    {
+        auto warn_color = ImGuiWrapper::to_ImVec4(decode_color_to_float_array("#F59B16"));
+        ImVec4 col_1 = warn_color; col_1.w=.15f;
+        ImVec4 col_2 = warn_color; col_2.w=.2f;
+        ImGui::PushStyleColor(ImGuiCol_Button       , col_1);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col_2);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive , col_2);
+    }
+
+    void pop_warning_button_style()
+    {
+        ImGui::PopStyleColor(3);
+    }
+
+    void set_object_options_and_show(ModelObject* mo, const ObjectOptions& options, const std::string& snapshot_name)
+    {
+        if (options.empty())
+            return;
+        wxGetApp().CallAfter([mo, options, snapshot_name]() {
+            const ModelObjectPtrs& objs = wxGetApp().model().objects;
+            if (std::find(objs.begin(), objs.end(), mo) == objs.end())
+                return;
+
+            ObjectList* list = wxGetApp().obj_list();
+            list->select_item(ObjectVolumeID{mo, nullptr});
+
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name);
+            for (const auto& [key, value] : options)
+                mo->config.set_key_value(key, value->clone());
+
+            list->object_config_options_changed({mo, nullptr});
+            list->update_and_show_object_settings_item();
+            wxGetApp().params_panel()->notify_object_config_changed();
+            wxGetApp().params_panel()->switch_to_object();
+            if (Tab* tab = wxGetApp().get_model_tab())
+                tab->activate_option(options.front().first, "");
+
+            wxGetApp().plater()->changed_object(*mo);
+        });
+    }
+
+    void set_object_option_and_show(ModelObject* mo, const std::string& opt_key,
+                                    std::shared_ptr<ConfigOption> value, const std::string& snapshot_name)
+    {
+        set_object_options_and_show(mo, {{opt_key, std::move(value)}}, snapshot_name);
     }
 
 } // namespace Slic3r::GUI::GLGizmoUtils

@@ -3222,8 +3222,14 @@ void GLGizmoCut3D::render_input_window_warning() const
         ImGui::Separator();
     }
 
+    auto warning_row = [this](const wxString& label) {
+        const std::string text = label.utf8_str().data();
+        GLGizmoUtils::render_warning_row(m_parent, m_parent.get_scale(), ImGui::CalcTextSize(text.c_str()).y);
+        m_imgui->text(text);
+    };
+
     if (invalid_connector_warning) {
-        wxString out = /*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Invalid connectors detected") + ":";
+        wxString out = _L("Invalid connectors detected") + ":";
         if (m_info_stats.outside_cut_contour > size_t(0))
             out += "\n - " + format_wxstr(_L_PLURAL("%1$d connector is out of cut contour", "%1$d connectors are out of cut contour", m_info_stats.outside_cut_contour),
                                           m_info_stats.outside_cut_contour);
@@ -3232,14 +3238,15 @@ void GLGizmoCut3D::render_input_window_warning() const
                                            m_info_stats.outside_bb);
         if (m_info_stats.is_overlap)
             out += "\n - " + _L("Some connectors are overlapped");
-        m_imgui->warning_text(out);
+        warning_row(out);
     }
+
     if (keep_after_cut_warning)
-        m_imgui->warning_text(/*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Select at least one object to keep after cutting."));
+        warning_row(_L("Select at least one object to keep after cutting."));
     if (invalid_contour_warning)
-        m_imgui->warning_text(/*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Cut plane is placed out of object"));
+        warning_row(_L("Cut plane is placed out of object"));
     else if (invalid_groove_warning)
-        m_imgui->warning_text(/*wxString(ImGui::WarningMarkerSmall)*/ _L("Warning") + ": " + _L("Cut plane with groove is invalid"));
+        warning_row(_L("Cut plane with groove is invalid"));
 }
 
 void GLGizmoCut3D::on_render_input_window(float x, float y, float bottom_limit)
