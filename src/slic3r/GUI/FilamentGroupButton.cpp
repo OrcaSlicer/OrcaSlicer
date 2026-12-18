@@ -66,6 +66,7 @@ FilamentGroupButton::FilamentGroupButton(wxWindow* parent, std::function<bool()>
     SetPaddingSize(wxSize(FromDIP(12), FromDIP(5)));
     SetCanFocus(false);
     SetIconPinned(true);
+    SetIconSpacing(FromDIP(6));
 
     m_popup = new FilamentGroupPopup(this);
     fit_width();
@@ -84,6 +85,7 @@ FilamentGroupButton::FilamentGroupButton(wxWindow* parent, std::function<bool()>
     Bind(wxEVT_DPI_CHANGED, [this](wxDPIChangedEvent& event) {
         SetCornerRadius(FromDIP(12));
         SetPaddingSize(wxSize(FromDIP(12), FromDIP(5)));
+        SetIconSpacing(FromDIP(6));
         Rescale();
         fit_width();
         event.Skip();
@@ -159,6 +161,9 @@ void FilamentGroupButton::fit_width()
         SetMinSize(wxSize(0, FromDIP(24)));
         m_full_width = std::max(m_full_width, GetMinSize().GetWidth());
     }
+    // Button measures an icon and a label without the gap it draws between them, which would leave the
+    // longest label short of its right padding.
+    m_full_width += FromDIP(6);
     update_label();
 }
 
