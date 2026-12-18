@@ -607,10 +607,8 @@ public:
     // Marks the row of the object or part `ov_id` names, or with `range` the row of that height range of the object,
     // with the icon of its own settings, or takes the icon away when it has none.
     void object_config_options_changed(const ObjectVolumeID& ov_id, const t_layer_height_range* range = nullptr);
-    // Applies options to the object's own config, shows the object's settings in the sidebar and
-    // highlights focus_key there. Runs after the current event, so a gizmo may call it while drawing.
-    // snapshot_type: GizmoAction for a gizmo whose actions are merged into one undo step when it
-    // closes (the painting gizmos), Action otherwise.
+    // Applies options to the object's config (deferred), shows its settings and highlights focus_key.
+    // snapshot_type: GizmoAction from a painting gizmo, Action otherwise.
     void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options, const std::string& focus_key,
                                      const std::string& snapshot_name, UndoRedo::SnapshotType snapshot_type);
     void printable_state_changed(const std::vector<ModelObject*> model_objects);

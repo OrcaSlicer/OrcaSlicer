@@ -799,7 +799,7 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
             if (m_imgui->button(_L("Enable"))) {
                 DynamicPrintConfig options;
                 options.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
-                // this gizmo has its own undo stack, with plain actions
+                // own undo stack, plain actions
                 wxGetApp().obj_list()->set_object_options_and_show(mo, options, "brim_type", _u8L("Set brim type to painted"),
                                                           UndoRedo::SnapshotType::Action);
             }

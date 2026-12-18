@@ -25,11 +25,11 @@ namespace GLGizmoUtils {
     bool render_wiki_guide_button(const GLCanvas3D& canvas, float scale, const char* url = "");
     bool render_video_guide_button(const GLCanvas3D& canvas, float scale, const char* url = "");
 
-    // Draws the band and the icon of a warning row and leaves the cursor after the icon, on the same line.
-    // content_height is the height of what follows, when it is taller than one frame.
-    // Returns true when the mouse is over the row's band.
+    // Draws a warning band and icon, leaving the cursor after the icon on the same line.
+    // content_height: height of the content that follows, if taller than one frame.
+    // Returns true while the band is hovered.
     bool render_warning_row(const GLCanvas3D& canvas, float content_height = 0.f);
-    // A warning row holding only text. wrap_width is the width of the whole row, 0 for no wrapping.
+    // Warning row with text only. wrap_width: width of the whole row, 0 = no wrap.
     void render_warning_text(const GLCanvas3D& canvas, const std::string& text, float wrap_width = 0.f);
     void render_warning_text(const GLCanvas3D& canvas, const wxString& text, float wrap_width = 0.f);
 	

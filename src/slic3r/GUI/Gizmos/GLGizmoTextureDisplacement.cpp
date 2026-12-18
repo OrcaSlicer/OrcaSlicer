@@ -8953,16 +8953,16 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             ImGui::PopTextWrapPos();
         }
 
-        // The warnings are found here rather than beside the controls they are about
+        // collected here, so they show while their sections are collapsed
         std::vector<std::string> warnings;
         if (mv != nullptr) {
-            // Read from the model again: a layer may have been removed or moved since the cards were drawn.
+            // read from the model: a layer may have been removed or moved above
             std::vector<const TextureDisplacementLayer *> layers;
             for (const TextureDisplacementLayer &l : mv->texture_displacement_layers)
                 layers.push_back(&l);
             std::sort(layers.begin(), layers.end(), [](const auto *a, const auto *b) { return a->slot < b->slot; });
             for (const TextureDisplacementLayer *l : layers)
-                // only for a layer the bake will use: an unpainted one is skipped, as the note above says
+                // the bake skips unpainted layers
                 if (l->midlevel > 0.f && l->depth_mm > 1.f && slot_painted(l->slot)) {
                     std::string title = Slic3r::format(_u8L("Layer %1%"), l->slot + 1);
                     if (!l->name.empty())
@@ -9004,7 +9004,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             };
             if (warnings.size() > 2) {
                 GLGizmoUtils::render_warning_row(m_parent);
-                ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0); // the rows keep the left edge of the title's
+                ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0); // no indent for the rows
                 const bool open = ImGui::TreeNodeEx((_u8L("Warnings") + " (" + std::to_string(warnings.size()) + ")###td_warnings").c_str(),
                                                     ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_FramePadding |
                                                         ImGuiTreeNodeFlags_DefaultOpen);

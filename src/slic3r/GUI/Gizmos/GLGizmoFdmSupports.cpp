@@ -487,7 +487,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         m_parent.reset_all_gizmos();
     }
 
-    // the object was checked on entry
+    // checked on entry
     const ModelObject*        mo      = m_c->selection_info()->model_object();
     const DynamicPrintConfig& obj_cfg = mo->config.get();
     const DynamicPrintConfig& glb_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
@@ -496,7 +496,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
     if (!enable_support) {
         const SupportType type   = obj_cfg.option("support_type") ? obj_cfg.opt_enum<SupportType>("support_type")
                                                                   : glb_cfg.opt_enum<SupportType>("support_type");
-        // painted areas only: keep normal/tree, drop the automatic part
+        // painted areas only: drop the automatic part
         const SupportType manual = type == stNormalAuto ? stNormal : type == stTreeAuto ? stTree : type;
 
         ImGui::Separator();

@@ -159,14 +159,14 @@ namespace Slic3r::GUI::GLGizmoUtils {
         if (icon != nullptr)
             dl->AddImage(icon, ImVec2(p.x, icon_top), ImVec2(p.x + icon_h, icon_top + icon_h));
 
-        // one line of text or a button is centred in the row, taller content fills it
+        // centre single-line content
         if (content_h < row_h)
             ImGui::AlignTextToFramePadding();
 
         ImGui::Dummy(ImVec2(icon_h, row_h));
         ImGui::SameLine();
 
-        // clip = false: the band reaches into the window padding, outside the normal clip rect
+        // clip = false: the band extends into the window padding
         return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(band_min, band_max, false);
     }
 

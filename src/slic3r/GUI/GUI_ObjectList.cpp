@@ -1071,10 +1071,8 @@ void ObjectList::set_object_options_and_show(const ModelObject* mo, const Dynami
         }
         object_config_options_changed({mo, nullptr});
 
-        // The object's settings are shown only while its own row is the selected one: an instance
-        // or a painting info row shows none, and a part's row shows the part's settings.
-        // Selecting the row by its item leaves the selection of the scene as it is: selecting
-        // the object there would select all of its instances, and a gizmo needs a single one.
+        // Select the object's row so its settings are shown. Selecting by item keeps the scene
+        // selection, which a gizmo needs to stay on a single instance.
         if (const wxDataViewItem obj_item = m_objects_model->GetObjectItem(mo); obj_item.IsOk())
             select_item(obj_item);
         else
@@ -1086,7 +1084,7 @@ void ObjectList::set_object_options_and_show(const ModelObject* mo, const Dynami
             if (Tab* tab = get_tab_for_option(focus_key, Preset::TYPE_PRINT); tab == wxGetApp().get_model_tab())
                 tab->activate_option(focus_key, "");
 
-        // Only the config changed, so the object and the scene stay untouched.
+        // config change only, no scene reload
         wxGetApp().plater()->schedule_background_process();
     });
 }
