@@ -108,6 +108,15 @@ std::string DevNozzle::ToNozzleFlowString(const NozzleFlowType& type)
     }
 }
 
+std::string DevNozzle::ToV0FilamentNozzleVolumeString(const NozzleVolumeType& type)
+{
+    switch (type) {
+        case NozzleVolumeType::nvtHighFlow: return "High Flow";
+        case NozzleVolumeType::nvtTPU285: return ToNozzleFlowString(NozzleFlowType::T_FLOW);
+        default: return "Standard";
+    }
+}
+
 wxString DevNozzle::GetNozzleTypeStr(NozzleType type)
 {
     switch (type) {

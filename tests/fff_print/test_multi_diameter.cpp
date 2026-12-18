@@ -2137,3 +2137,30 @@ TEST_CASE("The multi-diameter tower hands a tower-only first layer to the first 
         CHECK_THAT(tower.at(tool), Catch::Matchers::WithinRel(job.tower_e[tool], 0.002));
     }
 }
+
+TEST_CASE("Nozzle diameters written with trailing zeros are the same size", "[MultiDiameter]")
+{
+    CHECK(MultiNozzleUtils::same_nozzle_diameter("0.40", "0.4"));
+    CHECK(MultiNozzleUtils::same_nozzle_diameter("0.6", "0.60"));
+    CHECK_FALSE(MultiNozzleUtils::same_nozzle_diameter("0.4", "0.6"));
+    CHECK_FALSE(MultiNozzleUtils::same_nozzle_diameter("", "0.4"));
+    CHECK_FALSE(MultiNozzleUtils::same_nozzle_diameter("0.4mm", "0.4"));
+}
+
+TEST_CASE("Multi diameter selections from a Bambu Studio project with two decimals slice like Orca's own", "[MultiDiameter]")
+{
+    // Bambu Studio stores the selected diameters with two decimals; the nozzle list of the grouping has "0.4".
+    std::string gcode_bs, gcode_orca;
+    for (const bool two_decimals : {true, false}) {
+        DynamicPrintConfig config = p3c_config(two_decimals ? std::vector<std::string>{"0.40", "0.60"} : std::vector<std::string>{"0.4", "0.6"});
+        REQUIRE(config.option<ConfigOptionStrings>("filament_diameter_map")->values.back() == (two_decimals ? "0.60" : "0.6"));
+        Print print;
+        Model model;
+        two_parts(print, model, config, 9.6);
+        const StringObjectException error = print.validate();
+        CAPTURE(error.string);
+        REQUIRE(error.string.empty());
+        (two_decimals ? gcode_bs : gcode_orca) = Test::gcode(print);
+    }
+    CHECK(comparable_gcode(gcode_bs) == comparable_gcode(gcode_orca));
+}
