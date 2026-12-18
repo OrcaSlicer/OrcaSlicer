@@ -32,6 +32,7 @@
 
 #include "DevUtil.h"
 #include "DevUtilBackend.h"
+#include "DevSelectedPreset.h"
 #include "slic3r/GUI/DeviceCore/DevFilaAmsSetting.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 
@@ -44,10 +45,11 @@ bool devPrinterUtil::IsVirtualSlot(int ams_id)
     // When the app or preset bundle is unavailable we cannot know the vendor's
     // extruder count, so fall back deterministically to the fixed Bambu pair
     // {255, 254} rather than guessing from an unknown generic layout.
-    if (wxTheApp == nullptr || GUI::wxGetApp().preset_bundle == nullptr || GUI::wxGetApp().preset_bundle->is_bbl_vendor())
+    const DevSelectedPreset* preset = dev_selected_preset();
+    if (preset == nullptr || preset->bbl_vendor())
         return ams_id == VIRTUAL_TRAY_MAIN_ID || ams_id == VIRTUAL_TRAY_DEPUTY_ID;
 
-    const int extruder_count = GUI::wxGetApp().preset_bundle->get_printer_extruder_count();
+    const int extruder_count = preset->extruder_count();
     return ams_id >= VIRTUAL_TRAY_MAIN_ID - extruder_count + 1 && ams_id <= VIRTUAL_TRAY_MAIN_ID;
 }
 
@@ -255,8 +257,7 @@ int DevAms::GetSlotCount() const
     if (GetAmsType() == N3S)
         return 1;
 
-    if (wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr &&
-        GUI::wxGetApp().preset_bundle->is_bbl_vendor()) {
+    if (const DevSelectedPreset* preset = dev_selected_preset(); preset != nullptr && preset->bbl_vendor()) {
         // GetAmsType() maps AMS_LITE_MIXED -> AMS_LITE, so N9 reports 4 slots like AMS-Lite.
         auto ams_type = GetAmsType();
         if (ams_type == AMS || ams_type == AMS_LITE || ams_type == N3F)

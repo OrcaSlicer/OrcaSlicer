@@ -1,0 +1,574 @@
+{
+ "printer": "Snapmaker U1 with four tools",
+ "agent": "snapmaker",
+ "source": [
+  {
+   "corpus": "orca-printer-sim cf67178 corpus/moonraker/snapmaker-u1/2.0.0.205_20260914173503/reply-objects-query-tools-and-filament.json",
+   "grade": "captured-verified",
+   "url": "https://github.com/HoffmanEngineering/printlog-bridge/blob/bf7fedb0808122d4caeaff5b5e7338ff9070dc06/tests/fixtures/moonraker/u1/status.json",
+   "licence": "MIT",
+   "author_context": "printlog-bridge's tests/fixtures/moonraker/README.md: 'REAL Moonraker captures ... captured 2026-10-12 from the maintainer's own printers, idle, one request each ... what the printers answered, unchanged except where noted'"
+  },
+  {
+   "corpus": "orca-printer-sim cf67178 corpus/moonraker/snapmaker-u1/2.0.0.205_20260914173503/reply-objects-query-print-task-config.json",
+   "grade": "captured-verified",
+   "url": "https://github.com/HoffmanEngineering/printlog-bridge/blob/bf7fedb0808122d4caeaff5b5e7338ff9070dc06/tests/fixtures/moonraker/u1/print_task_config.json",
+   "licence": "MIT",
+   "author_context": "printlog-bridge's tests/fixtures/moonraker/README.md: 'REAL Moonraker captures ... captured 2026-10-12 from the maintainer's own printers, idle, one request each ... what the printers answered, unchanged except where noted'",
+   "note": "snapmaker_filament_status joins two replies of this printer: print_task_config from this one and filament_detect from the first. They were separate requests and disagree on slot 1 (the config says Basic, the tag Full Spectrum); the answers read the config."
+  }
+ ],
+ "status": {
+  "print_stats": {
+   "filename": "",
+   "total_duration": 0.0,
+   "print_duration": 0.0,
+   "filament_used": 0.0,
+   "state": "standby",
+   "exception": {},
+   "message": "",
+   "info": {
+    "total_layer": null,
+    "current_layer": null
+   }
+  },
+  "toolhead": {
+   "homed_axes": "",
+   "axis_minimum": [
+    0.0,
+    0.0,
+    -6.0,
+    0.0
+   ],
+   "axis_maximum": [
+    271.0,
+    335.0,
+    275.0,
+    0.0
+   ],
+   "print_time": 10.808861333333331,
+   "stalls": 0,
+   "estimated_print_time": 188.38621015833334,
+   "extruder": "extruder",
+   "position": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max_velocity": 500.0,
+   "max_accel": 20000.0,
+   "minimum_cruise_ratio": 0.5,
+   "square_corner_velocity": 8.0
+  },
+  "extruder": {
+   "temperature": 26.0,
+   "target": 0.0,
+   "power": 0.0,
+   "can_extrude": false,
+   "extruder_index": 0,
+   "nozzle_diameter": 0.4,
+   "nozzle_volume_type": "standard",
+   "printing_e_pos": 0.0,
+   "activating_move": false,
+   "state": "PARKED",
+   "park_pin": true,
+   "active_pin": false,
+   "grab_valid_pin": false,
+   "real_extruder_stats": [
+    "extruder",
+    1
+   ],
+   "extruder_offset": [
+    0.08404999380949718,
+    -0.08352871221185865,
+    0.0
+   ],
+   "switch_count": 2925,
+   "retry_count": 2,
+   "error_count": 0,
+   "last_maintenance_count": 0,
+   "pressure_advance": 0.023449,
+   "smooth_time": 0.04,
+   "motion_queue": null
+  },
+  "extruder1": {
+   "temperature": 26.0,
+   "target": 0.0,
+   "power": 0.0,
+   "can_extrude": false,
+   "extruder_index": 1,
+   "nozzle_diameter": 0.4,
+   "nozzle_volume_type": "standard",
+   "printing_e_pos": 0.0,
+   "activating_move": false,
+   "state": "PARKED",
+   "park_pin": true,
+   "active_pin": false,
+   "grab_valid_pin": false,
+   "real_extruder_stats": [
+    "extruder",
+    1
+   ],
+   "extruder_offset": [
+    -0.0840499938094954,
+    0.08352871221185865,
+    0.05100000000274729
+   ],
+   "switch_count": 3628,
+   "retry_count": 0,
+   "error_count": 0,
+   "last_maintenance_count": 0,
+   "pressure_advance": 0.02,
+   "smooth_time": 0.04,
+   "motion_queue": null
+  },
+  "extruder2": {
+   "temperature": 27.0,
+   "target": 0.0,
+   "power": 0.0,
+   "can_extrude": false,
+   "extruder_index": 2,
+   "nozzle_diameter": 0.4,
+   "nozzle_volume_type": "standard",
+   "printing_e_pos": 0.0,
+   "activating_move": false,
+   "state": "PARKED",
+   "park_pin": true,
+   "active_pin": false,
+   "grab_valid_pin": false,
+   "real_extruder_stats": [
+    "extruder",
+    1
+   ],
+   "extruder_offset": [
+    0.07342982376610152,
+    -0.001846956070721717,
+    0.012833333338476471
+   ],
+   "switch_count": 4287,
+   "retry_count": 0,
+   "error_count": 0,
+   "last_maintenance_count": 0,
+   "pressure_advance": 0.023838,
+   "smooth_time": 0.04,
+   "motion_queue": null
+  },
+  "extruder3": {
+   "temperature": 27.0,
+   "target": 0.0,
+   "power": 0.0,
+   "can_extrude": false,
+   "extruder_index": 3,
+   "nozzle_diameter": 0.4,
+   "nozzle_volume_type": "standard",
+   "printing_e_pos": 0.0,
+   "activating_move": false,
+   "state": "PARKED",
+   "park_pin": true,
+   "active_pin": false,
+   "grab_valid_pin": false,
+   "real_extruder_stats": [
+    "extruder",
+    1
+   ],
+   "extruder_offset": [
+    0.04314170762899039,
+    0.048362053749968936,
+    0.052833333340879474
+   ],
+   "switch_count": 3830,
+   "retry_count": 1,
+   "error_count": 0,
+   "last_maintenance_count": 0,
+   "pressure_advance": 0.024232,
+   "smooth_time": 0.04,
+   "motion_queue": null
+  },
+  "virtual_sdcard": {
+   "file_path": null,
+   "progress": 0.0,
+   "is_active": false,
+   "file_position": 0,
+   "file_size": 0,
+   "pl_env_valid": false
+  }
+ },
+ "snapmaker_filament_status": {
+  "print_task_config": {
+   "filament_vendor": [
+    "Snapmaker",
+    "Snapmaker",
+    "Snapmaker",
+    "Snapmaker"
+   ],
+   "filament_type": [
+    "PLA",
+    "PLA",
+    "PLA",
+    "PLA"
+   ],
+   "filament_sub_type": [
+    "SnapSpeed",
+    "Basic",
+    "Basic",
+    "Basic"
+   ],
+   "filament_color": [
+    4293058267,
+    4278190080,
+    4280191205,
+    4292352864
+   ],
+   "filament_color_rgba": [
+    "E2DEDBFF",
+    "000000FF",
+    "1E88E5FF",
+    "D81B60FF"
+   ],
+   "filament_color_multi": [
+    {
+     "nums": 1,
+     "alpha": 255,
+     "mode": 0,
+     "colors": [
+      "E2DEDB"
+     ]
+    },
+    {
+     "nums": 1,
+     "alpha": 255,
+     "mode": 0,
+     "colors": [
+      "000000"
+     ]
+    },
+    {
+     "nums": 1,
+     "alpha": 255,
+     "mode": 0,
+     "colors": [
+      "1E88E5"
+     ]
+    },
+    {
+     "nums": 1,
+     "alpha": 255,
+     "mode": 0,
+     "colors": [
+      "D81B60"
+     ]
+    }
+   ],
+   "filament_official": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "filament_sku": [
+    900000,
+    0,
+    0,
+    0
+   ],
+   "filament_edit": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "filament_exist": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "filament_soft": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "extruder_map_table": [
+    0,
+    1,
+    2,
+    3,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+   ],
+   "extruders_used": [
+    false,
+    false,
+    false,
+    false
+   ],
+   "extruders_replenished": [
+    0,
+    1,
+    2,
+    3
+   ],
+   "time_lapse_camera": false,
+   "auto_bed_leveling": false,
+   "flow_calibrate": false,
+   "flow_calib_extruders": [
+    true,
+    true,
+    true,
+    true
+   ],
+   "shaper_calibrate": false,
+   "auto_replenish_filament": true,
+   "replenish_ignore_color": false,
+   "filament_entangle_detect": false,
+   "filament_entangle_sen": "medium",
+   "reprint_info": {
+    "auto_bed_leveling": true,
+    "flow_calibrate": false,
+    "flow_calib_extruders": [
+     false,
+     false,
+     false,
+     false
+    ],
+    "time_lapse_camera": false,
+    "extruder_map_table": [
+     0,
+     1,
+     2,
+     3,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0,
+     0
+    ],
+    "extruders_used": [
+     true,
+     true,
+     false,
+     true
+    ],
+    "end_unload_filament": [
+     false,
+     false,
+     false,
+     false
+    ]
+   },
+   "end_led_turn_off": false,
+   "end_unload_filament": [
+    false,
+    false,
+    false,
+    false
+   ]
+  },
+  "filament_detect": {
+   "info": [
+    {
+     "VERSION": 1,
+     "VENDOR": "Snapmaker",
+     "MANUFACTURER": "Polymaker",
+     "MAIN_TYPE": "PLA",
+     "SUB_TYPE": "SnapSpeed",
+     "TRAY": 0,
+     "ALPHA": 255,
+     "MULTI_MODE": 0,
+     "COLOR_NUMS": 1,
+     "ARGB_COLOR": 4293058267,
+     "RGB_1": 14868187,
+     "RGB_2": 0,
+     "RGB_3": 0,
+     "RGB_4": 0,
+     "RGB_5": 0,
+     "DIAMETER": 175,
+     "WEIGHT": 500,
+     "LENGTH": 150,
+     "DRYING_TEMP": 55,
+     "DRYING_TIME": 6,
+     "HOTEND_MAX_TEMP": 230,
+     "HOTEND_MIN_TEMP": 190,
+     "BED_TYPE": 1,
+     "BED_TEMP": 60,
+     "FIRST_LAYER_TEMP": 230,
+     "OTHER_LAYER_TEMP": 220,
+     "SKU": 900000,
+     "MF_DATE": "19700101",
+     "RSA_KEY_VERSION": 0,
+     "OFFICIAL": true,
+     "CARD_UID": [
+      160,
+      93,
+      28,
+      63
+     ]
+    },
+    {
+     "VERSION": 1,
+     "VENDOR": "Snapmaker",
+     "MANUFACTURER": "Polymaker",
+     "MAIN_TYPE": "PLA",
+     "SUB_TYPE": "Full Spectrum",
+     "TRAY": 0,
+     "ALPHA": 227,
+     "MULTI_MODE": 0,
+     "COLOR_NUMS": 1,
+     "ARGB_COLOR": 3822664592,
+     "RGB_1": 14236560,
+     "RGB_2": 0,
+     "RGB_3": 0,
+     "RGB_4": 0,
+     "RGB_5": 0,
+     "DIAMETER": 175,
+     "WEIGHT": 1000,
+     "LENGTH": 328,
+     "DRYING_TEMP": 55,
+     "DRYING_TIME": 6,
+     "HOTEND_MAX_TEMP": 230,
+     "HOTEND_MIN_TEMP": 190,
+     "BED_TYPE": 1,
+     "BED_TEMP": 65,
+     "FIRST_LAYER_TEMP": 220,
+     "OTHER_LAYER_TEMP": 220,
+     "SKU": 34263,
+     "MF_DATE": "19700101",
+     "RSA_KEY_VERSION": 0,
+     "OFFICIAL": true,
+     "CARD_UID": [
+      144,
+      157,
+      181,
+      226
+     ]
+    },
+    {
+     "VERSION": 0,
+     "VENDOR": "NONE",
+     "MANUFACTURER": "NONE",
+     "MAIN_TYPE": "NONE",
+     "SUB_TYPE": "NONE",
+     "TRAY": 0,
+     "ALPHA": 255,
+     "MULTI_MODE": 0,
+     "COLOR_NUMS": 1,
+     "ARGB_COLOR": 4294967295,
+     "RGB_1": 16777215,
+     "RGB_2": 16777215,
+     "RGB_3": 16777215,
+     "RGB_4": 16777215,
+     "RGB_5": 16777215,
+     "DIAMETER": 0,
+     "WEIGHT": 0,
+     "LENGTH": 0,
+     "DRYING_TEMP": 0,
+     "DRYING_TIME": 0,
+     "HOTEND_MAX_TEMP": 0,
+     "HOTEND_MIN_TEMP": 0,
+     "BED_TYPE": 0,
+     "BED_TEMP": 0,
+     "FIRST_LAYER_TEMP": 0,
+     "OTHER_LAYER_TEMP": 0,
+     "SKU": 0,
+     "MF_DATE": "19700101",
+     "RSA_KEY_VERSION": 0,
+     "OFFICIAL": false,
+     "CARD_UID": 0
+    },
+    {
+     "VERSION": 0,
+     "VENDOR": "NONE",
+     "MANUFACTURER": "NONE",
+     "MAIN_TYPE": "NONE",
+     "SUB_TYPE": "NONE",
+     "TRAY": 0,
+     "ALPHA": 255,
+     "MULTI_MODE": 0,
+     "COLOR_NUMS": 1,
+     "ARGB_COLOR": 4294967295,
+     "RGB_1": 16777215,
+     "RGB_2": 16777215,
+     "RGB_3": 16777215,
+     "RGB_4": 16777215,
+     "RGB_5": 16777215,
+     "DIAMETER": 0,
+     "WEIGHT": 0,
+     "LENGTH": 0,
+     "DRYING_TEMP": 0,
+     "DRYING_TIME": 0,
+     "HOTEND_MAX_TEMP": 0,
+     "HOTEND_MIN_TEMP": 0,
+     "BED_TYPE": 0,
+     "BED_TEMP": 0,
+     "FIRST_LAYER_TEMP": 0,
+     "OTHER_LAYER_TEMP": 0,
+     "SKU": 0,
+     "MF_DATE": "19700101",
+     "RSA_KEY_VERSION": 0,
+     "OFFICIAL": false,
+     "CARD_UID": 0
+    }
+   ],
+   "state": [
+    0,
+    0,
+    0,
+    0
+   ],
+   "config": {
+    "startup_stay": false
+   }
+  }
+ }
+}

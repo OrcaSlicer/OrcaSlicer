@@ -52,6 +52,10 @@ public:
                                    int&                  box_count,
                                    std::string&          error);
 
+    // One tray per slot of `box_count` four-slot boxes, from the loaded slots parse_cfs_response()
+    // read. With `filaments`, each loaded spool is matched to a filament preset.
+    static std::vector<AmsTrayData> cfs_trays(const std::vector<CFSSlot>& slots, int box_count, const PresetCollection* filaments);
+
     // Strip PLA/PETG/... subtype suffixes ("PLA Silk", "PLA+", "ABS Pro") to base
     // type so the preset_bundle->filaments.filament_id_by_type() lookup succeeds.
     static std::string normalize_filament_type(const std::string& filament_type);

@@ -15,6 +15,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include <wx/app.h>
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
@@ -1281,6 +1282,17 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
         resolve_tray_ids(resolved);
     }
 
+    const AmsPayload payload = make_ams_payload(ams_count, max_lane_index, resolved, unit_names);
+    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << resolved.size() << " trays";
+    submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage, payload.ams_array,
+                       payload.ams_exist_bits, payload.tray_exist_bits);
+    });
+}
+
+MoonrakerPrinterAgent::AmsPayload MoonrakerPrinterAgent::make_ams_payload(int ams_count, int max_lane_index,
+                                                                          const std::vector<AmsTrayData>& resolved,
+                                                                          const std::vector<std::string>& unit_names)
+{
     // Build BBL-format JSON for DevFilaSystemParser::ParseV1_0
     nlohmann::json ams_array = nlohmann::json::array();
 
@@ -1327,9 +1339,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
         ams_array.push_back(ams_unit);
     }
 
-    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << resolved.size() << " trays";
-    submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage, ams_array, ams_exist_bits, tray_exist_bits);
-    });
+    return {std::move(ams_array), ams_exist_bits, tray_exist_bits};
 }
 
 void MoonrakerPrinterAgent::build_ams_payload_grouped(const std::vector<AmsTrayData>& trays, bool apply_inline,
@@ -1428,20 +1438,26 @@ void MoonrakerPrinterAgent::build_external_payload(const std::vector<AmsTrayData
         if (resolve_tray_ids)
             resolve_tray_ids(resolved);
 
-        // No AMS unit: each tray is the external spool of its own extruder, addressed by its fixed
-        // virtual tray id (VIRTUAL_TRAY_MAIN_ID - extruder_id).
-        nlohmann::json external_slots = nlohmann::json::array();
-        for (const AmsTrayData& tray : resolved) {
-            if (tray.extruder_id < 0 || tray.extruder_id > VIRTUAL_TRAY_MAIN_ID)
-                continue;
-            external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID - tray.extruder_id), tray));
-        }
+        const nlohmann::json external_slots = make_external_slots(resolved);
 
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_external_payload: input trays " << resolved.size()
                                 << " external slots " << external_slots.size();
         submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage,
                            nlohmann::json::array(), 0, 0, external_slots);
     });
+}
+
+nlohmann::json MoonrakerPrinterAgent::make_external_slots(const std::vector<AmsTrayData>& resolved)
+{
+    // No AMS unit: each tray is the external spool of its own extruder, addressed by its fixed
+    // virtual tray id (VIRTUAL_TRAY_MAIN_ID - extruder_id).
+    nlohmann::json external_slots = nlohmann::json::array();
+    for (const AmsTrayData& tray : resolved) {
+        if (tray.extruder_id < 0 || tray.extruder_id > VIRTUAL_TRAY_MAIN_ID)
+            continue;
+        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID - tray.extruder_id), tray));
+    }
+    return external_slots;
 }
 
 nlohmann::json MoonrakerPrinterAgent::make_ams_tray_json(const std::string& tray_id, const AmsTrayData& tray)
@@ -1506,7 +1522,15 @@ void MoonrakerPrinterAgent::submit_ams_payload(const std::string& dev_id, const 
     if (!obj) {
         return;
     }
+    apply_ams_payload(obj, advertised_model, identity_fetched, extruder_status, has_storage, ams_array, ams_exist_bits,
+                      tray_exist_bits, external_slots);
+}
 
+void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::string& advertised_model, bool identity_fetched,
+                                              const std::map<int, nlohmann::json>& extruder_status, bool has_storage,
+                                              const nlohmann::json& ams_array, unsigned long ams_exist_bits,
+                                              unsigned long tray_exist_bits, const nlohmann::json& external_slots)
+{
     // Format as hex strings (matching BBL protocol)
     std::ostringstream ams_exist_ss;
     ams_exist_ss << std::hex << std::uppercase << ams_exist_bits;
@@ -1650,30 +1674,34 @@ bool MoonrakerPrinterAgent::dispatch_filament_fetch(FilamentSyncMode sync_mode, 
     return true;
 }
 
+void MoonrakerPrinterAgent::resolve_preset_tray_ids(std::vector<AmsTrayData>& resolved)
+{
+    auto* app    = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+    auto* bundle = app != nullptr ? app->preset_bundle : nullptr;
+    for (AmsTrayData& tray : resolved) {
+        if (!tray.has_filament)
+            continue;
+        if (tray.tray_info_idx.empty() && bundle != nullptr) {
+            std::string sub_type = tray.filament_sub_type;
+            if (trim_and_upper(sub_type) == "NONE")
+                sub_type.clear();
+            tray.tray_info_idx = find_closest_color_preset_by_vendor_and_type(
+                bundle->filaments, tray.filament_vendor, tray.tray_type, sub_type, tray.tray_color);
+        }
+        if (tray.tray_info_idx.empty() && bundle != nullptr)
+            tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
+        if (tray.tray_info_idx.empty())
+            tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
+    }
+}
+
 bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
     const ConnectionSettings connection = get_connection_settings();
 
     // Preset ids are resolved on the main thread inside the payload commit; the fetch itself only
     // reads printer data so subscription mode can run it on a worker thread safely.
-    const auto resolve_tray_ids = [](std::vector<AmsTrayData>& resolved) {
-        auto* bundle = wxTheApp != nullptr ? GUI::wxGetApp().preset_bundle : nullptr;
-        for (AmsTrayData& tray : resolved) {
-            if (!tray.has_filament)
-                continue;
-            if (tray.tray_info_idx.empty() && bundle != nullptr) {
-                std::string sub_type = tray.filament_sub_type;
-                if (trim_and_upper(sub_type) == "NONE")
-                    sub_type.clear();
-                tray.tray_info_idx = find_closest_color_preset_by_vendor_and_type(
-                    bundle->filaments, tray.filament_vendor, tray.tray_type, sub_type, tray.tray_color);
-            }
-            if (tray.tray_info_idx.empty() && bundle != nullptr)
-                tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
-            if (tray.tray_info_idx.empty())
-                tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
-        }
-    };
+    const ResolveAmsTrayIdsFn resolve_tray_ids = &MoonrakerPrinterAgent::resolve_preset_tray_ids;
 
     auto work = [this, connection, resolve_tray_ids](bool apply_inline) -> bool {
         std::vector<AmsTrayData> trays;
@@ -1852,7 +1880,7 @@ std::string MoonrakerPrinterAgent::map_filament_type_to_generic_id(const std::st
     if (it == type_to_ofl_family.end())
         return UNKNOWN_FILAMENT_ID;
 
-    if (auto* bundle = GUI::wxGetApp().preset_bundle) {
+    if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp); auto* bundle = app != nullptr ? app->preset_bundle : nullptr) {
         const Preset* preset = bundle->filaments.find_preset("Generic " + it->second + " @System");
         if (preset != nullptr && preset->is_system && !preset->filament_id.empty())
             return preset->filament_id;
@@ -1961,8 +1989,13 @@ bool MoonrakerPrinterAgent::fetch_print_task_config_data(const ConnectionSetting
         !json["result"].is_object() || !json["result"].contains("status") || !json["result"]["status"].is_object() ||
         !json["result"]["status"].contains("print_task_config") || !json["result"]["status"]["print_task_config"].is_object())
         return false;
+    return print_task_config_trays(json["result"]["status"], trays, max_lane_index);
+}
 
-    const auto& status = json["result"]["status"];
+bool MoonrakerPrinterAgent::print_task_config_trays(const nlohmann::json& status, std::vector<AmsTrayData>& trays, int& max_lane_index)
+{
+    if (!status.is_object() || !status.contains("print_task_config") || !status["print_task_config"].is_object())
+        return false;
     const auto& ptc    = status["print_task_config"];
     const auto  filament_exist    = read_bool_array_or(ptc, "filament_exist");
     const auto  filament_type     = read_string_array_or(ptc, "filament_type");

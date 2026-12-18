@@ -44,6 +44,7 @@
 #include "slic3r/GUI/DeviceCore/DevFilaAmsSetting.h"
 #include <cstdio>
 #include "slic3r/GUI/DeviceCore/DevFirmware.h"
+#include "slic3r/GUI/DeviceCore/DevSelectedPreset.h"
 #include <optional>
 #include <exception>
 #include "libslic3r/LocalesUtils.hpp"
@@ -2308,7 +2309,8 @@ bool MachineObject::pa_entry_fits_tool(const PACalibResult& entry, int extruder_
 
 static bool preset_is_bbl_vendor()
 {
-    return wxTheApp != nullptr && GUI::wxGetApp().preset_bundle != nullptr && GUI::wxGetApp().preset_bundle->is_bbl_vendor();
+    const DevSelectedPreset* preset = dev_selected_preset();
+    return preset != nullptr && preset->bbl_vendor();
 }
 
 bool MachineObject::knows_own_agent() const
@@ -4293,7 +4295,8 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                         store_version_info(ver_info);
                         if (ver_info.name == "ota") {
-                            NetworkAgent* agent = GUI::wxGetApp().getAgent();
+                            auto*         app   = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+                            NetworkAgent* agent = app != nullptr ? app->getAgent() : nullptr;
                             if (agent) {
                                 std::string dev_ota_str = "dev_ota_ver:" + this->get_dev_id();
                                 agent->track_update_property(dev_ota_str, ver_info.sw_ver);
@@ -4725,9 +4728,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                                 }
                                 if (last_online_version != online_version) {
                                     last_online_version = online_version;
-                                    GUI::wxGetApp().CallAfter([this] {
-                                        this->command_get_version();
-                                        });
+                                    if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp))
+                                        app->CallAfter([this] {
+                                            this->command_get_version();
+                                            });
                                 }
                             }
                         } catch (...) {
@@ -5036,9 +5040,10 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                             if (jj["upgrade_state"].contains("dis_state")) {
                                 if ((int)upgrade_display_state != jj["upgrade_state"]["dis_state"].get<int>()
                                     && jj["upgrade_state"]["dis_state"].get<int>() == 3) {
-                                    GUI::wxGetApp().CallAfter([this] {
-                                        this->command_get_version();
-                                        });
+                                    if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp))
+                                        app->CallAfter([this] {
+                                            this->command_get_version();
+                                            });
                                 }
                                 if (upgrade_display_hold_count > 0)
                                 {
@@ -5308,8 +5313,11 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     catch (...) {
                         ;
                     }
-                    update_printer_preset_name();
-                    update_filament_list();
+                    // The selected presets follow the printer only in the running app.
+                    if (dynamic_cast<GUI::GUI_App*>(wxTheApp) != nullptr) {
+                        update_printer_preset_name();
+                        update_filament_list();
+                    }
                     if (jj.contains("ams")) {
                         DevFilaSystemParser::ParseV1_0(jj, this, m_fila_system.get(), key_field_only);
                     }
@@ -6688,7 +6696,8 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
                 // A new firmware version makes the Slicer ask for the versions again.
                 if (last_online_version != online_version) {
                     last_online_version = online_version;
-                    GUI::wxGetApp().CallAfter([this] { this->command_get_version(); });
+                    if (auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp))
+                        app->CallAfter([this] { this->command_get_version(); });
                 }
             }
         } catch (...) {}
@@ -7850,7 +7859,7 @@ void MachineObject::ensure_external_virtual_tray_slots()
 {
     // Without the printer's own agent or a preset bundle the layout is unknown, and Bambu owns its
     // own fixed pair (255, 254) reported through vir_slot/vt_tray; in both cases leave vt_slot untouched.
-    if ((!knows_own_agent() && (wxTheApp == nullptr || GUI::wxGetApp().preset_bundle == nullptr)) ||
+    if ((!knows_own_agent() && dev_selected_preset() == nullptr) ||
         is_bbl_agent_printer()) {
         return;
     }
