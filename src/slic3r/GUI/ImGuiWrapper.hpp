@@ -284,7 +284,7 @@ public:
     // the user picks another segment, whose index is then in "selected". Labels are UTF-8, e.g. from _u8L().
     // The track is drawn in ImGuiCol_FrameBg, the selected segment in ImGuiCol_Button / ImGuiCol_ButtonHovered,
     // and ImGuiStyleVar_FramePadding sets the padding around each label
-    bool multi_switch(const char* id, const std::vector<std::string>& labels, int& selected);
+    bool multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width = -1.f);
 
     // set font
     const std::vector<std::string> get_fonts_names() const { return m_fonts_names; }
