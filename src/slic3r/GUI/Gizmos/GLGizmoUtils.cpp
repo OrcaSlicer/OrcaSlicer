@@ -8,6 +8,7 @@
 #include <utility>
 #include <imgui.h>
 #include <algorithm>
+#include <memory>
 #include <string_view>
 #include <cstddef>
 #include <wx/app.h>
