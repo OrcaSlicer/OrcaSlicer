@@ -42,6 +42,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/Plater.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "GLGizmoUtils.hpp"
@@ -797,7 +798,9 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
             if (m_imgui->button(_L("Enable"))) {
                 DynamicPrintConfig options;
                 options.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
-                GLGizmoUtils::set_object_options_and_show(mo, options, "brim_type", _u8L("Set brim type to painted"));
+                // this gizmo has its own undo stack, with plain actions
+                GLGizmoUtils::set_object_options_and_show(mo, options, "brim_type", _u8L("Set brim type to painted"),
+                                                          UndoRedo::SnapshotType::Action);
             }
             GLGizmoUtils::pop_warning_button_style();
             m_imgui->record_named_item("Set brim type to painted", "button");

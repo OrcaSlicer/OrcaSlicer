@@ -6958,10 +6958,9 @@ void GLGizmoTextureDisplacement::render_debug_stage_panel(ModelVolume *mv)
             const std::string topo = _u8L("Open edges") + ": " + std::to_string(st.open_edges) + "   " +
                                      _u8L("Non-manifold") + ": " + std::to_string(st.non_manifold_edges) +
                                      "   " + _u8L("Degenerate") + ": " + std::to_string(st.degenerate);
+            m_imgui->text(topo);
             if (st.open_edges > 0 || st.non_manifold_edges > 0)
-                m_imgui->warning_text(from_u8(topo));
-            else
-                m_imgui->text(topo);
+                m_warnings.push_back(st.name + ": " + topo);
         }
     }
 
@@ -7123,6 +7122,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
     ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
     GizmoImguiBegin(get_name(), flags);
+    m_warnings.clear();
     // Where this frame's tooltips place themselves (see panel_tooltip()). The size is last frame's -
     // this window auto-resizes, so its height is only known once its content has been laid out - which
     // is close enough for a tooltip that needs a frame of hovering to appear in the first place.
@@ -7909,12 +7909,6 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                                                        "What cuts in has to fit: inside a sharp corner or through a thin wall, a deep "
                                                        "cut can pass through the other side."),
                                                     { { "midlevel.gif" } });
-                if (layer.midlevel > 0.f && layer.depth_mm > 1.f) {
-                    ImGui::PushTextWrapPos(content_rx - card_pad);
-                    m_imgui->warning_text(_L("Deep inward displacement may self-intersect."));
-                    ImGui::PopTextWrapPos();
-                }
-
                 m_preview_params_dirty |= float_row("##smoothing", _L("Smoothing"), &layer.smoothing, 0.f, 1.f, "%.2f", false, card_pad,
                                                     _L("Blurs the image before it is used, which rounds off hard steps and removes "
                                                        "speckle from a noisy photo. Raise it if the relief looks harsh or grainy; it "
@@ -8827,32 +8821,6 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                     }
                     m_imgui->disabled_end();
 
-                    // What this resolution costs over what is painted, against what the budget allows. Refining
-                    // past the budget is not an error - the bake simplifies back down to it - but the result
-                    // then carries less of the texture than the resolution asks for, and the only sign of that
-                    // used to be a mesh that came out coarser than expected. Shown before the bake, so the
-                    // answer is to change a number rather than to wait out a bake and redo it.
-                    const float  edge_now   = auto_res ? rec.edge_mm : opts.v2_refine_mm;
-                    const int    budget_k   = opts.v2_max_triangles_k < 0 ? rec.budget_k : opts.v2_max_triangles_k;
-                    const size_t budget     = size_t(std::max(0, budget_k)) * 1000;
-                    const size_t needed     = estimated_refined_triangles(*mv, edge_now);
-                    // Only when it is clearly over: the estimate runs about 3% high where it matters and up to
-                    // a third high at coarse resolutions, where the mesh's own triangles are already near the
-                    // target, and a warning about a bake that would have fitted is worse than none.
-                    if (budget > 0 && needed > budget * 5 / 4) {
-                        // Thousands under a million: a 119 k budget shown as "0.1 M" says nothing.
-                        const auto count = [](size_t n) {
-                            return n >= 1000000 ? Slic3r::format("%1$.1f M", double(n) / 1000000.) :
-                                                  Slic3r::format("%1% k", (n + 500) / 1000);
-                        };
-                        // Wrapped to the panel, like the note under the buttons: unwrapped text runs past the
-                        // panel's edge and takes the window's width with it.
-                        ImGui::PushTextWrapPos(x0 + panel_w);
-                        m_imgui->warning_text(Slic3r::format(_u8L("Needs about %1% triangles, budget %2% - the bake "
-                                                                  "will simplify back down and lose detail."),
-                                                             count(needed), count(budget)));
-                        ImGui::PopTextWrapPos();
-                    }
                 } else {
                     m_imgui->text(_L("Triangles"));
                     ImGui::SameLine();
@@ -8983,6 +8951,67 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
             ImGui::PushTextWrapPos(x0 + panel_w);
             ImGui::TextDisabled("%s", note.c_str());
             ImGui::PopTextWrapPos();
+        }
+
+        // The warnings are found here rather than beside the controls they are about
+        if (mv != nullptr) {
+            // Read from the model again: a layer may have been removed or moved since the cards were drawn.
+            std::vector<const TextureDisplacementLayer *> layers;
+            for (const TextureDisplacementLayer &l : mv->texture_displacement_layers)
+                layers.push_back(&l);
+            std::sort(layers.begin(), layers.end(), [](const auto *a, const auto *b) { return a->slot < b->slot; });
+            for (const TextureDisplacementLayer *l : layers)
+                if (l->midlevel > 0.f && l->depth_mm > 1.f) {
+                    std::string title = Slic3r::format(_u8L("Layer %1%"), l->slot + 1);
+                    if (!l->name.empty())
+                        title += " - " + l->name;
+                    m_warnings.push_back(title + "\n" + _u8L("Deep inward displacement may self-intersect."));
+                }
+        }
+        if (v2) {
+            // What this resolution costs over what is painted, against what the budget allows. Refining
+            // past the budget is not an error - the bake simplifies back down to it - but the result
+            // then carries less of the texture than the resolution asks for, and the only sign of that
+            // used to be a mesh that came out coarser than expected. Shown before the bake, so the
+            // answer is to change a number rather than to wait out a bake and redo it.
+            const V2Resolution &rec      = v2_recommendation(*mv);
+            const float         edge_now = opts.v2_refine_mm <= 0.f ? rec.edge_mm : opts.v2_refine_mm;
+            const int           budget_k = opts.v2_max_triangles_k < 0 ? rec.budget_k : opts.v2_max_triangles_k;
+            const size_t        budget   = size_t(std::max(0, budget_k)) * 1000;
+            const size_t        needed   = estimated_refined_triangles(*mv, edge_now);
+            // Only when it is clearly over: the estimate runs about 3% high where it matters and up to
+            // a third high at coarse resolutions, where the mesh's own triangles are already near the
+            // target, and a warning about a bake that would have fitted is worse than none.
+            if (budget > 0 && needed > budget * 5 / 4) {
+                // Thousands under a million: a 119 k budget shown as "0.1 M" says nothing.
+                const auto count = [](size_t n) {
+                    return n >= 1000000 ? Slic3r::format("%1$.1f M", double(n) / 1000000.) :
+                                          Slic3r::format("%1% k", (n + 500) / 1000);
+                };
+                m_warnings.push_back(Slic3r::format(_u8L("Needs about %1% triangles, budget %2% - the bake "
+                                                         "will simplify back down and lose detail."),
+                                                    count(needed), count(budget)));
+            }
+        }
+
+        if (!m_warnings.empty()) {
+            ImGui::Separator();
+            const auto warning_rows = [this, x0, panel_w]() {
+                for (const std::string &warning : m_warnings)
+                    GLGizmoUtils::render_warning_text(m_parent, warning, x0 + panel_w - ImGui::GetCursorPosX());
+            };
+            if (m_warnings.size() > 2) {
+                GLGizmoUtils::render_warning_row(m_parent);
+                ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0); // the rows keep the left edge of the title's
+                const bool open = ImGui::TreeNodeEx((_u8L("Warnings") + " (" + std::to_string(m_warnings.size()) + ")###td_warnings").c_str(),
+                                                    ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_FramePadding);
+                if (open) {
+                    warning_rows();
+                    ImGui::TreePop();
+                }
+                ImGui::PopStyleVar(1); // ImGuiStyleVar_IndentSpacing
+            } else
+                warning_rows();
         }
     }
     m_panel_footer_h = ImGui::GetCursorScreenPos().y - footer_top;

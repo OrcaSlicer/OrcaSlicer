@@ -18,6 +18,9 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
+#include "slic3r/GUI/Tab.hpp"
+#include "slic3r/GUI/ObjectDataViewModel.hpp"
+#include "slic3r/Utils/UndoRedo.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
@@ -270,12 +273,13 @@ namespace Slic3r::GUI::GLGizmoUtils {
     }
 
     void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options,
-                                     const std::string& focus_key, const std::string& snapshot_name)
+                                     const std::string& focus_key, const std::string& snapshot_name,
+                                     UndoRedo::SnapshotType snapshot_type)
     {
         if (mo == nullptr || options.empty())
             return;
         // Deferred: this is called while the gizmo's window is being drawn.
-        wxGetApp().CallAfter([id = mo->id(), options, focus_key, snapshot_name]() {
+        wxGetApp().CallAfter([id = mo->id(), options, focus_key, snapshot_name, snapshot_type]() {
             const ModelObjectPtrs& objs = wxGetApp().model().objects;
             const auto it = std::find_if(objs.begin(), objs.end(), [id](const ModelObject* o) { return o->id() == id; });
             if (it == objs.end())
@@ -283,18 +287,28 @@ namespace Slic3r::GUI::GLGizmoUtils {
             ModelObject* mo = *it;
 
             {
-                Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name);
+                Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name, snapshot_type);
                 mo->config.apply(options);
             }
 
-            // The selection is left as it is: selecting the object's row would select all of its
-            // instances, and the gizmo needs a single one.
             ObjectList* list = wxGetApp().obj_list();
             list->object_config_options_changed({mo, nullptr});
-            list->update_and_show_object_settings_item();
+
+            // The object's settings are shown only while its own row is the selected one: an instance
+            // or a painting info row shows none, and a part's row shows the part's settings.
+            // Selecting the row by its item leaves the selection of the scene as it is: selecting
+            // the object there would select all of its instances, and the gizmo needs a single one.
+            const wxDataViewItem obj_item = list->GetModel()->GetObjectItem(mo);
+            if (obj_item.IsOk())
+                list->select_item(obj_item);
+            else
+                list->update_and_show_object_settings_item();
+
             wxGetApp().params_panel()->notify_object_config_changed();
             wxGetApp().params_panel()->switch_to_object();
-            if (!focus_key.empty())
+            // Jump only when the option is found in the object's settings: jump_to_option() would
+            // otherwise fall back to the global process settings, which were not changed.
+            if (!focus_key.empty() && get_tab_for_option(focus_key, Preset::TYPE_PRINT) == wxGetApp().get_model_tab())
                 wxGetApp().sidebar().jump_to_option(focus_key, Preset::TYPE_PRINT, L"");
 
             // Only the config changed, so the object and the scene stay untouched.

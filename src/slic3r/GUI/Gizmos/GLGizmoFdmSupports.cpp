@@ -494,25 +494,29 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
     const bool enable_support = obj_cfg.option("enable_support") ? obj_cfg.opt_bool("enable_support") : glb_cfg.opt_bool("enable_support");
 
     if (!enable_support) {
+        const SupportType type   = obj_cfg.option("support_type") ? obj_cfg.opt_enum<SupportType>("support_type")
+                                                                  : glb_cfg.opt_enum<SupportType>("support_type");
+        // painted areas only: keep normal/tree, drop the automatic part
+        const SupportType manual = type == stNormalAuto ? stNormal : type == stTreeAuto ? stTree : type;
+
         ImGui::Separator();
 
-        if (GLGizmoUtils::render_warning_row(m_parent))
-            m_imgui->tooltip(_L("Support is disabled, painted supports will not take effect!") + "\n" +
-                             _L("Enable support for this object"),
-                             ImGui::GetFontSize() * 20.0f);
+        if (GLGizmoUtils::render_warning_row(m_parent)) {
+            wxString tip = _L("Support is disabled, painted supports will not take effect!") + "\n" +
+                           _L("Enable support for this object");
+            if (manual != type)
+                tip += "\n" + _L("The support type of this object will be set to manual, so that only the painted areas are supported.");
+            m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
+        }
 
         GLGizmoUtils::push_warning_button_style();
         if (m_imgui->button(_L("Enable"))) {
-            const SupportType type   = obj_cfg.option("support_type") ? obj_cfg.opt_enum<SupportType>("support_type")
-                                                                      : glb_cfg.opt_enum<SupportType>("support_type");
-            // painted areas only: keep normal/tree, drop the automatic part
-            const SupportType manual = type == stNormalAuto ? stNormal : type == stTreeAuto ? stTree : type;
-
             DynamicPrintConfig options;
             options.set_key_value("enable_support", new ConfigOptionBool(true));
             if (manual != type)
                 options.set_key_value("support_type", new ConfigOptionEnum<SupportType>(manual));
-            GLGizmoUtils::set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"));
+            GLGizmoUtils::set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"),
+                                                      UndoRedo::SnapshotType::GizmoAction);
         }
         GLGizmoUtils::pop_warning_button_style();
         m_imgui->record_named_item("Enable support", "button");
