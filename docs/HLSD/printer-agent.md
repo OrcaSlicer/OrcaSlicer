@@ -361,8 +361,9 @@ a device whose connection type is `lan` and the cloud relay otherwise; a request
 one path to the other. It refuses with `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` a request for a device whose
 owning agent is not the active one. In the other direction the agent hands messages to the device layer
 through its message callbacks, one for the LAN and one for the cloud relay, in the dialect the device
-layer reads: `MachineObject::parse_report` hands an OPCP printer's messages to `parse_opcp_json` and
-every other printer's to `parse_json`. The agent may adapt a message on the way and may keep one to
+layer reads: `MachineObject::parse_report` hands the messages of a printer whose agent delivers OPCP
+(`agent_delivers_opcp()` in `NetworkAgentFactory.hpp`, today only the Orca agent) to `parse_opcp_json`,
+and every other printer's to `parse_json`. The agent may adapt a message on the way and may keep one to
 itself: the Orca agent forwards the printer's messages unchanged and keeps the Cloud relay's refusals
 to itself.
 

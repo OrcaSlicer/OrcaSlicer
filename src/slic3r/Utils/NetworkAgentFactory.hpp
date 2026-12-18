@@ -11,17 +11,23 @@
 #include "libslic3r/AppConfig.hpp"
 #include <memory>
 #include <string>
+#include <string_view>
 #include <functional>
 #include <utility>
 #include <vector>
 
 namespace Slic3r {
-static constexpr char ORCA_PRINTER_AGENT_ID[] = "orca";
-static constexpr char BBL_PRINTER_AGENT_ID[] = "bbl";
-static constexpr char MOONRAKER_PRINTER_AGENT_ID[] = "moonraker";
-static constexpr char QIDI_PRINTER_AGENT_ID[] = "qidi";
-static constexpr char SNAPMAKER_PRINTER_AGENT_ID[] = "snapmaker";
-static constexpr char CREALITYPRINT_PRINTER_AGENT_ID[] = "crealityprint";
+inline constexpr char ORCA_PRINTER_AGENT_ID[] = "orca";
+inline constexpr char BBL_PRINTER_AGENT_ID[] = "bbl";
+inline constexpr char MOONRAKER_PRINTER_AGENT_ID[] = "moonraker";
+inline constexpr char QIDI_PRINTER_AGENT_ID[] = "qidi";
+inline constexpr char SNAPMAKER_PRINTER_AGENT_ID[] = "snapmaker";
+inline constexpr char CREALITYPRINT_PRINTER_AGENT_ID[] = "crealityprint";
+
+// Whether the agent with this id hands the device layer its printers' messages in OPCP, so the OPCP
+// parser reads them and MachineObject::is_opcp() is true for its printers. Only the Orca agent does
+// today; an agent that converts its printer's messages to OPCP is added here.
+inline bool agent_delivers_opcp(std::string_view agent_id) { return agent_id == ORCA_PRINTER_AGENT_ID; }
 
 // Factory function type for creating printer agents
 using PrinterAgentFactory =

@@ -54,7 +54,7 @@ device.extruder.info[]          one entry per toolhead
   hnow        current nozzle id
 ```
 
-An OPCP Printer, one connected through the Orca agent (`MachineObject::is_opcp()`), sends this block as
+An OPCP Printer, one whose agent delivers OPCP (`MachineObject::is_opcp()`), sends this block as
 OPCP's own tool status ([Tool status](../OPCP/opcp/04-status-reporting.md#tool-status)), with or without
 Bambu's markers. `ExtderSystemParser::ParseOpcp` checks it before `ParseV2_0` reads it, because
 `ParseV2_0` indexes it without checks and clears the pending tool selection: a count of 1–15, `info[]`

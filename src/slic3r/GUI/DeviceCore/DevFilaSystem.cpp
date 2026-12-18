@@ -23,7 +23,7 @@
 #include "DevFilaSystem.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/OPCPCommands.hpp"
-#include "slic3r/Utils/NetworkAgentFactory.hpp" // ORCA_PRINTER_AGENT_ID
+#include "slic3r/Utils/NetworkAgentFactory.hpp" // agent_delivers_opcp(), ORCA_PRINTER_AGENT_ID
 #include "DevNozzleSystem.h" // DevNozzle / DevNozzleSystem for GetNozzleFlowStringByAmsId
 
 // TODO: remove this include
@@ -1369,7 +1369,7 @@ void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* 
             for (const json& col : tray_json["cols"])
                 curr_tray->cols.push_back(col.get<std::string>());
         curr_tray->remain = tray_json.contains("remain") ? tray_json["remain"].get<int>() : -1;
-        curr_tray->UpdateEmptyState(configured, obj->printer_agent_id == ORCA_PRINTER_AGENT_ID);
+        curr_tray->UpdateEmptyState(configured, agent_delivers_opcp(obj->printer_agent_id));
         // The tray objects are reused across reports, so a slot that held a placeholder and now has
         // filament again drops the mark.
         curr_tray->is_slot_placeholder = tray_json.contains("tray_slot_placeholder");

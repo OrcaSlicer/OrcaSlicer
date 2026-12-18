@@ -7975,7 +7975,7 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
             vt_tray.remain = -1;
         }
         vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"),
-                                 printer_agent_id == ORCA_PRINTER_AGENT_ID);
+                                 agent_delivers_opcp(printer_agent_id));
     }
 
     return vt_tray;
@@ -8078,7 +8078,7 @@ std::string MachineObject::effective_printer_agent_id() const
 
 bool MachineObject::is_opcp() const
 {
-    return effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID;
+    return agent_delivers_opcp(effective_printer_agent_id());
 }
 
 bool MachineObject::print_error_is_fault() const

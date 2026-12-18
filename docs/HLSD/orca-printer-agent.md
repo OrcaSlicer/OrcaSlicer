@@ -266,9 +266,9 @@ follows their effect in the status reports
 | `command_xyz_abs()`, `command_auto_leveling()` | `print.gcode_line` `G90` and `G29`; no control calls them |
 | `command_ams_calibrate()`, `command_start_camera()` | Refused locally, never sent |
 
-The device layer tells an OPCP connection by its agent (`MachineObject::is_opcp()`, the Orca agent's
-id), not by the form of the reports, and reads it with a parser of its own ([The inbound
-path](#the-inbound-path)), so Bambu's `cfg`, `fun`, `aux` and `stat` markers never switch an OPCP Printer
+The device layer tells an OPCP connection by its agent (`MachineObject::is_opcp()`: the agent
+delivers OPCP, `agent_delivers_opcp()`), not by the form of the reports, and reads it with a parser of
+its own ([The inbound path](#the-inbound-path)), so Bambu's `cfg`, `fun`, `aux` and `stat` markers never switch an OPCP Printer
 to Bambu's paths, and `is_enable_np` keeps meaning a report in Bambu's format.
 
 ### What the agent sends and when
