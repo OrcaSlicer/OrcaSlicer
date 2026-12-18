@@ -15,6 +15,7 @@
 //BBS: add convex hull logic for toolpath check
 
 #include "GUI_App.hpp"
+#include "GUI_Colors.hpp"
 #include "Shortcuts.hpp"
 #include "Plater.hpp"
 #include "Camera.hpp"
@@ -825,21 +826,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                                                 : (max_value > 9999 ? "%.1f" : max_value > 999 ? "%.2f" : "%.3f");
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos[0]);
         ImGui::Text("%s", xBuf);
 
         char yBuf[32];
         ImGui::SameLine(axes_width + axes_spacing_x);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos[1]);
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(2.0f * (axes_width + axes_spacing_x));
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos[2]);
         ImGui::Text("%s", zBuf);
@@ -880,21 +881,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         const float axes_width = ImGui::CalcTextSize("X 999.999sp").x;
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos.x());
         ImGui::Text("%s", xBuf);
 
         char yBuf[32]; 
         ImGui::SameLine(axes_width);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos.y());
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(axes_width * 2);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos.z());
         ImGui::Text("%s", zBuf);
@@ -1075,7 +1076,9 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     ImGui::SetNextWindowSize(ImVec2(required_width, wnd_height), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::SetNextWindowBgAlpha(0.8f);
-    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    // ORCA: taking focus on appearing closes open popups, like the preview menu that shows this window
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
 
     // center the text in the window by pushing down the first line
     const float f_lines_count = static_cast<float>(lines_count);
@@ -1467,6 +1470,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.set_dim_previous_layers(get_app_config()->get_bool("preview_dim_previous_layers"));
     m_viewer.set_dim_previous_layers_brightness(0.01f * std::stoi(get_app_config()->get("preview_dim_previous_layers_brightness")));
     m_viewer.set_translucent_filaments(get_app_config()->get_bool("preview_translucent_filaments"));
+    update_ranges_colors();
 
     // avoid processing if called with the same gcode_result.
     // On a belt printer the toolpath geometry fed to libvgcode also depends on the
@@ -1847,7 +1851,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // the shell drag mode hides the infill only where the profile covers it: with no top or bottom
     // shell, or no walls, the infill is the surface. Per-object settings are not consulted.
     const PrintRegionConfig& region = print.default_region_config();
-    m_viewer.set_reduced_detail_hide_infill(region.top_shell_layers.value > 0 && region.bottom_shell_layers.value > 0 && region.wall_loops.value > 0);
+    m_reduced_detail_hides_infill = region.top_shell_layers.value > 0 && region.bottom_shell_layers.value > 0 && region.wall_loops.value > 0;
+    m_viewer.set_reduced_detail_hide_infill(m_reduced_detail_hides_infill);
     // Orca hack: Hide filament group for non-bbl printers
     if (!print.is_BBL_printer()) m_nozzle_nums = 1;
     std::vector<int>         filament_maps = print.get_filament_maps();
@@ -3069,13 +3074,22 @@ void GCodeViewer::update_layers_slider_mode()
     // TODO m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder);
 }
 
+void GCodeViewer::update_ranges_colors()
+{
+    // recolors the whole preview, so only on change
+    if (m_ui_color_set == ui_color_set())
+        return;
+    m_ui_color_set = ui_color_set();
+
+    // view types without a range ignore it
+    for (std::size_t type = 0; type < libvgcode::VIEW_TYPES_COUNT; ++type)
+        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), ui_colors().ranges);
+}
+
 void GCodeViewer::set_interacting(bool interacting)
 {
-    // With the mode off nothing changes while dragging. The solid model needs shells to stand in
-    // for the toolpaths and a single height to cut them at; a belt printer's layers are tilted
-    // planes, which no height cuts.
-    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off &&
-                        (!solid_model_enabled() || (!m_shells.volumes.empty() && m_layers_z_rising && !m_belt_view_enabled));
+    // With the mode off nothing changes while dragging.
+    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off && (!solid_model_enabled() || solid_mode_usable());
     // sampled afresh as each drag begins: the legend may have recoloured the toolpaths, and the
     // sliders may have moved the span, since the last one
     if (interacting && !m_viewer.is_reduced_detail())

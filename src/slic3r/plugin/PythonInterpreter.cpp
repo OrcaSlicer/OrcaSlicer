@@ -1348,10 +1348,12 @@ PyObject* PythonInterpreter::load_module_from_file(const std::string&       file
     // Import the module. Until its modules are recorded, a script's run leaves alone a module the import took.
     const ScopedPluginImport importing(m_plugin_imports);
     PyObject* module = PyImport_ImportModule(module_name.c_str());
+    // Take the import's error before recording: recording calls into Python and clears errors.
+    PyObject *ptype = nullptr, *pvalue = nullptr, *ptraceback = nullptr;
+    if (!module)
+        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
     record_plugin_modules_locked(module_name, plugin_paths ? *plugin_paths : std::vector<std::string>{}, plugin_modules);
     if (!module) {
-        PyObject *ptype, *pvalue, *ptraceback;
-        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
         error = "Failed to import module: " + format_python_error(ptype, pvalue, ptraceback);
         Py_XDECREF(ptype);
         Py_XDECREF(pvalue);
@@ -1407,10 +1409,12 @@ PyObject* PythonInterpreter::load_module_from_directory(const std::string& dir_p
 
     const ScopedPluginImport importing(m_plugin_imports);
     PyObject* module = PyImport_ImportModule(pkg_name.c_str());
+    // Take the import's error before recording: recording calls into Python and clears errors.
+    PyObject *ptype = nullptr, *pvalue = nullptr, *ptraceback = nullptr;
+    if (!module)
+        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
     record_plugin_modules_locked(pkg_name, plugin_paths ? *plugin_paths : std::vector<std::string>{}, plugin_modules);
     if (!module) {
-        PyObject *ptype, *pvalue, *ptraceback;
-        PyErr_Fetch(&ptype, &pvalue, &ptraceback);
         error = "Failed to import module: " + format_python_error(ptype, pvalue, ptraceback);
         Py_XDECREF(ptype);
         Py_XDECREF(pvalue);
