@@ -1162,6 +1162,63 @@ TEST_CASE_METHOD(HealthCheckFixture, "An unavailable pre-signed upload falls bac
     CHECK(requests[1].body == GCODE_BODY);
 }
 
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud sliced project uploads as a .gcode.3mf", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    const std::string project_body = "PK\003\004sliced project";
+    const fs::path    project      = write_gcode_file(dir, "Cube.3mf", project_body);
+
+    nlohmann::json upload = {
+        {"job_id", "job-1"},
+        {"upload_url", server.url() + "/upload?sig=x"},
+        {"expires_at", 1763014145},
+        {"max_bytes", 209715200}
+    };
+    server.set_replies({{"200 OK", upload.dump()}, {"200 OK", ""}});
+
+    std::string       job_id;
+    CloudRequestError error;
+    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-1");
+    {
+        const auto requests = server.requests();
+        REQUIRE(requests.size() == 2);
+        CHECK(request_target(requests[1].request_line) == "/upload?sig=x");
+        CHECK(requests[1].content_type == "model/3mf");
+        CHECK(requests[1].body == project_body);
+    }
+
+    // The single-request fallback names a sliced project as .gcode.3mf too.
+    server.set_replies({
+        {"503 Service Unavailable", R"({"error":{"code":2264940568}})"},
+        {"200 OK", R"({"job_id":"job-project","filename":"Cube.gcode.3mf","size":17})"},
+    });
+    job_id.clear();
+    CHECK(agent->upload_gcode_via_cloud("dev-1", project.string(), &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-project");
+
+    const auto requests = server.requests();
+    REQUIRE(requests.size() == 4);
+    CHECK(request_target(requests[3].request_line) ==
+          "/api/v1/printers/dev-1/print-jobs?filename=Cube.gcode.3mf&start=false&stage=false");
+    CHECK(requests[3].content_type == "model/3mf");
+    CHECK(requests[3].body == project_body);
+
+    // A long project name is capped under /start's 160-character limit, keeping the suffix.
+    const fs::path long_project = write_gcode_file(dir, std::string(160, 'a') + ".3mf", project_body);
+    server.set_replies({
+        {"503 Service Unavailable", R"({"error":{"code":2264940568}})"},
+        {"200 OK", R"({"job_id":"job-long","filename":"Cube.gcode.3mf","size":17})"},
+    });
+    job_id.clear();
+    CHECK(agent->upload_gcode_via_cloud("dev-1", long_project.string(), &job_id, nullptr, nullptr, &error) == BAMBU_NETWORK_SUCCESS);
+    CHECK(job_id == "job-long");
+    const auto after = server.requests();
+    REQUIRE(after.size() == 6);
+    CHECK(request_target(after[5].request_line) ==
+          "/api/v1/printers/dev-1/print-jobs?filename=" + std::string(150, 'a') + ".gcode.3mf&start=false&stage=false");
+}
+
 TEST_CASE_METHOD(HealthCheckFixture, "A Cloud fallback upload refuses a file over the route limit before sending it", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");

@@ -40,7 +40,7 @@ place, and adds to inbound reports what the device layer expects in another plac
 
 - **`OrcaPrinterAgent`** runs SSDP discovery and the add-by-address probe, owns the LAN session, routes
   every request to the LAN or the Cloud session, keeps a per-device cache of the capability manifest,
-  uploads G-code, carries the file-browser requests, and adapts inbound reports.
+  uploads print files, carries the file-browser requests, and adapts inbound reports.
 - **`OrcaMqttConnection`** is an MQTT 3.1.1 client over WebSocket (`ws://` or `wss://`), with its own
   worker thread, retry loop and keep-alive. The LAN session and the Cloud relay session are two
   instances that differ only in their configuration.
@@ -1129,7 +1129,7 @@ Cloud already serves.
 | Printer list and presence | Yes, presence from `relay.connector_online` |
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
-| Print | Uploads the G-code, calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
+| Print | Uploads the sliced project as a `.gcode.3mf` (a plain file as `.gcode`), calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
 | File browser, thumbnails and downloads | Yes, through the Cloud's file routes ([The Storage tab](#the-storage-tab)) |
 | Making and removing folders, moving and renaming files | No; the *Storage* tab offers them on the LAN only |

@@ -299,7 +299,7 @@ public:
     // settles as a failure, so the GUI stops claiming the job was sent.
     void set_on_job_error_fn(OnCloudJobErrorFn fn);
 
-    // Uploads the G-code through the Cloud and returns the job id a later
+    // Uploads the print file through the Cloud and returns the job id a later
     // start_cloud_print_job() starts. Uses the pre-signed PUT, and the single-request
     // POST when the Cloud answers that pre-signed uploads are unavailable. The fallback
     // names the stored object from the local file's base name; the caller still passes
@@ -594,9 +594,9 @@ private:
     // of the code. Returns false and leaves `error` alone when the body has no numeric OPCP code.
     static bool parse_cloud_request_error(const std::string& body, CloudRequestError* error);
     // The filename sent to the single-request upload route: the local file's base name, bounded
-    // to the 160-character limit and carrying a .gcode suffix as the route expects.
+    // to the 160-character limit and carrying a .gcode or .gcode.3mf suffix.
     static std::string cloud_upload_filename(const std::string& local_gcode_path);
-    // The fallback route: one POST with the raw G-code, storing the job without starting it.
+    // The fallback route: one POST with the raw file, storing the job without starting it.
     // A later start_cloud_print_job() dispatches it like a pre-signed upload.
     int upload_gcode_single_request(const std::string& dev_id,
                                     const std::string& local_gcode_path,

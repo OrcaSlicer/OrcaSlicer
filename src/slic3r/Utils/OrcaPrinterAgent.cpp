@@ -146,21 +146,6 @@ bool command_supported(const OrcaDeviceCapabilities& capabilities, const std::st
     return true;
 }
 
-// params.filename is normally the exported .3mf archive; the sliced G-code sits
-// beside it with the same stem (".12345.0.3mf" -> ".12345.0.gcode"). params.dst_file,
-// when set, already points straight at a file (the "print a file already on the
-// card" flow), so it wins.
-std::string resolve_local_gcode_path(const PrintParams& params)
-{
-    if (!params.dst_file.empty())
-        return params.dst_file;
-
-    std::string path = params.filename;
-    if (boost::iends_with(path, ".3mf"))
-        path.replace(path.size() - 4, 4, ".gcode");
-    return path;
-}
-
 // A stored name from the project's name, or else the local file's, ending in `ending`. A printer may
 // refuse a name with whitespace, ';', '#', '*' or '\', and '/' would make a folder, so each becomes '_'
 // (OPCP 07, Upload name). Must be a pure function of params, so that an upload and its start agree.
@@ -183,18 +168,15 @@ std::string stored_name(const PrintParams& params, const std::string& local_path
     return name + ending;
 }
 
-// The G-code name the Cloud's print route stores a job under: the plate's G-code, as `.gcode`.
-std::string remote_gcode_name(const PrintParams& params) { return stored_name(params, resolve_local_gcode_path(params), ".gcode"); }
-
-// The local file a LAN job uploads: the sliced project the print dialog exported for the plate, which
-// the printer stores as a `.gcode.3mf`, or a plain G-code such as the connectivity check's
-// (OPCP 07, File types). params.dst_file names a file already on the printer instead.
+// The local file a job uploads: the sliced project the print dialog exported for the plate, which
+// the printer and the Cloud store as a `.gcode.3mf`, or a plain G-code such as the connectivity
+// check's (OPCP 07, File types). params.dst_file names a file already on the printer instead.
 std::string resolve_local_job_path(const PrintParams& params) { return params.dst_file.empty() ? params.filename : params.dst_file; }
 
 bool is_project_file(const std::string& path) { return boost::iends_with(path, ".3mf"); }
 
-// The name a LAN job is stored as in the `gcodes` root, which its start names: `<name>.gcode.3mf` for a
-// sliced project, `<name>.gcode` for plain G-code.
+// The name a job is stored as, which its start names: `<name>.gcode.3mf` for a sliced project,
+// `<name>.gcode` for plain G-code.
 std::string remote_job_name(const PrintParams& params)
 {
     const std::string local_path = resolve_local_job_path(params);
@@ -2068,9 +2050,9 @@ static void report_cloud_print_error(const OnUpdateStatusFn& update_fn, const Cl
     update_fn(PrintingStageERROR, 0, OrcaCloudPrintError::encode(error.code, error.http_code));
 }
 
-// Uploads the G-code through the Cloud, then asks the Cloud to start it. The Cloud
-// dispatches print.project_file to the printer; a successful /start means the command
-// was accepted, not that the printer has begun printing.
+// Uploads the sliced project (or plain G-code) through the Cloud, then asks the Cloud to
+// start it. The Cloud dispatches print.project_file (or print.gcode_file) to the printer;
+// a successful /start means the command was accepted, not that the printer has begun printing.
 int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     (void) wait_fn;
@@ -2085,7 +2067,7 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
     if (!cloud || params.dev_id.empty())
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
 
-    const std::string local_path = resolve_local_gcode_path(params);
+    const std::string local_path = resolve_local_job_path(params);
     boost::system::error_code ec;
     if (!fs::exists(local_path, ec) || !fs::is_regular_file(local_path, ec)) {
         BOOST_LOG_TRIVIAL(error) << "OrcaPrinterAgent: G-code file does not exist: " << local_path;
@@ -2110,7 +2092,7 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
 
     // Both the pre-signed PUT and the single-request fallback return the job id the
     // Cloud's /start route dispatches. The fallback's stored name is not the name the
-    // printer shows; /start supplies remote_gcode_name() for that.
+    // printer shows; /start supplies remote_job_name() for that.
     std::string       job_id;
     CloudRequestError upload_error;
     int result = cloud->upload_gcode_via_cloud(params.dev_id, local_path, &job_id, update_fn, cancel_fn, &upload_error);
@@ -2126,7 +2108,7 @@ int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn
         update_fn(PrintingStageSending, 0, "Starting print...");
 
     CloudRequestError start_error;
-    result = cloud->start_cloud_print_job(params.dev_id, job_id, remote_gcode_name(params), true, &start_error,
+    result = cloud->start_cloud_print_job(params.dev_id, job_id, remote_job_name(params), true, &start_error,
                                           filament_mapping);
     if (result != BAMBU_NETWORK_SUCCESS) {
         report_cloud_print_error(update_fn, start_error);
