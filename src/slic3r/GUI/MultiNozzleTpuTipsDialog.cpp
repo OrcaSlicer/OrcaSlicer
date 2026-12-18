@@ -34,7 +34,7 @@
 #include "FilamentMapPanel.hpp"
 #include <boost/filesystem.hpp>
 #include "Widgets/Button.hpp"
-#include "Widgets/CheckBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/StateColor.hpp"
 
@@ -149,7 +149,7 @@ MultiNozzleTpuTipsDialog::MultiNozzleTpuTipsDialog(wxWindow *parent)
     main_sizer->Add(title_row, 0, wxLEFT | wxRIGHT, padding);
 
     m_tips_text = _L(
-        "• First time printing with TPU ? We strongly recommend reading the official guide first to avoid clogs or feeding failures.\n"
+        "• First time printing with TPU? We strongly recommend reading the official guide first to avoid clogs or feeding failures.\n"
         "• If you are using 2.85 mm TPU, make sure a TPU285 nozzle is installed and the device information has been synced.");
     // Indent bullets so they line up with the notice text, past the warning icon.
     auto *tips_row = new wxBoxSizer(wxHORIZONTAL);
@@ -160,16 +160,11 @@ MultiNozzleTpuTipsDialog::MultiNozzleTpuTipsDialog(wxWindow *parent)
     main_sizer->AddSpacer(FromDIP(8));
     main_sizer->Add(tips_row, 0, wxEXPAND | wxLEFT | wxRIGHT, padding);
 
-    auto *check_sizer    = new wxBoxSizer(wxHORIZONTAL);
-    m_dont_show_checkbox = new ::CheckBox(this);
+    m_dont_show_checkbox = new LabeledCheckBox(this, _L("Don't show this again"));
+    m_dont_show_checkbox->SetFont(Label::Body_14);
+    m_dont_show_checkbox->SetForegroundColour(TextPrimaryColor);
     m_dont_show_checkbox->SetValue(false);
-    check_sizer->Add(m_dont_show_checkbox, 0, wxALIGN_CENTER_VERTICAL);
-
-    auto *dont_show_text = new Label(this, Label::Body_14, _L("Don't show this again"));
-    dont_show_text->SetForegroundColour(TextPrimaryColor);
-    dont_show_text->Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent &) { m_dont_show_checkbox->SetValue(!m_dont_show_checkbox->GetValue()); });
-    check_sizer->Add(dont_show_text, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(6));
-    main_sizer->Add(check_sizer, 0, wxLEFT | wxRIGHT | wxTOP, padding);
+    main_sizer->Add(m_dont_show_checkbox, 0, wxLEFT | wxRIGHT | wxTOP, padding);
 
     auto *btn_sizer = new wxBoxSizer(wxHORIZONTAL);
     if (!TPU_GUIDE_URL.empty()) {

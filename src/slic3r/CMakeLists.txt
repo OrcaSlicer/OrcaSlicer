@@ -10,8 +10,6 @@ set(SLIC3R_GUI_SOURCES
     GUI/ExtruderPanel.hpp
     GUI/ExtruderPanelGroup.cpp
     GUI/ExtruderPanelGroup.hpp
-    GUI/Widgets/NozzleDetailPopup.cpp
-    GUI/Widgets/NozzleDetailPopup.hpp
     GUI/Widgets/NozzleAmsRow.cpp
     GUI/Widgets/NozzleAmsRow.hpp
     GUI/Widgets/NozzleSettingsCardDialog.cpp
