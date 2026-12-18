@@ -13,6 +13,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
 #include <glad/gl.h>
+#include <imgui/imgui_internal.h> // ImGuiItemFlags_Disabled; imgui 1.83 has no BeginDisabled()
 
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Camera.hpp"
@@ -89,6 +90,8 @@ void GLGizmoPainterBase::data_changed(bool is_serializing)
     {
         //BBS: add logic to distinguish the first_time_update and later_update
         update_from_model_object(!m_schedule_update);
+        // The parts are renumbered, so an anchor taken before this points into a different mesh now.
+        m_line_anchor.clear();
 
         m_old_mo_id = mo->id();
         m_old_volumes_size = mo->volumes.size();
@@ -234,12 +237,33 @@ bool GLGizmoPainterBase::render_follows_cursor() const
 // ORCA: Free / Vertical / Horizontal switch constraining brush strokes, shared by the painter gizmos.
 // A gizmo can leave out the Vertical or the Horizontal option. A hidden option is also switched off,
 // so that a constraint the user cannot see in the switch never stays active.
+bool GLGizmoPainterBase::supports_line_painting() const
+{
+    // Only a cursor with a radius can sweep a segment; the fills and the pointer have none.
+    if (m_tool_type != ToolType::BRUSH
+     || (m_cursor_type != TriangleSelector::CursorType::CIRCLE
+      && m_cursor_type != TriangleSelector::CursorType::SPHERE))
+        return false;
+
+    //ORCA: touchpad navigation orbits the camera on Alt + move (GLCanvas3D::is_camera_rotate), so on
+    //      that setting Alt is the camera's and a click made while orbiting must stay a plain dab.
+    return !wxGetApp().app_config->get_bool("camera_navigation_style");
+}
+
 void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bool show_horizontal)
 {
     m_vertical_only   = m_vertical_only   && show_vertical;
     m_horizontal_only = m_horizontal_only && show_horizontal;
     if (!show_vertical && !show_horizontal)
         return; // only Free is left, so there is nothing to choose
+
+    //ORCA: Alt sets the stroke direction itself by painting a straight segment between clicks, so
+    //      the switch is greyed out while it is held rather than silently having no effect.
+    const bool alt_overrides = ImGui::GetIO().KeyAlt && this->supports_line_painting();
+    if (alt_overrides) {
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * 0.5f);
+    }
 
     // Free is first and Horizontal is last, which puts Vertical at 1 whenever it is shown.
     std::vector<std::string> labels = { _u8L_CONTEXT("Free", "Paint stroke direction") };
@@ -260,14 +284,21 @@ void GLGizmoPainterBase::render_ortho_switch(float scale, bool show_vertical, bo
         m_vertical_only   = ortho_mode == vertical_idx;
         m_horizontal_only = ortho_mode == horizontal_idx;
     }
-    if (ImGui::IsItemHovered()) {
+    // AllowWhenDisabled: a disabled item never reports as hovered, which would hide the tip above.
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         std::string          tip =         _u8L("Free: paint in any direction.");
         if (show_vertical)   tip += "\n" + _u8L("Vertical: keep the stroke on a vertical line.");
         if (show_horizontal) tip += "\n" + _u8L("Horizontal: keep the stroke on a horizontal line.");
+        //ORCA: name the reason the switch is greyed out, which is the moment the tip is most wanted.
+        if (alt_overrides)   tip += "\n" + _u8L("Alt is held: clicks paint a straight line, which sets its own direction.");
         m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
     }
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
+    if (alt_overrides) {
+        ImGui::PopStyleVar();
+        ImGui::PopItemFlag();
+    }
 }
 
 // ORCA: Connected / Smart / Planar switch of the fill tools. Connected needs bucket fill, so only its gizmo shows it.
@@ -841,6 +872,12 @@ std::vector<GLGizmoPainterBase::ProjectedHeightRange> GLGizmoPainterBase::get_pr
 bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mouse_position, bool shift_down, bool alt_down, bool control_down)
 {
     Vec2d _mouse_position = mouse_position;
+
+    //ORCA: releasing Alt ends a line chain. Moving carries the live modifier state and arrives on
+    //      every mouse move, which is the only signal a painter gets that the key went up:
+    //      SLAGizmoEventType::AltUp is dispatched to BrimEars alone.
+    if (action == SLAGizmoEventType::Moving && !alt_down)
+        m_line_anchor.clear();
     if (action == SLAGizmoEventType::MouseWheelUp
      || action == SLAGizmoEventType::MouseWheelDown) {
         if (control_down) {
@@ -908,6 +945,20 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
 
         if (m_triangle_selectors.empty())
             return false;
+
+        //ORCA: Alt chains straight segments between clicks of the LEFT button, and while it is held
+        //      only the clicks paint: a drag would lay a freehand stroke over the segments, so it is
+        //      consumed, which also keeps it from rotating the scene mid-chain. on_mouse() hard-codes
+        //      the modifiers of RightDown, so a right press cannot carry Alt and right-button
+        //      painting is left alone; the drag suppression has to agree with that, or holding Alt
+        //      while right-dragging would swallow the stroke after its first dab.
+        const bool left_button   = action == SLAGizmoEventType::LeftDown
+                                || (action == SLAGizmoEventType::Dragging && m_button_down == Button::Left);
+        const bool line_painting = alt_down && left_button && this->supports_line_painting();
+        if (!alt_down && left_button)
+            m_line_anchor.clear();
+        if (line_painting && action == SLAGizmoEventType::Dragging)
+            return true;
 
         EnforcerBlockerType new_state = EnforcerBlockerType::NONE;
         // BBS
@@ -1016,8 +1067,13 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
 
             // In case we have no valid hit, we can return. The event will be stopped when
             // dragging while painting (to prevent scene rotations and moving the object)
-            if (mesh_idx == -1)
+            if (mesh_idx == -1) {
+                //ORCA: a click off the model ends the chain, so the usual "click away to cancel"
+                //      reflex cannot leave it armed to stripe across the part on the next click.
+                if (line_painting)
+                    m_line_anchor.clear();
                 return dragging_while_painting;
+            }
 
             const Transform3d &trafo_matrix               = trafo_matrices[mesh_idx];
             const Transform3d &trafo_matrix_not_translate = trafo_matrices_not_translate[mesh_idx];
@@ -1055,7 +1111,23 @@ bool GLGizmoPainterBase::gizmo_event(SLAGizmoEventType action, const Vec2d& mous
             } else if (m_tool_type == ToolType::BRUSH) {
                 assert(m_cursor_type == TriangleSelector::CursorType::CIRCLE || m_cursor_type == TriangleSelector::CursorType::SPHERE);
 
-                if (projected_mouse_positions.size() == 1) {
+                if (line_painting) {
+                    //ORCA: join the previous click to this one, then take this one as the anchor. The
+                    //      first click of a chain, and any click landing on a different part, has
+                    //      nothing to join and paints a single dab. select_patch() is seeded with the
+                    //      facet under THIS click, which was raycast in this event: the anchor's own
+                    //      facet may since have been split by the painting and no longer be the
+                    //      triangle it was. The cursor spans both ends either way.
+                    const ProjectedMousePosition &position = projected_mouse_positions.front();
+                    const bool joins_anchor = m_line_anchor.is_set() && m_line_anchor.mesh_idx == mesh_idx;
+                    std::unique_ptr<TriangleSelector::Cursor> cursor = joins_anchor ?
+                        TriangleSelector::DoublePointCursor::cursor_factory(m_line_anchor.mesh_hit, position.mesh_hit, camera_pos, m_cursor_radius, m_cursor_type, trafo_matrix, clp) :
+                        TriangleSelector::SinglePointCursor::cursor_factory(position.mesh_hit, camera_pos, m_cursor_radius, m_cursor_type, trafo_matrix, clp);
+                    m_triangle_selectors[mesh_idx]->select_patch(int(position.facet_idx), std::move(cursor), new_state, trafo_matrix_not_translate,
+                                                                 m_triangle_splitting_enabled, m_paint_on_overhangs_only ? get_highlight_angle_limit_deg() : 0.f, get_tilt_up_direction());
+                    m_line_anchor.mesh_idx = mesh_idx;
+                    m_line_anchor.mesh_hit = position.mesh_hit;
+                } else if (projected_mouse_positions.size() == 1) {
                     const ProjectedMousePosition             &first_position = projected_mouse_positions.front();
                     std::unique_ptr<TriangleSelector::Cursor> cursor         = TriangleSelector::SinglePointCursor::cursor_factory(first_position.mesh_hit,
                                                                                                                                    camera_pos, m_cursor_radius,
@@ -1357,6 +1429,7 @@ void GLGizmoPainterBase::on_set_state()
         // first move would end it as if released and the first press would paint a line from its last position.
         m_button_down      = Button::None;
         m_last_mouse_click = Vec2d::Zero();
+        m_line_anchor.clear();
 
         //Camera& camera = wxGetApp().plater()->get_camera();
         //camera.look_at(camera.get_position(), m_previous_target, Vec3d::UnitZ());

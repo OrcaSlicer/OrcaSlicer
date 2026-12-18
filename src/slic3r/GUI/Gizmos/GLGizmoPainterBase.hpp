@@ -340,6 +340,26 @@ protected:
     void render_fill_mode_switch(float scale, bool show_connected = false); // ORCA
     void render_planar_fill_options(const wxString& label, float sliders_left_width, float drag_left_width, float sliders_width, float slider_icon_width); // ORCA
 
+    //ORCA: Alt turns the circle and sphere brushes into straight-line painting. Each click paints a
+    //      segment running from the previous click, so holding Alt and clicking chains a polyline.
+    //      The anchor is a point in MESH coordinates, not a screen position: rotating or zooming the
+    //      view between two clicks has to leave it on the same place on the model. It deliberately
+    //      does not keep the facet index that was under it, which painting can invalidate by
+    //      splitting that triangle; the position stays valid because splitting does not move vertices.
+    struct LinePaintAnchor
+    {
+        int   mesh_idx = -1;
+        Vec3f mesh_hit = Vec3f::Zero();
+
+        bool is_set() const { return mesh_idx != -1; }
+        void clear() { *this = LinePaintAnchor(); }
+    };
+    LinePaintAnchor m_line_anchor;
+
+    // Whether Alt can mean "line" right now. Only the two brush cursors with a radius can sweep a
+    // segment, and touchpad navigation has its own claim on the key, so this is not a pure tool test.
+    bool supports_line_painting() const;
+
     // It stores the value of the previous mesh_id to which the seed fill was applied.
     // It is used to detect when the mouse has moved from one volume to another one.
     int      m_seed_fill_last_mesh_id     = -1;
