@@ -12,9 +12,11 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CurveModel.hpp"
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/GCode/PchipInterpolatorHelper.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/format.hpp"
 
 namespace Slic3r {
@@ -308,6 +310,41 @@ std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>
                  (unit == OverhangSpeedUnit::Percent ? "%" : "");
     }
     return value;
+}
+
+double overhang_contour_error(double resolution, bool arachne, double wall_maximum_deviation)
+{
+    return (arachne ? std::max(resolution, wall_maximum_deviation) : resolution) + 0.0025;
+}
+
+double overhang_speed_supported_limit(const DynamicPrintConfig& config, double nozzle_diameter)
+{
+    const double error = overhang_contour_error(
+        config.opt_float("resolution"),
+        config.opt_enum<PerimeterGeneratorType>("wall_generator") == PerimeterGeneratorType::Arachne,
+        config.opt_float("wall_maximum_deviation"));
+    // As PrintRegion::flow() sizes an outer wall.
+    const auto* width = config.option<ConfigOptionFloatOrPercent>("outer_wall_line_width");
+    if (width->value == 0.)
+        width = config.option<ConfigOptionFloatOrPercent>("line_width");
+    const double line_width = !width->percent && width->value <= 0. ?
+                                  Flow::auto_extrusion_width(frExternalPerimeter, float(nozzle_diameter)) :
+                                  width->get_abs_value(nozzle_diameter);
+    return line_width > 0. ? 100. * error / line_width : 0.;
+}
+
+std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, size_t column, double supported_limit)
+{
+    // As GCode.cpp reads them for a wall printed with this nozzle variant.
+    const std::array<const char*, 5> keys{"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed",
+                                          "overhang_3_4_speed", "overhang_4_4_speed"};
+    std::array<FloatOrPercent, 5> speeds;
+    for (size_t i = 0; i < keys.size(); ++i)
+        speeds[i] = config.option<ConfigOptionFloatsOrPercentsNullable>(keys[i])->get_at(column);
+    return overhang_speed_curve_from_ranges(
+        speeds, config.option<ConfigOptionFloatsNullable>("bridge_speed")->get_at(column),
+        config.option<ConfigOptionBoolsNullable>("slowdown_for_curled_perimeters")->get_at(column) != 0,
+        config.option<ConfigOptionFloatsNullable>("outer_wall_speed")->get_at(column), supported_limit);
 }
 
 OverhangSpeedModel::OverhangSpeedModel(const std::string& value, double wall_speed, std::string defaults)
