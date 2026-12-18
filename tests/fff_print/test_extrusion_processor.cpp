@@ -2157,6 +2157,9 @@ TEST_CASE("Fitted arc overhang profiles round trip without changing printer comm
         });
         REQUIRE(marker_count > 0);
         GCodeProcessor imported;
+        // Orca: Read the file in the print's tags, as the G-code viewer starts from the selected printer's;
+        // the file's empty printer_model leaves them.
+        imported.set_machine(print.machine());
         imported.process_file(file.string());
         REQUIRE(imported.get_result().has_overhang_metadata);
         std::vector<std::pair<float, float>> generated_metadata;
@@ -2365,6 +2368,9 @@ TEST_CASE("Overhang reference spacing follows variable layer heights", "[Extrusi
     // Orca: Reopening the final file takes the producer-aware parser path, unlike live preview.
     // Both paths must preserve the same per-extrusion metadata on adaptive layers.
     GCodeProcessor imported;
+    // Orca: Read the file in the print's tags, as the G-code viewer starts from the selected printer's;
+    // the file's empty printer_model leaves them.
+    imported.set_machine(print.machine());
     imported.process_file(file.string());
     CHECK(imported.get_result().has_overhang_metadata == enabled);
     std::vector<std::pair<float, float>> generated_metadata;
