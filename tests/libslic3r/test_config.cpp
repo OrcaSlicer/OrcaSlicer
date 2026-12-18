@@ -2203,6 +2203,47 @@ TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yield
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
 }
 
+TEST_CASE("The automatic modes start a filament on an extruder its filament_printable allows", "[Config]")
+{
+    PrintConfig config;
+    config.nozzle_diameter.values = {0.4, 0.6};
+    config.filament_map.values    = {2, 1};
+    // Filament 1 may print only on the first extruder, filament 2 only on the second.
+    config.filament_printable.values = {1, 2};
+
+    SECTION("an automatic mode moves each filament to the extruder it allows") {
+        config.filament_map_mode.value = fmmAutoForFlush;
+        CHECK(starting_filament_map(config) == std::vector<int>{1, 2});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.4, 1e-9));
+        CHECK_THAT(nozzle_diameter_for_filament(config, 2, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+    SECTION("Manual keeps the map") {
+        config.filament_map_mode.value = fmmManual;
+        CHECK(starting_filament_map(config) == std::vector<int>{2, 1});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+}
+
+TEST_CASE("A filament moved off a barred extruder starts on one with its nozzle diameter when there is one", "[Config]")
+{
+    PrintConfig config;
+    config.filament_map_mode.value = fmmAutoForFlush;
+    config.filament_map.values     = {1};
+
+    SECTION("an allowed extruder with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4, 0.6, 0.6};
+        // Extruders 2 to 4.
+        config.filament_printable.values = {0b1110};
+        CHECK(starting_extruder_for_filament(config, 1) == 3);
+    }
+    SECTION("none with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4};
+        // Extruder 2.
+        config.filament_printable.values = {0b10};
+        CHECK(starting_extruder_for_filament(config, 1) == 2);
+    }
+}
+
 TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layout had", "[Config][FlushMatrix]")
 {
     DynamicPrintConfig config;
