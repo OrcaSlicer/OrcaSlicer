@@ -6958,9 +6958,10 @@ void GLGizmoTextureDisplacement::render_debug_stage_panel(ModelVolume *mv)
             const std::string topo = _u8L("Open edges") + ": " + std::to_string(st.open_edges) + "   " +
                                      _u8L("Non-manifold") + ": " + std::to_string(st.non_manifold_edges) +
                                      "   " + _u8L("Degenerate") + ": " + std::to_string(st.degenerate);
-            m_imgui->text(topo);
             if (st.open_edges > 0 || st.non_manifold_edges > 0)
-                m_warnings.push_back(st.name + ": " + topo);
+                m_imgui->warning_text(from_u8(topo));
+            else
+                m_imgui->text(topo);
         }
     }
 
@@ -7122,7 +7123,6 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
     ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
     GizmoImguiBegin(get_name(), flags);
-    m_warnings.clear();
     // Where this frame's tooltips place themselves (see panel_tooltip()). The size is last frame's -
     // this window auto-resizes, so its height is only known once its content has been laid out - which
     // is close enough for a tooltip that needs a frame of hovering to appear in the first place.
@@ -8954,6 +8954,7 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
         }
 
         // The warnings are found here rather than beside the controls they are about
+        std::vector<std::string> warnings;
         if (mv != nullptr) {
             // Read from the model again: a layer may have been removed or moved since the cards were drawn.
             std::vector<const TextureDisplacementLayer *> layers;
@@ -8961,11 +8962,12 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                 layers.push_back(&l);
             std::sort(layers.begin(), layers.end(), [](const auto *a, const auto *b) { return a->slot < b->slot; });
             for (const TextureDisplacementLayer *l : layers)
-                if (l->midlevel > 0.f && l->depth_mm > 1.f) {
+                // only for a layer the bake will use: an unpainted one is skipped, as the note above says
+                if (l->midlevel > 0.f && l->depth_mm > 1.f && slot_painted(l->slot)) {
                     std::string title = Slic3r::format(_u8L("Layer %1%"), l->slot + 1);
                     if (!l->name.empty())
                         title += " - " + l->name;
-                    m_warnings.push_back(title + "\n" + _u8L("Deep inward displacement may self-intersect."));
+                    warnings.push_back(title + "\n" + _u8L("Deep inward displacement may self-intersect."));
                 }
         }
         if (v2) {
@@ -8988,23 +8990,24 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
                     return n >= 1000000 ? Slic3r::format("%1$.1f M", double(n) / 1000000.) :
                                           Slic3r::format("%1% k", (n + 500) / 1000);
                 };
-                m_warnings.push_back(Slic3r::format(_u8L("Needs about %1% triangles, budget %2% - the bake "
+                warnings.push_back(Slic3r::format(_u8L("Needs about %1% triangles, budget %2% - the bake "
                                                          "will simplify back down and lose detail."),
                                                     count(needed), count(budget)));
             }
         }
 
-        if (!m_warnings.empty()) {
+        if (!warnings.empty()) {
             ImGui::Separator();
-            const auto warning_rows = [this, x0, panel_w]() {
-                for (const std::string &warning : m_warnings)
+            const auto warning_rows = [this, &warnings, x0, panel_w]() {
+                for (const std::string &warning : warnings)
                     GLGizmoUtils::render_warning_text(m_parent, warning, x0 + panel_w - ImGui::GetCursorPosX());
             };
-            if (m_warnings.size() > 2) {
+            if (warnings.size() > 2) {
                 GLGizmoUtils::render_warning_row(m_parent);
                 ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0); // the rows keep the left edge of the title's
-                const bool open = ImGui::TreeNodeEx((_u8L("Warnings") + " (" + std::to_string(m_warnings.size()) + ")###td_warnings").c_str(),
-                                                    ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_FramePadding);
+                const bool open = ImGui::TreeNodeEx((_u8L("Warnings") + " (" + std::to_string(warnings.size()) + ")###td_warnings").c_str(),
+                                                    ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_FramePadding |
+                                                        ImGuiTreeNodeFlags_DefaultOpen);
                 if (open) {
                     warning_rows();
                     ImGui::TreePop();

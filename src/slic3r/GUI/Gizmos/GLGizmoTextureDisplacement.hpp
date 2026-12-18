@@ -1218,8 +1218,6 @@ private:
     // as its content, capped so the footer still fits above the bottom of the canvas.
     float m_panel_body_h   = 0.f;
     float m_panel_footer_h = 0.f;
-    // Warnings found while this frame's panel is laid out, drawn together at the bottom of the footer.
-    std::vector<std::string> m_warnings;
 
     // See the "Adjust Texture" block of private methods above.
     bool  m_adjust_texture_mode      = false;

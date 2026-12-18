@@ -307,10 +307,9 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
             wxGetApp().params_panel()->notify_object_config_changed();
             wxGetApp().params_panel()->switch_to_object();
-            // Jump only when the option is found in the object's settings: jump_to_option() would
-            // otherwise fall back to the global process settings, which were not changed.
-            if (!focus_key.empty() && get_tab_for_option(focus_key, Preset::TYPE_PRINT) == wxGetApp().get_model_tab())
-                wxGetApp().sidebar().jump_to_option(focus_key, Preset::TYPE_PRINT, L"");
+            if (!focus_key.empty())
+                if (Tab* tab = get_tab_for_option(focus_key, Preset::TYPE_PRINT); tab == wxGetApp().get_model_tab())
+                    tab->activate_option(focus_key, "");
 
             // Only the config changed, so the object and the scene stay untouched.
             wxGetApp().plater()->schedule_background_process();
