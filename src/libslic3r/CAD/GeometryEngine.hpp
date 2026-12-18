@@ -7,6 +7,7 @@
 #include <GeomAbs_SurfaceType.hxx>
 #include <TopoDS_Shape.hxx>
 #include <array>
+#include <cstddef>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Edge.hxx>
 #include <vector>
