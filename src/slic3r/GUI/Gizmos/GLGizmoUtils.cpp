@@ -8,7 +8,6 @@
 #include <utility>
 #include <imgui.h>
 #include <algorithm>
-#include <memory>
 #include <string_view>
 #include <cstddef>
 #include <wx/app.h>
@@ -19,8 +18,8 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
 #include "slic3r/GUI/ParamsPanel.hpp"
-#include "slic3r/GUI/Tab.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 #ifdef WIN32
 #include <wx/msw/winundef.h>
@@ -139,7 +138,7 @@ namespace Slic3r::GUI::GLGizmoUtils {
         return clicked;
     }
 
-    bool render_warning_row(const GLCanvas3D& canvas, float scale, float content_height)
+    bool render_warning_row(const GLCanvas3D& canvas, float content_height)
     {
         const ImGuiStyle& style     = ImGui::GetStyle();
         ImGuiWindow*      window    = ImGui::GetCurrentWindow();
@@ -158,7 +157,7 @@ namespace Slic3r::GUI::GLGizmoUtils {
         col.w      = 0.1f;
 
         dl->PushClipRect(band_min, band_max, false);
-        dl->AddRectFilled(band_min, band_max, ImGui::GetColorU32(col), 4.f * scale);
+        dl->AddRectFilled(band_min, band_max, ImGui::GetColorU32(col), icon_h * 0.25f);
         dl->PopClipRect();
 
         // icon, centred in the row
@@ -174,6 +173,27 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
         // clip = false: the band reaches into the window padding, outside the normal clip rect
         return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(band_min, band_max, false);
+    }
+
+    void render_warning_text(const GLCanvas3D& canvas, const std::string& text, float wrap_width)
+    {
+        // the text starts after the icon
+        const float text_wrap = wrap_width > 0.f
+            ? std::max(1.f, wrap_width - ImGui::GetTextLineHeight() - ImGui::GetStyle().ItemSpacing.x)
+            : -1.f;
+
+        render_warning_row(canvas, ImGui::CalcTextSize(text.c_str(), nullptr, false, text_wrap).y);
+
+        if (text_wrap > 0.f)
+            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + text_wrap);
+        ImGui::TextUnformatted(text.c_str());
+        if (text_wrap > 0.f)
+            ImGui::PopTextWrapPos();
+    }
+
+    void render_warning_text(const GLCanvas3D& canvas, const wxString& text, float wrap_width)
+    {
+        render_warning_text(canvas, std::string(text.utf8_str().data()), wrap_width);
     }
 
     void begin_right_aligned_buttons(const std::vector<wxString>& labels)
@@ -249,37 +269,37 @@ namespace Slic3r::GUI::GLGizmoUtils {
         ImGui::PopStyleColor(3);
     }
 
-    void set_object_options_and_show(ModelObject* mo, const ObjectOptions& options, const std::string& snapshot_name)
+    void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options,
+                                     const std::string& focus_key, const std::string& snapshot_name)
     {
-        if (options.empty())
+        if (mo == nullptr || options.empty())
             return;
-        wxGetApp().CallAfter([mo, options, snapshot_name]() {
+        // Deferred: this is called while the gizmo's window is being drawn.
+        wxGetApp().CallAfter([id = mo->id(), options, focus_key, snapshot_name]() {
             const ModelObjectPtrs& objs = wxGetApp().model().objects;
-            if (std::find(objs.begin(), objs.end(), mo) == objs.end())
+            const auto it = std::find_if(objs.begin(), objs.end(), [id](const ModelObject* o) { return o->id() == id; });
+            if (it == objs.end())
                 return;
+            ModelObject* mo = *it;
 
+            {
+                Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name);
+                mo->config.apply(options);
+            }
+
+            // The selection is left as it is: selecting the object's row would select all of its
+            // instances, and the gizmo needs a single one.
             ObjectList* list = wxGetApp().obj_list();
-            list->select_item(ObjectVolumeID{mo, nullptr});
-
-            Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name);
-            for (const auto& [key, value] : options)
-                mo->config.set_key_value(key, value->clone());
-
             list->object_config_options_changed({mo, nullptr});
             list->update_and_show_object_settings_item();
             wxGetApp().params_panel()->notify_object_config_changed();
             wxGetApp().params_panel()->switch_to_object();
-            if (Tab* tab = wxGetApp().get_model_tab())
-                tab->activate_option(options.front().first, "");
+            if (!focus_key.empty())
+                wxGetApp().sidebar().jump_to_option(focus_key, Preset::TYPE_PRINT, L"");
 
-            wxGetApp().plater()->changed_object(*mo);
+            // Only the config changed, so the object and the scene stay untouched.
+            wxGetApp().plater()->schedule_background_process();
         });
-    }
-
-    void set_object_option_and_show(ModelObject* mo, const std::string& opt_key,
-                                    std::shared_ptr<ConfigOption> value, const std::string& snapshot_name)
-    {
-        set_object_options_and_show(mo, {{opt_key, std::move(value)}}, snapshot_name);
     }
 
 } // namespace Slic3r::GUI::GLGizmoUtils

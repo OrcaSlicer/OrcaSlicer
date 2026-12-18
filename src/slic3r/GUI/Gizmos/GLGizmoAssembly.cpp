@@ -159,11 +159,7 @@ void GLGizmoAssembly::render_input_window_warning(bool same_model_object)
         ImGui::Separator();
     }
 
-    auto warning_row = [this](const wxString& label) {
-        const std::string text = label.utf8_str().data();
-        GLGizmoUtils::render_warning_row(m_parent, m_parent.get_scale(), ImGui::CalcTextSize(text.c_str()).y);
-        m_imgui->text(text);
-    };
+    auto warning_row = [this](const wxString& label) { GLGizmoUtils::render_warning_text(m_parent, label); };
 
     if (same_mesh_warning) {
         warning_row(_L("Warning: please select two different meshes."));

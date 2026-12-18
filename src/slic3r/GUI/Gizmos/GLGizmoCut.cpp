@@ -3222,11 +3222,7 @@ void GLGizmoCut3D::render_input_window_warning() const
         ImGui::Separator();
     }
 
-    auto warning_row = [this](const wxString& label) {
-        const std::string text = label.utf8_str().data();
-        GLGizmoUtils::render_warning_row(m_parent, m_parent.get_scale(), ImGui::CalcTextSize(text.c_str()).y);
-        m_imgui->text(text);
-    };
+    auto warning_row = [this](const wxString& label) { GLGizmoUtils::render_warning_text(m_parent, label); };
 
     if (invalid_connector_warning) {
         wxString out = _L("Invalid connectors detected") + ":";

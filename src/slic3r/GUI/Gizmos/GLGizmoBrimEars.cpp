@@ -787,19 +787,18 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
         float parent_width = ImGui::GetContentRegionAvail().x;
 
         if (brim_not_painted) {
-            if (GLGizmoUtils::render_warning_row(m_parent, f_scale))
+            if (GLGizmoUtils::render_warning_row(m_parent))
                 m_imgui->tooltip(
                     _L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!") + "\n" +
-                    _u8L("Set the brim type of this object to \"painted\"")
+                    _L("Set the brim type of this object to \"painted\"")
                , ImGui::GetFontSize() * 20.0f);
 
             GLGizmoUtils::push_warning_button_style();
-            if (m_imgui->button(_L("Enable")))
-                GLGizmoUtils::set_object_option_and_show(mo,
-                    "brim_type",
-                    std::make_shared<ConfigOptionEnum<BrimType>>(btPainted),
-                    _u8L("Set brim type to painted")
-                );
+            if (m_imgui->button(_L("Enable"))) {
+                DynamicPrintConfig options;
+                options.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
+                GLGizmoUtils::set_object_options_and_show(mo, options, "brim_type", _u8L("Set brim type to painted"));
+            }
             GLGizmoUtils::pop_warning_button_style();
             m_imgui->record_named_item("Set brim type to painted", "button");
             ImGui::SameLine();
@@ -807,10 +806,9 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
         }
 
         if (has_invalid_ears) {
-            GLGizmoUtils::render_warning_row(m_parent, f_scale);
             const int n_invalid = int(m_single_brim.size());
             wxString out = wxString::Format(_L_PLURAL("%d invalid brim ear", "%d invalid brim ears", n_invalid), n_invalid);
-            m_imgui->text_wrapped(out, parent_width);
+            GLGizmoUtils::render_warning_text(m_parent, out, parent_width);
         }
     }
 

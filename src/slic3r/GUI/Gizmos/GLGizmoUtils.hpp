@@ -7,11 +7,10 @@
 #include <string>
 #include <wx/string.h>
 #include "imgui.h"
-#include <memory>
 
 namespace Slic3r {
 class ModelObject;
-class ConfigOption;
+class DynamicPrintConfig;
 }
 
 namespace Slic3r::GUI {
@@ -31,8 +30,13 @@ namespace GLGizmoUtils {
     bool render_wiki_guide_button(const GLCanvas3D& canvas, float scale, const char* url = "");
     bool render_video_guide_button(const GLCanvas3D& canvas, float scale, const char* url = "");
 
+    // Draws the band and the icon of a warning row and leaves the cursor after the icon, on the same line.
+    // content_height is the height of what follows, when it is taller than one frame.
     // Returns true when the mouse is over the row's band.
-    bool render_warning_row(const GLCanvas3D& canvas, float scale, float content_height = 0.f);
+    bool render_warning_row(const GLCanvas3D& canvas, float content_height = 0.f);
+    // A warning row holding only text. wrap_width is the width of the whole row, 0 for no wrapping.
+    void render_warning_text(const GLCanvas3D& canvas, const std::string& text, float wrap_width = 0.f);
+    void render_warning_text(const GLCanvas3D& canvas, const wxString& text, float wrap_width = 0.f);
 	
 	// Sets up ImGui to render buttons that are right-aligned within the current window, using the provided labels to calculate spacing.
 	void begin_right_aligned_buttons(const std::vector<wxString>& labels);
@@ -46,13 +50,10 @@ namespace GLGizmoUtils {
 
     bool toolbar_circular_button(ImTextureID textureID, const char* id, float scale);
 
-    using ObjectOptions = std::vector<std::pair<std::string, std::shared_ptr<ConfigOption>>>;
-
-    // Sets options on the object's own config, selects the object, switches the sidebar to object
-    // settings and highlights the first option.
-    void set_object_options_and_show(ModelObject* mo, const ObjectOptions& options, const std::string& snapshot_name);
-    void set_object_option_and_show(ModelObject* mo, const std::string& opt_key,
-                                    std::shared_ptr<ConfigOption> value, const std::string& snapshot_name);
+    // Applies options to the object's own config, switches the sidebar to object settings and
+    // highlights focus_key there. The object is expected to be the selected one.
+    void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options,
+                                     const std::string& focus_key, const std::string& snapshot_name);
 
 } // namespace GLGizmoUtils
 } // namespace Slic3r::GUI

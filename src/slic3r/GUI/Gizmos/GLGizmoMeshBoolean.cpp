@@ -981,13 +981,8 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     if (operate_button(label + "##btn", can_execute()))
         execute();
 
-    if (m_warning != MeshBooleanWarning::None) {
-        const std::string text   = warning_message(m_warning, m_target);
-        const float       wrap_w = wrap_width - ImGui::GetTextLineHeight() - ImGui::GetStyle().ItemSpacing.x;
-
-        GLGizmoUtils::render_warning_row(m_parent, m_parent.get_scale(), ImGui::CalcTextSize(text.c_str(), nullptr, false, wrap_w).y);
-        m_imgui->text_wrapped(text, wrap_w);
-    }
+    if (m_warning != MeshBooleanWarning::None)
+        GLGizmoUtils::render_warning_text(m_parent, warning_message(m_warning, m_target), wrap_width);
 
     float win_w = ImGui::GetWindowWidth();
     if (last_w != win_w || last_y != y) {
