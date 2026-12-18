@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-BVOH @Namma ANA 300XV2",
+  "renamed_from": "Namma N-BVOH @Namma ANA 300V2",
+  "inherits": "fdm_filament_bvoh",
+  "from": "system",
+  "setting_id": "6qGcqmFDUIAka9WE",
+  "filament_id": "OFyWQw0o",
+  "instantiation": "true",
+  "pressure_advance": ["0.015"],
+  "compatible_printers": ["Namma ANA 300X V2 0.8 nozzle"]
+}
