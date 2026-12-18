@@ -1739,6 +1739,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         const bool is_ramming       = (gcodegen.config().single_extruder_multi_material) ||
                                 (!gcodegen.config().single_extruder_multi_material &&
                                  gcodegen.config().filament_multitool_ramming.get_at(gcodegen.get_filament_config_index(tcr.initial_tool)));
+        // Stay retracted for a tool change whose outgoing tool extrudes nothing on the tower before the change retracts it again.
+        const bool unretract_on_arrival = tcr.unretract_on_arrival || tcr.priming || new_extruder_id < 0 || !needs_toolchange;
         // Orca: user-facing override (Printer Settings > Wipe tower > "Tool change on wipe tower").
         // Forces the toolhead to travel over the wipe tower before issuing Tx even on multi-toolhead
         // printers without ramming, where Orca would otherwise emit Tx in place (potentially over the part).
@@ -1771,7 +1773,7 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             if (!tcr.priming && gcodegen.last_pos_defined())
                 gcode += travel_to_tower_gap(gcodegen, gcodegen.last_pos(), start_wipe_pos);
             gcode += gcodegen.travel_to(start_wipe_pos, erMixed, "Travel to a Wipe Tower");
-            gcode += gcodegen.unretract();
+            gcode += unretract_on_arrival ? gcodegen.unretract() : gcodegen.writer().unlift();
         } else {
             // When this is multiextruder printer without any ramming, we can just change
             // the tool without travelling to the tower. The tower entry travel then lives
@@ -1782,7 +1784,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (will_go_down) {
             gcode += gcodegen.writer().retract();
             gcode += gcodegen.writer().travel_to_z(z, "Travel down to the last wipe tower layer.");
-            gcode += gcodegen.writer().unretract();
+            if (unretract_on_arrival)
+                gcode += gcodegen.writer().unretract();
         }
 
         std::string toolchange_gcode_str;
@@ -8442,7 +8445,7 @@ void GCode::append_full_config(const Print &print, std::string &str)
         std::vector<double> temp_flush_volumes_matrix = cfg.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
         auto                temp_filament_color       = cfg.option<ConfigOptionStrings>("filament_colour")->values;
         size_t              heads_count_tmp           = temp_cfg_flush_multiplier.size(),
-               matrix_value_count                     = temp_flush_volumes_matrix.size() / temp_cfg_flush_multiplier.size(),
+               matrix_value_count                     = heads_count_tmp == 0 ? 0 : temp_flush_volumes_matrix.size() / heads_count_tmp,
                filament_count_tmp                     = temp_filament_color.size();
         if (filament_count_tmp * filament_count_tmp * heads_count_tmp == temp_flush_volumes_matrix.size()) {
             for (size_t idx = 0; idx < heads_count_tmp; ++idx) {
