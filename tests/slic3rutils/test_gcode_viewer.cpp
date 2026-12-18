@@ -5,6 +5,7 @@
 
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libvgcode/include/GCodeInputData.hpp"
 #include "libvgcode/include/PathVertex.hpp"
@@ -279,18 +280,19 @@ TEST_CASE("The overhang view value follows the selected unit and is absent witho
 
 namespace {
 
-// The tag family of a processor these tests do not give a machine.
+// The tag family these tests write in, and that of the machine processed() gives its processor.
 constexpr bool bambu_tags = true;
 
-// A comment line holding `tag`, as GCode.cpp writes it for such a processor.
+// A comment line holding `tag`, as GCode.cpp writes it in that family.
 std::string tag_line(Slic3r::GCodeProcessor::ETags tag, const std::string &value)
 {
     return ";" + Slic3r::GCodeProcessor::reserved_tag(tag, bambu_tags) + value + "\n";
 }
 
-// The processor's result for G-code written for the default printer, timed as for an export.
+// The processor's result for G-code written in the `bambu_tags` family, timed as for an export.
 const Slic3r::GCodeProcessorResult &processed(Slic3r::GCodeProcessor &processor, const std::string &gcode)
 {
+    processor.set_machine(Slic3r::Machine::from_bambu_flag(bambu_tags));
     processor.apply_config(Slic3r::FullPrintConfig());
     processor.initialize_result_moves();
     processor.process_buffer(gcode);

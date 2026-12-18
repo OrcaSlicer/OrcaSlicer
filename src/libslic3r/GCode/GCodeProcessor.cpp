@@ -5465,7 +5465,7 @@ void GCodeProcessor::process_G1(const GCodeReader::GCodeLine& line, const std::o
     }
     // The pressure equalizer and the fan mover split a G1 after the profile was written, keeping its marker on
     // every piece. Extend the profile over the collinear pieces that follow, so each renders its own cells.
-    if (new_profile || open_profile == 0 || !has_inline_tag(line.comment(), ETags::Overhang_Line_Apply, m_machine.is_bambu()))
+    if (new_profile || open_profile == 0 || !has_inline_tag(line.comment(), ETags::Overhang_Line_Apply))
         return;
     GCodeProcessorResult::OverhangLineProfile &open = m_result.overhang_line_profiles[open_profile - 1];
     const Vec3f chain = move->position - open.start;
@@ -6361,9 +6361,10 @@ void GCodeProcessor::process_VG1(const GCodeReader::GCodeLine& line)
     // do not save the move
 }
 
-bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag, bool bbl_tags)
+bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag)
 {
-    // Splitting on semicolons supports both an existing human-readable comment and an appended marker.
+    // Splitting on semicolons supports both an existing human-readable comment and an appended marker. The two tag
+    // dialects spell a marker alike but for its spacing, which trimming drops, so either dialect's marker matches.
     const auto trim = [](std::string_view value) {
         while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())))
             value.remove_prefix(1);
@@ -6371,7 +6372,7 @@ bool GCodeProcessor::has_inline_tag(std::string_view comment, ETags tag, bool bb
             value.remove_suffix(1);
         return value;
     };
-    const std::string_view marker = trim(reserved_tag(tag, bbl_tags));
+    const std::string_view marker = trim(reserved_tag(tag, false));
     while (!comment.empty()) {
         const size_t separator = comment.find(';');
         if (trim(comment.substr(0, separator)) == marker)
@@ -6387,7 +6388,7 @@ GCodeProcessorResult::OverhangRuns GCodeProcessor::take_overhang_profile(const G
         return {};
     // A profile is inert until an exact standalone marker in this motion's inline comment binds it.
     const bool apply_overhang_profile = has_inline_tag(line.comment(), type == ETags::Overhang_Arc ?
-        ETags::Overhang_Arc_Apply : ETags::Overhang_Line_Apply, m_machine.is_bambu());
+        ETags::Overhang_Arc_Apply : ETags::Overhang_Line_Apply);
 
     // Feedrate-only G1 commands may be inserted between metadata and the extrusion.
     if (type == ETags::Overhang_Line && !apply_overhang_profile &&

@@ -776,8 +776,9 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         {
             return is_perimeter(role) || role == erGapFill || (is_infill(role) && role != erIroning);
         }
-        // Whether one of the semicolon-separated fields of an inline comment (the text after its first ';') is `tag`.
-        static bool has_inline_tag(std::string_view comment, ETags tag, bool bbl_tags);
+        // Whether one of the semicolon-separated fields of an inline comment (the text after its first ';') is the
+        // inline marker `tag` (OVERHANG_LINE_APPLY or OVERHANG_ARC_APPLY), in either tag dialect.
+        static bool has_inline_tag(std::string_view comment, ETags tag);
         static const std::string& reserved_tag(ETags tag, bool bbl_tags) { return bbl_tags ? Reserved_Tags[static_cast<unsigned char>(tag)] : Reserved_Tags_compatible[static_cast<unsigned char>(tag)]; }
         // checks the given gcode for reserved tags and returns true when finding any
         // (the first max_count found tags are returned into found_tag)
