@@ -80,7 +80,13 @@ namespace Slic3r
         return filament_merge_map;
     }
 
-    static uint64_t fnv_hash_nozzle(int volume_type, int is_right_extruder, int loaded_filament = -1)
+    // Nozzle 0 has a side of its own, and every other nozzle shares one with the rest of its extruder.
+    static int nozzle_side(const MultiNozzleUtils::NozzleInfo& nozzle)
+    {
+        return nozzle.group_id == 0 ? 0 : std::max(nozzle.extruder_id, 0) + 1;
+    }
+
+    static uint64_t fnv_hash_nozzle(int volume_type, int side, int loaded_filament = -1)
     {
         constexpr uint64_t FNV_OFFSET_BASIS = 14695981039346656037ULL;
         constexpr uint64_t FNV_PRIME        = 1099511628211ULL;
@@ -91,7 +97,7 @@ namespace Slic3r
         uint64_t h = FNV_OFFSET_BASIS;
         h ^= static_cast<uint64_t>(volume_type) + SALT_A;
         h *= FNV_PRIME;
-        h ^= static_cast<uint64_t>(is_right_extruder) + SALT_B;
+        h ^= static_cast<uint64_t>(side) + SALT_B;
         h *= FNV_PRIME;
         if (loaded_filament >= 0) {
             h ^= static_cast<uint64_t>(loaded_filament) + SALT_C;
@@ -230,7 +236,7 @@ namespace Slic3r
         for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
             auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
             int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle.group_id > 0, loaded_filament);
+            uint64_t hash = fnv_hash_nozzle(nozzle.volume_type, nozzle_side(nozzle), loaded_filament);
             nozzle_type_count[hash]++;
         }
 
@@ -316,7 +322,7 @@ namespace Slic3r
             if (nozzle.group_id < k) {
                 auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
                 int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.volume_type, nozzle.group_id > 0, loaded_filament);
+                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.volume_type, nozzle_side(nozzle), loaded_filament);
             }
         }
 
@@ -485,9 +491,12 @@ namespace Slic3r
 
         const int fail_cost = 9999;
 
-        // these code is to make we machine filament info size is 2
+        // One entry per extruder, at least two.
+        size_t extruder_count = std::max<size_t>(machine_filament_info_.size(), 2);
+        for (const auto& nozzle : nozzle_list)
+            extruder_count = std::max<size_t>(extruder_count, nozzle.extruder_id + 1);
         std::vector<std::vector<MachineFilamentInfo>> machine_filament_info = machine_filament_info_;
-        machine_filament_info.resize(2);
+        machine_filament_info.resize(extruder_count);
 
         // With no filament reported by the printer (not connected, AMS not synced) every candidate
         // costs the same, so keep the first one rather than let the tie order decide.
@@ -499,18 +508,18 @@ namespace Slic3r
         std::vector<int>best_map;
 
         for (auto &filament_to_nozzle : filament_to_nozzles) {
-            std::vector<std::vector<int>> group_filaments(2);
-            std::vector<std::vector<Color>>group_colors(2);
+            std::vector<std::vector<int>> group_filaments(extruder_count);
+            std::vector<std::vector<Color>>group_colors(extruder_count);
 
             for (size_t i = 0; i < used_filaments.size(); ++i) {
                 auto &nozzle       = nozzle_list[filament_to_nozzle[used_filaments[i]]];
-                int   target_group = nozzle.extruder_id == 0 ? 0 : 1;
+                int   target_group = std::max(nozzle.extruder_id, 0);
                 group_colors[target_group].emplace_back(used_filament_info[i].color);
                 group_filaments[target_group].emplace_back(i);
             }
 
             int group_cost = 0;
-            for (size_t i = 0; i < 2; ++i) {
+            for (size_t i = 0; i < extruder_count; ++i) {
                 if (group_colors[i].empty())
                     continue;
                 if (machine_filament_info[i].empty()) {
@@ -983,30 +992,22 @@ namespace Slic3r
         return result;
     }
 
-    std::map<int, int> FilamentGroup::rebuild_unprintables(const std::vector<unsigned int>& used_filaments, const std::map<int, int>& extruder_unprintables)
+    std::unordered_map<int, std::vector<int>> FilamentGroup::rebuild_unprintables(const std::vector<unsigned int>& used_filaments, const std::unordered_map<int, std::vector<int>>& extruder_unprintables)
     {
-        std::map<int, int> ret;
+        const size_t extruder_count = std::max<size_t>(ctx.nozzle_info.extruder_nozzle_list.size(), 2);
+        std::unordered_map<int, std::vector<int>> ret;
         for (int f_idx = 0; f_idx < used_filaments.size(); f_idx++) {
-            int unprintable_ext = -1;
-            if (extruder_unprintables.find(f_idx) != extruder_unprintables.end()) {
-                unprintable_ext = extruder_unprintables.at(f_idx);
-            }
+            std::set<int> unprintable_exts;
+            if (auto iter = extruder_unprintables.find(f_idx); iter != extruder_unprintables.end())
+                unprintable_exts.insert(iter->second.begin(), iter->second.end());
 
-            bool multi_unprintable = false;
             auto unprintable_volumes = ctx.model_info.unprintable_volumes[used_filaments[f_idx]];
-            for (int nozzle_idx = 0; nozzle_idx != ctx.nozzle_info.nozzle_list.size(); nozzle_idx++) {
-                auto nozzle_info = ctx.nozzle_info.nozzle_list[nozzle_idx];
+            for (const auto& nozzle_info : ctx.nozzle_info.nozzle_list)
+                if (unprintable_volumes.count(nozzle_info.volume_type))
+                    unprintable_exts.insert(nozzle_info.extruder_id);
 
-                if (unprintable_volumes.count(nozzle_info.volume_type)) {
-                    if (unprintable_ext == -1)
-                        unprintable_ext = nozzle_info.extruder_id;
-                    else if (unprintable_ext != nozzle_info.extruder_id)
-                        multi_unprintable = true;
-                }
-            }
-
-            if (!multi_unprintable && unprintable_ext != -1) ret[f_idx] = unprintable_ext;
-
+            if (!unprintable_exts.empty() && unprintable_exts.size() < extruder_count)
+                ret[f_idx] = std::vector<int>(unprintable_exts.begin(), unprintable_exts.end());
         }
         return ret;
     }
@@ -1133,7 +1134,7 @@ namespace Slic3r
         if (machine_filament_list.empty())
             throw FilamentGroupException(FilamentGroupException::EmptyAmsFilaments,"Empty ams filament in For-Match mode.");
 
-        std::map<int, int> unprintable_limit_indices; // key stores filament idx in used_filament, value stores unprintable extruder
+        std::unordered_map<int, std::vector<int>> unprintable_limit_indices; // key stores filament idx in used_filament, value stores unprintable extruders
         extract_unprintable_limit_indices(ctx.model_info.unprintable_filaments, used_filaments, unprintable_limit_indices);
         unprintable_limit_indices = rebuild_unprintables(used_filaments, unprintable_limit_indices);
 
@@ -1156,11 +1157,14 @@ namespace Slic3r
         std::vector<int>r_nodes(machine_filament_list.size());
         std::iota(r_nodes.begin(), r_nodes.end(), 0);
         std::vector<int>machine_filament_capacity(machine_filament_list.size(),l_nodes.size());
-        std::vector<int>extruder_filament_count(2, 0);
+        int extruder_count = 2;
+        for (const auto& filament : machine_filament_list)
+            extruder_count = std::max(extruder_count, filament.extruder_id + 1);
+        std::vector<int>extruder_filament_count(extruder_count, 0);
 
         auto is_extruder_filament_compatible = [&unprintable_limit_indices](int filament_idx, int extruder_id) {
             auto iter = unprintable_limit_indices.find(filament_idx);
-            if (iter != unprintable_limit_indices.end() && iter->second == extruder_id)
+            if (iter != unprintable_limit_indices.end() && std::count(iter->second.begin(), iter->second.end(), extruder_id) > 0)
                 return false;
             return true;
             };
@@ -1253,7 +1257,10 @@ namespace Slic3r
                     int score = candidate.second;
                     if (score == best_preference_score) {
                         int new_extruder_id = machine_filament_list[machine_filament].extruder_id;
-                        int new_gap = std::abs(extruder_filament_count[new_extruder_id] + 1 - extruder_filament_count[1 - new_extruder_id]);
+                        std::vector<int> counts = extruder_filament_count;
+                        counts[new_extruder_id] += 1;
+                        auto [min_count, max_count] = std::minmax_element(counts.begin(), counts.end());
+                        int new_gap = *max_count - *min_count;
                         float match_cost = match_cost_matrix[filament_idx][machine_filament];
 
                         if (match_cost < best_match_cost || (match_cost == best_match_cost && new_gap < best_gap)) {
@@ -1357,15 +1364,17 @@ namespace Slic3r
         std::iota(r_nodes.begin(), r_nodes.end(), 0);
         std::vector<int> machine_filament_capacity({int(used_filaments.size()), int(used_filaments.size())});
 
-        std::map<int, int> unprintable_limit_indices; // key stores filament idx in used_filament, value stores unprintable extruder
+        std::unordered_map<int, std::vector<int>> unprintable_limit_indices; // key stores filament idx in used_filament, value stores unprintable extruders
         extract_unprintable_limit_indices(ctx.model_info.unprintable_filaments, used_filaments, unprintable_limit_indices);
         unprintable_limit_indices = rebuild_unprintables(used_filaments, unprintable_limit_indices);
 
         std::unordered_map<int, std::vector<int>> unlink_limits(used_filaments.size());
         for (int i = 0; i < used_filaments.size(); i++) {
             auto iter = unprintable_limit_indices.find(i);
-            if (iter == unprintable_limit_indices.end() || iter->second < 0 || iter->second >= 2) continue;
-            unlink_limits[i].emplace_back(iter->second);
+            if (iter == unprintable_limit_indices.end()) continue;
+            for (int extruder_id : iter->second)
+                if (extruder_id >= 0 && extruder_id < 2)
+                    unlink_limits[i].emplace_back(extruder_id);
         }
 
         MatchModeGroupSolver s(print_time_matrix, l_nodes, r_nodes, machine_filament_capacity, unlink_limits);
@@ -1415,6 +1424,16 @@ namespace Slic3r
     }
 
 
+    // Marks each used filament unprintable on every extruder but the one the map gives it.
+    static void pin_filaments_to_extruders(FilamentGroupContext& ctx, const std::vector<unsigned int>& used_filaments, const std::vector<int>& filament_extruder_map)
+    {
+        auto& unprintables = ctx.model_info.unprintable_filaments;
+        for (auto f : used_filaments)
+            for (int eid = 0; eid < (int)unprintables.size(); ++eid)
+                if (eid != filament_extruder_map[f])
+                    unprintables[eid].insert((int)f);
+    }
+
     std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx)
     {
         FilamentGroup fg1(ctx);
@@ -1422,8 +1441,7 @@ namespace Slic3r
 
         FilamentGroupContext new_ctx = ctx;
         auto used_filaments = collect_sorted_used_filaments(ctx.model_info.layer_filaments);
-        for(size_t idx = 0; idx < used_filaments.size(); ++idx)
-            new_ctx.model_info.unprintable_filaments[1 - filament_extruder_map[used_filaments[idx]]].insert(used_filaments[idx]);
+        pin_filaments_to_extruders(new_ctx, used_filaments, filament_extruder_map);
         new_ctx.machine_info.max_group_size.assign(new_ctx.machine_info.max_group_size.size(), std::numeric_limits<int>::max());
         FilamentGroup fg(new_ctx);
         return fg.calc_filament_group_for_flush();
@@ -1564,8 +1582,7 @@ namespace Slic3r
     {
         FilamentGroupContext new_ctx = ctx;
         auto used_filaments = collect_sorted_used_filaments(ctx.model_info.layer_filaments);
-        for(size_t idx = 0; idx < used_filaments.size(); ++idx)
-            new_ctx.model_info.unprintable_filaments[1 - filament_map_manual[used_filaments[idx]]].insert(used_filaments[idx]);
+        pin_filaments_to_extruders(new_ctx, used_filaments, filament_map_manual);
 
         new_ctx.machine_info.max_group_size.assign(new_ctx.machine_info.max_group_size.size(), std::numeric_limits<int>::max());
         FilamentGroup fg(new_ctx);
