@@ -333,18 +333,29 @@ double overhang_speed_supported_limit(const DynamicPrintConfig& config, double n
     return line_width > 0. ? 100. * error / line_width : 0.;
 }
 
+// The options of the five overhang speed ranges.
+static const std::array<const char*, 5> overhang_range_keys{"overhang_0_4_speed", "overhang_1_4_speed",
+                                                            "overhang_2_4_speed", "overhang_3_4_speed",
+                                                            "overhang_4_4_speed"};
+
 std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, size_t column, double supported_limit)
 {
     // As GCode.cpp reads them for a wall printed with this nozzle variant.
-    const std::array<const char*, 5> keys{"overhang_0_4_speed", "overhang_1_4_speed", "overhang_2_4_speed",
-                                          "overhang_3_4_speed", "overhang_4_4_speed"};
     std::array<FloatOrPercent, 5> speeds;
-    for (size_t i = 0; i < keys.size(); ++i)
-        speeds[i] = config.option<ConfigOptionFloatsOrPercentsNullable>(keys[i])->get_at(column);
+    for (size_t i = 0; i < overhang_range_keys.size(); ++i)
+        speeds[i] = config.option<ConfigOptionFloatsOrPercentsNullable>(overhang_range_keys[i])->get_at(column);
     return overhang_speed_curve_from_ranges(
         speeds, config.option<ConfigOptionFloatsNullable>("bridge_speed")->get_at(column),
         config.option<ConfigOptionBoolsNullable>("slowdown_for_curled_perimeters")->get_at(column) != 0,
         config.option<ConfigOptionFloatsNullable>("outer_wall_speed")->get_at(column), supported_limit);
+}
+
+std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const DynamicPrintConfig& parent,
+                                         size_t column, double supported_limit)
+{
+    DynamicPrintConfig defaults = config;
+    defaults.apply_only(parent, t_config_option_keys(overhang_range_keys.begin(), overhang_range_keys.end()), true);
+    return overhang_speed_curve_from_config(defaults, column, supported_limit);
 }
 
 OverhangSpeedModel::OverhangSpeedModel(const std::string& value, double wall_speed, std::string defaults)
