@@ -8,22 +8,22 @@
    },
    {
     "id": "254",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "253",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "252",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    },
    {
     "id": "251",
-    "placeholder": false,
+    "placeholder": true,
     "type": ""
    }
   ],
@@ -43,7 +43,7 @@
    "shows_chamber_temp": false,
    "supports_extrusion_cali": false
   },
-  "is_bbl_agent_printer": true,
+  "is_bbl_agent_printer": false,
   "is_opcp": true,
   "knows_own_agent": false,
   "nozzles": [
@@ -53,24 +53,24 @@
     "logic_extruder": 0
    },
    {
-    "extruder": 0,
+    "extruder": 1,
     "id": 1,
-    "logic_extruder": 0
+    "logic_extruder": 1
    },
    {
-    "extruder": 0,
+    "extruder": 2,
     "id": 2,
-    "logic_extruder": 0
+    "logic_extruder": 2
    },
    {
-    "extruder": 0,
+    "extruder": 3,
     "id": 3,
-    "logic_extruder": 0
+    "logic_extruder": 3
    },
    {
-    "extruder": 0,
+    "extruder": 4,
     "id": 4,
-    "logic_extruder": 0
+    "logic_extruder": 4
    }
   ],
   "tools": {
@@ -84,6 +84,18 @@
    ]
   },
   "tray_index_map": {
+   "251": [
+    251,
+    0
+   ],
+   "252": [
+    252,
+    0
+   ],
+   "253": [
+    253,
+    0
+   ],
    "254": [
     254,
     0

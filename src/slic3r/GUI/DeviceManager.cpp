@@ -2396,6 +2396,10 @@ bool MachineObject::knows_own_agent() const
 
 bool MachineObject::is_bbl_agent_printer() const
 {
+    // An OPCP printer's reports are read by the OPCP parser, so its model is never read with Bambu's
+    // rules, whatever the preset.
+    if (is_opcp())
+        return false;
     return knows_own_agent() ? printer_agent_id == BBL_PRINTER_AGENT_ID : preset_is_bbl_vendor();
 }
 
@@ -2406,7 +2410,8 @@ bool is_bbl_agent_printer(const MachineObject* obj)
 
 bool is_bbl_agent_selected_printer()
 {
-    DeviceManager* dev = wxTheApp != nullptr ? GUI::wxGetApp().getDeviceManager() : nullptr;
+    auto*          app = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+    DeviceManager* dev = app != nullptr ? app->getDeviceManager() : nullptr;
     return is_bbl_agent_printer(dev != nullptr ? dev->get_selected_machine() : nullptr);
 }
 

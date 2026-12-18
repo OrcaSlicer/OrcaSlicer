@@ -136,7 +136,10 @@ namespace Slic3r
 
     AppConfig* DeviceManager::get_app_config() const
     {
-        return m_app_config ? m_app_config : GUI::wxGetApp().app_config;
+        if (m_app_config)
+            return m_app_config;
+        auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+        return app != nullptr ? app->app_config : nullptr;
     }
 
     void DeviceManager::load_local_machines_from_config()

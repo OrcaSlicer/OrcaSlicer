@@ -149,7 +149,10 @@ preset's agent when it has a printer online.
 
 The Device page draws a printer by its own agent (`MachineObject::is_bbl_agent_printer()`), not the
 preset's vendor, where the decision is about the printer's data, protocol or layout; the printer's own
-agent is used only with the setting on and a printer that names one. Decisions about the preset's own
+agent is used only with the setting on and a printer that names one. An OPCP printer (`is_opcp()`) is
+never taken for a Bambu one, whatever the setting and the preset, since its reports are read by the OPCP
+parser; only a unit's slot count (`DevAms::GetSlotCount()`) and which slot ids count as external spools
+(`devPrinterUtil::IsVirtualSlot()`) still read the preset's vendor directly. Decisions about the preset's own
 layout, such as how its extruders map to the printer's tools, still read the preset's vendor.
 
 With `use_printer_agents` on, the Print dialog (for the plate, not a file on the printer) and the

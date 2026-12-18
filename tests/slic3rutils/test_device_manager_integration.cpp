@@ -6355,11 +6355,11 @@ TEST_CASE("A printer is drawn by its own agent, not the preset's vendor", "[Devi
 
         CHECK(bbl->is_bbl_agent_printer());
         CHECK_FALSE(orca->is_bbl_agent_printer());
-        // No agent id falls back to the preset, and there is no preset bundle without the app.
+        // A printer with no agent id follows the selected preset, and no preset is selected without the app.
         CHECK_FALSE(unknown->is_bbl_agent_printer());
     }
 
-    SECTION("printer agents off: today's preset answer")
+    SECTION("printer agents off: the preset's answer, and an OPCP printer is never Bambu")
     {
         CrossAgentRig rig(false);
         MachineObject* bbl = rig.insert("dev-bbl", BBL_PRINTER_AGENT_ID);

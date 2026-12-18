@@ -254,18 +254,9 @@ const char* preset_name(SelectedPreset preset)
 // so a change shows as a diff of that file.
 void check_recorded_answers(const std::string& name)
 {
-    json                     actual = json::object();
-    std::vector<std::string> skipped;
+    json actual = json::object();
     for (const bool use_printer_agents : {false, true}) {
         for (const SelectedPreset preset : {SelectedPreset::none, SelectedPreset::bambu, SelectedPreset::other_vendor}) {
-#ifndef NDEBUG
-            // A five-tool OPCP printer taken for a Bambu one reaches the assert of the main-and-deputy
-            // nozzle rule (DevNozzleSystem), which a build with asserts stops at.
-            if (name == "opcp-five-tools" && !use_printer_agents && preset == SelectedPreset::bambu) {
-                skipped.emplace_back("off/bambu");
-                continue;
-            }
-#endif
             ScopedSelectedPreset selected(preset);
             RecordedPrinter      printer(name, use_printer_agents);
             printer.play();
@@ -275,16 +266,11 @@ void check_recorded_answers(const std::string& name)
     }
     const std::string stored = report_path(name + ".answers.json");
     if (const char* update = std::getenv("ORCA_UPDATE_DEVICE_ANSWERS"); update != nullptr && std::string(update) == "1") {
-        if (!skipped.empty())
-            FAIL("Write the stored answers from a build without asserts, which plays every state.");
         std::ofstream(stored, std::ios::binary) << actual.dump(1) << '\n';
         return;
     }
-    json expected = read_json(stored);
-    for (const std::string& state : skipped)
-        expected.erase(state);
     INFO(name << ", answers now:\n" << actual.dump(1));
-    CHECK(actual == expected);
+    CHECK(actual == read_json(stored));
 }
 
 } // namespace

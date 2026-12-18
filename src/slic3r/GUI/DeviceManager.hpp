@@ -1128,10 +1128,11 @@ public:
     // a nozzle that reports none takes an entry of any (OPCP 05, Calibration).
     [[nodiscard]] bool pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const;
     // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
-    // camera). With printer agents on, its own agent decides; otherwise, or while its agent is
-    // unknown, the printer preset's vendor does, as it always has.
+    // camera). An OPCP printer never does. Otherwise, with printer agents on, its own agent decides;
+    // with the setting off, or while its agent is unknown, the printer preset's vendor does.
     bool is_bbl_agent_printer() const;
-    // Whether is_bbl_agent_printer() answers from this printer's own agent, not the preset.
+    // Whether is_bbl_agent_printer() answers from this printer's own agent, not the preset, for a printer
+    // that is not OPCP.
     bool knows_own_agent() const;
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);
@@ -1403,7 +1404,7 @@ private:
 // command whose refusal is told elsewhere or needs no notice, such as one the client sends by itself.
 wxString opcp_refusal_notice(const std::string& command, const std::string& reason);
 
-// obj->is_bbl_agent_printer(), or the printer preset's vendor when there is no printer.
+// obj->is_bbl_agent_printer(), or whether the printer preset's vendor is Bambu when there is no printer.
 bool is_bbl_agent_printer(const MachineObject* obj);
 // is_bbl_agent_printer() of the printer the Device page shows.
 bool is_bbl_agent_selected_printer();
