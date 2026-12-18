@@ -1,8 +1,11 @@
 #include "FilamentGroupButton.hpp"
 
+#include <chrono>
+#include <functional>
 #include <utility>
 
 #include <wx/colour.h>
+#include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/string.h>
 
@@ -14,6 +17,7 @@
 #include "Plater.hpp"
 #include "Widgets/StateColor.hpp"
 #include "libslic3r/PresetBundle.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 namespace Slic3r { namespace GUI {
 
