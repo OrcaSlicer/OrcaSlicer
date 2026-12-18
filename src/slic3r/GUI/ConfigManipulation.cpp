@@ -990,6 +990,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || one_sided_pattern == ipRectilinear, -1, _L("Use the Rectilinear or Auto external bridge pattern."));
     auto can_be_wave = [](InfillPattern p) { return p == ipAuto || is_wave_pattern(p); };
     toggle_line("wave_bridge_speed", can_be_wave(bridge_pattern) || can_be_wave(one_sided_pattern), variant_index, _L("Use the Auto, Wave or Wave Zig Zag pattern for external or one-sided bridges."));
+    toggle_line("thick_wave_bridges", can_be_wave(bridge_pattern) || can_be_wave(one_sided_pattern), -1, _L("Use the Auto, Wave or Wave Zig Zag pattern for external or one-sided bridges."));
 
     const wxString infill_or_shell_reason = _L("Use nonzero sparse infill density or top or bottom shell layers to edit this setting.");
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",

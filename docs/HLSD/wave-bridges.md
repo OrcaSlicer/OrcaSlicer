@@ -60,7 +60,8 @@ A line in the air is round, whatever the layer height, so its flow comes from th
 width and not from the layer, as with thick bridges. Lines only hold on to each other when
 they lie closer than they are wide. At 100 % bridge density and flow a 0.4 mm line gets
 0.15 mm³ per mm every 0.35 mm, the values of the wave overhang research, and other widths
-scale from there.
+scale from there. With `thick_wave_bridges` off, waves use the flow and spacing of the other
+external bridges instead.
 
 Waves need far less speed than straight bridges, and Auto can print both on one layer, so
 they have a speed of their own (`wave_bridge_speed`), by default a share of the external

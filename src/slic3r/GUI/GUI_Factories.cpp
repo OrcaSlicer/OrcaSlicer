@@ -144,6 +144,7 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"one_sided_bridge_pattern", "", 1},
        {"bridge_fill_order", "", 1},
        {"bridge_global_fill", "", 1},
+       {"thick_wave_bridges", "", 1},
        {"ironing_expansion", "", 14},
        {"zaa_enabled", "", 1},
        {"zaa_minimize_perimeter_height", "", 2},

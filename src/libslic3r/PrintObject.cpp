@@ -1751,6 +1751,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "one_sided_bridge_pattern"
             || opt_key == "bridge_fill_order"
             || opt_key == "bridge_global_fill"
+            || opt_key == "thick_wave_bridges"
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
             || opt_key == "infill_anchor_max"
