@@ -1,664 +1,1270 @@
 {
  "off/bambu": {
-  "external_spools": [
-   {
-    "id": "255",
-    "placeholder": false,
-    "type": "PLA"
+  "kind": {
+   "derived": {
+    "external_spool_placeholders": {
+     "251": false,
+     "252": false,
+     "253": false,
+     "254": false,
+     "255": false
+    },
+    "nozzle_extruders": {
+     "0": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "1": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "2": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "3": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "4": {
+      "extruder": 0,
+      "logic_extruder": 0
+     }
+    },
+    "tool_display_order": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tray_index_map": {
+     "254": [
+      254,
+      0
+     ],
+     "255": [
+      255,
+      0
+     ]
+    },
+    "unit_drying": {},
+    "virtual_slot_ids": [
+     254,
+     255
+    ]
    },
-   {
-    "id": "254",
-    "placeholder": false,
-    "type": ""
+   "helpers": {
+    "allows_slot_edit_while_printing": true,
+    "can_skip_air_purification": false,
+    "checks_timelapse_storage": false,
+    "is_nozzle_flow_type_supported": false,
+    "job_blocks_tool_switch": false,
+    "offers_camera_recording": true,
+    "offers_part_skip": false,
+    "offers_tool_switch": true,
+    "printer_uses_filament_mapping": true,
+    "probed_when_silent": false,
+    "reports_tool_block": true,
+    "selects_pa_entry": true,
+    "shows_chamber_temp": false,
+    "supports_extrusion_cali": false
    },
-   {
-    "id": "253",
-    "placeholder": false,
-    "type": ""
-   },
-   {
-    "id": "252",
-    "placeholder": false,
-    "type": ""
-   },
-   {
-    "id": "251",
-    "placeholder": false,
-    "type": ""
-   }
-  ],
-  "helpers": {
-   "allows_slot_edit_while_printing": true,
-   "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
-   "is_nozzle_flow_type_supported": false,
-   "job_blocks_tool_switch": false,
-   "offers_camera_recording": true,
-   "offers_part_skip": false,
-   "offers_tool_switch": true,
-   "printer_uses_filament_mapping": true,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
-   "selects_pa_entry": true,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "is_bbl_agent_printer": true,
+   "is_opcp": true,
+   "knows_own_agent": false
   },
-  "is_bbl_agent_printer": true,
-  "is_opcp": true,
-  "knows_own_agent": false,
-  "nozzles": [
-   {
-    "extruder": 0,
-    "id": 0,
-    "logic_extruder": 0
+  "model": {
+   "camera": {
+    "has_ipcam": true,
+    "liveview_local": 0,
+    "tutk_state": ""
    },
-   {
-    "extruder": 0,
-    "id": 1,
-    "logic_extruder": 0
+   "extension_tool": {
+    "mounted": false
    },
-   {
-    "extruder": 0,
-    "id": 2,
-    "logic_extruder": 0
+   "external_spools": [
+    {
+     "id": "255",
+     "type": "PLA"
+    },
+    {
+     "id": "254",
+     "type": ""
+    },
+    {
+     "id": "253",
+     "type": ""
+    },
+    {
+     "id": "252",
+     "type": ""
+    },
+    {
+     "id": "251",
+     "type": ""
+    }
+   ],
+   "filament_switch": {
+    "in_a": null,
+    "in_b": null,
+    "installed": false,
+    "out_a": null,
+    "out_b": null
    },
-   {
-    "extruder": 0,
-    "id": 3,
-    "logic_extruder": 0
+   "firmware": {},
+   "flags": {
+    "is_support_1080dpi": true,
+    "is_support_agora": false,
+    "is_support_air_print_detection": false,
+    "is_support_airprinting_detection": false,
+    "is_support_ams_humidity": false,
+    "is_support_auto_recovery_step_loss": false,
+    "is_support_bed_leveling": 0,
+    "is_support_brtc": false,
+    "is_support_build_plate_marker_detect": false,
+    "is_support_check_track_switch_match_slice_printer": false,
+    "is_support_cloud_print_only": false,
+    "is_support_command_ams_switch": false,
+    "is_support_command_calibration": true,
+    "is_support_door_open_check": false,
+    "is_support_ext_change_assist": false,
+    "is_support_ext_change_assist_old": false,
+    "is_support_fila_change_abort": false,
+    "is_support_filament_32_colors": false,
+    "is_support_filament_backup": false,
+    "is_support_filament_manual_multi_color": false,
+    "is_support_filament_setting_inprinting": false,
+    "is_support_filament_tangle_detect": false,
+    "is_support_files_batch": false,
+    "is_support_flow_calibration": false,
+    "is_support_idelheadingprotect_detection": false,
+    "is_support_internal_timelapse": false,
+    "is_support_layer_num": false,
+    "is_support_motor_noise_cali": false,
+    "is_support_mqtt_alive": false,
+    "is_support_new_auto_cali_method": false,
+    "is_support_nozzle_blob_detection": false,
+    "is_support_nozzleclumping_detection": false,
+    "is_support_pa_calibration": false,
+    "is_support_pa_mode": false,
+    "is_support_partskip": false,
+    "is_support_print_history_delete": false,
+    "is_support_print_with_emmc": false,
+    "is_support_prompt_sound": true,
+    "is_support_purgechutepileup_detection": false,
+    "is_support_refresh_nozzle": false,
+    "is_support_remote_dry": false,
+    "is_support_send_to_sdcard": true,
+    "is_support_skip_objects": true,
+    "is_support_spaghetti_detection": false,
+    "is_support_timelapse": false,
+    "is_support_tunnel_mqtt": false,
+    "is_support_update_remain": false,
+    "is_support_upgrade_kit": false,
+    "is_support_user_preset": false,
+    "is_support_wait_sending_finish": false,
+    "m_support_mqtt_axis_control": false,
+    "m_support_mqtt_bet_ctrl": false,
+    "m_support_mqtt_homing": false
    },
-   {
-    "extruder": 0,
-    "id": 4,
-    "logic_extruder": 0
-   }
-  ],
-  "tools": {
-   "count": 5,
-   "display_order": [
+   "nozzle_rack": {
+    "nozzles": [],
+    "position": 0,
+    "status": -1,
+    "supported": false
+   },
+   "nozzles": [
     0,
     1,
     2,
     3,
     4
-   ]
-  },
-  "tray_index_map": {
-   "254": [
-    254,
-    0
    ],
-   "255": [
-    255,
-    0
-   ]
-  },
-  "units": [],
-  "virtual_slot_ids": [
-   254,
-   255
-  ]
+   "print": {
+    "gcode_file": "",
+    "mc_print_stage": 0,
+    "stage_curr": 255,
+    "stage_list": [],
+    "status": "IDLE"
+   },
+   "reported": {
+    "cali_version": 1,
+    "chamber_temp_reported": false,
+    "is_enable_np": false
+   },
+   "storage": 1,
+   "tools": {
+    "count": 5
+   },
+   "units": []
+  }
  },
  "off/none": {
-  "external_spools": [
-   {
-    "id": "255",
-    "placeholder": false,
-    "type": "PLA"
+  "kind": {
+   "derived": {
+    "external_spool_placeholders": {
+     "251": false,
+     "252": false,
+     "253": false,
+     "254": false,
+     "255": false
+    },
+    "nozzle_extruders": {
+     "0": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "1": {
+      "extruder": 1,
+      "logic_extruder": 1
+     },
+     "2": {
+      "extruder": 2,
+      "logic_extruder": 2
+     },
+     "3": {
+      "extruder": 3,
+      "logic_extruder": 3
+     },
+     "4": {
+      "extruder": 4,
+      "logic_extruder": 4
+     }
+    },
+    "tool_display_order": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tray_index_map": {
+     "251": [
+      251,
+      0
+     ],
+     "252": [
+      252,
+      0
+     ],
+     "253": [
+      253,
+      0
+     ],
+     "254": [
+      254,
+      0
+     ],
+     "255": [
+      255,
+      0
+     ]
+    },
+    "unit_drying": {},
+    "virtual_slot_ids": [
+     254,
+     255
+    ]
    },
-   {
-    "id": "254",
-    "placeholder": false,
-    "type": ""
+   "helpers": {
+    "allows_slot_edit_while_printing": true,
+    "can_skip_air_purification": false,
+    "checks_timelapse_storage": false,
+    "is_nozzle_flow_type_supported": false,
+    "job_blocks_tool_switch": false,
+    "offers_camera_recording": true,
+    "offers_part_skip": false,
+    "offers_tool_switch": true,
+    "printer_uses_filament_mapping": true,
+    "probed_when_silent": false,
+    "reports_tool_block": true,
+    "selects_pa_entry": true,
+    "shows_chamber_temp": false,
+    "supports_extrusion_cali": false
    },
-   {
-    "id": "253",
-    "placeholder": false,
-    "type": ""
-   },
-   {
-    "id": "252",
-    "placeholder": false,
-    "type": ""
-   },
-   {
-    "id": "251",
-    "placeholder": false,
-    "type": ""
-   }
-  ],
-  "helpers": {
-   "allows_slot_edit_while_printing": true,
-   "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
-   "is_nozzle_flow_type_supported": false,
-   "job_blocks_tool_switch": false,
-   "offers_camera_recording": true,
-   "offers_part_skip": false,
-   "offers_tool_switch": true,
-   "printer_uses_filament_mapping": true,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
-   "selects_pa_entry": true,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "is_bbl_agent_printer": false,
+   "is_opcp": true,
+   "knows_own_agent": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": true,
-  "knows_own_agent": false,
-  "nozzles": [
-   {
-    "extruder": 0,
-    "id": 0,
-    "logic_extruder": 0
+  "model": {
+   "camera": {
+    "has_ipcam": true,
+    "liveview_local": 0,
+    "tutk_state": ""
    },
-   {
-    "extruder": 1,
-    "id": 1,
-    "logic_extruder": 1
+   "extension_tool": {
+    "mounted": false
    },
-   {
-    "extruder": 2,
-    "id": 2,
-    "logic_extruder": 2
+   "external_spools": [
+    {
+     "id": "255",
+     "type": "PLA"
+    },
+    {
+     "id": "254",
+     "type": ""
+    },
+    {
+     "id": "253",
+     "type": ""
+    },
+    {
+     "id": "252",
+     "type": ""
+    },
+    {
+     "id": "251",
+     "type": ""
+    }
+   ],
+   "filament_switch": {
+    "in_a": null,
+    "in_b": null,
+    "installed": false,
+    "out_a": null,
+    "out_b": null
    },
-   {
-    "extruder": 3,
-    "id": 3,
-    "logic_extruder": 3
+   "firmware": {},
+   "flags": {
+    "is_support_1080dpi": true,
+    "is_support_agora": false,
+    "is_support_air_print_detection": false,
+    "is_support_airprinting_detection": false,
+    "is_support_ams_humidity": false,
+    "is_support_auto_recovery_step_loss": false,
+    "is_support_bed_leveling": 0,
+    "is_support_brtc": false,
+    "is_support_build_plate_marker_detect": false,
+    "is_support_check_track_switch_match_slice_printer": false,
+    "is_support_cloud_print_only": false,
+    "is_support_command_ams_switch": false,
+    "is_support_command_calibration": true,
+    "is_support_door_open_check": false,
+    "is_support_ext_change_assist": false,
+    "is_support_ext_change_assist_old": false,
+    "is_support_fila_change_abort": false,
+    "is_support_filament_32_colors": false,
+    "is_support_filament_backup": false,
+    "is_support_filament_manual_multi_color": false,
+    "is_support_filament_setting_inprinting": false,
+    "is_support_filament_tangle_detect": false,
+    "is_support_files_batch": false,
+    "is_support_flow_calibration": false,
+    "is_support_idelheadingprotect_detection": false,
+    "is_support_internal_timelapse": false,
+    "is_support_layer_num": false,
+    "is_support_motor_noise_cali": false,
+    "is_support_mqtt_alive": false,
+    "is_support_new_auto_cali_method": false,
+    "is_support_nozzle_blob_detection": false,
+    "is_support_nozzleclumping_detection": false,
+    "is_support_pa_calibration": false,
+    "is_support_pa_mode": false,
+    "is_support_partskip": false,
+    "is_support_print_history_delete": false,
+    "is_support_print_with_emmc": false,
+    "is_support_prompt_sound": true,
+    "is_support_purgechutepileup_detection": false,
+    "is_support_refresh_nozzle": false,
+    "is_support_remote_dry": false,
+    "is_support_send_to_sdcard": true,
+    "is_support_skip_objects": true,
+    "is_support_spaghetti_detection": false,
+    "is_support_timelapse": false,
+    "is_support_tunnel_mqtt": false,
+    "is_support_update_remain": false,
+    "is_support_upgrade_kit": false,
+    "is_support_user_preset": false,
+    "is_support_wait_sending_finish": false,
+    "m_support_mqtt_axis_control": false,
+    "m_support_mqtt_bet_ctrl": false,
+    "m_support_mqtt_homing": false
    },
-   {
-    "extruder": 4,
-    "id": 4,
-    "logic_extruder": 4
-   }
-  ],
-  "tools": {
-   "count": 5,
-   "display_order": [
+   "nozzle_rack": {
+    "nozzles": [],
+    "position": 0,
+    "status": -1,
+    "supported": false
+   },
+   "nozzles": [
     0,
     1,
     2,
     3,
     4
-   ]
-  },
-  "tray_index_map": {
-   "251": [
-    251,
-    0
    ],
-   "252": [
-    252,
-    0
-   ],
-   "253": [
-    253,
-    0
-   ],
-   "254": [
-    254,
-    0
-   ],
-   "255": [
-    255,
-    0
-   ]
-  },
-  "units": [],
-  "virtual_slot_ids": [
-   254,
-   255
-  ]
+   "print": {
+    "gcode_file": "",
+    "mc_print_stage": 0,
+    "stage_curr": 255,
+    "stage_list": [],
+    "status": "IDLE"
+   },
+   "reported": {
+    "cali_version": 1,
+    "chamber_temp_reported": false,
+    "is_enable_np": false
+   },
+   "storage": 1,
+   "tools": {
+    "count": 5
+   },
+   "units": []
+  }
  },
  "off/other_vendor": {
-  "external_spools": [
-   {
-    "id": "255",
-    "placeholder": false,
-    "type": "PLA"
+  "kind": {
+   "derived": {
+    "external_spool_placeholders": {
+     "251": true,
+     "252": true,
+     "253": true,
+     "254": true,
+     "255": false
+    },
+    "nozzle_extruders": {
+     "0": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "1": {
+      "extruder": 1,
+      "logic_extruder": 1
+     },
+     "2": {
+      "extruder": 2,
+      "logic_extruder": 2
+     },
+     "3": {
+      "extruder": 3,
+      "logic_extruder": 3
+     },
+     "4": {
+      "extruder": 4,
+      "logic_extruder": 4
+     }
+    },
+    "tool_display_order": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tray_index_map": {
+     "251": [
+      251,
+      0
+     ],
+     "252": [
+      252,
+      0
+     ],
+     "253": [
+      253,
+      0
+     ],
+     "254": [
+      254,
+      0
+     ],
+     "255": [
+      255,
+      0
+     ]
+    },
+    "unit_drying": {},
+    "virtual_slot_ids": [
+     253,
+     254,
+     255
+    ]
    },
-   {
-    "id": "254",
-    "placeholder": true,
-    "type": ""
+   "helpers": {
+    "allows_slot_edit_while_printing": true,
+    "can_skip_air_purification": false,
+    "checks_timelapse_storage": false,
+    "is_nozzle_flow_type_supported": false,
+    "job_blocks_tool_switch": false,
+    "offers_camera_recording": true,
+    "offers_part_skip": false,
+    "offers_tool_switch": true,
+    "printer_uses_filament_mapping": true,
+    "probed_when_silent": false,
+    "reports_tool_block": true,
+    "selects_pa_entry": true,
+    "shows_chamber_temp": false,
+    "supports_extrusion_cali": false
    },
-   {
-    "id": "253",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "252",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "251",
-    "placeholder": true,
-    "type": ""
-   }
-  ],
-  "helpers": {
-   "allows_slot_edit_while_printing": true,
-   "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
-   "is_nozzle_flow_type_supported": false,
-   "job_blocks_tool_switch": false,
-   "offers_camera_recording": true,
-   "offers_part_skip": false,
-   "offers_tool_switch": true,
-   "printer_uses_filament_mapping": true,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
-   "selects_pa_entry": true,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "is_bbl_agent_printer": false,
+   "is_opcp": true,
+   "knows_own_agent": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": true,
-  "knows_own_agent": false,
-  "nozzles": [
-   {
-    "extruder": 0,
-    "id": 0,
-    "logic_extruder": 0
+  "model": {
+   "camera": {
+    "has_ipcam": true,
+    "liveview_local": 0,
+    "tutk_state": ""
    },
-   {
-    "extruder": 1,
-    "id": 1,
-    "logic_extruder": 1
+   "extension_tool": {
+    "mounted": false
    },
-   {
-    "extruder": 2,
-    "id": 2,
-    "logic_extruder": 2
+   "external_spools": [
+    {
+     "id": "255",
+     "type": "PLA"
+    },
+    {
+     "id": "254",
+     "type": ""
+    },
+    {
+     "id": "253",
+     "type": ""
+    },
+    {
+     "id": "252",
+     "type": ""
+    },
+    {
+     "id": "251",
+     "type": ""
+    }
+   ],
+   "filament_switch": {
+    "in_a": null,
+    "in_b": null,
+    "installed": false,
+    "out_a": null,
+    "out_b": null
    },
-   {
-    "extruder": 3,
-    "id": 3,
-    "logic_extruder": 3
+   "firmware": {},
+   "flags": {
+    "is_support_1080dpi": true,
+    "is_support_agora": false,
+    "is_support_air_print_detection": false,
+    "is_support_airprinting_detection": false,
+    "is_support_ams_humidity": false,
+    "is_support_auto_recovery_step_loss": false,
+    "is_support_bed_leveling": 0,
+    "is_support_brtc": false,
+    "is_support_build_plate_marker_detect": false,
+    "is_support_check_track_switch_match_slice_printer": false,
+    "is_support_cloud_print_only": false,
+    "is_support_command_ams_switch": false,
+    "is_support_command_calibration": true,
+    "is_support_door_open_check": false,
+    "is_support_ext_change_assist": false,
+    "is_support_ext_change_assist_old": false,
+    "is_support_fila_change_abort": false,
+    "is_support_filament_32_colors": false,
+    "is_support_filament_backup": false,
+    "is_support_filament_manual_multi_color": false,
+    "is_support_filament_setting_inprinting": false,
+    "is_support_filament_tangle_detect": false,
+    "is_support_files_batch": false,
+    "is_support_flow_calibration": false,
+    "is_support_idelheadingprotect_detection": false,
+    "is_support_internal_timelapse": false,
+    "is_support_layer_num": false,
+    "is_support_motor_noise_cali": false,
+    "is_support_mqtt_alive": false,
+    "is_support_new_auto_cali_method": false,
+    "is_support_nozzle_blob_detection": false,
+    "is_support_nozzleclumping_detection": false,
+    "is_support_pa_calibration": false,
+    "is_support_pa_mode": false,
+    "is_support_partskip": false,
+    "is_support_print_history_delete": false,
+    "is_support_print_with_emmc": false,
+    "is_support_prompt_sound": true,
+    "is_support_purgechutepileup_detection": false,
+    "is_support_refresh_nozzle": false,
+    "is_support_remote_dry": false,
+    "is_support_send_to_sdcard": true,
+    "is_support_skip_objects": true,
+    "is_support_spaghetti_detection": false,
+    "is_support_timelapse": false,
+    "is_support_tunnel_mqtt": false,
+    "is_support_update_remain": false,
+    "is_support_upgrade_kit": false,
+    "is_support_user_preset": false,
+    "is_support_wait_sending_finish": false,
+    "m_support_mqtt_axis_control": false,
+    "m_support_mqtt_bet_ctrl": false,
+    "m_support_mqtt_homing": false
    },
-   {
-    "extruder": 4,
-    "id": 4,
-    "logic_extruder": 4
-   }
-  ],
-  "tools": {
-   "count": 5,
-   "display_order": [
+   "nozzle_rack": {
+    "nozzles": [],
+    "position": 0,
+    "status": -1,
+    "supported": false
+   },
+   "nozzles": [
     0,
     1,
     2,
     3,
     4
-   ]
-  },
-  "tray_index_map": {
-   "251": [
-    251,
-    0
    ],
-   "252": [
-    252,
-    0
-   ],
-   "253": [
-    253,
-    0
-   ],
-   "254": [
-    254,
-    0
-   ],
-   "255": [
-    255,
-    0
-   ]
-  },
-  "units": [],
-  "virtual_slot_ids": [
-   253,
-   254,
-   255
-  ]
+   "print": {
+    "gcode_file": "",
+    "mc_print_stage": 0,
+    "stage_curr": 255,
+    "stage_list": [],
+    "status": "IDLE"
+   },
+   "reported": {
+    "cali_version": 1,
+    "chamber_temp_reported": false,
+    "is_enable_np": false
+   },
+   "storage": 1,
+   "tools": {
+    "count": 5
+   },
+   "units": []
+  }
  },
  "on/bambu": {
-  "external_spools": [
-   {
-    "id": "255",
-    "placeholder": false,
-    "type": "PLA"
+  "kind": {
+   "derived": {
+    "external_spool_placeholders": {
+     "251": true,
+     "252": true,
+     "253": true,
+     "254": true,
+     "255": false
+    },
+    "nozzle_extruders": {
+     "0": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "1": {
+      "extruder": 1,
+      "logic_extruder": 1
+     },
+     "2": {
+      "extruder": 2,
+      "logic_extruder": 2
+     },
+     "3": {
+      "extruder": 3,
+      "logic_extruder": 3
+     },
+     "4": {
+      "extruder": 4,
+      "logic_extruder": 4
+     }
+    },
+    "tool_display_order": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tray_index_map": {
+     "251": [
+      251,
+      0
+     ],
+     "252": [
+      252,
+      0
+     ],
+     "253": [
+      253,
+      0
+     ],
+     "254": [
+      254,
+      0
+     ],
+     "255": [
+      255,
+      0
+     ]
+    },
+    "unit_drying": {},
+    "virtual_slot_ids": [
+     254,
+     255
+    ]
    },
-   {
-    "id": "254",
-    "placeholder": true,
-    "type": ""
+   "helpers": {
+    "allows_slot_edit_while_printing": true,
+    "can_skip_air_purification": false,
+    "checks_timelapse_storage": false,
+    "is_nozzle_flow_type_supported": false,
+    "job_blocks_tool_switch": false,
+    "offers_camera_recording": true,
+    "offers_part_skip": false,
+    "offers_tool_switch": true,
+    "printer_uses_filament_mapping": true,
+    "probed_when_silent": false,
+    "reports_tool_block": true,
+    "selects_pa_entry": true,
+    "shows_chamber_temp": false,
+    "supports_extrusion_cali": false
    },
-   {
-    "id": "253",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "252",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "251",
-    "placeholder": true,
-    "type": ""
-   }
-  ],
-  "helpers": {
-   "allows_slot_edit_while_printing": true,
-   "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
-   "is_nozzle_flow_type_supported": false,
-   "job_blocks_tool_switch": false,
-   "offers_camera_recording": true,
-   "offers_part_skip": false,
-   "offers_tool_switch": true,
-   "printer_uses_filament_mapping": true,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
-   "selects_pa_entry": true,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "is_bbl_agent_printer": false,
+   "is_opcp": true,
+   "knows_own_agent": true
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": true,
-  "knows_own_agent": true,
-  "nozzles": [
-   {
-    "extruder": 0,
-    "id": 0,
-    "logic_extruder": 0
+  "model": {
+   "camera": {
+    "has_ipcam": true,
+    "liveview_local": 0,
+    "tutk_state": ""
    },
-   {
-    "extruder": 1,
-    "id": 1,
-    "logic_extruder": 1
+   "extension_tool": {
+    "mounted": false
    },
-   {
-    "extruder": 2,
-    "id": 2,
-    "logic_extruder": 2
+   "external_spools": [
+    {
+     "id": "255",
+     "type": "PLA"
+    },
+    {
+     "id": "254",
+     "type": ""
+    },
+    {
+     "id": "253",
+     "type": ""
+    },
+    {
+     "id": "252",
+     "type": ""
+    },
+    {
+     "id": "251",
+     "type": ""
+    }
+   ],
+   "filament_switch": {
+    "in_a": null,
+    "in_b": null,
+    "installed": false,
+    "out_a": null,
+    "out_b": null
    },
-   {
-    "extruder": 3,
-    "id": 3,
-    "logic_extruder": 3
+   "firmware": {},
+   "flags": {
+    "is_support_1080dpi": true,
+    "is_support_agora": false,
+    "is_support_air_print_detection": false,
+    "is_support_airprinting_detection": false,
+    "is_support_ams_humidity": false,
+    "is_support_auto_recovery_step_loss": false,
+    "is_support_bed_leveling": 0,
+    "is_support_brtc": false,
+    "is_support_build_plate_marker_detect": false,
+    "is_support_check_track_switch_match_slice_printer": false,
+    "is_support_cloud_print_only": false,
+    "is_support_command_ams_switch": false,
+    "is_support_command_calibration": true,
+    "is_support_door_open_check": false,
+    "is_support_ext_change_assist": false,
+    "is_support_ext_change_assist_old": false,
+    "is_support_fila_change_abort": false,
+    "is_support_filament_32_colors": false,
+    "is_support_filament_backup": false,
+    "is_support_filament_manual_multi_color": false,
+    "is_support_filament_setting_inprinting": false,
+    "is_support_filament_tangle_detect": false,
+    "is_support_files_batch": false,
+    "is_support_flow_calibration": false,
+    "is_support_idelheadingprotect_detection": false,
+    "is_support_internal_timelapse": false,
+    "is_support_layer_num": false,
+    "is_support_motor_noise_cali": false,
+    "is_support_mqtt_alive": false,
+    "is_support_new_auto_cali_method": false,
+    "is_support_nozzle_blob_detection": false,
+    "is_support_nozzleclumping_detection": false,
+    "is_support_pa_calibration": false,
+    "is_support_pa_mode": false,
+    "is_support_partskip": false,
+    "is_support_print_history_delete": false,
+    "is_support_print_with_emmc": false,
+    "is_support_prompt_sound": true,
+    "is_support_purgechutepileup_detection": false,
+    "is_support_refresh_nozzle": false,
+    "is_support_remote_dry": false,
+    "is_support_send_to_sdcard": true,
+    "is_support_skip_objects": true,
+    "is_support_spaghetti_detection": false,
+    "is_support_timelapse": false,
+    "is_support_tunnel_mqtt": false,
+    "is_support_update_remain": false,
+    "is_support_upgrade_kit": false,
+    "is_support_user_preset": false,
+    "is_support_wait_sending_finish": false,
+    "m_support_mqtt_axis_control": false,
+    "m_support_mqtt_bet_ctrl": false,
+    "m_support_mqtt_homing": false
    },
-   {
-    "extruder": 4,
-    "id": 4,
-    "logic_extruder": 4
-   }
-  ],
-  "tools": {
-   "count": 5,
-   "display_order": [
+   "nozzle_rack": {
+    "nozzles": [],
+    "position": 0,
+    "status": -1,
+    "supported": false
+   },
+   "nozzles": [
     0,
     1,
     2,
     3,
     4
-   ]
-  },
-  "tray_index_map": {
-   "251": [
-    251,
-    0
    ],
-   "252": [
-    252,
-    0
-   ],
-   "253": [
-    253,
-    0
-   ],
-   "254": [
-    254,
-    0
-   ],
-   "255": [
-    255,
-    0
-   ]
-  },
-  "units": [],
-  "virtual_slot_ids": [
-   254,
-   255
-  ]
+   "print": {
+    "gcode_file": "",
+    "mc_print_stage": 0,
+    "stage_curr": 255,
+    "stage_list": [],
+    "status": "IDLE"
+   },
+   "reported": {
+    "cali_version": 1,
+    "chamber_temp_reported": false,
+    "is_enable_np": false
+   },
+   "storage": 1,
+   "tools": {
+    "count": 5
+   },
+   "units": []
+  }
  },
  "on/none": {
-  "external_spools": [
-   {
-    "id": "255",
-    "placeholder": false,
-    "type": "PLA"
+  "kind": {
+   "derived": {
+    "external_spool_placeholders": {
+     "251": true,
+     "252": true,
+     "253": true,
+     "254": true,
+     "255": false
+    },
+    "nozzle_extruders": {
+     "0": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "1": {
+      "extruder": 1,
+      "logic_extruder": 1
+     },
+     "2": {
+      "extruder": 2,
+      "logic_extruder": 2
+     },
+     "3": {
+      "extruder": 3,
+      "logic_extruder": 3
+     },
+     "4": {
+      "extruder": 4,
+      "logic_extruder": 4
+     }
+    },
+    "tool_display_order": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tray_index_map": {
+     "251": [
+      251,
+      0
+     ],
+     "252": [
+      252,
+      0
+     ],
+     "253": [
+      253,
+      0
+     ],
+     "254": [
+      254,
+      0
+     ],
+     "255": [
+      255,
+      0
+     ]
+    },
+    "unit_drying": {},
+    "virtual_slot_ids": [
+     254,
+     255
+    ]
    },
-   {
-    "id": "254",
-    "placeholder": true,
-    "type": ""
+   "helpers": {
+    "allows_slot_edit_while_printing": true,
+    "can_skip_air_purification": false,
+    "checks_timelapse_storage": false,
+    "is_nozzle_flow_type_supported": false,
+    "job_blocks_tool_switch": false,
+    "offers_camera_recording": true,
+    "offers_part_skip": false,
+    "offers_tool_switch": true,
+    "printer_uses_filament_mapping": true,
+    "probed_when_silent": false,
+    "reports_tool_block": true,
+    "selects_pa_entry": true,
+    "shows_chamber_temp": false,
+    "supports_extrusion_cali": false
    },
-   {
-    "id": "253",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "252",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "251",
-    "placeholder": true,
-    "type": ""
-   }
-  ],
-  "helpers": {
-   "allows_slot_edit_while_printing": true,
-   "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
-   "is_nozzle_flow_type_supported": false,
-   "job_blocks_tool_switch": false,
-   "offers_camera_recording": true,
-   "offers_part_skip": false,
-   "offers_tool_switch": true,
-   "printer_uses_filament_mapping": true,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
-   "selects_pa_entry": true,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "is_bbl_agent_printer": false,
+   "is_opcp": true,
+   "knows_own_agent": true
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": true,
-  "knows_own_agent": true,
-  "nozzles": [
-   {
-    "extruder": 0,
-    "id": 0,
-    "logic_extruder": 0
+  "model": {
+   "camera": {
+    "has_ipcam": true,
+    "liveview_local": 0,
+    "tutk_state": ""
    },
-   {
-    "extruder": 1,
-    "id": 1,
-    "logic_extruder": 1
+   "extension_tool": {
+    "mounted": false
    },
-   {
-    "extruder": 2,
-    "id": 2,
-    "logic_extruder": 2
+   "external_spools": [
+    {
+     "id": "255",
+     "type": "PLA"
+    },
+    {
+     "id": "254",
+     "type": ""
+    },
+    {
+     "id": "253",
+     "type": ""
+    },
+    {
+     "id": "252",
+     "type": ""
+    },
+    {
+     "id": "251",
+     "type": ""
+    }
+   ],
+   "filament_switch": {
+    "in_a": null,
+    "in_b": null,
+    "installed": false,
+    "out_a": null,
+    "out_b": null
    },
-   {
-    "extruder": 3,
-    "id": 3,
-    "logic_extruder": 3
+   "firmware": {},
+   "flags": {
+    "is_support_1080dpi": true,
+    "is_support_agora": false,
+    "is_support_air_print_detection": false,
+    "is_support_airprinting_detection": false,
+    "is_support_ams_humidity": false,
+    "is_support_auto_recovery_step_loss": false,
+    "is_support_bed_leveling": 0,
+    "is_support_brtc": false,
+    "is_support_build_plate_marker_detect": false,
+    "is_support_check_track_switch_match_slice_printer": false,
+    "is_support_cloud_print_only": false,
+    "is_support_command_ams_switch": false,
+    "is_support_command_calibration": true,
+    "is_support_door_open_check": false,
+    "is_support_ext_change_assist": false,
+    "is_support_ext_change_assist_old": false,
+    "is_support_fila_change_abort": false,
+    "is_support_filament_32_colors": false,
+    "is_support_filament_backup": false,
+    "is_support_filament_manual_multi_color": false,
+    "is_support_filament_setting_inprinting": false,
+    "is_support_filament_tangle_detect": false,
+    "is_support_files_batch": false,
+    "is_support_flow_calibration": false,
+    "is_support_idelheadingprotect_detection": false,
+    "is_support_internal_timelapse": false,
+    "is_support_layer_num": false,
+    "is_support_motor_noise_cali": false,
+    "is_support_mqtt_alive": false,
+    "is_support_new_auto_cali_method": false,
+    "is_support_nozzle_blob_detection": false,
+    "is_support_nozzleclumping_detection": false,
+    "is_support_pa_calibration": false,
+    "is_support_pa_mode": false,
+    "is_support_partskip": false,
+    "is_support_print_history_delete": false,
+    "is_support_print_with_emmc": false,
+    "is_support_prompt_sound": true,
+    "is_support_purgechutepileup_detection": false,
+    "is_support_refresh_nozzle": false,
+    "is_support_remote_dry": false,
+    "is_support_send_to_sdcard": true,
+    "is_support_skip_objects": true,
+    "is_support_spaghetti_detection": false,
+    "is_support_timelapse": false,
+    "is_support_tunnel_mqtt": false,
+    "is_support_update_remain": false,
+    "is_support_upgrade_kit": false,
+    "is_support_user_preset": false,
+    "is_support_wait_sending_finish": false,
+    "m_support_mqtt_axis_control": false,
+    "m_support_mqtt_bet_ctrl": false,
+    "m_support_mqtt_homing": false
    },
-   {
-    "extruder": 4,
-    "id": 4,
-    "logic_extruder": 4
-   }
-  ],
-  "tools": {
-   "count": 5,
-   "display_order": [
+   "nozzle_rack": {
+    "nozzles": [],
+    "position": 0,
+    "status": -1,
+    "supported": false
+   },
+   "nozzles": [
     0,
     1,
     2,
     3,
     4
-   ]
-  },
-  "tray_index_map": {
-   "251": [
-    251,
-    0
    ],
-   "252": [
-    252,
-    0
-   ],
-   "253": [
-    253,
-    0
-   ],
-   "254": [
-    254,
-    0
-   ],
-   "255": [
-    255,
-    0
-   ]
-  },
-  "units": [],
-  "virtual_slot_ids": [
-   254,
-   255
-  ]
+   "print": {
+    "gcode_file": "",
+    "mc_print_stage": 0,
+    "stage_curr": 255,
+    "stage_list": [],
+    "status": "IDLE"
+   },
+   "reported": {
+    "cali_version": 1,
+    "chamber_temp_reported": false,
+    "is_enable_np": false
+   },
+   "storage": 1,
+   "tools": {
+    "count": 5
+   },
+   "units": []
+  }
  },
  "on/other_vendor": {
-  "external_spools": [
-   {
-    "id": "255",
-    "placeholder": false,
-    "type": "PLA"
+  "kind": {
+   "derived": {
+    "external_spool_placeholders": {
+     "251": true,
+     "252": true,
+     "253": true,
+     "254": true,
+     "255": false
+    },
+    "nozzle_extruders": {
+     "0": {
+      "extruder": 0,
+      "logic_extruder": 0
+     },
+     "1": {
+      "extruder": 1,
+      "logic_extruder": 1
+     },
+     "2": {
+      "extruder": 2,
+      "logic_extruder": 2
+     },
+     "3": {
+      "extruder": 3,
+      "logic_extruder": 3
+     },
+     "4": {
+      "extruder": 4,
+      "logic_extruder": 4
+     }
+    },
+    "tool_display_order": [
+     0,
+     1,
+     2,
+     3,
+     4
+    ],
+    "tray_index_map": {
+     "251": [
+      251,
+      0
+     ],
+     "252": [
+      252,
+      0
+     ],
+     "253": [
+      253,
+      0
+     ],
+     "254": [
+      254,
+      0
+     ],
+     "255": [
+      255,
+      0
+     ]
+    },
+    "unit_drying": {},
+    "virtual_slot_ids": [
+     253,
+     254,
+     255
+    ]
    },
-   {
-    "id": "254",
-    "placeholder": true,
-    "type": ""
+   "helpers": {
+    "allows_slot_edit_while_printing": true,
+    "can_skip_air_purification": false,
+    "checks_timelapse_storage": false,
+    "is_nozzle_flow_type_supported": false,
+    "job_blocks_tool_switch": false,
+    "offers_camera_recording": true,
+    "offers_part_skip": false,
+    "offers_tool_switch": true,
+    "printer_uses_filament_mapping": true,
+    "probed_when_silent": false,
+    "reports_tool_block": true,
+    "selects_pa_entry": true,
+    "shows_chamber_temp": false,
+    "supports_extrusion_cali": false
    },
-   {
-    "id": "253",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "252",
-    "placeholder": true,
-    "type": ""
-   },
-   {
-    "id": "251",
-    "placeholder": true,
-    "type": ""
-   }
-  ],
-  "helpers": {
-   "allows_slot_edit_while_printing": true,
-   "can_skip_air_purification": false,
-   "checks_timelapse_storage": false,
-   "is_nozzle_flow_type_supported": false,
-   "job_blocks_tool_switch": false,
-   "offers_camera_recording": true,
-   "offers_part_skip": false,
-   "offers_tool_switch": true,
-   "printer_uses_filament_mapping": true,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
-   "selects_pa_entry": true,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "is_bbl_agent_printer": false,
+   "is_opcp": true,
+   "knows_own_agent": true
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": true,
-  "knows_own_agent": true,
-  "nozzles": [
-   {
-    "extruder": 0,
-    "id": 0,
-    "logic_extruder": 0
+  "model": {
+   "camera": {
+    "has_ipcam": true,
+    "liveview_local": 0,
+    "tutk_state": ""
    },
-   {
-    "extruder": 1,
-    "id": 1,
-    "logic_extruder": 1
+   "extension_tool": {
+    "mounted": false
    },
-   {
-    "extruder": 2,
-    "id": 2,
-    "logic_extruder": 2
+   "external_spools": [
+    {
+     "id": "255",
+     "type": "PLA"
+    },
+    {
+     "id": "254",
+     "type": ""
+    },
+    {
+     "id": "253",
+     "type": ""
+    },
+    {
+     "id": "252",
+     "type": ""
+    },
+    {
+     "id": "251",
+     "type": ""
+    }
+   ],
+   "filament_switch": {
+    "in_a": null,
+    "in_b": null,
+    "installed": false,
+    "out_a": null,
+    "out_b": null
    },
-   {
-    "extruder": 3,
-    "id": 3,
-    "logic_extruder": 3
+   "firmware": {},
+   "flags": {
+    "is_support_1080dpi": true,
+    "is_support_agora": false,
+    "is_support_air_print_detection": false,
+    "is_support_airprinting_detection": false,
+    "is_support_ams_humidity": false,
+    "is_support_auto_recovery_step_loss": false,
+    "is_support_bed_leveling": 0,
+    "is_support_brtc": false,
+    "is_support_build_plate_marker_detect": false,
+    "is_support_check_track_switch_match_slice_printer": false,
+    "is_support_cloud_print_only": false,
+    "is_support_command_ams_switch": false,
+    "is_support_command_calibration": true,
+    "is_support_door_open_check": false,
+    "is_support_ext_change_assist": false,
+    "is_support_ext_change_assist_old": false,
+    "is_support_fila_change_abort": false,
+    "is_support_filament_32_colors": false,
+    "is_support_filament_backup": false,
+    "is_support_filament_manual_multi_color": false,
+    "is_support_filament_setting_inprinting": false,
+    "is_support_filament_tangle_detect": false,
+    "is_support_files_batch": false,
+    "is_support_flow_calibration": false,
+    "is_support_idelheadingprotect_detection": false,
+    "is_support_internal_timelapse": false,
+    "is_support_layer_num": false,
+    "is_support_motor_noise_cali": false,
+    "is_support_mqtt_alive": false,
+    "is_support_new_auto_cali_method": false,
+    "is_support_nozzle_blob_detection": false,
+    "is_support_nozzleclumping_detection": false,
+    "is_support_pa_calibration": false,
+    "is_support_pa_mode": false,
+    "is_support_partskip": false,
+    "is_support_print_history_delete": false,
+    "is_support_print_with_emmc": false,
+    "is_support_prompt_sound": true,
+    "is_support_purgechutepileup_detection": false,
+    "is_support_refresh_nozzle": false,
+    "is_support_remote_dry": false,
+    "is_support_send_to_sdcard": true,
+    "is_support_skip_objects": true,
+    "is_support_spaghetti_detection": false,
+    "is_support_timelapse": false,
+    "is_support_tunnel_mqtt": false,
+    "is_support_update_remain": false,
+    "is_support_upgrade_kit": false,
+    "is_support_user_preset": false,
+    "is_support_wait_sending_finish": false,
+    "m_support_mqtt_axis_control": false,
+    "m_support_mqtt_bet_ctrl": false,
+    "m_support_mqtt_homing": false
    },
-   {
-    "extruder": 4,
-    "id": 4,
-    "logic_extruder": 4
-   }
-  ],
-  "tools": {
-   "count": 5,
-   "display_order": [
+   "nozzle_rack": {
+    "nozzles": [],
+    "position": 0,
+    "status": -1,
+    "supported": false
+   },
+   "nozzles": [
     0,
     1,
     2,
     3,
     4
-   ]
-  },
-  "tray_index_map": {
-   "251": [
-    251,
-    0
    ],
-   "252": [
-    252,
-    0
-   ],
-   "253": [
-    253,
-    0
-   ],
-   "254": [
-    254,
-    0
-   ],
-   "255": [
-    255,
-    0
-   ]
-  },
-  "units": [],
-  "virtual_slot_ids": [
-   253,
-   254,
-   255
-  ]
+   "print": {
+    "gcode_file": "",
+    "mc_print_stage": 0,
+    "stage_curr": 255,
+    "stage_list": [],
+    "status": "IDLE"
+   },
+   "reported": {
+    "cali_version": 1,
+    "chamber_temp_reported": false,
+    "is_enable_np": false
+   },
+   "storage": 1,
+   "tools": {
+    "count": 5
+   },
+   "units": []
+  }
  }
 }

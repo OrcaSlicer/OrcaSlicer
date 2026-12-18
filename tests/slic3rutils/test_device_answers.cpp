@@ -249,9 +249,11 @@ const char* preset_name(SelectedPreset preset)
 
 // Plays the report twice, as two full reports, in each of the six states: Use printer agents off and
 // on, under a Bambu preset, another vendor's, or none. The answers of each state are stored under
-// "<off|on>/<preset>".
-// With ORCA_UPDATE_DEVICE_ANSWERS=1 the answers are written to the stored file instead of compared,
-// so a change shows as a diff of that file.
+// "<off|on>/<preset>", each in two parts (see device_answers()): "model", which a change to how a
+// printer's messages reach the device layer must leave alone, and "kind", which it may change.
+// ORCA_UPDATE_DEVICE_ANSWERS=1 writes both parts to the stored file instead of comparing them, so a
+// change shows as a diff of that file. ORCA_UPDATE_DEVICE_ANSWERS=kind writes only the "kind" parts
+// and still compares "model".
 void check_recorded_answers(const std::string& name)
 {
     json                     actual = json::object();
@@ -274,7 +276,9 @@ void check_recorded_answers(const std::string& name)
         }
     }
     const std::string stored = report_path(name + ".answers.json");
-    if (const char* update = std::getenv("ORCA_UPDATE_DEVICE_ANSWERS"); update != nullptr && std::string(update) == "1") {
+    const char*       update = std::getenv("ORCA_UPDATE_DEVICE_ANSWERS");
+    const std::string mode   = update != nullptr ? update : "";
+    if (mode == "1") {
         if (!skipped.empty())
             FAIL("Write the stored answers from a build without asserts, which plays every state.");
         std::ofstream(stored, std::ios::binary) << actual.dump(1) << '\n';
@@ -283,8 +287,34 @@ void check_recorded_answers(const std::string& name)
     json expected = read_json(stored);
     for (const std::string& state : skipped)
         expected.erase(state);
-    INFO(name << ", answers now:\n" << actual.dump(1));
-    CHECK(actual == expected);
+    INFO(name);
+    std::vector<std::string> actual_states, expected_states;
+    for (const auto& [state, answers] : actual.items())
+        actual_states.push_back(state);
+    for (const auto& [state, answers] : expected.items())
+        expected_states.push_back(state);
+    REQUIRE(actual_states == expected_states);
+    bool model_unchanged = true;
+    for (const auto& [state, answers] : actual.items()) {
+        INFO(state);
+        REQUIRE(expected.at(state).size() == 2);
+        INFO("model now:\n" << answers.at("model").dump(1));
+        model_unchanged = model_unchanged && answers.at("model") == expected.at(state).at("model");
+        CHECK(answers.at("model") == expected.at(state).at("model"));
+        if (mode == "kind") {
+            expected[state]["kind"] = answers.at("kind");
+            continue;
+        }
+        INFO("kind now:\n" << answers.at("kind").dump(1));
+        CHECK(answers.at("kind") == expected.at(state).at("kind"));
+    }
+    if (mode == "kind") {
+        if (!skipped.empty())
+            FAIL("Write the stored answers from a build without asserts, which plays every state.");
+        // The kind parts are written only when every model part still matches.
+        if (model_unchanged)
+            std::ofstream(stored, std::ios::binary) << expected.dump(1) << '\n';
+    }
 }
 
 } // namespace
