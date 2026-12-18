@@ -32,6 +32,10 @@ namespace GLGizmoUtils {
     // Warning row with text only. wrap_width: width of the whole row, 0 = no wrap.
     void render_warning_text(const GLCanvas3D& canvas, const std::string& text, float wrap_width = 0.f);
     void render_warning_text(const GLCanvas3D& canvas, const wxString& text, float wrap_width = 0.f);
+    // Warning row with a button and a text, the tooltip shows over the whole row.
+    // item_name names the button for automation. Returns true when the button is clicked.
+    bool render_warning_action(const GLCanvas3D& canvas, const wxString& button_label, const wxString& text,
+                               const wxString& tooltip, const std::string& item_name);
 	
 	// Sets up ImGui to render buttons that are right-aligned within the current window, using the provided labels to calculate spacing.
 	void begin_right_aligned_buttons(const std::vector<wxString>& labels);
@@ -39,9 +43,6 @@ namespace GLGizmoUtils {
 	void push_orca_button_style();
 
 	void pop_orca_button_style();
-
-	void push_warning_button_style();
-	void pop_warning_button_style();
 
     bool toolbar_circular_button(ImTextureID textureID, const char* id, float scale);
 

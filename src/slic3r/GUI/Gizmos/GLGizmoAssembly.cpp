@@ -159,22 +159,19 @@ void GLGizmoAssembly::render_input_window_warning(bool same_model_object)
         ImGui::Separator();
     }
 
-    auto warning_row = [this](const wxString& label) { GLGizmoUtils::render_warning_text(m_parent, label); };
-
     if (same_mesh_warning) {
-        warning_row(_L("Warning: please select two different meshes."));
+        GLGizmoUtils::render_warning_text(m_parent, _L("Warning: please select two different meshes."));
     }
     if (wrong_feature_warning) {
         if (m_assembly_mode == AssemblyMode::FACE_FACE) {
-            warning_row(_L("Warning: please select Plane's feature."));
+            GLGizmoUtils::render_warning_text(m_parent, _L("Warning: please select Plane's feature."));
         } else if (m_assembly_mode == AssemblyMode::POINT_POINT) {
-            warning_row(_L("Warning: please select Point's or Circle's feature."));
+            GLGizmoUtils::render_warning_text(m_parent, _L("Warning: please select Point's or Circle's feature."));
         }
     }
     if (not_assembled_warning) {
-        warning_row(
-            _L("It is recommended to assemble objects first,\nbecause they are restricted to the bed\nand only parts can be lifted.")
-        );
+        GLGizmoUtils::render_warning_text(m_parent,
+            _L("It is recommended to assemble objects first,\nbecause they are restricted to the bed\nand only parts can be lifted."));
     }
 }
 

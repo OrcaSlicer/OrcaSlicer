@@ -43,7 +43,6 @@
 #include "slic3r/GUI/Shortcuts.hpp"
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI_ObjectList.hpp"
-#include "slic3r/Utils/UndoRedo.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "GLGizmoUtils.hpp"
@@ -789,24 +788,17 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
         float parent_width = ImGui::GetContentRegionAvail().x;
 
         if (brim_not_painted) {
-            if (GLGizmoUtils::render_warning_row(m_parent))
-                m_imgui->tooltip(
-                    _L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!") + "\n" +
-                    _L("Set the brim type of this object to \"painted\"")
-               , ImGui::GetFontSize() * 20.0f);
-
-            GLGizmoUtils::push_warning_button_style();
-            if (m_imgui->button(_L("Enable"))) {
+            if (GLGizmoUtils::render_warning_action(m_parent,
+                _L("Enable"),
+                _L("Brim type is not \"Painted\""),
+                _L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!") + 
+                "\n" + _L("Set the brim type of this object to \"painted\""),
+                "Set brim type to painted"))
+            {
                 DynamicPrintConfig options;
                 options.set_key_value("brim_type", new ConfigOptionEnum<BrimType>(btPainted));
-                // own undo stack, plain actions
-                wxGetApp().obj_list()->set_object_options_and_show(mo, options, "brim_type", _u8L("Set brim type to painted"),
-                                                          UndoRedo::SnapshotType::Action);
+                wxGetApp().obj_list()->set_object_options_and_show(mo, options, "brim_type", _u8L("Set brim type to painted"));
             }
-            GLGizmoUtils::pop_warning_button_style();
-            m_imgui->record_named_item("Set brim type to painted", "button");
-            ImGui::SameLine();
-            m_imgui->text(_u8L("Brim type is not \"Painted\""));
         }
 
         if (has_invalid_ears) {

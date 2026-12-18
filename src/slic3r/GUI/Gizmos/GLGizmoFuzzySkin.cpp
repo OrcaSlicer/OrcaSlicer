@@ -338,23 +338,15 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
     if (effective_fuzzy_skin_state == FuzzySkinType::Disabled_fuzzy) {
         ImGui::Separator();
 
-        if (GLGizmoUtils::render_warning_row(m_parent))
-            m_imgui->tooltip(
-                _u8L("Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!") + "\n" +
-                _u8L("Enable painted fuzzy skin for this object")
-           , ImGui::GetFontSize() * 20.0f);
-
-        GLGizmoUtils::push_warning_button_style();
-        if (m_imgui->button(_L("Enable"))) {
+        if (GLGizmoUtils::render_warning_action(m_parent, _L("Enable"), _L("Fuzzy skin is not enabled"),
+                _L("Warning: Fuzzy skin is disabled, painted fuzzy skin will not take effect!") + "\n" +
+                _L("Enable painted fuzzy skin for this object"),
+                "Enable painted fuzzy skin"))
+        {
             DynamicPrintConfig options;
             options.set_key_value("fuzzy_skin", new ConfigOptionEnum<FuzzySkinType>(FuzzySkinType::None));
-            wxGetApp().obj_list()->set_object_options_and_show(mo, options, "fuzzy_skin", _u8L("Enable painted fuzzy skin"),
-                                                      UndoRedo::SnapshotType::GizmoAction);
+            wxGetApp().obj_list()->set_object_options_and_show(mo, options, "fuzzy_skin", _u8L("Enable painted fuzzy skin"), true);
         }
-        GLGizmoUtils::pop_warning_button_style();
-        m_imgui->record_named_item("Enable painted fuzzy skin", "button");
-        ImGui::SameLine();
-        m_imgui->text(_L("Fuzzy skin is not enabled"));
     }
     ImGui::PopStyleVar(1); // ImGuiStyleVar_FramePadding
     GizmoImguiEnd();

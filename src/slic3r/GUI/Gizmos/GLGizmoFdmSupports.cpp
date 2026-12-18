@@ -501,27 +501,19 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
 
         ImGui::Separator();
 
-        if (GLGizmoUtils::render_warning_row(m_parent)) {
-            wxString tip = _L("Support is disabled, painted supports will not take effect!") + "\n" +
-                           _L("Enable support for this object");
-            if (manual != type)
-                tip += "\n" + _L("The support type of this object will be set to manual, so that only the painted areas are supported.");
-            m_imgui->tooltip(tip, ImGui::GetFontSize() * 20.0f);
-        }
+        wxString tip = _L("Support is disabled, painted supports will not take effect!") + "\n" +
+                       _L("Enable support for this object");
+        if (manual != type)
+            tip += "\n" + _L("The support type of this object will be set to manual, so that only the painted areas are supported.");
 
-        GLGizmoUtils::push_warning_button_style();
-        if (m_imgui->button(_L("Enable"))) {
+        if (GLGizmoUtils::render_warning_action(m_parent, _L("Enable"), _L("Support is not enabled"), tip, "Enable support"))
+        {
             DynamicPrintConfig options;
             options.set_key_value("enable_support", new ConfigOptionBool(true));
             if (manual != type)
                 options.set_key_value("support_type", new ConfigOptionEnum<SupportType>(manual));
-            wxGetApp().obj_list()->set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"),
-                                                      UndoRedo::SnapshotType::GizmoAction);
+            wxGetApp().obj_list()->set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"), true);
         }
-        GLGizmoUtils::pop_warning_button_style();
-        m_imgui->record_named_item("Enable support", "button");
-        ImGui::SameLine();
-        m_imgui->text(_L("Support is not enabled"));
     }
 
     GizmoImguiEnd();

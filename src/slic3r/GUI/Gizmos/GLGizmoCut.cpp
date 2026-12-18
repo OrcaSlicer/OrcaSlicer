@@ -3222,8 +3222,6 @@ void GLGizmoCut3D::render_input_window_warning() const
         ImGui::Separator();
     }
 
-    auto warning_row = [this](const wxString& label) { GLGizmoUtils::render_warning_text(m_parent, label); };
-
     if (invalid_connector_warning) {
         wxString out = _L("Invalid connectors detected") + ":";
         if (m_info_stats.outside_cut_contour > size_t(0))
@@ -3234,15 +3232,15 @@ void GLGizmoCut3D::render_input_window_warning() const
                                            m_info_stats.outside_bb);
         if (m_info_stats.is_overlap)
             out += "\n - " + _L("Some connectors are overlapped");
-        warning_row(out);
+        GLGizmoUtils::render_warning_text(m_parent, out);
     }
 
     if (keep_after_cut_warning)
-        warning_row(_L("Select at least one object to keep after cutting."));
+        GLGizmoUtils::render_warning_text(m_parent, _L("Select at least one object to keep after cutting."));
     if (invalid_contour_warning)
-        warning_row(_L("Cut plane is placed out of object"));
+        GLGizmoUtils::render_warning_text(m_parent, _L("Cut plane is placed out of object"));
     else if (invalid_groove_warning)
-        warning_row(_L("Cut plane with groove is invalid"));
+        GLGizmoUtils::render_warning_text(m_parent, _L("Cut plane with groove is invalid"));
 }
 
 void GLGizmoCut3D::on_render_input_window(float x, float y, float bottom_limit)

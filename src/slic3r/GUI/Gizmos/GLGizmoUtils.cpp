@@ -45,6 +45,8 @@ using namespace std::string_view_literals;
 
 namespace Slic3r::GUI::GLGizmoUtils {
 
+    static const ImVec4 WARN_COLOR{245.f/255.f, 155.f/255.f, 22.f/255.f, 1.f}; // #F59B16, the warning color of the notifications
+
     void render_tooltip_button(
         ImGuiWrapper* imgui_wrapper, const GLCanvas3D& canvas, const std::vector<std::pair<wxString, wxString>>& shortcuts, float x, float y)
     {
@@ -146,7 +148,7 @@ namespace Slic3r::GUI::GLGizmoUtils {
         const ImVec2 band_min(x0, p.y - pad_y);
         const ImVec2 band_max(x0 + ImGui::GetWindowWidth() - pad_y * 2.f, p.y + row_h + pad_y);
 
-        ImVec4 col = ImGuiWrapper::to_ImVec4(decode_color_to_float_array("#F59B16"));
+        ImVec4 col = WARN_COLOR;
         col.w      = 0.1f;
 
         dl->PushClipRect(band_min, band_max, false);
@@ -189,6 +191,29 @@ namespace Slic3r::GUI::GLGizmoUtils {
     void render_warning_text(const GLCanvas3D& canvas, const wxString& text, float wrap_width)
     {
         render_warning_text(canvas, std::string(text.utf8_str().data()), wrap_width);
+    }
+
+    bool render_warning_action(const GLCanvas3D& canvas, const wxString& button_label, const wxString& text,
+                               const wxString& tooltip, const std::string& item_name)
+    {
+        ImGuiWrapper* imgui = wxGetApp().imgui();
+
+        if (render_warning_row(canvas) && !tooltip.empty())
+            imgui->tooltip(tooltip, ImGui::GetFontSize() * 20.0f);
+
+        ImVec4 col = WARN_COLOR;
+        col.w = 0.15f;
+        ImGui::PushStyleColor(ImGuiCol_Button, col);
+        col.w = 0.2f;
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, col);
+        const bool clicked = imgui->button(button_label);
+        ImGui::PopStyleColor(3);
+        imgui->record_named_item(item_name, "button");
+
+        ImGui::SameLine();
+        ImGuiWrapper::text(text);
+        return clicked;
     }
 
     void begin_right_aligned_buttons(const std::vector<wxString>& labels)
@@ -247,21 +272,6 @@ namespace Slic3r::GUI::GLGizmoUtils {
     {
         ImGui::PopStyleVar(1);
         ImGui::PopStyleColor(4);
-    }
-
-    void push_warning_button_style()
-    {
-        auto warn_color = ImGuiWrapper::to_ImVec4(decode_color_to_float_array("#F59B16"));
-        ImVec4 col_1 = warn_color; col_1.w=.15f;
-        ImVec4 col_2 = warn_color; col_2.w=.2f;
-        ImGui::PushStyleColor(ImGuiCol_Button       , col_1);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, col_2);
-        ImGui::PushStyleColor(ImGuiCol_ButtonActive , col_2);
-    }
-
-    void pop_warning_button_style()
-    {
-        ImGui::PopStyleColor(3);
     }
 
 } // namespace Slic3r::GUI::GLGizmoUtils

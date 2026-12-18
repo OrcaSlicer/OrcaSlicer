@@ -1053,11 +1053,11 @@ void ObjectList::object_config_options_changed(const ObjectVolumeID& ov_id, cons
 }
 
 void ObjectList::set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options, const std::string& focus_key,
-                                             const std::string& snapshot_name, UndoRedo::SnapshotType snapshot_type)
+                                             const std::string& snapshot_name, bool merge_with_gizmo_actions)
 {
     if (mo == nullptr || options.empty())
         return;
-    wxGetApp().CallAfter([this, id = mo->id(), options, focus_key, snapshot_name, snapshot_type]() {
+    wxGetApp().CallAfter([this, id = mo->id(), options, focus_key, snapshot_name, merge_with_gizmo_actions]() {
         if (wxGetApp().is_closing())
             return;
         const auto it = std::find_if(m_objects->begin(), m_objects->end(), [id](const ModelObject* o) { return o->id() == id; });
@@ -1066,7 +1066,8 @@ void ObjectList::set_object_options_and_show(const ModelObject* mo, const Dynami
         ModelObject* mo = *it;
 
         {
-            Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name, snapshot_type);
+            Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name,
+                                          merge_with_gizmo_actions ? UndoRedo::SnapshotType::GizmoAction : UndoRedo::SnapshotType::Action);
             mo->config.apply(options);
         }
         object_config_options_changed({mo, nullptr});
