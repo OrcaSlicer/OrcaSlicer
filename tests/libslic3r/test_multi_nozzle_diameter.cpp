@@ -43,6 +43,20 @@ TEST_CASE("The per-slot rack list is only used when a project or sync provided i
         config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.8");
         REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
     }
+
+    SECTION("a printer without a hotend rack ignores rack keys left from an H3C slice") {
+        // As full_fff_config() hands them over after switching from an H3C to an H2D: the rack keys stay.
+        PrintConfig config;
+        config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+        config.set_deserialize_strict("extruder_nozzle_count", "9");
+        config.set_deserialize_strict("extruder_nozzle_volume_type",
+                                      "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4");
+        config.set_deserialize_strict("extruder_nozzle_slot", "0,1,2,3,4,5,6,7,8");
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
+        config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).size() == 9);
+    }
 }
 
 TEST_CASE("The per-slot rack list keeps each nozzle at its physical slot", "[MultiNozzle]")
