@@ -2100,6 +2100,9 @@ TEST_CASE("Overhang metadata preserves printer commands across height modifier t
 // Verify the real exporter, timing and reopened preview without changing a single printer command.
 TEST_CASE("Fitted arc overhang profiles round trip without changing printer commands", "[ExtrusionProcessor][Overhang][ArcFitting][Regression]")
 {
+    // Orca: The file is read back in the tag dialect it was written in, Bambu's or the others'.
+    const bool bbl_printer = GENERATE(false, true);
+    CAPTURE(bbl_printer);
     TriangleMesh mesh = make_cylinder(4.0, 1.2);
     for (auto &vertex : mesh.its.vertices)
         vertex.x() += 0.5f * vertex.z();
@@ -2117,6 +2120,7 @@ TEST_CASE("Fitted arc overhang profiles round trip without changing printer comm
         Print print;
         Model model;
         init_print({mesh}, print, model, config, nullptr, false);
+        print.set_machine(Machine::from_bambu_flag(bbl_printer));
         // Orca: Exercise arc profiles across variable-height transitions as well as constant layers.
         DynamicPrintConfig range_config;
         range_config.set_key_value("layer_height", new ConfigOptionFloat(0.1));
@@ -2157,8 +2161,8 @@ TEST_CASE("Fitted arc overhang profiles round trip without changing printer comm
         });
         REQUIRE(marker_count > 0);
         GCodeProcessor imported;
-        // Orca: Read the file in the print's tags, as the G-code viewer starts from the selected printer's;
-        // the file's empty printer_model leaves them.
+        // Orca: Read with the print's machine: process_file switches machines only for a file that names a printer
+        // model, and these prints name none.
         imported.set_machine(print.machine());
         imported.process_file(file.string());
         REQUIRE(imported.get_result().has_overhang_metadata);
@@ -2368,8 +2372,8 @@ TEST_CASE("Overhang reference spacing follows variable layer heights", "[Extrusi
     // Orca: Reopening the final file takes the producer-aware parser path, unlike live preview.
     // Both paths must preserve the same per-extrusion metadata on adaptive layers.
     GCodeProcessor imported;
-    // Orca: Read the file in the print's tags, as the G-code viewer starts from the selected printer's;
-    // the file's empty printer_model leaves them.
+    // Orca: Read with the print's machine: process_file switches machines only for a file that names a printer model,
+    // and these prints name none.
     imported.set_machine(print.machine());
     imported.process_file(file.string());
     CHECK(imported.get_result().has_overhang_metadata == enabled);
@@ -2537,8 +2541,8 @@ TEST_CASE("Overhang metadata leaves moves that extrude nothing unmarked", "[Extr
             return;
         if (line.comment().find("move inwards before retraction/seam") != std::string_view::npos)
             ++inward_moves;
-        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply, print.is_BBL_printer()) ||
-            GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Arc_Apply, print.is_BBL_printer()))
+        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply) ||
+            GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Arc_Apply))
             marked.emplace_back(line.raw());
     });
     REQUIRE(inward_moves > 0);

@@ -102,7 +102,7 @@ std::string split_line_layer(bool slow_after, const std::string &metadata, bool 
 }
 
 // How many pieces the fast line of split_line_layer() was written as, and how many of them carry the marker.
-std::pair<size_t, size_t> fast_line_pieces(const std::string &output, bool slow_after, bool bbl_tags = false)
+std::pair<size_t, size_t> fast_line_pieces(const std::string &output, bool slow_after)
 {
     const double fast_end = split_line_end(slow_after);
     std::pair<size_t, size_t> pieces{0, 0};
@@ -111,7 +111,7 @@ std::pair<size_t, size_t> fast_line_pieces(const std::string &output, bool slow_
         if (!line.cmd_is("G1") || !line.has_e() || !line.has_x() || line.x() <= 10. + EPSILON || line.x() > fast_end + EPSILON)
             return;
         ++pieces.first;
-        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply, bbl_tags))
+        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply))
             ++pieces.second;
     });
     return pieces;

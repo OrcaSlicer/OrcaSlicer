@@ -528,7 +528,7 @@ void PressureEqualizer::output_gcode_line(const size_t line_idx)
     // pieces after the first keep the profile's marker.
     std::string piece_marker;
     if (m_overhang_metadata_enabled && comment != nullptr &&
-        GCodeProcessor::has_inline_tag(comment + 1, GCodeProcessor::ETags::Overhang_Line_Apply, m_bbl_tags))
+        GCodeProcessor::has_inline_tag(comment + 1, GCodeProcessor::ETags::Overhang_Line_Apply))
         piece_marker = " ;" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line_Apply, m_bbl_tags);
     const char *piece_comment = piece_marker.empty() ? nullptr : piece_marker.c_str();
 
