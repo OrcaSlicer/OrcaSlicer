@@ -179,6 +179,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         // pattern generator)
         double flow_mm3_per_mm = params.flow.mm3_per_mm();
         double flow_width = params.flow.width();
+        float  flow_height = params.flow.height();
         if (params.using_internal_flow) {
             // if we used the internal flow we're not doing a solid infill
             // so we can safely ignore the slight variation that might have
@@ -188,6 +189,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
             Flow new_flow = params.flow.with_spacing(this->spacing);
             flow_mm3_per_mm = new_flow.mm3_per_mm();
             flow_width = new_flow.width();
+            flow_height = new_flow.height();
         }
         // Save into layer.
         ExtrusionEntityCollection* eec = nullptr;
@@ -217,7 +219,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
             extrusion_entities_append_paths(
                 eec->entities, std::move(polylines),
                 params.extrusion_role,
-                flow_mm3_per_mm, float(flow_width), params.flow.height());
+                flow_mm3_per_mm, float(flow_width), flow_height);
         }
         if (!params.can_reverse || is_flow_calib || keep_fill_order) {
             for (size_t i = idx; i < eec->entities.size(); i++)
