@@ -41,11 +41,11 @@ private:
     void on_update_ui(wxUpdateUIEvent& event);
     void update_label();
 
-    FilamentGroupPopup*                   m_popup{nullptr};
-    std::function<bool()>                 m_is_slice_all;
-    FilamentMapMode                       m_mode{fmmDefault};
-    bool                                  m_compact{false};
-    bool                                  m_click_opens{true};
+    FilamentGroupPopup* m_popup{nullptr};
+    std::function<bool()> m_is_slice_all;
+    FilamentMapMode m_mode{fmmDefault};
+    bool m_compact{false};
+    bool m_click_opens{true};
     std::chrono::steady_clock::time_point m_popup_hidden_at;
 };
 
