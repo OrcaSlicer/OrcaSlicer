@@ -133,6 +133,12 @@ public:
     static std::string to_orca_payload(std::string json_text);
     static std::string from_orca_payload(std::string json_text);
 
+    // Wraps a message callback the way the plug-in's messages reach the app: every message passes
+    // through the agent's inbound translation before `fn` sees it. A null fn is a deregistration
+    // (GUI_App.cpp's shutdown and NetworkAgent::apply_printer_callbacks clear callbacks with {}) and
+    // stays null rather than becoming a live wrapper around an empty target.
+    static OnMessageFn wrap_inbound(OnMessageFn fn);
+
     // The plug-in checks LAN MQTT and FTPS certificates against <cert folder>/printer.cer. A printer
     // behind a proxy with its own CA (the "HTTPS CA File" of the connect dialog) needs that CA there
     // too. Writes out_dir/printer.cer as bundled_dir/printer.cer plus the certificates of every file

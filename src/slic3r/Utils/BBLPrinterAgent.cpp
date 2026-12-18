@@ -128,16 +128,6 @@ std::string rewrite_filament_ids(std::string text, const std::unordered_map<std:
     }
 }
 
-// Wraps an inbound message callback so every Bambu id it delivers arrives already translated.
-// A null fn is a deregistration (see GUI_App.cpp's shutdown phase 1 and NetworkAgent::apply_printer_callbacks
-// clearing callbacks with {}), and must stay null rather than become a live wrapper around an empty target.
-OnMessageFn to_orca_messages(OnMessageFn fn)
-{
-    if (!fn)
-        return fn;
-    return [fn = std::move(fn)](std::string dev_id, std::string msg) { fn(std::move(dev_id), BBLPrinterAgent::to_orca_payload(std::move(msg))); };
-}
-
 // Retypes a plug-in entry point for an older plug-in generation. The detour through the
 // generic function pointer marks the signature change as deliberate, which a direct cast
 // between two signatures does not.
@@ -1447,13 +1437,20 @@ int BBLPrinterAgent::set_on_subscribe_failure_fn(GetSubscribeFailureFn fn)
     return -1;
 }
 
+OnMessageFn BBLPrinterAgent::wrap_inbound(OnMessageFn fn)
+{
+    if (!fn)
+        return fn;
+    return [fn = std::move(fn)](std::string dev_id, std::string msg) { fn(std::move(dev_id), to_orca_payload(std::move(msg))); };
+}
+
 int BBLPrinterAgent::set_on_message_fn(OnMessageFn fn)
 {
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_message_fn();
     if (func && agent) {
-        return func(agent, to_orca_messages(std::move(fn)));
+        return func(agent, wrap_inbound(std::move(fn)));
     }
     return -1;
 }
@@ -1486,7 +1483,7 @@ int BBLPrinterAgent::set_on_local_message_fn(OnMessageFn fn)
     auto agent = plugin.get_agent();
     auto func = plugin.get_set_on_local_message_fn();
     if (func && agent) {
-        return func(agent, to_orca_messages(std::move(fn)));
+        return func(agent, wrap_inbound(std::move(fn)));
     }
     return -1;
 }
