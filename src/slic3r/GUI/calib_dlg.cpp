@@ -387,8 +387,9 @@ void PA_Calibration_Dlg::reset_params() {
     m_tiPAStep->GetTextCtrl()->SetValue(wxString::FromDouble(defaults.step));
     m_cbPrintNum->SetValue(defaults.print_numbers);
     m_cbPrintNum->Enable(m_params.mode == CalibMode::Calib_PA_Line);
-    m_tiBMAccels->Enable(m_params.mode == CalibMode::Calib_PA_Pattern);
-    m_tiBMSpeeds->Enable(m_params.mode == CalibMode::Calib_PA_Pattern);
+    const bool batch = m_params.mode == CalibMode::Calib_PA_Line || m_params.mode == CalibMode::Calib_PA_Pattern;
+    m_tiBMAccels->Enable(batch);
+    m_tiBMSpeeds->Enable(batch);
 }
 
 void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
