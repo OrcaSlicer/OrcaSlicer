@@ -142,6 +142,12 @@ private:
     bool m_opaque_layer_cache_read_shader_failed{false};
     std::unique_ptr<GLShaderProgram> m_layer_cache_filter_shader;
     bool m_layer_cache_filter_shader_failed{false};
+    std::unique_ptr<GLShaderProgram> m_interactive_layer_walk_shader;
+    bool m_interactive_layer_walk_shader_failed{false};
+    std::unique_ptr<GLShaderProgram> m_interactive_layer_read_shader;
+    bool m_interactive_layer_read_shader_failed{false};
+    std::unique_ptr<GLShaderProgram> m_opaque_interactive_layer_read_shader;
+    bool m_opaque_interactive_layer_read_shader_failed{false};
     bool m_layer_cache_filtered{false};
     // Path tracing is the shading model of this canvas, which waits for the path tracer's shaders to be
     // built, see poll_shaders().
@@ -368,6 +374,12 @@ private:
     // compiling the Kubelka-Munk walk loop into the kernel (avoids its register pressure in Phase 2).
     GLShaderProgram* layer_cache_read_shader(bool opaque_only);
     GLShaderProgram* layer_cache_filter_shader();
+    // Lightweight quarter-res Preview shader that walks only Kubelka-Munk layers for 1 pixel of
+    // each 2x2 block per interactive frame, avoiding megakernel register pressure and warp stalls.
+    GLShaderProgram* interactive_layer_walk_shader();
+    // Interactive Pass-B specialization (PT_LAYER_CACHE_READ + PT_INTERACTIVE_LAYER_REPROJ),
+    // keeping progressive Phase-2 PT_LAYER_CACHE_READ free of reprojection register overhead.
+    GLShaderProgram* interactive_layer_read_shader(bool opaque_only);
     void filter_layer_albedo_cache(uint32_t width, uint32_t height);
     // Composites the path traced display images over the rasterized bed and what draw_under draws.
     void render_composite(const std::function<void()>& draw_under);

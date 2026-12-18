@@ -68,7 +68,7 @@ layout(std430, binding = 2) readonly buffer InstanceBuffer { Instance instances[
 layout(std430, binding = 3) readonly buffer MaterialIndexBuffer { uint material_indices[]; };
 layout(std430, binding = 4) readonly buffer TlasBuffer { BvhNode tlas_nodes[]; };
 layout(std430, binding = 6) readonly buffer MaterialBuffer { vec4 materials[]; };
-#ifdef FILAMENT_LAYERS
+#if defined(FILAMENT_LAYERS) || defined(PT_INTERACTIVE_LAYER_WALK)
 struct KmEntry
 {
     vec4 c_and_pad;
@@ -98,12 +98,12 @@ layout(rgba8, binding = 3) uniform image2D aux_albedo_image;
 // Sums over the samples of the squared luminance of the radiance (r), with the sum of the luminance
 // the variance the denoiser follows, and of the bed term (g), for adaptive sampling.
 layout(rg32f, binding = 4) uniform image2D moment_image;
-#if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ)
+#if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ) || defined(PT_INTERACTIVE_LAYER_WALK)
 // Per-pixel running mean of Kubelka-Munk mixed albedo (rgb) and layer-walk sample count (a).
 layout(rgba16f, binding = 5) uniform image2D layer_albedo_image;
 #endif
 #ifdef FILAMENT_LAYERS
-// 0: off/interactive, 1: walk & accumulate into layer_albedo_image, 2: read cached mixed albedo.
+// 0: off, 1: walk & accumulate into layer_albedo_image, 2: read cached mixed albedo.
 uniform int layer_cache_mode;
 #endif
 
@@ -205,6 +205,11 @@ uniform sampler2D history_normal_depth_tex;
 uniform sampler2D history_albedo_tex;
 // Second luminance moments (radiance, bed) of the history for per-pixel interactive SVGF variance.
 uniform sampler2D history_moment_tex;
+#if defined(PT_INTERACTIVE_LAYER_REPROJ) || defined(PT_INTERACTIVE_LAYER_WALK)
+// Reprojected Kubelka-Munk mixed layer albedo (rgb) and accumulated sample count (a) from the
+// previous interactive frame. View- and light-independent, so it stays valid across camera orbit.
+uniform sampler2D history_layer_albedo_tex;
+#endif
 
 uniform int max_trans_bounces;
 uniform int shadow_max_hits;
@@ -307,6 +312,9 @@ bool g_layer_inside = false;
 #if defined(FILAMENT_LAYERS) || defined(PT_LAYER_CACHE_READ)
 ivec2 g_pixel = ivec2(0);
 #endif
+#ifdef PT_INTERACTIVE_LAYER_REPROJ
+bool g_layer_albedo_written = false;
+#endif
 bool g_interactive = false;
 // Distances along the current ray between which the section view keeps geometry.
 float g_clip_near = 0.0;
@@ -402,6 +410,18 @@ vec2 sample_2d(uint dimension)
 }
 
 uint vertex_dimension(int step, uint kind) { return 8u + uint(step) * 8u + kind; }
+
+// Offset of a sample from the pixel center, distributed as a Gaussian of PIXEL_FILTER_SIGMA pixels:
+// the accumulation then filters the image with that Gaussian instead of a box over the pixel. A box
+// lets through the frequencies around the pixel pitch, and the layer lines of a print seen from
+// afar fold back from there into moire rings, however many samples accumulate; the Gaussian damps
+// them (Box-Muller from the sample's 2D point).
+vec2 pixel_filter_offset(vec2 u)
+{
+    float r = PIXEL_FILTER_SIGMA * sqrt(-2.0 * log(max(1.0 - u.x, 1e-7)));
+    float phi = 2.0 * PI * u.y;
+    return r * vec2(cos(phi), sin(phi));
+}
 
 // Orthonormal basis around a unit vector (Duff et al. 2017).
 void make_basis(vec3 n, out vec3 t, out vec3 b)
@@ -593,7 +613,7 @@ float saunderson_inside_f(float observed) { return observed / ((1.0 - SAUNDERSON
 vec3 saunderson_inside(vec3 observed) { return observed / ((1.0 - SAUNDERSON_OUTSIDE) * (1.0 - SAUNDERSON_INSIDE) + SAUNDERSON_INSIDE * observed); }
 vec3 saunderson_observed(vec3 inside) { return (1.0 - SAUNDERSON_OUTSIDE) * (1.0 - SAUNDERSON_INSIDE) * inside / (1.0 - SAUNDERSON_INSIDE * inside); }
 
-#ifdef FILAMENT_LAYERS
+#if defined(FILAMENT_LAYERS) || defined(PT_INTERACTIVE_LAYER_WALK)
 // Precomputed Kubelka-Munk constants for greyed-out layers (sRGB 64, linear 0.0512695).
 const vec3 GREY_KM_C = vec3(0.1236120);
 const vec3 GREY_KM_K = vec3(3.329719);
@@ -1559,6 +1579,88 @@ vec3 fused_volume_radiance(vec3 dir, vec3 albedo, float opacity, float wall)
 }
 #endif
 
+#if defined(PT_INTERACTIVE_LAYER_REPROJ) || defined(PT_INTERACTIVE_LAYER_WALK)
+bool validate_layer_history_tap(ivec2 q, vec3 n, vec4 albedo_class, float expected, float tolerance,
+                                out vec3 out_albedo, out float out_count)
+{
+    out_albedo = vec3(0.0);
+    out_count = 0.0;
+    if (any(lessThan(q, ivec2(0))) || any(greaterThanEqual(q, history_size)))
+        return false;
+    vec4 nd = texelFetch(history_normal_depth_tex, q, 0);
+    if (nd.w > 0.5 * BACKGROUND_DEPTH)
+        return false;
+    if (abs(nd.w - expected) > tolerance || dot(nd.xyz, n) < 0.35 * length(nd.xyz))
+        return false;
+    vec4 history_albedo = texelFetch(history_albedo_tex, q, 0);
+    vec3 albedo_difference = history_albedo.rgb - albedo_class.rgb;
+    if (abs(history_albedo.a - albedo_class.a) > 0.17 || dot(albedo_difference, albedo_difference) > 0.01)
+        return false;
+    vec4 la = texelFetch(history_layer_albedo_tex, q, 0);
+    if (la.a < 0.5)
+        return false;
+    out_albedo = la.rgb;
+    out_count = min(la.a, 16.0);
+    return true;
+}
+
+// Reprojects the view-independent Kubelka-Munk mixed layer albedo from the previous interactive
+// frame using a nearest-first check with a 3x3 closest-valid fallback so quarter-res updates
+// never cascade into holes across curved bead flanks while depth and filament-albedo guards
+// remain strict to prevent cross-filament or cross-layer bleeding.
+void fetch_layer_albedo_history(vec3 p, vec3 n, vec4 albedo_class, out vec3 hist_albedo, out float hist_count)
+{
+    hist_albedo = vec3(0.0);
+    hist_count = 0.0;
+    vec3 d = p - history_camera_position;
+    float z = dot(d, history_camera_forward);
+    if (!history_camera_orthographic && z <= 1e-4)
+        return;
+    float aspect = float(history_size.x) / float(history_size.y);
+    vec2 ndc = history_camera_orthographic
+        ? vec2(dot(d, history_camera_right) / (aspect * 0.5 * history_camera_orthographic_height),
+               dot(d, history_camera_up) / (0.5 * history_camera_orthographic_height))
+        : vec2(dot(d, history_camera_right) / (z * history_camera_half_fov * aspect),
+               dot(d, history_camera_up) / (z * history_camera_half_fov));
+    vec2 fpos = vec2((ndc.x + 1.0) * 0.5 * float(history_size.x), (1.0 - ndc.y) * 0.5 * float(history_size.y));
+    float expected = history_camera_orthographic ? z : length(d);
+    float pixel_size = (history_camera_orthographic ? history_camera_orthographic_height : 2.0 * history_camera_half_fov * z) / float(history_size.y);
+    vec3 view = history_camera_orthographic ? history_camera_forward : d / max(expected, 1e-4);
+    // Include the GL_RGBA16F half-ULP depth quantization margin (|expected| / 2048 ~= 0.5 mm at 1 m).
+    float tolerance = 2.0 * pixel_size / max(abs(dot(n, view)), 0.05) + 0.0006 * abs(expected) + 0.01;
+
+    ivec2 q0 = ivec2(floor(fpos));
+    vec3 cand_alb;
+    float cand_cnt;
+    if (validate_layer_history_tap(q0, n, albedo_class, expected, tolerance, cand_alb, cand_cnt)) {
+        hist_albedo = cand_alb;
+        hist_count = cand_cnt;
+        return;
+    }
+
+    // Nearest tap rejected: search the 3x3 neighborhood around q0 for the closest valid tap
+    // (guaranteed to cover freshly walked pixels from the previous quarter-res frame).
+    float best_d2 = 1e9;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dy == 0)
+                continue;
+            ivec2 q = q0 + ivec2(dx, dy);
+            vec2 diff = vec2(q) + 0.5 - fpos;
+            float d2 = dot(diff, diff);
+            if (d2 >= best_d2)
+                continue;
+            if (validate_layer_history_tap(q, n, albedo_class, expected, tolerance, cand_alb, cand_cnt)) {
+                best_d2 = d2;
+                hist_albedo = cand_alb;
+                hist_count = min(cand_cnt, 4.0);
+            }
+        }
+    }
+}
+#endif
+
+#ifndef PT_INTERACTIVE_LAYER_WALK
 // Traces one camera path. radiance excludes the rasterized bed and background, coverage is how
 // much of them the path hides, and bed_term is the ratio of the light reaching the bed to that of
 // an unoccluded bed, times the transmittance of the translucent parts in front of it.
@@ -1895,9 +1997,33 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         }
 #elif defined(PT_LAYER_CACHE_READ)
         if (depth == 0 && trans == 0 && hit.bead && hit.front_face && hit.opacity >= OPAQUE_OPACITY && !marker) {
-            vec4 ld = imageLoad(layer_albedo_image, g_pixel);
-            if (ld.a >= 0.5)
-                albedo = ld.rgb;
+#ifdef PT_INTERACTIVE_LAYER_REPROJ
+            if (g_interactive && history_valid) {
+                bool walked_here = ((g_pixel.x & 1) == (interactive_frame & 1)) &&
+                                   ((g_pixel.y & 1) == ((interactive_frame >> 1) & 1));
+                if (walked_here) {
+                    vec4 ld = imageLoad(layer_albedo_image, g_pixel);
+                    if (ld.a >= 0.5)
+                        albedo = ld.rgb;
+                } else {
+                    vec3 hist_alb = vec3(0.0);
+                    float hist_n = 0.0;
+                    fetch_layer_albedo_history(hit.position, hit.normal,
+                                               vec4(clamp(guide_albedo, vec3(0.0), vec3(1.0)), CLASS_OPAQUE),
+                                               hist_alb, hist_n);
+                    if (hist_n > 0.0) {
+                        albedo = hist_alb;
+                        imageStore(layer_albedo_image, g_pixel, vec4(hist_alb, hist_n));
+                        g_layer_albedo_written = true;
+                    }
+                }
+            } else
+#endif
+            {
+                vec4 ld = imageLoad(layer_albedo_image, g_pixel);
+                if (ld.a >= 0.5)
+                    albedo = ld.rgb;
+            }
         }
 #endif
         int sss = shading_sss_mode(sh);
@@ -2265,18 +2391,6 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     }
 }
 
-// Offset of a sample from the pixel center, distributed as a Gaussian of PIXEL_FILTER_SIGMA pixels:
-// the accumulation then filters the image with that Gaussian instead of a box over the pixel. A box
-// lets through the frequencies around the pixel pitch, and the layer lines of a print seen from
-// afar fold back from there into moire rings, however many samples accumulate; the Gaussian damps
-// them (Box-Muller from the sample's 2D point).
-vec2 pixel_filter_offset(vec2 u)
-{
-    float r = PIXEL_FILTER_SIGMA * sqrt(-2.0 * log(max(1.0 - u.x, 1e-7)));
-    float phi = 2.0 * PI * u.y;
-    return r * vec2(cos(phi), sin(phi));
-}
-
 bool validate_history_tap(ivec2 q, vec3 n, vec4 albedo_class, bool background, float expected, float tolerance,
                           float max_hist, out vec4 color, out vec3 bed, out vec2 m2, out float count)
 {
@@ -2450,6 +2564,9 @@ void main()
     if (layer_cache_mode == 1 && sample_start <= 1 && inside)
         imageStore(layer_albedo_image, pixel, vec4(0.0));
 #endif
+#ifdef PT_INTERACTIVE_LAYER_REPROJ
+    g_layer_albedo_written = false;
+#endif
     if (!inside)
         return;
     float aspect = float(image_size.x) / float(image_size.y);
@@ -2520,4 +2637,184 @@ void main()
     imageStore(aux_normal_depth_image, pixel, normal_depth);
     imageStore(aux_albedo_image, pixel, albedo_class);
     imageStore(moment_image, pixel, vec4(moment, 0.0, 0.0));
+#ifdef PT_INTERACTIVE_LAYER_REPROJ
+    bool walked_here = g_interactive && history_valid &&
+                       ((pixel.x & 1) == (interactive_frame & 1)) &&
+                       ((pixel.y & 1) == ((interactive_frame >> 1) & 1));
+    if (g_interactive && history_valid && !walked_here && !g_layer_albedo_written)
+        imageStore(layer_albedo_image, pixel, vec4(0.0));
+#endif
 }
+#else
+// Lightweight quarter-resolution interactive Kubelka-Munk layer walk pass. Each 8x4 workgroup
+// processes 1 assigned pixel of every 2x2 block in rotating frame order, keeping 100% lane
+// occupancy and a tiny register footprint with a single intersect_scene() call site.
+void main()
+{
+    ivec2 phase = ivec2(interactive_frame & 1, (interactive_frame >> 1) & 1);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy) * 2 + phase;
+    if (any(greaterThanEqual(pixel, image_size)))
+        return;
+
+    g_has_clipping = dot(clipping_plane.xyz, clipping_plane.xyz) > 0.5;
+    g_has_move_filter = (move_min >= 0 || move_max >= 0);
+    g_has_z_filter = z_max < 1e5;
+    g_interactive = true;
+    g_only_opaque = false;
+    g_only_instance = NO_HIT;
+    g_ray_in_bead = false;
+    g_bead_far = -1.0;
+    g_bead_entry_near = FLT_BIG;
+    g_bead_fuse = BEAD_TIE;
+    g_bead_entry_fuse = BEAD_TIE;
+
+    g_pixel_seed = hash_u32(uint(pixel.x) + hash_u32(uint(pixel.y) + 0x9e3779b9u));
+    g_sample_index = uint(interactive_frame);
+    g_rng = hash_u32(g_pixel_seed ^ hash_u32(uint(interactive_frame) * 0x68e31da4u + 1u));
+
+    float aspect = float(image_size.x) / float(image_size.y);
+    vec2 jitter = 0.5 + pixel_filter_offset(sample_2d(D_CAMERA));
+    vec2 ndc = (vec2(pixel) + jitter) / vec2(image_size) * 2.0 - 1.0;
+    ndc.y = -ndc.y;
+    Ray r;
+    if (camera_orthographic) {
+        float half_height = camera_orthographic_height * 0.5;
+        r.origin = camera_position + camera_right * (ndc.x * aspect * half_height) + camera_up * (ndc.y * half_height);
+        r.direction = camera_forward;
+    } else {
+        r.origin = camera_position;
+        r.direction = normalize(camera_forward + camera_right * (ndc.x * camera_half_fov * aspect) +
+                                camera_up * (ndc.y * camera_half_fov));
+    }
+
+    bool marching = false;
+    bool valid_walk = false;
+    vec3 primary_pos = vec3(0.0);
+    vec3 primary_normal = vec3(0.0, 0.0, 1.0);
+    vec4 primary_albedo_class = vec4(0.0);
+    vec3 layers_reflect = vec3(0.0);
+    vec3 layers_through = vec3(1.0);
+    float layers_cos = 1.0;
+    int layers_count = 0;
+    int fuse_skips = 0;
+
+    for (int iter = 0; iter < 33; ++iter) {
+        Hit hit;
+        hit.distance = marching ? (LAYER_AIR_GAP + BEAD_TIE) : FLT_BIG;
+        g_layer_march = marching;
+        g_layer_inside = false;
+        g_ray_in_bead = false;
+        g_bead_far = -1.0;
+        g_bead_entry_near = FLT_BIG;
+        g_bead_fuse = BEAD_TIE;
+        g_bead_entry_fuse = BEAD_TIE;
+        bool has_hit = intersect_scene(r, hit);
+        g_layer_march = false;
+
+        if (!marching) {
+            if (has_hit && hit.bead && hit.opacity < OPAQUE_OPACITY && bead_is_fused(hit.distance)) {
+                if (fuse_skips >= 32) {
+                    imageStore(layer_albedo_image, pixel, vec4(0.0));
+                    return;
+                }
+                float fuse = max(g_bead_fuse, g_bead_entry_fuse);
+                float skip_dist = (g_bead_entry_near <= hit.distance + fuse) ? max(hit.distance, g_bead_entry_near) : hit.distance;
+                r.origin += r.direction * (skip_dist + BEAD_TIE);
+                ++fuse_skips;
+                --iter;
+                continue;
+            }
+            if (!has_hit || !hit.bead || !hit.front_face || hit.opacity < OPAQUE_OPACITY) {
+                imageStore(layer_albedo_image, pixel, vec4(0.0));
+                return;
+            }
+            vec4 sh = read_shading_vec4(hit.tri_index);
+            if (shading_is_marker(sh)) {
+                imageStore(layer_albedo_image, pixel, vec4(0.0));
+                return;
+            }
+            vec3 guide_rgb = sh.rgb;
+            if (hit.tag >= 0.0)
+                layer_shading(guide_rgb, triangles[hit.tri_index].vertex_id);
+            primary_pos = hit.position;
+            primary_normal = hit.normal;
+            primary_albedo_class = vec4(clamp(guide_rgb, vec3(0.0), vec3(1.0)), CLASS_OPAQUE);
+            marching = true;
+            valid_walk = true;
+            r.direction = cosine_sample_hemisphere(-hit.normal, sample_2d(vertex_dimension(0, D_LAYERS)));
+            r.origin = hit.position + r.direction * BEAD_TIE;
+            layers_cos = max(dot(r.direction, -hit.normal), 0.05);
+            continue;
+        }
+
+        bool stop = !has_hit;
+        float advance = 0.0;
+        vec3 base = vec3(SAUNDERSON_INSIDE);
+        if (has_hit && hit.tag < -1.5) {
+            stop = true;
+            base = saunderson_inside(read_shading_vec4(hit.tri_index).rgb);
+        } else if (has_hit && hit.front_face && hit.distance > LAYER_AIR_GAP) {
+            stop = true;
+        } else if (has_hit && (!hit.bead || shading_is_marker(read_shading_vec4(hit.tri_index)))) {
+            advance = hit.distance + max(triangles[hit.tri_index].opacity - 2.0, 0.0);
+        } else if (has_hit) {
+            float thickness = hit.front_face ? hit.chord : hit.distance;
+            advance = hit.front_face ? hit.distance + hit.chord : hit.distance;
+            uint mat_id = material_indices[hit.tri_index];
+            bool greyed = false;
+            if (layer_dim < 0.0 && grey_below_move > 0) {
+                int move = int(triangles[hit.tri_index].vertex_id);
+                greyed = move < grey_below_move && move != kept_vertex &&
+                         !(move >= lit_layer_moves.x && move <= lit_layer_moves.y) &&
+                         !(move >= lit_layer_moves.z && move <= lit_layer_moves.w);
+            }
+            vec3 km_c = greyed ? GREY_KM_C : km_entries[mat_id].c_and_pad.xyz;
+            vec3 layer_reflect;
+            vec3 layer_through;
+            if (hit.opacity >= OPAQUE_OPACITY) {
+                filament_layer_km(km_c, greyed ? GREY_KM_K : km_entries[mat_id].k_eff_and_pad.xyz, thickness * layers_cos, layer_reflect, layer_through);
+            } else {
+                vec3 layer_color = greyed ? vec3(0.0512695) : materials[mat_id].rgb;
+                float straight = exp(-straight_extinction(hit.opacity) * thickness);
+                layer_reflect = saunderson_inside((1.0 - straight) * diffuse_reflect_share(hit.opacity) * layer_color);
+                layer_through = wall_transmittance(layer_color, hit.opacity, thickness);
+            }
+            vec3 denominator = 1.0 - layers_reflect * layer_reflect;
+            layers_reflect += layers_through * layers_through * layer_reflect / denominator;
+            layers_through *= layer_through / denominator;
+            float through = max3(layers_through);
+            float layer_cutoff = (quality_preset == 0) ? 0.02 : 0.005;
+            if (through * through < layer_cutoff || ++layers_count >= 12) {
+                stop = true;
+                base = km_c;
+            }
+        }
+        if (stop || iter == 32) {
+            layers_reflect += layers_through * layers_through * base / (1.0 - layers_reflect * base);
+            break;
+        }
+        r.origin += r.direction * (advance + BEAD_TIE);
+    }
+
+    if (!valid_walk) {
+        imageStore(layer_albedo_image, pixel, vec4(0.0));
+        return;
+    }
+    vec3 walked_albedo = saunderson_observed(layers_reflect);
+    if (any(isnan(walked_albedo)) || any(isinf(walked_albedo))) {
+        imageStore(layer_albedo_image, pixel, vec4(0.0));
+        return;
+    }
+    vec3 hist_alb = vec3(0.0);
+    float hist_n = 0.0;
+    if (history_valid)
+        fetch_layer_albedo_history(primary_pos, primary_normal, primary_albedo_class, hist_alb, hist_n);
+    if (hist_n > 0.0) {
+        float ln = min(hist_n, 15.0) + 1.0;
+        walked_albedo = mix(hist_alb, walked_albedo, 1.0 / ln);
+        imageStore(layer_albedo_image, pixel, vec4(walked_albedo, ln));
+    } else {
+        imageStore(layer_albedo_image, pixel, vec4(walked_albedo, 1.0));
+    }
+}
+#endif
