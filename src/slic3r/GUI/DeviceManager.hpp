@@ -439,9 +439,9 @@ public:
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent, which speaks OPCP. Its
-    // reports are read in OPCP's forms whatever markers they carry, so is_enable_np keeps meaning a
-    // report in Bambu's format.
+    // True when the printer's agent (its own, or the live one when it names none) delivers its
+    // messages in OPCP (agent_delivers_opcp()). Its reports are read in OPCP's forms whatever markers
+    // they carry, so is_enable_np keeps meaning a report in Bambu's format.
     [[nodiscard]] bool is_opcp() const;
     // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
     // device.extruder block: Bambu's multi-tool format or OPCP's.

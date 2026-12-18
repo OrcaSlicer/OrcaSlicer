@@ -6932,3 +6932,21 @@ TEST_CASE("A Bambu numeric-result D temperature reply keeps its legacy fallback 
         CHECK(object.last_command_refusal.Contains("50"));
     }
 }
+
+TEST_CASE("A printer is OPCP when its agent delivers OPCP", "[DeviceManager][integration]")
+{
+    CHECK(agent_delivers_opcp(ORCA_PRINTER_AGENT_ID));
+    for (const char* id : {BBL_PRINTER_AGENT_ID, MOONRAKER_PRINTER_AGENT_ID, QIDI_PRINTER_AGENT_ID, SNAPMAKER_PRINTER_AGENT_ID,
+                           CREALITYPRINT_PRINTER_AGENT_ID, "a-plugin", ""}) {
+        INFO(id);
+        CHECK_FALSE(agent_delivers_opcp(id));
+    }
+
+    // With no manager, a printer's own id is its agent.
+    MachineObject printer(nullptr, nullptr, "test", "test-device", "127.0.0.1");
+    for (const char* id : {ORCA_PRINTER_AGENT_ID, BBL_PRINTER_AGENT_ID, MOONRAKER_PRINTER_AGENT_ID, ""}) {
+        INFO(id);
+        printer.printer_agent_id = id;
+        CHECK(printer.is_opcp() == agent_delivers_opcp(id));
+    }
+}
