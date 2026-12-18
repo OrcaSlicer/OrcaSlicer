@@ -11469,14 +11469,9 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
     // do not cull backfaces to show broken geometry, if any
     glsafe(::glDisable(GL_CULL_FACE));
 
-    // Orca: With found_idxs, only volumes missing from it are drawn, and the ones that got any pixel
-    // are added to it. They are the object parts. When found_idxs holds only modifiers, they are also
-    // the other modifiers of that instance: with no part found, these get selected as volumes.
+    // Orca: With found_idxs, only the volumes missing from it are drawn, and the ones that got any
+    // pixel are added to it.
     std::vector<std::pair<int, GLuint>> queries;
-    const GLVolume* found_modifier = nullptr;
-    if (found_idxs != nullptr && !found_idxs->empty() &&
-        std::all_of(found_idxs->begin(), found_idxs->end(), [this](int idx) { return m_volumes.volumes[idx]->is_modifier; }))
-        found_modifier = m_volumes.volumes[*found_idxs->begin()];
 
     const Transform3d& view_matrix = camera.get_view_matrix();
     for (size_t type = 0; type < 2; ++ type) {
@@ -11490,10 +11485,8 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>
                 const unsigned int id = volume.second.first;
                 //const unsigned int id = 1 + volume.second.first;
                 if (found_idxs != nullptr) {
-                    const GLVolume& v = *volume.first;
-                    const bool wanted = !v.is_modifier ? !v.is_wipe_tower :
-                        found_modifier != nullptr && v.object_idx() == found_modifier->object_idx() && v.instance_idx() == found_modifier->instance_idx();
-                    if (!wanted || found_idxs->count((int)id) > 0)
+                    // the wipe tower can not be selected together with objects
+                    if (volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)
                         continue;
                     queries.emplace_back((int)id, 0);
                     glsafe(::glGenQueries(1, &queries.back().second));
