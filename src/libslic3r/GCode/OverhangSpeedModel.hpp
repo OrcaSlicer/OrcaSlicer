@@ -11,6 +11,8 @@
 
 namespace Slic3r {
 
+class DynamicPrintConfig;
+
 enum class OverhangSpeedUnit {
     // Percent of the speed the wall prints at without the overhang.
     Percent,
@@ -70,6 +72,20 @@ private:
 std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>& speeds, double bridge_speed,
                                              bool slowdown_for_curled_perimeters, double wall_speed,
                                              double supported_limit);
+
+// The overhang in mm a supported wall can read. A wall and the contours of the layer below it are simplified
+// separately: the wall by the resolution, or by Arachne within the maximum wall deviation if that is larger, and the
+// contours when slicing by 0.0025mm (see params_base.resolution in PrintObjectSlice.cpp). Slicing skips that at the
+// finest resolutions, where the 0.0025mm still counts as a small margin, as the tooltip says.
+double overhang_contour_error(double resolution, bool arachne, double wall_maximum_deviation);
+
+// That overhang in % of the line width of an outer wall printed with a nozzle of nozzle_diameter, as slicing sizes it;
+// 0 when the width is automatic and the nozzle is not known.
+double overhang_speed_supported_limit(const DynamicPrintConfig& config, double nozzle_diameter);
+
+// The curve of overhang_speed_curve_from_ranges() for one nozzle variant, a column of the print settings, with its
+// outer wall speed as the wall speed. A column the settings do not have takes their first.
+std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, size_t column, double supported_limit);
 
 // The editing rules of one nozzle variant's curve. Its rows start with the point at 0% overhang, which shows the wall
 // speed: 100 in %, wall_speed in mm/s. That point is locked and is not saved.
