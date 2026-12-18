@@ -645,6 +645,8 @@ void PrintJob::process(Ctl &ctl)
                                 m_plater->update_print_error_info(code, desc_fail_not_exist, info);
                             }else if (code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || code == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
                                 m_plater->update_print_error_info(code, desc_upload_ftp_failed, info);
+                            }else if (const std::string refusal = upload_refusal_message(code); !refusal.empty()) {
+                                m_plater->update_print_error_info(code, refusal, info);
                             }else {
                                 m_plater->update_print_error_info(code, desc_network_error, info);
                             }

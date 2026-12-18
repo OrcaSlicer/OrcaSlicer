@@ -379,6 +379,15 @@ private:
     bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, OnUpdateStatusFn update_fn,
                          WasCancelledFn cancel_fn);
 
+    // start_print without letting the printer go at its end.
+    int print_through_cloud(PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // start_sdcard_print, which also gives the sequence_id its command went out with.
+    int start_stored_file(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
+                          std::string& sequence_id);
+    // Has the manifest of a Cloud printer that is not the selected one, waiting for it a while.
+    void await_cloud_manifest(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // Ends what a job has kept of a Cloud printer that is not the selected one: its subscription and manifest.
+    void release_cloud_printer(const std::string& dev_id);
     // Puts the job's file on a printer reached through the Cloud, under the name a LAN upload gives it:
     // uploads it to the Cloud, has the printer download it, and waits until the printer says it has.
     int store_through_cloud(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);

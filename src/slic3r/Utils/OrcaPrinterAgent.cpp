@@ -607,10 +607,11 @@ private:
     std::unordered_map<std::string, Entry>    m_replies;
 };
 
-// What the Cloud reports of the print jobs it has printers download: progress frames, then one reply,
-// each a print.project_file with the sequence_id that storing the job returned (Orca Cloud Printer
-// Connection, Print progress). A frame can come before the Cloud has answered that request, and the
-// Cloud repeats none, so a printer's frames are kept from before the request until its wait ends.
+// What comes on the account's session about the print jobs sent through the Cloud. Of one that a printer
+// downloads: progress frames, then one reply, each a print.project_file with the sequence_id that storing
+// the job returned (docs/HLSD/orca-printer-agent.md, A Cloud print). Of one that is started: the reply to
+// the start. A frame can come before the Cloud has answered the request, and the Cloud repeats none, so a
+// printer's frames are kept from before the request until its wait ends.
 class OrcaCloudFetchFrames
 {
 public:
@@ -656,9 +657,12 @@ public:
         std::string           m_dev_id;
     };
 
-    // Takes a print.project_file of `dev_id`. Only a job's latest frame is kept, and its reply is the last.
+    // Takes a print message of `dev_id`. Only a job's latest frame is kept, and its reply is the last.
     void deliver(const std::string& dev_id, const nlohmann::json& print)
     {
+        const auto command_it = print.find("command");
+        if (command_it == print.end() || (*command_it != "project_file" && *command_it != "gcode_file"))
+            return;
         const auto sequence_it = print.find("sequence_id");
         if (sequence_it == print.end() || !sequence_it->is_string())
             return;
@@ -1098,6 +1102,8 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
                 if (const auto result_it = reply.body.find("result"); result_it == reply.body.end() || !result_it->is_number_integer())
                     reply.body["result"] = -1;
                 m_file_replies->deliver(dev_id, reply.sequence_id, reply.body);
+            } else if (reply.command.rfind("print.", 0) == 0) {
+                m_cloud_fetches->deliver(dev_id, reply.body);
             }
             // pushing.* is the Cloud's own liveness channel: its refusals need no notice. Nor does a
             // storage change, whose refusal the Storage tab tells with its reason, or the metadata it
@@ -1156,8 +1162,7 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
     }
 
     if (!local)
-        if (const auto print_it = envelope.find("print"); print_it != envelope.end() && print_it->is_object() &&
-                                                          json_string(*print_it, "command") == "project_file")
+        if (const auto print_it = envelope.find("print"); print_it != envelope.end() && print_it->is_object())
             m_cloud_fetches->deliver(dev_id, *print_it);
 
     parse_ipcam_info(dev_id, envelope);
@@ -2149,6 +2154,9 @@ AgentInfo OrcaPrinterAgent::get_agent_info_static()
 // How long a printer may take to download a job from the Cloud and store it: the 10 minutes a printer
 // allows a download, with room for the Cloud and the store.
 static constexpr std::chrono::minutes CLOUD_FETCH_TIMEOUT{16};
+// How long a command waits for its reply: the 10 s a Printer has to answer (OPCP 03, Ordering and
+// timeouts), with room for the network.
+static constexpr std::chrono::seconds COMMAND_REPLY_TIMEOUT{15};
 
 // Reports a refused Cloud print-job request through the job's own callback.
 // PrintingStageERROR is also used by other agents with signed vendor codes, so the
@@ -2165,24 +2173,64 @@ static void report_cloud_print_error(const OnUpdateStatusFn& update_fn, const Cl
 // plate, the filament mapping and the job options mean the same on both routes.
 int OrcaPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn /*wait_fn*/)
 {
+    const int result = print_through_cloud(params, update_fn, cancel_fn);
+    release_cloud_printer(params.dev_id);
+    return result;
+}
+
+int OrcaPrinterAgent::print_through_cloud(PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
+{
     // A mapping the printer does not take would fail the start, so it is refused before the upload.
+    await_cloud_manifest(params.dev_id, update_fn, cancel_fn);
     if (!build_filament_mapping(params.ams_mapping2).empty() && !supports_feature(params.dev_id, "filament_mapping")) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: refusing mapped cloud print, the printer does not advertise filament_mapping";
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
-
-    // A printer that is not the selected one is subscribed only for this job: its reply to the store comes
-    // on its report topic.
-    const bool selected = get_user_selected_machine() == params.dev_id;
-    const int  result   = store_through_cloud(params, update_fn, cancel_fn);
-    if (!selected && get_user_selected_machine() != params.dev_id)
-        if (auto* cloud = get_orca_cloud_agent())
-            cloud->del_subscribe({params.dev_id});
-    if (result != BAMBU_NETWORK_SUCCESS)
+    if (const int result = store_through_cloud(params, update_fn, cancel_fn); result != BAMBU_NETWORK_SUCCESS)
         return result;
 
+    // The user can select another printer during the upload, which forgets this one's manifest.
+    await_cloud_manifest(params.dev_id, update_fn, cancel_fn);
     params.connection_type = "cloud";
-    return start_sdcard_print(std::move(params), std::move(update_fn), std::move(cancel_fn));
+    OrcaCloudFetchFrames::Watch frames(*m_cloud_fetches, params.dev_id);
+    std::string                 sequence_id;
+    const int                   result = start_stored_file(params, update_fn, cancel_fn, sequence_id);
+    if (result != BAMBU_NETWORK_SUCCESS || get_user_selected_machine() == params.dev_id)
+        return result;
+
+    // The Device tab tells a refused start of the selected printer. Of any other printer only this job
+    // hears, so it waits for the reply.
+    const auto reply = frames.next(sequence_id, COMMAND_REPLY_TIMEOUT);
+    if (reply && reply->stored && !*reply->stored) {
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the start was refused dev_id=" << params.dev_id << " reason=" << reply->reason;
+        return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
+    }
+    return BAMBU_NETWORK_SUCCESS;
+}
+
+// The agent keeps the manifest of the selected printer alone, so a job for another one asks for it.
+void OrcaPrinterAgent::await_cloud_manifest(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
+{
+    const auto seen = [&dev_id] {
+        return read_capabilities(dev_id, [](const OrcaDeviceCapabilities& capabilities) { return capabilities.manifest_seen; });
+    };
+    if (get_user_selected_machine() == dev_id || seen() || !watch_cloud_printer(dev_id, update_fn, cancel_fn))
+        return;
+    note_manifest_requested(dev_id);
+    if (route_send(/*is_lan=*/false, dev_id, build_get_capabilities(next_command_sequence_id())) != BAMBU_NETWORK_SUCCESS)
+        return;
+    const auto deadline = std::chrono::steady_clock::now() + COMMAND_REPLY_TIMEOUT;
+    while (!seen() && std::chrono::steady_clock::now() < deadline && !(cancel_fn && cancel_fn()))
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+}
+
+void OrcaPrinterAgent::release_cloud_printer(const std::string& dev_id)
+{
+    if (get_user_selected_machine() == dev_id)
+        return;
+    if (auto* cloud = get_orca_cloud_agent())
+        cloud->del_subscribe({dev_id});
+    forget_device_capabilities(dev_id); // nothing keeps it current without a subscription
 }
 
 int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn)
@@ -2243,6 +2291,9 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
     while (std::chrono::steady_clock::now() - started < CLOUD_FETCH_TIMEOUT) {
         if (cancelled())
             return BAMBU_NETWORK_ERR_CANCELED;
+        // Selecting another printer ends the subscription that this job's reports come by.
+        if (OrcaMqttConnection* conn = cloud->get_mqtt_connection())
+            conn->subscribe(params.dev_id);
         if (const auto frame = frames.next(sequence_id, std::chrono::milliseconds(250))) {
             heard_at = std::chrono::steady_clock::now();
             if (!frame->stored) {
@@ -2251,7 +2302,12 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
             }
             BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: the printer answered the download of " << name << " stored=" << *frame->stored
                                     << " reason=" << frame->reason;
-            return *frame->stored ? BAMBU_NETWORK_SUCCESS : ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED;
+            if (*frame->stored)
+                return BAMBU_NETWORK_SUCCESS;
+            // The printer's own words, such as a full storage, go beside the message of the result.
+            if (!frame->reason.empty())
+                update(PrintingStageERROR, ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED, frame->reason.c_str());
+            return ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED;
         }
         // The session can drop and miss the reply, so a printer that has gone quiet is asked for the file.
         if (before.known && std::chrono::steady_clock::now() - heard_at >= m_cloud_fetch_silence) {
@@ -2269,11 +2325,19 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
 
 OrcaPrinterAgent::StoredFile OrcaPrinterAgent::read_stored_file(const std::string& dev_id, const std::string& name)
 {
-    StoredFile file;
-    const auto [result, answer] = run_file_command(dev_id, /*is_lan=*/false, "stored file check", "metadata", {{"root", "gcodes"}, {"path", name}});
-    // A printer refuses the metadata of a file it does not hold.
-    file.known = result == BAMBU_NETWORK_SUCCESS || result == ORCA_NETWORK_ERR_REQUEST_FAILED;
-    if (result != BAMBU_NETWORK_SUCCESS || !answer)
+    StoredFile  file;
+    std::string sequence_id;
+    if (send_file_command(dev_id, /*is_lan=*/false, "metadata", {{"root", "gcodes"}, {"path", name}}, sequence_id) != BAMBU_NETWORK_SUCCESS)
+        return file;
+    const std::optional<nlohmann::json> answer = m_file_replies->wait(sequence_id, COMMAND_REPLY_TIMEOUT);
+    if (!answer)
+        return file;
+    // A printer refuses the metadata of a file it does not hold with -19. Any other failure, and a refusal
+    // by the Cloud, which carries a relay_code, says nothing of the file.
+    const FilesReplyClassification reply = classify_files_reply(*answer);
+    const bool missing = reply.kind == FilesReplyKind::rejection && reply.code == -19 && !answer->contains("relay_code");
+    file.known = missing || reply.kind == FilesReplyKind::success;
+    if (reply.kind != FilesReplyKind::success)
         return file;
     const auto size_it     = answer->find("size");
     const auto modified_it = answer->find("modified");
@@ -2336,9 +2400,6 @@ namespace {
 
 // A commit stores the whole file before it answers, which can take longer than a read.
 constexpr long UPLOAD_COMMIT_TIMEOUT_S = 60;
-// How long a files.* command waits for its reply: the 10 s a Printer has to answer (OPCP 03,
-// Ordering and timeouts), with room for the network.
-constexpr std::chrono::seconds FILE_COMMAND_REPLY_TIMEOUT{15};
 // Attempts at a commit whose answer is lost on the way.
 constexpr int UPLOAD_COMMIT_ATTEMPTS = 3;
 
@@ -2690,8 +2751,11 @@ int OrcaPrinterAgent::start_send_gcode_to_sdcard(PrintParams params,
                                                  WasCancelledFn cancel_fn,
                                                  OnWaitFn /*wait_fn*/)
 {
-    if (params.connection_type == "cloud")
-        return store_through_cloud(params, update_fn, cancel_fn);
+    if (params.connection_type == "cloud") {
+        const int result = store_through_cloud(params, update_fn, cancel_fn);
+        release_cloud_printer(params.dev_id);
+        return result;
+    }
 
     if (update_fn)
         update_fn(PrintingStageCreate, 0, "Preparing...");
@@ -3080,7 +3144,7 @@ std::pair<int, std::optional<nlohmann::json>> OrcaPrinterAgent::run_file_command
     std::string sequence_id;
     if (const int result = send_file_command(dev_id, is_lan, command, fields, sequence_id); result != BAMBU_NETWORK_SUCCESS)
         return {result, std::nullopt};
-    FileCommandAnswer answer = file_command_answer(what, m_file_replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+    FileCommandAnswer answer = file_command_answer(what, m_file_replies->wait(sequence_id, COMMAND_REPLY_TIMEOUT));
     return {answer.result, std::move(answer.answer)};
 }
 
@@ -3101,7 +3165,7 @@ int OrcaPrinterAgent::dispatch_file_command(const std::string& dev_id, const cha
         queue = queue_on_main_fn;
     }
     std::thread([replies = m_file_replies, sequence_id, what, queue, done = std::move(done)]() {
-        FileCommandAnswer answer = file_command_answer(what, replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+        FileCommandAnswer answer = file_command_answer(what, replies->wait(sequence_id, COMMAND_REPLY_TIMEOUT));
         if (queue)
             queue([done, result = answer.result, payload = std::move(answer.answer)]() { done(result, payload); });
         else
@@ -3303,7 +3367,7 @@ int OrcaPrinterAgent::dispatch_file_change(const std::string& dev_id, const char
         return result;
     }
     std::thread([replies = m_file_replies, sequence_id, what, queue, callback = std::move(callback)]() {
-        const PrinterFileChange change = read_file_change_reply(replies->wait(sequence_id, FILE_COMMAND_REPLY_TIMEOUT));
+        const PrinterFileChange change = read_file_change_reply(replies->wait(sequence_id, COMMAND_REPLY_TIMEOUT));
         BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: " << what << " answered=" << change.answered << " result=" << change.result
                                 << " reason=" << change.reason;
         if (!callback)
@@ -3500,6 +3564,13 @@ std::string OrcaPrinterAgent::stored_file_name(const PrintParams& params) const
 
 int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn)
 {
+    std::string sequence_id;
+    return start_stored_file(params, update_fn, cancel_fn, sequence_id);
+}
+
+int OrcaPrinterAgent::start_stored_file(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
+                                        std::string& sequence_id)
+{
     if (params.dev_id.empty()) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: start_sdcard_print rejected missing dev_id";
         return BAMBU_NETWORK_ERR_INVALID_HANDLE;
@@ -3531,9 +3602,10 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
     // project without one prints its first plate.
     const int            plate   = params.plate_index > 0 ? params.plate_index : 1;
     const nlohmann::json options = job_options(params.dev_id, params);
+    sequence_id                  = next_command_sequence_id();
     nlohmann::json       j       = boost::iends_with(target, ".gcode.3mf") ?
-                                       build_project_file_payload(next_command_sequence_id(), target, plate, filament_mapping, options) :
-                                       build_gcode_file_payload(next_command_sequence_id(), target, filament_mapping, options);
+                                       build_project_file_payload(sequence_id, target, plate, filament_mapping, options) :
+                                       build_gcode_file_payload(sequence_id, target, filament_mapping, options);
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, "Starting print...");
@@ -3543,9 +3615,10 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
     // be reconnecting when the upload ends. Wait for it: a start that was never
     // queued was never sent, so this cannot start the job twice. 30 s covers an
     // attempt in progress (10 s), the 1 s gap retry_now keeps and one more attempt.
+    // A Cloud start without a cancel_fn comes from the Storage tab, on the main thread, and does not wait.
     const std::chrono::seconds reconnect{30};
     if (!(is_lan ? wait_for_lan_session(params.dev_id, reconnect, update_fn, cancel_fn) :
-                   wait_for_cloud_session(reconnect, update_fn, cancel_fn))) {
+                   !cancel_fn || wait_for_cloud_session(reconnect, update_fn, cancel_fn))) {
         if (cancel_fn && cancel_fn())
             return BAMBU_NETWORK_ERR_CANCELED;
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << (is_lan ? "LAN" : "cloud") << " session not back in time to start " << target;
@@ -3558,7 +3631,7 @@ int OrcaPrinterAgent::start_sdcard_print(PrintParams params, OnUpdateStatusFn up
     }
 
     if (update_fn)
-        update_fn(PrintingStageFinished, 100, "Print started");
+        update_fn(PrintingStageFinished, 100, "");
     return BAMBU_NETWORK_SUCCESS;
 }
 

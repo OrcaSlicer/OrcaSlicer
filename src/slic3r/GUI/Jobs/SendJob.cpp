@@ -277,11 +277,11 @@ void SendJob::process(Ctl &ctl)
                         if (through_orca_cloud && stage != SendingPrintJobStage::PrintingStageFinished) {
                             if (stage == SendingPrintJobStage::PrintingStageWaiting)
                                 msg = cloud_print_fetch_text(code);
-                            else {
+                            else if (stage == SendingPrintJobStage::PrintingStageUpload && code > 0 && code <= 100)
+                                // TRN: %1% is a percentage, from 1 to 100.
+                                msg = format(_u8L("Sending the file through OrcaCloud: %1%%%"), code);
+                            else
                                 msg = _u8L("Sending the file through OrcaCloud");
-                                if (stage == SendingPrintJobStage::PrintingStageUpload && !info.empty())
-                                    msg += format("(%s)", info);
-                            }
                         }
                         else if (stage == SendingPrintJobStage::PrintingStageCreate) {
                             if (this->connection_type == "lan") {
@@ -335,6 +335,9 @@ void SendJob::process(Ctl &ctl)
                             }
                             else if (code == BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED || code == BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED) {
                                 m_plater->update_print_error_info(code, desc_upload_ftp_failed, info);
+                            }
+                            else if (const std::string refusal = upload_refusal_message(code); !refusal.empty()) {
+                                m_plater->update_print_error_info(code, refusal, info);
                             }
                             else {
                                 m_plater->update_print_error_info(code, desc_network_error, info);

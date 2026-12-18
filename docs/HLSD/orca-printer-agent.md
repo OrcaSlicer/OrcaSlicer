@@ -915,11 +915,16 @@ the way the file travels differs: it goes to the Cloud, and the Printer download
    agent has the session up and subscribed to the printer before it uploads, and keeps the reports that
    overtake the answer of step 2. After 30 s without one it asks the Printer with `files.metadata` whether it
    holds the file, of the right size and newer than the one it held before the upload. The job gives up after
-   16 minutes: the 10 a Printer has for the download, with room for the rest.
+   16 minutes: the 10 a Printer has for the download, with room for the rest. When the Printer could not store
+   the file, the job's error panel shows the Printer's reason beside its own message.
 4. **Start.** The command of a LAN print on the account session, with its plate, filament mapping and job
    options. A store-only send stops before it.
 
-A printer that is not the selected one, as in a print to several devices, is subscribed for the job alone.
+A printer that is not the selected one, as in a print to several devices or when the user selects another
+during the upload, is subscribed for the job alone. The agent keeps the manifest of the selected printer only,
+so the job asks this one for its manifest, which says whether it takes the mapping and the job options. It also
+waits for the reply to the start, which the Device tab tells only for the selected printer, and fails when the
+Printer or the Cloud refused it.
 
 The Cloud names a refusal with a code word, which the job's message puts in words: `PRINT_JOB_REPLACED` (another
 file of that name was uploaded since), `PROJECT_FILE_UNSUPPORTED` (the Printer's OrcaSonar cannot print a sliced
@@ -1215,7 +1220,8 @@ the main thread.
 | Live status | Yes, on the account session |
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
 | Print, store-only send | Yes, the Printer downloads the file from the Cloud and is started as on the LAN ([A Cloud print](#a-cloud-print)) |
-| Listing, deleting, moving and renaming files, folders, free space | Yes, the `files` commands on the account session ([The Storage tab](#the-storage-tab)) |
+| Listing, deleting, moving and renaming files, folders | Yes, the `files` commands on the account session ([The Storage tab](#the-storage-tab)) |
+| Free-space check before a print or a send | No, a Printer without the room refuses to store the file and says so |
 | File pictures, downloads, timelapse videos, *Skip* | Yes, over WebRTC, from an OrcaSonar that serves files there ([The connection to a Cloud printer](#the-connection-to-a-cloud-printer)) |
 | Print history | Yes, `info.get_print_history` on the account session |
 | Camera | Yes, over the same WebRTC connection |
