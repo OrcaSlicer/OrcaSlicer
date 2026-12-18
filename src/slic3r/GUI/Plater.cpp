@@ -326,6 +326,10 @@
 #include "DeviceCore/DevDefs.h"
 #include "BBLTopbar.hpp"
 
+#if defined(__WXGTK__)
+#include "LinuxDisplayBackend.hpp"
+#endif
+
 namespace fs = boost::filesystem;
 using namespace nlohmann;
 
@@ -13292,6 +13296,11 @@ void Plater::priv::set_current_panel(wxPanel* panel, bool no_slice)
         // Wayland may report the first canvas as not yet shown while the frame is still mapping.
         // Keep the panel switch anyway so handlers are bound and the first paint can initialize GL later.
         panel->Show();
+
+        // Commit b328dae removed the following line to fix a bug on wayland,
+        // which caused a bug on X11. Add it back, but only for X11.
+        if (!Slic3r::GUI::is_running_on_wayland() && !panel->IsShownOnScreen())
+            return;
     }
 //#endif
     current_panel = panel;
