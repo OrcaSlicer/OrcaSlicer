@@ -131,6 +131,10 @@ inline constexpr TabWord kTabWords[] = {{"home", "home"},       {"design", "desi
                                         {"device", "monitor"},  {"multi_device", "multi_device"},
                                         {"project", "project"}, {"calibration", "calibration"}};
 
+// The id view_set's tab takes for the main window's page `page`: its word in kTabWords (the Device tab's monitor as
+// device), else the page id itself, a plugin's page being named by it.
+std::string tab_id(const std::string& page);
+
 // The first of `command`'s actions that collect no value (no input) whose args are `args`, compared as JSON values, a
 // null `args` as {}; nullptr when none is.
 const nlohmann::json* action_with_args(const NativeCommand& command, const nlohmann::json& args);
