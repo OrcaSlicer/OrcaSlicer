@@ -2921,6 +2921,8 @@ void ImGuiWrapper::on_change_color_mode(bool is_dark)
     m_is_dark_mode = is_dark;
 }
 
+bool ImGuiWrapper::is_dark_mode() { return m_is_dark_mode; }
+
 void ImGuiWrapper::push_toolbar_style(const float scale)
 {
     if (m_is_dark_mode) {

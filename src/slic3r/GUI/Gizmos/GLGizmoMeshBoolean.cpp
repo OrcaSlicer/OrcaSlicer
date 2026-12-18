@@ -842,25 +842,16 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     static float last_y = 0.0f;
     static float last_w = 0.0f;
 
-    float  scale       = m_parent.get_scale();
+    float  scale = m_parent.get_scale();
     #ifdef WIN32
         int dpi = get_dpi_for_window(wxGetApp().GetTopWindow());
         scale *= (float) dpi / (float) DPI_DEFAULT;
     #endif // WIN32
-    ImGuiWrapper::push_toolbar_style(scale);
+
+    ImGuiWrapper::push_toolbar_style(m_parent.get_scale());
 
     GizmoImguiSetNextWIndowPos(x, y, ImGuiCond_Always, 0.0f, 0.0f);
     GizmoImguiBegin("MeshBoolean", ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoTitleBar);
-
-    // matches calculations with multi_switch
-    const int max_tab_width = std::max({
-            ImGui::CalcTextSize("000000000").x, // Chinese/Japanese/Korean will get
-            ImGui::CalcTextSize(_u8L("Union").c_str()).x,
-            ImGui::CalcTextSize(_u8L("Difference").c_str()).x,
-            ImGui::CalcTextSize(_u8L("Intersection").c_str()).x
-        });
-    const int max_tab_length = max_tab_width + 2.f * ImGui::GetStyle().FramePadding.x;
-    const float wrap_width = 3.0f * max_tab_length;
 
     auto selectable = [](const std::string& label, bool selected, const ImVec2& size_arg) {
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, { 0,0 });
@@ -906,6 +897,13 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     labels.emplace_back(_u8L("Difference"));
     labels.emplace_back(_u8L("Intersection"));
 
+    const int max_tab_width = std::max({
+        ImGui::CalcTextSize("000000000").x, // floor for short labels, e.g. two-character Chinese/Japanese/Korean
+        ImGui::CalcTextSize(_u8L("Union").c_str()).x,
+        ImGui::CalcTextSize(_u8L("Difference").c_str()).x,
+        ImGui::CalcTextSize(_u8L("Intersection").c_str()).x
+    });
+
     ImGui::PushStyleColor(ImGuiCol_FrameBg        , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
     ImGui::PushStyleColor(ImGuiCol_Button         , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered  , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
@@ -913,12 +911,13 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
 
     int operation_mode = int(m_operation_mode);
-    if (m_imgui->multi_switch("##fill_mode", labels, operation_mode, max_tab_width)) {
+    if (m_imgui->multi_switch("##boolean_mode", labels, operation_mode, max_tab_width)) {
         set_mode(operation_mode == 0 ? MeshBooleanOperation::Union
                : operation_mode == 1 ? MeshBooleanOperation::Difference
                : operation_mode == 2 ? MeshBooleanOperation::Intersection
                : MeshBooleanOperation::Union);
     }
+    const float wrap_width = ImGui::GetItemRectSize().x;
     ImGui::PopStyleColor(4);
     ImGui::PopStyleVar(1);
 
@@ -928,7 +927,9 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     if (uses_two_lists()) {
         // The highlighted Select button is the list that clicks in the 3D view go to.
         const int select_btn_length = 4.f * ImGui::GetStyle().FramePadding.x + ImGui::CalcTextSize(_u8L("Select").c_str()).x;
+        m_imgui->push_bold_font();
         const int button_x =  ImGui::GetStyle().WindowPadding.x + ImGui::GetStyle().ItemSpacing.x + std::max(ImGui::CalcTextSize(_u8L("Subtract from").c_str()).x, ImGui::CalcTextSize(_u8L("Subtract with").c_str()).x);
+        m_imgui->pop_bold_font();
         auto      list_header       = [&](const std::string &caption, bool is_b, const char *id) {
             ImGui::AlignTextToFramePadding();
             m_imgui->bold_text(caption);
@@ -954,8 +955,7 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     }
 
     // Only show selection tip when lists are empty
-    if (((m_operation_mode != MeshBooleanOperation::Difference) && m_list_a.empty()) ||
-        ((m_operation_mode == MeshBooleanOperation::Difference) && m_list_a.empty() && m_list_b.empty()))
+    if (m_list_a.empty() && m_list_b.empty())
         m_imgui->text_wrapped(objects ? _u8L("Click objects in the 3D view to add or remove them.") :
                                         _u8L("Click parts in the 3D view to add or remove them."),
                               wrap_width);
@@ -971,7 +971,7 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     GLGizmoUtils::begin_right_aligned_buttons({_L("Apply"), _L("Done")});
     m_imgui->disabled_begin(!can_execute());
     GLGizmoUtils::push_orca_button_style();
-    if (m_imgui->button(_L("Apply")))
+    if (m_imgui->button(_L("Apply") + "##btn"))
         execute();
     GLGizmoUtils::pop_orca_button_style();
     m_imgui->disabled_end();
