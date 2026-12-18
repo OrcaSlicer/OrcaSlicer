@@ -218,6 +218,15 @@ VECTOR_KEYS = {
     "filament_type",
 }
 
+# Mirror PrintConfigDef::handle_legacy's percentage branch in PrintConfig.cpp; a
+# test checks parity. A preset that writes a percentage in one of these keys sets
+# nothing, so write the absolute value the option's unit calls for.
+PERCENT_ERASED_KEYS = {
+    "initial_layer_print_height", "initial_layer_speed", "internal_solid_infill_speed",
+    "top_surface_speed", "support_interface_speed", "outer_wall_speed",
+    "support_object_xy_distance",
+}
+
 PRINT_CONFIG_CPP = os.path.normpath(
     os.path.join(SCRIPTS_DIR, "..", "src", "libslic3r", "PrintConfig.cpp"))
 TAB_CPP = os.path.normpath(os.path.join(SCRIPTS_DIR, "..", "src", "slic3r", "GUI", "Tab.cpp"))
@@ -1483,6 +1492,42 @@ def check_vector_type_keys(profiles_dir, vendor):
     return error_count
 
 
+def _holds_percent(value):
+    if isinstance(value, str):
+        return "%" in value
+    if isinstance(value, list):
+        return any(_holds_percent(v) for v in value)
+    return False
+
+
+def check_percent_erased_keys(profiles_dir, vendor):
+    """Keys the loader discards on a percentage must hold an absolute value.
+
+    `support_object_xy_distance` must be "0.35", not "60%". Returns the error count.
+    """
+    error_count = 0
+    profiles_path = Path(profiles_dir)
+    vendor_path = profiles_path / vendor
+    if not vendor_path.exists():
+        return 0
+
+    for file_path in _vendor_json_files(vendor_path):
+        rel = file_path.relative_to(profiles_path)
+        try:
+            data = load_json(file_path)
+        except (ValueError, OSError):
+            continue  # check_vector_type_keys reports an unreadable file
+        if not isinstance(data, dict):
+            continue
+        for key in sorted(PERCENT_ERASED_KEYS & set(data)):
+            if _holds_percent(data[key]):
+                print_error(f"'{key}' is discarded when it holds a percentage, in {rel}: "
+                            f"{data[key]!r}. Write the absolute value, or drop the key "
+                            f"to inherit.")
+                error_count += 1
+    return error_count
+
+
 @functools.lru_cache(maxsize=None)
 def load_vendor_configs(profiles_dir, vendor):
     """name -> (tree-relative file, data) per config preset type, from the bundle's
@@ -2103,6 +2148,7 @@ def check_profiles(profiles_dir=PROFILES_DIR, vendors=None, strict=False):
         warnings_found += new_warnings
 
         errors_found += check_vector_type_keys(profiles_dir, vendor)
+        errors_found += check_percent_erased_keys(profiles_dir, vendor)
         errors_found += check_variant_names(profiles_dir, vendor)
         new_errors, new_warnings = check_variant_arrays(profiles_dir, vendor, strict)
         errors_found += new_errors

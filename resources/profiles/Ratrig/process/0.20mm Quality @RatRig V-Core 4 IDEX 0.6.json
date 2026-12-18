@@ -20,7 +20,6 @@
 	"support_threshold_angle": "65",
 	"support_bottom_z_distance": "0.2",
 	"support_on_build_plate_only": "1",
-	"support_object_xy_distance": "60%",
 	"line_width": "0.65",
 	"initial_layer_line_width": "0.8",
 	"inner_wall_line_width": "0.60",
