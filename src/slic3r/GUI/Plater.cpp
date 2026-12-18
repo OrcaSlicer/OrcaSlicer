@@ -2493,6 +2493,19 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
     bool support_multi_nozzle = extruder_max_nozzle_count != nullptr &&
                                 std::any_of(extruder_max_nozzle_count->values.begin(), extruder_max_nozzle_count->values.end(),
                                             [](int val) { return val > 1 && val != ConfigOptionIntsNullable::nil_value(); });
+    // Mixed nozzle sizes: slice for the hotends the rack actually holds. A one-extruder hotend rack (H3C) syncs
+    // its rack in every mode, so the sliced file names the printer's real rack slots, as Bambu Studio's does: the
+    // printer rejects a file that names hotends its rack does not hold (0502-4010). This runs before
+    // get_nozzle_options(), which has no option for a one-extruder printer and ends the sync there.
+    const bool single_ext_rack = is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config);
+    if (preset_bundle->supports_multi_nozzle_diameter_mode() || single_ext_rack) {
+        const int slot_count = extruder_max_nozzle_count != nullptr && !extruder_max_nozzle_count->values.empty() &&
+                                       !extruder_max_nozzle_count->is_nil(0) ? extruder_max_nozzle_count->values.front() : 0;
+        preset_bundle->set_synced_multi_nozzle_rack(collect_multi_nozzle_rack_from_machine(obj, slot_count));
+        if (preset_bundle->multi_nozzle_diameter_mode() || single_ext_rack)
+            wxGetApp().plater()->update(false, true);
+    }
+
     auto nozzle_option = get_nozzle_options(obj, extruder_nums, support_multi_nozzle, is_manual);
     if (!nozzle_option && support_multi_nozzle)
         return false;
@@ -2604,18 +2617,6 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
         dynamic_filament->value = is_fila_switch_ready();
     if (auto *has_switcher = project_config.opt<ConfigOptionBool>("has_filament_switcher"))
         has_switcher->value = is_fila_switch_ready();
-
-    // Mixed nozzle sizes: slice for the hotends the rack actually holds. A one-extruder hotend rack (H3C) syncs
-    // its rack in every mode, so the sliced file names the printer's real rack slots, as Bambu Studio's does: the
-    // printer rejects a file that names hotends its rack does not hold (0502-4010).
-    const bool single_ext_rack = is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config);
-    if (preset_bundle->supports_multi_nozzle_diameter_mode() || single_ext_rack) {
-        const int slot_count = extruder_max_nozzle_count != nullptr && !extruder_max_nozzle_count->values.empty() &&
-                                       !extruder_max_nozzle_count->is_nil(0) ? extruder_max_nozzle_count->values.front() : 0;
-        preset_bundle->set_synced_multi_nozzle_rack(collect_multi_nozzle_rack_from_machine(obj, slot_count));
-        if (preset_bundle->multi_nozzle_diameter_mode() || single_ext_rack)
-            wxGetApp().plater()->update(false, true);
-    }
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " finish sync_extruder_list";
     return true;
