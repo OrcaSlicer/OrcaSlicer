@@ -515,7 +515,7 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
             options.set_key_value("enable_support", new ConfigOptionBool(true));
             if (manual != type)
                 options.set_key_value("support_type", new ConfigOptionEnum<SupportType>(manual));
-            GLGizmoUtils::set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"),
+            wxGetApp().obj_list()->set_object_options_and_show(mo, options, "enable_support", _u8L("Enable support"),
                                                       UndoRedo::SnapshotType::GizmoAction);
         }
         GLGizmoUtils::pop_warning_button_style();

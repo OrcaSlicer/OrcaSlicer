@@ -348,7 +348,7 @@ void GLGizmoFuzzySkin::on_render_input_window(float x, float y, float bottom_lim
         if (m_imgui->button(_L("Enable"))) {
             DynamicPrintConfig options;
             options.set_key_value("fuzzy_skin", new ConfigOptionEnum<FuzzySkinType>(FuzzySkinType::None));
-            GLGizmoUtils::set_object_options_and_show(mo, options, "fuzzy_skin", _u8L("Enable painted fuzzy skin"),
+            wxGetApp().obj_list()->set_object_options_and_show(mo, options, "fuzzy_skin", _u8L("Enable painted fuzzy skin"),
                                                       UndoRedo::SnapshotType::GizmoAction);
         }
         GLGizmoUtils::pop_warning_button_style();

@@ -8,12 +8,6 @@
 #include <wx/string.h>
 #include "imgui.h"
 
-namespace Slic3r {
-class ModelObject;
-class DynamicPrintConfig;
-namespace UndoRedo { enum class SnapshotType : unsigned char; }
-}
-
 namespace Slic3r::GUI {
 
 // Forward declaration
@@ -51,13 +45,6 @@ namespace GLGizmoUtils {
 
     bool toolbar_circular_button(ImTextureID textureID, const char* id, float scale);
 
-    // Applies options to the object's own config, switches the sidebar to object settings and
-    // highlights focus_key there. The object is expected to be the selected one.
-    // snapshot_type: GizmoAction for a gizmo whose actions are merged into one undo step when it
-    // closes (the painting gizmos), Action otherwise.
-    void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options,
-                                     const std::string& focus_key, const std::string& snapshot_name,
-                                     UndoRedo::SnapshotType snapshot_type);
 
 } // namespace GLGizmoUtils
 } // namespace Slic3r::GUI

@@ -11,19 +11,9 @@
 #include <string_view>
 #include <cstddef>
 #include <wx/app.h>
-#include <wx/dataview.h>
 #include <wx/utils.h>
 #include <boost/algorithm/string.hpp>
 #include "slic3r/GUI/GUI_Utils.hpp"
-#include <imgui/imgui_internal.h>
-#include "slic3r/GUI/Plater.hpp"
-#include "slic3r/GUI/GUI_ObjectList.hpp"
-#include "slic3r/GUI/ParamsPanel.hpp"
-#include "slic3r/GUI/Tab.hpp"
-#include "slic3r/GUI/ObjectDataViewModel.hpp"
-#include "slic3r/Utils/UndoRedo.hpp"
-#include "libslic3r/Model.hpp"
-#include "libslic3r/PrintConfig.hpp"
 
 #ifdef WIN32
 #include <wx/msw/winundef.h>
@@ -145,8 +135,7 @@ namespace Slic3r::GUI::GLGizmoUtils {
     bool render_warning_row(const GLCanvas3D& canvas, float content_height)
     {
         const ImGuiStyle& style     = ImGui::GetStyle();
-        ImGuiWindow*      window    = ImGui::GetCurrentWindow();
-        ImDrawList*       dl        = window->DrawList;
+        ImDrawList*       dl        = ImGui::GetWindowDrawList();
         const float       icon_h    = ImGui::GetTextLineHeight();
         const float       content_h = content_height > 0.f ? content_height : icon_h;
         const float       row_h     = std::max(ImGui::GetFrameHeight(), content_h);
@@ -170,7 +159,9 @@ namespace Slic3r::GUI::GLGizmoUtils {
         if (icon != nullptr)
             dl->AddImage(icon, ImVec2(p.x, icon_top), ImVec2(p.x + icon_h, icon_top + icon_h));
 
-        window->DC.CurrLineTextBaseOffset = (row_h - content_h) * 0.5f;
+        // one line of text or a button is centred in the row, taller content fills it
+        if (content_h < row_h)
+            ImGui::AlignTextToFramePadding();
 
         ImGui::Dummy(ImVec2(icon_h, row_h));
         ImGui::SameLine();
@@ -271,49 +262,6 @@ namespace Slic3r::GUI::GLGizmoUtils {
     void pop_warning_button_style()
     {
         ImGui::PopStyleColor(3);
-    }
-
-    void set_object_options_and_show(const ModelObject* mo, const DynamicPrintConfig& options,
-                                     const std::string& focus_key, const std::string& snapshot_name,
-                                     UndoRedo::SnapshotType snapshot_type)
-    {
-        if (mo == nullptr || options.empty())
-            return;
-        // Deferred: this is called while the gizmo's window is being drawn.
-        wxGetApp().CallAfter([id = mo->id(), options, focus_key, snapshot_name, snapshot_type]() {
-            const ModelObjectPtrs& objs = wxGetApp().model().objects;
-            const auto it = std::find_if(objs.begin(), objs.end(), [id](const ModelObject* o) { return o->id() == id; });
-            if (it == objs.end())
-                return;
-            ModelObject* mo = *it;
-
-            {
-                Plater::TakeSnapshot snapshot(wxGetApp().plater(), snapshot_name, snapshot_type);
-                mo->config.apply(options);
-            }
-
-            ObjectList* list = wxGetApp().obj_list();
-            list->object_config_options_changed({mo, nullptr});
-
-            // The object's settings are shown only while its own row is the selected one: an instance
-            // or a painting info row shows none, and a part's row shows the part's settings.
-            // Selecting the row by its item leaves the selection of the scene as it is: selecting
-            // the object there would select all of its instances, and the gizmo needs a single one.
-            const wxDataViewItem obj_item = list->GetModel()->GetObjectItem(mo);
-            if (obj_item.IsOk())
-                list->select_item(obj_item);
-            else
-                list->update_and_show_object_settings_item();
-
-            wxGetApp().params_panel()->notify_object_config_changed();
-            wxGetApp().params_panel()->switch_to_object();
-            if (!focus_key.empty())
-                if (Tab* tab = get_tab_for_option(focus_key, Preset::TYPE_PRINT); tab == wxGetApp().get_model_tab())
-                    tab->activate_option(focus_key, "");
-
-            // Only the config changed, so the object and the scene stay untouched.
-            wxGetApp().plater()->schedule_background_process();
-        });
     }
 
 } // namespace Slic3r::GUI::GLGizmoUtils
