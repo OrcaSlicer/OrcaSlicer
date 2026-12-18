@@ -791,7 +791,7 @@ void GLGizmoBrimEars::on_render_input_window(float x, float y, float bottom_limi
             if (GLGizmoUtils::render_warning_action(m_parent,
                 _L("Enable"),
                 _L("Brim type is not \"Painted\""),
-                _L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!") + 
+                _L("Warning: The brim type is not set to \"painted\", the brim ears will not take effect!") +
                 "\n" + _L("Set the brim type of this object to \"painted\""),
                 "Set brim type to painted"))
             {

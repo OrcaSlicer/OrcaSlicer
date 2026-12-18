@@ -8,6 +8,7 @@
 #include <utility>
 #include <imgui.h>
 #include <algorithm>
+#include <string>
 #include <string_view>
 #include <cstddef>
 #include <wx/app.h>
@@ -157,7 +158,7 @@ namespace Slic3r::GUI::GLGizmoUtils {
 
         // icon, centred in the row
         const float icon_top = p.y + (row_h - icon_h) * 0.5f;
-        ImTextureID icon     = canvas.get_gizmos_manager().get_icon_texture_id(GLGizmosManager::MENU_ICON_NAME::IC_WARNING_BANNER);
+        ImTextureID icon     = canvas.get_gizmos_manager().get_icon_texture_id(GLGizmosManager::MENU_ICON_NAME::IC_WARN_FOOTER);
         if (icon != nullptr)
             dl->AddImage(icon, ImVec2(p.x, icon_top), ImVec2(p.x + icon_h, icon_top + icon_h));
 

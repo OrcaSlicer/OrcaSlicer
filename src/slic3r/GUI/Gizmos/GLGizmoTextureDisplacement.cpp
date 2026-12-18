@@ -8998,23 +8998,22 @@ void GLGizmoTextureDisplacement::on_render_input_window(float x, float y, float 
 
         if (!warnings.empty()) {
             ImGui::Separator();
-            const auto warning_rows = [this, &warnings, x0, panel_w]() {
-                for (const std::string &warning : warnings)
-                    GLGizmoUtils::render_warning_text(m_parent, warning, x0 + panel_w - ImGui::GetCursorPosX());
-            };
-            if (warnings.size() > 2) {
+            // more than two fold under a title with their count
+            const bool grouped = warnings.size() > 2;
+            if (grouped) {
                 GLGizmoUtils::render_warning_row(m_parent);
                 ImGui::PushStyleVar(ImGuiStyleVar_IndentSpacing, 0); // no indent for the rows
-                const bool open = ImGui::TreeNodeEx((_u8L("Warnings") + " (" + std::to_string(warnings.size()) + ")###td_warnings").c_str(),
-                                                    ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_FramePadding |
-                                                        ImGuiTreeNodeFlags_DefaultOpen);
-                if (open) {
-                    warning_rows();
+            }
+            const bool open = !grouped || ImGui::TreeNodeEx((_u8L("Warnings") + " (" + std::to_string(warnings.size()) + ")###td_warnings").c_str(),
+                                                ImGuiTreeNodeFlags_SpanFullWidth | ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_DefaultOpen);
+            if (open)
+                for (const std::string &warning : warnings)
+                    GLGizmoUtils::render_warning_text(m_parent, warning, x0 + panel_w - ImGui::GetCursorPosX());
+            if (grouped) {
+                if (open)
                     ImGui::TreePop();
-                }
                 ImGui::PopStyleVar(1); // ImGuiStyleVar_IndentSpacing
-            } else
-                warning_rows();
+            }
         }
     }
     m_panel_footer_h = ImGui::GetCursorScreenPos().y - footer_top;
