@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "slic3r/GUI/OptionStateRegistry.hpp"
 #include "slic3r/GUI/ConfigManipulation.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -161,4 +162,18 @@ TEST_CASE("SLA dependency rules explain restrictions and clear them when prerequ
     CHECK(registry.disabled_reason("support_object_elevation") == nullptr);
     REQUIRE(registry.disabled_reason("pad_object_gap") != nullptr);
     CHECK_FALSE(registry.disabled_reason("pad_object_gap")->empty());
+}
+
+TEST_CASE("Tree supports of every style but Slim, Strong and Hybrid leave a hollow base without base pattern lines", "[OptionStateRegistry]")
+{
+    // A tree support of any style but Slim, Strong and Hybrid grows Organic trees: SupportParameters resolves Snug and
+    // Grid left with a tree support type to Default, and Default to Organic. Their hollow base prints no lines of the
+    // base pattern without a raft, so its spacing is not used.
+    const auto [style, organic] = GENERATE(table<const char *, bool>({{"default", true}, {"organic", true},
+        {"snug", true}, {"grid", true}, {"tree_slim", false}, {"tree_strong", false}, {"tree_hybrid", false}}));
+    CAPTURE(style);
+    Slic3r::DynamicPrintConfig config = Slic3r::DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"enable_support", 1}, {"support_type", "tree(auto)"}, {"support_style", style},
+        {"support_base_pattern", "default"}, {"raft_layers", 0}});
+    CHECK(Slic3r::GUI::ConfigManipulation::base_pattern_spacing_used(config, false) == !organic);
 }

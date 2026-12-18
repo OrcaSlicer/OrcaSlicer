@@ -43,6 +43,13 @@ std::string trim_copy(const std::string& text)
     return text.substr(first, last - first + 1);
 }
 
+// Whether a support of this type and style grows Organic trees: a tree support of any style but Slim, Strong and
+// Hybrid, as SupportParameters resolves Snug and Grid left with a tree support type to Default, and Default to Organic.
+bool organic_tree_support(const SupportType type, const SupportMaterialStyle style)
+{
+    return is_tree(type) && style != smsTreeSlim && style != smsTreeStrong && style != smsTreeHybrid;
+}
+
 } // namespace
 
 void ConfigManipulation::apply(DynamicPrintConfig* config, DynamicPrintConfig* new_config)
@@ -788,10 +795,7 @@ bool ConfigManipulation::base_pattern_spacing_used(const DynamicPrintConfig &con
     const bool have_support = config.opt_bool("enable_support");
     const auto style        = config.opt_enum<SupportMaterialStyle>("support_style");
     const auto base         = config.opt_enum<SupportMaterialPattern>("support_base_pattern");
-    // A tree support of any style but Slim, Strong and Hybrid is Organic: SupportParameters resolves Snug and Grid left with a
-    // tree support type to Default, and Default to Organic.
-    const bool organic      = is_tree(config.opt_enum<SupportType>("support_type")) && style != smsTreeSlim &&
-        style != smsTreeStrong && style != smsTreeHybrid;
+    const bool organic      = organic_tree_support(config.opt_enum<SupportType>("support_type"), style);
     const bool hollow       = have_support && organic && (base == smpDefault || base == smpNone) && !have_raft;
     return (have_support || have_raft) && !hollow;
 }
@@ -1158,7 +1162,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     //toggle_field("support_closing_radius", have_support_material && support_style == smsSnug);
 
     bool support_is_tree = config->opt_bool("enable_support") && is_tree(support_type);
-    bool support_is_organic = support_is_tree && (support_style == smsTreeOrganic || support_style == smsDefault);
+    bool support_is_organic = support_is_tree && organic_tree_support(support_type, support_style);
     bool support_is_normal_tree = support_is_tree && !support_is_organic;
 
     toggle_field("support_base_pattern_spacing", m_base_pattern_spacing_used || base_pattern_spacing_used(*config, is_belt_printer), -1,

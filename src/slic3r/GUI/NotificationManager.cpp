@@ -2269,6 +2269,15 @@ void NotificationManager::close_slicing_warning_notification(ObjectID oid, int w
             static_cast<const ObjectIDNotification*>(notification.get())->object_id == oid)
             notification->close();
 }
+bool NotificationManager::has_slicing_warning_notification(ObjectID oid, int warning_msg_id) const
+{
+    for (const auto &notification : m_pop_notifications)
+        if (notification->get_type() == NotificationType::SlicingWarning && ! notification->is_finished() &&
+            notification->get_data().sub_msg_id == warning_msg_id &&
+            static_cast<const ObjectIDNotification*>(notification.get())->object_id == oid)
+            return true;
+    return false;
+}
 void  NotificationManager::push_simplify_suggestion_notification(const std::string& text, ObjectID object_id, const std::string& hypertext/* = ""*/, std::function<bool(wxEvtHandler*)> callback/* = std::function<bool(wxEvtHandler*)>()*/)
 {
 	NotificationData data{ NotificationType::SimplifySuggestion, NotificationLevel::PrintInfoNotificationLevel, 0,  text, hypertext, callback };

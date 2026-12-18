@@ -27,7 +27,6 @@
 #include <cfloat>
 #include <utility>
 #include <vector>
-#include <string>
 #include <cstddef>
 #include <initializer_list>
 #include <iterator>
@@ -2441,15 +2440,19 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         update_filament_self_index_cache();
     }
 
-    // The steps read this rather than the custom G-codes. It changes only with the tool changes, the extruders or the print
-    // sequence, which invalidated the steps after the support above. The support generation and the final check of its warning
-    // read it too: they are invalidated before it is written, so it is not written while they run, and before the slicing
+    // The steps read this rather than the custom G-codes: it says whether the tool plan of a print by layer applies
+    // their tool changes, see ToolOrdering. A change of their mode alone invalidated no more than the export above and
+    // the support reading this, so the plan is made again here where this flips, with the skirt and brim that copy its
+    // filaments, which also stops the final check of the Organic warning: that reads this from the end of the plan
+    // on. The support generation reads it where the nozzle of a top decides whether the trees stand on it,
+    // invalidated here too. Both are so invalidated before it is written, and the support before the slicing
     // parameters this invalidates are updated below.
     const CustomGCode::Info &codes = m_model.get_curr_plate_custom_gcodes();
     const bool custom_tool_overrides = m_config.print_sequence != PrintSequence::ByObject &&
         codes.mode == CustomGCode::MultiAsSingle && m_config.filament_diameter.size() > 1 && this->object_extruders().size() == 1 &&
         !CustomGCode::custom_tool_changes(codes, m_config.filament_diameter.size()).empty();
     if (custom_tool_overrides != m_custom_tool_overrides) {
+        update_apply_status(this->invalidate_steps({ psWipeTower, psSkirtBrim }));
         for (PrintObject *object : m_objects)
             if (object->support_reads_top_nozzle())
                 update_apply_status(object->invalidate_step(posSupportMaterial));

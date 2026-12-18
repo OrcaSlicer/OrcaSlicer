@@ -1998,13 +1998,18 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "belt_purge_tower_object") {
             invalidated |= m_print->invalidate_step(psWipeTower);
             invalidated |= m_print->invalidate_step(psGCodeExport);
-            // Orca: an object the prime tower may flush into may print its tops from another nozzle, which Organic
-            // support checks once the tool plan is known. Where flushing alone calls for that check, generating the
-            // support again finds its warning anew. The object and region settings read here are still those the
-            // support was generated with, once it is.
-            if (opt_key == "flush_into_objects" && !new_config.option(opt_key)->getBool() &&
-                this->has_support_material() && this->is_step_done_unguarded(posSupportMaterial) &&
-                organic_support_final_check_ends_with_flushing(*this))
+            // Orca: an object the prime tower may flush into may print its tops from another nozzle. Organic support
+            // then stands on them where any nozzle delivers material, and checks its warning once the tool plan is
+            // known. Switching flushing generates the support again where that changes the tops it stands on, or where
+            // a generation not done yet may have read the old setting, and switching it off where flushing alone calls
+            // for that check, so that the support finds its warning anew. The object and region settings read here
+            // are still those the support was generated with, once it is.
+            const bool support_done = this->is_step_done_unguarded(posSupportMaterial);
+            if (opt_key == "flush_into_objects" && this->has_support_material() &&
+                ((this->organic_support_may_stand_on_model() &&
+                  (!support_done || organic_flushing_changes_top_footing(*this))) ||
+                 (support_done && !new_config.option(opt_key)->getBool() &&
+                  organic_support_final_check_ends_with_flushing(*this))))
                 steps.emplace_back(posSupportMaterial);
         } else {
             // for legacy, if we can't handle this option let's invalidate all steps

@@ -14354,18 +14354,26 @@ void Plater::priv::restore_organic_support_warnings()
 void Plater::priv::show_reworded_organic_support_warnings()
 {
     // Print::apply() names a renamed object anew in its Organic support warning, the print unchanged: show the
-    // warnings so reworded, and only those, so that none the user closed shows again.
+    // warnings so reworded, and only those still open, so that none the user closed shows again. A closed one is
+    // reworded in the list of warnings only.
     if (printer_technology != ptFFF)
         return;
-    for (const PrintBase::SlicingStatus &status : organic_support_warning_statuses(*background_process.fff_print()))
-        if (std::any_of(current_warnings.begin(), current_warnings.end(), [&status](const auto &warning) {
-                return warning.second == status.warning_object_id.id &&
-                    warning.first.message_id == PrintStateBase::SlicingOrganicSupportWarning &&
-                    warning.first.message != status.text;
-            })) {
+    for (const PrintBase::SlicingStatus &status : organic_support_warning_statuses(*background_process.fff_print())) {
+        const auto warning = std::find_if(current_warnings.begin(), current_warnings.end(),
+            [&status](const auto &entry) {
+                return entry.second == status.warning_object_id.id &&
+                    entry.first.message_id == PrintStateBase::SlicingOrganicSupportWarning &&
+                    entry.first.message != status.text;
+            });
+        if (warning == current_warnings.end())
+            continue;
+        if (notification_manager->has_slicing_warning_notification(status.warning_object_id,
+                PrintStateBase::SlicingOrganicSupportWarning)) {
             SlicingStatusEvent event(EVT_SLICING_UPDATE, 0, status);
             on_slicing_update(event);
-        }
+        } else
+            warning->first.message = status.text;
+    }
 }
 
 void Plater::priv::clear_warnings()
