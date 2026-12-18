@@ -4,7 +4,8 @@ const vec3 ZERO = vec3(0.0, 0.0, 0.0);
 //BBS: add grey and orange
 //const vec3 GREY = vec3(0.9, 0.9, 0.9);
 const vec3 ORANGE = vec3(0.8, 0.4, 0.0);
-const vec3 LightRed = vec3(0.78, 0.0, 0.0);
+// ORCA: the color the overhangs are marked with
+uniform vec3 overhang_color;
 const vec3 LightBlue = vec3(0.73, 1.0, 1.0);
 const float EPSILON = 0.0001;
 
@@ -137,8 +138,9 @@ void main()
          }
          else if( world_normal_z < slope.normal_z - EPSILON)
          {
-                color.rgb = color.rgb * 0.5 + LightRed * 0.5;
-                color.a = 0.8;
+            // ORCA optimized blend amount for overhang color
+            color.rgb = color.rgb * 0.65 + overhang_color * 0.35;
+            color.a = 1.0;
          }
     }
     // if the fragment is outside the print volume -> use darker color

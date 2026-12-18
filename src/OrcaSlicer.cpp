@@ -1376,6 +1376,13 @@ int CLI::run(int argc, char **argv)
         boost::nowide::cerr << "setup params error" << std::endl;
         return CLI_INVALID_PARAMS;
     }
+    // Read before the GUI branch below so that --debug applies in GUI mode too. setup() has
+    // defaulted every CLI option by now, so only m_given_option_keys says whether one was given,
+    // and nothing enforces the 0 to 5 range the option documents.
+    if (const ConfigOptionInt *opt_debug = m_config.opt<ConfigOptionInt>("debug");
+        opt_debug && m_given_option_keys.count("debug") > 0)
+        set_command_line_logging_level((unsigned int) std::clamp(opt_debug->value, 0, 5));
+
     BOOST_LOG_TRIVIAL(info) << "finished setup params, argc="<< argc << std::endl;
     std::string temp_path = per_user_temp_dir(wxFileName::GetTempDir().utf8_str().data(), per_user_temp_id());
     // Some consumers write into the temp root directly, so create it up front.
@@ -1589,16 +1596,14 @@ int CLI::run(int argc, char **argv)
 #endif // SLIC3R_GUI
     }
 
-    // Setup logging for CLI
+    // --debug is applied above, so this applies only the option's own default.
     const ConfigOptionInt* opt_loglevel = m_config.opt<ConfigOptionInt>("debug");
-    if (opt_loglevel) {
+    if (opt_loglevel && m_given_option_keys.count("debug") == 0) {
         set_logging_level(opt_loglevel->value);
     }
-    else {
-        set_logging_level(2);
-    }
+    // An empty name makes boost::log write a "00000.log" into the working directory.
     const ConfigOptionString* opt_logfile = m_config.opt<ConfigOptionString>("logfile");
-    if (opt_logfile) {
+    if (opt_logfile && !opt_logfile->value.empty()) {
         set_logging_file(opt_logfile->value);
     }
 
@@ -3418,6 +3423,29 @@ int CLI::run(int argc, char **argv)
             flush_and_exit(ret);
         }
     }
+    //ORCA: default curr_bed_type from the printer, as PresetBundle::load_presets() does.
+    if (!new_printer_name.empty() && current_printer_name.empty() && !m_config.has("curr_bed_type")) {
+        std::string   bundle_error;
+        PresetBundle *bundle = ensure_cli_preset_bundle(bundle_error);
+        if (bundle == nullptr) {
+            BOOST_LOG_TRIVIAL(warning) << "CLI: no preset bundle for curr_bed_type default: " << bundle_error;
+        } else {
+            Preset *printer_preset = bundle->printers.find_preset2(new_printer_name, true);
+            Preset  shell(Preset::TYPE_PRINTER, new_printer_name);
+            if (printer_preset == nullptr) {
+                //ORCA: not in the bundle, so read default_bed_type off the resolved config.
+                shell.config   = load_machine_config;
+                printer_preset = &shell;
+            }
+            BedType bed_type = printer_preset->get_default_bed_type(bundle);
+            if (bed_type > btDefault && bed_type < btCount) {
+                m_print_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
+                BOOST_LOG_TRIVIAL(info) << boost::format("CLI: curr_bed_type defaulted from printer '%1%' to %2%")
+                                               % new_printer_name % int(bed_type);
+            }
+        }
+    }
+
     if (m_print_config.option<ConfigOptionFloats>("nozzle_diameter")) {
         new_extruder_count = m_print_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
         new_is_multi_extruder = new_extruder_count > 1;
@@ -8258,7 +8286,6 @@ int CLI::run(int argc, char **argv)
 
 bool CLI::setup(int argc, char **argv)
 {
-    // Detect the operating system flavor after SLIC3R_LOGLEVEL is set.
     detect_platform();
 
 #ifdef WIN32

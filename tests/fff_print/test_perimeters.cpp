@@ -956,6 +956,41 @@ TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the wall
     CHECK_THAT(uncovered_area(*roof, thin_wall), Catch::Matchers::WithinAbs(0., 0.5));
 }
 
+// Classic gives the bands of the walls it drops to the fill. On a rotated part, rounding leaves neighbouring bands a hair
+// apart, and the fill would print the area on each side of that slit on its own.
+TEST_CASE("The fill that takes the place of dropped classic walls is not split by slits", "[Perimeters][Regression]")
+{
+    const bool top = GENERATE(false, true);
+    CAPTURE(top);
+
+    DynamicPrintConfig config = base_config("classic");
+    config.set_deserialize_strict({
+        { top ? "only_one_wall_top" : "only_one_wall_bottom", true },
+        { "top_surface_expansion", 0.4 },
+        { "inner_wall_line_width", 0.45 },
+    });
+    // A block half as wide as the plate, under it or on top of it.
+    TriangleMesh block = make_cube(40., 20., 3.);
+    TriangleMesh plate = make_cube(40., 40., 3.);
+    (top ? block : plate).translate(0.f, 0.f, 3.f);
+    block.rotate_z(0.7f);
+    plate.rotate_z(0.7f);
+    Print print;
+    Model model;
+    object_of_parts(print, model, config, { std::move(block), std::move(plate) });
+
+    auto outline_length = [](const ExPolygons &area) { return unscale<double>(total_length(to_polygons(area))); };
+    size_t fills = 0;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            CAPTURE(layer->print_z);
+            const ExPolygons &area = region->fill_expolygons;
+            CHECK_THAT(outline_length(area), Catch::Matchers::WithinAbs(outline_length(closing_ex(area, scaled<float>(0.005))), 0.1));
+            fills += area.size();
+        }
+    CHECK(fills > 0);
+}
+
 // The bridge around the post has a hole over it, which only an inward expansion fills; the edge of the shelf's bridge
 // runs along the block, and only an outward expansion pushes it over the block. Without the expansion neither bridge
 // reaches more than its anchor into the part below.
