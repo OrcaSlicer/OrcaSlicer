@@ -278,6 +278,12 @@ bool Button::GetValue() const { return state_handler.states() & StateHandler::Ch
 
 void Button::SetCenter(bool isCenter) { this->isCenter = isCenter; }
 
+void Button::SetIconPinned(bool pinned)
+{
+    m_pin_icon = pinned;
+    Refresh();
+}
+
 void Button::SetIndicator(bool on)
 {
     if (m_show_indicator == on)
@@ -458,7 +464,10 @@ void Button::render(wxDC& dc)
     }
     // move to center
     wxRect rcContent = {{0, 0}, size};
-    if (isCenter) {
+    const bool pin_icon = m_pin_icon && icon.bmp().IsOk() && gap_reserved && !vertical;
+    if (pin_icon) {
+        rcContent.Deflate(padding.x, std::max(0, (size.y - szContent.y) / 2));
+    } else if (isCenter) {
         wxSize offset = (size - szContent) / 2;
         if (offset.x < 0)
             offset.x = 0;
@@ -487,6 +496,8 @@ void Button::render(wxDC& dc)
         } else {
             if (pt.x + textSize.x > size.x)
                 text = wxControl::Ellipsize(text, dc, wxELLIPSIZE_END, size.x - pt.x);
+            else if (pin_icon)
+                pt.x += std::max(0, (rcContent.GetRight() + 1 - pt.x - textSize.x) / 2);
             pt.y += (rcContent.height - textSize.y) / 2;
         }
         dc.SetTextForeground(text_color.colorForStates(states));

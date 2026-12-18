@@ -65,6 +65,7 @@ FilamentGroupButton::FilamentGroupButton(wxWindow* parent, std::function<bool()>
     SetCornerRadius(FromDIP(12));
     SetPaddingSize(wxSize(FromDIP(12), FromDIP(5)));
     SetCanFocus(false);
+    SetIconPinned(true);
 
     m_popup = new FilamentGroupPopup(this);
     fit_width();

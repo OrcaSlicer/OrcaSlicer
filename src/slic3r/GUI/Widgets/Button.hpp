@@ -54,6 +54,7 @@ class Button : public StaticBox
     bool m_selected  = true;
     bool canFocus    = true;
     bool isCenter    = true;
+    bool m_pin_icon  = false;
     bool vertical    = false;
     bool m_show_indicator = false;
     wxColour m_indicator_color = wxColour("#009688");
@@ -109,6 +110,9 @@ public:
     bool GetValue() const;
 
     void SetCenter(bool isCenter);
+    // ORCA: keep the icon at the left padding and centre the label in the space right of it, so the icon
+    // stays put when the label of a button wider than its content changes.
+    void SetIconPinned(bool pinned);
 
     void SetVertical(bool vertical = true);
 
