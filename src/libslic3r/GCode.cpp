@@ -9975,18 +9975,15 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 if (speed_model->points.size() < 2)
                     speed_model = nullptr;
             }
-            // ORCA: A wall and the contours of the layer below it are simplified separately: the wall by the
-            // resolution, or by Arachne within the maximum wall deviation if that is larger, and the contours when
-            // slicing by 0.0025mm (see params_base.resolution in PrintObjectSlice.cpp). Slicing skips that at the
-            // finest resolutions, where the 0.0025mm still counts as a small margin, as the tooltip says.
-            double wall_error = m_config.resolution.value;
-            if (m_config.wall_generator.value == PerimeterGeneratorType::Arachne)
-                wall_error = std::max(wall_error, m_config.wall_maximum_deviation.value);
-            // The curve editor shades the overhangs a supported wall can read through this error, so the overhang
-            // speed model applies as drawn from 0%. A path speed other than the wall speed is not drawn: the ramp from
-            // it starts beyond the error, as with the 0-10% speed, and reaches the curve at its first sample beyond it.
+            // ORCA: The overhang a supported wall can read, as its contours are simplified. The curve editor shades
+            // it, so the overhang speed model applies as drawn from 0%. A path speed other than the wall speed is not
+            // drawn: the ramp from it starts beyond the error, as with the 0-10% speed, and reaches the curve at its
+            // first sample beyond it.
             const bool   drawn_from_zero = speed_model != nullptr && std::abs(speed - ref_speed) <= EPSILON;
-            const double contour_error   = drawn_from_zero ? 0. : wall_error + 0.0025;
+            const double contour_error   = drawn_from_zero ? 0. :
+                overhang_contour_error(m_config.resolution.value,
+                                       m_config.wall_generator.value == PerimeterGeneratorType::Arachne,
+                                       m_config.wall_maximum_deviation.value);
             const double mild_overhang_speed = NOZZLE_CONFIG(overhang_0_4_speed).get_abs_value(ref_speed);
             if (speed_model != nullptr) {
                 const bool percent = speed_model->unit == OverhangSpeedUnit::Percent;

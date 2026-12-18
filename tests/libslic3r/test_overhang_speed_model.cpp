@@ -560,6 +560,65 @@ TEST_CASE("The five overhang speed ranges give a curve through their targets", "
     }
 }
 
+TEST_CASE("Overhangs a supported wall can read are its contour error in percent of the outer wall width",
+          "[OverhangSpeedModel]")
+{
+    // A wall and the contours of the layer below are simplified separately: the wall by the resolution, an Arachne
+    // wall within the maximum wall deviation if larger, and the contours by 0.0025mm. An outer wall width of 0 takes
+    // the line width, and a line width of 0 is 1.125 times the nozzle.
+    const auto [generator, deviation, outer_width, line_width, nozzle, error, width] =
+        GENERATE(table<const char *, const char *, const char *, const char *, double, double, double>({
+            {"classic", "0.02", "0.45", "0.42", 0.4, 0.012, 0.45},
+            {"arachne", "0.02", "0.45", "0.42", 0.4, 0.02, 0.45},
+            {"arachne", "0.005", "0.45", "0.42", 0.4, 0.012, 0.45},
+            {"classic", "0.02", "110%", "0.42", 0.4, 0.012, 0.44},
+            {"classic", "0.02", "0", "0.42", 0.4, 0.012, 0.42},
+            {"classic", "0.02", "0", "105%", 0.4, 0.012, 0.42},
+            {"classic", "0.02", "0", "0", 0.4, 0.012, 0.45},
+            // No nozzle to size an automatic width: no limit.
+            {"classic", "0.02", "0", "0", 0., 0.012, 0.},
+        }));
+    INFO(generator << ", deviation " << deviation << ", outer wall width " << outer_width << ", line width "
+                   << line_width << ", nozzle " << nozzle);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"wall_generator", generator},
+        {"resolution", "0.012"},
+        {"wall_maximum_deviation", deviation},
+        {"outer_wall_line_width", outer_width},
+        {"line_width", line_width},
+    });
+    const double expected = width > 0. ? 100. * (error + 0.0025) / width : 0.;
+    // Slicing sizes an automatic width in float.
+    CHECK_THAT(overhang_speed_supported_limit(config, nozzle), WithinAbs(expected, 1e-6));
+}
+
+TEST_CASE("A nozzle variant's curve of the five overhang speed ranges takes its own settings", "[OverhangSpeedModel]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"wall_generator", "classic"},
+        {"resolution", "0.012"},
+        {"outer_wall_line_width", "0.45"},
+        {"overhang_0_4_speed", "0,90%"},
+        {"overhang_1_4_speed", "40,70%"},
+        {"overhang_2_4_speed", "30,50%"},
+        {"overhang_3_4_speed", "20,40%"},
+        {"overhang_4_4_speed", "10,30%"},
+        {"bridge_speed", "25,35"},
+        {"slowdown_for_curled_perimeters", "1,0"},
+        {"outer_wall_speed", "100,120"},
+    });
+    const double limit = overhang_speed_supported_limit(config, 0.4);
+    // In mm/s, ended by the 87% target for the slowdown for curled perimeters.
+    CHECK(overhang_speed_curve_from_config(config, 0, limit) == "10,100;25,40;50,30;75,20;87,10;100,10");
+    // In %, from the supported limit of 3.22% to the bridge speed of 35mm/s at a wall speed of 120mm/s.
+    CHECK(overhang_speed_curve_from_config(config, 1, limit) ==
+          "3.22,100%;10,90%;25,70%;50,50%;75,40%;87,30%;100,29.17%");
+    // A column the settings do not have takes their first.
+    CHECK(overhang_speed_curve_from_config(config, 2, limit) == overhang_speed_curve_from_config(config, 0, limit));
+}
+
 TEST_CASE("The overhang speed model settings are expert speed settings of each nozzle variant",
           "[OverhangSpeedModel][Config]")
 {
