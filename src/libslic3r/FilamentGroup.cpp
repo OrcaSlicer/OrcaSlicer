@@ -69,7 +69,7 @@ namespace Slic3r
             return false;
         const auto &selected = ctx.model_info.selected_nozzle_diameters;
         if (!selected.empty() && (filament >= selected.size() ||
-            (!selected[filament].empty() && selected[filament] != nozzle.diameter)))
+            (!selected[filament].empty() && !MultiNozzleUtils::same_nozzle_diameter(selected[filament], nozzle.diameter))))
             return false;
         return filament >= ctx.model_info.filament_info.size() ||
                filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament], nozzle.volume_type);

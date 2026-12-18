@@ -1677,7 +1677,7 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
         const bool ams_flow_ok = ams_nozzle_idx >= 0 && ams_nozzle_idx < int(nozzle_list.size()) &&
                                  compatible(int(nozzle_list[ams_nozzle_idx].volume_type), req_vol);
         if (in_ams_group(f) && ams_flow_ok) {
-            if (f < selected_diameters.size() && !selected_diameters[f].empty() && nozzle_list[ams_nozzle_idx].diameter != selected_diameters[f])
+            if (f < selected_diameters.size() && !selected_diameters[f].empty() && !MultiNozzleUtils::same_nozzle_diameter(nozzle_list[ams_nozzle_idx].diameter, selected_diameters[f]))
                 return {};
             fnmap[f] = ams_nozzle_idx;
             continue;
@@ -1687,7 +1687,7 @@ static std::vector<int> build_manual_nozzle_map(const PrintConfig &print_config,
         for (const auto &n : nozzle_list) {
             if (!n.installed || n.group_id == ams_nozzle_idx || used_fixed.count(n.group_id))
                 continue;
-            if (f < selected_diameters.size() && !selected_diameters[f].empty() && n.diameter != selected_diameters[f])
+            if (f < selected_diameters.size() && !selected_diameters[f].empty() && !MultiNozzleUtils::same_nozzle_diameter(n.diameter, selected_diameters[f]))
                 continue;
             if (compatible(int(n.volume_type), req_vol)) {
                 chosen = n.group_id;
@@ -2066,7 +2066,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             if (filament >= map.size() || map[filament] < 0 || size_t(map[filament]) >= nozzles.size())
                 throw SlicingError(_L("The selected nozzle is not installed."));
             const MultiNozzleUtils::NozzleInfo &nozzle = nozzles[map[filament]];
-            if (!nozzle.installed || nozzle.diameter != print_config.filament_diameter_map.get_at(filament) ||
+            if (!nozzle.installed || !MultiNozzleUtils::same_nozzle_diameter(nozzle.diameter, print_config.filament_diameter_map.get_at(filament)) ||
                 int(nozzle.volume_type) != print_config.filament_volume_map.get_at(filament))
                 throw SlicingError(_L("The selected nozzle does not match the filament diameter and flow type."));
         }
