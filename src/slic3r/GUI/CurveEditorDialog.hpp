@@ -45,7 +45,27 @@ protected:
     WXLRESULT MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPARAM lParam) override;
 #endif
 
+    // The model the editor shows.
+    CurveModel& model() const { return *m_model; }
+    // Shows another model, such as that of another nozzle variant, and hands back in model the one it showed, with
+    // the rows of the table accepted. Fails, changing nothing, while those rows do not read: the editor says why.
+    bool swap_model(std::unique_ptr<CurveModel>& model);
+    // Rewrites the rows of the table, after a cell being edited, and accepts them, as when the model converts them to
+    // another unit. Fails, changing nothing, when rewrite does.
+    bool rewrite_rows(const std::function<bool(Rows&)>& rewrite);
+    // The labels, the reference line and the shaded range of the graph, and the labels of the table.
+    void set_appearance(const CurveEditorAppearance& appearance);
+    // A panel above the graph and the table for the controls of a derived dialog, hidden until show_header().
+    wxPanel* header() const { return m_header; }
+    void show_header();
+    // A note under the header, wrapped as the help text, such as what the shaded range means. Hidden while empty.
+    void set_note(const wxString& note);
+    // Rescales a widget on DPI and theme changes, as the editor's own widgets.
+    void rescale_on_change(wxWindow* widget, std::function<void()> rescale);
+
 private:
+    // Shows the accepted rows of the model and its view after the model or its unit changed.
+    void load_model();
     void load_points(const Rows& rows);
     Rows read_rows() const;
     bool read_points(std::vector<double>& x, std::vector<double>& y);
@@ -71,6 +91,8 @@ private:
     std::unique_ptr<CurveModel> m_model;
     std::string m_geometry_key;
     wxScrolledWindow* m_content;
+    wxPanel* m_header;
+    wxStaticText* m_note;
     CurveEditorPanel* m_chart;
     wxGrid* m_grid;
     std::array<int, 2> m_column_widths{};
@@ -82,6 +104,8 @@ private:
     Button* m_ok;
     wxStaticText* m_status;
     wxFlexGridSizer* m_ranges;
+    // The names of the axes in the visible range.
+    wxStaticText* m_range_labels[2];
     TextInput* m_range_fields[4];
     wxSpinButton* m_range_arrows[4];
     wxStaticText* m_range_status;
