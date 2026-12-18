@@ -216,6 +216,36 @@ TEST_CASE("Tree support on the build plate only leaves out branches that land on
     CHECK(support_points(print).empty());
 }
 
+TEST_CASE("Organic tree support prints every layer under a low overhang", "[TreeSupport][Regression]")
+{
+    // Single interface tips hold the 0.5 mm overhang, a continuous interface holds the 2 mm one.
+    const double overhang = GENERATE(0.5, 2.0);
+    CAPTURE(overhang);
+    const double plate_size = 10. + 2. * overhang;
+    TriangleMesh mesh  = make_cube(10, 10, 1);
+    TriangleMesh plate = make_cube(plate_size, plate_size, 2);
+    plate.translate(float(-overhang), float(-overhang), 0.8f);
+    mesh.merge(plate);
+
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "organic", 30, 0, 0, {
+        { "initial_layer_print_height",           0.2 },
+        { "support_top_z_distance",               0.2 },
+        { "support_remove_small_overhang",        0 },
+        { "support_interface_top_layers",         2 },
+        { "tree_support_branch_diameter_organic", 2.0 },
+        { "tree_support_tip_diameter",            2.0 },
+    });
+
+    // The plate is 0.8 mm above the bed and the gap under it takes one layer of 0.2 mm, so three are left.
+    const auto &layers = print.objects().front()->support_layers();
+    REQUIRE(layers.size() == 3);
+    for (const SupportLayer *layer : layers) {
+        CAPTURE(layer->print_z);
+        CHECK_FALSE(layer->support_fills.empty());
+    }
+}
+
 TEST_CASE("A one layer raft under tree support is one first layer below the object", "[TreeSupport][Regression]")
 {
     Slic3r::Print print;
@@ -407,6 +437,24 @@ TEST_CASE("Tree support reaches every overhang that joins a cluster on the same 
     REQUIRE(under_back > 0);
     REQUIRE(2 * under_front > under_back);
     REQUIRE(2 * under_back > under_front);
+}
+
+// A cube tipped onto an edge has a steep underside, which overhangs each layer below by a narrow strip only.
+TEST_CASE("Organic support reaches a steep underside when the XY distance is at most half the outer wall", "[TreeSupport][Regression]")
+{
+    // Half of the 0.42 mm outer wall is 0.21 mm: 0.2 is below it, 0.3 above it.
+    const double xy_distance = GENERATE(0.2, 0.3);
+    CAPTURE(xy_distance);
+    TriangleMesh mesh = make_cube(20, 20, 20);
+    mesh.rotate_y(float(35. * PI / 180.));
+    Slic3r::Print print;
+    slice_with_tree_support(mesh, print, "organic", 60, 0, 0, {
+        // The test print is centred on the origin, and tree support drops nodes off the bed.
+        { "printable_area",             "-100x-100,100x-100,100x100,-100x100" },
+        { "outer_wall_line_width",      0.42 },
+        { "support_object_xy_distance", xy_distance },
+    });
+    CHECK(support_points(print).size() > 1000);
 }
 
 // Hybrid tree support grows its first layer by raft_first_layer_expansion after the support was clipped to

@@ -17,6 +17,7 @@
 #include <boost/log/trivial.hpp>
 
 #include "ColorSpaceConvert.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
@@ -870,6 +871,7 @@ bool GLGizmoTextureDisplacement::render_painted_colors(bool whole_stack)
     shader->set_uniform("volume_world_matrix", trafo_matrix);
     shader->set_uniform("volume_mirrored", trafo_matrix.matrix().determinant() < 0.);
     shader->set_uniform("slope.actived", m_parent.is_using_slope());
+    shader->set_uniform("overhang_color", ui_colors().overhang);
     shader->set_uniform("slope.volume_world_normal_matrix", Matrix3f(normal_matrix.cast<float>()));
     shader->set_uniform("slope.normal_z", float(-std::cos(Geometry::deg2rad(get_highlight_angle_limit_deg()))));
     shader->set_uniform("slope.up_direction", get_tilt_up_direction());
@@ -923,9 +925,6 @@ void GLGizmoTextureDisplacement::rebuild_paint_overlay()
     init_data.reserve_indices(patch.indices.size() * 3);
     append_paint_patch(init_data, patch, displaced);
     m_paint_overlay_glmodel.init_from(std::move(init_data));
-    // GLModel::render() re-sets "uniform_color" from this field just before drawing, so the colour
-    // has to be set here rather than as a uniform at draw time.
-    m_paint_overlay_glmodel.set_color(ColorRGBA(0.16f, 0.79f, 0.35f, 0.38f));
 }
 
 void GLGizmoTextureDisplacement::render_paint_overlay(GLModel &overlay)

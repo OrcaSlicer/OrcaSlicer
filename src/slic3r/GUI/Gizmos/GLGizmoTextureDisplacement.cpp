@@ -16,6 +16,7 @@
 #include <boost/log/trivial.hpp>
 
 #include "ColorSpaceConvert.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "libslic3r/AABBTreeIndirect.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Color.hpp"
@@ -592,8 +593,15 @@ void GLGizmoTextureDisplacement::render_painter_gizmo()
     // preview, the highlight is the selectors' own, except during a stroke over the colour paint: the paint
     // there is not flushed yet, so the colours are still drawn over the stroke's highlight.
     const bool preview_drawn = use_shaded || use_true_preview;
-    if (show_paint_overlay && (preview_drawn ? paint_feedback : (painted_colors_drawn || chroma_colors_drawn) && is_painting()))
+    if (show_paint_overlay && (preview_drawn ? paint_feedback : (painted_colors_drawn || chroma_colors_drawn) && is_painting())) {
+        // GLModel::render() re-sets "uniform_color" from the model's own color just before drawing, so the
+        // color is set on the model rather than as a uniform.
+        // ORCA: the tint takes the color of the brush
+        ColorRGBA tint = ui_colors().enforcer;
+        tint.a(0.38f);
+        m_paint_overlay_glmodel.set_color(tint);
         render_paint_overlay(m_paint_overlay_glmodel);
+    }
 
     // A fill tool's contour is drawn with the selectors, under the colour paint drawn since - which covers it
     // on a steep face, where the paint's slope-scaled offset outruns the contour's fixed one. Put it back on top,
@@ -1162,10 +1170,6 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
     // still on: a new set of selectors has none.
     m_seed_fill_last_mesh_id = -1;
 
-    std::vector<ColorRGBA> ebt_colors;
-    ebt_colors.push_back(GLVolume::NEUTRAL_COLOR);
-    ebt_colors.push_back(TriangleSelectorGUI::enforcers_color);
-    ebt_colors.push_back(TriangleSelectorGUI::blockers_color);
     m_selectors_stale = false;
     for (const ModelVolume *mv : mo->volumes) {
         if (!mv->is_model_part())
@@ -1186,7 +1190,7 @@ void GLGizmoTextureDisplacement::update_from_model_object(bool first_update)
                 m_selectors_stale = true;
                 break;
             }
-        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh, ebt_colors));
+        m_triangle_selectors.emplace_back(std::make_unique<TriangleSelectorPatch>(*mesh));
         // The mask uses a single state (ENFORCER): a higher state in the file is reset to NONE.
         m_triangle_selectors.back()->deserialize(data, false, EnforcerBlockerType::ENFORCER);
         m_triangle_selectors.back()->request_update_render_data();

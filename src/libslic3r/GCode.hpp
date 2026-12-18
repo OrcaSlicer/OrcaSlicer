@@ -211,6 +211,15 @@ public:
     static const std::vector<std::string>& get() { return Colors; }
 };
 
+struct SpiralVaseLayerParams
+{
+    bool  smooth_spiral            { false };
+    float max_xy_smoothing         { 0.f };
+    float starting_flow_ratio      { 0.f };
+    float finishing_flow_ratio     { 0.f };
+    bool  filter_short_extrusions  { false };
+};
+
 struct LayerResult {
     std::string gcode;
     size_t      layer_id;
@@ -221,6 +230,9 @@ struct LayerResult {
 	// Is indicating if this LayerResult should be processed, or it is just inserted artificial LayerResult.
     // It is used for the pressure equalizer because it needs to buffer one layer back.
     bool        nop_layer_result { false };
+    SpiralVaseLayerParams spiral_params;
+    // Last layer of a spiral vase height-range zone (flow ramp-out), not necessarily the object's last layer.
+    bool        spiral_vase_zone_last { false };
 
     static LayerResult make_nop_layer_result() { return {"", std::numeric_limits<size_t>::max(), false, false, true}; }
 };
@@ -811,6 +823,9 @@ protected:
     FarthestPointTimelapseContext m_farthest_point_timelapse;
 
     bool                                m_enable_loop_clipping;
+    bool                                m_spiral_vase_layer { false };
+    bool                                m_range_spiral_vase_loop_end_valid { false };
+    Point                               m_range_spiral_vase_loop_end;
     //resonance avoidance
     bool                                m_resonance_avoidance; 
     // If enabled, the G-code generator will put following comments at the ends

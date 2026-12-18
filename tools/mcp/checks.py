@@ -3,6 +3,7 @@ exit code, scenarios that fail on their own, refusals asserted by their code or 
 out of time, and readers that give the app's state in a fixed shape."""
 
 import contextlib
+import html
 import json
 import os
 import re
@@ -721,6 +722,31 @@ def sliced(path):
             with archive.open(name) as entry:
                 out[name] = gcode_facts(io.TextIOWrapper(entry, encoding="utf-8", errors="replace"))
         return out
+
+
+PUBLISHED_METADATA = re.compile(r'<metadata name="([^"]+)">(.*?)</metadata>', re.S)
+
+
+def published(path):
+    """A published 3MF's metadata, as the app writes it, as {flag, keys, materials, config, entries}. flag is
+    orca_published ("1" in a published file), keys the published print and printer keys, materials the
+    orca_published_material_keys entries as the app writes them ({slot, keys, full, full_keys, publish_type, type,
+    publish_color, color, material}, slot 0-based), config the payload parsed from its `key = value` lines, and
+    entries the archive's entry names."""
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.namelist()
+        model = archive.read("3D/3dmodel.model").decode("utf-8", "replace")
+    items = {html.unescape(name): html.unescape(value) for name, value in PUBLISHED_METADATA.findall(model)}
+    config = {}
+    for line in (items.get("orca_published_config") or "").splitlines():
+        key, sep, value = line.partition(" = ")
+        if sep:
+            config[key] = value
+    return {"flag": items.get("orca_published"),
+            "keys": json.loads(items["orca_published_keys"]) if items.get("orca_published_keys") else [],
+            "materials": json.loads(items["orca_published_material_keys"])
+                         if items.get("orca_published_material_keys") else [],
+            "config": config, "entries": entries}
 
 
 def obj_facts(path):
