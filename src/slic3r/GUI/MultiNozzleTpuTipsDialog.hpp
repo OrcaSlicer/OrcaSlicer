@@ -9,7 +9,7 @@ class wxBoxSizer;
 class wxStaticBitmap;
 class Label;
 class Button;
-class CheckBox;
+class LabeledCheckBox;
 
 namespace Slic3r {
 
@@ -35,7 +35,7 @@ private:
     wxStaticBitmap *m_warn_icon{nullptr};
     wxBoxSizer     *m_tips_sizer{nullptr};
     wxString        m_tips_text;
-    ::CheckBox     *m_dont_show_checkbox{nullptr};
+    LabeledCheckBox *m_dont_show_checkbox{nullptr};
     Button         *m_guide_btn{nullptr};
     Button         *m_confirm_btn{nullptr};
 };

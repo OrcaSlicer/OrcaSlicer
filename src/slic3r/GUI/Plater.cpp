@@ -263,7 +263,6 @@
 #include "ExtruderPanelGroup.hpp"
 #include "ExtruderHelpers.hpp"
 #include "Widgets/NozzleSettingsCardDialog.hpp"
-#include "Widgets/NozzleDetailPopup.hpp"
 #include "Widgets/MultiNozzleSync.hpp"           // NozzleOption, tryPopUpMultiNozzleDialog, setExtruderNozzleCount
 #include "DeviceCore/DevNozzleSystem.h"          // DevNozzle, GetExtNozzles / GetRackNozzles
 #include "ProjectDirtyStateManager.hpp"
@@ -938,7 +937,6 @@ struct Sidebar::priv
     ExtruderGroup *right_extruder = nullptr;
     ExtruderGroup *single_extruder = nullptr;
     NozzleRackPanelGroup *nozzle_card = nullptr;
-    NozzleDetailPopup *nozzle_detail_popup = nullptr;
     DiameterButtonPanel *diameter_btns = nullptr;
     void update_rack_panel();
     void open_rack_settings();
@@ -3804,7 +3802,6 @@ Sidebar::Sidebar(Plater *parent)
             p->update_rack_panel();
         });
         p->nozzle_card->SetOnClick([this] { p->open_rack_settings(); });
-        p->nozzle_detail_popup = new NozzleDetailPopup(p->m_panel_printer_content);
 
         // Orca: keep the floating switcher icon aligned with the left extruder's AMS row when the
         // extruder card is resized (the overlay is absolutely positioned, not managed by a sizer).
