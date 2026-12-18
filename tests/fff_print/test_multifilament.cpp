@@ -1799,6 +1799,51 @@ TEST_CASE("A layer slider tool change counts as a color in a parallel mode", "[M
     REQUIRE_FALSE(print.validate(&warnings).string.empty());
 }
 
+TEST_CASE("A tool change transfers cooling to its new carriage", "[MultiFilament][IMEX]")
+{
+    DynamicPrintConfig config = multifilament_config(7);
+    imex_7x4_printer(config);
+    config.set_deserialize_strict({
+        { "physical_extruder_map", "0,1,2,3,4,5,6" },
+        { "imex_carriage_map", "0,1,1,1,1,1,1" },
+        { "imex_carriage_fans", "fan0;fan1" },
+        { "imex_parallel_mode", "primary" },
+        { "single_extruder_multi_material", "0" },
+        { "gcode_flavor", "klipper" },
+        { "fan_min_speed", "50,50,50,50,50,50,50" },
+        { "fan_max_speed", "50,50,50,50,50,50,50" },
+        { "close_fan_the_first_x_layers", "0,0,0,0,0,0,0" },
+        { "full_fan_speed_layer", "0,0,0,0,0,0,0" },
+    });
+    const std::string gcode = slice_with_object_overrides({cube(10), cube(10)}, config, {{{"extruder", 1}}, {{"extruder", 7}}});
+    CHECK(gcode.find("T6\nSET_FAN_SPEED FAN=fan0 SPEED=0\nSET_FAN_SPEED FAN=fan1 SPEED=0.5") != std::string::npos);
+    CHECK(gcode.find("T0\nSET_FAN_SPEED FAN=fan1 SPEED=0\nSET_FAN_SPEED FAN=fan0 SPEED=0.5") != std::string::npos);
+}
+
+TEST_CASE("Interchangeable parallel tools must match the carriage and primary nozzle", "[MultiFilament][IMEX]")
+{
+    DynamicPrintConfig config = multifilament_config(7);
+    imex_7x4_printer(config);
+    all_regions_on_filament(config, 1);
+    config.set_deserialize_strict({
+        { "physical_extruder_map", "0,1,2,3,4,5,6" },
+        { "imex_carriage_map", "0,1,1,1,1,1,1" },
+        { "imex_parallel_mode", "copy" },
+        { "nozzle_diameter", "0.4,0.2,0.4,0.4,0.4,0.4,0.4" },
+    });
+    const int slot = GENERATE(1, 2, 7);
+    config.set_deserialize_strict("imex_head_filament_map", "1:" + std::to_string(slot));
+    Model model;
+    Print print;
+    init_print({ cube(20) }, print, model, config);
+    std::vector<StringObjectException> warnings;
+    const auto err = print.validate(&warnings);
+    if (slot == 7)
+        CHECK(err.string.empty());
+    else
+        CHECK(err.string.find(slot == 1 ? "carriage" : "nozzle diameters") != std::string::npos);
+}
+
 // Guard rail: the block must not fire on a well-formed plate. Filament 1 (slot 0) routes to
 // head 0, which `copy` declares Primary, so the Primary tool has something to print with.
 TEST_CASE("An IMEX plate whose filament routes to the Primary tool validates",
