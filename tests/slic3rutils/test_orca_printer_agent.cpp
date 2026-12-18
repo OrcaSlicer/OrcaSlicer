@@ -67,6 +67,9 @@ struct Probe : OrcaPrinterAgent {
     using OrcaPrinterAgent::read_lan_file_in_ranges;
     using OrcaPrinterAgent::parse_files_space_answer;
     using OrcaPrinterAgent::parse_files_metadata_answer;
+    using OrcaPrinterAgent::parse_files_metadata_batch_answer;
+    using OrcaPrinterAgent::parse_files_delete_batch_answer;
+    using OrcaPrinterAgent::split_files_batch;
     using OrcaPrinterAgent::read_file_change_reply;
     using OrcaPrinterAgent::parse_upload_create_answer;
     using OrcaPrinterAgent::wait_for_lan_session;
@@ -436,6 +439,34 @@ TEST_CASE("a tool switch goes only to a printer whose manifest says support_tool
     // The gate holds for the request itself.
     std::string command, prepared;
     CHECK(agent.prepare_outgoing_request("dev-ts", R"({"print":{"command":"select_extruder","sequence_id":"20042","extruder_index":1}})",
+                                         command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+}
+
+TEST_CASE("the manifest's support_files_batch and support_print_history_delete gate their requests", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    CHECK_FALSE(agent.supports_command("dev-b", "info.delete_print_history"));
+    CHECK_FALSE(agent.supports_feature("dev-b", "files_batch"));
+    CHECK_FALSE(agent.supports_feature("dev-b", "print_history_delete"));
+    for (const char* flag : {"", R"("support_files_batch":null,"support_print_history_delete":false)",
+                             R"("support_files_batch":false,"support_print_history_delete":1)"}) {
+        INFO(flag);
+        agent.observe_manifest("dev-b", std::string(R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{)") + flag + "}}}}");
+        CHECK_FALSE(agent.supports_command("dev-b", "info.delete_print_history"));
+        CHECK_FALSE(agent.supports_feature("dev-b", "files_batch"));
+        CHECK_FALSE(agent.supports_feature("dev-b", "print_history_delete"));
+    }
+    agent.observe_manifest("dev-b", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_files_batch":true,"support_print_history_delete":true}}}})");
+    CHECK(agent.supports_command("dev-b", "info.delete_print_history"));
+    CHECK(agent.supports_feature("dev-b", "files_batch"));
+    CHECK(agent.supports_feature("dev-b", "print_history_delete"));
+    std::string command, prepared;
+    CHECK(agent.prepare_outgoing_request("dev-b", R"({"info":{"command":"delete_print_history","sequence_id":"20043","all":true}})",
+                                         command, prepared) == BAMBU_NETWORK_SUCCESS);
+    // A later manifest without the flags takes both away again.
+    agent.observe_manifest("dev-b", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{}}}})");
+    CHECK_FALSE(agent.supports_command("dev-b", "info.delete_print_history"));
+    CHECK_FALSE(agent.supports_feature("dev-b", "files_batch"));
+    CHECK(agent.prepare_outgoing_request("dev-b", R"({"info":{"command":"delete_print_history","sequence_id":"20043","all":true}})",
                                          command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
@@ -1087,6 +1118,86 @@ TEST_CASE("the file metadata answer gives the print time and filament usage", "[
     CHECK_FALSE(Probe::parse_files_metadata_answer(answer("[]"), meta));
 }
 
+TEST_CASE("batch files.metadata and files.delete answers keep each entry's outcome", "[OrcaPrinterAgent]") {
+    Slic3r::PrinterFileMetadataBatch metadata;
+    REQUIRE(Probe::parse_files_metadata_batch_answer(
+        answer(R"({"result":-19,"results":[{"path":"Cube.gcode","result":0,"size":10,"modified":1,"estimated_time":3725,"filament_weight_total":31.6},{"path":"box.gcode.3mf","result":0,"size":20,"modified":2,"plates":[1,2]},{"path":"gone.gcode","result":-19,"reason":"no such file"}],"deferred":["big.gcode.3mf"]})"),
+        metadata));
+    CHECK(metadata.request_result == BAMBU_NETWORK_SUCCESS);
+    CHECK(metadata.result == -19);
+    REQUIRE(metadata.results.size() == 3);
+    CHECK(metadata.results[0].path == "Cube.gcode");
+    CHECK(metadata.results[0].result == 0);
+    CHECK(metadata.results[0].meta.estimated_time == 3725);
+    CHECK(metadata.results[1].meta.plates == std::vector<int>{1, 2});
+    CHECK(metadata.results[2].result == -19);
+    CHECK(metadata.results[2].reason == "no such file");
+    CHECK(metadata.deferred == std::vector<std::string>{"big.gcode.3mf"});
+
+    // A refusal of the whole request carries no results, and a success reply may carry none for a single path.
+    REQUIRE(Probe::parse_files_metadata_batch_answer(answer(R"({"result":-19,"reason":"paths too long"})"), metadata));
+    CHECK(metadata.result == -19);
+    CHECK(metadata.reason == "paths too long");
+    CHECK(metadata.results.empty());
+    CHECK(metadata.deferred.empty());
+    CHECK_FALSE(Probe::parse_files_metadata_batch_answer(answer(R"({"result":0,"results":[{"path":"Cube.gcode"}]})"), metadata));
+    CHECK_FALSE(Probe::parse_files_metadata_batch_answer(answer(R"({"result":0,"deferred":"x"})"), metadata));
+    CHECK_FALSE(Probe::parse_files_metadata_batch_answer(answer(R"({"results":[]})"), metadata));
+    CHECK_FALSE(Probe::parse_files_metadata_batch_answer(answer("[]"), metadata));
+
+    const std::vector<std::string> sent = {"Cube.gcode", "parts/lid.gcode"};
+    Slic3r::PrinterFileDeleteOutcome removed;
+    REQUIRE(Probe::parse_files_delete_batch_answer(answer(R"({"result":0})"), sent, removed));
+    CHECK(removed.answered);
+    CHECK(removed.result == 0);
+    CHECK(removed.failed.empty());
+    REQUIRE(Probe::parse_files_delete_batch_answer(
+        answer(R"j({"result":-19,"reason":"not deleted: parts/lid.gcode (a job is loaded)","failed":["parts/lid.gcode"]})j"), sent, removed));
+    CHECK(removed.result == -19);
+    CHECK(removed.failed == std::vector<std::string>{"parts/lid.gcode"});
+    CHECK(removed.reason == "not deleted: parts/lid.gcode (a job is loaded)");
+    // A failure reply without failed deleted nothing: every sent entry is still left to delete.
+    REQUIRE(Probe::parse_files_delete_batch_answer(answer(R"({"result":-19,"reason":"send path or paths, not both"})"), sent, removed));
+    CHECK(removed.failed == sent);
+    // failed is the authority even when a reply claims success.
+    REQUIRE(Probe::parse_files_delete_batch_answer(answer(R"({"result":0,"failed":["Cube.gcode"]})"), sent, removed));
+    CHECK(removed.result == -19);
+    CHECK(removed.failed == std::vector<std::string>{"Cube.gcode"});
+    CHECK_FALSE(Probe::parse_files_delete_batch_answer(answer(R"({"result":-19,"failed":"x"})"), sent, removed));
+    CHECK_FALSE(Probe::parse_files_delete_batch_answer(answer(R"({"failed":[]})"), sent, removed));
+    CHECK_FALSE(Probe::parse_files_delete_batch_answer(answer("[]"), sent, removed));
+}
+
+TEST_CASE("batch file paths split at the protocol's entry and size limits", "[OrcaPrinterAgent]") {
+    std::vector<std::string> paths;
+    for (int i = 0; i < 51; ++i)
+        paths.push_back("file_" + std::to_string(i) + ".gcode");
+    const auto delete_batches = Probe::split_files_batch(paths, 50);
+    REQUIRE(delete_batches.size() == 2);
+    CHECK(delete_batches[0].size() == 50);
+    CHECK(delete_batches[1].size() == 1);
+    CHECK(delete_batches[0].front() == "file_0.gcode");
+    CHECK(delete_batches[1].front() == "file_50.gcode");
+
+    const auto metadata_batches = Probe::split_files_batch(paths, 20);
+    REQUIRE(metadata_batches.size() == 3);
+    CHECK(metadata_batches[0].size() == 20);
+    CHECK(metadata_batches[2].size() == 11);
+
+    std::vector<std::string> long_paths;
+    for (int i = 0; i < 120; ++i)
+        long_paths.push_back(std::string(480, static_cast<char>('a' + i % 26)));
+    const auto size_batches = Probe::split_files_batch(long_paths, 50);
+    REQUIRE(size_batches.size() > 1);
+    for (const auto& batch : size_batches) {
+        CHECK(batch.size() <= 50);
+        std::size_t bytes = 0;
+        for (const std::string& path : batch)
+            bytes += nlohmann::json(path).dump().size();
+        CHECK(bytes <= 48 * 1024);
+    }
+}
+
 TEST_CASE("an upload is accepted only at the printer's own origin", "[OrcaPrinterAgent]") {
     std::string id;
     std::string url;
@@ -1607,6 +1718,52 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
     for (int i = 0; i < 250 && forwarded.load() != expected_forwarded; ++i)
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
     CHECK(forwarded.load() == expected_forwarded);
+    agent.disconnect_printer();
+}
+
+TEST_CASE("batch files commands send paths when the manifest reports support_files_batch", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    LocalConnectLog            log;
+    Probe                      agent("/tmp");
+    connect_session(broker, agent, log);
+    agent.observe_manifest("dev-1", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{"support_files_batch":true}}}})");
+    REQUIRE(agent.supports_files_batch("dev-1"));
+
+    std::promise<Slic3r::PrinterFileDeleteOutcome> deleted;
+    REQUIRE(agent.delete_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, {"Cube.gcode", "parts/lid.gcode"},
+                                       [&](const Slic3r::PrinterFileDeleteOutcome& outcome) { deleted.set_value(outcome); }) == BAMBU_NETWORK_SUCCESS);
+    const nlohmann::json delete_request = answer_file_command(
+        broker, "delete", {{"result", -19}, {"reason", "not deleted: parts/lid.gcode (a job is loaded)"}, {"failed", {"parts/lid.gcode"}}});
+    CHECK(delete_request.value("root", "") == "gcodes");
+    CHECK(delete_request["paths"] == nlohmann::json::array({"Cube.gcode", "parts/lid.gcode"}));
+    auto delete_result = deleted.get_future();
+    REQUIRE(delete_result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    const auto removed = delete_result.get();
+    CHECK(removed.answered);
+    CHECK(removed.result == -19);
+    CHECK(removed.failed == std::vector<std::string>{"parts/lid.gcode"});
+
+    std::promise<Slic3r::PrinterFileMetadataBatch> metadata;
+    REQUIRE(agent.get_printer_file_metadata_batch("dev-1", Slic3r::PrinterFileRoot::GCodes, {"Cube.gcode", "box.gcode.3mf"},
+                                                  [&](const Slic3r::PrinterFileMetadataBatch& outcome) { metadata.set_value(outcome); }) == BAMBU_NETWORK_SUCCESS);
+    const nlohmann::json metadata_request = answer_file_command(
+        broker, "metadata",
+        {{"result", -19},
+         {"results", {{{"path", "Cube.gcode"}, {"result", 0}, {"size", 10}, {"modified", 1}, {"estimated_time", 3725}},
+                      {{"path", "box.gcode.3mf"}, {"result", -19}, {"reason", "no such file"}}}},
+         {"deferred", {"box.gcode.3mf"}}});
+    CHECK(metadata_request.value("root", "") == "gcodes");
+    CHECK(metadata_request["paths"] == nlohmann::json::array({"Cube.gcode", "box.gcode.3mf"}));
+    auto metadata_result = metadata.get_future();
+    REQUIRE(metadata_result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+    const auto read = metadata_result.get();
+    CHECK(read.request_result == BAMBU_NETWORK_SUCCESS);
+    CHECK(read.result == -19);
+    REQUIRE(read.results.size() == 2);
+    CHECK(read.results[0].path == "Cube.gcode");
+    CHECK(read.results[0].meta.estimated_time == 3725);
+    CHECK(read.results[1].result == -19);
+    CHECK(read.deferred == std::vector<std::string>{"box.gcode.3mf"});
     agent.disconnect_printer();
 }
 

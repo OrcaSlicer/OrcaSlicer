@@ -486,6 +486,21 @@ def history(orca):
     wait_check(t, "history: the view lists the two jobs with their results",
                lambda: rows() == [(STORED, "Failed"), (STORED, "Canceled")], seen=rows)
 
+    # A filter is sent with the request and the matching jobs stay listed.
+    orca.call("widget_set_value", target={"name": "history_filter"}, value="opcp_print", submit=False)
+    since = mark(P1T6)
+    orca.call("widget_click", target={"label": "Apply", "class": "Button"})
+    request = one_request("history filter", since, "info.get_print_history", {"filter": "opcp_print"})
+    requests = sent(since, "info.get_print_history")
+    t.equal("history filter: one request with limit 50 and no offset",
+            [(r.get("limit"), "offset" in r) for r in requests], [(50, False)])
+    reply = (answer(request) or {}) if request else {}
+    t.equal("history filter: the reply's jobs, newest first",
+            [{"file_name": j.get("file_name"), "status": j.get("status")} for j in reply.get("jobs", [])],
+            [{"file_name": STORED, "status": "failed"}, {"file_name": STORED, "status": "cancelled"}])
+    wait_check(t, "history filter: the view still lists the two jobs with their results",
+               lambda: rows() == [(STORED, "Failed"), (STORED, "Canceled")], seen=rows)
+
 
 def body(orca, datadir):
     if not before(t, [P1T6], files=True):

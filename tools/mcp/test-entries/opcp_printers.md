@@ -691,7 +691,9 @@ stored, the failed print's timelapse video, the last print stopped (`FAILED`), t
 - History: the Storage tab's *History* shows the data view `print_history` and sends `info.get_print_history`,
   answered with `jobs`, newest first, `{file_name: "opcp_print.gcode.3mf", status: "failed"}` then `{file_name:
   "opcp_print.gcode.3mf", status: "cancelled"}`, and `stats` `{total_prints: 2, completed: 0, cancelled: 1, failed: 1}`;
-  the view's rows, named by file, read in their Result column "Failed" then "Canceled".
+  the view's rows, named by file, read in their Result column "Failed" then "Canceled". Typing `opcp_print` in the
+  `history_filter` field and pressing *Apply* sends `info.get_print_history` with `filter: "opcp_print"`, `limit` 50
+  and no `offset`, and keeps the two rows while the simulator's reply matches.
 - No timelapse: `/status` `ipcam.timelapse` reads `"enable"`, the printer's setting. Plate 1 sliced again
   (`plate_slice {plates: 0}`), since adding the second plate cleared its slice; `print_start {plates: 0}`,
   Timelapse *Off*, Auto Bed Leveling *Off*, Flow Dynamics Calibration *Off*, *Send*: no
@@ -711,6 +713,8 @@ stored, the failed print's timelapse video, the last print stopped (`FAILED`), t
   print from the send dialog carries the job options the manifest offers" covers the gate.
 - The mapping as the dialog draws it (painted), and the job's picture (`thumbnail_url`): pictures.
 - The remaining time as text, and how the tab rounds it.
+- History deletion: the sweep leaves `support_print_history_delete` off; the unit tests cover the three request
+  forms, the reply state and paging, partial `failed` replies and the manifest gate, not the GUI controls.
 
 **Strength:** Strong — the start, every job command, the mapping onto a lane and the spool holder and the
 timelapse-storage exchange are checked by payload and reply, the job's state and progress on both sides, the upload
@@ -840,6 +844,9 @@ model's card offers "Open Folder" where it offered *Download*.
 - The notice for a listing cut short: the simulator answers every page. The unit tests cover a printer that ignores
   the offset, a later page that fails and the most entries a listing reads (5000).
 - `filter`: the app sends none.
+- Batch `paths` on `files.metadata` and `files.delete`: the sweep leaves `support_files_batch` off, so the app
+  sends one `path` per request; the unit tests cover the `paths` requests, result/deferred/failed replies, limit
+  splitting and the manifest gate.
 
 **Strength:** Strong — every file command is checked by payload and reply, the printer's storage after each, every
 download by its bytes, and the tab's cards by their names.

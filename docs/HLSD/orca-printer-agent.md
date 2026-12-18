@@ -283,7 +283,8 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `pushing.pushall` | Yes | Connect; the device layer's timers above; a diff it cannot apply for want of a base |
 | `info.get_version` | Yes | Connect; re-requests; a change of `online.version`; `upgrade_state.dis_state` 3; the *Update* tab |
 | `info.get_capabilities` | Yes | Connect; again until a usable reply arrives, and when status names a unit or tool the manifest does not describe ([Gating and lifetime](#gating-and-lifetime)) |
-| `info.get_print_history` | Yes | The *Storage* tab's *History* view, with `limit` 50 ([The Storage tab](#the-storage-tab)) |
+| `info.get_print_history` | Yes | The *Storage* tab's *History* view, with its filter, statuses, date range and paging ([The Storage tab](#the-storage-tab)) |
+| `info.delete_print_history` | Gated | The manifest's `support_print_history_delete`: deleting selected jobs, a date range or every job from the *History* view |
 | `pushing.start` | No | No silence probe goes to an OPCP Printer ([Timers and retries](#timers-and-retries)) |
 | `print.pause`, `print.resume`, `print.stop` | Yes | Device page: pause while running, resume while paused, stop after a confirmation; `resume` and `stop` with `err` and `param` `"reserve"` from error-dialog buttons |
 | `print.emergency_stop`, `print.motors_off` | Yes | The device page's *Emergency stop* and *Motors off* buttons ([The device page's own controls](#the-device-pages-own-controls)) |
@@ -316,7 +317,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `system.set_door_stat` | Gated | The manifest's `support_door_check`: the print options' *Open Door Detection*. No status field reports the setting, so the option shows the one this app last sent, off at first, and a refusal puts back the one before |
 | `print.project_file` | Yes | After a LAN upload; printing a plate of a stored project. `filament_mapping` only with `support_filament_mapping` |
 | `print.gcode_file` | Yes | Printing a stored plain G-code |
-| `files.space`, `files.list`, `files.metadata`, `files.delete` | Yes | The print and send path, and the *Storage* tab ([The Storage tab](#the-storage-tab)) |
+| `files.space`, `files.list`, `files.metadata`, `files.delete` | Yes | The print and send path, and the *Storage* tab ([The Storage tab](#the-storage-tab)); `paths` instead of `path` when the manifest reports `support_files_batch` `true` and several files are asked for on a LAN session |
 | `files.move`, `files.mkdir`, `files.rmdir` | Yes | The *Storage* tab's model view, on a LAN session only, until the Printer answers the command "unsupported command" |
 | `print.ams_*`, `print.auto_stop_ams_dry` | Gated | The manifest's filament flags ([Gating](#gating-and-lifetime)); drying starts only for a unit whose topology entry gives it a dryer, within its range, and a tag read only for a unit whose entry has `rfid` `true` ([Units and slots](#units-and-slots)) |
 | `camera.ipcam_record_set` | Gated | The camera settings' recording switch, shown while status `ipcam.ipcam_dev` is `"1"` or absent and `sdcard` is `true` |
@@ -557,9 +558,10 @@ The agent keeps one manifest per device and gates commands on its flags in `capa
 commands (`print.ams_change_filament`, `print.ams_control`, `print.ams_user_setting`, `print.ams_get_rfid`,
 `print.auto_stop_ams_dry`), `support_filament_slots` for `print.ams_filament_setting`,
 `support_filament_mapping` for `filament_mapping` on a print start, `support_remote_dry` for
-`print.ams_filament_drying`, `support_air_purification` for `print.close_air_filt`, and
-`support_tool_select` for `print.select_extruder`, and the job options a print start carries
-([A LAN print](#a-lan-print)). Only a JSON `true` opens a gate, or for a level flag a level of `1` or more, so
+`print.ams_filament_drying`, `support_air_purification` for `print.close_air_filt`,
+`support_tool_select` for `print.select_extruder`, `support_files_batch` for `paths` on `files.metadata`
+and `files.delete`, `support_print_history_delete` for `info.delete_print_history`, and the job options a
+print start carries ([A LAN print](#a-lan-print)). Only a JSON `true` opens a gate, or for a level flag a level of `1` or more, so
 an absent or `null` flag keeps it shut. The commands outside OPCP's levels that a manifest flag offers are
 gated in the device layer ([Commands outside OPCP](#commands-outside-opcp)), and so is the timelapse storage
 check, which reads `support_timelapse` from status as well as from the manifest. Every other command goes without a gate, and a
@@ -630,6 +632,8 @@ calibration and the user-preset flags, whatever the manifest says.
 | `support_door_check` | Manifest | The *Print Options* door option and `system.set_door_stat` |
 | `support_skip_objects` | Manifest | The job panel's *Skip*, while a sliced project prints ([Skipping objects](#skipping-objects)) |
 | `support_tool_select` | Manifest | The device page's tool selector and `print.select_extruder` |
+| `support_files_batch` | Manifest | `paths` on `files.metadata` and `files.delete` on a LAN session ([The Storage tab](#the-storage-tab)) |
+| `support_print_history_delete` | Manifest | The *History* view's deletion controls and `info.delete_print_history` |
 | `support_print_all`, `support_print_without_sd` | Status | Print all plates; the storage check for prints not over the LAN |
 | `support_tunnel_mqtt`, `support_ams_humidity`, `support_command_ams_switch` | Manifest, status | Nothing |
 | `support_flow_calibration`, `support_auto_flow_calibration` | — | Not read: OPCP reserves them |
@@ -939,10 +943,16 @@ tells the user once that some files are not shown ([Listing a
 directory](../OPCP/opcp/07-files-and-print-jobs.md#listing-a-directory)). The Cloud's route takes neither
 order nor offset, so over the Cloud a list is its first page. A card's picture is
 `GET /files/download` with `part=thumbnail`, where `204` means none; a G-code card's time and weight come
-from `files.metadata`. The browser asks for both only for the file cards on screen. Deleting a file is
-`files.delete` in the root it was listed from. The browser drops the deleted cards whatever the reply and
-then lists the folder again, so a file the Printer refused to delete, such as the video it is recording,
-comes back. A download, of a video or a model file, is `GET /files/download` in ranges of 2 MiB, each with
+from `files.metadata`. The browser asks for both only for the file cards on screen. On a LAN session a
+Printer that reports the manifest flag `support_files_batch` `true` takes `paths` in `files.metadata` and
+`files.delete`: the tunnel sends several files' metadata in one request when a request names more than one,
+and the selected files' deletion in requests of at most 20 metadata or 50 delete entries and 48 KiB of
+JSON-string paths, and asks again for the metadata entries the Printer defers. A batch `files.delete`
+reply's `failed` entries are kept on the card and the folder is listed again; the reply's `reason` is not
+read for which entries survived. The browser
+drops the deleted cards whatever the reply and then lists the folder again, so a file the Printer refused to
+delete, such as the video it is recording, comes back. A download, of a video or a model file, is
+`GET /files/download` in ranges of 2 MiB, each with
 up to 120 s, so a file of any size never sits whole in memory; a Printer that answers the whole file at once
 is taken at the first range, and later ranges send `If-Range` with the first response's `ETag` so a changed
 file is not spliced; a transient range failure is retried up to twice, honouring `Retry-After`
@@ -978,12 +988,22 @@ no usable storage, and while its firmware updates or waits for a forced update
 
 The *History* view lists the jobs the Printer has printed, newest first: each job's file, result, start,
 end and printing time, with a dash for what the Printer does not know or a running job has not reached
-([`info.get_print_history`](../OPCP/opcp/05-commands.md#infoget_print_history)). It asks for the newest 50
-with `info.get_print_history` on *Refresh* and each time it comes on screen, unless a request is under way,
-on whichever session reaches the printer. A job without an id, a start time or a result OPCP defines is
-left out; when the Printer left older jobs out the view says so, and when it refuses, or sends no reply
-within 15 s, the view says that instead, with the Printer's reason when it gave one. The view is offered
-until the Printer answers the command "unsupported command".
+([`info.get_print_history`](../OPCP/opcp/05-commands.md#infoget_print_history)). It asks for a page of at
+most 50 jobs, filtered by a file-name expression (`filter`), statuses (`status`), a start-time range
+(`since`, `until`, typed as `YYYY-MM-DD` local dates or Unix seconds) and `offset`, on *Apply* and on
+*Refresh*, and each time it comes on screen, unless a request is under way; its *Load more* asks for the
+next page from the number of jobs received so far while the reply's `total` or `truncated` leaves jobs out.
+The view shows how many of the matching jobs it has read, appends pages deduplicating jobs by id, and reads
+from whichever session reaches the printer. A job without an id, a start time or a result OPCP defines is
+left out; when it refuses, or sends no reply within 15 s, the view says that instead, with the Printer's
+reason when it gave one. A Printer that reports `support_print_history_delete` `true` also offers
+*Delete selected* (by `ids`, at most 50 at a time), *Delete by date* (`since`, `until`) and *Delete all*
+(`all`), each after a confirmation, gated on the flag and until the Printer answers the command
+"unsupported command". A job that is printing or paused is never deleted: by ids it fails with `-19` and is
+named in `failed`; a range or `all` leaves it in place. The view reports the Printer's `failed` ids and
+`deleted` count and reads the history again afterwards, while `stats` stays the Printer's totals, which a
+deletion does not lower. The view itself is offered until the Printer answers `info.get_print_history`
+"unsupported command".
 
 ## Camera
 
@@ -1131,9 +1151,9 @@ Cloud already serves.
 | Control (pause, resume, stop, temperatures, other commands) | Yes, the same commands on the account session; one the Cloud refuses is reported to the user from its relay reply |
 | Print | Uploads the sliced project as a `.gcode.3mf` (a plain file as `.gcode`), calls the print job's `/start` route, then follows that command's outcome and reports one the printer refused or could not carry out |
 | Store-only send | No Cloud path; the LAN upload when the address is known |
-| File browser, thumbnails and downloads | Yes, through the Cloud's file routes ([The Storage tab](#the-storage-tab)) |
+| File browser, thumbnails and downloads | Yes, through the Cloud's file routes ([The Storage tab](#the-storage-tab)); batch `files.metadata` and `files.delete` are sent only on a LAN session until the Cloud's file routes take `paths` |
 | Making and removing folders, moving and renaming files | No; the *Storage* tab offers them on the LAN only |
-| Print history | Yes, `info.get_print_history` on the account session |
+| Print history | Yes, `info.get_print_history` on the account session; `info.delete_print_history` when the Cloud advertises `support_print_history_delete` and relays it, reaching only the jobs of the current pairing |
 | Camera | Yes, over WebRTC |
 | Pairing, rename, removal, sharing, printer information, the Cloud's console route, REST commands | No |
 
@@ -1204,7 +1224,9 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 - An access code the Printer refuses with CONNACK `5` is forgotten, and the printer shows locked until the
   user types a code again ([Losing and ending a session](#losing-and-ending-a-session)).
 - The *Storage* tab shows the newest 5000 entries of a folder, and over the Cloud only what the Printer puts
-  in one listing. A print history shows no more than its newest 50 jobs: OPCP offers no next page of it.
+  in one listing. The Storage tab uses batch `files.metadata` and `files.delete` requests only on a LAN
+  session; over the Cloud it sends one request per file, since the Cloud's file routes take one path at a
+  time until OrcaCloud supports `paths`.
 - A console script still running when its reply comes shows no more output: how it ends shows only in
   status.
 - A Cloud relay session that drops and comes back does not start the status afresh as a new LAN session

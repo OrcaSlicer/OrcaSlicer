@@ -171,8 +171,44 @@ using PrinterFileReadFn = std::function<void(int result)>;
 // Async deletion of one printer G-code file. `result` reports dispatch and outcome.
 using PrinterFileDeleteFn = std::function<void(int result)>;
 
+// Async deletion of several files of one root (OPCP 07, Deleting several files). `failed` lists the
+// entries not known to be deleted, exactly as sent; every other entry was deleted or was already
+// gone. `answered` says whether the printer replied, and `result` is 0 when every path is known
+// deleted, or negative on a refusal, a storage failure or a transport error.
+struct PrinterFileDeleteOutcome
+{
+    bool                     answered = false;
+    int                      result   = 0;
+    std::string              reason;
+    std::vector<std::string> failed;
+};
+using PrinterFileDeleteBatchFn = std::function<void(const PrinterFileDeleteOutcome& outcome)>;
+
 // Async fetch of one G-code file's Moonraker metadata. `meta` fields default to 0.
 using PrinterFileMetadataFn = std::function<void(int result, PrinterFileMetadata meta)>;
+
+// One entry of a files.metadata reply to several files (OPCP 07, Metadata of several files).
+struct PrinterFileMetadataEntry
+{
+    std::string        path;
+    int                result = 0; // 0, or negative as for one file
+    std::string        reason;
+    PrinterFileMetadata meta;
+};
+
+// Async fetch of several files' metadata of one root. `request_result` reports dispatch and whether
+// the reply was usable; `result` is the reply's top-level result (0 when every handled entry
+// succeeded, otherwise the first failed entry's code), and `deferred` lists the entries the printer
+// did not reach, which the caller asks for again.
+struct PrinterFileMetadataBatch
+{
+    int                                 request_result = 0;
+    int                                 result         = 0;
+    std::string                         reason;
+    std::vector<PrinterFileMetadataEntry> results;
+    std::vector<std::string>            deferred;
+};
+using PrinterFileMetadataBatchFn = std::function<void(const PrinterFileMetadataBatch& outcome)>;
 
 // Async read of one file of the running job's project: its bytes, empty unless result is success.
 using PrinterProjectFileFn = std::function<void(int result, std::string bytes)>;
@@ -522,6 +558,28 @@ public:
     }
 
     /**
+     * Whether the printer accepts `paths`, several files in one files.delete or files.metadata
+     * request (OPCP 07, support_files_batch).
+     */
+    virtual bool supports_files_batch(const std::string& dev_id) const
+    {
+        (void) dev_id;
+        return false;
+    }
+
+    /**
+     * Delete several files of one root in one or more files.delete requests, delivered
+     * asynchronously via callback. Agents without batch deletion report
+     * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     */
+    virtual int delete_printer_files(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                     PrinterFileDeleteBatchFn callback)
+    {
+        (void) dev_id; (void) root; (void) paths; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
      * Fetch one G-code file's Moonraker metadata (print time and filament usage),
      * delivered asynchronously via callback. Agents without metadata support
      * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
@@ -529,6 +587,18 @@ public:
     virtual int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback)
     {
         (void) dev_id; (void) path; (void) callback;
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    }
+
+    /**
+     * Fetch the metadata of several files of one root in one or more files.metadata requests,
+     * delivered asynchronously via callback. Agents without batch metadata report
+     * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     */
+    virtual int get_printer_file_metadata_batch(const std::string& dev_id, PrinterFileRoot root, const std::vector<std::string>& paths,
+                                                PrinterFileMetadataBatchFn callback)
+    {
+        (void) dev_id; (void) root; (void) paths; (void) callback;
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
     }
 

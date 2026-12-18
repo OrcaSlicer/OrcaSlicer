@@ -5473,6 +5473,164 @@ TEST_CASE("A history row shows the job's file, result, times and duration, a das
     }
 }
 
+TEST_CASE("An OPCP print history query and its deletion build the protocol's forms", "[DeviceManager][OPCP]")
+{
+    OPCP::info::PrintHistoryQuery query;
+    CHECK(OPCP::info::get_print_history(20093, query) ==
+          json::parse(R"({"info":{"command":"get_print_history","sequence_id":"20093","limit":50}})"));
+    query.filter = "(?i)benchy";
+    query.status = {"failed", "cancelled"};
+    query.since  = 1790000000;
+    query.until  = 1798000000;
+    query.offset = 10;
+    query.limit  = 20;
+    CHECK(OPCP::info::get_print_history(20099, query) ==
+          json::parse(R"({"info":{"command":"get_print_history","sequence_id":"20099","filter":"(?i)benchy","status":["failed","cancelled"],"since":1790000000,"until":1798000000,"offset":10,"limit":20}})"));
+    CHECK(OPCP::info::get_print_history(1, 80)["info"]["limit"] == 50);
+    CHECK(OPCP::print_history_status_valid("interrupted"));
+    CHECK_FALSE(OPCP::print_history_status_valid("queued"));
+
+    CHECK(OPCP::info::delete_print_history(20104, {"000013", "000012"}) ==
+          json::parse(R"({"info":{"command":"delete_print_history","sequence_id":"20104","ids":["000013","000012"]}})"));
+    CHECK(OPCP::info::delete_print_history_range(20105, 1790000000, std::nullopt) ==
+          json::parse(R"({"info":{"command":"delete_print_history","sequence_id":"20105","since":1790000000}})"));
+    CHECK(OPCP::info::delete_print_history_range(20105, std::nullopt, 1793000000) ==
+          json::parse(R"({"info":{"command":"delete_print_history","sequence_id":"20105","until":1793000000}})"));
+    CHECK(OPCP::info::delete_print_history_all(20106) ==
+          json::parse(R"({"info":{"command":"delete_print_history","sequence_id":"20106","all":true}})"));
+}
+
+TEST_CASE("A print history reply gives its total and a deletion reply its failed ids or count", "[DeviceManager][OPCP]")
+{
+    std::vector<OPCP::PrintJob> jobs;
+    bool                        truncated = true;
+    std::optional<std::int64_t> total     = 99;
+    REQUIRE(OPCP::read_print_history(json::parse(R"({"result":0,"stats":{},"total":13,"jobs":[],"truncated":false})"),
+                                     jobs, truncated, &total));
+    CHECK(total == 13);
+    CHECK_FALSE(truncated);
+    REQUIRE(OPCP::read_print_history(json::parse(R"({"result":0,"stats":{},"jobs":[],"truncated":false})"), jobs, truncated, &total));
+    CHECK_FALSE(total.has_value());
+
+    OPCP::PrintHistoryDeleteOutcome outcome;
+    REQUIRE(OPCP::read_print_history_delete(json::parse(R"({"result":0,"deleted":4})"), outcome));
+    CHECK(outcome.result == 0);
+    CHECK(outcome.deleted == 4);
+    CHECK_FALSE(outcome.has_failed);
+
+    REQUIRE(OPCP::read_print_history_delete(
+        json::parse(R"j({"result":-19,"reason":"not deleted: 000014 (the job is still running)","failed":["000014"]})j"), outcome));
+    CHECK(outcome.result == -19);
+    CHECK(outcome.has_failed);
+    CHECK(outcome.failed == std::vector<std::string>{"000014"});
+    CHECK(outcome.reason == "not deleted: 000014 (the job is still running)");
+    CHECK_FALSE(outcome.deleted.has_value());
+
+    REQUIRE(OPCP::read_print_history_delete(json::parse(R"({"result":-4,"deleted":2})"), outcome));
+    CHECK(outcome.result == -4);
+    CHECK(outcome.deleted == 2);
+
+    CHECK_FALSE(OPCP::read_print_history_delete(json::parse(R"({"reason":"without result"})"), outcome));
+    CHECK_FALSE(OPCP::read_print_history_delete(json::parse("[]"), outcome));
+}
+
+TEST_CASE("The History view pages the print history and deletes only under the manifest flag", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    OPCP::info::PrintHistoryQuery query;
+    query.filter = "benchy";
+    query.status = {"failed"};
+    query.limit  = 2;
+    REQUIRE(object.command_get_print_history(query) == 0);
+    json sent = rig.agent->published_message;
+    CHECK(sent["info"]["command"] == "get_print_history");
+    CHECK(sent["info"]["filter"] == "benchy");
+    CHECK(sent["info"]["status"] == json::array({"failed"}));
+    CHECK(sent["info"]["limit"] == 2);
+    CHECK_FALSE(sent["info"].contains("offset"));
+    const std::string first_sequence = sent["info"]["sequence_id"].get<std::string>();
+    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + first_sequence +
+                                          R"(","result":0,"stats":{},"total":3,"jobs":[{"id":"3","file_name":"benchy.gcode","status":"failed","started_time":30,"ended_time":31,"duration_seconds":1},{"id":"2","file_name":"benchy.gcode","status":"failed","started_time":20,"ended_time":21,"duration_seconds":1}],"truncated":true}})") == 0);
+    CHECK(object.print_history_state() == MachineObject::PrintHistoryState::Ready);
+    CHECK(object.print_history_total == 3);
+    CHECK(object.print_history_received == 2);
+    CHECK(object.print_history.size() == 2);
+
+    REQUIRE(object.command_more_print_history() == 0);
+    sent = rig.agent->published_message;
+    CHECK(sent["info"]["offset"] == 2);
+    CHECK(sent["info"]["filter"] == "benchy");
+    CHECK(sent["info"]["status"] == json::array({"failed"}));
+    const std::string second_sequence = sent["info"]["sequence_id"].get<std::string>();
+    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + second_sequence +
+                                          R"(","result":0,"stats":{},"total":3,"jobs":[{"id":"1","file_name":"benchy.gcode","status":"failed","started_time":10,"ended_time":11,"duration_seconds":1}],"truncated":false}})") == 0);
+    CHECK(object.print_history_received == 3);
+    CHECK(object.print_history.size() == 3);
+    CHECK(object.print_history.back().id == "1");
+
+    // A malformed query is refused locally.
+    OPCP::info::PrintHistoryQuery bad;
+    bad.filter = std::string(257, 'a');
+    CHECK(object.command_get_print_history(bad) == -1);
+    bad = OPCP::info::PrintHistoryQuery{};
+    bad.status = {"failed", "completed", "cancelled", "interrupted", "printing", "paused", "failed"};
+    CHECK(object.command_get_print_history(bad) == -1);
+    bad = OPCP::info::PrintHistoryQuery{};
+    bad.offset = -1;
+    CHECK(object.command_get_print_history(bad) == -1);
+
+    // Deletion is gated by the manifest flag.
+    CHECK_FALSE(object.is_support_print_history_delete);
+    CHECK_FALSE(object.supports_print_history_delete());
+    CHECK(object.command_delete_print_history_ids({"1"}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    rig.manifest(R"({"flags":{"support_print_history_delete":true}})");
+    CHECK(object.is_support_print_history_delete);
+    CHECK(object.supports_print_history_delete());
+    CHECK(object.command_delete_print_history_ids({}) == -1);
+    CHECK(object.command_delete_print_history_ids({std::string(65, 'a')}) == -1);
+    CHECK(object.command_delete_print_history_range(std::nullopt, std::nullopt) == -1);
+
+    REQUIRE(object.command_delete_print_history_ids({"000014", "000013"}) == 0);
+    sent = rig.agent->published_message;
+    CHECK(sent["info"]["command"] == "delete_print_history");
+    CHECK(sent["info"]["ids"] == json::array({"000014", "000013"}));
+    const std::string delete_sequence = sent["info"]["sequence_id"].get<std::string>();
+    REQUIRE(object.parse_report("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + delete_sequence +
+                                          R"j(","result":-19,"reason":"not deleted: 000014 (the job is still running)","failed":["000014"]}})j") == 0);
+    CHECK(object.print_history_delete_state() == MachineObject::PrintHistoryDeleteState::Ready);
+    CHECK(object.print_history_delete.result == -19);
+    CHECK(object.print_history_delete.failed == std::vector<std::string>{"000014"});
+    CHECK(object.print_history_delete.reason == "not deleted: 000014 (the job is still running)");
+
+    REQUIRE(object.command_delete_print_history_range(1790000000, std::nullopt) == 0);
+    sent = rig.agent->published_message;
+    CHECK(sent["info"]["since"] == 1790000000);
+    CHECK_FALSE(sent["info"].contains("until"));
+    CHECK_FALSE(sent["info"].contains("ids"));
+    const std::string range_sequence = sent["info"]["sequence_id"].get<std::string>();
+    REQUIRE(object.parse_report("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + range_sequence +
+                                          R"(","result":0,"deleted":4}})") == 0);
+    CHECK(object.print_history_delete.deleted == 4);
+    CHECK(object.print_history_delete.failed.empty());
+
+    REQUIRE(object.command_delete_print_history_all() == 0);
+    sent = rig.agent->published_message;
+    CHECK(sent["info"]["all"] == true);
+    CHECK_FALSE(sent["info"].contains("ids"));
+    CHECK_FALSE(sent["info"].contains("since"));
+
+    // A printer that answers "unsupported command" loses the control and records the refusal.
+    const std::string last_sequence = sent["info"]["sequence_id"].get<std::string>();
+    object.last_command_refusal.clear();
+    REQUIRE(object.parse_report("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + last_sequence +
+                                          R"(","result":-19,"reason":"unsupported command"}})") == 0);
+    CHECK_FALSE(object.offers_command("info.delete_print_history"));
+    CHECK_FALSE(object.supports_print_history_delete());
+    CHECK(object.last_command_refusal.empty());
+}
+
 TEST_CASE("A refused folder or move tells the printer's reason; a printer without the command loses its control", "[DeviceManager][OPCP]")
 {
     CHECK(opcp_refusal_notice("files.mkdir", "path leaves the root") == "The printer did not create the folder: path leaves the root");

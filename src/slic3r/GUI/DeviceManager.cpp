@@ -1945,17 +1945,36 @@ bool MachineObject::offers_command(const std::string& command) const
     return is_opcp() && m_opcp_unsupported_commands.count(command) == 0;
 }
 
-int MachineObject::command_get_print_history()
+int MachineObject::command_get_print_history(const OPCP::info::PrintHistoryQuery& query)
 {
-    m_print_history_sequence_id  = MachineObject::m_sequence_id++;
+    if (OPCP::utf8_length(query.filter) > 256 || query.status.size() > 6 || query.offset < 0)
+        return -1;
+    for (const std::string& status : query.status)
+        if (!OPCP::print_history_status_valid(status))
+            return -1;
+    const bool same_query = m_print_history_query.filter == query.filter && m_print_history_query.status == query.status &&
+                            m_print_history_query.since == query.since && m_print_history_query.until == query.until &&
+                            m_print_history_query.limit == query.limit;
+    m_print_history_append       = query.offset > 0 && same_query && query.offset == print_history_received &&
+                                   m_print_history_state == PrintHistoryState::Ready;
+    m_print_history_query          = query;
+    m_print_history_pending_offset = query.offset;
+    m_print_history_sequence_id    = MachineObject::m_sequence_id++;
     m_print_history_requested_at = std::chrono::steady_clock::now();
     m_print_history_state        = PrintHistoryState::Waiting;
     print_history_failure.clear();
     ++print_history_updates;
-    const int result = publish_json(OPCP::info::get_print_history(m_print_history_sequence_id, kPrintHistoryLimit));
+    const int result = publish_json(OPCP::info::get_print_history(m_print_history_sequence_id, query));
     if (result != 0)
         m_print_history_state = PrintHistoryState::Failed;
     return result;
+}
+
+int MachineObject::command_more_print_history()
+{
+    OPCP::info::PrintHistoryQuery query = m_print_history_query;
+    query.offset                  = print_history_received;
+    return command_get_print_history(query);
 }
 
 MachineObject::PrintHistoryState MachineObject::print_history_state(std::chrono::steady_clock::time_point now) const
@@ -1963,6 +1982,63 @@ MachineObject::PrintHistoryState MachineObject::print_history_state(std::chrono:
     if (m_print_history_state == PrintHistoryState::Waiting && now - m_print_history_requested_at >= kPrintHistoryTimeout)
         return PrintHistoryState::Failed;
     return m_print_history_state;
+}
+
+bool MachineObject::supports_print_history_delete() const
+{
+    return is_opcp() && is_support_print_history_delete && offers_command("info.delete_print_history");
+}
+
+int MachineObject::send_print_history_delete_request(int sequence_id, const nlohmann::json& request)
+{
+    m_print_history_delete_sequence_id  = sequence_id;
+    m_print_history_delete_requested_at = std::chrono::steady_clock::now();
+    m_print_history_delete_state        = PrintHistoryDeleteState::Waiting;
+    print_history_delete                = OPCP::PrintHistoryDeleteOutcome{};
+    ++print_history_delete_updates;
+    const int result = publish_json(request);
+    if (result != 0)
+        m_print_history_delete_state = PrintHistoryDeleteState::Failed;
+    return result;
+}
+
+int MachineObject::command_delete_print_history_ids(const std::vector<std::string>& ids)
+{
+    if (!supports_print_history_delete())
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (ids.empty() || ids.size() > 50)
+        return -1;
+    for (const std::string& id : ids)
+        if (id.empty() || OPCP::utf8_length(id) > 64)
+            return -1;
+    const int sequence_id = MachineObject::m_sequence_id++;
+    return send_print_history_delete_request(sequence_id, OPCP::info::delete_print_history(sequence_id, ids));
+}
+
+int MachineObject::command_delete_print_history_range(std::optional<std::int64_t> since, std::optional<std::int64_t> until)
+{
+    if (!supports_print_history_delete())
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    if (!since && !until)
+        return -1;
+    const int sequence_id = MachineObject::m_sequence_id++;
+    return send_print_history_delete_request(sequence_id, OPCP::info::delete_print_history_range(sequence_id, since, until));
+}
+
+int MachineObject::command_delete_print_history_all()
+{
+    if (!supports_print_history_delete())
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    const int sequence_id = MachineObject::m_sequence_id++;
+    return send_print_history_delete_request(sequence_id, OPCP::info::delete_print_history_all(sequence_id));
+}
+
+MachineObject::PrintHistoryDeleteState MachineObject::print_history_delete_state(std::chrono::steady_clock::time_point now) const
+{
+    if (m_print_history_delete_state == PrintHistoryDeleteState::Waiting &&
+        now - m_print_history_delete_requested_at >= kPrintHistoryTimeout)
+        return PrintHistoryDeleteState::Failed;
+    return m_print_history_delete_state;
 }
 
 bool MachineObject::checks_timelapse_storage(std::optional<bool> timelapse) const
@@ -6329,6 +6405,9 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
             if (std::string(namespace_name) == "camera" &&
                 (command == "ipcam_get_media_info" || command == "ipcam_delete_oldest_timelapse"))
                 return;
+            // The History view tells a refused deletion, with its failed ids and reason.
+            if (std::string(namespace_name) == "info" && command == "delete_print_history")
+                return;
             wxString notice = opcp_refusal_notice(std::string(namespace_name) + "." + command, reason);
             if (notice.empty())
                 notice = wxString::FromUTF8(opcp_reply_error_detail(reply, true));
@@ -6352,22 +6431,54 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
 }
 
 // info.get_version and info.get_capabilities (OPCP 04, Version reporting and Capability reporting), and
-// the reply to this client's latest info.get_print_history (OPCP 05).
+// the replies to this client's latest info.get_print_history and info.delete_print_history (OPCP 05).
 void MachineObject::parse_opcp_info(json& info)
 {
-    if (opcp_string(info, "command") == "get_print_history") {
-        int sequence_id = -1;
+    const auto sequence_of = [](const json& reply) {
         try {
-            sequence_id = std::stoi(opcp_string(info, "sequence_id"));
-        } catch (...) {}
+            return std::stoi(opcp_string(reply, "sequence_id"));
+        } catch (...) {
+            return -1;
+        }
+    };
+    if (opcp_string(info, "command") == "delete_print_history") {
+        const int sequence_id = sequence_of(info);
+        if (sequence_id < 0 || sequence_id != m_print_history_delete_sequence_id)
+            return;
+        m_print_history_delete_sequence_id = -1;
+        ++print_history_delete_updates;
+        OPCP::PrintHistoryDeleteOutcome outcome;
+        if (!OPCP::read_print_history_delete(info, outcome)) {
+            outcome.result = OPCP::reply_failure(info);
+            outcome.reason = opcp_string(info, "reason");
+            print_history_delete = std::move(outcome);
+            m_print_history_delete_state = PrintHistoryDeleteState::Failed;
+            opcp_note_unsupported("info.delete_print_history", print_history_delete.result, print_history_delete.reason);
+            return;
+        }
+        print_history_delete = std::move(outcome);
+        m_print_history_delete_state = PrintHistoryDeleteState::Ready;
+        opcp_note_unsupported("info.delete_print_history", print_history_delete.result, print_history_delete.reason);
+        return;
+    }
+    if (opcp_string(info, "command") == "get_print_history") {
+        const int sequence_id = sequence_of(info);
         if (sequence_id < 0 || sequence_id != m_print_history_sequence_id)
             return;
         m_print_history_sequence_id = -1;
         ++print_history_updates;
         const int failure = OPCP::reply_failure(info);
-        if (failure < 0 || !OPCP::read_print_history(info, print_history, print_history_truncated)) {
+        std::vector<OPCP::PrintJob> jobs;
+        bool                        truncated = false;
+        std::optional<std::int64_t> total;
+        const int                   offset = m_print_history_pending_offset;
+        const bool                  append = m_print_history_append;
+        m_print_history_append = false;
+        if (failure < 0 || !OPCP::read_print_history(info, jobs, truncated, &total)) {
             print_history.clear();
             print_history_truncated = false;
+            print_history_total.reset();
+            print_history_received  = 0;
             print_history_failure   = opcp_string(info, "reason");
             m_print_history_state   = PrintHistoryState::Failed;
             opcp_note_unsupported("info.get_print_history", failure, print_history_failure);
@@ -6375,7 +6486,21 @@ void MachineObject::parse_opcp_info(json& info)
                                        << " reason=" << print_history_failure;
             return;
         }
-        m_print_history_state = PrintHistoryState::Ready;
+        const int received = static_cast<int>(jobs.size());
+        if (!append) {
+            print_history = std::move(jobs);
+        } else {
+            std::set<std::string> seen;
+            for (const OPCP::PrintJob& job : print_history)
+                seen.insert(job.id);
+            for (OPCP::PrintJob& job : jobs)
+                if (seen.insert(job.id).second)
+                    print_history.push_back(std::move(job));
+        }
+        print_history_received  = offset + received;
+        print_history_truncated = truncated;
+        print_history_total     = total;
+        m_print_history_state   = PrintHistoryState::Ready;
         return;
     }
     try {
@@ -6566,9 +6691,10 @@ bool MachineObject::opcp_note_unsupported(const std::string& command, int failur
     m_opcp_unsupported_commands.insert(command);
     // The commands of the OPCP-only controls of the Device and Storage tabs, which hide instead of
     // telling the refusal.
-    static const std::set<std::string> hidden_controls = {"print.emergency_stop", "print.motors_off", "print.gcode_line",
-                                                          "files.move",           "files.mkdir",      "files.rmdir",
-                                                          "info.get_print_history"};
+    static const std::set<std::string> hidden_controls = {"print.emergency_stop",     "print.motors_off",
+                                                          "print.gcode_line",         "files.move",
+                                                          "files.mkdir",              "files.rmdir",
+                                                          "info.get_print_history",   "info.delete_print_history"};
     return hidden_controls.count(command) != 0;
 }
 
@@ -8319,6 +8445,8 @@ void MachineObject::parse_new_info2(const json& info)
         parse_bool("support_flow_ratio_calibration", is_support_flow_calibration);
         parse_bool("support_door_check", is_support_door_open_check);
         parse_bool("support_skip_objects", is_support_skip_objects);
+        parse_bool("support_files_batch", is_support_files_batch);
+        parse_bool("support_print_history_delete", is_support_print_history_delete);
         parse_bool("support_nozzle_blob_detect", is_support_nozzle_blob_detection);
         parse_bool("support_air_print_detect", is_support_air_print_detection);
         // A level, 1 purifying inside and 2 outside too.

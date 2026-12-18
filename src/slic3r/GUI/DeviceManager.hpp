@@ -872,6 +872,8 @@ public:
     bool is_support_ext_change_assist{false};
     bool is_support_partskip{false};
     bool is_support_skip_objects{false}; // OPCP manifest support_skip_objects
+    bool is_support_files_batch{false};  // OPCP manifest support_files_batch
+    bool is_support_print_history_delete{false}; // OPCP manifest support_print_history_delete
     bool is_support_refresh_nozzle{false};
 
       // refine printer function options
@@ -1044,19 +1046,39 @@ public:
 
     // The print history of an OPCP printer, which the Storage tab's History view shows (OPCP 05,
     // info.get_print_history). It is read only while the view needs it: command_get_print_history()
-    // asks for the newest jobs, and its reply replaces what an earlier one gave.
+    // asks for its query's page, and a page from offset 0 replaces what an earlier one gave while a
+    // later page is appended.
     enum class PrintHistoryState { None, Waiting, Ready, Failed };
     static constexpr int                       kPrintHistoryLimit   = 50;
     static constexpr std::chrono::seconds      kPrintHistoryTimeout{15};
-    int command_get_print_history();
+    int command_get_print_history(const OPCP::info::PrintHistoryQuery& query = OPCP::info::PrintHistoryQuery{});
+    // Asks for the next page of the latest query, from the number of jobs received so far.
+    int command_more_print_history();
     // Waiting reads Failed once the request has gone unanswered for kPrintHistoryTimeout.
     [[nodiscard]] PrintHistoryState print_history_state(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const;
     std::vector<OPCP::PrintJob> print_history;
     bool                        print_history_truncated = false;
+    // The reply's `total`: how many jobs match the query, or nullopt from a printer that gave none.
+    std::optional<std::int64_t> print_history_total;
+    // How many jobs this query's pages have received, which the next page's offset counts past.
+    int                         print_history_received = 0;
     // The printer's reason for refusing the latest request, when it gave one.
     std::string                 print_history_failure;
     // Counts the requests sent and the replies taken, so a view redraws only when either changed.
     int                         print_history_updates = 0;
+
+    // Deleting jobs of an OPCP printer's history, by ids, by a started_time range or all (OPCP 05,
+    // info.delete_print_history), while its manifest reports support_print_history_delete.
+    enum class PrintHistoryDeleteState { None, Waiting, Ready, Failed };
+    [[nodiscard]] bool supports_print_history_delete() const;
+    int command_delete_print_history_ids(const std::vector<std::string>& ids);
+    int command_delete_print_history_range(std::optional<std::int64_t> since, std::optional<std::int64_t> until);
+    int command_delete_print_history_all();
+    // Waiting reads Failed once the request has gone unanswered for kPrintHistoryTimeout.
+    [[nodiscard]] PrintHistoryDeleteState print_history_delete_state(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now()) const;
+    OPCP::PrintHistoryDeleteOutcome print_history_delete;
+    // Counts the requests sent and the replies taken, so a view redraws only when either changed.
+    int                              print_history_delete_updates = 0;
 
     // Whether a print an OPCP printer starts first has its timelapse storage checked, with the delete-oldest
     // question when it lacks room: while the printer reports support_timelapse and the print records one, by
@@ -1338,6 +1360,8 @@ public:
 
 private:
     int command_with_dialog(int cmd_result);
+    // Sends one info.delete_print_history request and records its pending state.
+    int send_print_history_delete_request(int sequence_id, const nlohmann::json& request);
     // Sends one extrusion_cali_get; an OPCP printer's reply is then awaited by its sequence id.
     int publish_pa_tab_read(const PACalibExtruderInfo& calib_info);
     /* xcam door open check*/
@@ -1363,8 +1387,15 @@ private:
     std::set<int> m_console_requests;
     // The latest info.get_print_history request, which alone a reply answers, and when it went.
     int                                   m_print_history_sequence_id = -1;
+    int                                   m_print_history_pending_offset = 0;
+    bool                                  m_print_history_append         = false;
+    OPCP::info::PrintHistoryQuery         m_print_history_query;
     PrintHistoryState                     m_print_history_state       = PrintHistoryState::None;
     std::chrono::steady_clock::time_point m_print_history_requested_at;
+    // The latest info.delete_print_history request and when it went.
+    int                                   m_print_history_delete_sequence_id = -1;
+    PrintHistoryDeleteState               m_print_history_delete_state       = PrintHistoryDeleteState::None;
+    std::chrono::steady_clock::time_point m_print_history_delete_requested_at;
 };
 
 // What the Device tab tells the user when an OPCP printer refuses `command` ("print.xyz_ctrl"), one the
