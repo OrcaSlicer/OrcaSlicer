@@ -593,6 +593,8 @@ set(lisbslic3r_sources
     FilamentGroupUtils.cpp
     MultiNozzleUtils.hpp
     MultiNozzleUtils.cpp
+    MachineTopology.hpp
+    MachineTopology.cpp
     GCode/ToolOrderUtils.hpp
     GCode/ToolOrderUtils.cpp
     FlushVolPredictor.hpp

@@ -490,10 +490,17 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             coordf_t current_z        = gcodegen.layer() ? gcodegen.layer()->print_z : gcodegen.writer().get_position().z();
             const auto& tool_ordering = gcodegen.m_print->tool_ordering();
             const auto& cfg           = gcodegen.config();
-            const int heater          = imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(extruder_id));
+            // Filaments that one toolhead changes between share its heater.
+            const bool              per_toolhead = gcodegen.m_print->flushes_per_toolhead();
+            const std::vector<int> &filament_map = cfg.filament_map.values;
+            auto heater_of = [&](unsigned int filament_id) {
+                return per_toolhead && filament_id < filament_map.size() ? filament_map[filament_id] - 1 :
+                                                                           imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(filament_id));
+            };
+            const int heater          = heater_of(extruder_id);
             is_last_use               = tool_ordering.is_last_extrusion_layer(current_z, extruder_id);
             for (unsigned int f : tool_ordering.all_extruders())
-                if (is_last_use && imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(f)) == heater)
+                if (is_last_use && heater_of(f) == heater)
                     is_last_use = tool_ordering.is_last_extrusion_layer(current_z, f);
         }
 
@@ -5930,6 +5937,11 @@ namespace Skirt {
 
 } // namespace Skirt
 
+static bool labels_objects_with_m486(GCodeFlavor flavor)
+{
+    return flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware;
+}
+
 // Orca: Klipper can't parse object names with spaces and other spetical characters
 std::string sanitize_instance_name(const std::string& name) {
     // Replace sequences of non-word characters with an underscore
@@ -5946,7 +5958,7 @@ std::string sanitize_instance_name(const std::string& name) {
     return result;
 }
 
-inline std::string get_instance_name(const PrintObject *object, size_t inst_id) {
+std::string get_instance_name(const PrintObject *object, size_t inst_id) {
     auto obj_name = sanitize_instance_name(object->model_object()->name);
     auto name = obj_name + "_id_" + std::to_string(object->get_id()) + "_copy_" + std::to_string(inst_id);
     return sanitize_instance_name(name);
@@ -7777,7 +7789,7 @@ LayerResult GCode::process_layer(
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
                         }
-                        else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        else if (labels_objects_with_m486(gflavor)) {
                             std::string str = std::string("M486 S") + std::to_string(inst.unique_id) + "\n";
                             m_writer.set_object_start_str(str);
                         }
@@ -7934,7 +7946,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -8009,7 +8021,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_start_str(std::string("M486 S") + std::to_string(inst.unique_id) + "\n");
                         }
                     }
@@ -8238,7 +8250,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -11362,8 +11374,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             && a < (int)pem.size() && b < (int)pem.size()
             && pem[a] == pem[b];
     };
+    // Ooze prevention does not cool a toolhead that only changes between filaments of its own.
+    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && m_print != nullptr && m_print->flushes_per_toolhead()
+        && int(m_writer.filament()->extruder_id()) == new_extruder_id;
     if (m_ooze_prevention.enable && m_writer.filament() != nullptr
-        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id))
+        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id) && !toolhead_changes_filament_only)
         gcode += m_ooze_prevention.pre_toolchange(*this);
 
     // BBS
@@ -11773,11 +11788,11 @@ void GCode::assign_object_label_ids(Print &print)
 std::string GCode::set_object_info(Print *print) {
     const auto gflavor = print->config().gcode_flavor.value;
     if (print->is_BBL_printer() ||
-        (gflavor != gcfKlipper && gflavor != gcfMarlinLegacy && gflavor != gcfMarlinFirmware && gflavor != gcfRepRapFirmware))
+        (gflavor != gcfKlipper && !labels_objects_with_m486(gflavor)))
         return "";
     std::ostringstream gcode;
-    // Orca: check if we are in pa calib mode
-    if (print->calib_mode() == CalibMode::Calib_PA_Pattern) {
+    // Only Klipper understands EXCLUDE_OBJECT_DEFINE.
+    if (print->calib_mode() == CalibMode::Calib_PA_Pattern && gflavor == gcfKlipper) {
         BoundingBoxf bbox_bed(print->config().printable_area.values);
         bbox_bed.offset(-25.0);
         Polygon polygon_bed;
@@ -11803,7 +11818,7 @@ std::string GCode::set_object_info(Print *print) {
                 if (gflavor == gcfKlipper) {
                     gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
                           << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                } else if (labels_objects_with_m486(gflavor)) {
                     gcode << "M486 S" << std::to_string(inst.unique_id);
                     if (gflavor == gcfRepRapFirmware)
                         gcode << " A"
