@@ -445,6 +445,9 @@ public:
     ModelVolume*            add_volume(TriangleMesh &&mesh, ModelVolumeType type = ModelVolumeType::MODEL_PART, bool modify_to_center_geometry = true);
     ModelVolume*            add_volume(const ModelVolume &volume, ModelVolumeType type = ModelVolumeType::INVALID);
     ModelVolume*            add_volume(const ModelVolume &volume, TriangleMesh &&mesh);
+    // Adds a volume for a mesh given in this object's coordinates, such as the result of a mesh boolean of its parts.
+    // The volume stays where the mesh is. It takes the config, type and material of source, but not its transformation.
+    ModelVolume*            add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh);
     ModelVolume*            add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type = ModelVolumeType::MODEL_PART);
     void                    delete_volume(size_t idx);
     void                    clear_volumes();
