@@ -424,7 +424,7 @@ clean-install check; preserve the normal configuration and user presets.
 | `Missing filament profile: '<n>' referenced in <file>` | the same, caught by `check`; usual causes are `,` instead of `;`, wrong case (`@system`), or a `;`-joined list packed into one array element |
 | `machine_model name "<n>" is declared by N bundles` | model names are unique across the tree; rename the new model |
 | `machine_model "<n>" needs the model_id "<id>" …` / `… has the model_id "<x>" but its bundle and name give "<id>" …` | run `generate-id --model-id`, or paste the id the message gives; never make one up ([rules](machine-profiles.md#model_id)). After a rename this is expected, and printers users added with the old id must be added again |
-| `machine_model "<n>" has no model_id; a BBL model carries the code its printers report` | write the code Bambu's printers report for the model, as the other BBL models do |
+| `machine_model "<n>" has no model_id; a BBL model carries the code its printers know it by` (or Flashforge) | write the code the vendor's printers know the model by, as the bundle's other models do |
 | `machine_model "<n>" has a name that gives no model_id` | name the model with ASCII letters or digits |
 | `model_id "<id>" is shared by N machine models` | two names in one bundle differ only by punctuation, or two BBL codes only by case (`N1 / n1`); rename one of the models |
 | `vendor <V>'s config version: <s> invalid` | the `version` string does not parse; write `MM.mm.pp.bb` |

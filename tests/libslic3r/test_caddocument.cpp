@@ -12157,3 +12157,39 @@ TEST_CASE("clear() drops what the replay kept, and the rigid log does not grow",
     CHECK(doc.rollback_index == -1);
     CHECK(doc.feature_warnings.empty());
 }
+
+TEST_CASE("repeats_of names the earlier features a feature repeats, by the rule of its kind", "[CadDocument]")
+{
+    CadDocument doc;
+    const int sk1 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 20, 20, 0, "Sketch");
+    const int e1  = doc.add_extrude(sk1, 10.0, false, BooleanMode::New, "Extrude");
+    REQUIRE(doc.recompute());
+    CHECK(doc.repeats_of(e1).empty());
+    CHECK(doc.repeats_of(-1).empty());
+    CHECK(doc.repeats_of(99).empty());
+
+    // The same shape on the same plane is the sketch again, whatever its size; its extrude, joined to the body the first
+    // made, is the extrude again, though its sketch is another.
+    const int sk2 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 30, 20, 0, "Sketch");
+    const int e2  = doc.add_extrude(sk2, 10.0, false, BooleanMode::Add, "Extrude");
+    doc.features[size_t(e2)].target_body = 0;
+    REQUIRE(doc.recompute());
+    CHECK(doc.repeats_of(sk2) == std::vector<int>{sk1});
+    CHECK(doc.repeats_of(e2) == std::vector<int>{e1});
+
+    // A join to a body some other feature made is not the first again; nor is a suppressed feature there to repeat.
+    const int sk3 = doc.add_sketch(SketchShape::Rectangle, SketchPlane::XY(), 30, 20, 0, "Sketch");
+    const int e3  = doc.add_extrude(sk3, 10.0, false, BooleanMode::Cut, "Extrude");
+    REQUIRE(doc.recompute());
+    CHECK(doc.repeats_of(e3).empty());
+    doc.features[size_t(sk1)].enabled = false;
+    doc.features[size_t(sk2)].enabled = false;
+    CHECK(doc.repeats_of(sk3).empty());
+
+    // A hole: the same plane and centre on the same body.
+    const int h1 = doc.add_hole(5, 10, true, 10, 10, SketchPlane::XY(), "Hole");
+    const int h2 = doc.add_hole(8, 10, true, 10, 10, SketchPlane::XY(), "Hole");
+    const int h3 = doc.add_hole(5, 10, true, 30, 10, SketchPlane::XY(), "Hole");
+    CHECK(doc.repeats_of(h2) == std::vector<int>{h1});
+    CHECK(doc.repeats_of(h3).empty());
+}
