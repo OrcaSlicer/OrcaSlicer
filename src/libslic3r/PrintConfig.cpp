@@ -7236,23 +7236,20 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts {});
 
-    // Multi-nozzle: number of physical nozzles per extruder. Forward-compat-only registration
-    // with no slicing consumer: the nozzle-assignment engine derives its per-extruder physical nozzle
-    // inventory from the richer `extruder_nozzle_stats` key, not from this scalar count, so nothing in
-    // src/ reads it. Kept registered so an H2C project/config that carries the key loads without an
-    // unknown-option substitution warning. Default {1} == today's single-nozzle-per-extruder assumption,
-    // so absent/default is a no-op for every shipping printer. Internal use only, no translation.
+    // Hotend rack (H3C): how many nozzles each extruder has installed. With extruder_nozzle_volume_type,
+    // extruder_nozzle_diameter and extruder_nozzle_slot it makes up the per-slot rack model described in
+    // PrintConfig.hpp; configured_nozzle_diameters() reads it to find the installed nozzle sizes.
+    // Default {1}, one nozzle per extruder, so printers without a rack are unaffected.
+    // Internal use only, no translation.
     def = this->add("extruder_nozzle_count", coInts);
     def->label = "extruder nozzle count";
     def->tooltip = "extruder nozzle count";
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{1});
 
-    // Per-nozzle volume type. Forward-compat-only registration with no slicing consumer — nothing in
-    // src/ reads it; the engine resolves per-nozzle volume types from `extruder_nozzle_stats` tokens
-    // instead. Kept registered so a project/config carrying it loads without an unknown-option
-    // substitution warning. Registers the physical types only (no Hybrid).
-    // Internal use only, no translation.
+    // Hotend rack (H3C): the volume type of each installed nozzle, one entry per nozzle with the extruders
+    // back to back, in the counts extruder_nozzle_count gives. Part of the per-slot rack model described in
+    // PrintConfig.hpp. Registers the physical types only (no Hybrid). Internal use only, no translation.
     def = this->add("extruder_nozzle_volume_type", coEnums);
     def->label = "Extruder nozzle volume type";
     def->tooltip = "Nozzle volume type per physical nozzle of an extruder.";
