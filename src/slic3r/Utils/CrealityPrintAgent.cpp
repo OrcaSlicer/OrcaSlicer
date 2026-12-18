@@ -285,6 +285,45 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
     return true;
 }
 
+std::vector<MoonrakerPrinterAgent::AmsTrayData> CrealityPrintAgent::cfs_trays(const std::vector<CFSSlot>& slots, int box_count,
+                                                                           const PresetCollection* filaments)
+{
+    // Index loaded slots by (box, slot) for O(1) lookup as we walk the full
+    // box_count * 4 grid, emitting an AmsTrayData entry for each physical slot.
+    std::map<std::pair<int, int>, const CFSSlot*> by_position;
+    for (const auto& s : slots)
+        by_position[{s.box_id, s.slot_id}] = &s;
+
+    const int max_slots = box_count * 4;
+    std::vector<AmsTrayData> trays;
+    trays.reserve(max_slots);
+
+    for (int box = 0; box < box_count; ++box) {
+        for (int idx = 0; idx < 4; ++idx) {
+            AmsTrayData tray;
+            tray.slot_index = box * 4 + idx;
+
+            auto it = by_position.find({box, idx});
+            if (it == by_position.end()) {
+                tray.has_filament = false;
+                trays.push_back(std::move(tray));
+                continue;
+            }
+
+            const CFSSlot& s = *it->second;
+            tray.has_filament = true;
+            tray.tray_type    = normalize_filament_type(s.filament_type);
+            tray.tray_color   = s.color_hex;
+
+            if (filaments)
+                tray.tray_info_idx = match_filament_preset(*filaments, s.vendor, s.brand_name, tray.tray_type);
+
+            trays.push_back(std::move(tray));
+        }
+    }
+    return trays;
+}
+
 bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
     if (sync_mode != get_filament_sync_mode())
@@ -350,45 +389,9 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         << "CrealityPrintAgent: " << box_count << " CFS box(es), "
         << slots.size() << " loaded slot(s)";
 
-    // Index loaded slots by (box, slot) for O(1) lookup as we walk the full
-    // box_count * 4 grid, emitting an AmsTrayData entry for each physical slot.
-    std::map<std::pair<int, int>, const CFSSlot*> by_position;
-    for (const auto& s : slots)
-        by_position[{s.box_id, s.slot_id}] = &s;
-
     auto* bundle = GUI::wxGetApp().preset_bundle;
-
-    const int max_slots = box_count * 4;
-    std::vector<AmsTrayData> trays;
-    trays.reserve(max_slots);
-
-    for (int box = 0; box < box_count; ++box) {
-        for (int idx = 0; idx < 4; ++idx) {
-            AmsTrayData tray;
-            tray.slot_index = box * 4 + idx;
-
-            auto it = by_position.find({box, idx});
-            if (it == by_position.end()) {
-                tray.has_filament = false;
-                trays.push_back(std::move(tray));
-                continue;
-            }
-
-            const CFSSlot& s = *it->second;
-            tray.has_filament = true;
-            tray.tray_type    = normalize_filament_type(s.filament_type);
-            tray.tray_color   = s.color_hex;
-
-            if (bundle) {
-                tray.tray_info_idx = match_filament_preset(
-                    bundle->filaments, s.vendor, s.brand_name, tray.tray_type);
-            }
-
-            trays.push_back(std::move(tray));
-        }
-    }
-
-    build_ams_payload(box_count, max_slots - 1, trays, sync_mode == FilamentSyncMode::pull);
+    const std::vector<AmsTrayData> trays = cfs_trays(slots, box_count, bundle ? &bundle->filaments : nullptr);
+    build_ams_payload(box_count, box_count * 4 - 1, trays, sync_mode == FilamentSyncMode::pull);
     return true;
 }
 

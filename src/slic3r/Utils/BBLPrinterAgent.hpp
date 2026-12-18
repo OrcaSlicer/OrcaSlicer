@@ -4,13 +4,14 @@
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 #include <functional>
+#include <optional>
 #include <string>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <set>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r { class ICloudServiceAgent; class AppConfig; }
 
 namespace Slic3r {
 
@@ -60,6 +61,20 @@ public:
     int request_bind_ticket(std::string* ticket) override;
     int get_hms_snapshot(std::string dev_id, std::string file_name, std::function<void(std::string, int)> callback) override;
     int set_server_callback(OnServerErrFn fn) override;
+
+    // Bambu's legacy HMS/action catalogues and downloads stay inside this agent:
+    // serial-prefix selection, language-specific file names, the endpoint, the
+    // writable-cache/bundled-resource migration, images, action buttons, wiki
+    // links and internal-error suppression.
+    void initialize_error_lookup(const std::string& dev_id, const std::string& model_id,
+                                 const std::string& locale, bool allow_network) override;
+    std::optional<PrinterErrorInfo> lookup_error(const PrinterErrorQuery& query) const override;
+
+    // The Bambu plug-in is the source of this agent's online catalogues and images, so
+    // its installed_networking preference narrows the global policy. The predicate is
+    // separate from the wxGetApp lookup so the policy stays explicit and reusable.
+    bool allows_diagnostic_network(const std::string& dev_id) const override;
+    static bool network_plugin_enabled(const AppConfig* config);
 
     // Machine Selection
     std::string get_user_selected_machine() override;
@@ -131,6 +146,9 @@ public:
 private:
     // why: the lan/cloud DECISION stays machine-side; keep this mechanical branch in sync with publish_json.
     int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode);
+
+    struct BblErrorLookupState;
+    std::unique_ptr<BblErrorLookupState> m_error_lookup;
 };
 
 } // namespace Slic3r

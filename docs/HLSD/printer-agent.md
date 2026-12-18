@@ -104,11 +104,16 @@ access code for Moonraker) differs from the one last applied, so editing other p
 or loading a plugin never replaces a printer picked on the Device page. A preset with no host resets the
 target last applied, and a printer reconnected at startup counts the preset's host as applied. With
 nothing connected, a preset change installs the preset's agent and selects its printer as it does with
-the setting off. The host connects through the preset's agent, unless another agent already owns its
-`dev_id`, in which case it keeps that owner; a record owned by the Orca agent, which never connects, is
-re-inserted under the preset's agent. A printer added by IP address is detected through, and recorded
-under, the preset's agent. If the live agent has been unregistered (a plugin unloaded), the preset
-change tears the connection down and installs the preset's agent.
+the setting off. An agent that connects to the host the preset names (the Moonraker family) creates a
+record for that host through the preset's agent, unless another agent already owns its `dev_id`, in
+which case it keeps that owner; a record owned by the Orca agent, which never connects, is re-inserted
+under the preset's agent. An agent that scans the LAN (the Orca agent and a Python agent that opts in)
+never creates a record from `print_host`: it selects the saved or discovered printer already known at
+that address and, when there is none, keeps a selected printer or restores the last selected one under
+the agent, otherwise leaving the selection alone for the user to connect on the Device page. A printer
+added by IP address is detected through, and recorded under, the preset's agent. If the live agent has
+been unregistered (a plugin unloaded), the preset change tears the connection down and installs the
+preset's agent.
 
 ### Startup reconnect
 
@@ -361,6 +366,33 @@ every other printer's to `parse_json`. The agent may adapt a message on the way 
 itself: the Orca agent forwards the printer's messages unchanged and keeps the Cloud relay's refusals
 to itself.
 
+### Error catalogues
+
+An error lookup first asks the device's owning printer agent. If that agent has no matching
+message, the client looks in the catalogue for the vendor of the advertised model, then in the
+Orca catalogue. A missing or unrecognized model skips the vendor step. The printer's owner and
+vendor are independent: an OrcaSonar agent can own a device from another vendor.
+
+The optional `IPrinterAgent::initialize_error_lookup()` and `lookup_error()` methods provide
+per-device, per-language lookup. The default methods do no initialization and return no match.
+An agent can return an empty message as a match to suppress an error, which must not fall through
+to another catalogue. Printer-agent plugins can override the same methods.
+
+`IPrinterAgent::allows_diagnostic_network(dev_id)` reports whether an agent's own diagnostic
+sources may use the network; it defaults to true. The lookup policy applies stealth mode first,
+then the owning agent's answer, so the Bambu agent narrows it to its network plug-in preference
+(`installed_networking`) and other agents keep their sources while stealth mode is off. A device
+whose owning agent is not cached fails closed, because no agent can vouch for its remote sources.
+A denied network only removes downloads, remote images and help links: bundled and writable
+catalogues and local images remain available. The policy never lets an agent widen the global
+stealth-mode stop.
+
+Bundled catalogues live under `resources/hms/<vendor>/`; downloaded data lives in the
+corresponding writable data directory. Orca's fallback is under `resources/hms/orca/`. OPCP
+catalogues use separate `dialog` and `hms` entries with exact hexadecimal keys; matching does not
+interpret the bits in the error code. The Bambu agent owns its serial-prefix-specific files,
+download behavior and error actions.
+
 When an agent reports a connection, the device layer sends requests of its own through the same funnel:
 a full status push and the firmware versions when the local-connect callback reports a LAN connection
 up, and the access code as well when the printer-connected callback reports a cloud subscription. The
@@ -508,7 +540,10 @@ The printer picker lists every agent's printers: the active agent's first, then 
 registration order. Only the active agent's printers can be selected; the others carry a hint to select
 a matching preset. A discovered LAN printer is listed among the other devices, locked, until the user
 enters its access code, and among the user's own devices afterwards. A discovered device is listed only
-while its `bind_state` is `free`.
+while its `bind_state` is `free`. A LAN printer of the user's own is listed while offline too and can be
+removed: removal erases its saved record and hides it from both lists until the user binds it again or a
+discovery finds it anew. A printer removed while its preset still names its `print_host` is not recreated
+by that preset in the same session.
 
 ### The discovery record
 

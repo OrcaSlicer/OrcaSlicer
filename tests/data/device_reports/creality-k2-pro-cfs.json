@@ -1,0 +1,99 @@
+{
+ "printer": "Creality K2 Pro with a four-slot CFS",
+ "agent": "crealityprint",
+ "source": [
+  {
+   "corpus": "orca-printer-sim cf67178 corpus/moonraker/k2pro/v0.9.3/reply-http-real.json",
+   "grade": "captured-verified",
+   "url": "https://github.com/CrealityOfficial/K2_Series_Klipper/tree/bc0a52078ace1e4d82995e396b38457b9f441024",
+   "licence": "GPL-3.0",
+   "author_context": "replies of the vendor's Klipper and Moonraker in the orcasim-creality-k2pro backend (roots, objects query, database, error replies); not from a printer"
+  },
+  {
+   "corpus": "orca-printer-sim cf67178 corpus/creality/k2pro/unknown/request-reply-boxsinfo-k2pro-cfs.json",
+   "grade": "captured-verified",
+   "url": "https://github.com/pumpCurry/3dpmon/blob/5e5e69daf0b06c6dc35b4e74a2a412dc02914e42/tests/fixtures/printers/k2-pro-cfs/capture.json",
+   "licence": "BSD-3-Clause",
+   "author_context": "3dpmon's fixtures README: 'sanitized real-device captures for Printer Core v3'; each capture records the operator, scenario and time. Its recorder redacts too much: the firmware in modelVersion reads `<IP_002>`, so the firmware is unknown (K2 Pro Combo with a CFS, idle, `F012`)"
+  }
+ ],
+ "status": {
+  "print_stats": {
+   "filename": "",
+   "total_duration": 0.0,
+   "print_duration": 0.0,
+   "filament_used": 0.0,
+   "state": "standby",
+   "message": "",
+   "info": {
+    "total_layer": null,
+    "current_layer": null
+   },
+   "power_loss": 0,
+   "z_pos": -10.0
+  },
+  "virtual_sdcard": {
+   "file_path": null,
+   "progress": 0.0,
+   "is_active": false,
+   "file_position": 0,
+   "file_size": 0,
+   "first_layer_stop": false,
+   "layer": 0,
+   "layer_count": 0,
+   "run_dis": 0.0,
+   "bed_mesh_calibate_state": false
+  },
+  "extruder": {
+   "temperature": 24.71,
+   "target": 0.0,
+   "power": 0.0,
+   "can_extrude": false,
+   "extrude_below_min_temp_err_is_report": false,
+   "nozzle_diameter": 0.4,
+   "pressure_advance": 0.038,
+   "smooth_time": 0.038
+  },
+  "heater_bed": {
+   "temperature": 25.04,
+   "target": 0.0,
+   "power": 0.0
+  },
+  "fan": {},
+  "toolhead": {
+   "homed_axes": "",
+   "axis_minimum": [
+    -6.5,
+    -6.5,
+    -10.0,
+    0.0
+   ],
+   "axis_maximum": [
+    302.0,
+    302.0,
+    303.0,
+    0.0
+   ],
+   "print_time": 5.8278518,
+   "stalls": 0,
+   "estimated_print_time": 9.6477175,
+   "extruder": "extruder",
+   "position": [
+    0.0,
+    0.0,
+    0.0,
+    0.0
+   ],
+   "max_velocity": 800.0,
+   "max_accel": 20000.0,
+   "max_accel_to_decel": 20000.0,
+   "square_corner_velocity": 10.0,
+   "G29_flag": false
+  },
+  "display_status": {
+   "progress": 0.0,
+   "message": null
+  }
+ },
+ "cfs_boxs_info": "{\"boxsInfo\": {\"same_material\": [[\"000001\", \"0ffffff\", [{\"boxId\": 1, \"materialId\": 0}], \"PLA\"], [\"000001\", \"072a530\", [{\"boxId\": 1, \"materialId\": 1}], \"PLA\"], [\"000002\", \"09ea7ae\", [{\"boxId\": 1, \"materialId\": 2}], \"PLA\"], [\"000001\", \"0fff014\", [{\"boxId\": 1, \"materialId\": 3}], \"PLA\"]], \"materialBoxs\": [{\"id\": 0, \"state\": 0, \"type\": 1, \"materials\": [{\"id\": 0, \"vendor\": \"\", \"type\": \"\", \"color\": \"\", \"name\": \"\", \"minTemp\": 0, \"maxTemp\": 0, \"selected\": 0, \"percent\": 100, \"editStatus\": 2, \"rfid\": \"\", \"state\": 1}]}, {\"id\": 1, \"state\": 1, \"type\": 0, \"temp\": 26, \"humidity\": 53, \"sn\": \"<SERIAL_002>\", \"materials\": [{\"id\": 0, \"vendor\": \"Generic\", \"type\": \"PLA\", \"name\": \"Generic PLA\", \"rfid\": \"<RFID_001>\", \"color\": \"#0ffffff\", \"minTemp\": 190, \"maxTemp\": 240, \"pressure\": 0.04, \"percent\": 100, \"state\": 1, \"selected\": 0, \"editStatus\": 1, \"scrap\": 0}, {\"id\": 1, \"vendor\": \"Generic\", \"type\": \"PLA\", \"name\": \"Generic PLA\", \"rfid\": \"<RFID_001>\", \"color\": \"#072a530\", \"minTemp\": 190, \"maxTemp\": 240, \"pressure\": 0.04, \"percent\": 100, \"state\": 1, \"selected\": 0, \"editStatus\": 1, \"scrap\": 0}, {\"id\": 2, \"vendor\": \"Generic\", \"type\": \"PLA\", \"name\": \"Generic PLA-Silk\", \"rfid\": \"<RFID_002>\", \"color\": \"#09ea7ae\", \"minTemp\": 190, \"maxTemp\": 240, \"pressure\": 0.04, \"percent\": 100, \"state\": 1, \"selected\": 0, \"editStatus\": 1, \"scrap\": 0}, {\"id\": 3, \"vendor\": \"Generic\", \"type\": \"PLA\", \"name\": \"Generic PLA\", \"rfid\": \"<RFID_001>\", \"color\": \"#0fff014\", \"minTemp\": 190, \"maxTemp\": 240, \"pressure\": 0.04, \"percent\": 100, \"state\": 1, \"selected\": 0, \"editStatus\": 1, \"scrap\": 0}]}], \"colorMatch\": [{\"id\": \"T1A\", \"boxId\": 1, \"materialId\": 0}, {\"id\": \"T1B\", \"boxId\": 1, \"materialId\": 1}, {\"id\": \"T1C\", \"boxId\": 1, \"materialId\": 2}, {\"id\": \"T1D\", \"boxId\": 1, \"materialId\": 3}], \"enable\": 1}}"
+}

@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -37,6 +38,7 @@
 #include <memory>
 #include <mutex>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <slic3r/Utils/bambu_networking.hpp>
 #include <string>
 #include <thread>
@@ -251,23 +253,30 @@ std::vector<nlohmann::json> file_commands(const orca_mqtt_test::MockBroker& brok
     return commands;
 }
 
+// The first files.`command` the broker received, or null when none came in time.
+nlohmann::json wait_for_file_command(orca_mqtt_test::MockBroker& broker, const std::string& command)
+{
+    for (int i = 0; i < 500; ++i) {
+        for (const nlohmann::json& request : file_commands(broker))
+            if (request.value("command", "") == command)
+                return request;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return nullptr;
+}
+
 // Answers, as the printer, the first files.`command` the broker receives: its `fields` are the
 // reply, which echoes the command and its sequence_id. Returns that command, or null when none
 // came in time.
 nlohmann::json answer_file_command(orca_mqtt_test::MockBroker& broker, const std::string& command, nlohmann::json fields)
 {
-    for (int i = 0; i < 500; ++i) {
-        for (const nlohmann::json& request : file_commands(broker)) {
-            if (request.value("command", "") != command)
-                continue;
-            fields["command"]     = command;
-            fields["sequence_id"] = request["sequence_id"];
-            broker.push_report("dev-1", nlohmann::json{{"files", fields}}.dump());
-            return request;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const nlohmann::json request = wait_for_file_command(broker, command);
+    if (request.is_object()) {
+        fields["command"]     = command;
+        fields["sequence_id"] = request["sequence_id"];
+        broker.push_report("dev-1", nlohmann::json{{"files", fields}}.dump());
     }
-    return nullptr;
+    return request;
 }
 
 // Connects agent to broker as printer dev-1's LAN session.
@@ -1174,12 +1183,25 @@ TEST_CASE("a storage change's reply gives the printer's result and reason, and n
     CHECK(refused.answered);
     CHECK(refused.result == -19);
     CHECK(refused.reason == "directory not empty");
+    CHECK(refused.err_code == 0u);
 
-    for (const std::optional<nlohmann::json>& none : {std::optional<nlohmann::json>(), std::optional<nlohmann::json>(answer(R"({"command":"move"})")),
-                                                      std::optional<nlohmann::json>(answer(R"({"result":"0"})")), std::optional<nlohmann::json>(answer("[]"))}) {
-        const auto lost = Probe::read_file_change_reply(none);
-        CHECK_FALSE(lost.answered);
-        CHECK(lost.result == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+    const auto failed_with_code = Probe::read_file_change_reply(
+        answer(R"({"command":"mkdir","sequence_id":"20068","result":-19,"reason":"box too hot","err_code":117493761})"));
+    CHECK(failed_with_code.answered);
+    CHECK(failed_with_code.result == -19);
+    CHECK(failed_with_code.reason == "box too hot");
+    CHECK(failed_with_code.err_code == 117493761u);
+
+    const auto lost = Probe::read_file_change_reply(std::nullopt);
+    CHECK_FALSE(lost.answered);
+    CHECK(lost.result == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+
+    for (const std::optional<nlohmann::json>& malformed : {std::optional<nlohmann::json>(answer(R"({"command":"move"})")),
+                                                           std::optional<nlohmann::json>(answer(R"({"result":"0"})")),
+                                                           std::optional<nlohmann::json>(answer("[]"))}) {
+        const auto invalid = Probe::read_file_change_reply(malformed);
+        CHECK_FALSE(invalid.answered);
+        CHECK(invalid.result == BAMBU_NETWORK_ERR_INVALID_RESULT);
     }
 }
 
@@ -1427,6 +1449,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
             ++forwarded;
     });
     connect_session(broker, agent, log);
+    int expected_forwarded = 0;
 
     SECTION("files.list") {
         std::promise<std::pair<int, std::vector<Slic3r::PrinterFileEntry>>> listed;
@@ -1530,6 +1553,7 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         CHECK(removed.answered);
         CHECK(removed.result == -19);
         CHECK(removed.reason == "directory not empty");
+        expected_forwarded = 1;
     }
 
     SECTION("files.metadata") {
@@ -1560,7 +1584,8 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
         CHECK(request.value("path", "") == "Cube.gcode");
         auto result = deleted.get_future();
         REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
-        CHECK(result.get() == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        CHECK(result.get() == ORCA_NETWORK_ERR_REQUEST_FAILED);
+        expected_forwarded = 1;
     }
 
     SECTION("files.delete of a timelapse video names its root") {
@@ -1578,8 +1603,155 @@ TEST_CASE("the file browser's commands go out on the LAN session and come back b
     // The thumbnail is a download, never a command.
     for (const nlohmann::json& request : file_commands(broker))
         CHECK(request.value("command", "") != "thumbnail");
-    // Replies answer the agent's own requests and are not passed on to the device layer.
-    CHECK(forwarded.load() == 0);
+    // Plain successes are consumed; refusals are passed on as request diagnostics.
+    for (int i = 0; i < 250 && forwarded.load() != expected_forwarded; ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(forwarded.load() == expected_forwarded);
+    agent.disconnect_printer();
+}
+
+TEST_CASE("a files reply must match its pending device and sequence and only the first is accepted", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    LocalConnectLog            log;
+    Probe                      agent("/tmp");
+    std::atomic<int>           forwarded{0};
+    agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        if (payload.find("\"files\"") != std::string::npos)
+            ++forwarded;
+    });
+    connect_session(broker, agent, log);
+
+    SECTION("reports for another device or sequence are ignored until the matching reply arrives") {
+        std::promise<std::pair<int, std::vector<Slic3r::PrinterFileEntry>>> listed;
+        REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
+                                             listed.set_value({result, std::move(files)});
+                                         }) == BAMBU_NETWORK_SUCCESS);
+        const nlohmann::json request = wait_for_file_command(broker, "list");
+        REQUIRE(request.is_object());
+        const std::string sequence_id = request["sequence_id"].get<std::string>();
+        const auto        refusal     = [&](const std::string& dev_id, const std::string& sequence) {
+            agent.deliver_to_sink(dev_id,
+                                  nlohmann::json{{"files", {{"command", "list"}, {"sequence_id", sequence}, {"result", -19}, {"reason", "not for this request"}}}}.dump(),
+                                  true);
+        };
+        refusal("dev-2", sequence_id);       // another device, same sequence
+        refusal("dev-1", "999999");          // same device, another sequence
+        agent.deliver_to_sink(
+            "dev-1",
+            nlohmann::json{{"files", {{"command", "list"}, {"sequence_id", sequence_id}, {"result", 0}, {"root", "gcodes"}, {"path", ""},
+                                      {"entries", nlohmann::json::array()}, {"truncated", false}}}}.dump(),
+            true);
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        const auto [code, files] = result.get();
+        CHECK(code == BAMBU_NETWORK_SUCCESS);
+        CHECK(files.empty());
+        CHECK(forwarded.load() == 0);
+    }
+
+    SECTION("a duplicate reply leaves the first reply in place and is ignored") {
+        std::promise<std::pair<int, std::vector<Slic3r::PrinterFileEntry>>> listed;
+        REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry> files, bool) {
+                                             listed.set_value({result, std::move(files)});
+                                         }) == BAMBU_NETWORK_SUCCESS);
+        const nlohmann::json request = wait_for_file_command(broker, "list");
+        REQUIRE(request.is_object());
+        const std::string sequence_id = request["sequence_id"].get<std::string>();
+        const std::string first =
+            nlohmann::json{{"files", {{"command", "list"}, {"sequence_id", sequence_id}, {"result", 0}, {"root", "gcodes"}, {"path", ""},
+                                      {"entries", {{{"name", "first.gcode"}, {"path", "first.gcode"}}}}, {"truncated", false}}}}.dump();
+        const std::string duplicate =
+            nlohmann::json{{"files", {{"command", "list"}, {"sequence_id", sequence_id}, {"result", -19}, {"reason", "late refusal"}}}}.dump();
+        agent.deliver_to_sink("dev-1", first, true);
+        agent.deliver_to_sink("dev-1", duplicate, true);
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        const auto [code, files] = result.get();
+        CHECK(code == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(files.size() == 1);
+        CHECK(files[0].name == "first.gcode");
+        CHECK(forwarded.load() == 0);
+    }
+
+    agent.disconnect_printer();
+}
+
+TEST_CASE("only a rejected file reply or a nonzero err_code is forwarded as a request diagnostic", "[OrcaPrinterAgent]") {
+    orca_mqtt_test::MockBroker broker;
+    LocalConnectLog            log;
+    Probe                      agent("/tmp");
+    std::mutex                 forwarded_mutex;
+    std::vector<std::string>   forwarded;
+    agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        if (payload.find("\"files\"") != std::string::npos) {
+            std::lock_guard<std::mutex> lock(forwarded_mutex);
+            forwarded.push_back(std::move(payload));
+        }
+    });
+    connect_session(broker, agent, log);
+    const auto deliver_list = [&](nlohmann::json fields) {
+        const nlohmann::json request = wait_for_file_command(broker, "list");
+        REQUIRE(request.is_object());
+        fields["command"]     = "list";
+        fields["sequence_id"] = request["sequence_id"];
+        agent.deliver_to_sink("dev-1", nlohmann::json{{"files", std::move(fields)}}.dump(), true);
+    };
+
+    SECTION("a plain success is consumed without a diagnostic") {
+        std::promise<int> listed;
+        REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                BAMBU_NETWORK_SUCCESS);
+        deliver_list({{"result", 0}, {"root", "gcodes"}, {"path", ""}, {"entries", nlohmann::json::array()}, {"truncated", false}});
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        CHECK(result.get() == BAMBU_NETWORK_SUCCESS);
+        CHECK(forwarded.empty());
+    }
+
+    SECTION("a success with a nonzero err_code stays a success and is forwarded") {
+        std::promise<int> listed;
+        REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                BAMBU_NETWORK_SUCCESS);
+        deliver_list({{"result", 0}, {"err_code", 50348044}, {"root", "gcodes"}, {"path", ""}, {"entries", nlohmann::json::array()},
+                      {"truncated", false}});
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        CHECK(result.get() == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(forwarded.size() == 1);
+        CHECK(forwarded[0].find("50348044") != std::string::npos);
+    }
+
+    SECTION("a rejection is forwarded and reported as a request failure") {
+        std::promise<int> listed;
+        REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                BAMBU_NETWORK_SUCCESS);
+        deliver_list({{"result", -19}, {"reason", "no such folder"}});
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        const int code = result.get();
+        CHECK(code == ORCA_NETWORK_ERR_REQUEST_FAILED);
+        CHECK(code != BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
+        REQUIRE(forwarded.size() == 1);
+        CHECK(forwarded[0].find("no such folder") != std::string::npos);
+    }
+
+    SECTION("a malformed reply is consumed and reported as an invalid result") {
+        std::promise<int> listed;
+        REQUIRE(agent.list_printer_files("dev-1", Slic3r::PrinterFileRoot::GCodes, "", 0,
+                                         [&](int result, std::vector<Slic3r::PrinterFileEntry>, bool) { listed.set_value(result); }) ==
+                BAMBU_NETWORK_SUCCESS);
+        deliver_list({{"result", "success"}});
+        auto result = listed.get_future();
+        REQUIRE(result.wait_for(std::chrono::seconds(10)) == std::future_status::ready);
+        CHECK(result.get() == BAMBU_NETWORK_ERR_INVALID_RESULT);
+        CHECK(forwarded.empty());
+    }
+
     agent.disconnect_printer();
 }
 
@@ -1843,8 +2015,8 @@ TEST_CASE("an engaged mapping is refused when the connector never advertised fil
 }
 
 // The Cloud /start route forwards the map into print.project_file, gated by its own
-// manifest key. A mapped Cloud print is refused visibly, with the OPCP code for an
-// unavailable mapping, rather than started with the map dropped.
+// manifest key. A mapped Cloud print is refused visibly, with the catalogue code for
+// an unavailable mapping, rather than started with the map dropped.
 TEST_CASE("an engaged mapping is refused for a cloud print without project_file_mapping", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     agent.set_cloud_agent(std::make_shared<Slic3r::OrcaCloudServiceAgent>("/tmp"));
@@ -1867,10 +2039,8 @@ TEST_CASE("an engaged mapping is refused for a cloud print without project_file_
     };
 
     CHECK(agent.start_print(params, update, {}, {}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    CHECK(error_stage == Slic3r::PrintingStageERROR);
-    const auto marked = Slic3r::OrcaCloudPrintError::parse(error_info);
-    REQUIRE(marked.has_value());
-    CHECK(marked->code == 0x85004004u);
+    CHECK(error_stage == -1);
+    CHECK(error_info.empty());
 }
 
 // The FTP "send with record" transport does not exist on OrcaSonar. It must

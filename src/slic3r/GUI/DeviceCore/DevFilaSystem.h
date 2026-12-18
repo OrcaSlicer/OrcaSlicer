@@ -444,6 +444,7 @@ public:
     // manifest before any status that depends on it (OPCP 06, Topology changes).
     void SetTopologyUnits(std::map<int, DevTopologyUnit> units) { m_topology_units = std::move(units); }
     const DevTopologyUnit* GetTopologyUnit(int ams_id) const;
+    const std::map<int, DevTopologyUnit>& GetTopologyUnits() const { return m_topology_units; }
 
     // A slot's name by its unit's position among the printer's units: a letter and the lane number
     // for each of the first 26 units (A5), then the unit's number and the lane (27-3). Empty when no

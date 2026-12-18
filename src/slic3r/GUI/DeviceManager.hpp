@@ -77,6 +77,7 @@ class NetworkAgent;
 // Orca: ManualPaCaliMethod now provided by DeviceCore/DevCalib.h (enum class)
 class PresetBundle;
 class Preset;
+struct PrinterErrorInfo;
 
 #define UpgradeNoError          0
 #define UpgradeDownloadFailed   -1
@@ -121,6 +122,37 @@ std::string resolve_filament_printer_model(const std::string& printer_type, Pres
 // nullptr when no such preset is installed.
 const Preset* resolve_filament_printer_preset(const std::string& printer_type, const std::string& nozzle_diameter_str,
                                               PresetBundle* preset_bundle);
+
+// Whether a reply from this agent should go through the common OPCP command-reply
+// handler. A Bambu reply that is not a valid OPCP reply stays on its legacy path;
+// every non-Bambu reply is routed so malformed OPCP replies are still reported.
+bool should_route_agent_command_reply(const std::string& printer_agent_id, const nlohmann::json& reply);
+
+constexpr bool is_opcp_notice(uint32_t code) noexcept
+{
+    return (code & 0x0000F000u) == 0x0000D000u;
+}
+
+class OpcpNoticeState {
+public:
+    [[nodiscard]] bool begin_status(uint32_t code, bool eligible) noexcept;
+    void status_attempted() noexcept { pending_status = true; }
+    [[nodiscard]] bool take_reply(uint32_t code) noexcept;
+private:
+    uint32_t handled_status = 0;
+    uint32_t pending_reply = 0;
+    bool pending_status = false;
+};
+
+struct OpcpNotice {
+    enum class Kind { Generic, Filament, ChamberTarget };
+    wxString text;
+    Kind kind = Kind::Generic;
+};
+
+enum class OpcpReplyFeedback { Fallback, Covered, Notice };
+
+OpcpNotice compose_opcp_reply_notice(const nlohmann::json& reply, bool print_namespace, const PrinterErrorInfo& info);
 
 class MachineObject
 {
@@ -169,7 +201,7 @@ private:
     DevPrintOptions* m_print_options;
 
     /*HMS*/
-    DevHMS* m_hms_system;
+    DevHMS* m_hms_system = nullptr;
 
     /*Config*/
     DevConfig* m_config;
@@ -250,6 +282,8 @@ public:
 
     /*access code*/
     bool has_access_right() const;
+    bool is_access_revoked() const { return m_access_revoked; }
+    void clear_access_revocation() { m_access_revoked = false; }
     void revoke_access();
     std::string get_access_code() const;
     void set_access_code(std::string code, bool only_refresh = true);
@@ -545,6 +579,8 @@ public:
     int     mc_print_stage;
     int     mc_print_sub_stage;
     int     mc_print_error_code;
+    // Diagnostic text associated with the current print_error.
+    std::string m_opcp_error_message;
     int     mc_print_line_number;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
@@ -562,16 +598,25 @@ public:
     int     hw_switch_state;
     bool    is_system_printing();
 
-    int     print_error;
+    uint32_t print_error;
+    // A print_error that is not a valid uint32 keeps its text here instead of being
+    // folded into a numeric code. Empty means print_error alone identifies the error.
+    std::string m_print_error_raw;
+    bool has_print_error() const { return print_error != 0 || !m_print_error_raw.empty(); }
     // Whether print_error names a fault to show. An OPCP printer reports a cancelled job as FAILED
-    // with the cancel code 0x0300400C, which is no fault (OPCP 04, Print state machine).
+    // with the cancel code 0x0300400C, which is no fault (OPCP 04, Print state machine); a raw
+    // text identity is still a visible fault.
     [[nodiscard]] bool print_error_is_fault() const;
+    [[nodiscard]] bool print_error_needs_dialog() const;
     std::string m_print_error_img_id;
-    static std::string get_error_code_str(int error_code);
+    static std::string get_error_code_str(uint32_t error_code);
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }
 
     std::unordered_set<GUI::DeviceErrorDialog*> m_command_error_code_dlgs;
-    void  add_command_error_code_dlg(int command_err, nlohmann::json action_json=nlohmann::json{});
+    // Returns false when the catalogue entry suppresses the dialog, so the caller can
+    // still surface the reply's request failure.
+    bool  add_command_error_code_dlg(uint32_t command_err, nlohmann::json action_json = nlohmann::json{},
+                                    const std::string& detail = std::string{});
 
     int     curr_layer = 0;
     int     total_layers = 0;
@@ -669,14 +714,17 @@ public:
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
     bool parse_opcp_message(nlohmann::json& j_pre, bool key_field_only);
+    OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
     void parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
-    void parse_opcp_command_notices(nlohmann::json& print, const std::string& command, int sequence_id, bool key_field_only);
+    void parse_opcp_command_notices(nlohmann::json& print, const std::string& command, int sequence_id, bool key_field_only,
+                                    OpcpReplyFeedback feedback);
     void parse_opcp_system_reply(const nlohmann::json& system);
     void parse_opcp_status(nlohmann::json& print, bool key_field_only);
     void parse_opcp_upgrade_state(nlohmann::json& print);
     void parse_opcp_camera_state(nlohmann::json& print);
-    void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only);
+    void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only,
+                                OpcpReplyFeedback feedback);
     void parse_opcp_camera_reply(nlohmann::json& camera);
     void parse_opcp_upgrade_reply(nlohmann::json& upgrade);
     void parse_opcp_virtual_slots(const nlohmann::json& print);
@@ -940,13 +988,12 @@ public:
     // another firmware's.
     void start_status_session();
     int command_pushing(std::string cmd);
-    // The error dialog's commands for the fault `print_error`, which the dialog shows. An OPCP printer
-    // is sent them only while it reports a fault, never for code 0 (error_dialog_command_allowed).
-    int command_clean_print_error(std::string task_id, int print_error);
-    int command_clean_print_error_uiop(int print_error);
+    int command_clean_print_error(std::string task_id, uint32_t print_error);
+    int command_clean_print_error_uiop(uint32_t print_error);
     // Whether an OPCP printer may be sent an error-dialog command for `error_code`: only while it
-    // reports a fault, and for a code that names one (OPCP 05, Error dialog). Every other printer may.
-    [[nodiscard]] bool error_dialog_command_allowed(int error_code) const;
+    // reports a nonzero numeric fault that `error_code` matches (OPCP 05, Error dialog). Every other
+    // printer may.
+    [[nodiscard]] bool error_dialog_command_allowed(uint32_t error_code) const;
     int command_set_printer_nozzle(std::string nozzle_type, float diameter);
     int command_set_printer_nozzle2(int id, std::string nozzle_type, float diameter);
     int command_get_access_code();
@@ -1024,8 +1071,8 @@ public:
     int command_hms_ignore(const std::string& error_str, const std::string& job_id);
     int command_hms_stop(const std::string &error_str, const std::string &job_id);
     // Silences the buzzer from the error dialog that shows `error_code`; an OPCP printer only while it
-    // reports a fault (error_dialog_command_allowed).
-    int command_stop_buzzer(int error_code);
+    // reports a fault matching it (error_dialog_command_allowed).
+    int command_stop_buzzer(uint32_t error_code);
 
     /* temp*/
     bool m_support_mqtt_bet_ctrl = false;
@@ -1285,7 +1332,8 @@ public:
     // Tells the user that the printer refused a command, as a notification of the running app, or with
     // a `title` as a warning the user confirms. The latest notice is kept, for the Device tab's tests
     // to read.
-    void notify_command_refused(const wxString& text, const wxString& title = wxEmptyString);
+    void notify_command_refused(const wxString& text, const wxString& title = wxEmptyString,
+                                OpcpReplyFeedback feedback = OpcpReplyFeedback::Fallback);
     wxString last_command_refusal;
 
 private:
@@ -1310,6 +1358,7 @@ private:
     bool print_cache_before_request  = false;
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.
     std::set<std::string> m_opcp_unsupported_commands;
+    OpcpNoticeState m_opcp_notices;
     // The sequence ids of the console's print.gcode_line requests whose reply has yet to come.
     std::set<int> m_console_requests;
     // The latest info.get_print_history request, which alone a reply answers, and when it went.

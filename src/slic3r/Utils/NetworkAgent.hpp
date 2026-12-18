@@ -9,6 +9,7 @@
 #include "ICloudServiceAgent.hpp"
 #include "IPrinterAgent.hpp"
 
+#include <cstddef>
 #include <functional>
 #include <map>
 #include <atomic>

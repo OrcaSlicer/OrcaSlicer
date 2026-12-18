@@ -23,7 +23,9 @@
 namespace Slic3r {
 class AppConfig;
 class ICloudServiceAgent;
+class MachineObject;
 class PresetBundle;
+class PresetCollection;
 }
 
 namespace Slic3r {
@@ -126,14 +128,17 @@ public:
     int set_on_local_message_fn(OnMessageFn fn) override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
-    // Pull-mode agent (on-demand filament sync)
-    FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
+    // Subscription when the Device page drives the printer (use_printer_agents), otherwise pull.
+    FilamentSyncMode get_filament_sync_mode() const override;
     CameraStreamMode get_camera_stream_mode() const override;
     std::string get_camera_url() const override;
 
     // Called by the fetch-thread RAII guard when a background filament fetch finishes.
     // Serialized with the reservation so shutdown()'s wait cannot miss the transition to 0.
     void release_fetch_slot() noexcept;
+    // Runs work(apply_inline) inline for pull mode, or on a detached worker for subscription mode
+    // after reserving the in-flight slot shutdown waits on. Returns false for a mismatched mode.
+    bool dispatch_filament_fetch(FilamentSyncMode sync_mode, std::function<bool(bool)> work);
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -201,6 +206,8 @@ protected:
                                               // Used when it holds two or more; otherwise tray_color is the only one.
         bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
         std::string tray_info_idx;       // Filament ID (optional)
+        std::string filament_vendor;     // Optional: vendor reported with the spool, for preset matching
+        std::string filament_sub_type;   // Optional: raw sub type reported with the spool
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
     };
@@ -216,6 +223,12 @@ protected:
     // background fetch thread must do it here to avoid racing the GUI. It must not capture
     // `this` (the commit may outlive the agent).
     using ResolveAmsTrayIdsFn = std::function<void(std::vector<AmsTrayData>&)>;
+    // Runs a payload builder on the main thread (inline or queued per apply_inline) with the
+    // device identity, extruder status and storage snapshotted up front.
+    using SubmitAmsPayloadFn = std::function<void(const std::string& dev_id, const std::string& advertised_model,
+                                                  bool identity_fetched, const std::map<int, nlohmann::json>& extruder_status,
+                                                  bool has_storage)>;
+    void run_ams_payload_commit(bool apply_inline, SubmitAmsPayloadFn commit);
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays, bool apply_inline = false,
                            ResolveAmsTrayIdsFn resolve_tray_ids = {});
 
@@ -224,6 +237,21 @@ protected:
     // Same threading contract as build_ams_payload (apply_inline / resolve_tray_ids above).
     void build_ams_payload_grouped(const std::vector<AmsTrayData>& trays, bool apply_inline = false,
                                    ResolveAmsTrayIdsFn resolve_tray_ids = {});
+
+    // Publish every tray as the external spool of its own extruder (tray.extruder_id) and no AMS
+    // unit, for a printer whose spools are all direct toolhead holders. Same threading contract as
+    // build_ams_payload.
+    void build_external_payload(const std::vector<AmsTrayData>& trays, bool apply_inline = false,
+                                ResolveAmsTrayIdsFn resolve_tray_ids = {});
+    // Pick the filament_id of the closest visible base preset for a spool's vendor, type, sub type
+    // and colour.
+    static std::string find_closest_color_preset_by_vendor_and_type(const PresetCollection& filaments,
+                                                                    const std::string&      vendor_name,
+                                                                    const std::string&      filament_type,
+                                                                    const std::string&      sub_type,
+                                                                    const std::string&      color_rgba);
+    // Combine filament_type + filament_sub_type into a unified type string.
+    static std::string combine_filament_type(const std::string& type, const std::string& sub_type);
     // Name shown for a filament unit, or empty to use its default name
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
 
@@ -277,6 +305,42 @@ protected:
 
     // Map filament type to OrcaFilamentLibrary preset ID for AMS sync compatibility
     static std::string map_filament_type_to_generic_id(const std::string& filament_type);
+
+    // The tray ids fetch_filament_info resolves from the presets on the main thread, as the
+    // payload commit's resolve_tray_ids.
+    static void resolve_preset_tray_ids(std::vector<AmsTrayData>& trays);
+
+    // The trays fetch_print_task_config_data reads from a print_task_config and filament_detect
+    // status. Returns false when the status has no print_task_config or it reports no slots.
+    static bool print_task_config_trays(const nlohmann::json& status, std::vector<AmsTrayData>& trays, int& max_lane_index);
+
+    // The BBL-format unit list build_ams_payload hands the parser, with the bits that say which
+    // units and trays are present.
+    struct AmsPayload
+    {
+        nlohmann::json ams_array       = nlohmann::json::array();
+        unsigned long  ams_exist_bits  = 0;
+        unsigned long  tray_exist_bits = 0;
+    };
+    static AmsPayload make_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                                       const std::vector<std::string>& unit_names);
+
+    // The external spools build_external_payload hands submit_ams_payload: each tray as the
+    // external spool of its own extruder.
+    static nlohmann::json make_external_slots(const std::vector<AmsTrayData>& trays);
+
+    // What submit_ams_payload does to the printer once it has found it: the units through the
+    // parser, the external spools, a spool holder per extruder, and the pull-mode readiness state.
+    static void apply_ams_payload(MachineObject* obj, const std::string& advertised_model, bool identity_fetched,
+                                  const std::map<int, nlohmann::json>& extruder_status, bool has_storage,
+                                  const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits,
+                                  const nlohmann::json& external_slots = nlohmann::json());
+
+    // Merges Moonraker printer objects into the status cache, and sends the status message built from it.
+    void update_status_cache(const nlohmann::json& updates);
+    void dispatch_status(const std::string& dev_id);
+    // Snapshot Moonraker "extruder"/"extruderN" status objects from the cache, keyed by extruder id.
+    std::map<int, nlohmann::json> collect_extruder_status() const;
 
     // Send a G-code script via Moonraker (/printer/gcode/script)
     bool send_gcode(const std::string& dev_id, const std::string& gcode) const;
@@ -340,13 +404,9 @@ private:
     void handle_ws_message(std::string dev_id, std::string payload, ConnectionSettings connection);
     void send_heartbeat_if_due(const std::string& dev_id, std::chrono::milliseconds interval);
     void refresh_thumbnail_url(const ConnectionSettings& connection);
-    void dispatch_status(const std::string& dev_id);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const ConnectionSettings& connection);
-    void update_status_cache(const nlohmann::json& updates);
     nlohmann::json build_print_payload_locked() const;
-    // Snapshot Moonraker "extruder"/"extruderN" status objects from the cache, keyed by extruder id.
-    std::map<int, nlohmann::json> collect_extruder_status() const;
 
     // File upload
     bool upload_gcode(const std::string& local_path, const std::string& filename,
@@ -366,6 +426,8 @@ private:
     bool fetch_moonraker_filament_data(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
     // Creality Hi exposes CFS slots as a Moonraker box printer object.
     bool fetch_creality_cfs_data(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Snapmaker/maker firmware reports one direct spool per physical extruder in print_task_config.
+    bool fetch_print_task_config_data(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
     // Lane name -> toolhead index, read from the AFC printer objects (the lane_data database has no
     // extruder field). Returns false when AFC is not present or the objects cannot be read.
     bool fetch_afc_lane_extruders(const ConnectionSettings& connection, std::map<std::string, int>& lane_extruder);
@@ -388,7 +450,8 @@ private:
     // with the advertised identity, storage state and extruder status snapshotted by value.
     static void submit_ams_payload(const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
                                    const std::map<int, nlohmann::json>& extruder_status, bool has_storage,
-                                   const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits);
+                                   const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits,
+                                   const nlohmann::json& external_slots = nlohmann::json());
 
     // Accepts either a JSON number or a numeric string (AFC reports some fields as strings).
     static int safe_json_int_flexible(const nlohmann::json& obj, const char* key, int default_value);
@@ -427,6 +490,7 @@ private:
     std::set<std::string>  available_objects;  // Track for feature detection
     bool                   assumed_light_on = false;
     std::atomic<bool>      has_storage{false}; // The gcodes root has free space
+    std::atomic<bool>      sync_subscription{false}; // Snapshotted from use_printer_agents on the GUI thread
 
     std::atomic<bool>   ws_stop{false};
     std::atomic<bool>   ws_reconnect_requested{false};  // Flag to trigger reconnection

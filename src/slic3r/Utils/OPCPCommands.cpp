@@ -2,9 +2,13 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstdint>
 #include <cstdio>
+#include <limits>
+#include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace Slic3r::OPCP {
@@ -48,7 +52,7 @@ json pushing(int sequence_id, const std::string& command) { return Slic3r::OPCP:
 namespace system {
 json get_access_code(int sequence_id) { return command("system", "get_access_code", sequence_id); }
 
-json close_print_error_dialog(int sequence_id, int print_error)
+json close_print_error_dialog(int sequence_id, uint32_t print_error)
 {
     json j                = command("system", "uiop", sequence_id);
     j["system"]["name"]   = "print_error";
@@ -121,7 +125,7 @@ json with_param(const char* name, int sequence_id, const std::string& param)
 }
 } // namespace
 
-json clean_print_error(int sequence_id, const std::string& subtask_id, int print_error)
+json clean_print_error(int sequence_id, const std::string& subtask_id, uint32_t print_error)
 {
     json j                    = command("print", "clean_print_error", sequence_id);
     j["print"]["subtask_id"]  = subtask_id;
@@ -341,18 +345,24 @@ std::string gcode_script(const std::string& text)
     return script;
 }
 
-namespace {
-// The reply's `result`, or 1, which is neither success nor failure, when it has no integer one.
-int reply_result(const json& reply)
+bool reply_succeeded(const json& reply)
 {
     const auto it = reply.find("result");
-    return it != reply.end() && it->is_number_integer() ? it->get<int>() : 1;
+    return it != reply.end() && it->is_number_integer() && *it == 0;
 }
-} // namespace
 
-bool reply_succeeded(const json& reply) { return reply_result(reply) == 0; }
-
-int reply_failure(const json& reply) { return std::min(reply_result(reply), 0); }
+int reply_failure(const json& reply)
+{
+    const auto it = reply.find("result");
+    if (it == reply.end() || !it->is_number_integer())
+        return 0;
+    if (it->is_number_unsigned())
+        return it->get<std::uint64_t>() == 0 ? 0 : -1;
+    const auto result = it->get<std::int64_t>();
+    if (result > 0 || result < std::numeric_limits<int>::min())
+        return -1;
+    return static_cast<int>(result);
+}
 
 int tool_index(const json& id)
 {

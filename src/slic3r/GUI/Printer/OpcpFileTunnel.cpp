@@ -6,6 +6,7 @@
 #include "slic3r/Utils/bambu_networking.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 
@@ -21,6 +22,9 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <slic3r/GUI/Printer/PrinterFileSystem.h>
+#include <string>
+#include <slic3r/GUI/Printer/BambuTunnel.h>
 #include <utility>
 #include <vector>
 

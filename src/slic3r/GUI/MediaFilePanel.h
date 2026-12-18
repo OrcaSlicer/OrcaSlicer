@@ -27,6 +27,7 @@
 #include <string>
 #include <wx/frame.h>
 #include <wx/panel.h>
+#include <wx/string.h>
 #include <wx/timer.h>
 
 class Button;

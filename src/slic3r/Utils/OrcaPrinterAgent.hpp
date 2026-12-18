@@ -7,6 +7,7 @@
 #include "OrcaMqttConnection.hpp"
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -259,8 +260,8 @@ protected:
     static bool parse_files_metadata_answer(const nlohmann::json& answer, PrinterFileMetadata& meta);
 
     // Pure reader of the reply to files.move, files.mkdir or files.rmdir, or nullopt when none came:
-    // the printer's result and reason, or, without a reply, a failure that no printer answered. A
-    // reply without an integer result is no answer either. protected static for the Probe.
+    // the printer's result and reason; a reply without an integer result is malformed, and without
+    // a reply the request failed on its way. protected static for the Probe.
     static PrinterFileChange read_file_change_reply(const std::optional<nlohmann::json>& reply);
 
     // Test hook: the ws:// URL connect_printer built for the current LAN session ("" if none).
@@ -347,11 +348,12 @@ private:
     // Runs one storage operation for dev_id: on its live LAN session the files.* command
     // `command` with `fields`, and with a Cloud printer selected the Cloud's `cloud_route`.
     // `done` runs once, on the UI thread (the waiting worker when no queue is set), with the
-    // operation's answer, or nullopt when it failed or got no answer in time; `what` names the
-    // operation in the log. Returns BAMBU_NETWORK_SUCCESS when it was sent; otherwise `done`
-    // never runs.
+    // operation's result (success, ORCA_NETWORK_ERR_REQUEST_FAILED when the printer refused it,
+    // BAMBU_NETWORK_ERR_INVALID_RESULT for a malformed reply, or a connection failure when no
+    // reply came) and its answer when it succeeded; `what` names the operation in the log.
+    // Returns BAMBU_NETWORK_SUCCESS when it was sent; otherwise `done` never runs.
     int dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
-                              const CloudFileRoute& cloud_route, std::function<void(std::optional<nlohmann::json>)> done);
+                              const CloudFileRoute& cloud_route, std::function<void(int, std::optional<nlohmann::json>)> done);
 
     // Runs one files.* command that changes dev_id's `gcodes` root on its live LAN session, which
     // the Cloud has no route for. `callback` runs once, on the UI thread (the waiting worker when no
@@ -361,7 +363,7 @@ private:
                              PrinterFileChangeFn callback);
 
     // Publishes the files.* command `command` on dev_id's LAN session, its reply awaited under
-    // the `sequence_id` it is sent with. Returns route_send's result.
+    // the device and `sequence_id` it is sent with. Returns route_send's result.
     int send_file_command(const std::string& dev_id, const std::string& command, const nlohmann::json& fields,
                           std::string& sequence_id);
 

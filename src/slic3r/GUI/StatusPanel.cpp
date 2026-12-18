@@ -22,6 +22,7 @@
 #include <boost/algorithm/string/replace.hpp>
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <ctime>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -59,6 +60,7 @@
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include <set>
 #include "libslic3r/libslic3r.h"
+#include <slic3r/GUI/DeviceErrorText.hpp>
 #include <slic3r/GUI/Widgets/ProgressDialog.hpp>
 #include <wx/colour.h>
 #include <string>
@@ -1900,19 +1902,9 @@ wxBoxSizer *StatusBasePanel::create_machine_control_page(wxWindow *parent)
     m_ams_rack_switch->Hide();
     m_ams_rack_switch->Bind(wxCUSTOMEVT_SWITCH_POS, &StatusBasePanel::on_ams_rack_switch, this);
 
-    m_ams_nozzle_switch = new MultiSwitchButton(parent);
-    m_ams_nozzle_switch->SetFitToOptions();
-    m_ams_nozzle_switch->Hide();
-    m_ams_nozzle_switch->Bind(wxCUSTOMEVT_MULTISWITCH_SELECTION, [this](wxCommandEvent &event) {
-        if (m_ams_control)
-            m_ams_control->SelectNozzle(event.GetInt());
-        event.Skip();
-    });
-
     bSizer_control->Add(0, 0, 0, wxTOP, FromDIP(8));
     bSizer_control->Add(temp_axis_slot,         0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(8));
     bSizer_control->Add(m_ams_rack_switch,      0, wxALIGN_CENTRE|wxTOP, FromDIP(6));
-    bSizer_control->Add(m_ams_nozzle_switch,    0, wxALIGN_CENTRE|wxTOP, FromDIP(6));
     bSizer_control->Add(0, 0, 0, wxTOP, FromDIP(6));
     bSizer_control->Add(ams_rack_sizer,         0, wxALIGN_CENTER|wxLEFT|wxRIGHT, FromDIP(8));
     bSizer_control->Add(0, 0, 0, wxTOP, FromDIP(6));
@@ -3195,7 +3187,7 @@ void StatusPanel::on_print_error_clean(wxCommandEvent &event)
     error_info_reset();
     skip_print_error = obj->print_error;
     char buf[32];
-    ::sprintf(buf, "%08X", skip_print_error);
+    ::sprintf(buf, "%08X", static_cast<unsigned>(skip_print_error));
     BOOST_LOG_TRIVIAL(info) << "skip_print_error: " << buf;
     before_error_code = obj->print_error;
     // This panel only hides the notification; it does not clear the printer's error. Tell an OPCP
@@ -3428,28 +3420,109 @@ void StatusPanel::update_home_state(MachineObject* obj)
 }
 
 
+void StatusPanel::destroy_error_dialog()
+{
+    if (m_print_error_dlg) {
+        m_print_error_dlg->prepare_for_destroy();
+        m_print_error_dlg->Destroy();
+        m_print_error_dlg = nullptr;
+    }
+}
+
+void StatusPanel::synchronize_error_dialog(MachineObject* selected)
+{
+    const std::string device = selected ? selected->get_dev_id() : std::string();
+
+    if (m_error_dialog_device != device) {
+        // The selected printer changed, including to none: drop the previous
+        // printer's dialog without acknowledging it and forget its comparison.
+        destroy_error_dialog();
+        m_error_dialog_device = device;
+        m_error_dialog_message.clear();
+        m_last_print_error = 0;
+        m_last_print_error_raw.clear();
+        error_info_reset();
+        return;
+    }
+
+    // A printer whose error cleared or became no fault, such as an OPCP cancel,
+    // has no status dialog, even while another monitor page is being shown. A raw
+    // text identity is still an active fault.
+    if (selected && !selected->print_error_needs_dialog()) {
+        destroy_error_dialog();
+        m_error_dialog_message.clear();
+        m_last_print_error = 0;
+        m_last_print_error_raw.clear();
+        error_info_reset();
+    }
+}
+
+void StatusPanel::retire_status_dialog_for_notice(MachineObject* selected)
+{
+    if (!selected)
+        return;
+    MonitorPanel* monitor = MonitorPanel::if_built();
+    if (!monitor)
+        return;
+    StatusPanel* panel = monitor->get_status_panel();
+    if (!panel || panel->m_error_dialog_device != selected->get_dev_id())
+        return;
+    panel->synchronize_error_dialog(selected);
+}
+
 void StatusPanel::update_error_message()
 {
     if (!obj) return;
 
-    static int last_error = -1;
+    synchronize_error_dialog(obj);
 
-    if (!obj->print_error_is_fault()) {
+    if (!obj->has_print_error() || !obj->print_error_needs_dialog()) {
         error_info_reset();
-    } else if (obj->print_error != last_error) {
-        /* clear old dialog */
-        if (m_print_error_dlg) { delete m_print_error_dlg; }
-
-        /* show device error message*/
-        m_print_error_dlg = new DeviceErrorDialog(obj, this);
-        wxString error_msg = m_print_error_dlg->show_error_code(obj->print_error);
-        BOOST_LOG_TRIVIAL(info) << "print error: device error code = "<< obj->print_error;
-
-        /* show error message on task panel */
-        if(!error_msg.IsEmpty()) { m_project_task_panel->show_error_msg(error_msg); }
+        m_last_print_error = 0;
+        m_last_print_error_raw.clear();
+        return;
     }
 
-    last_error = obj->print_error;
+    const bool identity_changed = obj->print_error != m_last_print_error ||
+                                  obj->m_print_error_raw != m_last_print_error_raw;
+    if (identity_changed) {
+        /* clear old dialog */
+        destroy_error_dialog();
+
+        /* show device error message; a text identity has no numeric code */
+        m_print_error_dlg = new DeviceErrorDialog(obj, this);
+        m_print_error_dlg->set_error_origin(DeviceErrorOrigin::Status);
+        wxString error_msg = obj->m_print_error_raw.empty()
+            ? m_print_error_dlg->show_error_code(obj->print_error)
+            : m_print_error_dlg->show_error_identity(obj->m_print_error_raw);
+        m_error_dialog_message = obj->m_opcp_error_message;
+        if (obj->m_print_error_raw.empty())
+            BOOST_LOG_TRIVIAL(info) << "print error: device error code = " << obj->print_error;
+        else
+            BOOST_LOG_TRIVIAL(info) << "print error: device error identity is non-numeric";
+
+        /* show error message on task panel; a suppressed entry clears the old text */
+        if (!error_msg.IsEmpty())
+            m_project_task_panel->show_error_msg(error_msg);
+        else
+            error_info_reset();
+    } else if (m_error_dialog_message != obj->m_opcp_error_message) {
+        // Same error with changed supplementary text: refresh the presentation
+        // without reopening a dialog the user has dismissed.
+        m_error_dialog_message = obj->m_opcp_error_message;
+        if (m_print_error_dlg) {
+            wxString error_msg = obj->m_print_error_raw.empty()
+                ? m_print_error_dlg->update_opcp_message(obj->print_error)
+                : m_print_error_dlg->update_opcp_message(obj->m_print_error_raw);
+            if (!error_msg.IsEmpty())
+                m_project_task_panel->show_error_msg(error_msg);
+            else
+                error_info_reset();
+        }
+    }
+
+    m_last_print_error = obj->print_error;
+    m_last_print_error_raw = obj->m_print_error_raw;
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)
@@ -4139,24 +4212,6 @@ void StatusPanel::update_ams(MachineObject *obj)
     // must select a current can
     m_ams_control->UpdateAms(obj->get_printer_series_str(), obj->printer_type, ams_info, ext_info, *obj->GetExtderSystem(), obj->get_dev_id(), obj, false);
 
-    const bool show_generic_nozzle_switch = obj->GetExtderSystem()->GetTotalExtderCount() > 2;
-    const bool ams_nozzle_switch_was_shown = m_ams_nozzle_switch->IsShown();
-    if (show_generic_nozzle_switch) {
-        std::vector<wxString> nozzle_options;
-        const int nozzle_count = obj->GetExtderSystem()->GetTotalExtderCount();
-        if (m_ams_nozzle_switch->GetCount() != static_cast<unsigned int>(nozzle_count)) {
-            nozzle_options.reserve(nozzle_count);
-            for (int nozzle_id = 0; nozzle_id < nozzle_count; ++nozzle_id)
-                nozzle_options.push_back(MachineObject::tool_display_name(nozzle_id));
-            m_ams_nozzle_switch->SetOptions(nozzle_options);
-        }
-        m_ams_nozzle_switch->SetSelection(m_ams_control->GetActiveNozzleId());
-        m_ams_nozzle_switch->Show();
-    } else {
-        m_ams_nozzle_switch->Hide();
-    }
-    if (ams_nozzle_switch_was_shown != m_ams_nozzle_switch->IsShown())
-        m_ams_nozzle_switch->GetParent()->Layout();
     m_ams_control->UpdateAmsDryControl(obj);
 
     last_tray_exist_bits  = obj->tray_exist_bits;
@@ -5133,6 +5188,13 @@ void StatusPanel::on_ams_load_curr()
             const int ams_id  = std::atoi(curr_ams_id.c_str());
             const int slot_id = obj->is_opcp_spool_holder(ams_id) ? 0 : std::atoi(curr_can_id.c_str());
             const auto [curr_temp, tar_temp] = obj->opcp_load_temp_hints(ams_id, slot_id);
+            // The focus map picked the target tool explicitly; only use it when this lane can
+            // actually reach it, otherwise fall back to the printer's own choice.
+            if (!extruder_id) {
+                const int selected_tool = m_ams_control->GetSelectedTool();
+                if (selected_tool >= 0 && obj->opcp_slot_tools(ams_id, slot_id).count(selected_tool) != 0)
+                    extruder_id = selected_tool;
+            }
             obj->command_ams_change_filament(true, curr_ams_id, std::to_string(slot_id), curr_temp, tar_temp, extruder_id);
             return;
         }
@@ -5232,9 +5294,6 @@ void StatusPanel::on_ams_load_vams(wxCommandEvent& event) {
 void StatusPanel::on_ams_switch(SimpleEvent &event)
 {
     if(obj){
-
-        if (m_ams_nozzle_switch && m_ams_nozzle_switch->IsShown())
-            m_ams_nozzle_switch->SetSelection(m_ams_control->GetActiveNozzleId());
 
         update_tool_roads(obj);
     }
@@ -5551,29 +5610,24 @@ void StatusPanel::on_ams_selected(wxCommandEvent &event)
 {
     // OPCP has no command that selects a slot by a flat tray index: a slot is chosen only by a load.
     if (obj && !obj->is_opcp()) {
-        std::string curr_ams_id = m_ams_control->GetCurentAms();
-        std::string curr_selected_ams_id = std::to_string(event.GetInt());
-
-        if (curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) == 0) {
+        const std::string selected_ams_id = std::to_string(event.GetInt());
+        if (selected_ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID))
             return;
-        } else {
-            std::string curr_can_id = event.GetString().ToStdString();
-            std::map<std::string, DevAms *>::iterator it = obj->GetFilaSystem()->GetAmsList().find(curr_ams_id);
-            if (it == obj->GetFilaSystem()->GetAmsList().end()) {
-                BOOST_LOG_TRIVIAL(trace) << "ams: find " << curr_ams_id << " failed";
-                return;
-            }
-            auto tray_it = it->second->GetTrays().find(curr_can_id);
-            if (tray_it == it->second->GetTrays().end()) {
-                BOOST_LOG_TRIVIAL(trace) << "ams: find " << curr_can_id << " failed";
-                return;
-            }
-            try {
-                int tray_index = atoi(curr_ams_id.c_str()) * 4 + atoi(tray_it->second->id.c_str());
-                obj->command_ams_select_tray(std::to_string(tray_index));
-            } catch (...) {
-                ;
-            }
+        const std::string selected_can_id = event.GetString().ToStdString();
+        auto it = obj->GetFilaSystem()->GetAmsList().find(selected_ams_id);
+        if (it == obj->GetFilaSystem()->GetAmsList().end()) {
+            BOOST_LOG_TRIVIAL(trace) << "ams: find " << selected_ams_id << " failed";
+            return;
+        }
+        auto tray_it = it->second->GetTrays().find(selected_can_id);
+        if (tray_it == it->second->GetTrays().end()) {
+            BOOST_LOG_TRIVIAL(trace) << "ams: find " << selected_can_id << " failed";
+            return;
+        }
+        try {
+            int tray_index = atoi(selected_ams_id.c_str()) * 4 + atoi(tray_it->second->id.c_str());
+            obj->command_ams_select_tray(std::to_string(tray_index));
+        } catch (...) {
         }
     }
 }
@@ -6128,8 +6182,6 @@ void StatusPanel::set_default()
     m_ams_control->Reset();
     m_ams_rack_switch->updateState("left");
     m_ams_rack_switch->Hide();
-    if (m_ams_nozzle_switch)
-        m_ams_nozzle_switch->Hide();
     m_panel_nozzle_rack->Hide();
     m_scale_panel->Hide();
     m_filament_load_box->Hide();
@@ -6239,8 +6291,6 @@ void StatusPanel::on_sys_color_changed()
     m_bitmap_speed_active.msw_rescale();
     m_switch_speed->SetImages(m_bitmap_speed, m_bitmap_speed);
     m_ams_control->msw_rescale();
-    if (m_ams_nozzle_switch)
-        m_ams_nozzle_switch->Rescale();
     rescale_camera_icons();
 }
 
@@ -6328,8 +6378,6 @@ void StatusPanel::msw_rescale()
     m_extruder_switching_status->msw_rescale();
 
     m_ams_control->msw_rescale();
-    if (m_ams_nozzle_switch)
-        m_ams_nozzle_switch->Rescale();
     m_panel_nozzle_rack->Rescale();
     // m_filament_step->Rescale();
 
@@ -6386,18 +6434,17 @@ void StatusPanel::update_tool_roads(MachineObject* obj)
             const DevAmsSlotInfo& pre    = ext.GetSlotPre();
             const int             pre_id = std::atoi(pre.ams_id.c_str());
             if (pre.slot_id != "255" && !pre.ams_id.empty() && !obj->is_opcp_spool_holder(pre_id) && obj->opcp_unload_tool(pre_id, -1) < 0)
-                m_ams_control->SetAmsStep(pre.ams_id, pre.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+                m_ams_control->SetAmsStep(pre.ams_id, pre.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE, ext_id);
         }
         if (ext.HasFilamentInExt()) {
             if (now.ams_id == std::to_string(VIRTUAL_TRAY_MAIN_ID) || now.ams_id == std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) {
-                m_ams_control->SetAmsStep(now.ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3);
+                m_ams_control->SetAmsStep(now.ams_id, "0", AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP3, ext_id);
             } else {
-                m_ams_control->SetAmsStep(now.ams_id, now.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2);
+                m_ams_control->SetAmsStep(now.ams_id, now.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_LOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_COMBO_LOAD_STEP2, ext_id);
             }
         } else {
-            m_ams_control->SetAmsStep(now.ams_id, now.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE);
+            m_ams_control->SetAmsStep(now.ams_id, now.slot_id, AMSPassRoadType::AMS_ROAD_TYPE_UNLOAD, AMSPassRoadSTEP::AMS_ROAD_STEP_NONE, ext_id);
         }
-        m_ams_control->SetExtruder(ext.HasFilamentInExt(), ext_id, now.ams_id, now.slot_id);
     };
 
     if (is_bbl_agent_printer(obj) && obj->GetExtderSystem()->GetTotalExtderCount() <= 2) {

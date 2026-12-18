@@ -9,6 +9,9 @@
 #include "Widgets/Button.hpp"
 #include "Widgets/Label.hpp"
 
+#include <slic3r/GUI/GUI_Utils.hpp>
+#include <cstddef>
+#include <string>
 #include <wx/event.h>
 #include <wx/font.h>
 #include <wx/gdicmn.h>
@@ -18,6 +21,8 @@
 
 #include <algorithm>
 #include <deque>
+#include <wx/toplevel.h>
+#include <wx/timer.h>
 
 namespace Slic3r { namespace GUI {
 

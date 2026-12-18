@@ -34,6 +34,7 @@ add_executable(${_TEST_NAME}_tests
     test_device_progress.cpp
     test_ams_item.cpp
     test_device_manager_integration.cpp
+    test_device_answers.cpp
     test_opcp_file_tunnel.cpp
     test_web_media_controller.cpp
     test_part_plate.cpp
@@ -56,6 +57,8 @@ add_executable(${_TEST_NAME}_tests
     test_prebuild_queue.cpp
     test_staged_build.cpp
     test_network_versions.cpp
+    test_opcp_errors.cpp
+    test_error_lookup.cpp
     test_orca_cloud_agent.cpp
     test_orca_cloud_signaling.cpp
     test_action_source.cpp

@@ -458,6 +458,9 @@ namespace Slic3r
                 // update properties
                 /* ip changed */
                 obj = it->second;
+                // A fresh discovery brings a printer the user removed back to the list, locked.
+                if (obj->is_access_revoked())
+                    obj->clear_access_revocation();
                 // An unowned entry takes the finder as its owner; its model was not advertised by it.
                 if (obj->printer_agent_id != agent_id) {
                     obj->printer_model_advertised = false;

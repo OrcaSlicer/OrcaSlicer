@@ -1,7 +1,10 @@
 #include "GUI_Utils.hpp"
 #include "GUI_App.hpp"
+#include "bambu_networking.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/Utils/NetworkAgent.hpp"
+#include <memory>
+#include <ios>
 #include <vector>
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <utility>

@@ -421,6 +421,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/IMSlider.hpp
     GUI/DeviceErrorDialog.hpp
     GUI/DeviceErrorDialog.cpp
+    GUI/DeviceErrorText.hpp
     GUI/IMToolbar.cpp
     GUI/IMToolbar.hpp
     GUI/InstanceCheck.cpp
@@ -546,6 +547,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/OG_CustomCtrl.hpp
     GUI/OpenGLManager.cpp
     GUI/OpenGLManager.hpp
+    GUI/OPCPErrorCatalog.cpp
+    GUI/OPCPErrorCatalog.hpp
     GUI/OptionsGroup.cpp
     GUI/OptionsGroup.hpp
     GUI/OptionStateRegistry.hpp
@@ -707,6 +710,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/WebMediaController.hpp
     GUI/WebMediaController.cpp
     GUI/Widgets/AMSControl.cpp
+    GUI/Widgets/AMSTopology.cpp
+    GUI/Widgets/AMSTopology.hpp
+    GUI/Widgets/AMSTopologyDialog.cpp
+    GUI/Widgets/AMSTopologyDialog.hpp
+    GUI/Widgets/AMSFocusMap.cpp
+    GUI/Widgets/AMSFocusMap.hpp
     GUI/Widgets/AMSControl.hpp
     GUI/Widgets/AMSItem.cpp
     GUI/Widgets/AMSItem.hpp

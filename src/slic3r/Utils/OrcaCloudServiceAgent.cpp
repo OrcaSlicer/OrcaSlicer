@@ -128,8 +128,13 @@ constexpr uint32_t OPCP_PRINT_JOB_UPLOAD_NOT_CONFIGURED = 2264940568u;
 // /start accepts a 1-160 character filename.
 constexpr size_t ORCA_CLOUD_FILENAME_MAX = 160;
 
-// The single-request upload route accepts at most 200 MiB of G-code.
+// The single-request upload route accepts at most 200 MiB of print file.
 constexpr boost::uintmax_t ORCA_CLOUD_PRINT_JOB_MAX_BYTES = 209715200ull;
+
+static const char* cloud_upload_content_type(const std::string& path)
+{
+    return boost::iends_with(path, ".3mf") ? "model/3mf" : "text/x.gcode";
+}
 
 // A dispatched Cloud print start is followed until the Cloud records the printer's answer: every
 // 5 s for the first 2 minutes, every 15 s after, and never past 16 minutes, as the web client does.
@@ -1286,27 +1291,6 @@ void OrcaCloudServiceAgent::set_on_job_error_fn(OnCloudJobErrorFn fn)
     on_cloud_job_error_fn = std::move(fn);
 }
 
-int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const std::string& body)
-{
-    BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: send_printer_command dev_id=" << dev_id
-                            << " body_bytes=" << body.size() << " logged_in=" << is_user_login();
-    if (dev_id.empty() || !is_user_login()) {
-        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: send_printer_command rejected";
-        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
-    }
-
-    const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + dev_id + "/commands";
-    std::string  response;
-    unsigned int http_code = 0;
-    int          result    = http_post(path, body, &response, &http_code);
-    BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: command dev=" << dev_id
-                            << " http=" << http_code << " result=" << result
-                            << " response_bytes=" << response.size();
-    return (result == BAMBU_NETWORK_SUCCESS && http_code >= 200 && http_code < 300)
-               ? BAMBU_NETWORK_SUCCESS
-               : BAMBU_NETWORK_ERR_CONNECT_FAILED;
-}
-
 int OrcaCloudServiceAgent::post_cloud_request(const std::string& path,
                                               const std::string& body,
                                               std::string* response_body,
@@ -1368,6 +1352,37 @@ int OrcaCloudServiceAgent::post_cloud_request(const std::string& path,
                                                                   : BAMBU_NETWORK_ERR_CONNECT_FAILED;
 }
 
+int OrcaCloudServiceAgent::send_printer_command(const std::string& dev_id, const std::string& body, CloudRequestError* error)
+{
+    if (error)
+        *error = CloudRequestError{};
+
+    BOOST_LOG_TRIVIAL(info) << "Orca diagnostic: send_printer_command dev_id=" << dev_id
+                            << " body_bytes=" << body.size() << " logged_in=" << is_user_login();
+    if (dev_id.empty() || !is_user_login()) {
+        BOOST_LOG_TRIVIAL(warning) << "Orca diagnostic: send_printer_command rejected";
+        return BAMBU_NETWORK_ERR_INVALID_HANDLE;
+    }
+
+    const std::string path = std::string(ORCA_CLOUD_PRINTER) + "/" + dev_id + "/commands";
+    std::string  response;
+    unsigned int http_code = 0;
+    int          result    = post_cloud_request(path, body, &response, &http_code);
+    const bool   failed    = result != BAMBU_NETWORK_SUCCESS || http_code < 200 || http_code >= 300;
+    if (failed && error) {
+        error->http_code = http_code;
+        parse_cloud_request_error(response, error);
+    }
+    BOOST_LOG_TRIVIAL(info) << "OrcaCloudServiceAgent: command dev=" << dev_id
+                            << " http=" << http_code << " result=" << result
+                            << " response_bytes=" << response.size();
+    // post_cloud_request keeps print/command refusals out of the generic HTTP-error
+    // callback, which the GUI treats as a preset sync conflict; only a surviving 401
+    // reaches it, for logout. The reply's OPCP code is what makes the failure actionable,
+    // so it rides the out parameter instead.
+    return failed ? cloud_http_failure_result(http_code) : BAMBU_NETWORK_SUCCESS;
+}
+
 bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, CloudRequestError* error)
 {
     if (!error)
@@ -1412,17 +1427,20 @@ bool OrcaCloudServiceAgent::parse_cloud_request_error(const std::string& body, C
 std::string OrcaCloudServiceAgent::cloud_upload_filename(const std::string& local_gcode_path)
 {
     std::string name = boost::filesystem::path(local_gcode_path).filename().string();
-    if (boost::iends_with(name, ".3mf")) // the sliced output of a project file
-        name.replace(name.size() - 4, 4, ".gcode");
+    const bool  project = boost::iends_with(name, ".3mf"); // the sliced output of a project file
+    if (project)
+        name.erase(name.size() - 4);
     if (name.empty() || name == "." || name == "..")
-        name = "orca_print.gcode";
-    else if (!boost::iends_with(name, ".gcode"))
+        name = "orca_print";
+    if (!boost::iends_with(name, ".gcode"))
         name += ".gcode";
+    if (project)
+        name += ".3mf";
 
     if (name.size() > ORCA_CLOUD_FILENAME_MAX) {
-        constexpr size_t suffix_len = 6; // ".gcode"
-        name.resize(ORCA_CLOUD_FILENAME_MAX - suffix_len);
-        name += ".gcode";
+        const std::string suffix = project ? ".gcode.3mf" : ".gcode";
+        name.resize(ORCA_CLOUD_FILENAME_MAX - suffix.size());
+        name += suffix;
     }
     return name;
 }
@@ -1496,7 +1514,7 @@ int OrcaCloudServiceAgent::upload_gcode_via_cloud(const std::string& dev_id,
     std::string put_error;
     Http::put(upload_url)
         .tls_verify(true)
-        .header("Content-Type", "text/x.gcode")
+        .header("Content-Type", cloud_upload_content_type(local_gcode_path))
         .set_put_body(boost::filesystem::path(local_gcode_path))
         .timeout_connect(5)
         .timeout_max(300) // large G-code over a slow link
@@ -1579,7 +1597,7 @@ int OrcaCloudServiceAgent::upload_gcode_single_request(const std::string& dev_id
             if (!token.empty())
                 http.header("Authorization", "Bearer " + token);
 
-            http.header("Content-Type", "text/x.gcode");
+            http.header("Content-Type", cloud_upload_content_type(local_gcode_path));
             http.set_post_body(boost::filesystem::path(local_gcode_path));
             http.timeout_connect(5).timeout_max(300); // large G-code over a slow link
 
@@ -1668,7 +1686,7 @@ int OrcaCloudServiceAgent::start_cloud_print_job(const std::string& dev_id,
 
     nlohmann::json body;
     if (!filename.empty())
-        body["filename"] = filename;
+        body["filename"] = cloud_upload_filename(filename);
     body["start"] = start;
     if (filament_mapping.is_array() && !filament_mapping.empty())
         body["filament_mapping"] = filament_mapping;
