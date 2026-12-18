@@ -3393,5 +3393,14 @@ TEST_CASE("Multi diameter selections from a Bambu Studio project with two decima
         REQUIRE(error.string.empty());
         (two_decimals ? gcode_bs : gcode_orca) = Test::gcode(print);
     }
-    CHECK(comparable_gcode(gcode_bs) == comparable_gcode(gcode_orca));
+    // The config block echoes the selections as they were written; every printed line is the same.
+    auto without_map = [](const std::string &gcode) {
+        std::istringstream in(comparable_gcode(gcode));
+        std::string        out;
+        for (std::string line; std::getline(in, line);)
+            if (line.find("; filament_diameter_map = ") != 0)
+                out += line + "\n";
+        return out;
+    };
+    CHECK(without_map(gcode_bs) == without_map(gcode_orca));
 }
