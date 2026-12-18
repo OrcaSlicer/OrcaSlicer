@@ -51,6 +51,11 @@ TEST_CASE("Device flow letter T round trips through the TPU285 nozzle type", "[D
     CHECK(DevNozzle::ToNozzleFlowType(nvtTPU285) == T_FLOW);
     CHECK(DevNozzle::ToNozzleFlowString(T_FLOW) == "TPU285");
     CHECK(DevNozzle::GetNozzleFlowTypeString(T_FLOW) == "TPU285");
+    // The V0 nozzle mapping request asks for a TPU285 hotend by that name, and keeps every other type as it was.
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtTPU285) == "TPU285");
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtHighFlow) == "High Flow");
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtStandard) == "Standard");
+    CHECK(DevNozzle::ToV0FilamentNozzleVolumeString(nvtTPUHighFlow) == "Standard");
     DevCalib calibration(&obj);
     DevCalib::ParseV1_0(json::parse(R"({
         "command": "extrusion_cali_get_result",
