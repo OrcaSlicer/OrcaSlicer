@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PEEK @Namma ANA 300HT 0.4 nozzle",
+  "inherits": "Namma N-PEEK @Namma ANA 300HT",
+  "from": "system",
+  "setting_id": "NFgqoPumdCS9xvO5",
+  "filament_id": "OF1Ow10F",
+  "instantiation": "true",
+  "compatible_printers": ["Namma ANA 300 HT 0.4 nozzle"],
+  "pressure_advance": ["0.045"]
+}
