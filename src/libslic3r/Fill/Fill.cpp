@@ -958,9 +958,10 @@ static BridgeHold bridge_hold(const ExPolygon &bridge, const ExPolygons &lower_s
             append(held, intersection_pl(edge, touching));
             // A thin wall may end below the walls beside the bridge. Its ends do not hold the edges past them.
             for (Polyline &part : intersection_pl(edge, below_walls)) {
+                // Clipping an empty polyline reads past its end.
                 part.clip_end(walls);
-                part.reverse();
-                part.clip_end(walls);
+                if (part.is_valid())
+                    part.clip_start(walls);
                 if (part.is_valid())
                     held.emplace_back(std::move(part));
             }
