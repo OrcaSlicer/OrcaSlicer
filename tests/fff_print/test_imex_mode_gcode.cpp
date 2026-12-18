@@ -366,7 +366,7 @@ TEST_CASE("Parallel printing heats the selected tool on a carriage with intercha
     CHECK(has_line(gcode, ";USED:2 T6"));
     CHECK(has_command_containing(gcode, "M104 S246 T6 ; set IMEX tool temperature"));
     CHECK_FALSE(has_command_containing(gcode, "T1 ; set IMEX tool temperature"));
-    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.07 EXTRUDER=extruder6;"));
+    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.07 EXTRUDER=extruder6 ;"));
     CHECK(has_command_containing(gcode, "SET_FAN_SPEED FAN=fan1 SPEED="));
 
     config.set_deserialize_strict("imex_parallel_mode", "primary");
@@ -415,7 +415,7 @@ TEST_CASE("Every carriage a parallel mode declares active is addressed, and no o
     // on the ordinary path. The qualified line is therefore the one that belongs to this loop:
     // Klipper names the first carriage as the unnumbered "extruder" and the rest by index, so
     // dropping the secondary removes `extruder1` and leaves `extruder` in place.
-    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.05 EXTRUDER=extruder1;"));
-    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.01 EXTRUDER=extruder;"));
-    CHECK_FALSE(has_command_containing(gcode, "EXTRUDER=extruder2;"));
+    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.05 EXTRUDER=extruder1 ;"));
+    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.01 EXTRUDER=extruder ;"));
+    CHECK_FALSE(has_command_containing(gcode, "EXTRUDER=extruder2 ;"));
 }

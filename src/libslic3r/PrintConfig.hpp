@@ -2281,6 +2281,10 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE0(
 // Validate the FullPrintConfig. Returns an empty string on success, otherwise an error message is returned.
 std::map<std::string, std::string> validate(const FullPrintConfig &config, bool under_cli = false);
 
+// ORCA: every numeric option in `config` whose value is outside the range its definition declares,
+// as opt_key -> message.
+std::map<std::string, std::string> validate_option_ranges(const ConfigBase &config);
+
 PRINT_CONFIG_CLASS_DEFINE(
     SLAPrintConfig,
     ((ConfigOptionString,     filename_format))
@@ -2661,10 +2665,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
-// no concrete assignment.
+// and return ids are 0-based. Returns -1 while the slicer's automatic grouping
+// has no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool filament_map_assigns_tools, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2857,8 +2861,22 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
+// Whether a filament whose filament_printable value is printable may print on an extruder (0-based). The value
+// has one bit per extruder, and one with no bit past the second, such as the default 3, leaves every extruder past
+// the second printable.
+bool filament_printable_on_extruder(int printable, int extruder_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+// The extruder (1-based) filament_map gives a filament (1-based, with an entry in filament_map), where in the automatic
+// modes a filament on an extruder its filament_printable bars starts on one it allows, of the same nozzle diameter if
+// there is one.
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
+// filament_map with starting_extruder_for_filament() for each filament.
+std::vector<int> starting_filament_map(const PrintConfig& config);
+
+// The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
+// (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);
+
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {
