@@ -277,6 +277,15 @@ TEST_CASE("Cached graph geometry follows changes to its font size and navigation
     CHECK(f.plot_rect().height > larger_font.height);
 }
 
+TEST_CASE("Cached graph geometry follows a new appearance", "[CurveEditorGUI][RequiresDisplay][Regression]")
+{
+    Fixture f;
+    const auto before = f.plot_rect();
+    f.panel->set_appearance(
+        CurveEditorAppearance{"Length", "Factor", 1.0, "a reference label wider than the ticks", 0, 1});
+    CHECK(f.plot_rect().x > before.x);
+}
+
 TEST_CASE("Middle-button dragging follows the pointer on both axes without editing points", "[CurveEditorGUI][RequiresDisplay]")
 {
     Fixture f;

@@ -2726,6 +2726,69 @@ void PluginConfigField::disable()
         m_button->Disable();
 }
 
+void CurveField::BUILD()
+{
+    m_button = new ::Button(m_parent, _L("Set") + " " + dots);
+    size_button();
+    m_button->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (m_editor) m_editor(m_opt_id);
+    });
+    m_button->SetToolTip(get_tooltip_text(wxEmptyString));
+    window = m_button;
+    m_value = m_text;
+}
+
+void CurveField::size_button()
+{
+    // ButtonType::Parameter gives the button the height of the parameter fields around it.
+    m_button->SetStyle(ButtonStyle::Regular, ButtonType::Parameter);
+    wxSize size = m_button->GetMinSize();
+    if (m_opt.height >= 0) size.SetHeight(m_opt.height * m_em_unit);
+    if (m_opt.width >= 0) size.SetWidth(m_opt.width * m_em_unit);
+    m_button->SetMinSize(size);
+    m_button->SetSize(size);
+}
+
+void CurveField::set_value(const boost::any& value, bool change_event)
+{
+    m_disable_change_event = !change_event;
+    if (value.type() == typeid(wxString))
+        m_text = into_u8(boost::any_cast<wxString>(value));
+    else if (value.type() == typeid(std::string))
+        m_text = boost::any_cast<std::string>(value);
+    else
+        // Objects whose curves differ show none.
+        m_text.clear();
+    m_value = m_text;
+    m_disable_change_event = false;
+}
+
+boost::any& CurveField::get_value()
+{
+    // std::string, not wxString: change_opt_value any_casts an entry of a coStrings to std::string.
+    m_value = m_text;
+    return m_value;
+}
+
+void CurveField::enable()
+{
+    if (m_button)
+        m_button->Enable();
+}
+
+void CurveField::disable()
+{
+    if (m_button)
+        m_button->Disable();
+}
+
+void CurveField::msw_rescale()
+{
+    Field::msw_rescale();
+    if (m_button)
+        size_button();
+}
+
 void PluginConfigField::msw_rescale()
 {
     Field::msw_rescale();

@@ -795,6 +795,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CurveEditorDialog.hpp
     GUI/CurveEditorUtils.hpp
     GUI/SmallAreaInfillFlowCompensationDialog.hpp
+    GUI/OverhangSpeedModelDialog.cpp
+    GUI/OverhangSpeedModelDialog.hpp
     GUI/wxExtensions.cpp
     GUI/wxExtensions.hpp
     GUI/wxMediaCtrl3.cpp
