@@ -40,6 +40,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Technologies.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/PrintBase.hpp"

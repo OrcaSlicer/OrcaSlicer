@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
 
 #include <functional>
 #include <chrono>
