@@ -3436,7 +3436,7 @@ Flow Print::brim_flow(const PrintObject &object) const
     if (width.value <= 0)
         width = object.config().line_width;
     const int    brim_filament = object.config().brim_filament_id.value > 0 ? object.config().brim_filament_id.value : object.object_brim_filament;
-    const float  nozzle        = float(nozzle_diameter_for_filament(m_config, brim_filament, this->is_BBL_printer()));
+    const float  nozzle        = float(nozzle_diameter_for_filament(m_config, brim_filament, this->filament_map_assigns_tools()));
     // The brim lies on the bed, so a brim printed at a merged band top is as tall as that band. A band taller than
     // the nozzle can print would end up with a negative spacing.
     const float  height        = std::min(float(object.object_brim_print_z), float(adaptive_layer_height_range(nozzle).max_height));
@@ -3451,7 +3451,7 @@ Flow Print::skirt_flow_for_filament(unsigned int filament_id) const
     if (width.value <= 0)
         width = m_objects.empty() ? m_config.initial_layer_line_width : m_objects.front()->config().line_width;
     return Flow::new_from_config_width(frPerimeter, Flow::width_for_nozzle(width, m_full_print_config),
-        float(nozzle_diameter_for_filament(m_config, int(filament_id), this->is_BBL_printer())), float(this->skirt_first_layer_height()));
+        float(nozzle_diameter_for_filament(m_config, int(filament_id), this->filament_map_assigns_tools())), float(this->skirt_first_layer_height()));
 }
 
 Flow Print::skirt_flow() const
@@ -4881,7 +4881,7 @@ void Print::_make_skirt()
                         const std::vector<unsigned int> object_extruders = object->object_extruders();
                         filament = object_extruders.empty() ? 0 : object_extruders.front() + 1;
                     }
-                    const double nozzle = filament > 0 ? nozzle_diameter_for_filament(m_config, int(filament), this->is_BBL_printer()) : 0.;
+                    const double nozzle = filament > 0 ? nozzle_diameter_for_filament(m_config, int(filament), this->filament_map_assigns_tools()) : 0.;
                     if (nozzle < EPSILON || (group_filament != 0 && std::abs(nozzle - group_nozzle) > EPSILON)) {
                         uniform = false;
                         break;
