@@ -159,7 +159,8 @@ namespace Slic3r
         int max_restarts = 30;
     };
 
-    // The k-medoids budget every FilamentGroup starts with, which only tests change.
+    // The k-medoids budget every FilamentGroup starts with, which only a G-code comparison changes, and only while no
+    // slice is running.
     ClusteringBudget& default_clustering_budget();
 
     class FilamentGroup
