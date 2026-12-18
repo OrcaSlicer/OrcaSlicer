@@ -17477,8 +17477,8 @@ msgid "Small support perimeters threshold"
 msgstr "Kis támaszfalak küszöbértéke"
 
 # AI Translated
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Meghatározza, mely támaszextrudálások számítanak kis támaszfalnak. Az érték sugár, nem hossz: egy támasz vagy támasz érintkező felület folytonos extrudálása (egy hurok, vagy megszakítás nélkül nyomtatott vonalak) akkor kicsi, ha a vonal közepén mért hossza legfeljebb akkora, mint egy ilyen sugarú kör kerülete, azaz 2π × az érték. Például 1 mm a legfeljebb 2 mm átmérőjű kerek hurkokat és a legfeljebb 6,28 mm hosszú folytonos vonalakat fedi le. Egy fatámasz ágának körvonala egy legfeljebb körülbelül 6 vonalszélességnyi rövid horgonnyal kezdődhet, amely beleszámít a hosszába. A kis támaszfalakra a „Kis támaszfalak” sebesség vonatkozik. Az alapértelmezett 0 érték kikapcsolja ezt a sebességet."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Meghatározza, mely támaszvonalak számítanak kicsinek. Egy támaszvonal vagy támaszhurok a „Kis támaszfalak” sebességgel nyomtatódik, ha nem hosszabb egy ilyen sugarú kör kerületénél (2π × az érték). Például 1 mm a legfeljebb 6,28 mm hosszú vonalakat fedi le. A kikapcsoláshoz állítsd 0-ra."
 
 msgid "Walls printing order"
 msgstr "Falak nyomtatási sorrendje"

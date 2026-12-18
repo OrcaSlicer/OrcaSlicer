@@ -17116,9 +17116,9 @@ msgid "Small support perimeters threshold"
 msgstr "Euskarri-perimetro txikien atalasea"
 
 # AI Translated
-# Needs human review: Check the Basque word order of the radius sentence and that "euskarri-estrusio" and "aingura" read naturally.
-msgid "Sets which support extrusions count as small support perimeters. The value is a radius, not a length: a continuous support or support interface extrusion (a loop, or lines printed without a break) is small when its length, measured along the middle of the line, is at most the circumference of a circle of this radius, 2π × this value. For example, 1 mm covers round loops up to 2 mm in diameter and continuous lines up to 6.28 mm long. The outline of a tree support branch can start with a short anchor, up to about 6 line widths, that counts toward its length. Small support perimeters use the \"Small support perimeters\" speed. Setting this to 0, the default, turns that speed off."
-msgstr "Zein euskarri-estrusio hartzen diren euskarri-perimetro txikitzat zehazten du. Balioa erradio bat da, ez luzera bat: euskarriaren edo euskarri interfazearen estrusio jarraitu bat (begizta bat, edo etenik gabe inprimatutako lerroak) txikia da, lerroaren erditik neurtutako luzera erradio horretako zirkulu baten zirkunferentzia baino handiagoa ez bada, hau da, 2π × balio hau. Adibidez, 1 mm-k 2 mm-ko diametrorainoko begizta biribilak eta 6,28 mm-rainoko lerro jarraituak hartzen ditu. Zuhaitz-euskarri baten adarraren ingerada aingura labur batekin has daiteke, gehienez 6 lerro-zabalera ingurukoa, eta haren luzeran zenbatzen da. Euskarri-perimetro txikiek \"Euskarri-perimetro txikiak\" abiadura erabiltzen dute. Lehenetsitako 0 balioak abiadura hori desgaitzen du."
+# Needs human review: Check the Basque word order of the second sentence and that "euskarri-lerro edo -begizta" reads naturally.
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Zein euskarri-lerro hartzen diren txikitzat zehazten du. Euskarri-lerro edo -begizta bat \"Euskarri-perimetro txikiak\" abiaduran inprimatzen da, erradio horretako zirkulu baten zirkunferentzia (2π × balio hau) baino luzeagoa ez bada. Adibidez, 1 mm-k 6,28 mm-rainoko lerroak hartzen ditu. Ezarri 0 desgaitzeko."
 
 msgid "Walls printing order"
 msgstr "Hormen inprimatze-ordena"
