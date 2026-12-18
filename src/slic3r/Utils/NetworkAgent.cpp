@@ -10,6 +10,7 @@
 #include "libslic3r/ProjectTask.hpp"
 #include <stdlib.h>
 
+#include <boost/algorithm/string/predicate.hpp>
 #include <boost/log/trivial.hpp>
 #include <nlohmann/json.hpp>
 #include <string>
@@ -17,9 +18,7 @@
 #include <utility>
 #include "CloudProvider.hpp"
 #include "ICloudServiceAgent.hpp"
-#include "ICameraSignalingChannel.hpp"
 #include "IPrinterAgent.hpp"
-#include "OrcaCloudServiceAgent.hpp"
 #include "BBLNetworkPlugin.hpp"
 #include "bambu_networking.hpp"
 
@@ -127,15 +126,7 @@ void NetworkAgent::add_cloud_agent(const std::string& provider, std::shared_ptr<
 {
     if (agent) {
         m_cloud_agents[provider] = std::move(agent);
-        // A callback set before this agent existed must reach it too.
-        apply_cloud_job_error_fn(*m_cloud_agents[provider]);
     }
-}
-
-void NetworkAgent::apply_cloud_job_error_fn(ICloudServiceAgent& agent) const
-{
-    if (auto* cloud_agent = dynamic_cast<OrcaCloudServiceAgent*>(&agent))
-        cloud_agent->set_on_job_error_fn(m_printer_callbacks.on_cloud_job_error_fn);
 }
 
 void NetworkAgent::set_printer_agent(std::shared_ptr<IPrinterAgent> printer_agent)
@@ -736,13 +727,10 @@ int NetworkAgent::get_camera_url(std::string dev_id, std::function<void(std::str
     return -1;
 }
 
-std::unique_ptr<ICameraSignalingChannel>
-NetworkAgent::create_camera_signaling_channel(const std::string& dev_id, const std::string& provider)
+std::shared_ptr<CloudPrinterConnection> NetworkAgent::get_printer_connection(const std::string& dev_id, const std::string& provider)
 {
     const auto cloud_agent = get_cloud_agent(provider);
-    if (cloud_agent)
-        return cloud_agent->create_camera_signaling_channel(dev_id);
-    return nullptr;
+    return cloud_agent ? cloud_agent->get_printer_connection(dev_id) : nullptr;
 }
 
 int NetworkAgent::get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback, const std::string& provider)
@@ -980,13 +968,6 @@ int NetworkAgent::set_on_relay_error_fn(OnRelayErrorFn fn)
     if (m_printer_agent)
         return m_printer_agent->set_on_relay_error_fn(fn);
     return -1;
-}
-
-void NetworkAgent::set_on_cloud_job_error_fn(OnCloudJobErrorFn fn)
-{
-    m_printer_callbacks.on_cloud_job_error_fn = std::move(fn);
-    for (const auto& cloud_agent_pair : m_cloud_agents)
-        apply_cloud_job_error_fn(*cloud_agent_pair.second);
 }
 
 int NetworkAgent::set_server_callback(OnServerErrFn fn)
@@ -1382,6 +1363,14 @@ int NetworkAgent::read_project_file(const std::string& dev_id, const std::string
     if (m_printer_agent)
         return m_printer_agent->read_project_file(dev_id, rel_path, callback);
     return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+}
+
+int NetworkAgent::get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate,
+                                          PrinterFileThumbnailFn callback)
+{
+    if (plate > 0 && boost::algorithm::iends_with(gcode_file, ".3mf"))
+        return read_project_file(dev_id, "Metadata/plate_" + std::to_string(plate) + ".png", callback);
+    return get_printer_file_thumbnail(dev_id, PrinterFileRoot::GCodes, gcode_file, callback);
 }
 
 } // namespace Slic3r

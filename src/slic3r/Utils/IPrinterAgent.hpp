@@ -19,6 +19,10 @@
 #define ORCA_NETWORK_ERR_UPLOAD_CONFLICT -7090 // the upload expired or conflicts with another (HTTP 409/410)
 #define ORCA_NETWORK_ERR_UPLOAD_REJECTED -7100 // the printer refused the upload itself (HTTP 400/404/416)
 #define ORCA_NETWORK_ERR_REQUEST_FAILED -7110 // the printer rejected the request; the reply carries the reason
+// What can go wrong once a job is uploaded to OrcaCloud, which the printer then downloads it from.
+#define ORCA_NETWORK_ERR_CLOUD_FETCH_FAILED -7120 // the printer could not download or store the file
+#define ORCA_NETWORK_ERR_CLOUD_FETCH_TIMEOUT -7130 // the printer never said whether it has the file
+#define ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED -7140 // the printer's OrcaSonar is too old to send files through OrcaCloud
 #include <string>
 #include <memory>
 #include <optional>
@@ -162,7 +166,8 @@ using PrinterFileListFn = std::function<void(int result, std::vector<PrinterFile
 using PrinterFileThumbnailFn = std::function<void(int result, std::string image)>;
 
 // One range of a printer file being read: its bytes from `offset`, in order. Called on the
-// transfer's own thread; returning false stops the read.
+// transfer's own thread; returning false stops the read. Without bytes it only asks whether to go
+// on, while the printer keeps the read waiting.
 using PrinterFileChunkFn = std::function<bool(std::uint64_t offset, std::string bytes)>;
 // The outcome of a read that started, invoked once on the transfer's own thread after its last
 // range. A read that cannot start reports its error as read_printer_file's result instead.
@@ -526,8 +531,9 @@ public:
     }
 
     /**
-     * Fetch one file's picture, delivered asynchronously via callback. Agents without
-     * thumbnail support report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
+     * Fetch one file's picture, delivered asynchronously via callback: empty for a file without one, and
+     * BAMBU_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without thumbnail support
+     * report ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
     virtual int get_printer_file_thumbnail(const std::string& dev_id, PrinterFileRoot root, const std::string& path,
                                            PrinterFileThumbnailFn callback)
@@ -604,7 +610,8 @@ public:
 
     /**
      * Read the file `rel_path` inside the project the printer's running job was started from, such as
-     * "Metadata/slice_info.config", delivered asynchronously via callback. Agents without it report
+     * "Metadata/slice_info.config", delivered asynchronously via callback:
+     * BAMBU_NETWORK_ERR_FILE_NOT_EXIST when the printer has no such file. Agents without it report
      * ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED.
      */
     virtual int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback)

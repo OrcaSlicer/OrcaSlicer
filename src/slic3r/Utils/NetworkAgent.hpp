@@ -2,7 +2,6 @@
 #define __NETWORK_Agent_HPP__
 
 #include "CloudProvider.hpp"
-#include "ICameraSignalingChannel.hpp"
 #include "bambu_networking.hpp"
 
 #include "libslic3r/ProjectTask.hpp"
@@ -135,7 +134,7 @@ public:
     int query_bind_status(std::vector<std::string> query_list, unsigned int* http_code, std::string* http_body, const std::string& provider = ORCA_CLOUD_PROVIDER);
     int modify_printer_name(std::string dev_id, std::string dev_name, const std::string& provider = ORCA_CLOUD_PROVIDER);
     int get_camera_url(std::string dev_id, std::function<void(std::string)> callback, const std::string& provider = ORCA_CLOUD_PROVIDER);
-    std::unique_ptr<ICameraSignalingChannel> create_camera_signaling_channel(const std::string& dev_id, const std::string& provider = ORCA_CLOUD_PROVIDER);
+    std::shared_ptr<CloudPrinterConnection> get_printer_connection(const std::string& dev_id, const std::string& provider = ORCA_CLOUD_PROVIDER);
     int get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback, const std::string& provider = ORCA_CLOUD_PROVIDER);
     int start_publish(PublishParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, std::string* out, const std::string& provider = ORCA_CLOUD_PROVIDER);
     int get_model_publish_url(std::string* url, const std::string& provider = ORCA_CLOUD_PROVIDER);
@@ -190,10 +189,6 @@ public:
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
     int set_on_relay_error_fn(OnRelayErrorFn fn);
-    // A Cloud print job the Cloud refused, forwarded to every Orca cloud service agent and
-    // remembered for one added later, so the UI can say why the job will not run.
-    using OnCloudJobErrorFn = std::function<void(const std::string& dev_id, const std::string& reason)>;
-    void set_on_cloud_job_error_fn(OnCloudJobErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     bool owns_agent(const std::string& expected_agent_id) const;
@@ -250,6 +245,10 @@ public:
     int delete_printer_file(const std::string& dev_id, PrinterFileRoot root, const std::string& path, PrinterFileDeleteFn callback);
     int get_printer_file_metadata(const std::string& dev_id, const std::string& path, PrinterFileMetadataFn callback);
     int read_project_file(const std::string& dev_id, const std::string& rel_path, PrinterProjectFileFn callback);
+    // The picture of the running job, whose status names the file `gcode_file` and the plate `plate`. A
+    // project's is that of the plate that runs, from the project the job was started from: the picture of the
+    // stored file shows the first plate it has G-code for, and the file may have been replaced since.
+    int get_running_job_picture(const std::string& dev_id, const std::string& gcode_file, int plate, PrinterFileThumbnailFn callback);
 
 private:
     struct PrinterCallbacks {
@@ -262,8 +261,6 @@ private:
         OnRelayErrorFn on_relay_error_fn = nullptr;
         QueueOnMainFn queue_on_main_fn = nullptr;
         OnServerErrFn on_server_err_fn = nullptr;
-        // Cloud-side: kept here so agents created or replaced later still receive it.
-        OnCloudJobErrorFn on_cloud_job_error_fn = nullptr;
     };
 
     struct DiscoveryEntry {
@@ -278,8 +275,6 @@ private:
 
     void apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>& printer_agent,
                                  const PrinterCallbacks& callbacks);
-    // Hand the stored cloud job error callback to one agent, when it is one that takes it.
-    void apply_cloud_job_error_fn(ICloudServiceAgent& agent) const;
     void apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry);
     static void stop_left_running(const std::weak_ptr<IPrinterAgent>& agent);
     void stop_discovery_entry(DiscoveryEntry& entry);

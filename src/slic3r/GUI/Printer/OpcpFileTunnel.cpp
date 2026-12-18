@@ -406,6 +406,8 @@ void download_file(const State& state, std::uint32_t sequence, const json& reque
     auto chunk    = [state, sequence, progress, total = file.size](std::uint64_t offset, std::string bytes) {
         if (state->stopped(sequence))
             return false;
+        if (bytes.empty())
+            return true; // only asked whether to go on
         progress->md5.add(bytes);
         if (progress->held) {
             const auto& [held_offset, held_bytes] = *progress->held;
@@ -418,10 +420,13 @@ void download_file(const State& state, std::uint32_t sequence, const json& reque
     auto       done = [state, sequence, progress, once](int result) {
         if (once->exchange(true) || state->stopped(sequence))
             return;
-        if (result != BAMBU_NETWORK_SUCCESS || !progress->held) {
-            state->reply(frame(sequence, FS::ERROR_PIPE, json::object()));
+        if (result != BAMBU_NETWORK_SUCCESS) {
+            state->reply(frame(sequence, result == ORCA_NETWORK_ERR_PRINTER_UPDATE_REQUIRED ? FS::PRINTER_UPDATE_REQUIRED : FS::ERROR_PIPE,
+                               json::object()));
             return;
         }
+        if (!progress->held)
+            progress->held.emplace(0, std::string()); // an empty file
         const auto& [offset, bytes] = *progress->held;
         state->reply(frame(sequence, FS::SUCCESS,
                            {{"offset", offset}, {"size", bytes.size()}, {"total", offset + bytes.size()}, {"file_md5", progress->md5.hex()}},

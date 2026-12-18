@@ -488,12 +488,10 @@ void MediaFilePanel::UpdateByObj(MachineObject* obj)
     bool sdcard_state_changed = false;
     std::string machine = obj ? obj->get_dev_id() : "";
     m_opcp = obj && obj->printer_supports_feature("printer_files");
-    // The history goes wherever the printer's commands go; the storage changes have no Cloud route.
-    const bool opcp_lan = m_opcp && obj->is_lan_mode_printer();
-    m_offers_history    = m_opcp && obj->offers_command("info.get_print_history");
-    m_offers_mkdir      = opcp_lan && obj->offers_command("files.mkdir");
-    m_offers_rmdir      = opcp_lan && obj->offers_command("files.rmdir");
-    m_offers_move       = opcp_lan && obj->offers_command("files.move");
+    m_offers_history = m_opcp && obj->offers_command("info.get_print_history");
+    m_offers_mkdir   = m_opcp && obj->offers_command("files.mkdir");
+    m_offers_rmdir   = m_opcp && obj->offers_command("files.rmdir");
+    m_offers_move    = m_opcp && obj->offers_command("files.move");
     updateRoom(obj);
     if (obj) {
         m_lan_mode     = obj->is_lan_mode_printer();

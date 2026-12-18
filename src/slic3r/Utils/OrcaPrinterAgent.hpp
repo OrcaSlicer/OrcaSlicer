@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace Slic3r { class ICloudServiceAgent; }
@@ -25,8 +26,10 @@ namespace Slic3r {
 
 class OrcaCloudServiceAgent;
 struct OrcaFileApiAnswer;     // the answer to one HTTP file request, defined in OrcaPrinterAgent.cpp
-struct OrcaFileApiTarget;     // where one HTTP file request goes, defined in OrcaPrinterAgent.cpp
+struct OrcaFileApiTarget;     // where one file request goes, defined in OrcaPrinterAgent.cpp
+class CloudPrinterConnection;
 class OrcaFileCommandReplies; // the replies awaited for files.* commands, defined in OrcaPrinterAgent.cpp
+class OrcaCloudFetchFrames;   // the Cloud's reports of job downloads, defined in OrcaPrinterAgent.cpp
 
 /**
  * OrcaPrinterAgent - OrcaSonar MQTT printer agent.
@@ -225,8 +228,7 @@ protected:
     static std::string build_files_request(const std::string& sequence_id, const std::string& command,
                                            const nlohmann::json& fields);
 
-    // The parsers below read the answer of a storage operation: the success reply of its files.*
-    // command, or the JSON body of the Cloud's route, read the same way.
+    // The parsers below read the answer of a storage operation, the success reply of its files.* command.
 
     // Pure files.list answer parser ({root, path, entries[], truncated}): fills `files` with the
     // files and directories of the listed directory, a directory marked is_dir. Entries without a
@@ -234,10 +236,17 @@ protected:
     // `truncated`, when given, says whether the printer left out entries after the last it sent. Returns false for an answer
     // without an entries array. protected static for the Probe.
     static bool parse_files_list_answer(const nlohmann::json& answer, std::vector<PrinterFileEntry>& files, bool* truncated = nullptr);
+    // What a request for a picture or a project's file returns: `not_sent` when it never went out, otherwise by
+    // the answer's HTTP `status`. A refusal that asking again would not change, as of a file the printer does
+    // not have, is BAMBU_NETWORK_ERR_FILE_NOT_EXIST, unlike a printer that could not be reached or is busy.
+    static int small_file_result(int not_sent, unsigned status);
     // Reads `path_and_query` from the file API at `origin`, `range_bytes` at a time: what
     // read_printer_file runs over a LAN session.
     static int read_lan_file_in_ranges(const std::string& origin, const std::string& access_code, const std::string& path_and_query,
                                        std::uint64_t size, const PrinterFileChunkFn& chunk, std::uint64_t range_bytes);
+    // The same for a printer reached through the Cloud.
+    static int read_cloud_file(const std::shared_ptr<CloudPrinterConnection>& connection, const std::string& path_and_query,
+                               const PrinterFileChunkFn& chunk);
 
     // Pure files.space answer parser: {"free_bytes": <uint64>}. Returns false for a malformed
     // answer, a missing field, or a negative/non-integer value so the upload fails closed
@@ -293,6 +302,10 @@ protected:
     // belongs to another printer. protected for the test Probe.
     bool wait_for_lan_session(const std::string& dev_id, std::chrono::seconds limit, OnUpdateStatusFn update_fn,
                               WasCancelledFn cancel_fn);
+    // The same for the account's Cloud session, which serves every Cloud printer.
+    bool wait_for_cloud_session(std::chrono::seconds limit, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // How long a printer that downloads a job may go without a word before it is asked for the file.
+    std::chrono::milliseconds m_cloud_fetch_silence{30000};
     // Shared post-connect sequence: SUBSCRIBE, then pushing.pushall,
     // info.get_version, info.get_capabilities. Runs identically on LAN and cloud.
     void on_connected(const std::string& dev_id, OrcaMqttConnection* conn, uint64_t generation);
@@ -348,45 +361,42 @@ private:
     int  m_camera_rotation        = 0;     // guarded by state_mutex
     bool m_camera_orientation_known = false; // guarded by state_mutex
 
-    // Sends one HTTP file request for dev_id on a detached worker that holds no `this`: to the
-    // printer's live LAN session, or to the Cloud while a Cloud printer is selected. A GET, or
-    // with `post` a POST of the JSON `json_body`. `done` runs once with the answer on the UI
-    // thread (the worker when no queue is set). Returns BAMBU_NETWORK_SUCCESS when the request
-    // was sent; otherwise `done` never runs.
-    int dispatch_file_request(const std::string& dev_id, bool post, const std::string& path_and_query,
-                              const std::string& json_body, std::function<void(const OrcaFileApiAnswer&)> done);
+    // Downloads `path_and_query`, one of OPCP's download requests, from dev_id on a detached worker that
+    // holds no `this`: over HTTP from its live LAN session, or on the WebRTC connection to it while it is
+    // selected through the Cloud. `done` runs once with the answer on the UI thread (the worker when no
+    // queue is set). Returns BAMBU_NETWORK_SUCCESS when it was handed on; otherwise `done` never runs.
+    int dispatch_file_request(const std::string& dev_id, const std::string& path_and_query,
+                              std::function<void(const OrcaFileApiAnswer&)> done);
     // Fills `target` and `queue` for a file request to dev_id; BAMBU_NETWORK_SUCCESS when the
     // printer can be reached for one.
     int resolve_file_target(const std::string& dev_id, OrcaFileApiTarget& target, QueueOnMainFn& queue);
 
-    // The Cloud's HTTP route for a storage operation, used while a Cloud printer is selected.
-    struct CloudFileRoute
-    {
-        bool        post = false;
-        std::string path_and_query;
-        std::string json_body;
-    };
+    // The session that carries dev_id's files.* commands while it is the selected printer: true for its
+    // LAN session, false for the account's Cloud session, and nullopt when neither does.
+    std::optional<bool> file_command_route(const std::string& dev_id);
 
-    // Runs one storage operation for dev_id: on its live LAN session the files.* command
-    // `command` with `fields`, and with a Cloud printer selected the Cloud's `cloud_route`.
+    // Runs the files.* command `command` with `fields` for dev_id, on the session that reaches it.
     // `done` runs once, on the UI thread (the waiting worker when no queue is set), with the
     // operation's result (success, ORCA_NETWORK_ERR_REQUEST_FAILED when the printer refused it,
     // BAMBU_NETWORK_ERR_INVALID_RESULT for a malformed reply, or a connection failure when no
     // reply came) and its answer when it succeeded; `what` names the operation in the log.
     // Returns BAMBU_NETWORK_SUCCESS when it was sent; otherwise `done` never runs.
     int dispatch_file_command(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
-                              const CloudFileRoute& cloud_route, std::function<void(int, std::optional<nlohmann::json>)> done);
+                              std::function<void(int, std::optional<nlohmann::json>)> done);
+    // The same on the given session, waiting for the reply on this thread: the result and the answer.
+    std::pair<int, std::optional<nlohmann::json>> run_file_command(const std::string& dev_id, bool is_lan, const char* what,
+                                                                   const std::string& command, const nlohmann::json& fields);
 
-    // Runs one files.* command that changes dev_id's `gcodes` root on its live LAN session, which
-    // the Cloud has no route for. `callback` runs once, on the UI thread (the waiting worker when no
-    // queue is set), with read_file_change_reply's reading of the reply; also when it cannot be sent,
-    // with the error this returns.
+    // Runs one files.* command that changes dev_id's `gcodes` root, on the session that reaches it.
+    // `callback` runs once, on the UI thread (the waiting worker when no queue is set), with
+    // read_file_change_reply's reading of the reply; also when it cannot be sent, with the error this
+    // returns.
     int dispatch_file_change(const std::string& dev_id, const char* what, const std::string& command, const nlohmann::json& fields,
                              PrinterFileChangeFn callback);
 
-    // Publishes the files.* command `command` on dev_id's LAN session, its reply awaited under
-    // the device and `sequence_id` it is sent with. Returns route_send's result.
-    int send_file_command(const std::string& dev_id, const std::string& command, const nlohmann::json& fields,
+    // Publishes the files.* command `command` on dev_id's LAN session or the Cloud session, its reply
+    // awaited under the device and `sequence_id` it is sent with. Returns route_send's result.
+    int send_file_command(const std::string& dev_id, bool is_lan, const std::string& command, const nlohmann::json& fields,
                           std::string& sequence_id);
 
     // Reads the free space of dev_id's `gcodes` root with files.space, waiting for its LAN session
@@ -395,8 +405,39 @@ private:
     bool read_free_space(const std::string& dev_id, std::uint64_t& free_bytes, OnUpdateStatusFn update_fn,
                          WasCancelledFn cancel_fn);
 
+    // start_print without letting the printer go at its end.
+    int print_through_cloud(PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // start_sdcard_print, which also gives the sequence_id its command went out with.
+    int start_stored_file(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn,
+                          std::string& sequence_id);
+    // Has the manifest of a Cloud printer that is not the selected one, waiting for it a while.
+    void await_cloud_manifest(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // Ends what a job has kept of a Cloud printer that is not the selected one: its subscription and manifest.
+    void release_cloud_printer(const std::string& dev_id);
+    // Puts the job's file on a printer reached through the Cloud, under the name a LAN upload gives it:
+    // uploads it to the Cloud, has the printer download it, and waits until the printer says it has.
+    int store_through_cloud(const PrintParams& params, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // Has the account's Cloud session up and subscribed to dev_id's reports.
+    bool watch_cloud_printer(const std::string& dev_id, const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // What a Cloud printer's `gcodes` root holds under `name`; `known` is false when it did not say.
+    struct StoredFile
+    {
+        bool          known    = false;
+        bool          exists   = false;
+        std::uint64_t size     = 0;
+        double        modified = 0.; // the printer's time
+    };
+    StoredFile read_stored_file(const std::string& dev_id, const std::string& name);
+
+    // Waits until the session `live_session` returns is connected, cutting its reconnect backoff short.
+    static bool wait_for_session(const std::function<std::shared_ptr<OrcaMqttConnection>()>& live_session, std::chrono::seconds limit,
+                                 const OnUpdateStatusFn& update_fn, const WasCancelledFn& cancel_fn);
+    // What the account's Cloud session does as it connects and drops.
+    OrcaMqttConnection::StateHandler make_cloud_state_handler();
+
     // Shared with the threads that wait for a files.* reply, so a wait never holds `this`.
     std::shared_ptr<OrcaFileCommandReplies> m_file_replies;
+    std::unique_ptr<OrcaCloudFetchFrames>   m_cloud_fetches;
 
     OrcaCloudServiceAgent* get_orca_cloud_agent();
 

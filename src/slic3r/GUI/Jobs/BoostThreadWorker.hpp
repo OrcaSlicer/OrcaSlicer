@@ -140,18 +140,21 @@ public:
     ProgressIndicator * get_pri() { return m_progress.get(); }
     const ProgressIndicator * get_pri() const  { return m_progress.get(); }
 
+    // The worker thread calls these two, and the progress indicator is made of windows, which only
+    // the main thread may touch: macOS does not draw what another thread changes. They take the
+    // queue of the status updates, so the main thread applies all of them in the order they were made.
     void clear_percent() override
     {
-        if (m_progress) {
-            m_progress->clear_percent();
-        }
+        if (m_progress)
+            call_on_main_thread([this] { m_progress->clear_percent(); });
     }
 
     void show_error_info(const std::string &msg, int code, const std::string &description, const std::string &extra) override
     {
-        if (m_progress) {
-            m_progress->show_error_info(from_u8(msg), code, from_u8(description), from_u8(extra));
-        }
+        if (m_progress)
+            call_on_main_thread([this, msg, code, description, extra] {
+                m_progress->show_error_info(from_u8(msg), code, from_u8(description), from_u8(extra));
+            });
     }
 
     void process_events() override;
