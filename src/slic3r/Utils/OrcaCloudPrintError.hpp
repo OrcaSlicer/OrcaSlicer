@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace Slic3r {
 
@@ -17,23 +18,38 @@ namespace Slic3r {
 // any implementation-defined conversion from uint32_t to int.
 //
 // Format, emitted by encode() and accepted only in exactly this shape:
-//     orca-cloud-opcp:v1:code=<8 uppercase hex>;status=<1-3 decimal digits>
-// A payload with neither an error code nor an HTTP status is not a refusal.
+//     orca-cloud-opcp:v1:code=<8 uppercase hex>;status=<1-3 decimal digits>[;name=<is_name()>]
+// `name` is the Cloud's code word, such as PRINT_JOB_REPLACED. A payload with neither an error code
+// nor an HTTP status is not a refusal.
 namespace OrcaCloudPrintError {
 
 inline constexpr const char* MARKER = "orca-cloud-opcp:v1:";
 
 struct Payload
 {
-    uint32_t code        = 0;
-    unsigned http_status = 0;
+    uint32_t    code        = 0;
+    unsigned    http_status = 0;
+    std::string name;
 };
 
-inline std::string encode(uint32_t code, unsigned http_status)
+// Whether `text` has the form of the Cloud's code words: 1 to 64 upper-case letters, digits and
+// underscores.
+inline bool is_name(std::string_view text)
+{
+    if (text.empty() || text.size() > 64)
+        return false;
+    for (const char c : text)
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'))
+            return false;
+    return true;
+}
+
+inline std::string encode(uint32_t code, unsigned http_status, const std::string& name = {})
 {
     char code_text[9];
     std::snprintf(code_text, sizeof(code_text), "%08X", static_cast<unsigned>(code));
-    return std::string(MARKER) + "code=" + code_text + ";status=" + std::to_string(http_status);
+    return std::string(MARKER) + "code=" + code_text + ";status=" + std::to_string(http_status) +
+           (is_name(name) ? ";name=" + name : std::string());
 }
 
 // Strictly parses a marked payload. Anything that is not exactly the emitted format,
@@ -71,6 +87,15 @@ inline std::optional<Payload> parse(std::string_view info)
         return std::nullopt;
     info.remove_prefix(status_key.size());
 
+    std::string                name;
+    constexpr std::string_view name_key = ";name=";
+    if (const auto name_at = info.find(name_key); name_at != std::string_view::npos) {
+        if (!is_name(info.substr(name_at + name_key.size())))
+            return std::nullopt;
+        name = std::string(info.substr(name_at + name_key.size()));
+        info = info.substr(0, name_at);
+    }
+
     if (info.empty() || info.size() > 3)
         return std::nullopt;
     if (info.size() > 1 && info.front() == '0')
@@ -86,7 +111,7 @@ inline std::optional<Payload> parse(std::string_view info)
 
     if (code == 0 && http_status == 0)
         return std::nullopt;
-    return Payload{code, http_status};
+    return Payload{code, http_status, std::move(name)};
 }
 
 } // namespace OrcaCloudPrintError

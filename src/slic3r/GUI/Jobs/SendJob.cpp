@@ -10,6 +10,9 @@
 #include "slic3r/GUI/Plater.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/Utils/OrcaCloudPrintError.hpp"
 #include "slic3r/GUI/format.hpp"
 #include <slic3r/GUI/Jobs/PrintJob.hpp>
 #include <string>
@@ -253,10 +256,34 @@ void SendJob::process(Ctl &ctl)
 
     // Whether the agent described a failure itself, with a code and its own detail.
     bool error_info_reported = false;
+    // Filled by the agent's PrintingStageERROR update when OrcaCloud refused the job.
+    OrcaCloudPrintError::Payload cloud_error;
 
-    auto update_fn = [this, &ctl, &error_info_reported,
+    // An Orca printer selected through the Cloud gets the file as a print job does: by way of OrcaCloud.
+    DeviceManager* devices            = wxGetApp().getDeviceManager();
+    MachineObject* printer            = devices ? devices->get_my_machine(m_dev_id) : nullptr;
+    const bool     through_orca_cloud = printer && printer->is_opcp() && params.connection_type != "lan";
+
+    auto update_fn = [this, &ctl, &error_info_reported, &cloud_error, through_orca_cloud,
         &msg, &curr_percent, StagePercentPoint](int stage, int code, std::string info) {
-                        if (stage == SendingPrintJobStage::PrintingStageCreate) {
+                        if (stage == SendingPrintJobStage::PrintingStageERROR) {
+                            if (const auto marked = OrcaCloudPrintError::parse(info)) {
+                                error_info_reported = true;
+                                cloud_error         = *marked;
+                                return;
+                            }
+                        }
+
+                        if (through_orca_cloud && stage != SendingPrintJobStage::PrintingStageFinished) {
+                            if (stage == SendingPrintJobStage::PrintingStageWaiting)
+                                msg = cloud_print_fetch_text(code);
+                            else {
+                                msg = _u8L("Sending the file through OrcaCloud");
+                                if (stage == SendingPrintJobStage::PrintingStageUpload && !info.empty())
+                                    msg += format("(%s)", info);
+                            }
+                        }
+                        else if (stage == SendingPrintJobStage::PrintingStageCreate) {
                             if (this->connection_type == "lan") {
                                 msg = _u8L("Sending G-code file over LAN");
                             } else {
@@ -323,7 +350,10 @@ void SendJob::process(Ctl &ctl)
         };
 
 
-    if (params.connection_type != "lan") {
+    if (through_orca_cloud) {
+        ctl.update_status(curr_percent, _u8L("Sending the file through OrcaCloud"));
+        result = agent->start_send_gcode_to_sdcard(params, update_fn, cancel_fn, nullptr);
+    } else if (params.connection_type != "lan") {
         if (params.dev_ip.empty())
             params.comments = "no_ip";
         else if (this->cloud_print_only)
@@ -407,11 +437,25 @@ void SendJob::process(Ctl &ctl)
         else if (result == BAMBU_NETWORK_ERR_CANCELED) {
             msg_text = print_canceled_str;
         }
+        else if (result == BAMBU_NETWORK_ERR_FILE_OVER_SIZE && through_orca_cloud) {
+            msg_text = cloud_print_error_text(printer, 0, 413, "PAYLOAD_TOO_LARGE").utf8_string();
+        }
         else if (const std::string refusal = upload_refusal_message(result); !refusal.empty()) {
             msg_text = refusal;
         }
         else {
             msg_text = send_print_failed_str;
+        }
+
+        if (cloud_error.code != 0 || cloud_error.http_status != 0) {
+            // The error texts and the panel are GUI state.
+            ctl.call_on_main_thread([this, &cloud_error, &msg_text] {
+                DeviceManager* devices = wxGetApp().getDeviceManager();
+                msg_text = cloud_print_error_text(devices ? devices->get_my_machine(m_dev_id) : nullptr, cloud_error.code,
+                                                  cloud_error.http_status, cloud_error.name)
+                               .utf8_string();
+                m_plater->update_print_error_info(0, msg_text, "");
+            }).wait();
         }
 
         if (result != BAMBU_NETWORK_ERR_CANCELED) {

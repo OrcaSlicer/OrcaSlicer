@@ -190,10 +190,6 @@ public:
     int set_on_local_connect_fn(OnLocalConnectedFn fn);
     int set_on_local_message_fn(OnMessageFn fn);
     int set_on_relay_error_fn(OnRelayErrorFn fn);
-    // A Cloud print job the Cloud refused, forwarded to every Orca cloud service agent and
-    // remembered for one added later, so the UI can say why the job will not run.
-    using OnCloudJobErrorFn = std::function<void(const std::string& dev_id, const std::string& reason)>;
-    void set_on_cloud_job_error_fn(OnCloudJobErrorFn fn);
     int set_server_callback(OnServerErrFn fn);
     int send_message(std::string dev_id, std::string json_str, int qos, int flag);
     bool owns_agent(const std::string& expected_agent_id) const;
@@ -262,8 +258,6 @@ private:
         OnRelayErrorFn on_relay_error_fn = nullptr;
         QueueOnMainFn queue_on_main_fn = nullptr;
         OnServerErrFn on_server_err_fn = nullptr;
-        // Cloud-side: kept here so agents created or replaced later still receive it.
-        OnCloudJobErrorFn on_cloud_job_error_fn = nullptr;
     };
 
     struct DiscoveryEntry {
@@ -278,8 +272,6 @@ private:
 
     void apply_printer_callbacks(const std::shared_ptr<IPrinterAgent>& printer_agent,
                                  const PrinterCallbacks& callbacks);
-    // Hand the stored cloud job error callback to one agent, when it is one that takes it.
-    void apply_cloud_job_error_fn(ICloudServiceAgent& agent) const;
     void apply_discovery_callback(const std::string& agent_id, DiscoveryEntry& entry);
     static void stop_left_running(const std::weak_ptr<IPrinterAgent>& agent);
     void stop_discovery_entry(DiscoveryEntry& entry);

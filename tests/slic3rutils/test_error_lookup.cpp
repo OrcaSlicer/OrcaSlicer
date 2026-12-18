@@ -1208,6 +1208,10 @@ TEST_CASE("Cloud print errors use the separate legacy Cloud catalogue", "[ErrorL
 
     CHECK(cloud_print_error_text(nullptr, 0x8000400Cu, 403).utf8_string() == "legacy cloud dialog (code 8000-400C)");
     CHECK(cloud_print_error_text(nullptr, 0, 403).utf8_string() == "The Cloud print job was refused (HTTP 403).");
+    // A refusal the Cloud names is explained in words; a name without a text of its own keeps the status.
+    CHECK(cloud_print_error_text(nullptr, 0, 409, "PRINT_JOB_REPLACED").utf8_string().find("same name") != std::string::npos);
+    CHECK(cloud_print_error_text(nullptr, 0, 409, "PROJECT_FILE_UNSUPPORTED").utf8_string().find("Update OrcaSonar") != std::string::npos);
+    CHECK(cloud_print_error_text(nullptr, 0, 409, "SOMETHING_ELSE").utf8_string() == "The Cloud print job was refused (HTTP 409).");
 
     // The device/vendor lookup still reads only the current OPCP catalogue.
     HMSQuery query;
