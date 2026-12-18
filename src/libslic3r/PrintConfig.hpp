@@ -893,10 +893,6 @@ public:
     // (then the key is further prefixed with the "filament_" prefix).
     const std::vector<std::string>& extruder_retract_keys() const { return m_extruder_retract_keys; }
 
-    // BBS
-    const std::vector<std::string>& filament_option_keys() const { return m_filament_option_keys; }
-    const std::vector<std::string>& filament_retract_keys() const { return m_filament_retract_keys; }
-
 private:
     void init_common_params();
     void init_fff_params();
@@ -905,12 +901,6 @@ private:
 
     std::vector<std::string>    m_extruder_option_keys;
     std::vector<std::string>    m_extruder_retract_keys;
-
-    // BBS
-    void init_filament_option_keys();
-
-    std::vector<std::string>    m_filament_option_keys;
-    std::vector<std::string>    m_filament_retract_keys;
 };
 
 // The one and only global definition of SLic3r configuration options.
@@ -973,11 +963,25 @@ public:
     //return the changed param set
     t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
 
+    // Orca: resize every per-N vector option to exactly the length its cardinality implies.
+    // Called at the slicer boundary (after variant expansion) so all counts are final.
+    void                enforce_cardinality();
+
+    // Size the empty options the variant expansion reads through get_at() before it runs. Touches only
+    // empty options, so a config that has none is unchanged.
+    void                size_empty_expansion_inputs();
+
+    // Give the flush matrix and the flush multiplier the shape the slice reads them with: one filaments x filaments
+    // block per nozzle and one multiplier per nozzle. A single-filament config is left alone unless the matrix has
+    // fewer cells than nozzles, since it purges nothing. Returns the keys it rewrote.
+    t_config_option_keys size_flush_volumes_matrix();
+
+    // Orca: load-time subset of enforce_cardinality - sizes only the plain per-filament options (their count is
+    // known before variant expansion). Called from Preset::normalize at preset load.
+    void                enforce_per_filament_cardinality();
+
     size_t              get_parameter_size(const std::string& param_name, size_t extruder_nums);
     void                set_num_extruders(unsigned int num_extruders);
-
-    // BBS
-    void                set_num_filaments(unsigned int num_filaments);
 
     //BBS
     // Validate the PrintConfig. Returns an empty string on success, otherwise an error message is returned.
@@ -1076,6 +1080,12 @@ void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<cons
 // Orca: sizes the per-slot mixed-colour metadata options to new_slot_count, keeping the first
 // old_slot_count values; an option the config lacks is created.
 void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_count, size_t new_slot_count);
+
+// Size flush_volumes_matrix to num_filaments^2 cells per nozzle, flush_volumes_vector to two values per
+// filament and flush_multiplier to one per nozzle, keeping the cells the old layout had for the pairs and
+// nozzles it shares with the new one; a new cell is the sum of the pair's per-filament flush volumes.
+// to_delete_filament_id is the slot the old layout had and the new one lacks, or size_t(-1) for none.
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1));
 
 extern void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride = 1);
 extern void compute_filament_override_value(const std::string& opt_key, const ConfigOption *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig& new_full_config,
@@ -1639,6 +1649,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsOrPercentsNullable, top_surface_volumetric_flow))
     //BBS
     ((ConfigOptionBoolsNullable,            enable_overhang_speed))
+    ((ConfigOptionBoolsNullable,            allow_overhang_speedup))
+    ((ConfigOptionFloatsOrPercentsNullable, overhang_0_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_1_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_2_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_3_4_speed))
@@ -2646,10 +2658,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
-// no concrete assignment.
+// and return ids are 0-based. Returns -1 while the slicer's automatic grouping
+// has no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool filament_map_assigns_tools, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2842,8 +2854,22 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
+// Whether a filament whose filament_printable value is printable may print on an extruder (0-based). The value
+// has one bit per extruder, and one with no bit past the second, such as the default 3, leaves every extruder past
+// the second printable.
+bool filament_printable_on_extruder(int printable, int extruder_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+// The extruder (1-based) filament_map gives a filament (1-based, with an entry in filament_map), where in the automatic
+// modes a filament on an extruder its filament_printable bars starts on one it allows, of the same nozzle diameter if
+// there is one.
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
+// filament_map with starting_extruder_for_filament() for each filament.
+std::vector<int> starting_filament_map(const PrintConfig& config);
+
+// The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
+// (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);
+
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {

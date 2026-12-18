@@ -4,8 +4,11 @@
 #include "libslic3r/ExPolygon.hpp"
 #include "FillBase.hpp"
 #include <utility>
+#include <vector>
+#include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/libslic3r.h"
 
 namespace Slic3r { class Point; }
 
@@ -49,6 +52,12 @@ protected:
 private:
     ThickPolylines cut_at_holes(ThickPolylines &&loops, const ExPolygon &region, SurfaceFillOrder fill_order) const;
 };
+
+// Orca: the outline concentric loops step in from, squared and without notches, and their spacing fitted to it (docs/HLSD/concentric-fill.md).
+ExPolygons concentric_outline(const ExPolygons &surface, coord_t width);
+coord_t    concentric_spacing(const ExPolygons &outline, coord_t spacing);
+// Orca: the loops of a solid surface by inset, Arachne's where no others fit it better.
+std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height);
 
 } // namespace Slic3r
 
