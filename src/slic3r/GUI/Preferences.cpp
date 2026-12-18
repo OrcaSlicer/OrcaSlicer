@@ -1891,7 +1891,6 @@ PreferencesDialog::PreferencesDialog(wxWindow *parent, wxWindowID id, const wxSt
     : DPIDialog(parent, id, _L("Preferences"), pos, size, style)
 {
     SetBackgroundColour(*wxWHITE);
-    SetMinSize(DESIGN_WINDOW_SIZE);
     create();
     wxGetApp().UpdateDlgDarkUI(this);
 }
@@ -1943,18 +1942,10 @@ void PreferencesDialog::create()
     Layout();
     Fit();
 
-    // At high UI scaling on a small screen the dialog can be taller than the screen, which puts its title
-    // bar off-screen. The pages scroll, so let fit_in_display() shrink it: an axis that doesn't fit becomes
-    // 4/5 of the work area, and the minimum size has to allow that.
-    const wxRect work_area = wxDisplay(GetParent() ? GetParent() : static_cast<wxWindow*>(this)).GetClientArea();
-    wxSize       min_size  = GetMinSize();
-    if (GetSize().x > work_area.width)
-        min_size.x = std::min(min_size.x, work_area.width * 4 / 5);
-    if (GetSize().y > work_area.height)
-        min_size.y = std::min(min_size.y, work_area.height * 4 / 5);
-    SetMinSize(min_size);
-    fit_in_display(*this, GetSize());
-
+    // Shrink the dialog when it doesn't fit the screen (high UI scaling on a small display).
+    // The pages scroll vertically, so nothing is lost.
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
     CenterOnParent();
     clamp_to_work_area(*this);
 }
@@ -2025,6 +2016,9 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
     event.SetInt(sel);
     event.SetEventObject(m_pref_tabs);
     m_pref_tabs->GetEventHandler()->ProcessEvent(event);
+
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
 
     Refresh();
 }
