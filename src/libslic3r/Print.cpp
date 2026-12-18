@@ -5269,7 +5269,8 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     // A filament's line widths come from the diameter nozzle_diameter_for_filament() gives it before grouping, so
     // grouping may only move it to a tool with a nozzle of that diameter.
     const std::shared_ptr<const MachineTopology> topology = this->topology();
-    const bool keeps_diameter = this->filament_map_assigns_tools() && !topology->nozzles.empty();
+    const bool assigns_tools  = this->filament_map_assigns_tools();
+    const bool keeps_diameter = assigns_tools && !topology->nozzles.empty();
     auto tool_has_diameter = [&topology](int tool, double diameter) {
         return std::any_of(topology->nozzles.begin(), topology->nozzles.end(), [tool, diameter](const MachineTopology::Nozzle &nozzle) {
             return nozzle.tool == tool && is_approx(nozzle.diameter, diameter);
@@ -5288,7 +5289,7 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     // get_at() clamps. A filament barred from every extruder keeps its first limit only.
     auto get_unprintable_extruder_ids = [&](unsigned int filament_idx) {
         const int    status   = m_config.filament_printable.get_at(filament_idx);
-        const double diameter = keeps_diameter ? this->filament_nozzle(int(filament_idx) + 1).diameter : 0.;
+        const double diameter = keeps_diameter ? nozzle_diameter_for_filament(m_config, int(filament_idx) + 1, assigns_tools) : 0.;
         auto barred_extruders = [&](bool by_diameter) {
             std::vector<int> barred;
             for (int i = 0; i < extruder_num; ++i)
