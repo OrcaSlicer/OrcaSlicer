@@ -406,16 +406,19 @@ TEST_CASE("Filament-saving grouping puts a support interface filament on the Bow
 
 TEST_CASE("Filament-saving grouping keeps a support-only filament on the Bowden extruder", "[ToolOrdering]")
 {
-    // Filaments 1 and 2 print the objects and filament 3 only the support interface. In each case the
-    // least-flush grouping leaves more filaments on the non-master extruder.
-    const int master_extruder_id = GENERATE(1, 2);
-    CAPTURE(master_extruder_id);
+    // Filaments 1 and 2 print the objects and filament 3 only the support interface, or only the ironing of
+    // it. In each case the least-flush grouping leaves more filaments on the non-master extruder.
+    const int  master_extruder_id = GENERATE(1, 2);
+    const bool ironing            = GENERATE(false, true);
+    CAPTURE(master_extruder_id, ironing);
     const double model_change   = master_extruder_id == 1 ? 300. : 20.;
     const double support_change = master_extruder_id == 1 ? 20. : 300.;
     DynamicPrintConfig config = bowden_second_extruder_config(master_extruder_id, {"#FFFFFF", "#000000", "#808080"},
         [&](int from, int to) { return from < 2 && to < 2 ? model_change : support_change; });
     config.option<ConfigOptionInt>("support_filament", true)->value = 1;
-    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 3;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = ironing ? 1 : 3;
+    config.option<ConfigOptionBool>("support_ironing", true)->value = ironing;
+    config.option<ConfigOptionInt>("support_ironing_filament", true)->value = ironing ? 3 : 0;
 
     auto result = group_for_flush(cubes_printed_with({1, 2}), config, {0, 1, 2});
 

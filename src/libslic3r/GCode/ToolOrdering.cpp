@@ -1688,7 +1688,8 @@ static std::vector<FilamentUsageType> get_filament_usage_types(const Print& prin
     for (const PrintObject* obj : print.objects()) {
         for (unsigned int f : expand_mixed_filaments(obj->object_extruders(), is_mixed, comp_strs))
             model_filaments.insert((int)f);
-        for (int f : expand_mixed_filament_ids({obj->config().support_filament.value, obj->config().support_interface_filament.value},
+        for (int f : expand_mixed_filament_ids({obj->config().support_filament.value, obj->config().support_interface_filament.value,
+                                                obj->config().support_ironing ? obj->config().support_ironing_filament.value : 0},
                                                print.config()))
             support_filaments.insert(f - 1);
     }
