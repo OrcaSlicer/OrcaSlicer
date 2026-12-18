@@ -1,6 +1,5 @@
 #include "FilamentGroupButton.hpp"
 
-#include <algorithm>
 #include <utility>
 
 #include <wx/colour.h>
@@ -10,6 +9,7 @@
 #include "FilamentGroupPopup.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MainFrame.hpp"
 #include "PartPlate.hpp"
 #include "Plater.hpp"
 #include "Widgets/StateColor.hpp"
@@ -65,11 +65,9 @@ FilamentGroupButton::FilamentGroupButton(wxWindow* parent, std::function<bool()>
     SetCornerRadius(FromDIP(12));
     SetPaddingSize(wxSize(FromDIP(12), FromDIP(5)));
     SetCanFocus(false);
-    SetIconPinned(true);
     SetIconSpacing(FromDIP(6));
 
     m_popup = new FilamentGroupPopup(this);
-    fit_width();
     update_label();
     // update_visibility() shows it for printers that use filament grouping.
     Hide();
@@ -87,7 +85,7 @@ FilamentGroupButton::FilamentGroupButton(wxWindow* parent, std::function<bool()>
         SetPaddingSize(wxSize(FromDIP(12), FromDIP(5)));
         SetIconSpacing(FromDIP(6));
         Rescale();
-        fit_width();
+        update_label();
         event.Skip();
     });
 }
@@ -137,8 +135,14 @@ void FilamentGroupButton::on_click(wxCommandEvent&)
 void FilamentGroupButton::on_update_ui(wxUpdateUIEvent& event)
 {
     // The mode also changes from the plate's grouping dialog, the popup and switching plates.
-    if (IsShown() && current_mode() != m_mode)
+    if (IsShown() && current_mode() != m_mode) {
         update_label();
+        // The button fits its label, so the top bar lays out again, as it does when the slice and print buttons' labels change.
+        if (MainFrame* frame = wxGetApp().mainframe) {
+            frame->Layout();
+            frame->fit_tab_labels();
+        }
+    }
     event.Skip();
 }
 
@@ -148,23 +152,12 @@ void FilamentGroupButton::update_label()
     SetLabel(m_compact ? wxString() : mode_label(m_mode));
     // The tooltip names the full mode, which also names the icon-only button for screen readers.
     SetToolTip(mode_name(m_mode));
-    // Every mode label gets the same width, so the top bar does not move when the mode changes.
-    SetMinSize(wxSize(m_compact ? 0 : m_full_width, FromDIP(24)));
+    SetMinSize(wxSize(0, FromDIP(24)));
+    // Button measures an icon and a label without the gap it draws between them, which would leave the label
+    // short of its right padding.
+    if (!m_compact)
+        SetMinSize(wxSize(GetMinSize().GetWidth() + FromDIP(6), FromDIP(24)));
     InvalidateBestSize();
-}
-
-void FilamentGroupButton::fit_width()
-{
-    m_full_width = 0;
-    for (FilamentMapMode mode : {fmmAutoForFlush, fmmAutoForMatch, fmmManual}) {
-        SetLabel(mode_label(mode));
-        SetMinSize(wxSize(0, FromDIP(24)));
-        m_full_width = std::max(m_full_width, GetMinSize().GetWidth());
-    }
-    // Button measures an icon and a label without the gap it draws between them, which would leave the
-    // longest label short of its right padding.
-    m_full_width += FromDIP(6);
-    update_label();
 }
 
 }} // namespace Slic3r::GUI

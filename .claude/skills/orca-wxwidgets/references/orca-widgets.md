@@ -339,10 +339,6 @@ Behaviour (`Button::mouseDown`, `Button::mouseReleased`, `Button::keyDownUp`):
   the tooltip on a disabled button by watching the parent's motion — MSW only (elsewhere a no-op).
 - `SetIndicator(bool)` draws a small dot after the label (TabCtrl uses it); `SetVertical`, `SetCenter`,
   `SetPaddingSize`, `SetIconSpacing`, `SetTextColor(StateColor)`, `SetIcon(name | wxBitmap)`.
-- `SetIconPinned(true)` keeps the icon at the left padding and centres the label in the space right of it, for a
-  horizontal button with an icon and a label that is wider than its content (a fixed width that fits its longest
-  label); otherwise the content is laid out as without it. `SetCenter(false)` instead draws from the left edge with
-  no padding.
 - `Rescale()` re-rasterises a **named** icon (one set from a `wxBitmap` has no source and stays as is), re-measures and
   re-runs `SetStyle` with the stored style/type.
 

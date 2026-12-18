@@ -370,6 +370,10 @@ void FilamentGroupPopup::OnRadioBtn(int idx)
         plater_ref->update();
         UpdateButtonStatus(m_mode);
     }
+    // Orca: a popup opened from FilamentGroupButton closes once a mode is chosen. Deferred, as this runs in a
+    // mouse handler of one of its own controls.
+    if (!m_close_on_leave)
+        CallAfter([this] { if (IsShown()) Dismiss(); });
 }
 
 void FilamentGroupPopup::OnTimer(wxTimerEvent &event)
