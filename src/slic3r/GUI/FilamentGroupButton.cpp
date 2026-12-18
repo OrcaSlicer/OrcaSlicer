@@ -50,7 +50,7 @@ static FilamentMapMode current_mode()
 }
 
 FilamentGroupButton::FilamentGroupButton(wxWindow* parent, std::function<bool()> is_slice_all)
-    : Button(parent, wxEmptyString, "switch_filament_maps", 0, 16)
+    : Button(parent, wxEmptyString, "filament_group_button", 0, 16)
     , m_is_slice_all(std::move(is_slice_all))
 {
     // The colours of the slice and print buttons next to it (SideButton).
