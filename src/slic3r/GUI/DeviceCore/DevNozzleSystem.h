@@ -8,6 +8,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 #include <string>
+#include <utility>
 #include <vector>
 #include <optional>
 #include <wx/string.h>
@@ -29,6 +30,7 @@ namespace Slic3r
     // Previous definitions
    class MachineObject;
    class DevNozzleRack;
+using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
 
    struct DevNozzle
    {
@@ -91,6 +93,19 @@ namespace Slic3r
        bool IsUnknown() const;
 
        void SetOnRack(bool on_rack) { m_on_rack = on_rack; }
+
+       // H3C_DATA_LAYER: direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
+       enum class NozzleTempStatus : int { Idle = 0, Heating = 1, Keeping = 2, Cooling = 3 };
+       std::optional<int> GetAddrId() const { return m_addr_id; }
+       bool IsToolConnected() const { return m_hc_state; }
+       int  GetCurrentTemp() const { return m_current_temp; }
+       int  GetTargetTemp() const { return m_target_temp; }
+       std::optional<NozzleTempStatus> GetRackNozzleTempStatus() const { return m_temp_status; }
+       bool HasFilamentAtNozzleInlet() const { return m_has_filament_in_nozzle; }
+       std::optional<DevAmsSlotId> GetSlotNowId() const { return m_slot_now; }
+       std::vector<int> GetBindAms() const { return m_bind_ams; }
+       bool IsInBindAms(int ams_id) const { for (int id : m_bind_ams) { if (id == ams_id) return true; } return false; }
+       int  GetSwitchCount() const { return m_nozzle_switch_count; }
        void SetStatus(int stat) { m_stat = stat; }
 
    private:
@@ -107,6 +122,17 @@ namespace Slic3r
 
        std::weak_ptr<DevNozzleRack> m_nozzle_rack; // weak pointer to the nozzle rack
        int m_nozzle_print_time{0};
+
+       // H3C_DATA_LAYER
+       std::optional<int> m_addr_id;            // rack address 0..8 (H3C), also set on the mounted nozzle
+       bool m_hc_state = true;                  // "hc" bit per addr: tool connected
+       int  m_current_temp = -1;                // "temp" bits 0-15
+       int  m_target_temp  = -1;                // "temp" bits 16-31
+       std::optional<NozzleTempStatus> m_temp_status; // "stat" bits 3-4 (direct-connected rack only)
+       bool m_has_filament_in_nozzle = false;   // "stat" bit 5 or bits 6-8
+       std::optional<DevAmsSlotId> m_slot_now;  // "snow": low byte slot, high byte ams id, 0xff = none
+       std::vector<int> m_bind_ams;             // "bind_ams"
+       int  m_nozzle_switch_count = -1;         // "c_t"
    };
 
    class DevNozzleSystem
@@ -155,6 +181,11 @@ namespace Slic3r
        bool  HasUnknownNozzles() const;   // any extruder or rack nozzle of unknown state
 
        /* reading */
+        // H3C_DATA_LAYER: lookups for the direct-connected rack (H3C)
+        std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
+        std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
+        std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
+
        int GetReadingIdx() const { return m_reading_idx; }
        int GetReadingCount() const { return m_reading_count; }
 

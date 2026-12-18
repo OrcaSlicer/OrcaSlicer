@@ -34,15 +34,27 @@
 #include <unordered_set>
 #include <wx/colour.h>
 #include <vector>
+#include <wx/dcclient.h>
 #include <wx/event.h>
+#include <wx/font.h>
 #include <wx/image.h>
 #include <utility>
+#include <wx/peninfobase.h>
 #include <wx/string.h>
 #include <wx/gdicmn.h>
 #include <wx/panel.h>
 #include <wx/sizer.h>
 #include <wx/simplebook.h>
 #include <wx/anybutton.h>
+#include <wx/dcgraph.h>  // H3C_NATIVE
+#include <wx/dcmemory.h> // H3C_NATIVE
+#include <algorithm>     // H3C_NATIVE
+#include <optional>      // H3C_NATIVE
+#include <cmath>         // H3C_FILA
+#include <sstream>       // H3C_FILA
+#include <wx/control.h>  // H3C_FILA
+#include "slic3r/GUI/DeviceManager.hpp"            // H3C_FILA
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"   // H3C_FILA
 
 #define WX_DIP_SIZE_18 wxSize(FromDIP(18), FromDIP(18))
 #define WX_DIP_SIZE_46 wxSize(FromDIP(46), FromDIP(46))
@@ -113,6 +125,7 @@ void wgtDeviceNozzleRack::CreateGui()
     m_rack_area = new wgtDeviceNozzleRackArea(this);
 
     wxPanel* separator = new wxPanel(this);
+    m_separator = separator; // H3C_NATIVE
     separator->SetMaxSize(wxSize(FromDIP(1), -1));
     separator->SetMinSize(wxSize(FromDIP(1), -1));
     separator->SetBackgroundColour(WGT_GREY300);
@@ -122,6 +135,9 @@ void wgtDeviceNozzleRack::CreateGui()
     main_sizer->Add(m_toolhead_panel, 0, wxEXPAND);
     main_sizer->Add(separator, 0, wxEXPAND);
     main_sizer->Add(m_rack_area, 0, wxEXPAND);
+    m_direct_panel = new wgtDeviceNozzleRackDirect(this); // H3C_NATIVE
+    m_direct_panel->Show(false);
+    main_sizer->Add(m_direct_panel, 0, wxEXPAND);
     main_sizer->AddStretchSpacer();
 
     SetSizer(main_sizer);
@@ -140,6 +156,23 @@ void wgtDeviceNozzleRack::UpdateRackInfo(std::shared_ptr<DevNozzleRack> rack)
     m_nozzle_rack = rack;
     if (m_nozzle_rack.expired()) { return; }
 
+    // H3C_NATIVE: a direct-connected rack (H3C) gets the 9-position Hotends view instead
+    const bool direct_rack = rack->IsDirectConnectedRack();
+    if (m_direct_panel && m_direct_panel->IsShown() != direct_rack)
+    {
+        m_toolhead_panel->Show(!direct_rack);
+        if (m_separator) { m_separator->Show(!direct_rack); }
+        m_rack_area->Show(!direct_rack);
+        m_direct_panel->Show(direct_rack);
+        Layout();
+        if (GetParent()) { GetParent()->Layout(); }
+    }
+    if (direct_rack)
+    {
+        m_direct_panel->UpdateRackInfo(rack);
+        return;
+    }
+
     DevNozzleSystem* nozzle_system = m_nozzle_rack.lock()->GetNozzleSystem();
     if (nozzle_system)
     {
@@ -152,7 +185,776 @@ void wgtDeviceNozzleRack::Rescale()
 {
     m_toolhead_panel->Rescale();
     m_rack_area->Rescale();
+    if (m_direct_panel) { m_direct_panel->Rescale(); } // H3C_NATIVE
     Layout();
+}
+
+// ---------------------------------------------------------------------------
+// H3C_NATIVE: Hotends view for a direct-connected rack (H3C)
+// ---------------------------------------------------------------------------
+// Studio nozzle_flow_short_name
+static wxString s_h3c_flow_short_name(NozzleFlowType flow_type)
+{
+    switch (flow_type) {
+    case NozzleFlowType::S_FLOW: return "Std";
+    case NozzleFlowType::H_FLOW: return "HF";
+    case NozzleFlowType::U_FLOW: return "UHF";
+    case NozzleFlowType::E_FLOW: return "E3D HF";
+    default: return wxEmptyString;
+    }
+}
+
+// Studio ResolveTempTrend: the rack's own temperature status first, then target vs current
+static int s_h3c_temp_trend(const DevNozzle& nozzle)
+{
+    if (auto status = nozzle.GetRackNozzleTempStatus()) {
+        if (*status == DevNozzle::NozzleTempStatus::Heating) return 1;
+        if (*status == DevNozzle::NozzleTempStatus::Cooling) return 2;
+        return 0;
+    }
+    const int target  = nozzle.GetTargetTemp();
+    const int current = nozzle.GetCurrentTemp();
+    if (target > current) return 1;
+    if (current > target && target > 0) return 2;
+    return 0;
+}
+
+static wxColour s_h3c_fila_colour(const std::string& hex, const wxColour& fallback)
+{
+    if (hex.size() < 6) return fallback;
+    wxColour clr("#" + hex.substr(0, 6));
+    return clr.IsOk() ? clr : fallback;
+}
+
+wgtDeviceNozzleRackDirect::wgtDeviceNozzleRackDirect(wxWindow* parent)
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxFULL_REPAINT_ON_RESIZE)
+{
+    SetBackgroundStyle(wxBG_STYLE_PAINT);
+    SetBackgroundColour(*wxWHITE);
+
+    m_btn_read_all = new Button(this, _L("Read All"));
+    m_btn_read_all->SetFont(Label::Body_12);
+    m_btn_read_all->SetBackgroundColor(s_button_style_gray());
+    m_btn_read_all->SetBackgroundColour(*wxWHITE);
+    m_btn_read_all->Bind(wxEVT_BUTTON, &wgtDeviceNozzleRackDirect::OnBtnReadAll, this);
+
+    // H3C_P5C: rack Lift / Center / Lower (Studio wgtHotendRackControl)
+    auto make_rack_btn = [this](const wxString& label, int action) {
+        Button* btn = new Button(this, label);
+        btn->SetFont(Label::Body_12);
+        btn->SetBackgroundColor(s_button_style_gray());
+        btn->SetBackgroundColour(*wxWHITE);
+        btn->EnableTooltipEvenDisabled();
+        btn->Enable(false);
+        btn->Bind(wxEVT_BUTTON, [this, action](wxCommandEvent&) { OnBtnRackMove(action); });
+        return btn;
+    };
+    m_btn_rack_lift   = make_rack_btn(_L("Lift"), 1);
+    m_btn_rack_center = make_rack_btn(_L("Center"), 0);
+    m_btn_rack_lower  = make_rack_btn(_L("Lower"), 2);
+    wxStaticText* rack_label = new wxStaticText(this, wxID_ANY, _L("Rack"));
+    rack_label->SetFont(Label::Body_12);
+    rack_label->SetForegroundColour(wxColour("#6B6B6B"));
+
+    wxBoxSizer* top_sizer = new wxBoxSizer(wxHORIZONTAL);
+    top_sizer->Add(rack_label, 0, wxLEFT | wxTOP | wxALIGN_CENTER_VERTICAL, FromDIP(10));
+    top_sizer->Add(m_btn_rack_lift, 0, wxLEFT | wxTOP, FromDIP(8));
+    top_sizer->Add(m_btn_rack_center, 0, wxLEFT | wxTOP, FromDIP(6));
+    top_sizer->Add(m_btn_rack_lower, 0, wxLEFT | wxTOP, FromDIP(6));
+    top_sizer->AddStretchSpacer();
+    top_sizer->Add(m_btn_read_all, 0, wxRIGHT | wxTOP, FromDIP(10));
+
+    wxBoxSizer* main_sizer = new wxBoxSizer(wxVERTICAL);
+    main_sizer->Add(top_sizer, 0, wxEXPAND);
+    main_sizer->AddStretchSpacer();
+    SetSizer(main_sizer);
+
+    SetMinSize(WX_DIP_SIZE(586, 212));
+    SetMaxSize(WX_DIP_SIZE(586, 212));
+    SetSize(WX_DIP_SIZE(586, 212));
+
+    Bind(wxEVT_PAINT, &wgtDeviceNozzleRackDirect::OnPaint, this);
+    Bind(wxEVT_LEFT_UP, &wgtDeviceNozzleRackDirect::OnLeftUp, this);
+}
+
+void wgtDeviceNozzleRackDirect::UpdateRackInfo(std::shared_ptr<DevNozzleRack> rack)
+{
+    m_rack = rack;
+    UpdateRackButtons(rack); // H3C_P5C
+
+    std::vector<CardInfo> cards;
+    DevNozzleSystem* nozzle_system = rack ? rack->GetNozzleSystem() : nullptr;
+    if (nozzle_system) {
+        const int count = std::max(0, std::min(rack->GetTotalRackNozzleCount(), 12));
+        const std::optional<int> mounted_addr = nozzle_system->GetMountedNozzleAddrId(MAIN_EXTRUDER_ID);
+        for (int addr = 0; addr < count; ++addr) {
+            CardInfo card;
+            card.mounted = mounted_addr.has_value() && *mounted_addr == addr;
+            if (const auto nozzle = nozzle_system->GetNozzleByAddrId(addr)) {
+                card.valid        = !nozzle->IsEmpty();
+                card.tool         = nozzle->IsToolConnected();
+                card.cur          = nozzle->GetCurrentTemp();
+                card.tgt          = nozzle->GetTargetTemp();
+                card.trend        = s_h3c_temp_trend(*nozzle);
+                card.diameter     = nozzle->GetNozzleDiameter() > 0 ? nozzle->GetNozzleDiameterStr() : wxString();
+                card.flow         = s_h3c_flow_short_name(nozzle->GetNozzleFlowType());
+                card.color        = nozzle->GetFilamentColor();
+                card.has_filament = nozzle->HasFilamentAtNozzleInlet();
+            }
+            cards.push_back(card);
+        }
+    }
+
+    if (cards != m_cards) {
+        m_cards = std::move(cards);
+        Refresh();
+    }
+}
+
+void wgtDeviceNozzleRackDirect::Rescale()
+{
+    m_btn_read_all->Rescale();
+    for (Button* btn : {m_btn_rack_lift, m_btn_rack_center, m_btn_rack_lower}) { if (btn) btn->Rescale(); } // H3C_P5C
+    SetMinSize(WX_DIP_SIZE(586, 212));
+    SetMaxSize(WX_DIP_SIZE(586, 212));
+    Layout();
+    Refresh();
+}
+
+void wgtDeviceNozzleRackDirect::OnPaint(wxPaintEvent& WXUNUSED(evt))
+{
+    wxPaintDC pdc(this);
+    const wxSize size = GetClientSize();
+    if (size.x <= 0 || size.y <= 0) return;
+
+    // Same pattern as AMSItem: draw anti-aliased into a bitmap, then blit it.
+    wxBitmap   bmp(size.x, size.y);
+    wxMemoryDC memdc(bmp);
+    memdc.SetBackground(wxBrush(GetBackgroundColour()));
+    memdc.Clear();
+    {
+        wxGCDC dc(memdc);
+        Render(dc);
+    }
+    pdc.Blit(0, 0, size.x, size.y, &memdc, 0, 0);
+    memdc.SelectObject(wxNullBitmap);
+}
+
+void wgtDeviceNozzleRackDirect::Render(wxDC& dc)
+{
+    m_menu_rects.clear();
+
+    const int pitch = FromDIP(62);
+    const int card_w = FromDIP(56);
+    const int card_h = FromDIP(150);
+    const int top = FromDIP(44);
+
+    const int count = (int) m_cards.size();
+    if (count == 0) {
+        dc.SetFont(Label::Body_13);
+        dc.SetTextForeground(wxColour("#999999"));
+        const wxString msg = _L("Waiting for hotend information from the printer");
+        const wxSize   ts  = dc.GetTextExtent(msg);
+        dc.DrawText(msg, (GetClientSize().x - ts.x) / 2, top + (card_h - ts.y) / 2);
+        return;
+    }
+
+    const int total = (count - 1) * pitch + card_w;
+    const int x0    = std::max(FromDIP(8), (GetClientSize().x - total) / 2);
+    for (int idx = 0; idx < count; ++idx) {
+        DrawCard(dc, wxRect(x0 + idx * pitch, top, card_w, card_h), idx + 1, m_cards[idx]);
+    }
+}
+
+void wgtDeviceNozzleRackDirect::DrawCard(wxDC& dc, const wxRect& rc, int pos, const CardInfo& c)
+{
+    const bool     dark      = wxGetApp().dark_mode();
+    const bool     has_tool  = c.valid && (c.tool || c.mounted);
+    const wxColour card_bg   = dark ? wxColour("#2D2D31") : (c.mounted ? wxColour("#F2F2F2") : wxColour("#F7F7F7"));
+    const wxColour text_clr  = dark ? wxColour("#EFEFF0") : wxColour("#262E30");
+    const wxColour muted_clr("#999999");
+    const wxColour pill_bg   = dark ? wxColour("#3E3E45") : wxColour("#E9E9E9");
+    const wxColour heat_clr("#F59A23");
+    const wxColour cool_clr("#2F7CF6");
+    const wxColour hollow_clr("#C8C8C8");
+    const wxColour empty_clr("#BDBDBD");
+
+    auto draw_centered = [&dc, &rc](const wxString& text, int y) {
+        const wxSize ts = dc.GetTextExtent(text);
+        dc.DrawText(text, rc.x + (rc.width - ts.x) / 2, y);
+        return ts.y;
+    };
+
+    // card
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(card_bg));
+    dc.DrawRoundedRectangle(rc, FromDIP(4));
+
+    // header: position number in a pill, then the menu dots
+    dc.SetFont(Label::Body_10);
+    const wxString num = wxString::Format("%d", pos);
+    const wxSize   ns  = dc.GetTextExtent(num);
+    const wxRect   pill(rc.x + FromDIP(5), rc.y + FromDIP(5), std::max(FromDIP(15), ns.x + FromDIP(6)), ns.y + FromDIP(2));
+    dc.SetBrush(wxBrush(pill_bg));
+    dc.DrawRoundedRectangle(pill, pill.height / 2.0);
+    dc.SetTextForeground(text_clr);
+    dc.DrawText(num, pill.x + (pill.width - ns.x) / 2, pill.y + (pill.height - ns.y) / 2);
+
+    dc.SetBrush(wxBrush(muted_clr));
+    const int dot_y = pill.y + pill.height / 2;
+    for (int k = 0; k < 3; ++k) {
+        dc.DrawCircle(rc.GetRight() - FromDIP(7) - k * FromDIP(4), dot_y, std::max(1, FromDIP(1)));
+    }
+    m_menu_rects.push_back(wxRect(rc.GetRight() - FromDIP(20), rc.y, FromDIP(20), pill.GetBottom() - rc.y + FromDIP(4)));
+
+    // temperature: current (coloured by trend) over "/target C"
+    int y = pill.GetBottom() + FromDIP(8);
+    if (c.mounted) {
+        dc.SetFont(Label::Body_12);
+        dc.SetTextForeground(muted_clr);
+        y += FromDIP(6);
+        y += draw_centered(_L("Taken"), y);
+        dc.SetFont(Label::Body_10);
+        y += dc.GetTextExtent("0").y;
+    } else if (has_tool && c.cur >= 0) {
+        wxString cur = wxString::Format("%d", c.cur);
+        wxColour cur_clr = text_clr;
+        if (c.trend == 1) { cur += wxString::FromUTF8(" \xE2\x86\x91"); cur_clr = heat_clr; }
+        if (c.trend == 2) { cur += wxString::FromUTF8(" \xE2\x86\x93"); cur_clr = cool_clr; }
+        dc.SetFont(Label::Head_15);
+        dc.SetTextForeground(cur_clr);
+        y += draw_centered(cur, y);
+        dc.SetFont(Label::Body_10);
+        dc.SetTextForeground(muted_clr);
+        y += draw_centered(wxString::Format("/%d", std::max(0, c.tgt)) + wxString::FromUTF8("\xE2\x84\x83"), y);
+    } else {
+        dc.SetFont(Label::Head_15);
+        dc.SetTextForeground(muted_clr);
+        y += draw_centered("--", y);
+        dc.SetFont(Label::Body_10);
+        y += dc.GetTextExtent("0").y;
+    }
+
+    // nozzle icon, 24 x 34 DIP: body with a filament window, then the tip
+    const int ix = rc.x + (rc.width - FromDIP(24)) / 2;
+    const int iy = y + FromDIP(6);
+    auto P = [this, ix, iy](int px, int py) { return wxPoint(ix + FromDIP(px), iy + FromDIP(py)); };
+    wxPoint tip[4] = { P(8, 20), P(16, 20), P(14, 28), P(10, 28) };
+    if (c.mounted) {
+        // the nozzle on the toolhead is drawn hollow, as Studio does
+        dc.SetPen(wxPen(hollow_clr, std::max(1, FromDIP(1))));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawRoundedRectangle(wxRect(P(5, 2), P(19, 20)), FromDIP(2));
+        dc.DrawPolygon(4, tip);
+    } else if (has_tool) {
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(wxColour("#3A3A3A")));
+        dc.DrawRoundedRectangle(wxRect(P(5, 2), P(19, 20)), FromDIP(2));
+        const wxColour window_clr = c.has_filament ? s_h3c_fila_colour(c.color, empty_clr) : empty_clr;
+        dc.SetBrush(wxBrush(window_clr));
+        dc.DrawRectangle(wxRect(P(10, 4), P(14, 18)));
+        dc.SetBrush(wxBrush(wxColour("#8C8C8C")));
+        dc.DrawPolygon(4, tip);
+    } else {
+        // empty holder: dashed outline
+        dc.SetPen(wxPen(empty_clr, std::max(1, FromDIP(1)), wxPENSTYLE_SHORT_DASH));
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        dc.DrawRoundedRectangle(wxRect(P(5, 2), P(19, 20)), FromDIP(2));
+        dc.DrawPolygon(4, tip);
+    }
+    dc.SetPen(*wxTRANSPARENT_PEN);
+
+    // labels: "0.4 mm" over the flow type
+    y = iy + FromDIP(34) + FromDIP(4);
+    dc.SetFont(Label::Body_10);
+    dc.SetTextForeground(c.mounted ? muted_clr : text_clr);
+    if (has_tool) {
+        y += draw_centered(c.diameter.empty() ? wxString("--") : c.diameter, y);
+        if (!c.flow.empty()) draw_centered(c.flow, y);
+    } else {
+        dc.SetTextForeground(muted_clr);
+        draw_centered(_L("Empty"), y);
+    }
+}
+
+void wgtDeviceNozzleRackDirect::OnLeftUp(wxMouseEvent& evt)
+{
+    for (const wxRect& rc : m_menu_rects) {
+        if (rc.Contains(evt.GetPosition())) {
+            if (const auto rack = m_rack.lock()) {
+                wgtDeviceNozzleRackUpgradeDlg dlg((wxWindow*) wxGetApp().mainframe, rack);
+                dlg.ShowModal();
+            }
+            break;
+        }
+    }
+    evt.Skip();
+}
+
+// H3C_P5C: Studio wgtHotendRackControl::update_state, without the position labels (Studio does not
+// parse "pos" for a direct-connected rack either). Disabled while printing, reading or moving.
+void wgtDeviceNozzleRackDirect::UpdateRackButtons(const std::shared_ptr<DevNozzleRack>& rack)
+{
+    if (!m_btn_rack_lift || !m_btn_rack_center || !m_btn_rack_lower) return;
+    bool     enable = rack != nullptr;
+    wxString tip;
+    if (rack) {
+        DevNozzleSystem* nozzle_system = rack->GetNozzleSystem();
+        MachineObject*   owner         = nozzle_system ? nozzle_system->GetOwner() : nullptr;
+        if (!owner || !owner->is_connected()) {
+            enable = false;
+        } else if (owner->is_in_printing()) {
+            enable = false;
+            tip    = _L("The printer is busy with another print job.");
+        } else if (rack->GetReadingCount() > 0) {
+            enable = false;
+            tip    = _L("Reading");
+        } else if (rack->GetStatus() != DevNozzleRack::RACK_STATUS_IDLE && rack->GetStatus() != DevNozzleRack::RACK_STATUS_UNKNOWN) {
+            enable = false;
+            tip    = _L("Running");
+        }
+    }
+    for (Button* btn : {m_btn_rack_lift, m_btn_rack_center, m_btn_rack_lower}) {
+        if (btn->IsEnabled() != enable) { btn->Enable(enable); }
+        btn->SetToolTip(tip);
+    }
+}
+
+void wgtDeviceNozzleRackDirect::OnBtnRackMove(int action)
+{
+    const auto rack = m_rack.lock();
+    if (!rack || !rack->IsDirectConnectedRack()) return;
+    if (action == 1) {
+        rack->CtrlRackPosMove(DevNozzleRack::RACK_POS_A_TOP); // sends action 1 = Studio RACK_POS_UP (lift)
+    } else if (action == 2) {
+        rack->CtrlRackPosMove(DevNozzleRack::RACK_POS_B_TOP); // sends action 2 = Studio RACK_POS_DOWN (lower)
+    } else {
+        rack->CtrlRackPosGoHome();                            // sends action 0 = Studio RACK_POS_CENTRE
+    }
+}
+
+void wgtDeviceNozzleRackDirect::OnBtnReadAll(wxCommandEvent& evt)
+{
+    if (const auto rack = m_rack.lock()) {
+        rack->CtrlRackReadAll(true);
+    }
+    evt.Skip();
+}
+
+// ---------------------------------------------------------------------------
+// H3C_FILA: Filament view for a direct-connected rack (H3C)
+// ---------------------------------------------------------------------------
+static const int H3C_FILA_W        = 566; // DIP; sits in the 586-wide AMS box with 10 px margins
+static const int H3C_FILA_H        = 424;
+static const int H3C_FILA_PITCH    = 58;  // centre-to-centre between neighbouring positions
+static const int H3C_FILA_CARD_W   = 76;
+static const int H3C_FILA_CARD_H   = 108;
+static const int H3C_FILA_TOP_Y    = 48;  // even positions (2, 4, 6, 8)
+static const int H3C_FILA_BOTTOM_Y = 186; // odd positions (1, 3, 5, 7, 9)
+static const int H3C_FILA_NOZZLE_Y = 340;
+
+wgtDeviceH3CFilament::wgtDeviceH3CFilament(wxWindow* parent)
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL | wxFULL_REPAINT_ON_RESIZE)
+{
+    SetBackgroundStyle(wxBG_STYLE_PAINT);
+    SetBackgroundColour(*wxWHITE);
+    SetMinSize(WX_DIP_SIZE(H3C_FILA_W, H3C_FILA_H));
+    SetMaxSize(WX_DIP_SIZE(H3C_FILA_W, H3C_FILA_H));
+    SetSize(WX_DIP_SIZE(H3C_FILA_W, H3C_FILA_H));
+    Bind(wxEVT_PAINT, &wgtDeviceH3CFilament::OnPaint, this);
+    Bind(wxEVT_LEFT_DOWN, &wgtDeviceH3CFilament::OnLeftDown, this); // H3C_P5
+}
+
+void wgtDeviceH3CFilament::UpdateByObj(MachineObject* obj)
+{
+    std::vector<PosInfo>   pos;
+    std::vector<DryerInfo> dryers;
+    int env_humidity = -1;
+    int env_temp     = -1000;
+
+    DevNozzleSystem* nozzle_system = obj ? obj->GetNozzleSystem() : nullptr;
+    std::shared_ptr<DevNozzleRack> rack = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
+    std::shared_ptr<DevFilaSystem> fila = obj ? obj->GetFilaSystem() : nullptr;
+    if (nozzle_system && rack && fila) {
+        const int count = std::max(0, std::min(rack->GetTotalRackNozzleCount(), 12));
+        const std::optional<int> mounted_addr = nozzle_system->GetMountedNozzleAddrId(MAIN_EXTRUDER_ID);
+        for (int addr = 0; addr < count; ++addr) {
+            PosInfo p;
+            p.mounted = mounted_addr.has_value() && *mounted_addr == addr;
+            if (const auto nozzle = nozzle_system->GetNozzleByAddrId(addr)) {
+                p.nozzle = !nozzle->IsEmpty();
+                p.feed   = nozzle->HasFilamentAtNozzleInlet();
+                if (nozzle->GetNozzleDiameter() > 0) { p.diameter = wxString::Format("%.1f", nozzle->GetNozzleDiameter()); }
+                p.flow = s_h3c_flow_short_name(nozzle->GetNozzleFlowType());
+
+                // Studio sTraverseBindAmsSlot: the slot this hotend is fed from
+                if (const auto slot = nozzle_system->GetBindAmsSlot(*nozzle)) {
+                    p.bound = true;
+                    const std::string ams_id = std::to_string(slot->first);
+                    p.ams_id  = ams_id; // H3C_P5
+                    p.slot_id = std::to_string(slot->second);
+                    const DevAmsTray* tray = nullptr;
+                    if (obj->is_vt_slot_id(ams_id)) {
+                        p.ext = true;
+                        tray  = obj->get_vt_slot(ams_id);
+                    } else {
+                        tray = fila->GetAmsTray(ams_id, std::to_string(slot->second));
+                        if (DevAms* ams = fila->GetAmsById(ams_id)) {
+                            const auto* zone = ams->FindZoneBySlot(slot->second);
+                            if (zone && zone->SupportDrying() && !zone->zone_slots.empty()) {
+                                p.dryer = slot->first * 1000 + *zone->zone_slots.begin();
+                                const bool known = std::any_of(dryers.begin(), dryers.end(), [&p](const DryerInfo& d) { return d.key == p.dryer; });
+                                if (!known) {
+                                    DryerInfo d;
+                                    d.key      = p.dryer;
+                                    d.humidity = zone->humidity_percent;
+                                    d.drying   = zone->dry_status.has_value() && *zone->dry_status == DevAms::DryStatus::Drying;
+                                    dryers.push_back(d);
+                                }
+                            }
+                            if (env_humidity < 0 && env_temp == -1000) {
+                                if (const auto* env = ams->FindEnvZone()) {
+                                    env_humidity = env->humidity_percent;
+                                    if (env->current_temperature != INVALID_AMS_TEMPERATURE) { env_temp = (int) std::lround(env->current_temperature); }
+                                }
+                            }
+                        }
+                    }
+                    if (tray) {
+                        const std::string type = tray->get_display_filament_type();
+                        // virtual trays do not always set is_exists, so a reported type counts as loaded
+                        p.tray = tray->is_exists || (p.ext && !type.empty() && !tray->color.empty());
+                        if (p.tray) {
+                            p.colour = tray->get_color();
+                            p.name   = wxString::FromUTF8(type);
+                        }
+                    }
+                }
+            }
+            // H3C_P5D: Studio DevNozzle::GetRelatedAmsSlot - on a direct rack the position addr is the slot addr of
+            // an AMS with one slot per rack position, bound or not, so a bypass-fed position still sits in its dryer zone.
+            if (p.dryer < 0) {
+                for (auto& ams_entry : fila->GetAmsList()) {
+                    DevAms* ams = ams_entry.second;
+                    if (!ams || ams->GetSlotCount() != rack->GetTotalRackNozzleCount()) continue;
+                    const auto* zone = ams->FindZoneBySlot(addr);
+                    if (zone && zone->SupportDrying() && !zone->zone_slots.empty()) {
+                        int ams_int = -1;
+                        try { ams_int = std::stoi(ams->GetAmsId()); } catch (...) { ams_int = -1; }
+                        if (ams_int >= 0) {
+                            p.dryer = ams_int * 1000 + *zone->zone_slots.begin();
+                            if (std::none_of(dryers.begin(), dryers.end(), [&p](const DryerInfo& d) { return d.key == p.dryer; })) {
+                                DryerInfo d;
+                                d.key      = p.dryer;
+                                d.humidity = zone->humidity_percent;
+                                d.drying   = zone->dry_status.has_value() && *zone->dry_status == DevAms::DryStatus::Drying;
+                                dryers.push_back(d);
+                            }
+                        }
+                    }
+                    break;
+                }
+            }
+            pos.push_back(p);
+        }
+    }
+
+    std::ostringstream sig;
+    sig << env_humidity << '|' << env_temp << '|' << wxGetApp().dark_mode() << '#';
+    for (const PosInfo& p : pos) {
+        sig << p.nozzle << p.mounted << p.bound << p.ext << p.tray << p.feed << ',' << p.dryer << ','
+            << (p.colour.IsOk() ? p.colour.GetAsString(wxC2S_HTML_SYNTAX).ToStdString() : std::string("-")) << ','
+            << p.name.ToStdString() << ',' << p.diameter.ToStdString() << ',' << p.flow.ToStdString() << ';';
+    }
+    for (const DryerInfo& d : dryers) { sig << 'D' << d.key << ',' << d.humidity << ',' << d.drying << ';'; }
+
+    m_pos          = std::move(pos);
+    // H3C_P5: drop a pick whose position no longer has a bound slot
+    if (m_selected >= 0 && (m_selected >= (int) m_pos.size() || !m_pos[m_selected].bound || m_pos[m_selected].ams_id.empty())) {
+        m_selected = -1;
+        m_signature.clear();
+        if (m_on_selection) m_on_selection();
+    }
+    m_dryers       = std::move(dryers);
+    m_env_humidity = env_humidity;
+    m_env_temp     = env_temp;
+    if (sig.str() != m_signature) {
+        m_signature = sig.str();
+        Refresh();
+    }
+}
+
+void wgtDeviceH3CFilament::Rescale()
+{
+    SetMinSize(WX_DIP_SIZE(H3C_FILA_W, H3C_FILA_H));
+    SetMaxSize(WX_DIP_SIZE(H3C_FILA_W, H3C_FILA_H));
+    m_signature.clear();
+    Refresh();
+}
+
+// H3C_P5: picking a position for Load / Unload
+int wgtDeviceH3CFilament::HitTestCard(const wxPoint& pt) const
+{
+    const int count = (int) m_pos.size();
+    if (count == 0) return -1;
+    const int pitch  = FromDIP(H3C_FILA_PITCH);
+    const int card_w = FromDIP(H3C_FILA_CARD_W);
+    const int card_h = FromDIP(H3C_FILA_CARD_H);
+    const int span   = (count - 1) * pitch + card_w;
+    const int x0     = std::max(card_w / 2, (GetClientSize().x - span) / 2 + card_w / 2);
+    for (int idx = 0; idx < count; ++idx) {
+        const int top = FromDIP((idx + 1) % 2 == 0 ? H3C_FILA_TOP_Y : H3C_FILA_BOTTOM_Y);
+        const wxRect rc(x0 + idx * pitch - card_w / 2, top, card_w, card_h);
+        if (rc.Contains(pt)) return idx;
+    }
+    return -1;
+}
+
+void wgtDeviceH3CFilament::OnLeftDown(wxMouseEvent& evt)
+{
+    const int idx = HitTestCard(evt.GetPosition());
+    const int sel = (idx >= 0 && m_pos[idx].bound && !m_pos[idx].ams_id.empty()) ? idx : -1;
+    if (sel != m_selected) {
+        m_selected = sel;
+        Refresh();
+        if (m_on_selection) m_on_selection();
+    }
+    evt.Skip();
+}
+
+bool wgtDeviceH3CFilament::GetSelection(std::string& ams_id, std::string& slot_id) const
+{
+    ams_id.clear();
+    slot_id.clear();
+    if (m_selected < 0 || m_selected >= (int) m_pos.size()) return false;
+    const PosInfo& p = m_pos[m_selected];
+    if (!p.bound || p.ams_id.empty()) return false;
+    ams_id  = p.ams_id;
+    slot_id = p.slot_id;
+    return true;
+}
+
+void wgtDeviceH3CFilament::OnPaint(wxPaintEvent& WXUNUSED(evt))
+{
+    wxPaintDC pdc(this);
+    const wxSize size = GetClientSize();
+    if (size.x <= 0 || size.y <= 0) return;
+
+    wxBitmap   bmp(size.x, size.y);
+    wxMemoryDC memdc(bmp);
+    memdc.SetBackground(wxBrush(GetBackgroundColour()));
+    memdc.Clear();
+    {
+        wxGCDC dc(memdc);
+        Render(dc);
+    }
+    pdc.Blit(0, 0, size.x, size.y, &memdc, 0, 0);
+    memdc.SelectObject(wxNullBitmap);
+}
+
+// A small drawn droplet followed by "NN%", and a second line under it.
+void wgtDeviceH3CFilament::DrawHumidityChip(wxDC& dc, int x, int y, int humidity, const wxString& second_line, const wxColour& second_clr, bool one_line)
+{
+    const bool     dark     = wxGetApp().dark_mode();
+    const wxColour text_clr = dark ? wxColour("#EFEFF0") : wxColour("#262E30");
+
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(wxColour("#4A90E2")));
+    const int r = std::max(2, FromDIP(4));
+    const int dcx = x + FromDIP(5);
+    const int dcy = y + FromDIP(9);
+    wxPoint drop[3] = { wxPoint(dcx, dcy - FromDIP(8)), wxPoint(dcx - r, dcy), wxPoint(dcx + r, dcy) };
+    dc.DrawPolygon(3, drop);
+    dc.DrawCircle(dcx, dcy, r);
+
+    dc.SetFont(Label::Body_12);
+    dc.SetTextForeground(text_clr);
+    const wxString hum = humidity >= 0 ? wxString::Format("%d%%", humidity) : wxString("--%");
+    dc.DrawText(hum, x + FromDIP(13), y + FromDIP(1));
+    const int line_h = dc.GetTextExtent(hum).y;
+    if (one_line && !second_line.empty()) { // H3C_P5D: "NN%  Drying" on one line
+        dc.SetTextForeground(second_clr);
+        dc.DrawText(second_line, x + FromDIP(13) + dc.GetTextExtent(hum).x + FromDIP(6), y + FromDIP(1));
+        return;
+    }
+    if (!second_line.empty()) {
+        dc.SetFont(Label::Body_12);
+        dc.SetTextForeground(second_clr);
+        dc.DrawText(second_line, x + FromDIP(2), y + FromDIP(3) + line_h);
+    }
+}
+
+void wgtDeviceH3CFilament::Render(wxDC& dc)
+{
+    const bool     dark      = wxGetApp().dark_mode();
+    const wxColour text_clr  = dark ? wxColour("#EFEFF0") : wxColour("#262E30");
+    const wxColour muted_clr("#999999");
+    const wxColour card_bg   = dark ? wxColour("#2D2D31") : wxColour("#F7F7F7");
+    const wxColour card_line = dark ? wxColour("#45454D") : wxColour("#E6E6E6");
+    const wxColour pill_bg   = dark ? wxColour("#3E3E45") : wxColour("#E9E9E9");
+    const wxColour dryer_bg  = dark ? wxColour("#38383E") : wxColour("#E4E4E4");
+    const wxColour empty_clr("#C8C8C8");
+    const wxColour feed_off("#D0D0D0");
+    const wxColour teal("#009688");
+
+    const int count = (int) m_pos.size();
+    if (count == 0) {
+        dc.SetFont(Label::Body_13);
+        dc.SetTextForeground(muted_clr);
+        const wxString msg = _L("Waiting for filament information from the printer");
+        const wxSize   ts  = dc.GetTextExtent(msg);
+        dc.DrawText(msg, (GetClientSize().x - ts.x) / 2, (GetClientSize().y - ts.y) / 2);
+        return;
+    }
+
+    const int pitch  = FromDIP(H3C_FILA_PITCH);
+    const int card_w = FromDIP(H3C_FILA_CARD_W);
+    const int card_h = FromDIP(H3C_FILA_CARD_H);
+    const int span   = (count - 1) * pitch + card_w;
+    const int x0     = std::max(card_w / 2, (GetClientSize().x - span) / 2 + card_w / 2);
+    auto cx    = [&](int idx) { return x0 + idx * pitch; };                                    // idx 0-based
+    auto top_y = [&](int idx) { return FromDIP((idx + 1) % 2 == 0 ? H3C_FILA_TOP_Y : H3C_FILA_BOTTOM_Y); };
+    auto white_ish = [](const wxColour& c) { return c.Red() > 230 && c.Green() > 230 && c.Blue() > 230; };
+
+    // dryer boxes behind their positions, with the dryer chip at the right edge
+    for (const DryerInfo& d : m_dryers) {
+        int min_idx = -1, max_idx = -1;
+        for (int idx = 0; idx < count; ++idx) {
+            if (m_pos[idx].dryer != d.key) continue;
+            if (min_idx < 0) min_idx = idx;
+            max_idx = idx;
+        }
+        if (min_idx < 0) continue;
+        const int left  = cx(min_idx) - FromDIP(46);
+        const int right = cx(max_idx) + FromDIP(46);
+        const int top   = top_y(min_idx) - FromDIP(8);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(dryer_bg));
+        dc.DrawRoundedRectangle(wxRect(left, top, right - left, card_h + FromDIP(16)), FromDIP(6));
+        // H3C_P5D: one line above the box, where the next card cannot cover it
+        DrawHumidityChip(dc, left + FromDIP(4), std::max(0, top - FromDIP(20)), d.humidity, d.drying ? _L("Drying") : wxString(), teal, true);
+    }
+
+    // ambient sensor chip on the left
+    if (m_env_humidity >= 0 || m_env_temp != -1000) {
+        const wxString temp = m_env_temp != -1000 ? wxString::Format("%d", m_env_temp) + wxString::FromUTF8("\xE2\x84\x83") : wxString();
+        DrawHumidityChip(dc, FromDIP(8), FromDIP(74), m_env_humidity, temp, text_clr);
+    }
+
+    // feed lines first, so the cards and hotends sit on top of them
+    const int nozzle_y = FromDIP(H3C_FILA_NOZZLE_Y);
+    for (int idx = 0; idx < count; ++idx) {
+        const PosInfo& p = m_pos[idx];
+        const int y_from = top_y(idx) + card_h;
+        if (p.feed && p.tray) {
+            dc.SetPen(wxPen(white_ish(p.colour) ? wxColour("#CCCCCC") : p.colour, std::max(2, FromDIP(2))));
+        } else {
+            dc.SetPen(wxPen(feed_off, std::max(1, FromDIP(1)), wxPENSTYLE_SHORT_DASH));
+        }
+        dc.DrawLine(cx(idx), y_from, cx(idx), nozzle_y + FromDIP(2));
+    }
+
+    for (int idx = 0; idx < count; ++idx) {
+        const PosInfo& p  = m_pos[idx];
+        const wxRect   rc(cx(idx) - card_w / 2, top_y(idx), card_w, card_h);
+
+        // card (H3C_P5: the picked one gets a green outline)
+        dc.SetPen(idx == m_selected ? wxPen(wxColour("#00AE42"), std::max(2, FromDIP(2))) : wxPen(card_line, 1));
+        dc.SetBrush(wxBrush(card_bg));
+        dc.DrawRoundedRectangle(rc, FromDIP(6));
+
+        // number pill, Ext tag
+        dc.SetFont(Label::Body_10);
+        const wxString num = wxString::Format("%d", idx + 1);
+        const wxSize   ns  = dc.GetTextExtent(num);
+        const wxRect   pill(rc.x + FromDIP(6), rc.y + FromDIP(6), std::max(FromDIP(15), ns.x + FromDIP(6)), ns.y + FromDIP(2));
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(pill_bg));
+        dc.DrawRoundedRectangle(pill, pill.height / 2.0);
+        dc.SetTextForeground(text_clr);
+        dc.DrawText(num, pill.x + (pill.width - ns.x) / 2, pill.y + (pill.height - ns.y) / 2);
+        if (p.ext) {
+            wxFont ext_font = Label::Body_10;
+            ext_font.SetStyle(wxFONTSTYLE_ITALIC);
+            dc.SetFont(ext_font);
+            dc.SetTextForeground(muted_clr);
+            const wxSize es = dc.GetTextExtent("Ext");
+            dc.DrawText("Ext", rc.GetRight() - FromDIP(6) - es.x, pill.y + (pill.height - es.y) / 2);
+        }
+
+        // spool: filament colour with a hub, or a dashed outline when the slot is empty
+        const int sr  = FromDIP(22);
+        const int scx = cx(idx);
+        const int scy = rc.y + FromDIP(28) + sr;
+        if (p.tray) {
+            dc.SetPen(wxPen(white_ish(p.colour) ? wxColour("#CCCCCC") : p.colour.ChangeLightness(80), 1));
+            dc.SetBrush(wxBrush(p.colour));
+            dc.DrawCircle(scx, scy, sr);
+            dc.SetPen(wxPen(wxColour("#BDBDBD"), 1));
+            dc.SetBrush(*wxWHITE_BRUSH);
+            dc.DrawCircle(scx, scy, FromDIP(8));
+        } else {
+            dc.SetPen(wxPen(empty_clr, std::max(1, FromDIP(1)), wxPENSTYLE_SHORT_DASH));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawCircle(scx, scy, sr);
+            dc.DrawCircle(scx, scy, FromDIP(8));
+        }
+
+        // name strip
+        const int strip_y = rc.GetBottom() - FromDIP(26);
+        dc.SetPen(wxPen(card_line, 1));
+        dc.DrawLine(rc.x + 1, strip_y, rc.GetRight(), strip_y);
+        dc.SetFont(Label::Body_12);
+        wxString name = p.tray ? (p.name.empty() ? wxString("?") : p.name) : _L("Empty");
+        name = wxControl::Ellipsize(name, dc, wxELLIPSIZE_END, rc.width - FromDIP(8));
+        dc.SetTextForeground(p.tray ? text_clr : muted_clr);
+        const wxSize nts = dc.GetTextExtent(name);
+        dc.DrawText(name, rc.x + (rc.width - nts.x) / 2, strip_y + (FromDIP(26) - nts.y) / 2);
+    }
+
+    // hotends under the feed lines; the one on the toolhead is drawn hollow
+    for (int idx = 0; idx < count; ++idx) {
+        const PosInfo& p  = m_pos[idx];
+        const int      ix = cx(idx) - FromDIP(12);
+        const int      iy = nozzle_y;
+        auto P = [this, ix, iy](int px, int py) { return wxPoint(ix + FromDIP(px), iy + FromDIP(py)); };
+        wxPoint tip[4] = { P(8, 20), P(16, 20), P(14, 28), P(10, 28) };
+        if (p.mounted) {
+            dc.SetPen(wxPen(empty_clr, std::max(1, FromDIP(1))));
+            dc.SetBrush(wxBrush(GetBackgroundColour()));
+            dc.DrawRoundedRectangle(wxRect(P(5, 2), P(19, 20)), FromDIP(2));
+            dc.DrawPolygon(4, tip);
+        } else if (p.nozzle) {
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(wxColour("#3A3A3A")));
+            dc.DrawRoundedRectangle(wxRect(P(5, 2), P(19, 20)), FromDIP(2));
+            dc.SetBrush(wxBrush(p.feed && p.tray ? p.colour : empty_clr));
+            dc.DrawRectangle(wxRect(P(10, 4), P(14, 18)));
+            dc.SetBrush(wxBrush(wxColour("#8C8C8C")));
+            dc.DrawPolygon(4, tip);
+        } else {
+            dc.SetPen(wxPen(empty_clr, std::max(1, FromDIP(1)), wxPENSTYLE_SHORT_DASH));
+            dc.SetBrush(wxBrush(GetBackgroundColour()));
+            dc.DrawRoundedRectangle(wxRect(P(5, 2), P(19, 20)), FromDIP(2));
+            dc.DrawPolygon(4, tip);
+        }
+
+        // "0.4" over the flow type, grey for the hotend on the toolhead
+        dc.SetFont(Label::Body_10);
+        dc.SetTextForeground(p.mounted ? wxColour("#AAAAAA") : (p.nozzle ? text_clr : muted_clr));
+        int y = iy + FromDIP(38);
+        auto centred = [&](const wxString& t) {
+            const wxSize ts = dc.GetTextExtent(t);
+            dc.DrawText(t, cx(idx) - ts.x / 2, y);
+            y += ts.y;
+        };
+        if (p.nozzle) {
+            centred(p.diameter.empty() ? wxString("--") : p.diameter);
+            if (!p.flow.empty()) centred(p.flow);
+        } else {
+            centred("--");
+        }
+    }
 }
 
 class wgtDeviceNozzleRackTitle : public StaticBox
