@@ -310,8 +310,8 @@ cloud camera operations.
 Cloud camera operations are device-scoped:
 
 - `get_camera_url(dev_id, callback)` obtains a stream URL for one device;
-- `create_camera_signaling_channel(dev_id)` creates signaling for one device where the provider
-  supports it.
+- `get_printer_connection(dev_id)` returns the WebRTC connection to one device, which its camera and its
+  files share, where the provider supports it.
 
 This is separate from the local camera URL exposed by `IPrinterAgent`, which is currently scoped to
 the active printer agent because a normal LAN agent represents one physical printer connection.
@@ -692,7 +692,7 @@ status is intentionally optional:
 
 The Python camera binding exposes HTTP, HTTPS, RTSP, and HTTP-snapshot modes. WebRTC remains a
 built-in C++ camera mode, but is not exposed as a Python mode because the current Python capability
-does not provide the corresponding cloud signaling-channel contract.
+does not provide the corresponding cloud connection contract.
 
 ## Camera playback boundary
 
@@ -702,8 +702,8 @@ the wx parent owns the child window or renderer. This is important because a web
 control, and frame-based/WebRTC renderer have different wx window-lifetime requirements.
 
 The active agent's stream mode picks the backend. `http_snapshot` uses an embedded web view that polls
-the URL for still images. `webrtc` uses `WebRtcMediaController`, which takes a signaling channel from the
-cloud provider and hands decoded frames to the frame renderer, `wxMediaCtrl3`. `http`, `https` and
+the URL for still images. `webrtc` uses `WebRtcMediaController`, which opens the camera on the device's
+connection from the cloud provider and hands decoded frames to the frame renderer, `wxMediaCtrl3`. `http`, `https` and
 `rtsp` give the frame renderer the agent's local camera URL. The renderer opens `http`, `https`, `rtsp`
 and `rtsps` URLs with FFmpeg, and any other URL, such as the Bambu path's, with the Bambu streaming
 library. FFmpeg reads an HTTP stream without read-ahead buffering, probes enough of it to see one whole
@@ -714,7 +714,7 @@ The Bambu agent's printers take the Bambu camera path instead. It chooses LAN or
 the `ipcam` fields `MachineObject` parses (`liveview`, `rtsp_url`, `tutk_server`); no other agent's
 camera reads them.
 
-Cloud URL and signaling requests are routed through `NetworkAgent` to the cloud provider selected for
+Cloud URL and connection requests are routed through `NetworkAgent` to the cloud provider selected for
 the device. Local URL requests are routed to the active printer agent. The distinction keeps cloud
 account services device-scoped while preserving the current one-LAN-agent/one-printer model.
 
