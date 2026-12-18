@@ -194,6 +194,76 @@ TEST_CASE("Regions with overhang speed off share walls whatever their overhang s
     CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
 }
 
+// Switches the overhang speed model on at every nozzle, with points, so that it replaces the five overhang speeds.
+static void use_overhang_speed_model(PrintRegionConfig &config)
+{
+    for (unsigned char &value : config.enable_overhang_speed_model.values)
+        value = true;
+    for (std::string &value : config.overhang_speed_model.values)
+        value = "10,50%;100,25%";
+}
+
+// Gives `changed` another value at every nozzle of an overhang speed setting that walls are compared by only where
+// overhang speed is on.
+static void change_overhang_setting(PrintRegionConfig &changed, const std::string &option)
+{
+    if (option == "allow_overhang_speedup")
+        for (unsigned char &value : changed.allow_overhang_speedup.values)
+            value = ! value;
+    else if (option == "overhang_0_4_speed")
+        for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
+            value.value += 10.;
+    else if (option == "enable_overhang_speed_model")
+        for (unsigned char &value : changed.enable_overhang_speed_model.values)
+            value = ! value;
+    else
+        for (std::string &value : changed.overhang_speed_model.values)
+            value = "10,80%;100,25%";
+}
+
+// The overhang speed model replaces the five overhang speeds, so regions that use other models can't share walls.
+TEST_CASE("Regions with different overhang speed models get walls of their own", "[Perimeters]")
+{
+    const std::string option = GENERATE(as<std::string>{}, "enable_overhang_speed_model", "overhang_speed_model");
+    CAPTURE(option);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model);
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    for (unsigned char &value : config.enable_overhang_speed.values)
+        value = true;
+    use_overhang_speed_model(config);
+    PrintRegionConfig changed = config;
+    change_overhang_setting(changed, option);
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
+    CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
+// An overhang speed model counts only where it is on, has points and overhang speed is on. Elsewhere regions that
+// differ in it print their walls alike, so they share them.
+TEST_CASE("Regions share walls whatever overhang speed models they do not use", "[Perimeters]")
+{
+    const std::string unused = GENERATE(as<std::string>{}, "model off", "model empty", "overhang speed off");
+    CAPTURE(unused);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model);
+    PrintRegionConfig config = print.objects().front()->printing_region(0).config();
+    for (unsigned char &value : config.enable_overhang_speed.values)
+        value = unused != "overhang speed off";
+    use_overhang_speed_model(config);
+    if (unused == "model off")
+        for (unsigned char &value : config.enable_overhang_speed_model.values)
+            value = false;
+    else if (unused == "model empty")
+        for (std::string &value : config.overhang_speed_model.values)
+            value.clear();
+    // The other region has other points, or the empty model switched off.
+    PrintRegionConfig changed = config;
+    change_overhang_setting(changed, unused == "model empty" ? "enable_overhang_speed_model" : "overhang_speed_model");
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
 // Regression: on a printer with more than one nozzle, whether overhang speed is on was read at the nozzle of the next
 // filament, or at the first nozzle for the last filament, since get_extruder_id() takes a zero-based filament id, and
 // only for one of the two regions. Regions that differ in their overhang speed-up settings then shared walls although
@@ -207,7 +277,8 @@ TEST_CASE("Regions with other overhang speed-up settings share walls only where 
     // Whether each region has overhang speed on at the nozzle that prints the walls.
     const bool             first_on      = GENERATE(false, true);
     const bool             second_on     = GENERATE(false, true);
-    const std::string      option        = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    const std::string      option        = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed",
+                                                    "enable_overhang_speed_model", "overhang_speed_model");
     CAPTURE(filament_map, wall_filament, first_on, second_on, option);
     DynamicPrintConfig two_nozzles = multifilament_config(2, {
         { "nozzle_diameter",                "0.4,0.4" },
@@ -233,14 +304,10 @@ TEST_CASE("Regions with other overhang speed-up settings share walls only where 
     const size_t wall_nozzle = size_t(filament_map[wall_filament - 1] - 1);
     config.enable_overhang_speed.values              = { !first_on, !first_on };
     config.enable_overhang_speed.values[wall_nozzle] = first_on;
+    use_overhang_speed_model(config);
     PrintRegionConfig changed = config;
     changed.enable_overhang_speed.values[wall_nozzle] = second_on;
-    if (option == "allow_overhang_speedup")
-        for (unsigned char &value : changed.allow_overhang_speedup.values)
-            value = ! value;
-    else
-        for (FloatOrPercent &value : changed.overhang_0_4_speed.values)
-            value.value += 10.;
+    change_overhang_setting(changed, option);
     const bool shared = Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed));
     CHECK(shared == (!first_on && !second_on));
 }
@@ -365,13 +432,20 @@ static int wall_groups(const Layer &layer)
     return groups;
 }
 
-// Sets the given overhang speed-up setting to the default or, if `other`, to another value at the inner wall's nozzle.
+// Sets the given overhang speed-up or speed model setting to the default or, if `other`, to another value at the inner
+// wall's nozzle. The model has points there, which count once it is switched on, and other ones while it is on.
 static void set_speedup_setting(DynamicPrintConfig &config, const std::string &option, bool other)
 {
     if (option == "allow_overhang_speedup")
         config.set_deserialize_strict({ { "allow_overhang_speedup", other ? "0,1" : "0,0" } });
-    else
+    else if (option == "overhang_0_4_speed")
         config.set_deserialize_strict({ { "overhang_0_4_speed", other ? "0,50" : "0,0" } });
+    else {
+        const bool model_on = other || option == "overhang_speed_model";
+        config.set_deserialize_strict({ { "enable_overhang_speed_model", model_on ? "0,1" : "0,0" } });
+        const std::string points = other && option == "overhang_speed_model" ? "10,80%;100,25%" : "10,50%;100,25%";
+        config.set_key_value("overhang_speed_model", new ConfigOptionStrings({ "", points }));
+    }
 }
 
 // Every order of the three regions over the part and its two modifiers.
@@ -388,7 +462,8 @@ TEST_CASE("A region that can share walls with two regions that cannot share them
     // overhang speed-up setting there. Region 2 shares walls with both: it has region 0's overhang speed-up settings,
     // and with region 1 there is no inner wall, while overhang speed is off at the outer wall's nozzle.
     const std::vector<int> regions = GENERATE(from_range(region_orders));
-    const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    const std::string      option  = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed",
+                                              "enable_overhang_speed_model", "overhang_speed_model");
     // Region 2's infill. The walls of a group are generated in its region with the densest infill, the first on a tie,
     // so with the densest one region 2 holds the walls of its group, which a second group cleared.
     const int shared_infill = GENERATE(15, 20);

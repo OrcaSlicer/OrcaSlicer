@@ -7,11 +7,13 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CurveModel.hpp"
 #include "libslic3r/GCode/OverhangSpeedModel.hpp"
+#include "libslic3r/PrintConfig.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -503,4 +505,43 @@ TEST_CASE("The five overhang speed ranges give a curve through their targets", "
         INFO(value);
         CHECK(read_curve(value).x.size() == 7);
     }
+}
+
+TEST_CASE("The overhang speed model settings are expert speed settings of each nozzle variant",
+          "[OverhangSpeedModel][Config]")
+{
+    const std::string key = GENERATE(as<std::string>{}, "enable_overhang_speed_model", "overhang_speed_model");
+    CAPTURE(key);
+    const ConfigOptionDef* def = print_config_def.get(key);
+    REQUIRE(def != nullptr);
+    CHECK(def->mode == comExpert);
+    CHECK(def->category == "Speed");
+    // Stored per nozzle variant, as the overhang speeds the model replaces.
+    CHECK(print_options_with_variant.count(key) == 1);
+    // A wall setting, which an object, a part or a height range can override.
+    CHECK(PrintRegionConfig::defaults().has(key));
+}
+
+TEST_CASE("The overhang speed model is off and empty by default", "[OverhangSpeedModel][Config]")
+{
+    const PrintRegionConfig& defaults = PrintRegionConfig::defaults();
+    CHECK(defaults.enable_overhang_speed_model.values == std::vector<unsigned char>{0});
+    // Nullable, as the switches of the overhang speeds of a nozzle variant.
+    const ConfigOptionDef* enable = print_config_def.get("enable_overhang_speed_model");
+    REQUIRE(enable != nullptr);
+    CHECK(enable->nullable);
+    // An empty model leaves the five overhang speed ranges in place.
+    CHECK(defaults.overhang_speed_model.values == std::vector<std::string>{""});
+}
+
+// The points of a model are separated by ';', which also separates the values of the nozzle variants.
+TEST_CASE("The overhang speed models of the nozzle variants are saved and read back whole",
+          "[OverhangSpeedModel][Config]")
+{
+    const std::vector<std::string> models = {"", "10,90%;100,50%", "5,180;100,40"};
+    DynamicPrintConfig saved;
+    saved.set_key_value("overhang_speed_model", new ConfigOptionStrings(models));
+    DynamicPrintConfig read;
+    read.set_deserialize_strict("overhang_speed_model", saved.opt_serialize("overhang_speed_model"));
+    CHECK(read.option<ConfigOptionStrings>("overhang_speed_model")->values == models);
 }
