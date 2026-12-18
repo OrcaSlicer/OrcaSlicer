@@ -354,7 +354,7 @@ bool DevNozzleSystem::IsRackMaximumInstalled() const
 
     // Only a shared rack (H2C) can run out of free docks. A direct-connected rack (H3C) has a dock per hotend, so
     // the mounted hotend's own dock is always free, as in Bambu Studio.
-    if (m_nozzle_rack->GetRackType() != DevNozzleRack::RackType_AB) {
+    if (m_nozzle_rack->IsDirectConnectedRack()) {
         return false;
     }
 
