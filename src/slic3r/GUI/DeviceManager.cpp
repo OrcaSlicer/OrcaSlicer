@@ -2703,8 +2703,9 @@ static bool connects_through_moonraker_agent(const std::string& agent_id)
 std::string MachineObject::get_web_ui_host() const
 {
     // A Moonraker agent's dev_ip carries Moonraker's API port. The web interface is on the
-    // printer's default HTTP port.
-    if (connects_through_moonraker_agent(printer_agent_id))
+    // printer's default HTTP port. A Creality K2 serves Mainsail on the same port as its proxy to
+    // Moonraker, and nothing on the default port, so CrealityPrint keeps the port.
+    if (connects_through_moonraker_agent(printer_agent_id) && printer_agent_id != CREALITYPRINT_PRINTER_AGENT_ID)
         return Http::get_host_from_url(get_dev_ip());
     return get_dev_ip();
 }
