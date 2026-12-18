@@ -1636,7 +1636,7 @@ int CLI::run(int argc, char **argv)
     std::vector<NozzleVolumeType> current_nozzle_volume_type, new_nozzle_volume_type;
     std::string new_printer_name, current_printer_name, new_process_name, current_process_name, current_printer_system_name, current_process_system_name, new_process_system_name, new_printer_system_name, printer_model_id, current_printer_model, printer_model, new_default_process_name;
     std::vector<std::string> upward_compatible_printers, new_print_compatible_printers, current_print_compatible_printers, current_different_settings;
-    std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group, current_extruder_variants, new_extruder_variants, current_print_extruder_variants, new_printer_extruder_variants;
+    std::vector<std::string> current_filaments_name, current_filaments_system_name, current_inherits_group, new_extruder_variants, current_print_extruder_variants, new_printer_extruder_variants;
     DynamicPrintConfig load_process_config, load_machine_config;
     //ORCA: full configs of the "current" (3MF-embedded) process/printer presets, kept so that
     //      compatible_printers_condition can be evaluated for them below. Previously only the
@@ -1911,19 +1911,8 @@ int CLI::run(int argc, char **argv)
                     current_printer_variant_count = config.option<ConfigOptionStrings>("printer_extruder_variant", true)->values.size();
                     current_print_variant_count = config.option<ConfigOptionStrings>("print_extruder_variant", true)->values.size();
                     current_is_multi_extruder = current_extruder_count > 1;
-                    //if (current_is_multi_extruder || (current_printer_variant_count > 1)) {
-                        auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(config.option("nozzle_volume_type"));
-                        // Sized by the rule the new types follow, so types the project keeps compare equal.
-                        current_nozzle_volume_type = nozzle_volume_types_per_nozzle(config, current_extruder_count);
-                        const std::vector<ExtruderType> current_extruder_types = extruder_types_per_nozzle(config, current_extruder_count);
-
-                        current_extruder_variants.resize(current_extruder_count, "");
-                        for (int e_index = 0; e_index < current_extruder_count; e_index++)
-                        {
-                            NozzleVolumeType nozzle_volume_type = opt_nozzle_volume_type?(NozzleVolumeType)(opt_nozzle_volume_type->get_at(e_index)) : nvtStandard;
-                            current_extruder_variants[e_index] = get_extruder_variant_string(current_extruder_types[e_index], nozzle_volume_type);
-                        }
-                    //}
+                    // Sized by the rule the new types follow, so types the project keeps compare equal.
+                    current_nozzle_volume_type = nozzle_volume_types_per_nozzle(config, current_extruder_count);
 
                     BOOST_LOG_TRIVIAL(info) << boost::format("current_printer_name %1%, current_process_name %2%")%current_printer_name %current_process_name;
                     ConfigOptionStrings* option_strings = config.option<ConfigOptionStrings>("inherits_group");
