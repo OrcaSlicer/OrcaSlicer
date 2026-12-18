@@ -117,6 +117,12 @@ static const std::set<std::string> custom_keys = {
     "flush_multiplier_fast",        // flush multiplier, not one-per-N (sibling of flush_multiplier)
     "machine_min_extruding_rate",   // sibling of the PerExtruderVariantDual machine_max_*
     "machine_min_travel_rate",      // sibling of the PerExtruderVariantDual machine_max_*
+
+    // Hotend rack printers (H3C): owner-sized lists. An empty filament_diameter_map entry means "not chosen", so it must not be padded.
+    "filament_diameter_map",
+    "extruder_nozzle_diameter",
+    "extruder_nozzle_slot",
+    "ams_nozzle_idx",
 };
 
 // The "plain" per-filament options: vector-typed filament_options() that are neither variant-expanded nor

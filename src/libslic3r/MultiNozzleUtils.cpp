@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <map>
@@ -89,6 +90,19 @@ std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfi
     return ret;
 }
 
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map)
+{
+    std::vector<std::string> keys = filament_diameter_map;
+    for (std::string &key : keys) {
+        if (key.empty() || key.find(';') != std::string::npos)
+            continue;
+        const double diameter = string_to_double_decimal_point(key);
+        if (diameter > 0.)
+            key = format_diameter_to_str(diameter);
+    }
+    return keys;
+}
+
 std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
 {
     std::vector<double> missing;
@@ -113,6 +127,41 @@ std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_confi
     }
     std::sort(missing.begin(), missing.end());
     return missing;
+}
+
+bool reported_hotend_present(uint64_t exist_bits, int id)
+{
+    if (id < 0 || id >= 64)
+        return true;
+    return ((exist_bits >> id) & 1u) != 0;
+}
+
+std::vector<int> place_rack_hotends(const std::vector<ReportedRackHotend> &hotends, int slot_count)
+{
+    std::vector<int> placed(size_t(std::max(slot_count, 0)), -1);
+    const auto in_rack = [&placed](int position) { return position >= 0 && position < int(placed.size()); };
+    for (size_t idx = 0; idx < hotends.size(); ++idx) {
+        const ReportedRackHotend &hotend = hotends[idx];
+        if (hotend.on_toolhead)
+            continue;
+        const int position = hotend.addr_id && in_rack(*hotend.addr_id) ? *hotend.addr_id : hotend.nozzle_id;
+        if (in_rack(position))
+            placed[size_t(position)] = int(idx);
+    }
+    for (size_t idx = 0; idx < hotends.size(); ++idx) {
+        const ReportedRackHotend &hotend = hotends[idx];
+        if (!hotend.on_toolhead)
+            continue;
+        int position = hotend.addr_id ? *hotend.addr_id : -1;
+        if (!in_rack(position)) {
+            const auto vacant = std::find(placed.begin(), placed.end(), -1);
+            if (vacant == placed.end())
+                continue;
+            position = int(vacant - placed.begin());
+        }
+        placed[size_t(position)] = int(idx);
+    }
+    return placed;
 }
 
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> nozzle_groups)

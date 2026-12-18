@@ -775,6 +775,11 @@ extern double multi_nozzle_bottom_shell_thickness(double nozzle_diameter, double
 extern double multi_nozzle_support_z_distance(double nozzle_diameter, double preset_value);
 extern double multi_nozzle_retraction_length(double nozzle_diameter, double preset_value);
 extern double multi_nozzle_ironing_inset(double nozzle_diameter, double preset_value);
+// Prime tower: a 0.2 mm nozzle uses a 0.4 mm line, 0.4 / 0.6 / 0.8 mm keep 0.8 mm; a ramming width of 0 keeps the
+// built-in ramming-width table.
+extern double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_prime_tower_ramming_line_width(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_prime_tower_feedrate_factor(double nozzle_diameter, double preset_value);
 
 // Multi nozzle diameter: a per-slot rack for a single-extruder hotend rack (H3C) that carries the nozzle sizes
 // the filaments ask for, used when no printer sync supplied the real rack. Slot 0 is the AMS-fed hotend and
@@ -793,7 +798,6 @@ extern MultiNozzleRackSlots build_multi_nozzle_rack_for_filaments(const ConfigBa
 // the per-extruder nozzle_diameter.
 extern bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder, const std::vector<int> &slot_counts,
                                                         const std::vector<double> &slot_diameters);
-
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type);
 
 static std::string bed_type_to_gcode_string(const BedType type)
@@ -2751,10 +2755,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
-// no concrete assignment.
+// and return ids are 0-based. Returns -1 while the slicer's automatic grouping
+// has no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool filament_map_assigns_tools, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2947,8 +2951,22 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
+// Whether a filament whose filament_printable value is printable may print on an extruder (0-based). The value
+// has one bit per extruder, and one with no bit past the second, such as the default 3, leaves every extruder past
+// the second printable.
+bool filament_printable_on_extruder(int printable, int extruder_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+// The extruder (1-based) filament_map gives a filament (1-based, with an entry in filament_map), where in the automatic
+// modes a filament on an extruder its filament_printable bars starts on one it allows, of the same nozzle diameter if
+// there is one.
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
+// filament_map with starting_extruder_for_filament() for each filament.
+std::vector<int> starting_filament_map(const PrintConfig& config);
+
+// The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
+// (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);
+
 // Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
 inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
 {

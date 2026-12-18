@@ -47,6 +47,7 @@
 #include <boost/log/trivial.hpp>
 #include <boost/thread.hpp>
 #include <float.h>
+#include <exception>
 #include <string>
 #include <vector>
 #include <utility>
@@ -146,7 +147,36 @@ size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id)
     return 0;
 }
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer)
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id)
+{
+    const int extruder = config.filament_map.get_at(size_t(filament_id - 1));
+    if (!is_auto_filament_map_mode(config.filament_map_mode.value) || config.filament_printable.empty())
+        return extruder;
+    const int printable = config.filament_printable.get_at(size_t(filament_id - 1));
+    if (filament_printable_on_extruder(printable, extruder - 1))
+        return extruder;
+    const double diameter      = config.nozzle_diameter.get_at(size_t(extruder - 1));
+    int          first_allowed = 0;
+    for (int candidate = 1; candidate <= int(config.nozzle_diameter.size()); ++candidate) {
+        if (!filament_printable_on_extruder(printable, candidate - 1))
+            continue;
+        if (is_approx(config.nozzle_diameter.get_at(size_t(candidate - 1)), diameter))
+            return candidate;
+        if (first_allowed == 0)
+            first_allowed = candidate;
+    }
+    return first_allowed != 0 ? first_allowed : extruder;
+}
+
+std::vector<int> starting_filament_map(const PrintConfig& config)
+{
+    std::vector<int> map(config.filament_map.size());
+    for (size_t filament = 0; filament < map.size(); ++filament)
+        map[filament] = starting_extruder_for_filament(config, int(filament) + 1);
+    return map;
+}
+
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
     // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
     // in that mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
@@ -160,9 +190,9 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
         }
     }
     int extruder = filament_id;
-    if (is_bbl_printer && config.nozzle_diameter.size() > 1 &&
+    if (assigns_tools && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
-        extruder = config.filament_map.get_at(filament_id - 1);
+        extruder = starting_extruder_for_filament(config, filament_id);
     return config.nozzle_diameter.get_at(extruder - 1);
 }
 
@@ -180,6 +210,14 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+bool filament_printable_on_extruder(int printable, int extruder_id)
+{
+    if (extruder_id < 0 || extruder_id >= 32)
+        return true;
+    if (extruder_id >= 2 && (unsigned(printable) >> 2) == 0)
+        return true;
+    return (printable >> extruder_id & 1) != 0;
+}
 
 // Orca: input shaping values types by flavor
 std::vector<std::string> get_shaper_type_values_for_flavor(GCodeFlavor flavor)
@@ -1065,7 +1103,7 @@ double multi_nozzle_ironing_inset(double nozzle_diameter, double preset_value)
 { return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.11, 0.21, 0.31, 0.41 }); }
 double multi_nozzle_retraction_length(double nozzle_diameter, double preset_value)
 { return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.4, 0.8, 1.4, 3.0 }); }
-// Prime tower, declared in GCode/WipeTower.cpp. 0.2 mm nozzle uses a 0.4 mm line; 0.4 / 0.6 / 0.8 mm keep 0.8 mm.
+// Prime tower. 0.2 mm nozzle uses a 0.4 mm line; 0.4 / 0.6 / 0.8 mm keep 0.8 mm.
 double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value)
 { return multi_nozzle_value(nozzle_diameter, preset_value, std::array<double, 4> { 0.4, 0.8, 0.8, 0.8 }); }
 // 0 keeps the built-in ramming-width table.
@@ -1167,6 +1205,50 @@ bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder,
     return expected_slot_count > 0 && slot_diameters.size() == expected_slot_count;
 }
 
+// The nozzle sizes the machine offers: per rack slot where that list is authoritative, per extruder otherwise.
+// Ported from BambuStudio.
+static std::vector<double> configured_nozzle_diameters(const ConfigBase &config)
+{
+    const auto *per_slot           = config.option<ConfigOptionFloats>("extruder_nozzle_diameter");
+    const auto *slot_counts        = config.option<ConfigOptionInts>("extruder_nozzle_count");
+    const auto *hotend_as_extruder = config.option<ConfigOptionBool>("handle_hotend_as_extruder");
+    if (per_slot != nullptr &&
+        has_authoritative_per_slot_nozzle_diameters(hotend_as_extruder != nullptr && hotend_as_extruder->value,
+                                                    slot_counts != nullptr ? slot_counts->values : std::vector<int>(),
+                                                    per_slot->values))
+        return per_slot->values;
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloats *>(config.option("nozzle_diameter")))
+        return diam->values;
+    if (const auto *diam = dynamic_cast<const ConfigOptionFloatsNullable *>(config.option("nozzle_diameter")))
+        return diam->values;
+    return {};
+}
+
+// Keeps each chosen nozzle size the printer has a nozzle for and clears the rest, or clears them all while multi
+// nozzle diameter mode is off. An entry that lists several sizes ("0.4;0.6") stays only if the printer has each one.
+static void clear_chosen_nozzle_sizes_not_offered(const ConfigBase &config, std::vector<std::string> &chosen)
+{
+    if (!multi_nozzle_diameter_mode_enabled(config)) {
+        std::fill(chosen.begin(), chosen.end(), std::string());
+        return;
+    }
+    const std::vector<double> offered = configured_nozzle_diameters(config);
+    auto is_offered = [&offered](const std::string &size) {
+        const double diameter = size.empty() ? 0. : string_to_double_decimal_point(size);
+        return diameter > EPSILON && std::any_of(offered.begin(), offered.end(), [diameter](double nozzle) {
+                   return std::abs(nozzle - diameter) <= EPSILON;
+               });
+    };
+    for (std::string &entry : chosen) {
+        if (entry.empty())
+            continue;
+        std::vector<std::string> sizes;
+        boost::split(sizes, entry, boost::is_any_of(";"));
+        if (!std::all_of(sizes.begin(), sizes.end(), is_offered))
+            entry.clear();
+    }
+}
+
 std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
 {
     std::set<NozzleVolumeType> supported_types;
@@ -1210,8 +1292,13 @@ std::vector<std::map<int, int>> get_extruder_ams_count(const std::vector<std::st
         for (const std::string& ams_info : ams_infos) {
             std::vector<std::string> numbers;
             boost::algorithm::split(numbers, ams_info, boost::algorithm::is_any_of("#"));
-            assert(numbers.size() == 2);
-            ams_count_info.insert(std::make_pair(stoi(numbers[0]), stoi(numbers[1])));
+            // Every Print::apply() reads this, so a malformed entry is skipped.
+            if (numbers.size() != 2)
+                continue;
+            try {
+                ams_count_info.insert(std::make_pair(std::stoi(numbers[0]), std::stoi(numbers[1])));
+            } catch (const std::exception &) {
+            }
         }
         extruder_ams_counts.emplace_back(ams_count_info);
     }
@@ -7126,7 +7213,9 @@ void PrintConfigDef::init_fff_params()
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionBool { false });
 
-    // Stamped on saved printer presets: whether they were made in single or multi diameter mode.
+    // Bambu Studio stamps this on the printer presets it saves (made in single or multi diameter mode), so its
+    // printer presets and 3MF projects carry it. Registered only so those load without an unrecognized key: nothing
+    // in Orca reads or writes it, and it is not in the printer option list in Preset.cpp.
     def = this->add("printer_nozzle_diameter_mode", coString);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionString(""));
@@ -9358,7 +9447,7 @@ void PrintConfigDef::init_fff_params()
                       "scrape, before the nozzle moves to the wipe line start. It smears the ooze stub further "
                       "along the wall. The travel never leaves the straight part of the side wall, so the actual "
                       "length is only the room left between the scrape start and the end of that straight part. "
-                      "On a rib prime tower the straight part can be just a few millimetres, in which case the "
+                      "On a rib prime tower the straight part can be just a few millimeters, in which case the "
                       "travel is much shorter than the value set here.");
     def->sidetext = L("mm");
     def->mode     = comAdvanced;
@@ -9963,8 +10052,10 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{ 1 });
 
-    // Hotend rack printers (H3C): the rack slot whose hotend is fed by the AMS and can switch filaments; every other
-    // hotend holds one filament. Ported from BambuStudio.
+    // Bambu Studio's key for its one AMS-fed hotend on a hotend rack printer (H3C): the rack slot whose hotend the AMS
+    // feeds and that can switch filaments, while every other hotend holds one filament. How a rack feeds its hotends
+    // is still open on #18438 (question 1), where the plan is for the machine topology to store which hotend each feed
+    // slot reaches, so new code should not treat this key as the feed model. Ported from BambuStudio.
     def = this->add("ams_nozzle_idx", coInts);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{ 0 });
@@ -11462,6 +11553,14 @@ void DynamicPrintConfig::normalize_fdm_1()
     if (auto *opt_gcode_resolution = this->opt<ConfigOptionFloat>("resolution", false); opt_gcode_resolution)
         // Resolution will be above 1um.
         opt_gcode_resolution->value = std::max(opt_gcode_resolution->value, 0.001);
+
+    // Multi nozzle diameter: a filament's chosen size applies only while the mode is on and the printer has a nozzle of
+    // that size. Otherwise a project saved with the mode off, or for another printer, slices with the printer's
+    // nozzle, while a rack built from the chosen sizes (all 0.8, say) keeps them. Print::apply() calls this, so the
+    // GUI and the CLI both get it. Based on BambuStudio's guard.
+    if (auto *selected = this->option<ConfigOptionStrings>("filament_diameter_map");
+        selected != nullptr && !selected->values.empty())
+        clear_chosen_nozzle_sizes_not_offered(*this, selected->values);
 
     return;
 }
@@ -15312,19 +15411,18 @@ static std::vector<BedExcludeRegion> flatten_bed_excluded_regions(
 
 int bed_exclusion_extruder_for_filament(
     const size_t filament_id, const std::vector<int> &configured_map, const FilamentMapMode map_mode,
-    const bool is_bambu, const bool automatic_map_resolved, const size_t extruder_count)
+    const bool filament_map_assigns_tools, const bool automatic_map_resolved, const size_t extruder_count)
 {
     if (extruder_count == 0)
         return -1;
 
     const bool automatic = is_auto_filament_map_mode(map_mode);
-    if (automatic && is_bambu && !automatic_map_resolved)
+    if (automatic && filament_map_assigns_tools && !automatic_map_resolved)
         return -1;
 
-    // Generic multi-tool printers use filament ids as tool ids. Their global
-    // filament_map still carries the Bambu grouping seed [1, 1, ...], which is
-    // not a meaningful assignment for these machines.
-    if (automatic && !is_bambu && filament_id < extruder_count)
+    // Where filament_map does not assign the tools, filament ids are tool ids,
+    // and filament_map holds only the [1, 1, ...] grouping seed.
+    if (automatic && !filament_map_assigns_tools && filament_id < extruder_count)
         return int(filament_id);
 
     if (filament_id < configured_map.size() && configured_map[filament_id] > 0 &&

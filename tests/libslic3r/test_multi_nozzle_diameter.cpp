@@ -2,10 +2,19 @@
 #include <catch2/catch_approx.hpp>
 #include <vector>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
 
+#include "libslic3r/Config.hpp"
+#include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/AdaptiveLayerMerge.hpp"
+#include "libslic3r/FilamentGroup.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
+
+#include <nlohmann/json.hpp>
 
 using namespace Slic3r;
 using namespace Slic3r::MultiNozzleUtils;
@@ -208,4 +217,227 @@ TEST_CASE("A synced rack reports the filament sizes no installed hotend has", "[
     plain.filament_diameter_map.values = {"0.6", "0.4"};
     CHECK(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {1}).empty());
     REQUIRE(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {0, 1}).size() == 1);
+}
+
+TEST_CASE("A filament size stored with two decimals groups onto the hotend of that size", "[MultiNozzle]")
+{
+    // The filament list and the printer sync store "0.60"; the nozzle list holds "0.6".
+    const std::vector<std::string> keys = nozzle_diameter_keys_for_filaments({"0.40", "0.60", "", "0.4;0.6", "0.8"});
+    REQUIRE(keys.size() == 5);
+    CHECK(keys[0] == "0.4");
+    CHECK(keys[1] == "0.6");
+    CHECK(keys[2].empty());
+    CHECK(keys[3] == "0.4;0.6");
+    CHECK(keys[4] == "0.8");
+
+    // H3C rack as synced from the printer: slot 0 a 0.4 Standard, slot 1 a 0.6 High Flow. Filament 2 (the body)
+    // is set to 0.6 and prints first, filament 1 (a band on top) to 0.4.
+    PrintConfig config;
+    config.handle_hotend_as_extruder.value    = true;
+    config.nozzle_diameter.values             = {0.4};
+    config.extruder_max_nozzle_count.values   = {9};
+    config.extruder_nozzle_count.values       = {2};
+    config.extruder_nozzle_volume_type.values = {int(nvtStandard), int(nvtHighFlow)};
+    config.extruder_nozzle_diameter.values    = {0.4, 0.6};
+    config.extruder_nozzle_slot.values        = {0, 1};
+    config.filament_diameter_map.values       = {"0.40", "0.60"};
+
+    FilamentGroupContext ctx{};
+    ctx.nozzle_info.nozzle_list = build_nozzle_list_from_extruder_nozzles(config);
+    REQUIRE(ctx.nozzle_info.nozzle_list.size() == 2);
+    REQUIRE(ctx.nozzle_info.nozzle_list[1].diameter == "0.6");
+    ctx.nozzle_info.extruder_nozzle_list = {{0, {0, 1}}};
+
+    ctx.machine_info.max_group_size            = {2};
+    ctx.machine_info.prefer_non_model_filament = {false};
+    ctx.machine_info.master_extruder_id        = 0;
+    ctx.machine_info.machine_filament_info.resize(1);
+
+    const std::vector<std::vector<float>> matrix = {{0.f, 200.f}, {200.f, 0.f}};
+    ctx.model_info.flush_matrix          = {matrix, matrix};
+    ctx.model_info.unprintable_filaments.resize(1);
+    ctx.model_info.layer_filaments       = {{1}, {1}, {0}};
+    ctx.model_info.filament_info         = {{FilamentGroupUtils::Color("#000000"), "PETG", false},
+                                            {FilamentGroupUtils::Color("#06402B"), "PETG", false}};
+    ctx.model_info.filament_ids          = {"GFG00", "GFG00"};
+    ctx.model_info.selected_nozzle_diameters = nozzle_diameter_keys_for_filaments(config.filament_diameter_map.values);
+
+    ctx.group_info.total_filament_num = 2;
+    ctx.group_info.max_gap_threshold  = 0.01;
+    ctx.group_info.mode               = FGMode::FlushMode;
+    ctx.group_info.strategy           = FGStrategy::BestCost;
+    ctx.group_info.filament_volume_map.assign(2, int(nvtHybrid));
+
+    ctx.speed_info.change_time_params  = {14.5f, 14.5f, 29.f, 29.f};
+    ctx.speed_info.ams_preload_enabled = {false};
+
+    FilamentGroup fg(ctx);
+    const std::vector<int> nozzles = fg.calc_filament_group();
+    REQUIRE(nozzles.size() == 2);
+    CHECK(nozzles[0] == 0); // the 0.4 filament on the 0.4 Standard hotend
+    CHECK(nozzles[1] == 1); // the 0.6 filament on the 0.6 High Flow hotend
+}
+
+TEST_CASE("A synced rack puts each hotend at the address the printer reports", "[MultiNozzle]")
+{
+    using Hotend = MultiNozzleUtils::ReportedRackHotend;
+
+    SECTION("an H3C with two empty docks keeps every hotend at its address") {
+        // As an H3C reports it: the toolhead's hotend at address 0, the docks at 1..8. Docks 2 and 5 are empty.
+        std::vector<Hotend> hotends;
+        for (int dock : {1, 3, 4, 6, 7, 8})
+            hotends.push_back({false, dock, dock});
+        hotends.push_back({true, 0, 0});
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
+        CHECK(placed == std::vector<int>{6, 0, -1, 1, 2, -1, 3, 4, 5});
+    }
+
+    SECTION("a reported address wins over the hotend id") {
+        // The rack hotend with id 3 reports address 6, and the toolhead's hotend reports address 4.
+        std::vector<Hotend> hotends = {{false, 1, 1}, {false, 3, 6}, {true, 0, 4}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
+        CHECK(placed == std::vector<int>{-1, 0, -1, -1, 2, -1, 1, -1, -1});
+    }
+
+    SECTION("without addresses the toolhead's hotend takes the first vacant dock") {
+        std::vector<Hotend> hotends = {{false, 1, std::nullopt}, {false, 3, std::nullopt}, {true, 0, std::nullopt}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 4);
+        CHECK(placed == std::vector<int>{2, 0, -1, 1});
+    }
+
+    SECTION("hotends outside the rack are left out") {
+        std::vector<Hotend> hotends = {{false, 12, std::nullopt}, {true, 0, 9}, {false, 1, 1}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 3);
+        CHECK(placed == std::vector<int>{1, 2, -1});
+    }
+}
+
+TEST_CASE("A hotend pulled from its dock is left out of the synced rack", "[MultiNozzle]")
+{
+    using Hotend = MultiNozzleUtils::ReportedRackHotend;
+
+    // An H3C's nozzle report with the 0.2 hotend (id 24, dock 8) pulled out: it is still listed, with
+    // status 1 like the TPU hotend in dock 7, but its bit in "exist" is clear.
+    const nlohmann::json report = nlohmann::json::parse(R"({"exist":1099528339456,"hc":511,"info":[
+        {"id":16,"addr_id":0,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":17,"addr_id":1,"diameter":0.6,"type":"HH01","stat":160},
+        {"id":18,"addr_id":2,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":19,"addr_id":3,"diameter":0.6,"type":"HH01","stat":0},
+        {"id":20,"addr_id":4,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":21,"addr_id":5,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":22,"addr_id":6,"diameter":0.4,"type":"HS01","stat":161},
+        {"id":23,"addr_id":7,"diameter":0.4,"type":"HT01","stat":1},
+        {"id":24,"addr_id":8,"diameter":0.2,"type":"HS01","stat":1}]})");
+    const uint64_t exist = report["exist"].get<uint64_t>();
+
+    std::vector<Hotend> present;
+    for (const auto &hotend : report["info"]) {
+        const int id = hotend["id"].get<int>();
+        CHECK(MultiNozzleUtils::reported_hotend_present(exist, id) == (id != 24));
+        if (MultiNozzleUtils::reported_hotend_present(exist, id))
+            present.push_back({false, id - 0x10, hotend["addr_id"].get<int>()});
+    }
+    const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(present, 9);
+    CHECK(placed == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, -1});
+
+    // Ids the mask cannot hold count as present.
+    CHECK(MultiNozzleUtils::reported_hotend_present(0, -1));
+    CHECK(MultiNozzleUtils::reported_hotend_present(0, 64));
+    CHECK_FALSE(MultiNozzleUtils::reported_hotend_present(0, 63));
+}
+
+TEST_CASE("normalize_fdm_1 keeps only the chosen nozzle sizes the printer has", "[MultiNozzle]")
+{
+    // A 3MF saved with chosen sizes, sliced the way the CLI does: Print::apply() runs normalize_fdm_1().
+    DynamicPrintConfig config;
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    const std::vector<std::string> chosen  = {"0.8", "", "0.4"};
+    const std::vector<std::string> cleared = {"", "", ""};
+    const std::vector<std::string> only_04 = {"", "", "0.4"};
+    config.set_key_value("filament_diameter_map", new ConfigOptionStrings(chosen));
+    auto map = [&config]() { return config.option<ConfigOptionStrings>("filament_diameter_map")->values; };
+
+    SECTION("Mode off: a 0.8 filament slices with the printer's 0.4 nozzle") {
+        config.normalize_fdm_1();
+        CHECK(map() == cleared);
+    }
+    SECTION("Mode on, every rack slot 0.4: the 0.8 pick is cleared and the 0.4 pick stays") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.4");
+        config.normalize_fdm_1();
+        CHECK(map() == only_04);
+    }
+    SECTION("Mode on, without a rack list, on a printer with one nozzle size") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.normalize_fdm_1();
+        CHECK(map() == only_04);
+    }
+    SECTION("Mode on, a rack built of only 0.8 hotends: a lone 0.8 filament keeps its size") {
+        // #18404's update_multi_nozzle_rack() builds this rack when every filament asks for 0.8 on a 0.4 printer.
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.8,0.8");
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.8"}));
+        config.normalize_fdm_1();
+        CHECK(map() == std::vector<std::string>{"0.8"});
+        PrintConfig print_config;
+        print_config.apply(config, true);
+        CHECK(nozzle_diameter_for_filament(print_config, 1, true) == Catch::Approx(0.8));
+    }
+    SECTION("Mode on, a rack of only 0.8 hotends: a 0.4 pick is cleared") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.8,0.8");
+        config.normalize_fdm_1();
+        CHECK(map() == std::vector<std::string>{"0.8", "", ""});
+    }
+    SECTION("Mode on with a rack of mixed sizes: the chosen sizes stay") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.8,0.4");
+        config.normalize_fdm_1();
+        CHECK(map() == chosen);
+    }
+    SECTION("Mode on with a rack of mixed sizes: a size the rack lacks is cleared") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.6,0.4");
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.8", "0.6", "0.4;0.6", "0.4;0.8"}));
+        config.normalize_fdm_1();
+        CHECK(map() == std::vector<std::string>{"", "0.6", "0.4;0.6", ""});
+    }
+    SECTION("Mode on, two extruders of different sizes and no rack list: the chosen sizes stay") {
+        config.set_deserialize_strict("multi_nozzle_diameter_mode", "1");
+        config.set_deserialize_strict("handle_hotend_as_extruder", "0");
+        config.set_deserialize_strict("nozzle_diameter", "0.4,0.8");
+        config.normalize_fdm_1();
+        CHECK(map() == chosen);
+    }
+}
+
+TEST_CASE("sync_mixed_filament_nozzle_diameters gives a mixed slot the size its components share", "[MultiNozzle]")
+{
+    // Filaments 1 and 2 are physical; slot 3 mixes them.
+    DynamicPrintConfig config;
+    config.set_key_value("filament_is_mixed", new ConfigOptionBools({false, false, true}));
+    config.set_key_value("filament_mixed_components", new ConfigOptionStrings({"", "", "1,2"}));
+    auto map = [&config]() { return config.option<ConfigOptionStrings>("filament_diameter_map")->values; };
+
+    SECTION("Components that share a size give it to the mixed slot") {
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.6", "0.6", ""}));
+        sync_mixed_filament_nozzle_diameters(config);
+        const std::vector<std::string> values = map();
+        REQUIRE(values.size() == 3);
+        CHECK(values[0] == "0.6");
+        CHECK(values[1] == "0.6");
+        CHECK(string_to_double_decimal_point(values[2]) == Catch::Approx(0.6));
+    }
+    SECTION("Components of different sizes leave the mixed slot unsized, clearing an old size") {
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.6", "0.4", "0.6"}));
+        sync_mixed_filament_nozzle_diameters(config);
+        CHECK(map() == std::vector<std::string>{"0.6", "0.4", ""});
+    }
+    SECTION("An unsized component leaves the mixed slot unsized") {
+        config.set_key_value("filament_diameter_map", new ConfigOptionStrings({"0.6", "", "0.6"}));
+        sync_mixed_filament_nozzle_diameters(config);
+        CHECK(map() == std::vector<std::string>{"0.6", "", ""});
+    }
 }
