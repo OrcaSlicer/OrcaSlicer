@@ -36,7 +36,15 @@ Flow PrintRegion::flow(const PrintObject &object, FlowRole role, double layer_he
     ConfigOptionFloatOrPercent config_width;
     // Get extrusion width from configuration.
     // (might be an absolute value, or a percent value, or zero for auto)
-    if (first_layer && print_config.initial_layer_line_width.value > 0) {
+    // Rack printers in single-diameter mode, as Bambu Studio: the infill of the first layer has its own line width,
+    // which takes over from "initial_layer_line_width" for the infill roles only. Zero keeps following
+    // "initial_layer_line_width".
+    const bool first_layer_infill_width = first_layer && print_config.handle_hotend_as_extruder.value &&
+        (role == frInfill || role == frSolidInfill || role == frTopSolidInfill) &&
+        print_config.initial_layer_infill_line_width.value > 0;
+    if (first_layer_infill_width) {
+        config_width = print_config.initial_layer_infill_line_width;
+    } else if (first_layer && print_config.initial_layer_line_width.value > 0) {
         config_width = print_config.initial_layer_line_width;
     } else if (role == frExternalPerimeter) {
         config_width = m_config.outer_wall_line_width;

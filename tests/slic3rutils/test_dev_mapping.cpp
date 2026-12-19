@@ -21,6 +21,7 @@
 
 #include <catch2/catch_all.hpp>
 
+#include <wx/colour.h>
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"

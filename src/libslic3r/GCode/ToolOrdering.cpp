@@ -1699,7 +1699,10 @@ static FilamentGroupContext build_filament_group_context(
 
     context.speed_info.group_with_time     = cfg_bool(print_config, "group_algo_with_time", false);
     context.speed_info.filament_change_time = print_config.machine_load_filament_time + print_config.machine_unload_filament_time;
-    context.speed_info.extruder_change_time = cfg_float(print_config, "machine_switch_extruder_time", 0.0);
+    // "machine_switch_extruder_time" is renamed to "machine_tool_change_time" on load, so the old name always read 0.
+    // Rack printers get the time of a hotend swap, as Bambu Studio; other printers keep the 0 they always had.
+    context.speed_info.extruder_change_time = print_config.handle_hotend_as_extruder.value ?
+        float(print_config.machine_tool_change_time.value) : cfg_float(print_config, "machine_switch_extruder_time", 0.0);
     {
         double load_time   = print_config.machine_load_filament_time;
         double unload_time = print_config.machine_unload_filament_time;
@@ -3275,7 +3278,10 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
     if (orders_by_toolhead) {
-        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq, &filament_sequences);
+        // Rack printers, as ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2: on a layer the nozzles of an
+        // extruder start with the one that printed last, and the others follow in ascending order.
+        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq,
+                                                    &filament_sequences, {}, print_config->handle_hotend_as_extruder.value);
     } else if (!dynamic_reorder) {
         reorder_filaments_for_minimum_flush_volume(
             filament_lists,
