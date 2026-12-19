@@ -12,8 +12,10 @@
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include <cmath>
@@ -73,6 +75,28 @@ DynamicPrintConfig layer_config(unsigned int filaments = 2)
     size_flush_to_nozzles(config);
     return config;
 }
+}
+
+TEST_CASE("Per-tool heights require a resolved mapping on a printer that accepts filament assignments", "[ExtruderLayerHeight]")
+{
+    auto config = layer_config();
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    Print print;
+    Model model;
+    init_print({make_cube(8., 8., 1.1)}, print, model, config);
+    REQUIRE_FALSE(print.filament_map_assigns_tools());
+    CHECK(print.validate().string.empty());
+
+    ReportedCapabilities reported;
+    reported.takes_filament_mapping = true;
+    print.set_reported_capabilities(reported);
+    print.apply(model, config);
+    REQUIRE(print.filament_map_assigns_tools());
+    CHECK(print.validate().opt_key == "filament_map_mode");
+
+    config.set_deserialize_strict("filament_map_mode", "Manual");
+    print.apply(model, config);
+    CHECK(print.validate().string.empty());
 }
 
 TEST_CASE("Equal and mixed nozzle diameters print their own layer heights", "[ExtruderLayerHeight]")

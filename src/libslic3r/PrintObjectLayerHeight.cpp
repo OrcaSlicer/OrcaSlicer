@@ -75,7 +75,7 @@ void PrintObject::compute_adaptive_merge_groups()
     for (size_t region_id = 0; region_id < region_count; ++ region_id) {
         const PrintRegionConfig &config = this->printing_region(region_id).config();
         const unsigned int filament = this->printing_region(region_id).extruder(frExternalPerimeter);
-        region_nozzles[region_id] = nozzle_diameter_for_filament(print_config, filament, this->print()->is_BBL_printer());
+        region_nozzles[region_id] = nozzle_diameter_for_filament(print_config, filament, this->print()->filament_map_assigns_tools());
     }
     const double min_nozzle = m_slicing_params.layer_height;
     if (min_nozzle <= EPSILON)
@@ -1024,9 +1024,9 @@ void PrintObject::combine_adaptive_infill()
         const unsigned int sparse_filament = this->printing_region(region_id).extruder(frInfill);
         const unsigned int solid_filament  = this->printing_region(region_id).extruder(frSolidInfill);
 
-        const double wall_nozzle   = nozzle_diameter_for_filament(print_config, wall_filament, this->print()->is_BBL_printer());
-        const double sparse_nozzle = nozzle_diameter_for_filament(print_config, sparse_filament, this->print()->is_BBL_printer());
-        const double solid_nozzle  = nozzle_diameter_for_filament(print_config, solid_filament, this->print()->is_BBL_printer());
+        const double wall_nozzle   = nozzle_diameter_for_filament(print_config, wall_filament, this->print()->filament_map_assigns_tools());
+        const double sparse_nozzle = nozzle_diameter_for_filament(print_config, sparse_filament, this->print()->filament_map_assigns_tools());
+        const double solid_nozzle  = nozzle_diameter_for_filament(print_config, solid_filament, this->print()->filament_map_assigns_tools());
         // Explicit infill combination owns the sparse-infill Z planning. Leave sparse surfaces on the
         // base-layer grid here so combine_infill() can merge them up to their own nozzle diameter.
         const bool sparse_follows_adaptive_bands = ! config.infill_combination.value;
@@ -1190,7 +1190,7 @@ void PrintObject::combine_adaptive_infill()
             // every other one. Sparse and solid surfaces share a grid only when they use the same filament;
             // otherwise each tool is decimated on its own.
             for (const FillGroup &group : fill_groups) {
-                const double nozzle = nozzle_diameter_for_filament(print_config, group.filament, this->print()->is_BBL_printer());
+                const double nozzle = nozzle_diameter_for_filament(print_config, group.filament, this->print()->filament_map_assigns_tools());
                 const AdaptiveLayerHeightRange       range     = extruder_layer_height_range(print_config, group.filament);
                 const size_t                         band_size = size_t(std::max(1LL, std::llround(region_layer_height_for_filament(print_config, config, group.filament, m_config.layer_height.value) / m_slicing_params.layer_height)));
 
