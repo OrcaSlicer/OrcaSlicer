@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include <set>
 #include <utility>
 #include "DevFilaSystem.h"
@@ -550,6 +551,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     /*ams info*/
                     std::set<int> binded_extruder_set;
                     std::optional<DevFilaSwitch::SwitchPos> binded_switcher_pos;
+                    bool rack_connected = false; // extruder 0xE without a filament switch: the unit feeds the rack
                     if (it->contains("info")) {
                         const std::string& info = (*it)["info"].get<std::string>();
                         type_id = DevUtil::get_flag_bits(info, 0, 4);
@@ -575,6 +577,14 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             // main extruder, so it is kept instead of being dropped as uninitialized below.
                             binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
+                            rack_connected = true;
+                        } else if (extuder_id == 0xE && obj->GetNozzleSystem() && obj->GetNozzleSystem()->GetNozzleRack() &&
+                                   obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) {
+                            // Any unit reporting extruder 0xE on a printer with a direct-connected rack feeds the rack,
+                            // whatever its type; Bambu Studio binds it to the main extruder too.
+                            binded_extruder_set = { MAIN_EXTRUDER_ID };
+                            extuder_id = MAIN_EXTRUDER_ID;
+                            rack_connected = true;
                         } else if (extuder_id != 0xE) {
                             binded_extruder_set = { extuder_id };
                         }
@@ -629,6 +639,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     // the track position stays empty.
                     curr_ams->m_binded_extruder_set = binded_extruder_set;
                     curr_ams->m_binded_switcher_pos = binded_switcher_pos;
+                    curr_ams->m_rack_connected = rack_connected;
 
 
                     /*set ams exist flag*/
