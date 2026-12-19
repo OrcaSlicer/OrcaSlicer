@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+namespace Slic3r { class AppConfig; }
+
 // The app's preferences as the Preferences dialog shows them: one table of the rows whose control is named after the
 // key it stores in the app configuration's `app` section. The dialog builds those rows from it, preferences_get lists
 // it and preferences_set writes through it, so the three cannot differ.
@@ -108,6 +110,11 @@ void apply_preference(const std::string& key);
 // The preferences the 3D view reads every frame: a change takes one redraw to show, which the Preferences dialog's
 // closing and set_preferences() ask for.
 const std::vector<std::string>& canvas_preferences();
+
+#ifdef _WIN32
+// The interface zoom level preference's steps, -3 to 3, as `config` stores them; 0 where it stores anything else.
+int ui_scale_adjust(const AppConfig& config);
+#endif
 
 // The MCP server's switch as the Preferences dialog shows it: on while the server runs, also where --mcp started it for
 // this session only, else as stored. UI thread.
