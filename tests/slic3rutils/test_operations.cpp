@@ -25,6 +25,7 @@
 #include "slic3r/GUI/PresetComboBoxes.hpp"
 #include "slic3r/Utils/FixModelByCgal.hpp"
 #include "slic3r/plugin/PluginDescriptor.hpp"
+#include "plugin_test_utils.hpp"
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BrimEarsPoint.hpp"
@@ -36,6 +37,7 @@
 #include "libslic3r/TriangleMesh.hpp"
 
 #include <admesh/stl.h>
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -44,6 +46,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <future>
 #include <map>
 #include <memory>
@@ -1532,6 +1535,15 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
     CHECK(code_of(python_refused) == "not_a_preference");
     REQUIRE(python_refused);
     CHECK(python_refused->english() == "python_scripts_unrestricted is not a setting of the Preferences dialog.");
+}
+
+TEST_CASE("the environment maps are the PNG and JPEG files of resources/env_maps", "[Operations]")
+{
+    Slic3r::ScopedResourcesDir resources("env-maps");
+    boost::filesystem::create_directories(resources.dir / "env_maps");
+    for (const char* name : {"b.JPG", "a.png", "c.jpeg", "d.bmp", "e.txt"})
+        std::ofstream((resources.dir / "env_maps" / name).string()) << "x";
+    CHECK(env_map_files() == std::vector<std::string>{"a.png", "b.JPG", "c.jpeg"});
 }
 
 TEST_CASE("a preference whose control has a side effect is written, and one whose control asks first or moves this server is refused",

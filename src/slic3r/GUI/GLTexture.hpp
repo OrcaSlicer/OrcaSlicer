@@ -146,7 +146,8 @@ namespace GUI {
                                           unsigned int width, unsigned int height, int filter);
 
     private:
-        bool load_from_png(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy);
+        bool load_from_image(const std::string& filename, bool use_mipmaps, ECompressionType compression_type, bool apply_anisotropy,
+                             wxBitmapType bitmap_type);
         bool load_from_svg(const std::string& filename, bool use_mipmaps, bool compress, bool apply_anisotropy, unsigned int max_size_px);
 
         friend class Compressor;

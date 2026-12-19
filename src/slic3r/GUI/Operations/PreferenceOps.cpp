@@ -502,8 +502,8 @@ std::vector<Preference> build_table()
              {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
                 "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
                 "Requires Phong shading, and looks best with Smooth normals on.\n"
-                "Add your own images to the env_maps folder of OrcaSlicer's resources: an equirectangular PNG, twice as wide as "
-                "it is high, with the sky at the top, whose left and right edges meet.")});
+                "Add your own images to the env_maps folder of OrcaSlicer's resources: an equirectangular PNG or JPG, twice as "
+                "wide as it is high, with the sky at the top, whose left and right edges meet.")});
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
                {L("Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
                   "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.")});
@@ -1018,9 +1018,12 @@ std::vector<std::string> env_map_files()
     namespace fs = boost::filesystem;
     std::vector<std::string>  files;
     boost::system::error_code ec;
-    for (fs::directory_iterator it(fs::path(resources_dir()) / "env_maps", ec), end; !ec && it != end; it.increment(ec))
-        if (fs::is_regular_file(it->status()) && boost::iequals(it->path().extension().string(), ".png"))
+    for (fs::directory_iterator it(fs::path(resources_dir()) / "env_maps", ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string ext = it->path().extension().string();
+        if (fs::is_regular_file(it->status()) &&
+            (boost::iequals(ext, ".png") || boost::iequals(ext, ".jpg") || boost::iequals(ext, ".jpeg")))
             files.push_back(it->path().filename().string());
+    }
     std::sort(files.begin(), files.end());
     return files;
 }

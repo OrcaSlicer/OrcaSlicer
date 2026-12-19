@@ -113,8 +113,8 @@ void apply_preference(const std::string& key);
 // closing and set_preferences() ask for.
 const std::vector<std::string>& canvas_preferences();
 
-// The realistic view's environment maps: the PNG files in resources/env_maps, by file name, in name order. The
-// environment map preference chooses among them, with "disable" for none.
+// The realistic view's environment maps: the PNG and JPEG files in resources/env_maps, by file name, in name order.
+// The environment map preference chooses among them, with "disable" for none.
 std::vector<std::string> env_map_files();
 
 // The MCP server's switch as the Preferences dialog shows it: on while the server runs, also where --mcp started it for
