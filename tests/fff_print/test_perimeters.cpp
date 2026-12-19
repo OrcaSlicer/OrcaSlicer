@@ -2604,3 +2604,35 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
         CHECK(has_walls);
     }
 }
+
+// The small support perimeter speed changes only the speed of supports, so a modifier that sets it and nothing else
+// leaves the walls of the part shared.
+TEST_CASE("A modifier that changes only the small support perimeter speed leaves the walls shared", "[Perimeters]")
+{
+    // A 30 x 30 x 4 mm box at 0.2 mm layers, with a modifier over x from 15 past its side at 30.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",                  0.2 },
+        { "initial_layer_print_height",    0.2 },
+        { "wall_loops",                    2 },
+        { "small_support_perimeter_speed", "20" },
+    });
+    Print print;
+    Model model;
+    init_print({ make_cube(30, 30, 4) }, print, model, config, nullptr, false);
+    TriangleMesh modifier = make_cube(20, 40, 10);
+    modifier.translate(15, -5, -2);
+    DynamicPrintConfig modifier_config;
+    modifier_config.set_deserialize_strict({ { "small_support_perimeter_speed", "7" } });
+    model.objects.front()->add_volume(std::move(modifier), ModelVolumeType::PARAMETER_MODIFIER, false)
+        ->config.apply(modifier_config);
+    print.apply(model, config);
+    print.process();
+
+    const auto &layers = print.objects().front()->layers();
+    REQUIRE(layers.size() == 20);
+    for (const Layer *layer : layers) {
+        CAPTURE(layer->print_z);
+        CHECK(wall_groups(*layer) == 1);
+    }
+}
