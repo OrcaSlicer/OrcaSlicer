@@ -132,6 +132,13 @@ wxFont get_default_font_for_dpi(const wxWindow* window, int dpi);
 inline wxFont get_default_font(const wxWindow* window) { return get_default_font_for_dpi(window, get_dpi_for_window(window)); }
 
 bool check_dark_mode();
+// Linux and macOS: whether OrcaSlicer shows dark mode, which they store in "dark_color_mode" for the code that reads it.
+// On Linux a light or dark scheme chosen in Preferences wins over the system's appearance, which some desktops don't
+// report (a Flatpak under KDE with the Breeze GTK theme reads as light).
+bool appearance_dark_mode();
+// Linux: asks GTK for the light or dark variant of its theme where Preferences chooses one, so that the native controls
+// match OrcaSlicer's own. Called once at startup, before any window is created. Does nothing elsewhere.
+void apply_color_scheme();
 void update_dark_config();
 #ifdef _WIN32
 void update_dark_ui(wxWindow* window);

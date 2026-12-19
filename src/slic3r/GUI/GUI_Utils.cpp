@@ -12,6 +12,7 @@
 #include <boost/lexical_cast.hpp>
 #include <boost/format.hpp>
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include <boost/log/trivial.hpp>
 #include <string>
 #include <functional>
@@ -460,10 +461,40 @@ void update_dark_ui(wxWindow* window)
 }
 #endif
 
+bool appearance_dark_mode()
+{
+#ifdef __linux__
+    const std::string scheme = wxGetApp().app_config->get(SETTING_COLOR_SCHEME);
+    if (scheme == OPTION_COLOR_SCHEME_DARK)
+        return true;
+    if (scheme == OPTION_COLOR_SCHEME_LIGHT)
+        return false;
+#endif
+    return wxSystemSettings::GetAppearance().IsDark();
+}
+
+void apply_color_scheme()
+{
+#ifdef __linux__
+    const std::string scheme = wxGetApp().app_config->get(SETTING_COLOR_SCHEME);
+    wxApp::Appearance appearance;
+    if (scheme == OPTION_COLOR_SCHEME_DARK)
+        appearance = wxApp::Appearance::Dark;
+    else if (scheme == OPTION_COLOR_SCHEME_LIGHT)
+        appearance = wxApp::Appearance::Light;
+    else
+        return; // wxWidgets follows the system's appearance by default, read from the desktop portal's color-scheme
+    // wxWidgets sets GTK's gtk-application-prefer-dark-theme and drops a "-dark" suffix from the theme's name for light.
+    // It can't where the GTK_THEME environment variable picks the theme; then only OrcaSlicer's own controls follow.
+    if (wxGetApp().SetAppearance(appearance) != wxApp::AppearanceResult::Ok)
+        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": the GTK theme could not be switched to the " << scheme
+                                   << " color scheme; native controls keep the theme's colors";
+#endif
+}
+
 void update_dark_config()
 {
-    wxSystemAppearance app = wxSystemSettings::GetAppearance();
-    GUI::wxGetApp().app_config->set("dark_color_mode", app.IsDark() ? "1" : "0");
+    GUI::wxGetApp().app_config->set("dark_color_mode", appearance_dark_mode() ? "1" : "0");
     wxGetApp().Update_dark_mode_flag();
 }
 

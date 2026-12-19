@@ -1139,6 +1139,16 @@ void PreferencesDialog::set_dark_mode()
 #endif
 }
 
+void PreferencesDialog::add_row_note(wxBoxSizer* row, const wxString& note, const wxString& tooltip)
+{
+    auto note_text = new wxStaticText(m_parent, wxID_ANY, note);
+    note_text->SetForegroundColour(DESIGN_GRAY900_COLOR);
+    note_text->SetFont(::Label::Body_14);
+    note_text->Wrap(-1);
+    note_text->SetToolTip(tooltip);
+    row->Add(note_text, 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
+}
+
 wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString tooltip, std::string param, const wxString secondary_title, const wxString wiki_url)
 {
     auto tip = tooltip.IsEmpty() ? title : tooltip; // auto fill tooltips with title if its empty
@@ -1155,14 +1165,8 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
 
     m_sizer->Add(checkbox, 0, wxALIGN_CENTER);
 
-    if(!secondary_title.IsEmpty()){
-        auto sec_title = new wxStaticText(m_parent, wxID_ANY, secondary_title);
-        sec_title->SetForegroundColour(DESIGN_GRAY900_COLOR);
-        sec_title->SetFont(::Label::Body_14);
-        sec_title->Wrap(-1);
-        sec_title->SetToolTip(tip);
-        m_sizer->Add(sec_title, 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
-    }
+    if (!secondary_title.IsEmpty())
+        add_row_note(m_sizer, secondary_title, tip);
 
      //// save config
     checkbox->Bind(wxEVT_TOGGLEBUTTON, [this, checkbox, param](wxCommandEvent &e) {
@@ -2216,7 +2220,10 @@ wxBoxSizer* PreferencesDialog::create_preference_row(const Ops::Preference& p)
             values.push_back(value);
             labels.push_back(translated(choice));
         }
-        return create_item_combobox(label, tooltip, p.key, labels, values, [key = p.key](std::string) { Ops::apply_preference(key); });
+        wxBoxSizer* row = create_item_combobox(label, tooltip, p.key, labels, values, [key = p.key](std::string) { Ops::apply_preference(key); });
+        if (!p.note.empty())
+            add_row_note(row, translated(p.note), tooltip.IsEmpty() ? label : tooltip);
+        return row;
     }
     case Ops::PreferenceKind::Number:
         // A decimal field's unit is a symbol, shown inside the field as it is.
