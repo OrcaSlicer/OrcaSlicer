@@ -8341,6 +8341,27 @@ bool CLI::setup(int argc, char **argv)
     set_sys_shapes_dir((path_resources / "shapes").string());
     set_custom_gcodes_dir((path_resources / "custom_gcodes").string());
 
+#ifndef _WIN32
+    // --ui-scale sets the interface's scale only on Windows, where orca-slicer.exe takes it before this
+    // (OrcaSlicer_app_msvc.cpp). Elsewhere it is dropped with a warning, so a shortcut that passes it still starts.
+    std::vector<char*> cli_args;
+    for (int i = 0; i < argc; ++i) {
+        if (i > 0 && std::strncmp(argv[i], "--ui-scale=", 11) == 0) {
+            BOOST_LOG_TRIVIAL(warning) << "Ignoring " << argv[i] << ": the UI scale can only be set on Windows.";
+            continue;
+        }
+        if (i > 0 && std::strcmp(argv[i], "--ui-scale") == 0) {
+            BOOST_LOG_TRIVIAL(warning) << "Ignoring --ui-scale: the UI scale can only be set on Windows.";
+            if (i + 1 < argc)
+                ++i; // its percentage
+            continue;
+        }
+        cli_args.push_back(argv[i]);
+    }
+    argc = int(cli_args.size());
+    argv = cli_args.data();
+#endif
+
     // Parse all command line options into a DynamicConfig.
     // If any option is unsupported, print usage and abort immediately.
     t_config_option_keys opt_order;
