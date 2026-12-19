@@ -30,8 +30,9 @@ A variant's string holds its whole curve, as the pressure advance model does: `x
 by `;`. `x` is the overhang in %, above 0 and at most 100, strictly increasing, and the last one is
 100. `y` is the speed there: in % of the wall speed when it ends in `%`, otherwise in mm/s, one unit
 for all points, above 0 and at most 1000% or 2000 mm/s. The point at 0% is not saved: it is the wall
-speed itself. A blank string has no points. The editor rounds the points it moves, adds, converts or
-generates to two decimals; typed, imported and pasted values are kept as they are.
+speed itself, so a string holds at most 49 points, 50 with it. A blank string has no points. The
+editor rounds the points it moves, adds, converts or generates to two decimals; typed, imported and
+pasted values are kept as they are.
 
 Strings are not nullable, so a user preset or an object keeps the whole vector of variants. The
 three functions that remap variant values to another printer's layout
@@ -62,7 +63,8 @@ and keeps every point of the curve.
 
 `OverhangSpeedCurves`, a member of `GCode`, reads each string once and samples each curve once per
 anchor: a curve in % once, a curve in mm/s again for each wall speed it meets. It keeps up to 256
-sampled curves and starts over when that is full.
+sampled curves and starts over when that is full. A curve in mm/s has no samples for a wall speed
+that is not finite, as of a path without flow, and such a path takes the five speeds.
 
 The control points then are:
 
@@ -110,7 +112,8 @@ invalidates the perimeters (`PrintObject::invalidate_state_by_config_options`).
 
 `overhang_speed_curve_from_ranges()` writes the curve that the five speeds of a variant describe:
 
-- their targets at 10%, 25%, 50%, 75% and 87%, where a target of 0 is the wall speed;
+- their targets at 10%, 25%, 50%, 75% and 87%, where a target below 0.5 mm/s, such as 0, is the
+  wall speed, as slicing reads it, and a target in % counts as set when no wall speed resolves it;
 - at 100%, the external bridge speed, or with the slowdown for curled perimeters the 87% target, never
   above the wall speed;
 - if the 0–10% speed is set and the contour error is below 10%, a point at the wall speed at the
@@ -177,8 +180,9 @@ therefore leaves the settings as they were.
   walls, as the five speeds do. It does not change which paths count as overhangs, bridges or
   overhang walls, nor the overhang fan.
 - Speeds are at most 1000% or 2000 mm/s, in the editor and in slicing, which bounds the editor's
-  view. The editor adds and imports up to 50 rows, counting the one at 0%; a saved value with more
-  points still opens and slices, so the number of points is not bounded.
+  view. A curve has at most 50 points, counting the one at 0%, so that a value written by hand
+  cannot make each path slow to slice: the editor adds and imports no more, and a saved value with
+  more breaks a rule in the editor and in slicing.
 
 ## Tests
 

@@ -65,8 +65,11 @@ On OK the dialog hands the list of strings itself to the config: `change_opt_val
 of such an option produces is not used, because joining and splitting it again would not keep blank
 entries and the unchanged preset would then count as modified.
 
-A model limits the number of points (50 for both curves). The limit applies to points that are
-added or imported; a saved value with more points opens, can be edited and exported, and is not cut.
+A model limits the number of points (50 for both curves). For the flow compensation curve the limit
+applies to points that are added or imported; a saved value with more points opens, can be edited
+and exported, and is not cut. For the overhang speed curve it is a rule of the curve, as slicing
+reads it too: a saved value with more points opens with that error, and the dialog keeps OK and
+Export CSV off until points are removed.
 
 The overhang speed model keeps a whole curve in one string per nozzle variant, `x,y;x,y`, instead
 of one string per point, and leaves its first point out of it. Its model splits that string into

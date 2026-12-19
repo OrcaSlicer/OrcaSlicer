@@ -15,6 +15,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <set>
 #include <string>
 #include <utility>
@@ -233,6 +234,54 @@ TEST_CASE("Slicing samples an overhang speed curve in mm/s again for each wall s
     REQUIRE_FALSE(slow.points.empty());
     CHECK(slow.points.front().second == 100.);
     CHECK(fast.points == slow.points);
+}
+
+TEST_CASE("Slicing has no samples of an overhang speed curve in mm/s for a wall speed that is not finite",
+          "[OverhangSpeedModel]")
+{
+    // As for a path without flow, whose wall speed is that of the volumetric limit.
+    const double wall_speed =
+        GENERATE(std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity());
+    INFO("wall speed " << wall_speed);
+    OverhangSpeedCurves curves;
+    CHECK(curves.samples("10,40;100,20", wall_speed).points.empty());
+    const OverhangSpeedCurves::Samples samples = curves.samples("10,40;100,20", 50.);
+    REQUIRE_FALSE(samples.points.empty());
+    CHECK_THAT(samples.points.front().second, WithinAbs(50., 1e-9));
+    // A curve in % starts at 100% whatever the wall speed.
+    CHECK(curves.samples("10,40%;100,20%", wall_speed).points.size() >= 3);
+}
+
+TEST_CASE("An overhang speed curve has at most 50 points, counting the one at 0 percent", "[OverhangSpeedModel]")
+{
+    // A saved value of count points, the last at 100%.
+    const auto saved = [](int count) {
+        std::string value;
+        for (int i = 1; i < count; ++i)
+            value += std::to_string(i) + ",50%;";
+        return value + "100,50%";
+    };
+    CHECK(read_curve(saved(49)).x.size() == 49);
+    OverhangSpeedCurves curves;
+    REQUIRE_THROWS_MATCHES(curves.samples(saved(50), 60.), SlicingError,
+                           Catch::Matchers::Message(
+                               "Overhang speed model: Table row 51: The curve contains too many points. [100,50%]"));
+
+    // The editor's table of count rows, the point at 0% first.
+    const auto table_rows = [](int count) {
+        Rows rows{{"0", "100"}};
+        for (int i = 1; i < count - 1; ++i)
+            rows.push_back({std::to_string(i), "50"});
+        rows.push_back({"100", "50"});
+        return rows;
+    };
+    const OverhangSpeedModel model("10,90%;100,50%", 200.);
+    int row = -2;
+    CHECK(validate(model, table_rows(50), row) == nullptr);
+    const char* error = validate(model, table_rows(51), row);
+    REQUIRE(error != nullptr);
+    CHECK(std::string(error) == "The curve contains too many points.");
+    CHECK(row == 50);
 }
 
 TEST_CASE("Slicing stops at an overhang speed curve that does not read, naming the row of the editor's table",
@@ -533,6 +582,16 @@ TEST_CASE("The five overhang speed ranges give a curve through their targets", "
                   "3.5,100%;10,90%;25,80%;50,60%;75,40%;87,20%;100,20%");
             CHECK(overhang_speed_curve_from_ranges(speeds, 25., false, 0., 3.5).empty());
         }
+    }
+    SECTION("a target below 0.5mm/s is the wall speed, as slicing reads it") {
+        CHECK(overhang_speed_curve_from_ranges(mm_per_s(0.4, 0.3, 50, 0.45, 10), 25., false, 200., 3.5) ==
+              "10,200;25,200;50,50;75,200;87,10;100,25");
+        // 0.2% of 200mm/s is 0.4mm/s.
+        const std::array<FloatOrPercent, 5> speeds{FloatOrPercent{0.2, true}, FloatOrPercent{80, true},
+                                                   FloatOrPercent{0.2, true}, FloatOrPercent{40, true},
+                                                   FloatOrPercent{20, true}};
+        CHECK(overhang_speed_curve_from_ranges(speeds, 25., true, 200., 3.5) ==
+              "10,100%;25,80%;50,100%;75,40%;87,20%;100,20%");
     }
     SECTION("a bridge speed above the wall speed ends at the wall speed") {
         CHECK(overhang_speed_curve_from_ranges(mm_per_s(0, 0, 50, 15, 10), 300., false, 200., 3.5) ==

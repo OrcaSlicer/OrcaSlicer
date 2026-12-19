@@ -54,12 +54,13 @@ public:
     };
 
     // The samples of the curve of a saved value, from 100% at 0% in %, or from wall_speed in mm/s. Only the point at 0%
-    // for a blank value. Valid until the next call. Throws Slic3r::SlicingError, naming the row of the editor's table,
-    // for a value that does not read.
+    // for a blank value, and none in mm/s for a wall speed that is not finite. Valid until the next call. Throws
+    // Slic3r::SlicingError, naming the row of the editor's table, for a value that does not read.
     const Samples& samples(const std::string& value, double wall_speed);
 
 private:
     std::map<std::string, OverhangSpeedCurve> m_curves;
+    Samples                                   m_no_samples;
     // By value and the speed at 0%.
     std::map<std::pair<std::string, double>, Samples> m_samples;
 };
@@ -67,7 +68,8 @@ private:
 // The saved value of a curve with the shape the five overhang speed ranges give a nozzle variant: their targets at
 // 10%, 25%, 50%, 75% and 87%, the bridge speed at 100% (or, with the slowdown for curled perimeters, the 87% target),
 // and a point at the wall speed where readings stop counting as slicing inaccuracy (supported_limit, in %), if that
-// is below 10% and the 0-10% speed is set. A target of 0 is the wall speed. The curve takes the unit of most set
+// is below 10% and the 0-10% speed is set. A target below 0.5mm/s, such as 0, is the wall speed, as slicing reads it;
+// one in % that needs a wall speed to tell counts as set. The curve takes the unit of most set
 // targets; wall_speed converts the others. Empty when that needs a wall speed and none is known.
 std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>& speeds, double bridge_speed,
                                              bool slowdown_for_curled_perimeters, double wall_speed,
@@ -118,7 +120,9 @@ public:
 
     const char* validate_points(const std::vector<double>& x, const std::vector<double>& y, int& row) const override;
     std::string format_point_number(double value) const override;
-    size_t maximum_point_count() const override { return 50; }
+    // Counting the point at 0%, which a saved value leaves out.
+    static constexpr size_t maximum_points = 50;
+    size_t maximum_point_count() const override { return maximum_points; }
     CurveView fitted_view(const std::vector<double>& x, const std::vector<double>& y) const override;
     CurveViewLimits view_limits() const override;
     std::array<const char*, 2> csv_column_names() const override { return {"overhang", "speed"}; }
