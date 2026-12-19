@@ -105,6 +105,7 @@ TEST_CASE("Plugin host API exposes host-owned bundle and preset surface to Pytho
     CHECK(has_attr(preset_bundle_type, "filaments"));
     CHECK(has_attr(preset_bundle_type, "current_process_preset"));
     CHECK(has_attr(preset_bundle_type, "current_printer_preset"));
+    CHECK(has_attr(preset_bundle_type, "current_printer_model_id"));
     CHECK(has_attr(preset_bundle_type, "current_filament_preset_names"));
     CHECK(has_attr(preset_bundle_type, "current_filament_presets"));
     CHECK(has_attr(preset_bundle_type, "full_config_value"));
@@ -135,6 +136,12 @@ TEST_CASE("Plugin host API exposes host-owned bundle and preset surface to Pytho
     bundle.filament_presets = { filament_preset.name, filament_preset.name, "missing filament preset" };
 
     py::object py_bundle = py::cast(&bundle, py::return_value_policy::reference);
+
+    CHECK(py_bundle.attr("current_printer_model_id")().cast<std::string>().empty());
+    auto& vendor_model = bundle.vendors["test"].models.emplace_back();
+    vendor_model.name = "Plugin Host Test Printer";
+    vendor_model.model_id = "test-printer-id";
+    CHECK(py_bundle.attr("current_printer_model_id")().cast<std::string>() == "test-printer-id");
 
     CHECK(py_bundle.attr("current_printer_preset")().attr("name").cast<std::string>() == printer_preset.name);
     CHECK(py_bundle.attr("current_print_preset")().attr("name").cast<std::string>() == process_preset.name);
