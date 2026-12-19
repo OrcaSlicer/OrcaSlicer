@@ -73,6 +73,7 @@ std::unordered_map<NozzleDef, int> DevUtilBackend::CollectNozzleInfo(MultiNozzle
 static std::unordered_map<std::string, DevAmsType> s_ams_type_map = {
     {"0", DevAmsType::N3F},
     {"1", DevAmsType::N3S},
+    {"2", DevAmsType::ZMULTI_A},
 };
 
 std::optional<Slic3r::DevFilamentDryingPreset> DevUtilBackend::GetFilamentDryingPreset(const std::string& fila_id)
