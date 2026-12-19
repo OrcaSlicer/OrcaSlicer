@@ -2214,7 +2214,7 @@ void ImGuiWrapper::search_list(const ImVec2& size_, bool (*items_getter)(int, co
 }
 
 // ORCA: Row of labeled segments in one rounded track, exactly one of them selected.
-bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& labels, int& selected)
+bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width)
 {
     if (labels.empty())
         return false;
@@ -2223,7 +2223,7 @@ bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& 
     const float       gap    = style.FrameBorderSize;
     const float       item_h = ImGui::GetTextLineHeight() + style.FramePadding.y;
     // Minimum segment width, so a two-character label (common in Chinese) is not too narrow.
-    const float       min_w  = ImGui::CalcTextSize("0000000").x;
+    const float       min_w  = min_btn_width > 0.f ? min_btn_width : ImGui::CalcTextSize("0000000").x;
 
     std::vector<float> widths;
     float total_w = gap;
@@ -2944,6 +2944,8 @@ void ImGuiWrapper::on_change_color_mode(bool is_dark)
 {
     m_is_dark_mode = is_dark;
 }
+
+bool ImGuiWrapper::is_dark_mode() { return m_is_dark_mode; }
 
 void ImGuiWrapper::push_toolbar_style(const float scale)
 {
