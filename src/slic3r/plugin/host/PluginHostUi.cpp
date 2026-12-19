@@ -8,6 +8,7 @@
 #include "slic3r/plugin/PythonInterpreter.hpp" // PythonGILState
 #include "slic3r/plugin/PluginJsonPy.hpp"
 #include "slic3r/plugin/PythonRunScope.hpp"
+#include "slic3r/plugin/host/PluginPages.hpp"
 
 #include <functional>
 #include <exception>
@@ -761,6 +762,24 @@ void PluginHostUi::run_on_ui_thread(std::function<void()> fn)
     run_on_ui_blocking(std::move(fn));
 }
 
+void PluginHostUi::show_page(const std::string& id)
+{
+    if (id.empty())
+        throw py::value_error("show_page() needs a page id");
+    if (wxTheApp == nullptr)
+        throw std::runtime_error("OrcaSlicer application is not initialized");
+
+    // Never blocks: a plugin may call this from a slicing pipeline hook, whose thread the UI thread can be waiting on.
+    GUI::wxGetApp().CallAfter([id]() {
+        GUI::GUI_App& app = GUI::wxGetApp();
+        if (app.is_closing() || app.mainframe == nullptr)
+            return;
+        const wxString tab = wxString::FromUTF8(id);
+        if (!app.mainframe->plugin_pages().select_page(tab))
+            app.mainframe->select_tab(tab);
+    });
+}
+
 void PluginHostUi::RegisterBindings(pybind11::module_& host)
 {
     auto ui = host.def_submodule(
@@ -777,6 +796,16 @@ void PluginHostUi::RegisterBindings(pybind11::module_& host)
            "Show a native modal message box; returns the clicked button id "
            "(\"ok\"/\"cancel\"/\"yes\"/\"no\"). buttons: \"ok\"|\"ok_cancel\"|\"yes_no\"|\"yes_no_cancel\"; "
            "icon: \"info\"|\"warning\"|\"error\"|\"question\".");
+
+    ui.def("show_page", &PluginHostUi::show_page, py::arg("id"),
+           "Bring a tab of the main window to the front, as clicking it does. id is a built-in tab: \"home\",\n"
+           "\"prepare\", \"preview\", \"monitor\" (Device), \"monitor_web\" (the printer's web page in printer agents\n"
+           "mode), \"multi_device\", \"project\", \"calibration\" or \"design\"; or a plugin page,\n"
+           "\"plugin.<plugin_key>.<page name>\", as its page_id gives it. A plugin page behind the tab overflow menu is\n"
+           "swapped into view first. An id with no tab open, such as a disabled page, does nothing. Unlike the other\n"
+           "orca.host.ui calls it returns at once and may be called from any thread, a slicing hook included: the tab\n"
+           "changes on the UI thread afterwards. The main window is not raised. Raises ValueError for an empty id and\n"
+           "RuntimeError before the application is initialized.");
 
     ui.attr("PD_APP_MODAL")      = py::int_(wxPD_APP_MODAL);
     ui.attr("PD_AUTO_HIDE")      = py::int_(wxPD_AUTO_HIDE);
