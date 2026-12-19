@@ -14,9 +14,24 @@
 // boost::format may convert to string, see slic3r/GUI/I18N.hpp for a "cook" function to convert wxString to UTF8.
 
 #include <boost/format.hpp>
+#include <cstdio>
+#include <cstddef>
+#include <stdexcept>
 #include <string>
 
 namespace Slic3r {
+
+// Format into a fixed buffer and reject an incomplete result before it is used.
+template<std::size_t N, typename... Args>
+int checked_snprintf(char (&buffer)[N], const char *format, Args... args)
+{
+    const int required = std::snprintf(buffer, N, format, args...);
+    if (required < 0)
+        throw std::runtime_error("Failed to format string");
+    if (static_cast<std::size_t>(required) >= N)
+        throw std::length_error("Formatted string exceeds its buffer");
+    return required;
+}
 
 // https://gist.github.com/gchudnov/6a90d51af004d97337ec
 namespace internal {
