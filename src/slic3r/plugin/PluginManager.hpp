@@ -322,7 +322,10 @@ public:
                                                 const std::string& capability_name,
                                                 ScriptCompletionFn on_done = {});
 
-    void dispatch_lifecycle_event(LifecycleEvent evt, const LifecycleEventContext& ctx);
+    void dispatch_lifecycle_event(LifecycleEvent evt, const LifecycleEventContext& ctx,
+                                  const std::string& plugin_key = {});
+    std::string open_request_plugin_key(const std::string& package) const;
+    bool dispatch_open_request(const std::string& plugin_key, const std::string& request);
 
 private:
     PluginManager()                                = default;

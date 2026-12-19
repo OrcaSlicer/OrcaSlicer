@@ -61,6 +61,9 @@ namespace Slic3r
         PrintJobFinished,
         SendJobStarted,
         SendJobFinished,
+
+        // A request addressed to an enabled plugin by a desktop URL.
+        PluginOpenRequested,
     };
 
     // Scoped so callers must qualify (LifecycleEvtCode::Error, not ERROR) -- ERROR/OK collide with
@@ -119,6 +122,7 @@ namespace Slic3r
         case LifecycleEvent::ProjectAfterSave: return "ProjectAfterSave";
         case LifecycleEvent::ProjectClosed: return "ProjectClosed";
         case LifecycleEvent::ProjectDirtyChanged: return "ProjectDirtyChanged";
+        case LifecycleEvent::PluginOpenRequested: return "PluginOpenRequested";
 
         case LifecycleEvent::SliceStarted: return "SliceStarted";
         case LifecycleEvent::SliceGeometryFinished: return "SliceGeometryFinished";
