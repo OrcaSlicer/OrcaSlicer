@@ -1,0 +1,11 @@
+{
+	"type": "process",
+	"name": "0.20mm Standard @Rigid3D",
+	"inherits": "fdm_process_rigid3d_common",
+	"from": "system",
+	"setting_id": "bQIlWStnbjxAeuIf",
+	"instantiation": "true",
+	"layer_height": "0.20",
+	"bottom_shell_layers": "4",
+	"top_shell_layers": "4"
+}

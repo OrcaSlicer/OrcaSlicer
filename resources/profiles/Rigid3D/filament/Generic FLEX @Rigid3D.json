@@ -1,0 +1,110 @@
+{
+	"type": "filament",
+	"name": "Generic FLEX @Rigid3D",
+	"inherits": "Generic TPU @System",
+	"from": "system",
+	"setting_id": "YkrSS6G2DUWqyyyo",
+	"filament_id": "OF4BVkcJ",
+	"instantiation": "true",
+	"filament_extruder_variant": [
+		"Direct Drive Standard"
+	],
+	"compatible_printers": [
+		"Rigid3D Zero2 0.4 nozzle",
+		"Rigid3D Zero3 0.4 nozzle",
+		"Rigid3D Mucit2 0.4 nozzle"
+	],
+	"filament_type": [
+		"TPU"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"filament_settings_id": [
+		"Generic FLEX @Rigid3D"
+	],
+	"nozzle_temperature": [
+		"225"
+	],
+	"nozzle_temperature_initial_layer": [
+		"225"
+	],
+	"filament_density": [
+		"1.21"
+	],
+	"filament_diameter": [
+		"1.75"
+	],
+	"filament_cost": [
+		"0"
+	],
+	"filament_flow_ratio": [
+		"1"
+	],
+	"filament_max_volumetric_speed": [
+		"2.5"
+	],
+	"default_filament_colour": [
+		"#C80000"
+	],
+	"filament_soluble": [
+		"0"
+	],
+	"fan_min_speed": [
+		"100"
+	],
+	"fan_max_speed": [
+		"100"
+	],
+	"close_fan_the_first_x_layers": [
+		"3"
+	],
+	"fan_cooling_layer_time": [
+		"60"
+	],
+	"slow_down_layer_time": [
+		"10"
+	],
+	"slow_down_min_speed": [
+		"10"
+	],
+	"slow_down_for_layer_cooling": [
+		"1"
+	],
+	"filament_start_gcode": [
+		"; Filament gcode\n"
+	],
+	"filament_end_gcode": [
+		"; Filament-specific end gcode \n;END gcode for filament\n"
+	],
+	"hot_plate_temp": [
+		"70"
+	],
+	"hot_plate_temp_initial_layer": [
+		"70"
+	],
+	"cool_plate_temp": [
+		"70"
+	],
+	"cool_plate_temp_initial_layer": [
+		"70"
+	],
+	"textured_plate_temp": [
+		"70"
+	],
+	"textured_plate_temp_initial_layer": [
+		"70"
+	],
+	"eng_plate_temp": [
+		"70"
+	],
+	"eng_plate_temp_initial_layer": [
+		"70"
+	],
+	"full_fan_speed_layer": [
+		"4"
+	],
+	"overhang_fan_speed": [
+		"100"
+	]
+}
