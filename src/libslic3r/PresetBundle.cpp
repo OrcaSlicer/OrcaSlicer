@@ -3972,6 +3972,63 @@ const int PresetBundle::get_required_hrc_by_filament_type(const std::string& fil
 }
 
 //BBS: add project embedded preset logic
+bool PresetBundle::rename_preset(Preset::Type type, const std::string &old_name, const std::string &new_name)
+{
+    switch (type) {
+    case Preset::TYPE_PRINTER:
+        if (!this->printers.rename_preset(old_name, new_name))
+            return false;
+        this->prints.rename_preset_references("compatible_printers", old_name, new_name);
+        this->filaments.rename_preset_references("compatible_printers", old_name, new_name);
+        this->physical_printers.rename_preset_in_printers(old_name, new_name);
+        return true;
+    case Preset::TYPE_PRINT:
+        if (!this->prints.rename_preset(old_name, new_name))
+            return false;
+        this->filaments.rename_preset_references("compatible_prints", old_name, new_name);
+        this->printers.rename_preset_references("default_print_profile", old_name, new_name);
+        return true;
+    case Preset::TYPE_FILAMENT:
+        if (!this->filaments.rename_preset(old_name, new_name))
+            return false;
+        for (std::string &name : this->filament_presets)
+            if (name == old_name)
+                name = new_name;
+        this->printers.rename_preset_references("default_filament_profile", old_name, new_name);
+        return true;
+    default:
+        return false;
+    }
+}
+
+void PresetBundle::rename_preset_in_app_config(AppConfig &config, Preset::Type type, const std::string &old_name, const std::string &new_name)
+{
+    switch (type) {
+    case Preset::TYPE_PRINTER:
+        config.rename_printer_settings(old_name, new_name);
+        if (config.has_printer_setting(new_name, PRESET_PRINTER_NAME))
+            config.set_printer_setting(new_name, PRESET_PRINTER_NAME, new_name);
+        break;
+    case Preset::TYPE_PRINT:
+        config.replace_printer_setting_values([](const std::string &name) { return name == PRESET_PRINT_NAME; }, old_name, new_name);
+        break;
+    case Preset::TYPE_FILAMENT:
+        // The first filament is stored as "filament", the others as "filament_01", "filament_02"... next to
+        // "filament_colors" and the like, which hold no preset names.
+        config.replace_printer_setting_values(
+            [](const std::string &name) {
+                const std::string prefix = PRESET_FILAMENT_NAME "_";
+                return name == PRESET_FILAMENT_NAME ||
+                       (name.size() > prefix.size() && boost::starts_with(name, prefix) &&
+                        std::all_of(name.begin() + prefix.size(), name.end(), [](unsigned char c) { return std::isdigit(c) != 0; }));
+            },
+            old_name, new_name);
+        break;
+    default:
+        break;
+    }
+}
+
 void PresetBundle::save_changes_for_preset(const std::string& new_name, Preset::Type type,
                                            const std::vector<std::string>& unselected_options, bool save_to_project)
 {
