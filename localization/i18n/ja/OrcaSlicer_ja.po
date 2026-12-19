@@ -18054,24 +18054,30 @@ msgid "Small perimeters threshold"
 msgstr "小さな外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "小さな外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "どの壁を小さな外周とみなすかを設定します。閉じた壁ループの長さがこの半径の円周 (2π × この値) 以下であれば、「小さな外周」の速度で造形されます。たとえば 1 mm の場合、直径 2 mm までの円形ループが対象です。0 にすると無効になります。"
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "小さなサポート外周"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "「小さな外周」と同様ですが、サポート用です。この個別の設定は、`small_support_perimeter_threshold`以下の領域のサポート速度に影響します。パーセント (例: 80%) で指定した場合、上のサポートまたはサポート接触面の速度設定を基準に計算されます。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"「小さな外周」と同様ですが、サポート用です。この個別の設定は、「小さなサポート外周のしきい値」で小さいとみなされるサポートとサポート接触面の押出に適用されます。そのため、このしきい値がデフォルト値の 0 の場合は効果がありません。パーセント (例: 80%) で指定した場合、上のサポートまたはサポート接触面の速度設定を基準に計算されます。\n"
+"\n"
+"最終的な速度はフィラメントの「最大体積速度」で制限されます。"
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "小さなサポート外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "小さなサポート外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "どのサポートの線を小さいとみなすかを設定します。サポートの線またはループの長さがこの半径の円周 (2π × この値) 以下であれば、「小さなサポート外周」の速度で造形されます。たとえば 1 mm の場合、長さ 6.28 mm までの線が対象です。0 にすると無効になります。"
 
 msgid "Walls printing order"
 msgstr "壁の印刷順序"

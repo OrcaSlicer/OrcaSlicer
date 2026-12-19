@@ -17750,24 +17750,31 @@ msgstr "To ustawienie reguluje prędkość obrysów posiadających promień <= s
 msgid "Small perimeters threshold"
 msgstr "Próg małego obrysu"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "To ustawia próg długości małych obrysów. Domyślny próg to 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Określa, które ściany są uznawane za małe obrysy. Zamknięta pętla ściany jest drukowana z prędkością „Małe obrysy”, jeśli nie jest dłuższa niż obwód okręgu o tym promieniu (2π × ta wartość). Na przykład 1 mm obejmuje okrągłe pętle o średnicy do 2 mm. Ustaw 0, aby wyłączyć."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "Małe obrysy podpór"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Tak samo jak „Małe obrysy”, ale dla podpór. To osobne ustawienie wpływa na prędkość podpór dla obszarów <= `small_support_perimeter_threshold`. Jeśli wyrażone w procentach (na przykład: 80%), zostanie obliczone na podstawie powyższego ustawienia prędkości podpór lub warstwy łączącej podpór."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Tak samo jak „Małe obrysy”, ale dla podpór. To osobne ustawienie dotyczy ekstruzji podpór i warstwy łączącej, które „Próg małych obrysów podpór” uznaje za małe, więc przy domyślnym progu 0 nie ma żadnego wpływu. Jeśli wyrażone w procentach (na przykład: 80%), zostanie obliczone na podstawie powyższego ustawienia prędkości podpór lub warstwy łączącej podpór.\n"
+"\n"
+"Wynikowa prędkość jest ograniczona wartością „Maksymalna prędkość przepływu” filamentu."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Próg małych obrysów podpór"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Ustawia próg długości małego obrysu podpory. Domyślny próg to 0 mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Określa, które linie podpór są uznawane za małe. Linia lub pętla podpory jest drukowana z prędkością „Małe obrysy podpór”, jeśli nie jest dłuższa niż obwód okręgu o tym promieniu (2π × ta wartość). Na przykład 1 mm obejmuje linie o długości do 6,28 mm. Ustaw 0, aby wyłączyć."
 
 msgid "Walls printing order"
 msgstr "Kolejność drukowania ścian"
