@@ -8,6 +8,7 @@
 #include "slic3r/GUI/SyntheticInput.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
+#include "slic3r/plugin/PluginExceptionBoundary.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 
 #include <algorithm>
@@ -120,7 +121,7 @@ std::optional<std::string> PluginPage::page_html()
         return std::nullopt;
 
     try {
-        return m_cap->get_ui();
+        return call_plugin_from_host(*m_cap, [this] { return m_cap->get_ui(); });
     } catch (const std::exception& error) {
         BOOST_LOG_TRIVIAL(error) << "Failed to load plugin page '" << m_cap->name() << "': " << error.what();
     } catch (...) {
@@ -146,7 +147,9 @@ bool PluginPage::on_page_message(const std::string& kind, const nlohmann::json& 
         return true;
 
     try {
-        m_cap->on_message(data.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        call_plugin_from_host(*m_cap, [this, &data] {
+            m_cap->on_message(data.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace));
+        });
     } catch (const std::exception& error) {
         BOOST_LOG_TRIVIAL(error) << "Plugin page message handler failed for '" << m_cap->name() << "': " << error.what();
     } catch (...) {
@@ -224,7 +227,7 @@ bool PluginPages::create_page(const PluginCapabilityId& id)
 
     std::string icon;
     try {
-        icon = capability->get_icon();
+        icon = call_plugin_from_host(*capability, [&capability] { return capability->get_icon(); });
     } catch (const std::exception& error) {
         BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " Failed to get icon for plugin " << id.plugin_key << ": " << error.what();
     } catch (...) {

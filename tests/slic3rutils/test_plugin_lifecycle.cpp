@@ -20,7 +20,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 #include "test_utils.hpp"
 
 #include <boost/filesystem.hpp>
@@ -68,7 +68,7 @@ struct ScopedPluginManager
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log,
     // which would otherwise land in the working directory.
-    ScopedDataDir python_data_dir{"plugin-python"};
+    ScopedPluginDataDir python_data_dir{"plugin-python"};
     bool initialized = false;
 
     ScopedPluginManager() { initialized = PluginManager::instance().initialize(); }
@@ -398,7 +398,7 @@ TEST_CASE("A discovered script plugin loads and materializes its capability", "[
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-load");
+    ScopedPluginDataDir data_dir_guard("lifecycle-load");
     write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -436,7 +436,7 @@ TEST_CASE("Permissions can be edited while a plugin is loaded", "[PluginLifecycl
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("permission-edit-while-loaded");
+    ScopedPluginDataDir data_dir_guard("permission-edit-while-loaded");
     const fs::path plugin_dir = write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginInstallState initial;
@@ -494,7 +494,7 @@ TEST_CASE("A printer-agent plugin registers and deregisters with its lifecycle",
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("printer-agent-load");
+    ScopedPluginDataDir data_dir_guard("printer-agent-load");
     write_plugin(data_dir_guard, "LifecycleTestAgent", PRINTER_AGENT_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -528,7 +528,7 @@ TEST_CASE("A duplicate printer-agent id is rejected without clobbering its owner
     const std::string key_b  = "DuplicateIdAgentB";
     const std::string dup_id = "duplicate-id-agent";
 
-    ScopedDataDir data_dir_guard("printer-agent-duplicate");
+    ScopedPluginDataDir data_dir_guard("printer-agent-duplicate");
     write_plugin(data_dir_guard, key_a, make_agent_plugin_source("A", "Duplicate Id Agent A", dup_id));
     write_plugin(data_dir_guard, key_b, make_agent_plugin_source("B", "Duplicate Id Agent B", dup_id));
 
@@ -574,7 +574,7 @@ TEST_CASE("A printer-agent plugin cannot claim a built-in agent id", "[PluginLif
     REQUIRE(NetworkAgentFactory::is_printer_agent_registered(BBL_PRINTER_AGENT_ID));
 
     const std::string plugin_key = "BuiltinClashAgent";
-    ScopedDataDir data_dir_guard("printer-agent-builtin-clash");
+    ScopedPluginDataDir data_dir_guard("printer-agent-builtin-clash");
     write_plugin(data_dir_guard, plugin_key,
                  make_agent_plugin_source("Clash", "Builtin Clash", BBL_PRINTER_AGENT_ID));
 
@@ -608,7 +608,7 @@ TEST_CASE("Re-registering a printer-agent capability preserves its registration"
     const std::string plugin_key = "ReRegisterAgent";
     const std::string agent_id   = "re-register-agent";
 
-    ScopedDataDir data_dir_guard("printer-agent-reregister");
+    ScopedPluginDataDir data_dir_guard("printer-agent-reregister");
     write_plugin(data_dir_guard, plugin_key,
                  make_agent_plugin_source("Re", "Re Register", agent_id));
 
@@ -645,7 +645,7 @@ TEST_CASE("Plugin manager can initialize again after shutdown", "[PluginLifecycl
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-reinitialize");
+    ScopedPluginDataDir data_dir_guard("lifecycle-reinitialize");
     write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -668,7 +668,7 @@ TEST_CASE("Duplicate discovered plugin keys are reported", "[PluginLifecycle][Py
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-duplicate-key");
+    ScopedPluginDataDir data_dir_guard("lifecycle-duplicate-key");
     for (const char* directory_name : {"first", "second"}) {
         const fs::path plugin_dir = data_dir_guard.plugins_dir() / directory_name;
         fs::create_directories(plugin_dir);
@@ -691,7 +691,7 @@ TEST_CASE("A script plugin loads with the version and dependencies its entry fil
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-edited");
+    ScopedPluginDataDir data_dir_guard("lifecycle-edited");
     write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -725,7 +725,7 @@ TEST_CASE("Unloading a plugin drops the package and its capabilities", "[PluginL
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-unload");
+    ScopedPluginDataDir data_dir_guard("lifecycle-unload");
     write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -753,7 +753,7 @@ TEST_CASE("Python module release removes package submodules and owned sys.path",
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("module-release");
+    ScopedPluginDataDir data_dir_guard("module-release");
     const fs::path package_root = data_dir_guard.dir / "reload_package";
     fs::create_directories(package_root);
 
@@ -1075,7 +1075,7 @@ TEST_CASE("A capability disabled in the sidecar loads disabled", "[PluginLifecyc
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir  data_dir_guard("lifecycle-disabled");
+    ScopedPluginDataDir data_dir_guard("lifecycle-disabled");
     const fs::path plugin_dir = write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     // Pre-seed the sidecar with the capability disabled, as a previous session would have.
@@ -1117,7 +1117,7 @@ TEST_CASE("Disabling a capability round-trips through the sidecar and survives a
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir  data_dir_guard("lifecycle-roundtrip");
+    ScopedPluginDataDir data_dir_guard("lifecycle-roundtrip");
     const fs::path plugin_dir = write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -1156,7 +1156,7 @@ TEST_CASE("A capability disabled after load stays disabled when rediscovered and
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-reload-live");
+    ScopedPluginDataDir data_dir_guard("lifecycle-reload-live");
     write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -1188,7 +1188,7 @@ TEST_CASE("Re-enabling a disabled capability writes the sidecar back", "[PluginL
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir  data_dir_guard("lifecycle-reenable");
+    ScopedPluginDataDir data_dir_guard("lifecycle-reenable");
     const fs::path plugin_dir = write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);
 
     PluginInstallState state;
@@ -1228,7 +1228,7 @@ TEST_CASE("Overwriting a local plugin unloads its live module", "[PluginLifecycl
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-overwrite");
+    ScopedPluginDataDir data_dir_guard("lifecycle-overwrite");
     const fs::path package_dir = data_dir_guard.dir / "packages";
     fs::create_directories(package_dir);
     const fs::path package = package_dir / "Echo_Plugin.py";
@@ -1286,7 +1286,7 @@ class DuoPackage(orca.base):
         orca.register_capability(Beta)
 )PY";
 
-    ScopedDataDir data_dir_guard("lifecycle-select");
+    ScopedPluginDataDir data_dir_guard("lifecycle-select");
     write_plugin(data_dir_guard, "Duo_Plugin", two_cap_source);
 
     PluginManager& manager = PluginManager::instance();
@@ -1343,7 +1343,7 @@ class SlowPackage(orca.base):
         orca.register_capability(Slow)
 )PY";
 
-    ScopedDataDir data_dir_guard("lifecycle-cancel");
+    ScopedPluginDataDir data_dir_guard("lifecycle-cancel");
     write_plugin(data_dir_guard, "Slow_Load_Plugin", slow_source);
 
     PluginManager& manager = PluginManager::instance();
@@ -1379,7 +1379,7 @@ TEST_CASE("Loading an unknown plugin key records an error instead of crashing", 
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-missing");
+    ScopedPluginDataDir data_dir_guard("lifecycle-missing");
 
     PluginManager& manager = PluginManager::instance();
     manager.discover_plugins(/*async=*/false, /*clear=*/true);
@@ -1400,7 +1400,7 @@ TEST_CASE("An ordinary load failure stays recorded until the plugin is unloaded"
 
     // Registration raises after the module imported, which is an ordinary failure: the user can
     // approve a queued runtime prompt and retry. Cancelling or unloading is different.
-    ScopedDataDir data_dir_guard("lifecycle-load-failed");
+    ScopedPluginDataDir data_dir_guard("lifecycle-load-failed");
     write_plugin(data_dir_guard, "Broken_Plugin", BROKEN_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -1426,7 +1426,7 @@ TEST_CASE("Rediscovering a removed failed plugin does not revive its failure sta
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-failed-removed");
+    ScopedPluginDataDir data_dir_guard("lifecycle-failed-removed");
     const fs::path plugin_dir = write_plugin(data_dir_guard, "Removed_Plugin", BROKEN_PLUGIN_SOURCE);
 
     PluginManager& manager = PluginManager::instance();
@@ -1454,7 +1454,7 @@ TEST_CASE("The startup auto-load list only contains packages whose sidecar enabl
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-autoload");
+    ScopedPluginDataDir data_dir_guard("lifecycle-autoload");
 
     // No sidecar at all: never installed through Orca, so it carries no auto-load intent.
     write_plugin(data_dir_guard, "Bare_Plugin", ECHO_PLUGIN_SOURCE);
@@ -1489,7 +1489,7 @@ TEST_CASE("Signing out drops every cloud plugin row, installed or not", "[Plugin
     if (!plugin_system.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
 
-    ScopedDataDir data_dir_guard("lifecycle-signout");
+    ScopedPluginDataDir data_dir_guard("lifecycle-signout");
 
     // A local package, which must survive sign-out.
     write_plugin(data_dir_guard, "Echo_Plugin", ECHO_PLUGIN_SOURCE);

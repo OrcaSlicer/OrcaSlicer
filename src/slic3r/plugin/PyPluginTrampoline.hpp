@@ -36,12 +36,7 @@
     try { \
         override_call; \
     } catch (pybind11::error_already_set & err) { \
-        const bool _orca_audit_denial = ::Slic3r::PluginAuditManager::instance().audit_denial_pending(); \
-        if (_orca_audit_denial) \
-            ::Slic3r::PluginAuditManager::instance().clear_current_plugin(); \
         ::Slic3r::log_python_exception_keep(err); \
-        if (_orca_audit_denial) \
-            ::Slic3r::PluginAuditManager::instance().clear_audit_denial(); \
         throw; \
     }
 
@@ -49,6 +44,7 @@
 // the calling capability's cached name so host APIs invoked from Python can tell which capability
 // they are serving. No-op without an audit plugin key. Declares a local `_orca_audit_scope`.
 #define ORCA_PY_AUDIT_SCOPE() \
+    ::Slic3r::ScopedPluginAuditDenialState _orca_denial_state; \
     std::optional<::Slic3r::ScopedPluginAuditContext> _orca_audit_scope; \
     if (const std::string& _orca_audit_key = this->audit_plugin_key(); !_orca_audit_key.empty()) \
     _orca_audit_scope.emplace(_orca_audit_key, this->name())
@@ -109,28 +105,28 @@ inline ScriptExecuteInvocation invoke_script_execute(const std::shared_ptr<Plugi
         pybind11::gil_scoped_acquire gil;
         PluginCapabilityInterface::RefCounter ref_counter(*capability);
 
+        ScopedPluginAuditDenialState denial_state;
         std::optional<ScopedPluginAuditContext> audit_scope;
         if (const std::string& audit_key = capability->audit_plugin_key(); !audit_key.empty())
             audit_scope.emplace(audit_key, capability->name());
 
-        pybind11::object py_capability = pybind11::cast(capability);
-        pybind11::object returned      = py_capability.attr("execute")();
+        std::optional<ScopedPluginAuditReporting> reporting;
+        try {
+            pybind11::object py_capability = pybind11::cast(capability);
+            pybind11::object returned      = py_capability.attr("execute")();
 
-        if (py_is_coroutine(returned)) {
-            invocation.is_async = true;
-            invocation.awaitable = std::move(returned);
-            return invocation;
+            if (py_is_coroutine(returned)) {
+                invocation.is_async = true;
+                invocation.awaitable = std::move(returned);
+                return invocation;
+            }
+
+            invocation.result = returned.cast<ExecutionResult>();
+        } catch (pybind11::error_already_set& err) {
+            reporting.emplace();
+            log_python_exception_keep(err);
+            invocation.error = err.what();
         }
-
-        invocation.result = returned.cast<ExecutionResult>();
-    } catch (pybind11::error_already_set& err) {
-        const bool audit_denial = PluginAuditManager::instance().audit_denial_pending();
-        if (audit_denial)
-            PluginAuditManager::instance().clear_current_plugin();
-        invocation.error = err.what();
-        log_python_exception_keep(err);
-        if (audit_denial)
-            PluginAuditManager::instance().clear_audit_denial();
     } catch (const std::exception& ex) {
         invocation.error = ex.what();
     }

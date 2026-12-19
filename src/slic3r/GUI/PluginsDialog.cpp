@@ -725,7 +725,7 @@ nlohmann::json PluginsDialog::localized_strings() const
         {"permissions_delete", _u8L_CONTEXT("Delete", "Permission access")},
         {"permissions_create_name", _u8L("File system: Create")},
         {"permissions_delete_name", _u8L("File system: Delete")},
-        {"permissions_folder_modes_help", _u8L("Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. Some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed.")},
+        {"permissions_folder_modes_help", _u8L("Choose none, selected folders, or all folders. Enter an absolute folder path to allow operations directly inside it, or add /* to include all nested folders. No other wildcard is accepted. Delete access allows deleting files and folders inside the granted scope; deleting the granted folder itself requires access to its parent. During audited calls, some folders are allowed automatically, while protected paths remain blocked. Other operations may require approval. A background operation needing approval is denied first; after approval, a retry may succeed.")},
         {"permissions_mode_none", _u8L_CONTEXT("None", "Permission access")},
         {"permissions_mode_partial", _u8L("Selected folders")},
         {"permissions_mode_full", _u8L("All folders")},
@@ -758,7 +758,7 @@ nlohmann::json PluginsDialog::localized_strings() const
         {"permissions_readwrite_unavailable", _u8L("Read and write permissions are unavailable.")},
         {"permissions_filesystem_read_name", _u8L("File system: Read")},
         {"permissions_filesystem_readwrite_name", _u8L("File system: Read and write")},
-        {"permissions_full_access_help", _u8L("Full access bypasses permission checks. The plugin can read and write most files you can access; modifying startup or application files can let code run outside these checks. Direct Python access to OrcaSlicer's configuration, secret, certificate and install-state paths stays blocked, but subprocesses are not restricted.")},
+        {"permissions_full_access_help", _u8L("Full access bypasses permission checks. The plugin can read and write most files you can access; modifying startup or application files can let code run outside these checks. Code run while the plugin imports on that thread is not audited, including direct file access; threads started during import are still audited. During audited calls, direct Python access to OrcaSlicer's configuration, secret, certificate and install-state paths stays blocked, but subprocesses are not restricted. UI callbacks that run without the plugin's audit identity are outside these checks.")},
         {"permissions_full_access_editor_disabled", _u8L("Permission list editing is disabled while full access is on.")},
         {"permissions_full_access_unavailable", _u8L("Full access status is unavailable.")},
         {"permissions_values_empty", _u8L("No values added.")},
@@ -1007,9 +1007,12 @@ bool PluginsDialog::prompt_enable_full_access(const std::string& plugin_key)
                "process, thread, event and OrcaSlicer tools permissions are no longer checked. The plugin "
                "can read and write most files your user account can access, including startup scripts, SSH keys "
                "and a writable OrcaSlicer installation. Modifying startup or application files can "
-               "let code run outside these checks. Direct Python access to OrcaSlicer's "
+               "let code run outside these checks. Code run while the plugin imports on that thread "
+               "is not audited, including direct file access; threads started during import are "
+               "still audited. During audited calls, direct Python access to OrcaSlicer's "
                "configuration, secret, certificate and install-state paths stays blocked, but "
-               "subprocesses are not restricted. Full access is not a sandbox.\n\n"
+               "subprocesses are not restricted. UI callbacks without the plugin's audit identity "
+               "are outside these checks. Full access is not a sandbox.\n\n"
                "Only enable this for a plugin you trust."),
             plugin_name),
         _L("Full access"), wxYES_NO | wxNO_DEFAULT | wxICON_WARNING);

@@ -8,6 +8,7 @@
 // Post-processing plugins are executed through the embedded-Python plugin system, which is why this
 // file lives in the GUI layer (libslic3r must not depend on pybind11 / PluginManager).
 #include "libslic3r/Config.hpp"
+#include "slic3r/plugin/PluginExceptionBoundary.hpp"
 #include "slic3r/plugin/PluginManager.hpp"
 #include "slic3r/plugin/pluginTypes/slicingPipeline/SlicingPipelinePluginCapability.hpp"
 #include "slic3r/plugin/PythonInterpreter.hpp"
@@ -296,7 +297,7 @@ static void run_post_process_plugins(const ConfigOptionStrings& capabilities,
         ExecutionResult exec_result;
         try {
             PythonGILState gil;
-            exec_result = cap->execute(ctx);
+            exec_result = call_plugin_from_host(*cap, [&] { return cap->execute(ctx); });
         } catch (const std::exception& ex) {
             const std::string msg =
                 (boost::format(_u8L("Post-processing plugin %1% raised an exception.\nError: %2%")) % ref.capability_name % ex.what()).str();

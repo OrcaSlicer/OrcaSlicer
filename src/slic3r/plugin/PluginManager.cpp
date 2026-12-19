@@ -13,6 +13,7 @@
 #include <pybind11/embed.h>
 
 #include "PluginFsUtils.hpp"
+#include "PluginExceptionBoundary.hpp"
 #include "PluginHooks.hpp"
 #include "PluginAuditManager.hpp"
 #include "PluginOperations.hpp"
@@ -874,7 +875,7 @@ void PluginManager::cancel_and_wait_for_capabilities(
             continue;
 
         try {
-            capability->on_cancelled();
+            call_plugin_from_host(*capability, [&] { capability->on_cancelled(); });
         } catch (const std::exception& ex) {
             BOOST_LOG_TRIVIAL(warning) << "Plugin on_cancelled failed for '" << capability->audit_plugin_key() << "/"
                                        << capability->name() << "': " << ex.what();
@@ -1138,7 +1139,7 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
     }
 
     for (const auto& cap : plugin.capabilities) {
-        auto config = cap->get_default_config();
+        auto config = call_plugin_from_host(*cap, [&] { return cap->get_default_config(); });
         if (config.empty())
             continue;
         const PluginCapabilityId id = cap->identity();
@@ -2824,6 +2825,7 @@ void ScriptAsyncRuntime::Impl::run_invocation(const std::shared_ptr<Run>& run)
                 // invocation, so unload/shutdown cannot tear the module out from under it.
                 PluginCapabilityInterface::RefCounter ref_counter(*run->capability);
 
+                ScopedPluginAuditDenialState denial_state;
                 std::optional<ScopedPluginAuditContext> audit_scope;
                 if (!run->capability->audit_plugin_key().empty())
                     audit_scope.emplace(run->capability->audit_plugin_key(), run->capability->name());
@@ -2840,6 +2842,8 @@ void ScriptAsyncRuntime::Impl::run_invocation(const std::shared_ptr<Run>& run)
                 } else if (run->cancel_requested.load(std::memory_order_acquire)) {
                     completion.cancelled = true;
                 } else {
+                    std::optional<ScopedPluginAuditReporting> task_reporting;
+                    std::optional<ScopedPluginAuditReporting> loop_reporting;
                     try {
                         pybind11::module_ asyncio = pybind11::module_::import("asyncio");
                         pybind11::object  loop    = asyncio.attr("new_event_loop")();
@@ -2863,6 +2867,7 @@ void ScriptAsyncRuntime::Impl::run_invocation(const std::shared_ptr<Run>& run)
                             pybind11::object returned = loop.attr("run_until_complete")(task);
                             completion.result = returned.cast<ExecutionResult>();
                         } catch (pybind11::error_already_set& err) {
+                            task_reporting.emplace();
                             // Only our own cancel_plugin() cancellation is expected termination; a
                             // CancelledError the plugin raised on its own stays a real error.
                             if (err.matches(asyncio.attr("CancelledError")) &&
@@ -2873,7 +2878,6 @@ void ScriptAsyncRuntime::Impl::run_invocation(const std::shared_ptr<Run>& run)
                                 completion.error = err.what();
                             }
                         }
-
                         run->has_loop.store(false, std::memory_order_release);
                         {
                             std::lock_guard<std::mutex> lock(run->handle_mutex);
@@ -2884,6 +2888,7 @@ void ScriptAsyncRuntime::Impl::run_invocation(const std::shared_ptr<Run>& run)
                         loop.attr("close")();
                         asyncio.attr("set_event_loop")(pybind11::none());
                     } catch (pybind11::error_already_set& err) {
+                        loop_reporting.emplace();
                         log_python_exception_keep(err);
                         completion.error = err.what();
                     } catch (const std::exception& ex) {
@@ -3162,7 +3167,7 @@ void PluginManager::dispatch_lifecycle_event(LifecycleEvent evt, const Lifecycle
         if (is_canceled())
             break;
         try {
-            cap->on_lifecycle_event(evt, ctx);
+            call_plugin_from_host(*cap, [&] { cap->on_lifecycle_event(evt, ctx); });
         } catch (const std::exception& ex) {
             BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << ": plugin '" << cap->audit_plugin_key() << "/" << cap->name()
                                        << "' on_lifecycle_event(" << lifecycle_event_to_string(evt) << ") threw: " << ex.what()

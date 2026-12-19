@@ -12,7 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
-#include "plugin_test_utils.hpp"
+#include "plugin_python_test_utils.hpp"
 
 #include <boost/filesystem.hpp>
 #include <nlohmann/json.hpp>
@@ -36,7 +36,7 @@ struct ScopedManagerShutdown
 {
     // Before initialize(): the interpreter creates {data_dir}/python/packages and {data_dir}/log,
     // which would otherwise land in the working directory.
-    ScopedDataDir python_data_dir{"plugin-python"};
+    ScopedPluginDataDir python_data_dir{"plugin-python"};
     bool initialized = PluginManager::instance().initialize();
 
     ~ScopedManagerShutdown() { PluginManager::instance().shutdown(); }
@@ -106,7 +106,7 @@ TEST_CASE("cloud metadata refresh preserves a plugin's stored config", "[PluginC
     ScopedManagerShutdown manager_shutdown_guard; // declared first: destroyed last
     if (!manager_shutdown_guard.initialized)
         SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
-    ScopedDataDir data_dir_guard("cloud-meta-config");
+    ScopedPluginDataDir data_dir_guard("cloud-meta-config");
 
     // A locally-installed cloud plugin: package .py plus an install-state sidecar carrying the
     // cloud identity. Discovery derives plugin_key from the cloud UUID.

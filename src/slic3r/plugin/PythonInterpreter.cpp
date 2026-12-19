@@ -17,16 +17,19 @@
 #include <pybind11/pybind11.h>
 
 #include <pybind11/embed.h>
+#include <pybind11/eval.h>
 
 #include <boost/log/trivial.hpp>
 #include <boost/filesystem.hpp>
 #include <boost/dll/runtime_symbol_info.hpp>
 #include <boost/nowide/convert.hpp>
+#include <boost/nowide/fstream.hpp>
 #include <boost/system/error_code.hpp>
 #include <slic3r/Utils/BoostProcessCompat.hpp>
 #include <cstring>
 #include <ctime>
 #include <iomanip>
+#include <ios>
 #include <mutex>
 #include <shared_mutex>
 #include <sstream>
@@ -98,6 +101,25 @@ PythonRuntimeLease::~PythonRuntimeLease()
     release();
 }
 
+namespace {
+std::mutex  python_log_mutex;
+std::string python_log_path;
+
+// This sink never calls Python: even sys.stderr and traceback functions may be plugin-controlled.
+void write_python_exception(const std::string& text)
+{
+    {
+        std::lock_guard<std::mutex> lock(python_log_mutex);
+        if (!python_log_path.empty()) {
+            boost::nowide::ofstream output(python_log_path, std::ios::out | std::ios::app | std::ios::binary);
+            if (output)
+                output << text << '\n';
+        }
+    }
+    BOOST_LOG_TRIVIAL(error) << text;
+}
+} // namespace
+
 void log_python_exception_keep(pybind11::error_already_set& err)
 {
     // The GIL may already be released here: the macro's gil_scoped_acquire is a
@@ -107,29 +129,20 @@ void log_python_exception_keep(pybind11::error_already_set& err)
     if (!gil)
         return;
 
-    // Traceback output is host-owned work.  In particular, the stderr tee opens the Python log
-    // file on every write.  Keep that open outside the plugin audit context, otherwise an ordinary
-    // exception raised by a plugin can recursively trigger the filesystem permission dialog while
-    // its original exception is being reported.
-    ScopedPluginAuditContext audit_suppression("");
-
-    // Non-destructive: print the traceback to sys.stderr (tee'd to the session log)
-    // WITHOUT consuming err, so the caller can rethrow it intact. For example, downstream C++
-    // catchers can still read err.what() for the user-facing dialog. We must NOT use
-    // restore()+PyErr_Print() here as those empty err.
+    ScopedPluginAuditReporting reporting;
+    // pybind11 lazily formats what(), which can call plugin-defined exception methods. Cache it
+    // while the caller's audit context is still active, before the exception is rethrown to C++.
+    const std::string fallback = err.what();
+    std::string       traceback;
     try {
-        namespace py    = pybind11;
-        py::module_ tb  = py::module_::import("traceback");
-        py::module_ sys = py::module_::import("sys");
-        tb.attr("print_exception")(err.type(), err.value(), err.trace(), py::none(), sys.attr("stderr"));
+        namespace py = pybind11;
+        py::module_ tb = py::module_::import("traceback");
+        py::object lines = tb.attr("format_exception")(err.type(), err.value(), err.trace());
+        traceback = py::str("").attr("join")(lines).cast<std::string>();
     } catch (...) {
-        // Fallback: at least get the formatted message out. err.what() includes the
-        // traceback in recent pybind11 and does not consume err.
-        try {
-            pybind11::module_::import("sys").attr("stderr").attr("write")(std::string(err.what()) + "\n");
-        } catch (...) {
-        }
+        // Never format the secondary exception: it may itself execute plugin code.
     }
+    write_python_exception(traceback.empty() ? fallback : traceback);
 }
 
 namespace {
@@ -143,7 +156,10 @@ std::string format_python_error(PyObject* ptype, PyObject* pvalue, PyObject* ptr
         if (type_name) {
             const char* s = PyUnicode_AsUTF8(type_name);
             if (s) result += s;
+            else PyErr_Clear();
             Py_DECREF(type_name);
+        } else {
+            PyErr_Clear();
         }
     }
 
@@ -153,7 +169,14 @@ std::string format_python_error(PyObject* ptype, PyObject* pvalue, PyObject* ptr
         if (s) {
             const char* cstr = PyUnicode_AsUTF8(s);
             if (cstr) result += cstr;
+            else {
+                PyErr_Clear();
+                result += "<exception message unavailable>";
+            }
             Py_DECREF(s);
+        } else {
+            PyErr_Clear();
+            result += "<exception message unavailable>";
         }
     }
 
@@ -368,6 +391,48 @@ void restore_python_stream(PyObject* sys, const char* name)
     Py_DECREF(original);
 }
 
+// CPython 3.12's cache writer opens a temporary path and then wraps the resulting descriptor in
+// FileIO. The second open audit event carries only the descriptor, so it cannot be attributed to
+// the path that was already checked. Keep the path-based checks and atomic rename, but write and
+// close the descriptor directly instead of requesting a broad descriptor-open permission.
+void install_python_cache_writer()
+{
+    try {
+        namespace py = pybind11;
+        py::module_ bootstrap = py::module_::import("_frozen_importlib_external");
+        py::dict globals;
+        py::object os = bootstrap.attr("_os");
+        globals["_os"] = os;
+        if (py::hasattr(os, "O_BINARY"))
+            globals["_binary_flag"] = os.attr("O_BINARY");
+        else
+            globals["_binary_flag"] = 0;
+        py::exec(R"PY(
+def _orca_write_atomic(path, data, mode=0o666):
+    path_tmp = f'{path}.{id(path)}'
+    flags = _os.O_EXCL | _os.O_CREAT | _os.O_WRONLY | _binary_flag
+    fd = _os.open(path_tmp, flags, mode & 0o666)
+    try:
+        try:
+            bytes_written = _os.write(fd, data)
+        finally:
+            _os.close(fd)
+        if bytes_written != len(data):
+            raise OSError("os.write() didn't write the full pyc file")
+        _os.replace(path_tmp, path)
+    except OSError:
+        try:
+            _os.unlink(path_tmp)
+        except OSError:
+            pass
+        raise
+)PY", globals);
+        bootstrap.attr("_write_atomic") = globals["_orca_write_atomic"];
+    } catch (const pybind11::error_already_set& error) {
+        BOOST_LOG_TRIVIAL(warning) << "Failed to install Python bytecode cache writer: " << error.what();
+    }
+}
+
 // Tee Python sys.stderr to <data_dir>/log/python_*.log so plugin errors are
 // persisted. Uncaught exceptions in plugin-spawned threads never cross the
 // pybind11 boundary back into C++ — CPython's default threading.excepthook
@@ -381,6 +446,10 @@ void install_python_stderr_redirect()
     std::ostringstream name;
     name << std::put_time(now, "python_%a_%b_%d_%H_%M_%S_") << get_current_pid() << ".log";
     const std::string log_path = (boost::filesystem::path(data_dir()) / "log" / name.str()).generic_string();
+    {
+        std::lock_guard<std::mutex> lock(python_log_mutex);
+        python_log_path = log_path;
+    }
 
     const std::string redirect_script =
         "import io, os, sys, threading\n"
@@ -865,6 +934,9 @@ bool PythonInterpreter::initialize()
         }
 
         PluginAuditManager::instance().install_hook();
+
+        // Preserve bytecode caching without granting descriptor-only open events to plugins.
+        install_python_cache_writer();
 
         // Persist Python stderr (plugin tracebacks, including uncaught
         // background-thread exceptions) to <data_dir>/log/python_*.log.
@@ -1354,6 +1426,7 @@ PyObject* PythonInterpreter::load_module_from_file(const std::string&       file
         PyErr_Fetch(&ptype, &pvalue, &ptraceback);
     record_plugin_modules_locked(module_name, plugin_paths ? *plugin_paths : std::vector<std::string>{}, plugin_modules);
     if (!module) {
+        ScopedPluginAuditReporting reporting;
         error = "Failed to import module: " + format_python_error(ptype, pvalue, ptraceback);
         Py_XDECREF(ptype);
         Py_XDECREF(pvalue);
@@ -1415,6 +1488,7 @@ PyObject* PythonInterpreter::load_module_from_directory(const std::string& dir_p
         PyErr_Fetch(&ptype, &pvalue, &ptraceback);
     record_plugin_modules_locked(pkg_name, plugin_paths ? *plugin_paths : std::vector<std::string>{}, plugin_modules);
     if (!module) {
+        ScopedPluginAuditReporting reporting;
         error = "Failed to import module: " + format_python_error(ptype, pvalue, ptraceback);
         Py_XDECREF(ptype);
         Py_XDECREF(pvalue);
