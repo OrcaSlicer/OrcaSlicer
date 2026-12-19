@@ -47,6 +47,19 @@ struct PresetRow
 // that stores no name and is labelled `name`; never a marker. -1 when there is none.
 int row_for_preset(const std::vector<PresetRow>& rows, const std::string& name);
 
+// How a caller-supplied preset name resolved against a selector's rows.
+struct PresetNameMatch
+{
+    int         item      = -1;    // first matching row, or -1
+    bool        ambiguous = false; // the name resolves to two different presets
+    std::string internal_name;     // internal preset name of the match (empty when none)
+};
+// Resolves `name` against the rows: the rows that store it (a preset's own name) win, else the rows
+// that show it (a label, which for a system preset is an alias such as "Generic PLA"); never a
+// marker. A user preset named like a system preset's alias is so still reachable by its name. The
+// name is ambiguous only when the winning rows name different presets.
+PresetNameMatch match_preset_name(const std::vector<PresetRow>& rows, const std::string& name);
+
 // ---------------------------------
 // ***  PresetComboBox  ***
 // ---------------------------------
@@ -84,23 +97,21 @@ public:
     // True for a row that is a group header, a marker or disabled: not a selectable preset.
     bool is_marker_item(int item);
     // How a caller-supplied preset name resolved against this combo's items.
-    struct NameMatch
-    {
-        int         item      = -1;    // first matching item, or -1
-        bool        ambiguous = false; // two distinct items carry this name
-        std::string internal_name;     // internal preset name of the match (empty when none)
-    };
-    // Resolves `requested` by the name each item shows: its display label, or its stored item alias
-    // (the internal preset name, or the printer model for a system printer preset). Names are
-    // compared with the modified-dirty suffix removed, i.e. exactly what the dropdown shows, so this
-    // respects the combo's real selectable model (visibility, show-incompatible state, and for a
-    // filament slot combo that slot's compatibility). A name two distinct items carry is reported
-    // ambiguous instead of being resolved by position. Used by scripts and automation.
+    using NameMatch = PresetNameMatch;
+    // Resolves `requested` against the items (match_preset_name()): its stored item alias (the
+    // internal preset name, or the printer model for a system printer preset) first, else its display
+    // label. Names are compared with the modified-dirty suffix removed, i.e. exactly what the dropdown
+    // shows, so this respects the combo's real selectable model (visibility, show-incompatible state,
+    // and for a filament slot combo that slot's compatibility). A name that resolves to two different
+    // presets is reported ambiguous instead of being resolved by position. Used by scripts and
+    // automation.
     NameMatch find_by_name(const std::string& requested);
     // The item a pick of `preset_name` selects (row_for_preset()), or -1. `preset_name` is a name as
     // find_by_name() resolves one (internal_name): a preset's name, or the label of a row that stores
     // none.
     int item_for_preset(const std::string& preset_name);
+    // The items as rows, in order: a row's index is its item's.
+    std::vector<PresetRow> rows();
 
     void set_selection_changed_function(std::function<void(int)> sel_changed) { on_selection_changed = sel_changed; }
 
