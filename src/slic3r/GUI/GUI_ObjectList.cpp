@@ -4915,6 +4915,8 @@ void ObjectList::remove()
         SELECTION_MODE sels_mode = m_selection_mode;
         UnselectAll();
         update_selection(sels, sels_mode, m_objects_model);
+        // Deleting a part deletes its painted modifiers with their items: delete the selected painted modifiers first.
+        std::stable_partition(sels.begin(), sels.end(), [this](const wxDataViewItem &item) { return is_painted_modifier_item(item); });
 
         Plater::TakeSnapshot snapshot = Plater::TakeSnapshot(wxGetApp().plater(), _u8L("Delete selected"));
 
