@@ -88,8 +88,8 @@ double Extruder::E_to_emit(bool high_precision, double extra)
    If the extruder is already retracted by the same or a greater amount,
    this method is a no-op.
    The restart_extra argument sets the extra length to be used for
-   unretraction. If we're actually performing a retraction, any restart_extra
-   value supplied will overwrite the previous one if any. */
+   unretraction. Unless the length is zero, any restart_extra value supplied
+   will overwrite the previous one if any. */
 double Extruder::retract(double length, double restart_extra)
 {
     // BBS
@@ -97,24 +97,31 @@ double Extruder::retract(double length, double restart_extra)
         if (m_config->use_relative_e_distances)
             m_share_E[extruder_id()] = 0.;
         double to_retract = std::max(0., length - m_share_retracted[extruder_id()]);
-        m_restart_extra = restart_extra;
         if (to_retract > 0.) {
             m_share_E[extruder_id()]             -= to_retract;
             m_absolute_E          -= to_retract;
             m_share_retracted[extruder_id()]     += to_retract;
         }
+        // Set even when nothing is left to retract: a wipe may have finished the retraction, and its
+        // extra length must still be primed. A zero length retracts nothing, so it keeps the extra
+        // length of the retraction still pending, if any. Keep both cases when syncing with PrusaSlicer
+        // (sets it only inside `to_retract > 0`, losing the extra after a wipe) or BambuStudio (its
+        // `length + EPSILON >= retracted` guard still primes the extra with a zero length).
+        if (length > EPSILON)
+            m_restart_extra = restart_extra;
         return to_retract;
     } else {
         // in case of relative E distances we always reset to 0 before any output
         if (m_config->use_relative_e_distances)
             m_E = 0.;
         double to_retract = std::max(0., length - m_retracted);
-        m_restart_extra = restart_extra;
         if (to_retract > 0.) {
             m_E             -= to_retract;
             m_absolute_E    -= to_retract;
             m_retracted     += to_retract;
         }
+        if (length > EPSILON)
+            m_restart_extra = restart_extra;
         return to_retract;
     }
 }

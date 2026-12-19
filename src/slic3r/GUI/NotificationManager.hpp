@@ -77,12 +77,6 @@ enum class NotificationType
 	Mouse3dDisconnected,
 //	Mouse3dConnected,
 //	NewPresetsAviable,
-	// Notification on the start of PrusaSlicer, when a new PrusaSlicer version is published.
-	// Contains a hyperlink to open a web browser pointing to the PrusaSlicer download location.
-	NewAppAvailable,
-	// Like NewAppAvailable but with text and link for alpha / bet release
-	NewAlphaAvailable,
-	NewBetaAvailable,
 	// Notification on the start of PrusaSlicer, when updates of system profiles are detected.
 	// Contains a hyperlink to execute installation of the new system profiles.
 	PresetUpdateAvailable,
@@ -186,6 +180,8 @@ enum class NotificationType
     // A mixed-color filament is printed on a single-nozzle printer (frequent changes and purging).
     BBLSingleExtruderMixedFilamentRisk,
     OrcaSharedProfilesAvailable,
+    // The sliced preview keeps drawing slowly while dragged; suggests a cheaper drag mode.
+    PreviewSlowRender,
 	OrcaCloudAPIError,
     OrcaSyncConflict,
     // Active preset requires plugin capabilities that are not installed/loadable. Persistent,
@@ -201,6 +197,10 @@ enum class NotificationType
     // One aggregate notice that installed OrcaCloud plugins have updates. "More" opens the
     // Plugins dialog, where the updates can be installed.
     OrcaCloudPluginUpdateAvailable,
+    // A verified application update is in the cache. Persistent, with an "Install update"
+    // action that opens the update dialog. Not registered in basic_notifications: it is
+    // pushed with the explicit level, text, hypertext and callback overload.
+    AppUpdateReady,
     NotificationTypeCount
 
 };
@@ -323,6 +323,9 @@ public:
 
 	// Shared profiles available for selected printer
 	void push_shared_profiles_notification(const std::string& explore_url);
+	// fps is the measured frame rate, shown in the text.
+	// mode: the drag mode the notification offers, "shell" or "solid"
+	void push_preview_slow_render_notification(int fps, const std::string& mode);
 	void push_orca_sync_conflict_notification(const std::string& text,
 		int conflict_code,
 		std::function<bool(wxEvtHandler*)> pull_callback,
@@ -426,9 +429,6 @@ public:
 
 	//BBS--EmptyLayer
 	void bbl_show_slice_emptylayer_notification(const std::string &text, bool bOverride = true);
-
-	//BBS--App has NewVersion
-	void bbl_show_app_newversion_notification();
 
 	//BBS--model need support on
 	void bbl_show_need_support_on_notification();
@@ -549,6 +549,8 @@ private:
 		virtual void render_text(ImGuiWrapper& imgui,
 			                     const float win_size_x, const float win_size_y,
 			                     const float win_pos_x , const float win_pos_y);
+		// Draws every wrapped line of the text from the top of the window; returns the y of the row below it.
+		float render_text_lines(ImGuiWrapper& imgui);
 		virtual void render_close_button(ImGuiWrapper& imgui,
 			                             const float win_size_x, const float win_size_y,
 			                             const float win_pos_x , const float win_pos_y);
@@ -959,6 +961,28 @@ private:
 		bool m_dont_show_clicked{ false };
 	};
 
+	class PreviewSlowRenderNotification : public PopNotification
+	{
+	public:
+		PreviewSlowRenderNotification(const NotificationData& n, NotificationIDProvider& id_provider, wxEvtHandler* evt_handler,
+			const std::string& mode)
+			: PopNotification(n, id_provider, evt_handler)
+			, m_mode(mode)
+		{
+			m_multiline = true;
+		}
+	protected:
+		void init() override;
+		void render_text(ImGuiWrapper& imgui,
+			const float win_size_x, const float win_size_y,
+			const float win_pos_x, const float win_pos_y) override;
+		// Collapsed, the window would hide the links with nothing to bring them back.
+		void render_minimize_button(ImGuiWrapper& /*imgui*/,
+			const float /*win_pos_x*/, const float /*win_pos_y*/) override { m_minimize_b_visible = false; }
+
+		std::string m_mode;
+	};
+
 	class OrcaSyncConflictNotification : public PopNotification
 	{
 	public:
@@ -1178,12 +1202,6 @@ private:
         NotificationData{NotificationType::UndoDesktopIntegrationFail, NotificationLevel::WarningNotificationLevel, 10,
 		_u8L("Undo integration failed.") },
         NotificationData{NotificationType::ExportOngoing, NotificationLevel::RegularNotificationLevel, 0, _u8L("Exporting")},
-        NotificationData{NotificationType::NewAppAvailable, NotificationLevel::ImportantNotificationLevel, 20, _u8L("An update is available!"), _u8L("Go to download page"),
-                         [](wxEvtHandler *evnthndlr) {
-				//BBS set feishu release page by default
-				wxGetApp().open_browser_with_warning_dialog("https://www.thingiverse.com/"); return true;
-			 }},
-			//{NotificationType::NewAppAvailable, NotificationLevel::ImportantNotificationLevel, 20,  _u8L("New vesion of PrusaSlicer is available.",  _u8L("Download page.") },
 			//{NotificationType::LoadingFailed, NotificationLevel::RegularNotificationLevel, 20,  _u8L("Loading of model has Failed") },
 			//{NotificationType::DeviceEjected, NotificationLevel::RegularNotificationLevel, 10,  _u8L("Removable device has been safely ejected")} // if we want changeble text (like here name of device), we need to do it as CustomNotification
 	};

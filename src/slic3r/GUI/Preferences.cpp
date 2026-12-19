@@ -1,4 +1,5 @@
 #include "Preferences.hpp"
+#include "ToolbarCustomizeDialog.hpp"
 #include "slic3r/plugin/host/PluginPages.hpp"
 #include "CloudProvider.hpp"
 #include "ColorPickerDialog.hpp"
@@ -460,8 +461,20 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
 
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index, onchange](wxCommandEvent& e) {
-        app_config->set(param, config_name_index[e.GetSelection()]);
-        if (onchange != nullptr) onchange(config_name_index[e.GetSelection()]);
+        const int selection = e.GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= config_name_index.size()) {
+            e.Skip();
+            return;
+        }
+        const std::string& chosen = config_name_index[selection];
+        // Picking the entry that is already in effect is not a change: it must not clear
+        // a skipped version. update_channel's empty value is the Stable entry.
+        if (Ops::same_preference_text(param, app_config->get(param), chosen)) {
+            e.Skip();
+            return;
+        }
+        app_config->set(param, chosen);
+        if (onchange != nullptr) onchange(chosen);
         e.Skip();
     });
 
@@ -1890,7 +1903,6 @@ PreferencesDialog::PreferencesDialog(wxWindow *parent, wxWindowID id, const wxSt
     : DPIDialog(parent, id, _L("Preferences"), pos, size, style)
 {
     SetBackgroundColour(*wxWHITE);
-    SetMinSize(DESIGN_WINDOW_SIZE);
     create();
     wxGetApp().UpdateDlgDarkUI(this);
 }
@@ -1940,8 +1952,13 @@ void PreferencesDialog::create()
 
     SetSizer(m_sizer_body);
     Layout();
-    Fit();
+
+    // Shrink the dialog when it doesn't fit the screen (high UI scaling on a small display).
+    // The pages scroll vertically, so nothing is lost.
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
     CenterOnParent();
+    clamp_to_work_area(*this);
 }
 
 PreferencesDialog::~PreferencesDialog()
@@ -2010,6 +2027,10 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
     event.SetInt(sel);
     event.SetEventObject(m_pref_tabs);
     m_pref_tabs->GetEventHandler()->ProcessEvent(event);
+
+    SetMinSize(wxDefaultSize);
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
 
     Refresh();
 }
@@ -2287,11 +2308,19 @@ wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Op
 
 void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Preference& p, wxBoxSizer* row)
 {
-    if (p.key == "enable_cad_feature") {
+    if (p.key == "enable_high_low_temp_mixed_printing") {
+        auto item_customize_toolbar = create_item_button(_L("Toolbar"), _L("Customize"), "",
+            _L("Choose which toolbar icons are shown and in what order."), [this]() { show_toolbar_customize_dialog(this); });
+        g_sizer->Add(item_customize_toolbar);
+    }
+#ifdef SLIC3R_CAD
+    else if (p.key == "enable_cad_feature") {
         // The checkbox is the saved preference; --cad turns the feature on for this run without changing it.
         if (wxGetApp().cad_feature_set_for_run())
             row->Add(run_override_label(m_parent), 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
-    } else if (p.key == "mcp_port") {
+    }
+#endif
+    else if (p.key == "mcp_port") {
         auto item_mcp_address = create_item_mcp_address(_L("Server address"),
             _L("The address agents connect to over HTTP, with the access token."));
         g_sizer->Add(item_mcp_address);

@@ -32,7 +32,6 @@
 #include <wx/string.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
-#include <wx/hyperlink.h>
 #include <wx/button.h>
 #include <wx/dialog.h>
 #include <wx/popupwin.h>
@@ -70,10 +69,11 @@
 #include "Jobs/Worker.hpp"
 
 #define  PRINT_OPT_BG_GRAY       0xF8F8F8
-#define  PRINT_OPT_ITEM_BG_GRAY  0xEEEEEE
+#define  PRINT_OPT_ITEM_BG_GRAY  0xD9D9D9
 
 
 // Previous definitions
+class LabeledCheckBox;
 namespace Slic3r{
     class DevExtder;
 }
@@ -129,7 +129,7 @@ using MaterialHash = std::map<int, Material *>;
 #define SELECT_MACHINE_DIALOG_BUTTON_SIZE wxSize(FromDIP(57), FromDIP(32))
 #define SELECT_MACHINE_DIALOG_BUTTON_SIZE2 wxSize(FromDIP(80), FromDIP(32))
 #define SELECT_MACHINE_DIALOG_SIMBOOK_SIZE wxSize(FromDIP(370), FromDIP(64))
-#define SELECT_MACHINE_DIALOG_SIMBOOK_SIZE2 wxSize(FromDIP(645), FromDIP(32))
+#define SELECT_MACHINE_DIALOG_SIMBOOK_SIZE2 wxSize(FromDIP(670), FromDIP(32))
 #define LIST_REFRESH_INTERVAL 200
 static int get_brightness_value(wxImage image) {
 
@@ -168,7 +168,7 @@ struct POItem
     bool operator==(const POItem &other) const { return key == other.key && value == other.value; }
 };
 
-#define PRINT_OPT_WIDTH  FromDIP(44)
+#define PRINT_OPT_WIDTH  FromDIP(72) // ORCA minimum segment width. Wider for longer labels
 class PrintOptionItem : public wxPanel
 {
 public:
@@ -183,11 +183,7 @@ public:
         {
             m_ops = ops;
             selected_key = "";
-
-            auto width = ops.size() * PRINT_OPT_WIDTH + FromDIP(8);
-            auto height = FromDIP(22) + FromDIP(8);
-            SetMinSize(wxSize(width, height));
-            SetMaxSize(wxSize(width, height));
+            update_size();
             Refresh();
         }
     };
@@ -201,22 +197,21 @@ public:
         }
     }
 
-    void msw_rescale() { m_selected_bk.msw_rescale(); Refresh(); };
+    void msw_rescale() { update_size(); Refresh(); };
+
+    bool SetFont(const wxFont& font) override; // ORCA segment width follows the font
 
 private:
+    void update_size(); // ORCA segment width from the longest label
     void OnPaint(wxPaintEvent& event);
-    void render(wxDC& dc);
     void on_left_down(wxMouseEvent& evt);
     void doRender(wxDC& dc);
 
 private:
-    ScalableBitmap m_selected_bk;
-    ScalableBitmap m_selected_bk_dark;
-    ScalableBitmap m_selected_disabled_bk;
-    ScalableBitmap m_selected_disabled_bk_dark;
     std::vector<POItem> m_ops;
     std::string selected_key;
     std::string m_param;
+    int         m_opt_width{0}; // ORCA width of one segment
 
     bool m_enable = true;
 };
@@ -274,10 +269,12 @@ public:
     void PaintBackground(wxDC &dc);
     void OnEraseBackground(wxEraseEvent &event);
     void set_thumbnail(wxImage &img);
+    void msw_rescale();
     void render(wxDC &dc);
 
 private:
     ScalableBitmap m_background_bitmap;
+    wxImage        m_image; // ORCA unscaled, to scale again on DPI change
     wxBitmap       bitmap_with_background;
     int            m_brightness_value{-1};
 };
@@ -325,7 +322,6 @@ private:
     bool                                m_is_rename_mode{ false };
     bool                                m_check_flag {false};
     bool                                m_pull_filament_pending{false};
-    bool                                m_ext_change_assist{ false };
     PrintPageMode                       m_print_page_mode{PrintPageMode::PrintPageModePrepare};
     std::string                         m_print_error_msg;
     std::string                         m_print_error_extra;
@@ -406,7 +402,7 @@ protected:
     wxScrolledWindow*                   m_scroll_area{nullptr};
 
     wxPanel*                            m_line_top{ nullptr };
-    Label*                              m_link_edit_nozzle{ nullptr };
+    HyperLink*                          m_link_edit_nozzle{ nullptr };
     Label*                              m_st_txt_error_code{nullptr};
     Label*                              m_st_txt_error_desc{nullptr};
     Label*                              m_st_txt_extra_info{nullptr};
@@ -420,8 +416,7 @@ protected:
     Label*                              m_saveTimeText{ nullptr }; // best-position "saves X" clickable tip
     PrinterMsgPanel *                   m_statictext_ams_msg{nullptr};
     Label*                              m_txt_change_filament_times{ nullptr };
-    CheckBox*                           m_check_ext_change_assist{ nullptr };
-    Label*                              m_label_ext_change_assist{ nullptr };
+    LabeledCheckBox*                    m_check_ext_change_assist{ nullptr };
 
     Label*                              m_txt_warn_when_drying{ nullptr };
 
@@ -646,6 +641,7 @@ private:
 
     // enbale or disable external change assist
     bool is_enable_external_change_assist(std::vector<FilamentInfo>& ams_mapping_result);
+    bool is_ext_change_assist() const; // ORCA checkbox shown and checked
 };
 
 class PrinterInfoBox : public StaticBox
@@ -665,6 +661,8 @@ public:
 
     void  SetDefault(bool from_sd);
 
+    void  Rescale();
+
 private:
     void  Create();
 
@@ -680,6 +678,9 @@ private:
     ScalableButton* m_button_question { nullptr };
 
     wxStaticBitmap* m_bed_image{ nullptr };
+
+    std::string              m_plate_name;    // ORCA to recreate the images on DPI change
+    std::vector<std::string> m_printer_types;
 };
 
 

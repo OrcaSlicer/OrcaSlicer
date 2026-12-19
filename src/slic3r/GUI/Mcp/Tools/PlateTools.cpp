@@ -905,14 +905,11 @@ json set_custom_gcode_at_layer(Plater& plater, int index, const json& args, Cust
     GLCanvas3D&         preview = *plater.get_preview_canvas3D();
     IMSlider&           slider  = *preview.get_gcode_viewer().get_layers_slider();
     const PresetBundle& bundle  = *wxGetApp().preset_bundle;
-    const bool          spiral  = bundle.prints.get_edited_preset().config.opt_bool("spiral_mode");
     bool                changed = false;
     try {
         changed = edit_layer_gcode(slider, args, int(plater.get_extruder_colors_from_plater_config(nullptr).size()),
                                    !bundle.printers.get_edited_preset().config.opt_string("template_custom_gcode").empty(),
-                                   slider.can_change_color() ? std::string() :
-                                   spiral                    ? std::string("spiral vase (spiral_mode) is on") :
-                                                               std::string("its objects print with different filaments"));
+                                   slider.can_change_color() ? std::string() : std::string("its objects print with different filaments"));
     } catch (const ToolFailure&) {
         // Only the slider refusing a change comes after earlier changes; hand those over, as the next frame would.
         preview.send_layer_ticks_changes();
@@ -1184,7 +1181,9 @@ json preview_state(GCodeViewer& viewer)
                 {"time_mode", silent ? "silent" : "normal"},
                 {"layers", {layers->GetLowerValue() + 1, layers->GetHigherValue() + 1}},
                 {"z", {rounded(layers->GetLowerValueD(), 1000.), rounded(layers->GetHigherValueD(), 1000.)}},
-                {"layer_count", layers->GetMaxValue() + 1}};
+                {"layer_count", layers->GetMaxValue() + 1},
+                // The top layer's last move drawn, as the moves slider's label shows it, and the layer's move count.
+                {"moves", {viewer.get_moves_slider()->GetHigherValue(), viewer.get_moves_slider()->GetMaxValue() + 1}}};
 }
 
 namespace {

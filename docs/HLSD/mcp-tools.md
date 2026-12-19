@@ -112,6 +112,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 | `app_benchmark_3d_scene` | Time the 3D views on a test model: it asks first, then replaces the project as New Project does |  |
 | `preferences_get` | The preferences the Preferences dialog shows, as it shows them, with each one's kind, choices or range | `keys`, `tab` |
 | `preferences_set` | Change preferences as their controls do, all checked first and written together | `values` |
+| `app_notify` | Show a notification on the 3D view, for checking what draws over or under one | `text`; `level`: info, warning, error |
 | `job_cancel` | Stop the running slice or export, or one job an MCP call started | `job` |
 
 ### The project
@@ -122,7 +123,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 | `project_import` | Add the models of files, or of a ZIP archive's entries, to the project, in one undo step | `paths`; `archive`, `entries` |
 | `project_new` | Start a new, empty project | `discard_changes`; `preset_changes`: keep, discard |
 | `project_save` | Save the project to its file, or as a .3mf at a path, which becomes its file | `path`, `overwrite`; `save_as` |
-| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, or the shown toolpaths as OBJ | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects` |
+| `project_export` | Write a plate's G-code, a sliced 3MF, a 3MF, the objects as STL or Draco, the shown toolpaths as OBJ, or a 3MF published with the settings a person picks, or those a call names | `format`: gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; `path`, `overwrite`; `plates`; `per_object`, `objects`; `publish`: true (alone), or the settings to publish with `silent: true` |
 | `project_get_settings` | The project's own settings for its plates: the plate type, prime tower positions and filament grouping (read only: every plate carries its own, which `plate_set_settings` sets, so a project-wide one would change no slice) | `keys`, `include_meta` |
 | `project_set_settings` | Change those settings as their controls write them | `values` |
 
@@ -182,7 +183,7 @@ its refusal names what is missing.
 | `part_add` | Add a part, a negative part, a modifier, a support blocker or enforcer, or a precise seam to an object: a primitive shape, or a model file other than an SVG, whose parts `object_add_svg` adds through the SVG gizmo, which places them where the camera looks | `type`: part, negative, modifier, support_blocker, support_enforcer, precise_seam; `shape` and `size`, or `path`; `object`, `position` |
 | `part_change_type` | Change what parts are, as Change Type does, and a precise seam's subtype | `type`, as `part_add` takes it; `subtype`: center, left, right, enforced, blocked, neutral; `parts` |
 | `part_replace` | Replace a part's mesh with a model file's, keeping its settings, type, filament and placement | `object`, `part`, `path` |
-| `part_boolean` | Open the Mesh Boolean gizmo on an object of two parts or more | `object` |
+| `part_boolean` | Open the Mesh Boolean gizmo on an object of two parts or more, or on two whole objects or more | `object`, `objects` |
 
 ### Plates
 
@@ -312,7 +313,7 @@ whose plugin has unloaded, or loaded again since, is refused.
 | Command | What it does | Variants and main arguments |
 |---|---|---|
 | `view_toggle_activity_panel` | Show or hide the Agent Activity pane, where a person watches the calls of agents, Action Replay, Run Script, a `--run` and plugins |  |
-| `view_set` | Set what the window shows: the tab, the 3D view and its camera, the Preview's colour scheme, legend and layers, the section view, the display switches and the sidebar | `tab`, `canvas`; `camera`, `look_at`, `orbit`, `zoom`, `projection`; `view_type`, `time_mode`, `layer`, `layer_range`, `layer_z`, `layer_percent`; `section`; the switches; `layout` |
+| `view_set` | Set what the window shows: the tab, the 3D view and its camera, the Preview's colour scheme, legend, layers and moves, the section view, the display switches and the sidebar | `tab`, `canvas`; `camera`, `look_at`, `orbit`, `zoom`, `projection`; `view_type`, `time_mode`, `layer`, `layer_range`, `layer_z`, `layer_percent`, `one_layer`, `moves`, `belt_raw_gcode`; `section`; the switches; `layout` |
 | `window_open` | Open one of the app's windows or dialogs for a person, as its menu item does | `window`: preferences, plugins, action_replay, preset_bundle, keyboard_shortcuts, setup_wizard, network_test, troubleshoot, tip_of_the_day, about; `tab` and `key` for preferences |
 | `window_list` | The open windows: the main window, then those that don't block the app, then the modal dialogs, the topmost last |  |
 | `window_set` | Size, move, maximize, minimize or raise a window | `target`; `size`, `position`; `state`: normal, maximized, minimized; `raise` |
@@ -382,7 +383,9 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   window's title follows the project name. A label that matches both a row and the one field it names resolves to the
   field. A web view itself is named by its kind, `{class: "webview"}`, since its class differs per platform;
   `widget_click` and `widget_set_value` refuse a web view's own ref and point to its page's elements, and
-  `keyboard_press` aimed at it types into its page's focused element.
+  `keyboard_press` aimed at it types into its page's focused element. A control that draws a part of itself, as a
+  settings row draws its publish tick, lists that part under itself with the name the setting key gives it, and
+  `{part: "<key>"}` clicks it or sets it: no position, so a row a rule or the filter hides is never reached.
 - **Menu paths.** A menu path, as `{menu}` and `popup_item` take it, is the item labels joined with `>` in the UI
   language, matched in any case, each label without the shortcut key the menu shows after it and with a trailing
   `...` optional, so a path is the same on every platform. A label repeated among its siblings is numbered from its
@@ -416,7 +419,18 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   label when no other item of its window shares it, else its name (the label's `##` part, or the English name Orca
   gives a control with no label), else both; panel text is listed but never matched. Controls with the same name in
   one panel are told apart by their order, so a recorded target among them is not found once their number changes,
-  and after a reorder names the control in its place.
+  and after a reorder names the control in its place. An item drawn disabled reads `[disabled]`, and a click on it is
+  refused.
+- **The 3D view's own controls.** The round buttons of the canvas toolbar (`Section view`, checked while its panel is
+  open, as a click opens or closes the panel and `app_state.view.section` gives the cut, `Zoom to fit` and `Canvas menu`) and of the Preview's toolbar (`One layer mode`, checked while it is on,
+  and `Preview menu`) are listed by those English names. The toolbars and their menus list as the windows `Canvas Toolbar`,
+  `Preview Toolbar`, `Canvas menu` and `Preview menu`, in any language, which a locator's `window` takes; each item is a checkbox whose state is the eye beside it, and the
+  items a view does not offer (Overhangs in the Preview) read `[disabled]`. `widget_set_value` on an item clicks it
+  when its state differs and reads the state back a frame later, since the menu reads an item's state before it acts
+  on the click. The two dragging items of the Preview menu change in a call the app queues, so
+  `widget_set_value` keeps reading an item that has not changed until it does or the app has nothing queued, for up to 2 s. The layers and moves sliders list as the sliders `Layers`, whose
+  value is the shown range `first-last` (1-based, as `app_state.preview.layers`), and `Moves`, whose value is the
+  number its label shows; they take no typed value: `view_set` sets them, or `mouse_gesture` drags them.
 - **Gizmos.** A `gizmo` locator takes the name `app_state.gizmo` gives, or the English title of its toolbar button
   where that differs (Support Painting for `FdmSupports`), in any case, and a reply uses the first. Simplify and SVG,
   which are not on the toolbar, are listed on the Prepare canvas while they can open: Simplify while it can, SVG on a
@@ -478,6 +492,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `undo`, `redo` | `history` | project, design; left out, the Design tab's while it is shown, else the project's |
 | `app_wait` | `for` | ready, idle, dialog, no_dialog, job |
 | `app_open_web_page` | `page` | wiki, youtube, plugin_hub |
+| `app_notify` | `level` | info, which fades about 10 s after it shows; warning, error, which stay until closed; left out, info. Text already shown, spaces aside, keeps its level and its listed text, which the reply gives |
 | `project_export` | `format` | gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; left out, the path's extension says which |
 | `object_add_primitive`, `part_add` | `shape` | cube, cylinder, sphere, cone, disc, torus |
 | `object_add_handy_model` | `model` | orca_cube, orcasliced_combo, orca_badge, orca_tolerance_test, 3dbenchy, cali_cat, autodesk_fdm_test, voron_cube, stanford_bunny, orca_string_hell |
@@ -638,6 +653,7 @@ and opens nothing.** A command's own action is `{}`.
 | `project_new {}` | the unsaved changes question | `discard_changes`, `preset_changes`, or `silent: true` |
 | `project_save {}`, `project_save {save_as: true}` | a file, when the project has none; always | `path` |
 | `project_export {format}`, also with `plates: "all"` or `per_object: true` | a file or folder dialog | `path` |
+| `project_export {publish: true}` | the Publish Settings dialog, whose OK then asks for a file unless `path` names one | `publish` as an object, with `path` |
 | `object_add_primitive {shape}` | the size, in the Primitive size dialog | `size`, or `silent: true` for the built-in size |
 | `object_rename {}`, `plate_rename {}` | the name | `name` |
 | `object_set_instances {}` | the count | `count` or `delta` |
@@ -665,6 +681,9 @@ These open a dialog or a gizmo whatever their arguments, and the caller answers 
 | `app_benchmark_3d_scene` | Start or Cancel, then New Project's unsaved changes question | `dialog_answer` |
 | `preset_migrate_filaments`, `app_check_for_updates` | the migration's dialog; the answer to the check | `dialog_answer` |
 | `object_add_text`, `object_add_svg` | none: the Text or SVG gizmo opens on the new part | the gizmo, through `widget_list` and the input commands |
+| `project_export {publish: true}` | the Publish Settings dialog and, after OK, its save dialog unless `path` names the file | its rows with `widget_set_value` on the part named by the setting key (`{"part": "ironing_type"}`); OK and Close with `dialog_answer`; the reply names the path written, and a dialog closed without OK writes nothing |
+
+**Publishing from arguments.** `publish: {keys, filaments}` with `silent: true` writes the file with no dialog, which is what an unattended run uses; without `silent` the call is refused, since a session that drives the app has a person who picks in the dialog. `keys` are the print and printer settings to carry, each `base` or `base#N` for a per-extruder one. `filaments` has one entry per slot to publish, `slot` being the number the GUI shows (from 1), and either `full: true` for the slot's whole preset or `keys` for its own settings; its material type, colour and identity come from the project, and `color: false` or `type: false` leaves one out of the file. A mixed slot publishes its definition as a whole, as the dialog's checkbox does. The call refuses a key the project has no value for, a slot it has no filament for, and a mixed filament whose component would ship without its material unless `force: true` says otherwise; the reply is the path written.
 
 ### The gizmo commands: opening or acting
 
@@ -699,7 +718,7 @@ These open a dialog or a gizmo whatever their arguments, and the caller answers 
 | `object_paint` | the painting gizmo of `type`, on `object`, `instance` | none | all painting |
 | `object_measure` | Measure, on `objects` | none | everything |
 | `object_simplify` | Simplify Model, on a part: the one named, or an object's only one | none | the detail level or ratio, and Apply |
-| `part_boolean` | Mesh Boolean, on `object` | none | the operation, the two parts, Delete input, and the button |
+| `part_boolean` | Mesh Boolean, on `object` (its parts) or `objects` (whole, on one plate) | none | the operation, the inputs, Delete input, and the button |
 
 ### The printing commands' dialogs
 
@@ -757,7 +776,7 @@ under the command's key (`undo`, `redo`, `plate_add`, `plate_delete`, `plate_dup
 | `project_import` | Import 3MF/STL/STEP/SVG/OBJ/AMF `{}`; Import ZIP Archive `{"archive": true}` |
 | `project_new` | New Project `{}` |
 | `project_save` | Save Project `{}`; Save Project As `{"save_as": true}` |
-| `project_export` | Export G-code `{"format": "gcode"}`; Export Sliced File `{"format": "sliced_3mf"}`; Export All Sliced Files `{"format": "sliced_3mf", "plates": "all"}`; Export 3MF `{"format": "3mf"}`; Export STL `{"format": "stl"}`; Export All Objects as STLs `{"format": "stl", "per_object": true}`; Export All Objects as DRC (one file) `{"format": "drc"}`; Export All Objects as DRCs `{"format": "drc", "per_object": true}`; Export Toolpaths as OBJ `{"format": "toolpaths_obj"}` |
+| `project_export` | Export G-code `{"format": "gcode"}`; Export Sliced File `{"format": "sliced_3mf"}`; Export All Sliced Files `{"format": "sliced_3mf", "plates": "all"}`; Export 3MF `{"format": "3mf"}`; Export STL `{"format": "stl"}`; Export All Objects as STLs `{"format": "stl", "per_object": true}`; Export All Objects as DRC (one file) `{"format": "drc"}`; Export All Objects as DRCs `{"format": "drc", "per_object": true}`; Export Toolpaths as OBJ `{"format": "toolpaths_obj"}`; Publish 3MF `{"publish": true}` |
 | `object_select` | Select All Objects `{"all": true}`; Deselect All `{"none": true}` |
 | `object_add_primitive` | Cube `{"shape": "cube"}`; Cylinder `{"shape": "cylinder"}`; Sphere `{"shape": "sphere"}`; Cone `{"shape": "cone"}`; Disc `{"shape": "disc"}`; Torus `{"shape": "torus"}` |
 | `object_add_handy_model` | Orca Cube `{"model": "orca_cube"}`; OrcaSliced Combo `{"model": "orcasliced_combo"}`; Orca Badge `{"model": "orca_badge"}`; Orca Tolerance Test `{"model": "orca_tolerance_test"}`; 3DBenchy `{"model": "3dbenchy"}`; Cali Cat `{"model": "cali_cat"}`; Autodesk FDM Test `{"model": "autodesk_fdm_test"}`; Voron Cube `{"model": "voron_cube"}`; Stanford Bunny `{"model": "stanford_bunny"}`; Orca String Hell `{"model": "orca_string_hell"}` |
@@ -944,12 +963,12 @@ set as it is):
   the selection, so it refuses the assemble view and an open gizmo, and leaves that row selected.
 - **Layer G-codes.** `plate_set_custom_gcode` keeps the layer slider's rules: a plate that prints by object, or has
   nothing to print, takes no codes; a template needs the printer's `template_custom_gcode`; a filament change needs
-  two filaments or more, a slider that offers one (the plate's objects on one filament, no spiral vase) and the
-  slice's filament count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes
-  nothing leaves the slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the
-  slider next loads the plate it drops the codes it cannot keep: the filament changes once the objects print with
-  different filaments, and every code once the plate prints by object or across a spiral vase change. `plate_list`'s
-  `layer_gcode` can also hold `color_change`, an old project's colour change, which no call adds.
+  two filaments or more, a slider that offers one (the plate's objects on one filament) and the slice's filament
+  count; custom G-code is 1 to 1023 bytes, as the Custom G-code dialog takes. A call that changes nothing leaves the
+  slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the slider next loads the
+  plate it drops the codes it cannot keep: the filament changes once the objects print with different filaments, and
+  every code once the plate prints by object. `plate_list`'s `layer_gcode` can also hold `color_change`, an old
+  project's colour change, which no call adds.
 - **Work in the background.** `plate_slice`, `project_export` of G-code, `object_arrange`,
   `object_auto_orient`, `object_fix`, `script_run`, `replay_run`, `recording_encode` and `plugin_refresh`
   wait for their work within the reply budget, then reply with a job. A slice or export holds the project
@@ -980,7 +999,15 @@ set as it is):
   has not shown holds only the file's totals, so it is refused until it is sliced again. The feature shares leave out
   retractions, wipes, Z moves, tool changes and the prepare time, as the legend's do, and each layer carries its Z,
   so a tool that numbers layers by the slider's label joins on it. `view`, and `app_state.preview`, are null for a
-  plate the Preview has not loaded. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
+  plate the Preview has not loaded. `app_state.preview.moves` is the moves slider, `[shown, count]`: the last move of
+  the top layer drawn, as the slider's label numbers it from 0, and the layer's moves. A change of the layers puts it
+  at the new top layer's last move, so `view_set` takes `moves` in a call without the fields that change what the
+  Preview shows (the layers, `one_layer`, `view_type`, `legend`, `time_mode`, `belt_raw_gcode`). A refused `moves` leaves
+  the slider where it was, though the call still shows the Preview;
+  `one_layer`, as the Preview toolbar's button, is set before the layers. Both need the toolpaths of the plate
+  selected, except `one_layer` false. A refused Preview field leaves the others as they were. `belt_raw_gcode` is null, and refused
+  by `view_set`, unless the Preview shows a belt printer's G-code; `idex_toolhead`, the View menu's Show IDEX/IQEX Toolhead, is an app setting that only an IDEX or
+  IQEX printer's Preview draws. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
   it picks is also saved as the "Last used" preview default (`preview_last_view_type`), and before a slice it only
   sets the type the next toolpaths show. Every legend key and the time mode are checked before anything changes, and
   a row the print lacks is ignored, so a caller can hide everything but one feature by naming rows from the whole
@@ -1117,13 +1144,14 @@ every argument, its default and its range are in the command's schema.
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `design_new` | Erase every feature, body and variable, and the Design undo history; committed objects stay on the plate | `discard_changes`, needed when the design is not empty |
+| `design_new` | Erase every feature, body and variable, and the Design undo history; committed objects stay on the plate. Not a way to change something: edit the feature | `discard_changes`, needed when the design is not empty |
 | `design_describe` | The document: features, variables with their values, bodies with their placement, undo and redo depth, the Commit button's mode, the selection, the picked plane and the Feature list's selected row |  |
 | `design_import_step` | Import a STEP file as bodies | `path` |
 | `design_import_mesh` | Convert an STL or OBJ mesh into an editable body, reporting whether it is a solid or an open shell | `path`, `tolerance`, `merge_angle_deg` |
 | `design_export_step` | Write every body to a STEP file, at its placement | `path`, `overwrite` |
 | `design_commit_to_plate` | Send the visible bodies (a lone body even when hidden) to Prepare at their placement, in one Prepare undo step, and show Prepare | `mode`: assembly, bodies (left out, the Commit button's mode); `replace` |
 | `design_set_variable` | Set a design variable to an expression, or remove it | `name`, `expr` |
+| `design_sheet_rule` | Set the sheet rule for the sheet-metal features made after it | `thickness`, `bend_radius`, `k_factor`, `hem_gap` |
 | `design_select` | Select a body, a face, edges, a vertex, a reference plane, a sketch's loop or a feature by id, as a click selects it, for the menu-item forms to act on | one of: `body`; `body` with `face`, `edges` or `vertex`; `plane`; `sketch` with `loop`; `feature`; nothing, which clears |
 | `design_confirm_tool` | Confirm what is open, as its Confirm button and Enter do |  |
 | `design_cancel_tool` | Cancel what is open, as its Cancel button does |  |
@@ -1163,9 +1191,11 @@ every argument, its default and its range are in the command's schema.
 | `sketch_chamfer` | Bevel the corner of two lines | `entities`, `distance` |
 | `sketch_trim` | Trim the entity nearest a point, as a Trim click there does | `at`, `tolerance` |
 | `sketch_extend` | Extend the line or arc nearest a point to the next entity | `at`, `tolerance` |
+| `sketch_split` | Cut the line or arc nearest a point in two there | `at`, `tolerance` |
 | `sketch_offset` | An offset copy of lines, arcs and circles; one entity's copy is bound Parallel or Concentric to it | `distance`, `entities` |
 | `sketch_transform` | Move, rotate or scale entities | `type`: move, rotate, scale; `dx`, `dy`; `angle`; `scale`; `pivot`; `entities` |
 | `sketch_blend_curve` | A smooth curve joining the ends of two entities of a committed sketch | `sketch`, `ent_a`, `end_a`, `ent_b`, `end_b` |
+| `construct_curve_3d` | A 3D polyline or spline through points measured from the modeling origin, a path for `solid_sweep` | `points`, `smooth`, `closed` |
 | `sketch_toggle_construction` | Switch entities between construction and normal | `entities` |
 | `sketch_delete` | Delete entities | `entities` |
 | `sketch_repair` | Weld endpoints that nearly meet and constrain them coincident, so loops close | `tolerance`, `ignore_construction` |
@@ -1176,6 +1206,9 @@ every argument, its default and its range are in the command's schema.
 |---|---|---|
 | `sketch_constrain` | Add a geometric constraint | `type`: fix, coincident, horizontal, vertical, lock_x, lock_y, equal_length, parallel, perpendicular, concentric, tangent, midpoint, symmetric, point_on_line, point_on_object, equal_radius, collinear, symmetric_about_y, symmetric_about_x, equal; `entities` or `refs`; `value` for lock_x, lock_y and point_on_line |
 | `sketch_list_constraints` | A sketch's constraints and dimensions, by index, with their references and values | `sketch`, left out for the open one |
+| `sketch_name_dimension` | Name a committed sketch's dimension, so `feature_set_expression` binds it as `dim:<name>` | `sketch`, `index`, `name` |
+| `sketch_set_grid_snap` | Turn the snap to grid of a sketch's clicks on or off, and set its step | `enabled`, `step` |
+| `sketch_show_dimension_names` | Label a sketch's dimensions by their name or expression, or by their value | `show` |
 | `sketch_delete_constraint` | Delete one constraint or dimension; those after it move down one index | `index` |
 
 #### Solid
@@ -1186,7 +1219,7 @@ every argument, its default and its range are in the command's schema.
 |---|---|---|
 | `solid_extrude` | Extrude a committed sketch, one of its loops, a face (push/pull) or a profile drawn in the call | `operation`: auto, new_body, join, cut, intersect; `end`: blind, symmetric, two_sided, through_all, up_to_face; `sketch`, `loop`, `face` or `profile`; `distance`, `taper` |
 | `solid_revolve` | Revolve a committed sketch or a profile drawn in the call about an axis | `operation`; `sketch`, `axis_entity` or `axis`; `angle`, `flip` |
-| `solid_sweep` | Sweep a committed sketch's closed profile along a sketch or a helix; along a helix the profile keeps a fixed angle to the helix axis, as a spring's or a thread's wire does | `operation`; `sketch`, `path` |
+| `solid_sweep` | Sweep a committed sketch's closed profile along a sketch, a 3D curve or a helix; along a helix the profile keeps a fixed angle to the helix axis, as a spring's or a thread's wire does | `operation`; `sketch`, `path` |
 | `solid_loft` | Loft through two or more committed sketches, in order | `operation`; `profiles`, `ruled` |
 | `solid_rib` | A thin wall grown from a sketch line and fused to a body | `sketch`, `entity`, `thickness`, `depth` |
 | `solid_hole` | Drill a hole on a plane or a face | `type`: simple, counterbore, countersink; `diameter` or `designation` (a standard clearance size, M6); `depth`, `through`; `x`, `y` or `at` |
@@ -1206,6 +1239,12 @@ every argument, its default and its range are in the command's schema.
 | `solid_delete_face` | Remove faces and heal the gap | `body`, `faces` |
 | `solid_boolean` | Join two bodies, cut one from the other, or keep their overlap | `operation`: join, cut, intersect, required in a call that runs; `target`, `tool`, `keep_tool` |
 | `solid_split` | Split a body with a plane, or along the plane of a face | `plane`, `offset`, `flip`; or `face`; `keep_upper`, `keep_lower` |
+| `solid_sheet_base` | A flat plate of the sheet thickness from a closed sketch, as a new body | `sketch`, `flip` |
+| `solid_sheet_flange` | Bend a flange up from end edges of a sheet body | `edges`, `height`, `angle`, `flip`, `body` |
+| `solid_sheet_contour` | A bent sheet from an open chain of lines, as a new body | `sketch`, `width`, `flip` |
+| `solid_sheet_hem` | Fold a hem back along one end edge | `edges`, `length`, `body` |
+| `solid_sheet_unfold` | Unfold a sheet body into its flat pattern | `body` |
+| `solid_sheet_refold` | Fold an unfolded body back, with the cuts made while flat | `unfold`, `body` |
 | `solid_align` | Move one body so its coordinate system lines up with another's; the two stay separate bodies | `type`: fastened, planar, revolute, slider, cylindrical; `cs_a`, `cs_b`, `offset`, `angle`, `flip` |
 | `solid_list_align_types` | Which `solid_align` types fit a pair of coordinate systems, and why each other one does not | `cs_a`, `cs_b` |
 
@@ -1236,6 +1275,8 @@ every argument, its default and its range are in the command's schema.
 | `design_interference` | The solid bodies that overlap, with the overlapping volume | `min_volume` |
 | `body_describe` | A body's faces and edges, with ids, kinds and geometry, filtered and paged; its vertices on request | `body`; filters by kind, direction, extreme and convexity; `adjacency`; `vertices`; `before`: a feature, for the body as it stood just before it |
 | `body_mass_properties` | Volume, surface area, centre of mass, inertia | `body` |
+| `design_show_dimensions` | Draw the dimensions of the selected body over the viewport, or hide them | `show` |
+| `body_print_check` | Whether a body prints as it stands: bed contact, overhang area and levels, with an optional trial turn | `body`, `overhang_angle`, `rotate` |
 | `body_section` | The cross-section of a body at a base plane through the world origin, as contours | `body`, `plane`, `offset` |
 | `body_compare` | Compare a body with another body or a STEP file: volume, bounding box, centroid, surface deviation | `body`, `reference` |
 
@@ -1253,12 +1294,12 @@ every argument, its default and its range are in the command's schema.
 | Command | What it does | Variants and main arguments |
 |---|---|---|
 | `feature_describe` | One feature as its card shows it: parameters, the editable ones with their ranges, expressions, references, what uses it, the bodies it made and the bodies just before it | `feature` |
-| `feature_edit` | Change a feature's fields and what it refers to, as its card's Confirm does when editing | `feature`, `fields`, `refs` |
+| `feature_edit` | Edit a feature in place: its fields, a drawn sketch's dimensions and what it refers to; same index, one undo step | `feature`, `fields`, `refs` |
 | `feature_set_expression` | Bind a feature's numeric field to an expression over the variables, or unbind it | `feature`, `field`, `expr` |
 | `feature_suppress` | Leave a feature out of the rebuild, or bring it back | `feature`, `suppressed` |
 | `feature_move` | Move a feature one place up or down the history | `feature`, `delta` |
 | `feature_rename` | Rename a feature | `feature`, `name` |
-| `feature_delete` | Delete a feature, with what is built on it | `feature` |
+| `feature_delete` | Delete a feature, with what is built on it; to change a feature use `feature_edit` | `feature`; `discard_changes`, needed when it would delete more than half the design |
 
 #### Menu items
 
@@ -1361,6 +1402,27 @@ pattern, `dx` with a circular sketch pattern, `face` with `solid_thicken {type: 
 reads `type` as `operation` and `operation` as `type`, so `solid_boolean {type: "cut"}` and `solid_extrude {type:
 "cut"}` cut; it reads `index` as `feature`, and `params` and `values` as `fields`. Each schema shows one name.
 
+**Changing what exists.** A part is changed by editing the feature that makes the thing, never by deleting it and making
+another: `feature_edit` keeps the index, takes one undo step and recomputes what follows. `design_describe` lists the
+`editable` fields of each feature, and `feature_describe` their values and ranges. A field a variable drives
+(`bound`, `expr`) is changed with `design_set_variable`; any other with `feature_edit {fields}`; a dimension of a sketch
+drawn from entities as `dim:<index>` or `dim:<name>` (`sketch_name_dimension`), the sketch's entities solved again, so a
+hole's diameter is changed on the circle sketch it was cut from. The replies of `feature_edit`, `feature_set_expression`,
+`design_set_variable`, `feature_delete` and `undo` and `redo` of the Design history say what the change did: `recomputed`
+and `restored` (the body-making features rebuilt and taken from the cache, as of the last recompute), `body_changes` and
+`warnings`. Bodies are paired by the feature that made each, so one the change adds or takes away does not shift the others:
+`{body, volume: [old, new], bbox}` for a body that moved, `{body, added: true, volume: [0, new]}` for a new one and
+`{body, removed: true, volume: [old, 0]}` for one that went. Every `warnings` entry is an object with a `code`, as the
+create commands' are: `feature_warning` `{feature, message}` for the kernel's own, such as a face or edge reference that
+may now point elsewhere. Three guards keep a change from being made by recreating. A create command whose new feature
+repeats one the design has replies `warnings: [{code: "recreate", of_feature, use}]`: a hole at the same place on the same
+plane, a sketch of the same shapes about the same centre, an extrude of the same sketch or of one at the same place, in the
+same operation or joined to the body the first made (the box a call with a width and a height makes is such an extrude, as
+it draws a sketch each time). The kernel decides it, `CadDocument::repeats_of()`, with the rule of each kind of feature in
+that kind's code. The third `undo` of the Design history in a row, and each after it, replies with a warning
+`{code: "undo_row", steps, use}` and takes its step all the same. Both are hints that refuse nothing. `design_new`, and
+`feature_delete` of more than half the features (at least three), need `discard_changes: true`.
+
 **A feature's fields.** `feature_describe`, `feature_edit` and `feature_set_expression` use the engine's
 field names (`hole_diameter`, `mate_offset`, `cut_offset`), which the project file stores and expressions bind
 to, except where a field holds a variant these commands name: the mode of a feature that makes or changes a
@@ -1431,8 +1493,8 @@ and replays the same rejection: `body_transform`, `solid_boolean`, `construct_ax
 carry no `"ok": true` and no empty `"error"`, which would say nothing more. Each says so in its description, and
 for some `ok: false` means more (`sketch_finish` of a re-opened sketch that was not replaced). `solid_extrude`,
 `solid_revolve`, `solid_sweep`, `solid_loft`, `solid_hole`, `solid_thread`, `solid_split`, `solid_fillet`,
-`solid_chamfer`, `solid_thicken`, `solid_pattern`, `solid_align` and `sketch_draw` fail as errors, so none of them
-fails two ways depending on its arguments.
+`solid_chamfer`, `solid_thicken`, `solid_pattern`, `solid_align`, `sketch_draw`, `design_sheet_rule` and the
+`solid_sheet_` commands fail as errors, so none of them fails two ways depending on its arguments.
 
 ### When a call opens a tool
 
@@ -1540,11 +1602,11 @@ model and is refused while a sketch is open.
 
 ### The Design table's entries
 
-`tool_atlas.json` has 127 entries. Each is one of these:
+`tool_atlas.json` has 141 entries. Each is one of these:
 
 - **A command with a menu item**: the item's slot, key, handler (`action`), accepts, mode, name, icon and
   hint, and the command's tool block, under the command's name. 47 commands.
-- **An argument-only command**: a tool block and no handler. 36 commands: 35 have no menu item, and
+- **An argument-only command**: a tool block and no handler. 50 commands: 49 have no menu item, and
   `design_measure`'s item, which has no handler, is shown disabled.
 - **A menu-only command**: a handler and no tool block. Five, under Menu items. It takes no argument at all,
   `silent` included.

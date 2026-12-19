@@ -70,6 +70,8 @@ struct UiTarget
     std::vector<std::string> row_path;
     int                      row_twin = 0;
     std::string              column;
+    // A part a window draws itself (CustomHitTargets), by its name, with `window` the control that draws it.
+    std::string              part;
     // PlateIcon of the Prepare view's `canvas`: the plate and the icon's picking action (plate_icon_action()).
     int                      plate = -1, plate_action = -1;
     // WebElement of the page in the web view `window`: the page agent's key for it (a number, or
@@ -165,7 +167,11 @@ public:
     // Scrolls a data view row to view and says whether it has its place there yet: GTK lays a list's
     // rows out a frame after they change. Any other target has its place.
     bool place_row(const UiTarget& target);
+    // A checkable ImGui item whose click takes effect at the app's next idle moment (the Preview menu's dragging
+    // items) replies {checked, awaiting: the state asked for}; the caller polls imgui_checked() for it.
     nlohmann::json input(const UiTarget& target, const nlohmann::json& value, bool submit);
+    // Whether a checkable ImGui item is checked, read from a frame drawn now.
+    bool imgui_checked(const UiTarget& target);
     nlohmann::json key(const UiTarget* target, const std::string& chord, const std::string& text);
     // Where keys without a target go: the focused window inside the topmost modal dialog or that
     // dialog itself while one is open, else the focused window, else the 3D view shown.
@@ -228,6 +234,8 @@ private:
     std::vector<wxWindow*>                                          match_windows(const nlohmann::json& locator);
     std::vector<std::pair<GLCanvas3D*, ImGuiWrapper::RecordedItem>> match_imgui(const nlohmann::json& locator);
     std::vector<std::pair<wxWindow*, ListRow>>                      match_rows(const nlohmann::json& locator);
+    // The shown controls that draw a part by the name the locator gives (CustomHitTargets).
+    std::vector<wxWindow*> match_parts(const nlohmann::json& locator);
     void add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiNode>& nodes, std::size_t& omitted, const SnapshotOptions& options);
     // The item's record in the canvas's last frame; throws when it is gone.
     ImGuiWrapper::RecordedItem imgui_record(const UiTarget& target) const;
@@ -404,6 +412,9 @@ std::vector<std::string> imgui_display_labels(const std::vector<ImGuiWrapper::Re
                                               const std::vector<ImGuiWrapper::RecordedText>& texts);
 // The name of a recorded item: the one record_named_item() gave it, else its label's id part.
 std::string imgui_item_name(const ImGuiWrapper::RecordedItem& item);
+// The label of an item's window, which locators' `window` matches; the name ImGuiWrapper::name_window()
+// gave the window (a popup's), else the label of its ImGui name.
+std::string imgui_item_window(const ImGuiWrapper::RecordedItem& item);
 // How many of `items` in `window` have `name`; 0 for no name.
 int imgui_twins(const std::vector<ImGuiWrapper::RecordedItem>& items, const std::string& name, const std::string& window);
 // Where an item drawn earlier is among `items`: by its id, or, when its label shows its value and so
@@ -427,9 +438,11 @@ bool imgui_value_matches(const std::string& shown, const nlohmann::json& wanted)
 // scene.
 ImGuiWindow* imgui_window_at(const ImVec2& pos);
 // What a reason calls an ImGui window: `the notification "<its first text>"` for a notification,
-// `the "<title>" window` for another, "an ImGui window" for one without a title. `texts` are the
-// recorded texts of its canvas.
-std::string imgui_window_description(const std::string& window, const std::vector<ImGuiWrapper::RecordedText>& texts);
+// `the "<title>" window` for another, its name_window() name when its texts or items carry one,
+// "an ImGui window" for one without a title. `texts` and `items` are its canvas's records.
+std::string imgui_window_description(const std::string&                             window,
+                                     const std::vector<ImGuiWrapper::RecordedText>& texts,
+                                     const std::vector<ImGuiWrapper::RecordedItem>& items = {});
 
 // The meshes a click on the model meets, as a person sees them (see check_surface()): shown parts
 // that are active or of the instance the open gizmo works on (`own`). Modifiers and negative parts

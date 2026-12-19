@@ -11,6 +11,7 @@
 #include "slic3r/GUI/BBLTopbar.hpp"
 #include "slic3r/GUI/Camera.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
+#include "slic3r/GUI/CustomHitTargets.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/ExtraRenderers.hpp"
 #include "slic3r/GUI/GLToolbar.hpp"
@@ -1008,7 +1009,7 @@ std::string covered_by(GLCanvas3D& canvas, const wxPoint& pixel, const std::stri
     ImGuiWindow*        cover = hit != nullptr ? hit : own.empty() && g.OpenPopupStack.Size > 0 ? g.OpenPopupStack.back().Window : nullptr;
     if (cover == nullptr)
         return {};
-    return imgui_window_description(cover->RootWindow->Name, imgui->recorded_texts(&canvas));
+    return imgui_window_description(cover->RootWindow->Name, imgui->recorded_texts(&canvas), imgui->recorded_items(&canvas));
 }
 
 // The camera `canvas` was last drawn with.
@@ -2160,7 +2161,7 @@ void UiInspector::add_canvas_items(GLCanvas3D& canvas, int depth, std::vector<Ui
     const std::string cname   = canvas_name(&canvas);
     bool              changed = false;
     for (GLToolbarItem* item : toolbar_items(canvas.get_main_toolbar(), &changed)) {
-        if (item == nullptr || item->is_separator() || !item->is_visible())
+        if (item == nullptr || item->is_separator() || !canvas.get_main_toolbar().is_item_visible(item->get_name()))
             continue;
         UiNode node;
         node.kind    = "gltoolbar";
@@ -2288,10 +2289,19 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
         node.ref = "-";
         nodes.push_back(std::move(node));
     };
+    // The name the code gave a window (a popup's), else its ImGui name's label.
+    auto window_label = [&](const std::string& window) {
+        for (const Entry& e : entries[window]) {
+            const std::string& named = e.item < 0 ? texts[e.text].window_name : items[std::size_t(e.item)].window_name;
+            if (!named.empty())
+                return named;
+        }
+        return imgui_window_label(window);
+    };
     for (const std::string& window : windows) {
         UiNode header;
         header.kind  = "imgui_window";
-        header.label = imgui_window_label(window);
+        header.label = window_label(window);
         header.depth = depth;
         // A child window is "<parent>/<name>_<8 hex digits>"; its name says which part of the panel it is.
         if (const auto slash = window.rfind('/'); slash != std::string::npos) {
@@ -2341,6 +2351,7 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
             node.name  = name == node.label ? std::string() : name;
             node.value = imgui_value(item);
             node.focused = item.focused;
+            node.enabled = !item.disabled;
             if (item.flags & ImGuiItemStatusFlags_Checkable)
                 node.checked = (item.flags & ImGuiItemStatusFlags_Checked) ? 1 : 0;
             if ((node.cls == "slider" || node.cls == "drag") && (item.flags & ImGuiItemStatusFlags_Inputable) == 0)
@@ -2362,10 +2373,10 @@ void UiInspector::add_imgui_items(GLCanvas3D& canvas, int depth, std::vector<UiN
             // The shown label when no other item in its window shares it, else the name when that is
             // unique, else both (Cut's "Keep" checkboxes, named by their row); locator_for() adds an
             // index when even both repeat.
-            const std::string wlabel = imgui_window_label(item.window);
+            const std::string wlabel = imgui_item_window(item);
             int               same_label = 0, same_name = 0;
             for (std::size_t j = 0; j < items.size(); ++j)
-                if (imgui_window_label(items[j].window) == wlabel) {
+                if (imgui_item_window(items[j]) == wlabel) {
                     same_label += labels[j] == node.label ? 1 : 0;
                     same_name += imgui_item_name(items[j]) == name ? 1 : 0;
                 }
@@ -2437,6 +2448,39 @@ void UiInspector::walk(wxWindow* w, int depth, std::vector<UiNode>& nodes, std::
             t.locator["within"] = label_of(tlw);
         push(std::move(node), std::move(t), nodes, omitted, o);
         child_depth = depth + 1;
+    }
+    // The parts the control draws itself, each listed as a checkbox of its own: a publish row's tick has
+    // no window a walk would find. Listed even when the control is not a node of its own (OG_CustomCtrl is
+    // a plain panel): its parts are what a tool reaches.
+    if (auto* targets = dynamic_cast<CustomHitTargets*>(w)) {
+        const wxPoint base  = client_pos_in_tlw(w);
+        wxWindow*     owner = owning_window(w);
+        for (const CustomHitTargets::Target& part : targets->hit_targets()) {
+            if (part.rect.IsEmpty())
+                continue;
+            UiNode child;
+            child.kind    = "checkbox";
+            child.cls     = short_class(w);
+            child.label   = into_u8(part.label);
+            child.name    = part.name;
+            child.option  = part.name;
+            child.enabled = part.enabled;
+            child.checked = part.checked ? 1 : 0;
+            child.depth   = child_depth;
+            // The part's rect is logical, as the control draws it; the node's position is in device
+            // pixels, as every other node's is.
+            const wxPoint offset(w->FromDIP(part.rect.x), w->FromDIP(part.rect.y));
+            child.x = base.x + offset.x, child.y = base.y + offset.y;
+            child.w = w->FromDIP(part.rect.GetWidth()), child.h = w->FromDIP(part.rect.GetHeight());
+            UiTarget pt;
+            pt.kind    = UiTarget::Kind::Window;
+            pt.window  = w;
+            pt.part    = part.name;
+            pt.locator = {{"part", part.name}};
+            if (owner != nullptr && owner != w && owner != wxGetApp().mainframe)
+                pt.locator["within"] = label_of(owner);
+            push(std::move(child), std::move(pt), nodes, omitted, o);
+        }
     }
     if (top && w == wxGetApp().mainframe && o.include_menus) {
         const auto menus = main_menus();
@@ -2822,6 +2866,21 @@ UiTarget UiInspector::resolve(const json& target)
     }
 
     const int index = target.value("index", -1);
+    if (target.contains("part")) {
+        const std::string name    = target["part"].get<std::string>();
+        const auto        matches = match_parts(target);
+        if (matches.empty())
+            throw ToolFailure("No shown control draws a part \"" + name + "\"; call widget_list");
+        if (matches.size() > 1 && index < 0)
+            throw ToolFailure(std::to_string(matches.size()) + " controls draw a part \"" + name +
+                              "\"; add \"within\" (the window's title) or use a ref");
+        if (index >= int(matches.size()))
+            throw ToolFailure("index " + std::to_string(index) + " is past the " + std::to_string(matches.size()) + " matches");
+        t.kind   = UiTarget::Kind::Window;
+        t.window = matches[index < 0 ? 0 : std::size_t(index)];
+        t.part   = name;
+        return t;
+    }
     if (target.contains("row")) {
         const auto matches = match_rows(target);
         if (matches.empty()) {
@@ -2872,7 +2931,8 @@ UiTarget UiInspector::resolve(const json& target)
 
     // A wx window by option key, class, label or name, optionally within a titled top-level window.
     if (!target.contains("option") && !target.contains("class") && !target.contains("label") && !target.contains("name"))
-        throw ToolFailure("A locator needs option, label, name or class (or menu, tab, row, gltoolbar, gizmo, imgui, imgui_name)");
+        throw ToolFailure("A locator needs option, label, name or class (or part, menu, tab, row, gltoolbar, gizmo, imgui, "
+                          "imgui_name)");
     const std::vector<wxWindow*> matches = match_windows(target);
     if (matches.empty())
         throw ToolFailure("Nothing matches " + target.dump() + "; call widget_list");
@@ -2947,7 +3007,7 @@ std::vector<std::pair<GLCanvas3D*, ImGuiWrapper::RecordedItem>> UiInspector::mat
         const auto labels = by_label ? imgui_display_labels(items, wxGetApp().imgui()->recorded_texts(c)) : std::vector<std::string>();
         for (std::size_t i = 0; i < items.size(); ++i)
             if ((!by_label || labels[i] == label) && (!by_name || imgui_item_name(items[i]) == name) &&
-                (window.empty() || imgui_window_label(items[i].window) == window))
+                (window.empty() || imgui_item_window(items[i]) == window))
                 out.emplace_back(c, items[i]);
     }
     return out;
@@ -2978,6 +3038,31 @@ std::vector<std::pair<wxBookCtrlBase*, int>> UiInspector::match_tabs(const json&
             for (size_t i = 0; i < book->GetPageCount(); ++i)
                 if (into_u8(book->GetPageText(i)) == text)
                     out.emplace_back(book, int(i));
+        for (wxWindow* child : w->GetChildren())
+            if (dynamic_cast<wxTopLevelWindow*>(child) == nullptr && !skipped_by_walks(child))
+                visit(child);
+    };
+    for (wxTopLevelWindow* tlw : top_level_windows(m_modals))
+        if (within.empty() || label_of(tlw) == within)
+            visit(tlw);
+    return out;
+}
+
+std::vector<wxWindow*> UiInspector::match_parts(const json& locator)
+{
+    const std::string name   = locator["part"].get<std::string>();
+    const std::string within = locator.value("within", "");
+    std::vector<wxWindow*> out;
+    std::function<void(wxWindow*)> visit = [&](wxWindow* w) {
+        if (!w->IsShownOnScreen())
+            return;
+        if (auto* targets = dynamic_cast<CustomHitTargets*>(w)) {
+            for (const CustomHitTargets::Target& part : targets->hit_targets())
+                if (part.name == name) {
+                    out.push_back(w);
+                    break;
+                }
+        }
         for (wxWindow* child : w->GetChildren())
             if (dynamic_cast<wxTopLevelWindow*>(child) == nullptr && !skipped_by_walks(child))
                 visit(child);
@@ -3024,6 +3109,12 @@ json UiInspector::locator_for(const UiTarget& t)
         count              = int(matches.size());
         for (int i = 0, twin = 0; i < count; ++i)
             if (matches[i].first == t.window.get() && matches[i].second.path == t.row_path && twin++ == t.row_twin)
+                position = i;
+    } else if (!t.part.empty()) {
+        const auto matches = match_parts(json{{"part", t.part}});
+        count              = int(matches.size());
+        for (int i = 0; i < count; ++i)
+            if (matches[i] == t.window.get())
                 position = i;
     } else if (t.kind == UiTarget::Kind::Window && t.page >= 0 && loc.contains("tab")) {
         const auto matches = match_tabs(loc);
@@ -3140,6 +3231,13 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         GLToolbarItem* item = tb.get_item(t.name);
         if (item == nullptr)
             throw ToolFailure("The toolbar item is gone");
+        // A hidden item has no icon to click, and pressing a hidden toggable one disables the rest. An item folded into
+        // its group's button is not hidden: the group's list shows it.
+        if (!tb.is_item_visible(t.name)) {
+            if (!t.canvas->is_toolbar_item_available(t.name))
+                throw ToolFailure("The toolbar item " + t.name + " is not on the toolbar for the current printer");
+            throw ToolFailure("The toolbar item " + t.name + " is hidden; show it in View > Customize Toolbar");
+        }
         if (item->is_disabled())
             throw ToolFailure("The toolbar item " + t.name + " is disabled");
         // The toolbar ignores actions while another togglable item is pressed.
@@ -3195,6 +3293,8 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
         if (const std::string cover = covered_by(*shown.canvas, pos, shown.imgui_window); !cover.empty())
             throw ToolFailure("\"" + shown.imgui_label + "\" is under " + cover +
                               ", which would take the click; close it, or enlarge the window with window_set size");
+        if (imgui_record(shown).disabled)
+            throw ToolFailure("\"" + shown.imgui_label + "\" is disabled");
         canvas_click(*shown.canvas, pos, o);
         return {{"clicked", shown.imgui_label}, {"at", {pos.x, pos.y}}};
     }
@@ -3266,6 +3366,25 @@ json UiInspector::click(const UiTarget& t, const ClickOptions& o)
     // A control's update-UI handlers set its state at idle (Compare presets' Transfer), so they run first, as the next
     // idle would: a click right after the change that enables the control finds it enabled, as a person's would.
     w->UpdateWindowUI();
+    if (!t.part.empty()) {
+        // A drawn part is clicked by its name: the control finds where it is, so a row a rule hides or
+        // the filter removes is never clicked at a stale point.
+        auto* targets = dynamic_cast<CustomHitTargets*>(w);
+        if (targets == nullptr)
+            throw ToolFailure("The element is gone; call widget_list again");
+        if (o.button != "left" || o.at_point || o.double_click || !o.modifiers.empty())
+            throw ToolFailure("A drawn part takes a plain left click, without x/y: widget_click names it, and it has none of "
+                              "the modifiers or the double click");
+        for (const CustomHitTargets::Target& part : targets->hit_targets())
+            if (part.name == t.part) {
+                if (!part.enabled)
+                    throw ToolFailure("\"" + t.part + "\" is disabled");
+                if (!targets->set_hit_target(t.part, !part.checked))
+                    throw ToolFailure("\"" + t.part + "\" is gone; call widget_list again");
+                return {{ "clicked", t.part }, { "checked", !part.checked }};
+            }
+        throw ToolFailure("\"" + t.part + "\" is gone; call widget_list again");
+    }
     if (!check_part(w)->IsEnabled())
         throw ToolFailure("The element is disabled");
     scroll_into_view(w);
@@ -3349,6 +3468,16 @@ json UiInspector::input(const UiTarget& t, const json& value, bool submit)
         throw ToolFailure("widget_set_value works on controls, list rows and ImGui fields");
     wxWindow* w = t.window.get();
     w->UpdateWindowUI(); // its state as the next idle sets it, as for a click
+    if (!t.part.empty()) {
+        auto* targets = dynamic_cast<CustomHitTargets*>(w);
+        if (targets == nullptr)
+            throw ToolFailure("The element is gone; call widget_list again");
+        const std::string shown = value.is_string() ? value.get<std::string>() : value.is_boolean() ? (value.get<bool>() ? "1" : "0") : value.dump();
+        const bool        want  = value.is_boolean() ? value.get<bool>() : (shown == "1" || lower(shown) == "true");
+        if (!targets->set_hit_target(t.part, want))
+            throw ToolFailure("\"" + t.part + "\" is gone or disabled; call widget_list again");
+        return {{ "checked", want }};
+    }
     if (!check_part(w)->IsEnabled())
         throw ToolFailure("The control is disabled");
     scroll_into_view(w);
@@ -3426,11 +3555,15 @@ json UiInspector::imgui_input(UiTarget t, const json& value, bool submit)
     const std::string text = value.is_string() ? value.get<std::string>() : value.is_boolean() ? (value.get<bool>() ? "true" : "false") : value.dump();
     if ((item.flags & ImGuiItemStatusFlags_Checkable) != 0) {
         const bool want = value.is_boolean() ? value.get<bool>() : (text == "1" || lower(text) == "true");
-        if (((item.flags & ImGuiItemStatusFlags_Checked) != 0) != want)
+        if (((item.flags & ImGuiItemStatusFlags_Checked) != 0) != want) {
             click(t, ClickOptions{});
+            // A canvas menu item draws its state before it acts on the click, so the new state shows a frame later.
+            t.canvas->set_as_dirty();
+            t.canvas->render();
+        }
         const bool now = (imgui_record(t).flags & ImGuiItemStatusFlags_Checked) != 0;
         if (now != want)
-            throw ToolFailure("\"" + t.imgui_label + "\" is still " + (now ? "on" : "off") + " after a click");
+            return {{"checked", now}, {"awaiting", want}};
         return {{"checked", now}};
     }
 
@@ -3990,9 +4123,23 @@ std::vector<std::string> imgui_display_labels(const std::vector<ImGuiWrapper::Re
     return out;
 }
 
+bool UiInspector::imgui_checked(const UiTarget& t)
+{
+    if (is_live_canvas(t.canvas)) {
+        t.canvas->set_as_dirty();
+        t.canvas->render();
+    }
+    return (imgui_record(t).flags & ImGuiItemStatusFlags_Checked) != 0;
+}
+
 std::string imgui_item_name(const ImGuiWrapper::RecordedItem& item)
 {
     return item.name.empty() ? imgui_label_name(item.label) : item.name;
+}
+
+std::string imgui_item_window(const ImGuiWrapper::RecordedItem& item)
+{
+    return item.window_name.empty() ? imgui_window_label(item.window) : item.window_name;
 }
 
 int imgui_twins(const std::vector<ImGuiWrapper::RecordedItem>& items, const std::string& name, const std::string& window)
@@ -4068,7 +4215,9 @@ ImGuiWindow* imgui_window_at(const ImVec2& pos)
     return nullptr;
 }
 
-std::string imgui_window_description(const std::string& window, const std::vector<ImGuiWrapper::RecordedText>& texts)
+std::string imgui_window_description(const std::string&                             window,
+                                     const std::vector<ImGuiWrapper::RecordedText>& texts,
+                                     const std::vector<ImGuiWrapper::RecordedItem>& items)
 {
     // NotificationManager names its windows "!!Ntfctn<id>"; their text tells which one it is.
     if (window.rfind("!!Ntfctn", 0) == 0) {
@@ -4086,7 +4235,18 @@ std::string imgui_window_description(const std::string& window, const std::vecto
         }
         return "a notification";
     }
-    const std::string label = imgui_window_label(window);
+    const auto in_window = [&](const std::string& w) { return w == window || w.rfind(window + "/", 0) == 0; };
+    std::string label     = imgui_window_label(window);
+    for (const ImGuiWrapper::RecordedText& t : texts)
+        if (!t.window_name.empty() && in_window(t.window)) {
+            label = t.window_name;
+            break;
+        }
+    for (const ImGuiWrapper::RecordedItem& i : items)
+        if (!i.window_name.empty() && in_window(i.window)) {
+            label = i.window_name;
+            break;
+        }
     return label.empty() ? std::string("an ImGui window") : "the \"" + label + "\" window";
 }
 

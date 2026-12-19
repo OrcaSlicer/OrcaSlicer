@@ -165,7 +165,8 @@ TEST_CASE("the commands that replace a dialog take the arguments the table gives
     REQUIRE(names("project_open") == Names{"path", "discard_changes", "silent"});
     REQUIRE(names("project_import") == Names{"paths", "entries", "archive", "silent"});
     REQUIRE(names("project_save") == Names{"path", "overwrite", "save_as", "silent"});
-    REQUIRE(names("project_export") == Names{"format", "path", "objects", "object_ids", "plates", "per_object", "overwrite", "silent"});
+    REQUIRE(names("project_export") == Names{"format", "path", "objects", "object_ids", "plates", "per_object", "overwrite",
+                                            "publish", "silent"});
     REQUIRE(names("preset_import") == Names{"path", "on_conflict", "silent"});
     REQUIRE(names("plugin_install_local") == Names{"path", "overwrite", "silent"});
     REQUIRE(names("window_open") == Names{"window", "tab", "key"});

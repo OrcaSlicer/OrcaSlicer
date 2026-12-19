@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "FlyingBear S1",
-	"model_id": "FlyingBear_S1",
+	"model_id": "flyingbear-flyingbear-s1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "FlyingBearDesign",
