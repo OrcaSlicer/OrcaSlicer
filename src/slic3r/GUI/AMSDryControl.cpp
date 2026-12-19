@@ -1111,7 +1111,7 @@ int AMSDryCtrWin::update_image(DevAmsType model, DevAms::DryStatus status, DevAm
     std::string img_path;
 
     if (status == DevAms::DryStatus::Off && sub_status == DevAms::DrySubStatus::Off) {
-        img_path = model == DevAmsType::ZMULTI_A ? std::string("dev_ams_dry_ctr_zmulti_a_idle") // H3C_P5B2
+        img_path = model == DevAmsType::ZMULTI_A ? std::string("dev_ams_dry_ctr_zmulti_a_idle")
                                                  : get_humidity_level_img_path(humidity_percent);
     } else {
         img_path = get_dry_status_img_path(model, status, sub_status);
