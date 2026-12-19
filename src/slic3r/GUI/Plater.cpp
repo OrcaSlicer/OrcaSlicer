@@ -200,6 +200,10 @@
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GLTexture.hpp"
+#include "OpenGLManager.hpp"
+#include "Operations/PreferenceOps.hpp"
+
+#include <glad/gl.h>
 #include "I18N.hpp"
 #include "Lazy.hpp"
 #include "Shortcuts.hpp"
@@ -7518,7 +7522,8 @@ struct Plater::priv
 
     // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
     GLTexture   realistic_env_map;
-    std::string realistic_env_map_file; // the file realistic_env_map holds, or failed to load
+    std::string realistic_env_map_setting; // the stored choice the texture was last resolved for
+    std::string realistic_env_map_file;    // the file realistic_env_map holds, or failed to load
     bool        realistic_env_map_failed{false};
     Mouse3DController mouse3d_controller;
     View3D* view3D;
@@ -25195,16 +25200,37 @@ unsigned int Plater::get_realistic_env_map_id()
 {
     // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
     // retried every frame.
-    const std::string file = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE);
-    if (file != p->realistic_env_map_file) {
+    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE);
+    if (setting != p->realistic_env_map_setting) {
         p->realistic_env_map.reset();
-        p->realistic_env_map_file   = file;
-        p->realistic_env_map_failed = false;
+        p->realistic_env_map_setting = setting;
+        p->realistic_env_map_failed  = false;
+        // A map no longer there is shown as the first one by the Preferences dialog, so that is the one drawn.
+        const std::vector<std::string> files = Ops::env_map_files();
+        p->realistic_env_map_file = std::find(files.begin(), files.end(), setting) != files.end() ? setting :
+                                    files.empty()                                                 ? std::string() :
+                                                                                                    files.front();
     }
-    if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed &&
-        !p->realistic_env_map.load_from_file(resources_dir() + "/env_maps/" + file, true, GLTexture::None, false)) {
-        p->realistic_env_map_failed = true;
-        BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map " << file;
+    if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed) {
+        const std::string& file     = p->realistic_env_map_file;
+        const int          max_size = OpenGLManager::get_gl_info().get_max_tex_size();
+        if (file.empty() || !p->realistic_env_map.load_from_file(resources_dir() + "/env_maps/" + file, true, GLTexture::None, false)) {
+            p->realistic_env_map_failed = true;
+            BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map \"" << file << "\"";
+        } else if (std::max(p->realistic_env_map.get_width(), p->realistic_env_map.get_height()) > max_size) {
+            // The upload failed, leaving a texture with no image.
+            p->realistic_env_map.reset();
+            p->realistic_env_map_failed = true;
+            BOOST_LOG_TRIVIAL(error) << "The realistic view environment map \"" << file << "\" is larger than the "
+                                     << max_size << " px the graphics card takes";
+        } else {
+            // The longitude wraps around; the latitude stops at the poles, where repeating would blend the top row
+            // into the bottom one.
+            glsafe(::glBindTexture(GL_TEXTURE_2D, p->realistic_env_map.get_id()));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        }
     }
     return p->realistic_env_map.get_id();
 }

@@ -77,6 +77,8 @@ vec3 top_light_dir() { return use_static_light ? static_light_dir : LIGHT_TOP_DI
 uniform sampler2D env_map;
 uniform bool use_env_map;
 uniform mat3 env_view_to_world;
+// An orthographic camera's view rays are parallel, along eye-space +Z, so a flat face reflects one direction.
+uniform bool env_ortho;
 // Share of the reflection facing the surface and at grazing angles, as glossy plastic.
 #define ENV_REFLECTANCE         0.18
 #define ENV_REFLECTANCE_GRAZING 0.75
@@ -150,16 +152,20 @@ vec3 compute_window_reflection(vec3 normal, vec3 view_dir)
 vec4 env_reflection(vec3 normal, vec3 view_dir)
 {
     vec3 r = normalize(env_view_to_world * reflect(-view_dir, normal));
-    vec2 uv = vec2(atan(r.y, r.x) * 0.15915494 + 0.5, acos(clamp(r.z, -1.0, 1.0)) * 0.31830989);
+    // atan(0, 0) is undefined: straight up or down, any longitude is the same point of the map.
+    float lon = (abs(r.x) + abs(r.y) > 1e-6) ? atan(r.y, r.x) : 0.0;
+    vec2 uv = vec2(lon * 0.15915494 + 0.5, acos(clamp(r.z, -1.0, 1.0)) * 0.31830989);
 #ifdef GL_ARB_shader_texture_lod
     // The longitude jumps from 1 to 0 at the back of the map; derivatives taken across the jump would pick the
     // smallest mip level and draw a line there. Each one is taken instead of whichever of it and a longitude with
-    // its jump on the opposite side changes less.
+    // its jump on the opposite side changes less. All derivatives are taken before choosing, in uniform control flow.
     float u_alt = fract(uv.x + 0.5);
     vec2 dx = vec2(dFdx(uv.x), dFdx(uv.y));
     vec2 dy = vec2(dFdy(uv.x), dFdy(uv.y));
-    if (abs(dFdx(u_alt)) < abs(dx.x)) dx.x = dFdx(u_alt);
-    if (abs(dFdy(u_alt)) < abs(dy.x)) dy.x = dFdy(u_alt);
+    float dx_alt = dFdx(u_alt);
+    float dy_alt = dFdy(u_alt);
+    if (abs(dx_alt) < abs(dx.x)) dx.x = dx_alt;
+    if (abs(dy_alt) < abs(dy.x)) dy.x = dy_alt;
     // The map stretches a row toward the poles, where the longitude changes fast yet its texels hardly do.
     float stretch = sqrt(max(1.0 - r.z * r.z, 0.0));
     dx.x *= stretch;
@@ -280,7 +286,7 @@ void main()
     vec3 reflection = window_reflection;
     float diffuse_share = 1.0;
     if (use_env_map) {
-        vec4 env = env_reflection(normal, view_dir);
+        vec4 env = env_reflection(normal, env_ortho ? vec3(0.0, 0.0, 1.0) : view_dir);
         reflection = env.rgb;
         diffuse_share = 1.0 - env.a;
     }

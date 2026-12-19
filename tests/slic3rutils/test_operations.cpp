@@ -38,7 +38,7 @@
 #include <admesh/stl.h>
 #include <boost/filesystem/path.hpp>
 #include <nlohmann/json.hpp>
-
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -1489,14 +1489,16 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
                 CHECK(values.insert(value).second);
                 CHECK_FALSE(label.empty());
             }
-            // Only the two whose entries the running app lists have none, and a call may write neither.
-            if (p.choices.empty()) {
+            // The environment images are the files in the resources, however many there are. Of the others, only the two
+            // whose entries the running app lists have none, and a call may write neither.
+            if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) {
+            } else if (p.choices.empty()) {
                 CHECK(std::set<std::string>{"language", "network_plugin_version"}.count(p.key) == 1);
                 CHECK(p.refused != nullptr);
             } else
                 CHECK(p.choices.size() >= 2);
             // A row the dialog builds from the table shows its first choice where nothing is stored.
-            if (!p.own_row)
+            if (!p.own_row && !p.choices.empty())
                 CHECK(values.count(p.fallback) == 1);
         }
         if (p.kind == PreferenceKind::Number) {
@@ -1516,6 +1518,12 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
     REQUIRE(language != nullptr);
     CHECK(language->tab == "general");
     REQUIRE(language->refused != nullptr);
+    // The environment images are the PNGs of resources/env_maps (the test run's resources are the repository's),
+    // stored by file name and shown without the extension.
+    const Preference* env_map = find_preference(preferences(), SETTING_OPENGL_REALISTIC_ENV_MAP_FILE);
+    REQUIRE(env_map != nullptr);
+    const std::pair<std::string, std::string> shipped{"envmap1.png", "envmap1"};
+    CHECK(std::count(env_map->choices.begin(), env_map->choices.end(), shipped) == 1);
     // The checking function refuses the Python scripts' setting as a key the table lacks.
     const std::optional<Refusal> python_refused = check_preferences(preferences(), {{"python_scripts_unrestricted", true}});
     CHECK(code_of(python_refused) == "not_a_preference");

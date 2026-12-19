@@ -10749,8 +10749,10 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
             glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
             glsafe(::glActiveTexture(GL_TEXTURE0));
             shader->set_uniform("env_map", 5);
-            const Matrix3d view_rot = wxGetApp().plater()->get_camera().get_view_matrix().matrix().block<3, 3>(0, 0);
+            const Camera&  camera   = wxGetApp().plater()->get_camera();
+            const Matrix3d view_rot = camera.get_view_matrix().matrix().block<3, 3>(0, 0);
             shader->set_uniform("env_view_to_world", Matrix3d(view_rot.transpose()));
+            shader->set_uniform("env_ortho", camera.get_type() == Camera::EType::Ortho);
         }
         std::vector<GLVolume*>* outlined_volumes = wxGetApp().show_outline() ? &m_outlined_volumes : nullptr;
         switch (type)

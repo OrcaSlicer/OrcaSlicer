@@ -134,17 +134,12 @@ bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 // is hidden too, because the Store ships only stable releases.
 bool not_in_store_package() { return !is_running_in_msix(); }
 
-// The environment maps in resources/env_maps: each PNG's file name, stored, and its name without the extension, shown,
-// in name order.
+// The environment maps (env_map_files()): each one's file name, stored, and its name without the extension, shown.
 Choices env_map_choices()
 {
-    namespace fs = boost::filesystem;
-    Choices                   choices;
-    boost::system::error_code ec;
-    for (fs::directory_iterator it(fs::path(resources_dir()) / "env_maps", ec), end; !ec && it != end; it.increment(ec))
-        if (fs::is_regular_file(it->status()) && boost::iequals(it->path().extension().string(), ".png"))
-            choices.emplace_back(it->path().filename().string(), it->path().stem().string());
-    std::sort(choices.begin(), choices.end());
+    Choices choices;
+    for (const std::string& file : env_map_files())
+        choices.emplace_back(file, boost::filesystem::path(file).stem().string());
     return choices;
 }
 
@@ -910,6 +905,13 @@ void apply_preference(const std::string& key)
                 canvas->request_extra_frame();
             }
         }
+    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP || key == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) {
+        // Shown at once, also under the open Preferences dialog, whose closing would redraw it only then.
+        if (Plater* plater = wxGetApp().plater())
+            if (GLCanvas3D* canvas = plater->get_current_canvas3D()) {
+                canvas->set_as_dirty();
+                canvas->request_extra_frame();
+            }
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {
@@ -1011,6 +1013,18 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
         SETTING_OPENGL_REALISTIC_ENV_MAP_FILE};
     return keys;
+}
+
+std::vector<std::string> env_map_files()
+{
+    namespace fs = boost::filesystem;
+    std::vector<std::string>  files;
+    boost::system::error_code ec;
+    for (fs::directory_iterator it(fs::path(resources_dir()) / "env_maps", ec), end; !ec && it != end; it.increment(ec))
+        if (fs::is_regular_file(it->status()) && boost::iequals(it->path().extension().string(), ".png"))
+            files.push_back(it->path().filename().string());
+    std::sort(files.begin(), files.end());
+    return files;
 }
 
 bool mcp_switch_shown()
