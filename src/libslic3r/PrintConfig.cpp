@@ -916,6 +916,17 @@ int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_ty
     return std::max(index, 0);
 }
 
+bool has_multi_nozzle_extruder(const ConfigBase &config)
+{
+    const auto *max_nozzle_count = dynamic_cast<const ConfigOptionVector<int> *>(config.option("extruder_max_nozzle_count"));
+    if (max_nozzle_count == nullptr)
+        return false;
+    for (size_t idx = 0; idx < max_nozzle_count->values.size(); ++idx)
+        if (!max_nozzle_count->is_nil(idx) && max_nozzle_count->values[idx] > 1)
+            return true;
+    return false;
+}
+
 // Rack slots of one extruder: its extruder_max_nozzle_count, at least 1.
 // Plain functions and loops here: Apple clang 26.6 crashed compiling the lambda version of this code.
 static int default_nozzle_slot_count(const ConfigOptionIntsNullable *max_counts, int extruder_id)
