@@ -80,12 +80,12 @@ DynamicPrintConfig layer_config(unsigned int filaments = 2)
 TEST_CASE("Per-tool heights require a resolved mapping on a printer that accepts filament assignments", "[ExtruderLayerHeight]")
 {
     auto config = layer_config();
-    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    config.set_deserialize_strict({{"filament_map_mode", "Auto For Flush"}, {"layer_change_gcode", "G92 E0"}});
     Print print;
     Model model;
     init_print({make_cube(8., 8., 1.1)}, print, model, config);
     REQUIRE_FALSE(print.filament_map_assigns_tools());
-    CHECK(print.validate().string.empty());
+    CHECK(print.validate().string == "");
 
     ReportedCapabilities reported;
     reported.takes_filament_mapping = true;
@@ -96,7 +96,7 @@ TEST_CASE("Per-tool heights require a resolved mapping on a printer that accepts
 
     config.set_deserialize_strict("filament_map_mode", "Manual");
     print.apply(model, config);
-    CHECK(print.validate().string.empty());
+    CHECK(print.validate().string == "");
 }
 
 TEST_CASE("Equal and mixed nozzle diameters print their own layer heights", "[ExtruderLayerHeight]")
