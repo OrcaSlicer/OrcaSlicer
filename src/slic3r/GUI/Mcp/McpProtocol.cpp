@@ -222,12 +222,24 @@ void McpProtocol::refused(const std::string& tool, const json& origin, const Too
     }
 }
 
-json McpProtocol::call_tool(const json& message, const std::string& client, bool& unknown_tool, std::string& unknown_name)
+json McpProtocol::call_tool(const json& message, const std::string& client, const std::string& scope, bool& unknown_tool, std::string& unknown_name)
 {
     unknown_tool                              = false;
     const json&                          params = message["params"];
     const std::string                    name   = params.value("name", "");
     const json                           origin{{"source", "agent"}, {"client", client}, {"request", message}};
+    // A connection bound to a scope (the Assistant's own token) is held to that scope's rule before anything of the call is looked at: the
+    // rule belongs to the endpoint, so it covers every agent that connects with that token, not the one that happens to check.
+    if (!scope.empty()) {
+        const auto        guard = m_guards.find(scope);
+        const json        given = params.contains("arguments") ? params["arguments"] : json::object();
+        const std::string why   = guard == m_guards.end() || !guard->second ? "This connection may not call tools." : guard->second(name, given);
+        if (!why.empty()) {
+            const ToolResult r = ToolResult::error(why);
+            refused(name, origin, r);
+            return result_to_json(r);
+        }
+    }
     std::shared_ptr<const NativeCommand> def = m_catalog.lookup(name);
     if (def == nullptr) {
         unknown_tool = true;
@@ -253,10 +265,15 @@ json McpProtocol::call_tool(const json& message, const std::string& client, bool
     const auto meta  = params.find("_meta");
     const bool exact = meta != params.end() && meta->is_object() && meta->contains(kExactNumbers) &&
                        meta->at(kExactNumbers) == true;
+    const auto masked = [this, &scope](ToolResult r) {
+        if (const auto mask = m_masks.find(scope); !scope.empty() && mask != m_masks.end() && mask->second)
+            mask->second(r.data);
+        return r;
+    };
     try {
-        return result_to_json(m_caller.call(*def, args, origin), exact);
+        return result_to_json(masked(m_caller.call(*def, args, origin)), exact);
     } catch (const ToolFailure& f) {
-        return result_to_json(ToolResult::error(f.what(), f.details), exact);
+        return result_to_json(masked(ToolResult::error(f.what(), f.details)), exact);
     } catch (const std::exception& e) {
         return result_to_json(ToolResult::error(std::string("Internal error: ") + e.what()));
     }
@@ -336,7 +353,7 @@ PostReply McpProtocol::handle_legacy(const json& message, const PostRequest& req
     if (method == "tools/call") {
         bool        unknown = false;
         std::string name;
-        json        result = call_tool(message, client_label(), unknown, name);
+        json        result = call_tool(message, client_label(), request.scope, unknown, name);
         if (unknown) {
             json data{{"name", name}};
             if (auto close = m_catalog.similar(name); !close.empty())
@@ -401,7 +418,7 @@ PostReply McpProtocol::handle_modern(const json& message, const std::string& ver
         bool        unknown = false;
         std::string name;
         // This era has no handshake that names the client.
-        json        result = call_tool(message, std::string(), unknown, name);
+        json        result = call_tool(message, std::string(), request.scope, unknown, name);
         if (unknown) {
             json data{{"name", name}};
             if (auto close = m_catalog.similar(name); !close.empty())

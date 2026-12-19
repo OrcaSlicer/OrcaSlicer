@@ -1136,6 +1136,13 @@ public:
     size_t undo_depth() const { return m_undo.size(); }
     uint64_t checkpoint_count{0};   // every checkpoint() adds one; unlike undo_depth() it keeps counting once the undo stack is full, so a caller can tell that a command touched the document
 
+    // A group of edits that undo takes back as one step (an Assistant turn, a replayed script): begin_group(), the edits, then end_group(),
+    // which keeps the snapshot taken before the first edit of the group and drops the rest. Counted by the group's own checkpoints, not by
+    // undo_depth(), which stops growing once the history is full. Returns how many steps the group made (0: it changed nothing, so it
+    // left no step). A begin inside a group is ignored, and so is the end that goes with it.
+    void   begin_group();
+    size_t end_group();
+    bool   in_group() const { return m_group_depth > 0; }
     void   drop_undo_to(size_t depth) { while (m_undo.size() > depth) m_undo.pop_back(); }   // a rolled-back batch leaves no steps behind
     size_t redo_depth() const { return m_redo.size(); }
     bool undo();   // restore the previous feature list + recompute(); false if no history
@@ -1291,6 +1298,8 @@ private:
     std::vector<Snapshot> m_redo;
     std::vector<Snapshot> m_redo_at_checkpoint;   // the redo branch the last checkpoint() cleared, for rollback() and abandon_checkpoint()
     static constexpr size_t k_undo_cap = 200;
+    int                     m_group_depth = 0;   // begin_group() calls not yet ended
+    size_t                  m_group_steps = 0;   // checkpoints taken since the outermost begin_group(), less those abandoned
 };
 
 } // namespace Slic3r

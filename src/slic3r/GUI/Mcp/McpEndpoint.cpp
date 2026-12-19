@@ -8,6 +8,7 @@
 #include "McpProtocol.hpp"
 #include "McpToken.hpp"
 
+#include "slic3r/GUI/CAD/LlmMcp.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
@@ -135,7 +136,8 @@ bool McpEndpoint::listen(int port, std::string& err)
         m_port_held_by_other = false;
         return false;
     }
-    m_token = token;
+    m_token           = token;
+    m_assistant_token = random_token();
 
     // Request threads of an endpoint closed earlier may still be using the protocol object.
     if (!m_protocol) {
@@ -144,6 +146,12 @@ bool McpEndpoint::listen(int port, std::string& err)
         m_protocol->set_on_refused([&runtime = m_runtime](const std::string& tool, const nlohmann::json& origin, const ToolResult& error) {
             runtime.activity().refused(tool, origin, error);
         });
+        // What the Assistant's token may call (LlmMcp.hpp). It is the endpoint's rule, so an agent that never checks is held to it too.
+        m_protocol->set_scope_guard(kAssistantScope, [](const std::string& name, const nlohmann::json& arguments) {
+            return llm_call_refusal(NativeCommands::instance(), name, arguments);
+        });
+        // And what it may read: a printer's password or API key is not, whichever command reads it.
+        m_protocol->set_scope_mask(kAssistantScope, [](nlohmann::json& data) { llm_mask_secrets(data); });
         m_gate           = std::make_shared<RequestGate>();
         m_gate->protocol = m_protocol.get();
     }
@@ -169,7 +177,7 @@ bool McpEndpoint::listen(int port, std::string& err)
             }
         } leave{*gate};
         return protocol->handle_post(r);
-    });
+    }, HttpLimits{}, m_assistant_token);
     // The client scope opens before the port does: a request that arrives at once must find it open.
     m_runtime.open_client_scope();
     if (!m_http->start(uint16_t(port), err)) {
