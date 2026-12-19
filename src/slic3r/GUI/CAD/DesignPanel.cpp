@@ -2,6 +2,7 @@
 #include "libslic3r_version.h"
 #include "slic3r/GUI/CAD/DesignCanvas.hpp"
 #include "slic3r/GUI/CAD/DesignSketchTool.hpp"
+#include "slic3r/GUI/CAD/LlmPanel.hpp"
 #include "slic3r/GUI/CAD/DesignTextDialog.hpp"           // Text: font, height, live outline
 #include "slic3r/GUI/CAD/DesignRowList.hpp"              // Feature tree and Bodies rows with their own actions
 #include "slic3r/GUI/CAD/DesignOffer.hpp"                // generated offer table — see scripts/CAD/tool_atlas.json
@@ -385,6 +386,20 @@ static bool is_base_plane(const SketchPlane& p, const Vec3d& modeling_origin)
     const double e = 1e-6;
     return (p.origin - b.origin).norm() < e && (p.normal - b.normal).norm() < e
         && (p.x_axis - b.x_axis).norm() < e && (p.y_axis - b.y_axis).norm() < e;
+}
+
+// Design data lives in the Model, outside the plater's undo/redo stack: the plater's dirty flag does not see it change, and a
+// design that has not been committed to the plate has no ModelObjects either, so without this the project reads as clean: no
+// autosave, and no "unsaved changes" prompt on quit. Same hooks as other project data outside that stack (the auxiliary files, a
+// plate's bed type): the backup's change mark, and the dirty flag that New/Open and the title read.
+static void store_in_project(Plater& plater, std::string& field, std::string value)
+{
+    if (value == field)
+        return;   // no change, as when a project that was just opened is rehydrated
+    field = std::move(value);
+    Slic3r::put_other_changes();
+    plater.set_plater_dirty(true);
+    plater.update_title_dirty_status();
 }
 
 DesignPanel::DesignPanel(wxWindow* parent)
@@ -1601,6 +1616,10 @@ DesignPanel::DesignPanel(wxWindow* parent)
         auto* b_export = doc_btn("design_export", _L("Export STEP…"));
         b_export->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { on_export_step(); });
         add_doc(b_export);
+        // The assistant chat (docked pane, or drag its title out to float it).
+        auto* b_llm = doc_btn("design_assistant", _L("Assistant: ask an AI agent to build or change the design. Set it up with its Settings button"));
+        b_llm->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_assistant(); });
+        add_doc(b_llm);
 
         // Sketch leads the feature group. Momentary like the imports: start_sketch() may only ask
         // for a plane, or refuse, and a teal active-tool state would outlive either.
@@ -4397,6 +4416,16 @@ DesignPanel::DesignPanel(wxWindow* parent)
     m_aui.init(body_panel);
     m_aui.AddPane(m_form, AuiMgr::sidebar_pane_info().MinSize(m_form->GetMinSize()));
     m_aui.AddPane(view_col, wxAuiPaneInfo().Name("main").CenterPane().PaneBorder(false));
+    // The assistant chat: docks on the right or drags out as its own window; every turn is one undo step.
+    m_llm_panel = new LlmPanel(body_panel, [this] { m_doc.begin_group(); }, [this] { return m_doc.end_group(); },
+                               [this] { do_undo_redo(false); },
+                               [](const std::string& json) {   // the chat is saved with the project, like the recipe
+                                   if (Plater* plater = wxGetApp().plater()) store_in_project(*plater, plater->model().cad_chat, json);
+                               });
+    if (Plater* plater = wxGetApp().plater()) m_llm_panel->open_chat(plater->model().cad_chat);   // the panel is built on first use
+    m_aui.AddPane(m_llm_panel, wxAuiPaneInfo().Name("assistant").Caption(_L("Assistant")).Right().Layer(1)
+                                              .BestSize(FromDIP(380), FromDIP(520)).MinSize(FromDIP(260), FromDIP(240))
+                                              .FloatingSize(FromDIP(420), FromDIP(560)).CloseButton(true).Floatable(true).Hide());
     m_default_layout = m_aui.SavePerspective();
     load_window_layout();
     m_aui.track_docked_size(m_form);
@@ -5168,18 +5197,7 @@ void DesignPanel::sync_recipe_to_model()
     if (plater == nullptr) return;
     // An empty document CLEARS it, so a non-CAD project never carries a stale recipe.
     std::string recipe = m_doc.features.empty() ? std::string() : m_doc.serialize_recipe();
-    if (recipe == plater->model().cad_recipe)
-        return;   // no change — this is the rehydrate of a project that was just opened
-    plater->model().cad_recipe = std::move(recipe);
-
-    // The plater's dirty flag rides its own undo/redo stack, which Design edits never touch, and
-    // a design that has not been committed to the plate has no ModelObjects either — so without
-    // this the project reads as clean: no autosave, and no "unsaved changes" prompt on quit.
-    // Same hooks as other project data outside that stack (the auxiliary files, a plate's bed
-    // type): the backup's change mark, and the dirty flag that New/Open and the title read.
-    Slic3r::put_other_changes();
-    plater->set_plater_dirty(true);
-    plater->update_title_dirty_status();
+    store_in_project(*plater, plater->model().cad_recipe, std::move(recipe));
 }
 
 // Runs recompute() off the UI thread, because on a heavy imported solid it takes seconds.
@@ -7777,6 +7795,22 @@ void DesignPanel::shutdown()
     // frames).
     if (sidebar.IsFloating())
         m_aui.DetachPane(m_form);
+    if (m_llm_panel != nullptr && m_aui.GetPane(m_llm_panel).IsOk() && m_aui.GetPane(m_llm_panel).IsFloating())
+        m_aui.DetachPane(m_llm_panel);   // same reason: a floating frame must not outlive m_aui
+}
+
+void DesignPanel::open_project_chat(const std::string& json)
+{
+    if (m_llm_panel != nullptr) m_llm_panel->open_chat(json);
+}
+
+void DesignPanel::toggle_assistant()
+{
+    if (m_llm_panel == nullptr) return;
+    wxAuiPaneInfo& p = m_aui.GetPane(m_llm_panel);
+    p.Show(!p.IsShown());
+    m_aui.Update();
+    if (p.IsShown()) m_llm_panel->focus_input();
 }
 
 void DesignPanel::reset_window_layout()

@@ -1326,7 +1326,14 @@ std::string design_command_index()
     std::string index = " The Design tab's CAD commands (sketches, solid and surface features, bodies, measurements) follow "
                         "by heading; `tool_list {group: \"Design\"}` says what each does and `tool_describe {tool}` gives one's "
                         "manual. One whose schema has `silent` does what its menu item does when called with no arguments, "
-                        "unless `silent` is true.";
+                        "unless `silent` is true. Changing a Design part: edit, do not recreate. To change something that exists, read it "
+                        "(`design_describe`, then `feature_describe {feature}`) and edit that feature in place: a field a variable drives with "
+                        "`design_set_variable`, another field with `feature_edit`, a sketch dimension with `feature_set_expression {field: "
+                        "\"dim:<n>\"}`, and sketch geometry that has no dimension (an undimensioned hole's circle, say) with `sketch_edit`, which "
+                        "`sketch_finish` makes one undo step. Never call `design_new`, or `feature_delete` and draw the part again, to change a "
+                        "value or a position: everything after the feature recomputes by itself and the change is one undo step. Delete and "
+                        "recreate only when the user asks for a different part, or when `feature_edit` says that feature cannot be changed "
+                        "(then delete that one feature, not the part). After an edit read the bodies again before you use a face or edge id.";
     for (const char* section : kDesignSections) {
         std::string names;
         for (const DesignTool& t : kDesignTools)
