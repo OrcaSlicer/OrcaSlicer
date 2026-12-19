@@ -638,10 +638,21 @@ ImDrawData* ImGuiWrapper::end_frame()
         if (g.WantTextInputNextFrame == 1 && g.ActiveId != 0 && g.InputTextState.ID == g.ActiveId)
             for (RecordedItem& item : m_frame.items)
                 item.focused = item.id == g.ActiveId;
+        if (!m_frame.window_names.empty()) {
+            const auto named = [this](const std::string& window) {
+                const auto it = m_frame.window_names.find(window.substr(0, window.find('/')));
+                return it == m_frame.window_names.end() ? std::string() : it->second;
+            };
+            for (RecordedItem& item : m_frame.items)
+                item.window_name = named(item.window);
+            for (RecordedText& text : m_frame.texts)
+                text.window_name = named(text.window);
+        }
         std::swap(m_recorded[m_frame_owner], m_frame);
     }
     m_frame.items.clear();
     m_frame.texts.clear();
+    m_frame.window_names.clear();
     m_last_string_id = 0;
 #ifdef __APPLE__
     // io.ImeWindowHandle is the focused canvas' view (GLCanvas3D::on_set_focus()).
@@ -708,7 +719,8 @@ bool ImGuiWrapper::record_item_name(unsigned id, const std::string& name, const 
     return false;
 }
 
-void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked)
+void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked,
+                                     const std::string& value)
 {
     if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
         return;
@@ -726,25 +738,37 @@ void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, 
     item.kind    = kind != nullptr ? kind : "";
     item.window  = window->Name;
     item.x = min.x, item.y = min.y, item.w = max.x - min.x, item.h = max.y - min.y;
+    item.value   = value;
     item.flags   = checked_flags(checked);
     item.clipped = !window->ClipRect.Contains(ImRect(min, max).GetCenter());
+    item.disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
     m_frame.items.push_back(std::move(item));
 }
 
-void ImGuiWrapper::record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped)
+void ImGuiWrapper::name_window(const std::string& name)
+{
+    if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
+        return;
+    if (const ImGuiWindow* window = ImGui::GetCurrentWindowRead())
+        m_frame.window_names[window->RootWindow->Name] = name;
+}
+
+void ImGuiWrapper::record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled)
 {
     // ImGui reports an item again when it re-submits it within a frame; keep the last rectangle.
     for (RecordedItem& item : m_frame.items)
         if (item.id == id) {
             item.x = x0, item.y = y0, item.w = x1 - x0, item.h = y1 - y0;
-            item.clipped = clipped;
+            item.clipped  = clipped;
+            item.disabled = disabled;
             return;
         }
     RecordedItem item;
     item.id      = id;
     item.window  = window != nullptr ? window : "";
     item.x = x0, item.y = y0, item.w = x1 - x0, item.h = y1 - y0;
-    item.clipped = clipped;
+    item.clipped  = clipped;
+    item.disabled = disabled;
     // A widget wholly outside the visible part of its window returns before it reports its label; the
     // string its id was hashed from is that label. ImGui's own "#image"-style ids are not labels.
     if (id == m_last_string_id && !(m_last_string.size() > 1 && m_last_string[0] == '#' && m_last_string[1] != '#'))
@@ -3937,7 +3961,8 @@ void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx, const ImRect& bb, ImGuiID id
     if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx)) {
         ImGuiWindow* window = ctx->CurrentWindow;
         imgui->record_item_add(id, bb.Min.x, bb.Min.y, bb.Max.x, bb.Max.y, window ? window->Name : nullptr,
-                               window != nullptr && !window->ClipRect.Contains(bb.GetCenter()));
+                               window != nullptr && !window->ClipRect.Contains(bb.GetCenter()),
+                               (ctx->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0);
     }
 }
 
