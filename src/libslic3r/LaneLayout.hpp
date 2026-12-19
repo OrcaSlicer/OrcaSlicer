@@ -16,7 +16,8 @@ struct LaneLayoutCost
 {
     // Times a toolhead changes from one of its filaments to another.
     int    lane_swaps{ 0 };
-    // mm of filament: the flush lengths the filament change G-code is given, added up.
+    // mm of filament: the flush lengths the filament change G-code is given after the first filament
+    // of each toolhead, added up.
     double flushed_length{ 0. };
 };
 
@@ -42,8 +43,8 @@ double lane_flush_volume_from_unknown_filament(const LaneFlushSettings &settings
 
 // The cost of printing the 0-based filaments of filament_sequence in that order when filament f
 // feeds the 1-based toolhead toolhead_of_filament[f]. Follows the flush volume GCode::set_extruder
-// passes to the filament change G-code. A filament loaded by the start G-code is not known to it, so
-// the first tool of each toolhead is costed as unknown.
+// passes to the filament change G-code, except for the first filament of each toolhead, which is
+// loaded rather than swapped and costs nothing.
 LaneLayoutCost lane_layout_cost(const std::vector<unsigned int> &filament_sequence, const std::vector<int> &toolhead_of_filament,
                                 const LaneFlushSettings &settings);
 

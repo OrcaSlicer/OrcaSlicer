@@ -24,7 +24,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <math.h>
-#include <numeric>
 #include <optional>
 #include <regex>
 #include <sstream>
@@ -426,9 +425,19 @@ std::string slice_boxes_on_filaments(Print &print, Model &model, const DynamicPr
     return slice_boxes(print, model, config, boxes);
 }
 
-double flushed_length(const std::vector<FilamentChange> &changes)
+// The flush lengths of the changes added up, without the first change onto each toolhead, which loads
+// a filament rather than swapping lanes. Filament f feeds the 1-based toolhead toolhead_of[f].
+double lane_swap_flushed_length(const std::vector<FilamentChange> &changes, const std::vector<int> &toolhead_of)
 {
-    return std::accumulate(changes.begin(), changes.end(), 0., [](double sum, const FilamentChange &change) { return sum + change.flush_length; });
+    std::vector<bool> toolhead_used(size_t(*std::max_element(toolhead_of.begin(), toolhead_of.end())), false);
+    double            length = 0.;
+    for (const FilamentChange &change : changes) {
+        const size_t toolhead = size_t(toolhead_of[size_t(change.filament)] - 1);
+        if (toolhead_used[toolhead])
+            length += change.flush_length;
+        toolhead_used[toolhead] = true;
+    }
+    return length;
 }
 
 std::vector<int> filaments_of(const std::vector<FilamentChange> &changes)
@@ -601,7 +610,8 @@ void check_advised_layout_cost(const LaneLayoutAdvice &advice, const DynamicPrin
     Print advised_print;
     Model advised_model;
     const std::vector<FilamentChange> advised = filament_changes(slice_boxes(advised_print, advised_model, advised_config, boxes));
-    CHECK_THAT(advice.best.flushed_length, Catch::Matchers::WithinAbs(flushed_length(advised), 0.01 * double(advised.size())));
+    CHECK_THAT(advice.best.flushed_length,
+               Catch::Matchers::WithinAbs(lane_swap_flushed_length(advised, advised_toolheads), 0.01 * double(advised.size())));
     CHECK(advice.best.lane_swaps == lane_swaps_of(filaments_of(advised), advised_toolheads));
 }
 
@@ -699,7 +709,9 @@ TEST_CASE("The lane layout advice of a print flushes and swaps lanes as its G-co
     const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
     REQUIRE(advice);
     // Each emitted length is rounded for the G-code.
-    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(flushed_length(emitted), 0.01 * double(emitted.size())));
+    CHECK_THAT(advice->current.flushed_length,
+               Catch::Matchers::WithinAbs(lane_swap_flushed_length(emitted, two_lanes_on_toolhead_1_values),
+                                          0.01 * double(emitted.size())));
     CHECK(advice->current.lane_swaps == lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values));
 
     // Filaments 1 and 2 share toolhead 1 on the layers of the two tallest boxes, so the advice moves
@@ -743,7 +755,8 @@ TEST_CASE("Eight toolheads fed by twenty lanes in mixed order flush as the chang
     const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
     REQUIRE(advice);
     // Each emitted length is rounded for the G-code.
-    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(flushed_length(emitted), 0.01 * double(emitted.size())));
+    CHECK_THAT(advice->current.flushed_length,
+               Catch::Matchers::WithinAbs(lane_swap_flushed_length(emitted, toolhead_of), 0.01 * double(emitted.size())));
     CHECK(advice->current.lane_swaps == replayed.lane_swaps);
 
     REQUIRE(advice->lane_of_filament.size() == size_t(filaments));
@@ -756,7 +769,7 @@ TEST_CASE("Eight toolheads fed by twenty lanes in mixed order flush as the chang
     }
 
     // One step of the search moves filament 3 to a free lane of toolhead 4, 6 or 7: toolhead 3 then no
-    // longer swaps lanes on every layer, for a single flush on the first use of the new toolhead.
+    // longer swaps lanes on every layer.
     CHECK(advice->moves_filaments());
     CHECK(advice->best.flushed_length < advice->current.flushed_length);
     check_advised_layout_cost(*advice, config, toolhead_of, boxes);
@@ -964,7 +977,9 @@ TEST_CASE("The lane layout advice of a print with cyclic ordering and reduced pu
     const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
     REQUIRE(advice);
     // Each emitted length is rounded for the G-code.
-    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(flushed_length(emitted), 0.01 * double(emitted.size())));
+    CHECK_THAT(advice->current.flushed_length,
+               Catch::Matchers::WithinAbs(lane_swap_flushed_length(emitted, two_lanes_on_toolhead_1_values),
+                                          0.01 * double(emitted.size())));
     CHECK(advice->current.lane_swaps == lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values));
     // The advised layout is sliced with the same cyclic settings.
     check_advised_layout_cost(*advice, config, two_lanes_on_toolhead_1_values, boxes_on_all_filaments);

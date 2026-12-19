@@ -278,16 +278,17 @@ LaneLayoutCost lane_layout_cost(const std::vector<unsigned int> &filament_sequen
         const size_t toolhead = size_t(toolhead_of_filament[filament] - 1);
         const int    previous = last_filament_of_toolhead[toolhead];
 
-        double volume = previous == -1 ? lane_flush_volume_from_unknown_filament(settings, toolhead_of_filament, toolhead, filament) :
-                                         lane_flush_volume(settings, toolhead, size_t(previous), filament);
-        volume        = std::max(0., volume - value_at(settings.grab_length, toolhead, 0.) * 2.4);
-        const double diameter = value_at(settings.filament_diameter, filament, 1.75);
-        cost.flushed_length  += volume / (M_PI / 4. * diameter * diameter);
-        if (previous != -1 && previous != int(filament))
-            ++cost.lane_swaps;
-
         last_filament_of_toolhead[toolhead] = int(filament);
         printing                            = int(filament);
+        if (previous == -1)
+            continue;
+
+        const double volume   = std::max(0., lane_flush_volume(settings, toolhead, size_t(previous), filament) -
+                                                 value_at(settings.grab_length, toolhead, 0.) * 2.4);
+        const double diameter = value_at(settings.filament_diameter, filament, 1.75);
+        cost.flushed_length  += volume / (M_PI / 4. * diameter * diameter);
+        if (previous != int(filament))
+            ++cost.lane_swaps;
     }
     return cost;
 }

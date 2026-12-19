@@ -59,8 +59,8 @@ TEST_CASE("lane_layout_cost adds up the flushes of the toolheads that change fil
     const std::vector<unsigned int> sequence{ 0, 2, 1, 2, 3, 0, 3 };
     const LaneLayoutCost            cost = lane_layout_cost(sequence, two_lanes_on_toolhead_1, flush_settings());
 
-    // Filament 0 first: unknown what toolhead 1 holds, so the flush from its other filament.
-    const double volume = flush_volume(0, 1, 0) + flush_volume(0, 0, 1) + flush_volume(0, 1, 0);
+    // Filament 0 is the first of toolhead 1, so only the swaps to 1 and back flush.
+    const double volume = flush_volume(0, 0, 1) + flush_volume(0, 1, 0);
     CHECK(cost.lane_swaps == 2);
     CHECK_THAT(cost.flushed_length, Catch::Matchers::WithinAbs(volume / filament_cross_section(), 1e-6));
 }
@@ -72,10 +72,9 @@ TEST_CASE("lane_layout_cost applies the multiplier and the grab length of the to
     settings.grab_length[0]      = 10.;
     const LaneLayoutCost cost = lane_layout_cost({ 2, 0, 1 }, two_lanes_on_toolhead_1, settings);
 
-    const double first_use = flush_volume(0, 1, 0) * 2. - 10. * 2.4;
     const double lane_swap = flush_volume(0, 0, 1) * 2. - 10. * 2.4;
     CHECK(cost.lane_swaps == 1);
-    CHECK_THAT(cost.flushed_length, Catch::Matchers::WithinAbs((first_use + lane_swap) / filament_cross_section(), 1e-6));
+    CHECK_THAT(cost.flushed_length, Catch::Matchers::WithinAbs(lane_swap / filament_cross_section(), 1e-6));
 }
 
 TEST_CASE("best_lane_layout puts filaments that alternate on different toolheads", "[lane_layout]")
@@ -85,16 +84,15 @@ TEST_CASE("best_lane_layout puts filaments that alternate on different toolheads
     const std::optional<LaneLayoutAdvice> advice = best_lane_layout(always(sequence), two_lanes_on_toolhead_1, flush_settings());
 
     REQUIRE(advice);
-    // Toolhead 1: 0 after an unknown filament flushes as 1 -> 0, 140, then 0 -> 1 103 and 1 -> 0 140
-    // in turn: 140 + 3 * 103 + 2 * 140 = 729.
+    // Toolhead 1: 0 -> 1 103 and 1 -> 0 140 in turn: 3 * 103 + 2 * 140 = 589.
     CHECK(advice->current.lane_swaps == 5);
-    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(729. / filament_cross_section(), 1e-6));
-    // The unprinted filament 3 takes the lane of filament 1, which goes to toolhead 3: toolhead 1
-    // flushes 3 -> 0 once, 100 + 40 * 3 = 220. Every other partner flushes more: 3 with 1, 2 or 4
-    // 223 to 232, a printed filament 286 (0 with 2: 180 + 106) or more.
-    CHECK(advice->lane_of_filament == std::vector<int>{ 0, 3, 2, 1, 4 });
+    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(589. / filament_cross_section(), 1e-6));
+    // Filament 0 or 1 exchanges lanes with the unprinted filament 3, on toolhead 3: no toolhead swaps
+    // lanes, and with no free lane no layout that flushes nothing moves fewer filaments.
+    const std::vector<int> &lane = advice->lane_of_filament;
+    CHECK((lane == std::vector<int>{ 0, 3, 2, 1, 4 } || lane == std::vector<int>{ 3, 1, 2, 0, 4 }));
     CHECK(advice->best.lane_swaps == 0);
-    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(220. / filament_cross_section(), 1e-6));
+    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(0., 1e-6));
 }
 
 TEST_CASE("best_lane_layout moves a filament to a free lane when the project has fewer filaments than lanes", "[lane_layout]")
@@ -135,20 +133,36 @@ TEST_CASE("best_lane_layout never gives a toolhead more filaments than it has la
     // Toolhead 1 is fed by lane 1, toolhead 2 by lanes 2 and 3.
     const std::vector<int> lane_toolheads{ 1, 2, 2 };
     // On toolhead 2 the forward changes 0 -> 1, 1 -> 2 and 2 -> 0 flush nothing, so with all three
-    // filaments there only 0's first use flushes, as 1 -> 0: 100 + 40 + 7 = 147.
+    // filaments there nothing would flush.
     LaneFlushSettings settings = flush_settings(3);
     for (const size_t idx : { 1, 5, 6 }) // (0, 1), (1, 2), (2, 0) in toolhead 2's 3 x 3 block
         settings.flush_volumes_matrix[3 * 3 + idx] = 0.;
     const std::optional<LaneLayoutAdvice> advice = best_lane_layout(always({ 0, 1, 2, 0, 1, 2 }), lane_toolheads, settings);
 
     REQUIRE(advice);
-    // Toolhead 2 holds two filaments. 1 and 2: (2 -> 1 190 + 0) * 2 = 380 (current); 0 and 1:
-    // (1 -> 0 147 + 0) * 2 = 294; 0 and 2: (2 -> 0 0 + 0 -> 2 113) * 2 = 226, 3 lane swaps.
+    // Toolhead 2 holds two filaments, 3 lane swaps. 1 and 2: 1 -> 2 0, 2 -> 1 190, 1 -> 2 0 = 190
+    // (current); 0 and 1: 0 -> 1 0, 1 -> 0 147, 0 -> 1 0 = 147; 0 and 2: 0 -> 2 113, 2 -> 0 0, 0 -> 2 113 = 226.
     CHECK(advice->current.lane_swaps == 3);
-    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(380. / filament_cross_section(), 1e-6));
-    CHECK(advice->lane_of_filament == std::vector<int>{ 1, 0, 2 });
+    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(190. / filament_cross_section(), 1e-6));
+    CHECK(advice->lane_of_filament == std::vector<int>{ 2, 1, 0 });
     CHECK(advice->best.lane_swaps == 3);
-    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(226. / filament_cross_section(), 1e-6));
+    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(147. / filament_cross_section(), 1e-6));
+}
+
+TEST_CASE("best_lane_layout keeps every filament in its lane when no toolhead swaps lanes", "[lane_layout]")
+{
+    // Filaments 0 and 1 share toolhead 1 and only 0 prints. A change from 1 to 0 flushes the most, so
+    // the first load of toolhead 1 would flush less with another filament beside 1.
+    LaneFlushSettings settings = flush_settings();
+    settings.flush_volumes_matrix[1 * filament_count + 0] = 500.;
+    const std::optional<LaneLayoutAdvice> advice = best_lane_layout(always({ 0, 2, 3, 4, 0, 2, 3, 4 }), two_lanes_on_toolhead_1, settings);
+
+    REQUIRE(advice);
+    CHECK_FALSE(advice->moves_filaments());
+    CHECK(advice->current.lane_swaps == 0);
+    CHECK_THAT(advice->current.flushed_length, Catch::Matchers::WithinAbs(0., 1e-6));
+    CHECK(advice->best.lane_swaps == 0);
+    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(0., 1e-6));
 }
 
 TEST_CASE("best_lane_layout gives nothing for a printed filament without a lane", "[lane_layout]")
@@ -169,11 +183,11 @@ TEST_CASE("best_lane_layout costs each layout with the order the filaments print
     const std::optional<LaneLayoutAdvice> advice = best_lane_layout(sequence_on, two_lanes_on_toolhead_1, flush_settings());
 
     REQUIRE(advice);
-    // Shared: (1 -> 0 140 + 0 -> 1 103) * 3 = 729. Apart, the cheapest pair on toolhead 1 is 0 and 2:
-    // (2 -> 0 180 + 0 -> 2 106) * 3 = 858; in the shared order it would flush 180 + 106 = 286.
+    // Shared: 0 -> 1 103 * 3 + 1 -> 0 140 * 2 = 589. Apart, the cheapest pair on toolhead 1 is 0 and 2:
+    // 0 -> 2 106 * 3 + 2 -> 0 180 * 2 = 678; in the shared order it would flush 0 -> 2 106 once.
     CHECK_FALSE(advice->moves_filaments());
     CHECK(advice->best.lane_swaps == 5);
-    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(729. / filament_cross_section(), 1e-6));
+    CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(589. / filament_cross_section(), 1e-6));
 }
 
 TEST_CASE("best_lane_layout improves the layout of a printer with too many layouts to try them all", "[lane_layout]")
@@ -197,8 +211,7 @@ TEST_CASE("best_lane_layout improves the layout of a printer with too many layou
     const std::optional<LaneLayoutAdvice> advice   = best_lane_layout(sequence_on, lane_toolheads, settings);
 
     REQUIRE(advice);
-    // Two printed filaments on a toolhead change 30 + 29 times for at least 100 each, more than the
-    // first flushes of five filaments on toolheads of their own: at most 5 * (100 + 40 * 19 + 3 * 4 + 7 * 7) = 4605.
+    // Two printed filaments on a toolhead change 30 + 29 times; with a toolhead each nothing flushes.
     CHECK(advice->current.lane_swaps == 59);
     CHECK(advice->best.lane_swaps == 0);
     CHECK(advice->best.flushed_length < advice->current.flushed_length);
