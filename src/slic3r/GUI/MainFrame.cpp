@@ -3144,7 +3144,7 @@ wxMenu* MainFrame::generate_help_menu()
     // Check New Version
     append_menu_item(helpMenu, wxID_ANY, _L("Check for Updates"), _L("Check for Updates"),
         [](wxCommandEvent&) {
-            wxGetApp().check_new_version_sf(true, 1);
+            wxGetApp().check_new_version_sf(1);
         }, "", nullptr, []() {
             return true;
         });
@@ -4946,7 +4946,7 @@ void MainFrame::refresh_printer_url()
                     machine = machines.begin()->second;
             }
             if (machine && !machine->get_dev_ip().empty())
-                cfg.opt_string("print_host") = machine->get_dev_ip();
+                cfg.opt_string("print_host") = machine->get_web_ui_host();
         }
     }
     wxString url = from_u8(PrintHost::get_print_host_webui(&cfg));
