@@ -769,16 +769,18 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                 while (std::regex_search(ustr, match, pattern)) {
                     v += match.prefix().str() + match[1].str() + match[2].str();
                     std::string match_str(match[3].str());
-                    if (match_str.back() == '%') {
-                        v += match_str;
-                    } else {
-                        size_t r(match_str.find_first_of("0123456789."));
-                        if (r < match_str.length()) {
-                            v += match_str.substr(0, r);
-                            double number(std::strtod(&match_str[r], nullptr));
-                            v += get_str_value_wo_zeros(number) + ((number > 1) ? "%" : "");
-                        } else
+                    if (!match_str.empty()) {
+                        if (match_str.back() == '%') {
                             v += match_str;
+                        } else {
+                            size_t r(match_str.find_first_of("0123456789."));
+                            if (r < match_str.length()) {
+                                v += match_str.substr(0, r);
+                                double number(std::strtod(&match_str[r], nullptr));
+                                v += get_str_value_wo_zeros(number) + ((number > 1) ? "%" : "");
+                            } else
+                                v += match_str;
+                        }
                     }
                     ustr = match.suffix().str();
                 }
@@ -792,8 +794,8 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                 std::string const z_zone    = u8"[BT]|" + z_joint + u8"+(?:[+\\-]?[\\d.]*(?::?[\\d.]+)(?:[@&%#\'\"]|cm?|mm?)?|B[#-]?|T[#-_]?)?";
                 std::string const r_zone    = u8"\\*?\\d*";
                 std::string const rz_zone   = u8"(?:(?:" + z_zone + u8");?(?:" + r_zone + u8")?|(?:" + r_zone + u8");?(?:" + z_zone + u8")|" + r_zone + u8")?!?";
-                std::string const ps_sparse = u8"[BT]!?|#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")?|(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
-                std::string const ps_solid  = u8"#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + xy_zone + u8")?|(?:A" + a_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
+                std::string const ps_sparse = u8"[BT]!?|#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+|(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
+                std::string const ps_solid  = u8"#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + xy_zone + u8")+|(?:A" + a_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
                 std::string ps = (m_opt.opt_key == "sparse_infill_rotate_template") ? ps_sparse : ps_solid;
 
                 // remove double joints
