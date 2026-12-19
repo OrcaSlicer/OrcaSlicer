@@ -116,10 +116,10 @@ void FilamentGroupButton::set_compact(bool compact)
 
 void FilamentGroupButton::on_left_down(wxMouseEvent& event)
 {
-    // The click that closes the popup also reaches this button when it lands on it: on MSW while the
-    // popup is still shown, on macOS re-posted just after the popup hid. It must not open it again.
+    // On macOS the click that closes the popup is re-posted to this button just after the popup hid; it must not
+    // open it again. (On MSW the popup is still shown then, which CloseOnToggle() in on_click() handles.)
     using namespace std::chrono;
-    m_click_opens = !m_popup->IsShown() && steady_clock::now() - m_popup_hidden_at > milliseconds(200);
+    m_click_opens = steady_clock::now() - m_popup_hidden_at > milliseconds(200);
     event.Skip();
 }
 
@@ -141,10 +141,8 @@ void FilamentGroupButton::on_update_ui(wxUpdateUIEvent& event)
     if (IsShown() && current_mode() != m_mode) {
         update_label();
         // The button fits its label, so the top bar lays out again, as it does when the slice and print buttons' labels change.
-        if (MainFrame* frame = wxGetApp().mainframe) {
-            frame->Layout();
+        if (MainFrame* frame = wxGetApp().mainframe)
             frame->fit_tab_labels();
-        }
     }
     event.Skip();
 }

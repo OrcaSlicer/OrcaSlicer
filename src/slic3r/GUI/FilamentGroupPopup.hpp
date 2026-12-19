@@ -32,7 +32,7 @@ public:
     ~FilamentGroupPopup() override;
     void tryPopup(Plater* plater,PartPlate* plate, bool slice_all);
     void tryClose();
-    // Orca: opens the popup under anchor for a button. It stays open until a click outside closes it.
+    // Orca: opens the popup under anchor. It closes on a click outside or shortly after a mode is chosen.
     void PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all);
     void Dismiss() override;
 
@@ -67,8 +67,7 @@ private:
 
     bool m_connected{ false };
     bool m_active{ false };
-    bool m_close_on_leave{ true }; // Orca: false once PopupBelow() opened it
-    wxTimer m_close_timer;         // Orca: closes a popup opened by PopupBelow() shortly after a mode is chosen
+    wxTimer m_close_timer; // Orca: closes the popup shortly after a mode is chosen
 
     bool m_sync_plate{ false };
     bool m_slice_all{ false };

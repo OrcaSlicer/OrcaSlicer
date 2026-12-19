@@ -237,7 +237,6 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
     Bind(wxEVT_PAINT, &FilamentGroupPopup::OnPaint, this);
     Bind(wxEVT_TIMER, &FilamentGroupPopup::OnTimer, this);
     Bind(wxEVT_ENTER_WINDOW, &FilamentGroupPopup::OnEnterWindow, this);
-    Bind(wxEVT_LEAVE_WINDOW, &FilamentGroupPopup::OnLeaveWindow, this);
     m_close_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent &) { if (IsShown()) Dismiss(); }); // Orca
 }
 
@@ -371,10 +370,9 @@ void FilamentGroupPopup::OnRadioBtn(int idx)
         plater_ref->update();
         UpdateButtonStatus(m_mode);
     }
-    // Orca: a popup opened from FilamentGroupButton closes once a mode is chosen, after a moment so the new choice
-    // shows first. The timer also keeps the close out of this mouse handler of one of its own controls.
-    if (!m_close_on_leave)
-        m_close_timer.StartOnce(200);
+    // Orca: close once a mode is chosen, after a moment so the new choice shows first. The timer also keeps the
+    // close out of this mouse handler of one of its own controls.
+    m_close_timer.StartOnce(200);
 }
 
 void FilamentGroupPopup::OnTimer(wxTimerEvent &event)
@@ -411,7 +409,6 @@ void FilamentGroupPopup::Dismiss() {
 
 void FilamentGroupPopup::OnLeaveWindow(wxMouseEvent &)
 {
-    if (!m_close_on_leave) return; // Orca
     wxPoint pos = this->ScreenToClient(wxGetMousePosition());
     if (this->GetClientRect().Contains(pos)) return;
     StartTimer();
@@ -527,13 +524,9 @@ bool filament_group_popup_available() { return should_pop_up(); }
 
 void FilamentGroupPopup::PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all)
 {
-    m_close_on_leave = false;
-    const auto place = [this, anchor] { Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y)); };
-    // tryPopup() runs Init(), which can resize the popup, so place it again once it is shown.
-    place();
     tryPopup(plater, partplate, slice_all);
-    if (IsShown())
-        place();
+    // Placed once shown, as Init() in tryPopup() can resize it.
+    Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y));
 }
 
 }} // namespace Slic3r::GUI
