@@ -205,6 +205,7 @@ src/slic3r/GUI/Operations/PreferenceOps.cpp
 src/slic3r/GUI/Operations/PresetOps.cpp
 src/slic3r/GUI/Operations/PrinterOps.cpp
 src/slic3r/GUI/Operations/ProjectOps.cpp
+src/slic3r/GUI/OG_CustomCtrl.cpp
 src/slic3r/GUI/OptionsGroup.cpp
 src/slic3r/GUI/OptionStateRegistry.cpp
 src/slic3r/GUI/PrintOptionsDialog.cpp
