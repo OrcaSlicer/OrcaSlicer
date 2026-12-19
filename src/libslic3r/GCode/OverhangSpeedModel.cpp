@@ -123,6 +123,12 @@ const char* check_points(OverhangSpeedUnit unit, const std::vector<double>& x, c
                                                         L("Speeds must be at most 2000 mm/s.");
         previous = x[i];
     }
+    // A saved value, from start 0, leaves out the point at 0% that the editor's table counts.
+    const size_t saved_offset = start == 0 ? 1 : 0;
+    if (x.size() + saved_offset > OverhangSpeedModel::maximum_points) {
+        row = int(OverhangSpeedModel::maximum_points - saved_offset);
+        return L("The curve contains too many points.");
+    }
     if (x.size() > start && x.back() != maximum_overhang) {
         row = int(x.size()) - 1;
         // xgettext:no-c-format, no-boost-format
@@ -235,6 +241,11 @@ const OverhangSpeedCurves::Samples& OverhangSpeedCurves::samples(const std::stri
         curve = m_curves.emplace(value, std::move(read)).first;
     }
     const bool percent = curve->second.unit == OverhangSpeedUnit::Percent;
+    // As of a path without flow; a NaN key would also match any other in the map.
+    if (!percent && !std::isfinite(wall_speed)) {
+        m_no_samples = Samples{curve->second.unit, {}};
+        return m_no_samples;
+    }
     const std::pair<std::string, double> key{value, percent ? 100. : wall_speed};
     auto found = m_samples.find(key);
     if (found == m_samples.end()) {
@@ -252,13 +263,18 @@ std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>
                                              bool slowdown_for_curled_perimeters, double wall_speed,
                                              double supported_limit)
 {
-    // A target of 0 is the wall speed, which needs no unit.
+    const bool known_wall = std::isfinite(wall_speed) && wall_speed > 0.;
+    // Slicing reads a target below 0.5mm/s as the wall speed, which needs no unit.
+    const auto is_set = [&](const FloatOrPercent& speed) {
+        if (!(speed.value > 0.)) return false;
+        if (!speed.percent) return speed.value >= 0.5;
+        return !known_wall || speed.value * wall_speed / 100. >= 0.5;
+    };
     int percent = 0, absolute = 0;
     for (const FloatOrPercent& speed : speeds)
-        if (speed.value > 0.) ++(speed.percent ? percent : absolute);
+        if (is_set(speed)) ++(speed.percent ? percent : absolute);
     const OverhangSpeedUnit unit = absolute > percent ? OverhangSpeedUnit::MillimetersPerSecond :
                                                         OverhangSpeedUnit::Percent;
-    const bool known_wall = std::isfinite(wall_speed) && wall_speed > 0.;
     const auto wall = [&](double& out) {
         if (unit == OverhangSpeedUnit::Percent) out = 100.;
         else if (known_wall) out = wall_speed;
@@ -272,12 +288,12 @@ std::string overhang_speed_curve_from_ranges(const std::array<FloatOrPercent, 5>
         return true;
     };
     const auto target = [&](const FloatOrPercent& speed, double& out) {
-        return speed.value > 0. ? convert(speed.value, speed.percent, out) : wall(out);
+        return is_set(speed) ? convert(speed.value, speed.percent, out) : wall(out);
     };
 
     std::vector<std::pair<double, double>> points;
     double speed;
-    if (speeds[0].value > 0.) {
+    if (is_set(speeds[0])) {
         // Without it the speed stays at the wall speed up to 10% anyway.
         const double limit = round_coordinate(supported_limit);
         if (limit > 0. && limit < 10.) {
