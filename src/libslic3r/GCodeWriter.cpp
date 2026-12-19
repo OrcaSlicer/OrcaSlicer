@@ -1,6 +1,7 @@
 #include "GCodeWriter.hpp"
 #include "Config.hpp"
 #include "Extruder.hpp"
+#include "HardwareRegistry.hpp"
 #include "Geometry.hpp"
 #include "I18N.hpp"
 #include "Point.hpp"
@@ -358,6 +359,13 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, GCodeFlavor f
 
 std::string GCodeWriter::set_temperature(unsigned int temperature, bool wait, int tool) const
 {
+    const std::string &custom_hotend_id = this->config.custom_hotend_id.value;
+    if (!custom_hotend_id.empty()) {
+        if (auto adjusted = HardwareRegistry::global().apply_nozzle_temp_offset_c(
+                custom_hotend_id, static_cast<double>(temperature))) {
+            temperature = static_cast<unsigned int>(std::max(0, *adjusted));
+        }
+    }
     // set tool to -1 to make sure we won't emit T parameter for single extruder or SEMM
     if (!this->multiple_extruders || m_single_extruder_multi_material) {
         tool = -1;

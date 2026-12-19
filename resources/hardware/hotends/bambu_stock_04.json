@@ -1,0 +1,20 @@
+{
+    "id": "bambu_stock_04",
+    "name": "Bambu Lab Stock Hotend (0.4 mm)",
+    "vendor": "Bambu Lab",
+    "instantiation": true,
+    "nozzle_diameter_mm": 0.4,
+    "nozzle_material": "Stainless / Hardened Steel",
+    "nozzle_temp_offset_c": 0,
+    "z_offset_mm": 0.0,
+    "max_volumetric_flow_mm3_s": {
+        "PLA": 21.0,
+        "PETG": 14.0,
+        "ABS": 18.0,
+        "ASA": 18.0,
+        "TPU": 5.0,
+        "PA": 12.0,
+        "PC": 15.0
+    },
+    "notes": "Stock Bambu Lab P1S/X1C 0.4 mm hotend."
+}

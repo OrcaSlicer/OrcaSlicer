@@ -1,0 +1,16 @@
+{
+    "id": "trianglelab_tz_4_0_04",
+    "name": "Trianglelab TZ 4.0 (0.4 mm)",
+    "vendor": "Trianglelab",
+    "inherits": "bambu_stock_04",
+    "instantiation": true,
+    "nozzle_material": "Brass / Copper",
+    "max_volumetric_flow_mm3_s": {
+        "PLA": 22.0,
+        "ABS": 20.0,
+        "ASA": 20.0,
+        "PA": 14.0,
+        "PC": 16.0
+    },
+    "notes": "Aftermarket Trianglelab TZ 4.0 hotend (0.4 mm) for Bambu Lab P1S/X1C."
+}

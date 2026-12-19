@@ -1,0 +1,12 @@
+{
+    "id": "biqu_cryogrip_pro_frostbite",
+    "name": "BIQU CryoGrip Pro Frostbite",
+    "vendor": "BIQU",
+    "inherits": "biqu_cryogrip_pro_glacier",
+    "instantiation": true,
+    "base_bed_type": "Cool Plate",
+    "notes": "Ultra-low-temp cold plate inheriting CryoGrip Glacier with 30 C PLA.",
+    "materials": {
+        "PLA": { "initial_c": 30, "bed_c": 30 }
+    }
+}

@@ -1,0 +1,10 @@
+{
+    "id": "bambu_textured_pei",
+    "name": "Bambu Textured PEI Plate",
+    "vendor": "Bambu Lab",
+    "inherits": "bambu_smooth_pei",
+    "instantiation": true,
+    "base_bed_type": "Textured PEI Plate",
+    "z_offset_mm": -0.04,
+    "notes": "Standard Bambu Lab Textured PEI Plate."
+}

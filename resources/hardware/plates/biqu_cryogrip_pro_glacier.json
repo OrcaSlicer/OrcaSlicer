@@ -1,0 +1,18 @@
+{
+    "id": "biqu_cryogrip_pro_glacier",
+    "name": "BIQU CryoGrip Pro Glacier",
+    "vendor": "BIQU",
+    "inherits": "bambu_smooth_pei",
+    "instantiation": true,
+    "base_bed_type": "High Temp Plate",
+    "z_offset_mm": null,
+    "notes": "Low-temp cold plate inheriting Smooth PEI defaults and overriding PLA/TPU/PETG.",
+    "materials": {
+        "PLA": { "initial_c": 35, "bed_c": 35 },
+        "TPU": { "initial_c": 35, "bed_c": 35 },
+        "PETG": { "initial_c": 50, "bed_c": 50 },
+        "ABS": { "initial_c": 90, "bed_c": 90 },
+        "ASA": { "initial_c": 90, "bed_c": 90 },
+        "PA": { "initial_c": 90, "bed_c": 90 }
+    }
+}
