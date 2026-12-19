@@ -125,3 +125,28 @@ TEST_CASE("Web media controller tears down a snapshot lifecycle", "[WebMediaCont
     controller.Play();
     CHECK(view.page.find("http://camera.example/frame.jpg") == std::string::npos);
 }
+
+TEST_CASE("Web media controller shows snapshots as the camera is mounted", "[WebMediaController]")
+{
+    StubWebView        view;
+    WebMediaController controller(&view);
+    controller.set_mode(CameraStreamMode::http_snapshot);
+    controller.Load(wxURI("http://camera.example/frame.jpg"));
+
+    controller.Play();
+    CHECK(view.page.find("transform") == std::string::npos);
+
+    CameraOrientation orientation;
+    orientation.flip_horizontal = true;
+    orientation.flip_vertical   = true;
+    controller.set_orientation(orientation);
+    controller.Play();
+    CHECK(view.page.find("transform: scaleX(-1) scaleY(-1);") != std::string::npos);
+
+    // A quarter turn swaps the picture's width and height before turning it
+    orientation.flip_vertical = false;
+    orientation.rotation      = 90;
+    controller.set_orientation(orientation);
+    controller.Play();
+    CHECK(view.page.find("width:100vh;height:100vw;transform:translate(-50%,-50%) scaleX(-1) rotate(90deg);") != std::string::npos);
+}
