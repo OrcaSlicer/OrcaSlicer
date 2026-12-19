@@ -851,6 +851,21 @@ int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_ty
     return std::max(index, 0);
 }
 
+bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts)
+{
+    for (int count : max_nozzle_counts)
+        if (count > 1 && count != ConfigOptionIntsNullable::nil_value())
+            return true;
+    return false;
+}
+
+bool has_multi_nozzle_extruder(const ConfigBase &config)
+{
+    // Read through the base vector type: the option is nullable, and a cast to the plain ConfigOptionInts never matches.
+    const auto *max_nozzle_counts = dynamic_cast<const ConfigOptionVector<int> *>(config.option("extruder_max_nozzle_count"));
+    return max_nozzle_counts != nullptr && has_multi_nozzle_extruder(max_nozzle_counts->values);
+}
+
 std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id)
 {
     std::set<NozzleVolumeType> supported_types;

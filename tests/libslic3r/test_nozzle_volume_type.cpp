@@ -110,3 +110,24 @@ TEST_CASE("get_extruder_supported_nozzle_volume_types reads the extruder's varia
         REQUIRE(get_extruder_supported_nozzle_volume_types(config, -1).empty());
     }
 }
+
+TEST_CASE("A hotend rack counts as a multi nozzle extruder for the sliced file", "[Config]")
+{
+    DynamicPrintConfig rack;
+    rack.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    CHECK(has_multi_nozzle_extruder(rack));
+
+    DynamicPrintConfig two_extruders;
+    two_extruders.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
+    CHECK(has_multi_nozzle_extruder(two_extruders));
+
+    DynamicPrintConfig single;
+    single.set_deserialize_strict("extruder_max_nozzle_count", "1");
+    CHECK_FALSE(has_multi_nozzle_extruder(single));
+
+    DynamicPrintConfig unset_entry;
+    unset_entry.set_deserialize_strict("extruder_max_nozzle_count", "nil");
+    CHECK_FALSE(has_multi_nozzle_extruder(unset_entry));
+
+    CHECK_FALSE(has_multi_nozzle_extruder(DynamicPrintConfig()));
+}
