@@ -2971,6 +2971,12 @@ void GLCanvas3D::reset_select_plate_toolbar_selection() {
         wxGetApp().mainframe->update_slice_print_status(MainFrame::eEventSliceUpdate, true, true);
 }
 
+void GLCanvas3D::force_toolbar_render_update()
+{
+    wxGetApp().plater()->mark_plate_toolbar_image_dirty();
+    set_as_dirty();
+}
+
 void GLCanvas3D::enable_select_plate_toolbar(bool enable)
 {
     m_sel_plate_toolbar.set_enabled(enable);
@@ -3589,7 +3595,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         // Exception: the painting gizmos hide the bed mesh on purpose and draw the plate instead,
         // so there the plate list is the only bed reference in the scene.
         if (show_bed || _is_below_plate_view_active()) //BBS: add outline logic
-            _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), only_current, only_body, hover_id, true, show_grid);
+            _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), camera.get_viewport(), !camera.is_looking_downward(), only_current, only_body, hover_id, true, show_grid);
         if (m_design_canvas && show_bed)
             // Design tab: replace the plate's corner-origin grid with the origin-centred CAD grid.
             _render_cad_grid(camera.get_view_matrix(), camera.get_projection_matrix());
@@ -3628,7 +3634,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
         m_frame_profiler.mark("objects");
         _render_bed(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), m_show_world_axes);
         m_frame_profiler.mark("bed");
-        _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), !camera.is_looking_downward(), only_current, true, hover_id);
+        _render_platelist(camera.get_view_matrix(), camera.get_projection_matrix(), camera.get_viewport(), !camera.is_looking_downward(), only_current, true, hover_id);
         m_frame_profiler.mark("plates");
         _render_selection_outline();
         // Realistic view: the print casts a shadow onto the plate here as it does in View3D.
@@ -8094,8 +8100,25 @@ void GLCanvas3D::render_thumbnail_internal(ThumbnailData& thumbnail_data, const 
 
     glsafe(::glDisable(GL_DEPTH_TEST));
 
-    //don't render plate in thumbnail
-    //plate->render( false, true, true);
+    if (thumbnail_params.show_bed) {
+        // Render the plate model into the thumbnail
+        if (wxGetApp().plater() != nullptr) {
+            GLCanvas3D* canvas          = wxGetApp().plater()->get_view3D_canvas3D();
+            PartPlate*  current_plate   = partplate_list.get_curr_plate();
+            PartPlate*  thumbnail_plate = partplate_list.get_plate(thumbnail_params.plate_id);
+            if ((canvas != nullptr) && (current_plate != nullptr) && (thumbnail_plate != nullptr)) {
+                Vec3d       current_origin = current_plate->get_origin();
+                Vec3d       target_origin  = thumbnail_plate->get_origin();
+                Vec3d       delta          = target_origin - current_origin;
+                Transform3d plate_offset   = Transform3d::Identity();
+                plate_offset.translation() = delta;
+                canvas->_render_bed(view_matrix * plate_offset, projection_matrix, !camera.is_looking_downward(), false);
+            }
+        }
+
+        // Render the plate grid and texture into the thumbnail (no UI icons)
+        partplate_list.render(view_matrix, projection_matrix, camera.get_viewport(), !camera.is_looking_downward(), false, false, -1, false, true, false, false, true, thumbnail_params.plate_id);
+    }
 
     // restore background color
     //if (thumbnail_params.transparent_background)
@@ -10142,7 +10165,7 @@ bool GLCanvas3D::_update_inactive_plates_visibility()
     return changed;
 }
 
-void GLCanvas3D::_render_platelist(const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, bool only_current, bool only_body, int hover_id, bool render_cali, bool show_grid)
+void GLCanvas3D::_render_platelist(const Transform3d& view_matrix, const Transform3d& projection_matrix, const std::array<int, 4>& viewport, bool bottom, bool only_current, bool only_body, int hover_id, bool render_cali, bool show_grid)
 {
     PartPlateList& plate_list = wxGetApp().plater()->get_partplate_list();
     // Design tab: its bed stays at the printer bed's home whichever plate is current, so the
@@ -10150,7 +10173,7 @@ void GLCanvas3D::_render_platelist(const Transform3d& view_matrix, const Transfo
     PartPlate* curr_plate = plate_list.get_curr_plate();
     const Transform3d plate_view_matrix = m_design_canvas && curr_plate != nullptr ?
         Transform3d(view_matrix * Geometry::translation_transform(-curr_plate->get_origin())) : view_matrix;
-    plate_list.render(plate_view_matrix, projection_matrix, bottom, only_current, only_body, hover_id, render_cali, show_grid, !m_plate_chrome_enabled, _hides_inactive_plates());
+    plate_list.render(plate_view_matrix, projection_matrix, viewport, bottom, only_current, only_body, hover_id, render_cali, show_grid, !m_plate_chrome_enabled, _hides_inactive_plates(), false, -1);
 }
 
 BoundingBoxf3 GLCanvas3D::_current_plate_box() const
@@ -11995,10 +12018,19 @@ void GLCanvas3D::_render_imgui_select_plate_toolbar()
             ImGui::GetWindowDrawList()->AddRectFilled(start_pos, end_pos, plate_bg, button_radius);
         }
 
-        // draw text
+        // ORCA draw text with a colored background box sized to the text
         GImGui->FontSize = 18.0f * f_scale; // ORCA fix font scaling
         ImVec2 text_start_pos = ImVec2(start_pos.x + 4.0f * f_scale, start_pos.y + 2.0f * f_scale); // ORCA move close to corner to prevent overlapping with preview
-        ImGui::RenderText(text_start_pos, std::to_string(i + 1).c_str());
+        std::string thumb_text = std::to_string(i + 1);
+        ImVec2 text_size = ImGui::CalcTextSize(thumb_text.c_str());
+        float pad = 2.0f * f_scale;
+        ImVec2 box_start = text_start_pos - ImVec2(pad, pad);
+        ImVec2 box_end   = text_start_pos + text_size + ImVec2(pad, pad);
+        ImDrawList* draw_list = ImGui::GetWindowDrawList();
+        ImU32 box_color = m_is_dark ? IM_COL32(66, 66, 71, 191) : IM_COL32(238, 238, 238, 191);
+        float round_r = 3.0f * f_scale;
+        draw_list->AddRectFilled(box_start, box_end, box_color, round_r);
+        ImGui::RenderText(text_start_pos, thumb_text.c_str());
         ImGui::SetWindowFontScale(1.2f); // ORCA fix font scaling
 
         ImGui::PopID();
@@ -12091,7 +12123,14 @@ void GLCanvas3D::_render_plate_switcher()
                                ImGui::GetColorU32(current ? (hovered ? ImGuiWrapper::COL_ORCA_HOVER : ImGuiWrapper::COL_ORCA) : hover),
                                rounding + border * .5f, 0, border);
         }
-        draw_list->AddText(pos + ImVec2(4.f, 2.f) * sc, ImGui::GetColorU32(plate->empty() ? empty_color : text_color), std::to_string(i + 1).c_str());
+        // ORCA draw the number with a colored background box, as in the Preview plate toolbar, since the text can blend into the thumbnail
+        const std::string thumb_text = std::to_string(i + 1);
+        const ImVec2      text_pos   = pos + ImVec2(4.f, 2.f) * sc;
+        const ImVec2      text_size  = ImGui::CalcTextSize(thumb_text.c_str());
+        const float       pad        = 1.f * sc;
+        const ImU32       box_color  = m_is_dark ? IM_COL32(66, 66, 71, 191) : IM_COL32(238, 238, 238, 191);
+        draw_list->AddRectFilled(text_pos - ImVec2(pad, pad), text_pos + text_size + ImVec2(pad, pad), box_color, 3.f * sc);
+        draw_list->AddText(text_pos, ImGui::GetColorU32(plate->empty() ? empty_color : text_color), thumb_text.c_str());
 
         if (clicked && !current)
             plater->CallAfter([i]() {
