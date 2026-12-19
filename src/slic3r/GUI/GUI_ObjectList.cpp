@@ -4915,6 +4915,8 @@ void ObjectList::remove()
         SELECTION_MODE sels_mode = m_selection_mode;
         UnselectAll();
         update_selection(sels, sels_mode, m_objects_model);
+        // Deleting a part deletes its painted modifiers with their items: delete the selected painted modifiers first.
+        std::stable_partition(sels.begin(), sels.end(), [this](const wxDataViewItem &item) { return is_painted_modifier_item(item); });
 
         Plater::TakeSnapshot snapshot = Plater::TakeSnapshot(wxGetApp().plater(), _u8L("Delete selected"));
 
@@ -5932,6 +5934,16 @@ bool ObjectList::is_painted_modifier_item(const wxDataViewItem &item) const
     const int vol_idx = m_objects_model->get_real_volume_index_in_3d(obj_idx, m_objects_model->GetVolumeIdByItem(item));
     return obj_idx >= 0 && obj_idx < int(m_objects->size()) && vol_idx >= 0 && vol_idx < int((*m_objects)[obj_idx]->volumes.size()) &&
            (*m_objects)[obj_idx]->volumes[vol_idx]->is_painted_modifier();
+}
+
+bool ObjectList::has_selected_painted_modifier() const
+{
+    wxDataViewItemArray sels;
+    GetSelections(sels);
+    for (const wxDataViewItem &item : sels)
+        if (is_painted_modifier_item(item))
+            return true;
+    return false;
 }
 
 ModelVolume *ObjectList::add_painted_modifier(int obj_idx, const ModelVolume &host, const TriangleSelector *paint)

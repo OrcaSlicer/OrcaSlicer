@@ -79,6 +79,15 @@ static unsigned int scene_volumes_count(const ModelObject &model_object)
     return (unsigned int)std::count_if(model_object.volumes.begin(), model_object.volumes.end(), [](const ModelVolume *v) { return ! v->is_painted_modifier(); });
 }
 
+// Points the copied painted modifiers to the copies of the parts they are painted on.
+static void remap_painted_modifier_hosts(const ModelVolumePtrs &volumes, const std::map<ObjectID, ObjectID> &new_volume_ids)
+{
+    for (ModelVolume *v : volumes)
+        if (v->is_painted_modifier())
+            if (auto it = new_volume_ids.find(v->painted_modifier_host); it != new_volume_ids.end())
+                v->painted_modifier_host = it->second;
+}
+
 Selection::VolumeCache::TransformCache::TransformCache()
     : position(Vec3d::Zero())
     , rotation_matrix(Transform3d::Identity())
@@ -2146,13 +2155,6 @@ void Selection::copy_to_clipboard()
 
     m_clipboard.reset();
 
-    // sort as the object list order
-    std::vector<unsigned int> selected_list;
-    selected_list.assign(m_list.begin(), m_list.end());
-    std::sort(selected_list.begin(), selected_list.end(), [this](unsigned int left, unsigned int right) {
-        return (*m_volumes)[left]->volume_idx() < (*m_volumes)[right]->volume_idx();
-    });
-
     for (const ObjectIdxsToInstanceIdxsMap::value_type& object : m_cache.content) {
         ModelObject* src_object = m_model->objects[object.first];
         ModelObject* dst_object = m_clipboard.add_object();
@@ -2171,20 +2173,33 @@ void Selection::copy_to_clipboard()
             dst_object->add_instance(*src_object->instances[i]);
         }
 
-        for (unsigned int i : selected_list) {
-            // Copy the ModelVolumes only for the selected GLVolumes of the 1st selected instance.
+        // Copy the ModelVolumes only for the selected GLVolumes of the 1st selected instance.
+        std::set<int> selected_volume_idxs;
+        for (unsigned int i : m_list) {
             const GLVolume* volume = (*m_volumes)[i];
             if (volume->object_idx() == object.first && volume->instance_idx() == *object.second.begin()) {
                 int volume_idx = volume->volume_idx();
-                if (0 <= volume_idx && volume_idx < (int)src_object->volumes.size()) {
-                    ModelVolume* src_volume = src_object->volumes[volume_idx];
-                    ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
-                    dst_volume->set_new_unique_id();
-                }
+                if (0 <= volume_idx && volume_idx < (int)src_object->volumes.size())
+                    selected_volume_idxs.insert(volume_idx);
                 else
                     assert(false);
             }
         }
+        const auto is_selected = [src_object, &selected_volume_idxs](const ModelVolume *v) {
+            const auto it = std::find(src_object->volumes.begin(), src_object->volumes.end(), v);
+            return it != src_object->volumes.end() && selected_volume_idxs.count(int(it - src_object->volumes.begin())) > 0;
+        };
+
+        // In the object list order. A painted modifier has no GLVolume: copy it with the part it is painted on.
+        std::map<ObjectID, ObjectID> new_volume_ids;
+        for (const ModelVolume* src_volume : src_object->volumes) {
+            if (!is_selected(src_volume) && !(src_volume->is_painted_modifier() && is_selected(src_object->painted_modifier_host(*src_volume))))
+                continue;
+            ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
+            dst_volume->set_new_unique_id();
+            new_volume_ids[src_volume->id()] = dst_volume->id();
+        }
+        remap_painted_modifier_hosts(dst_object->volumes, new_volume_ids);
     }
 
     m_clipboard.set_mode(m_mode);
@@ -3280,10 +3295,12 @@ void Selection::paste_volumes_from_clipboard()
         BoundingBoxf3 total_bb;
 
         ModelVolumePtrs volumes;
+        std::map<ObjectID, ObjectID> new_volume_ids;
         for (ModelVolume* src_volume : src_object->volumes)
         {
             ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
             dst_volume->set_new_unique_id();
+            new_volume_ids[src_volume->id()] = dst_volume->id();
             if (from_same_object)
             {
 //                // if the volume comes from the same object, apply the offset in world system
@@ -3304,6 +3321,7 @@ void Selection::paste_volumes_from_clipboard()
 		    check_model_ids_validity(*m_model);
 #endif /* _DEBUG */
         }
+        remap_painted_modifier_hosts(volumes, new_volume_ids);
 
         // keeps relative position of multivolume selections
         if (!from_same_object)
