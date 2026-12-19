@@ -2036,7 +2036,7 @@ WipeTower::WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origi
     m_accel_to_decel_factor(config.accel_to_decel_factor.value),
     m_printable_height(config.extruder_printable_height.values),
     m_flat_ironing(config.prime_tower_flat_ironing.value),
-    m_line_ironing(config.prime_tower_line_ironing.value),
+    m_line_ironing(!config.handle_hotend_as_extruder.value || config.prime_tower_line_ironing.value),
     m_enable_tower_interface_features(config.enable_tower_interface_features.value),
     m_physical_extruder_map(config.physical_extruder_map.values),
     m_enable_arc_fitting(config.enable_arc_fitting.value == ArcFittingMode::Enabled)
@@ -2215,7 +2215,7 @@ void WipeTower::set_extruder(size_t idx, const PrintConfig& config)
         if (!config.filament_ramming_travel_time.is_nil(idx)) m_filpar[idx].ramming_travel_time.first = float(config.filament_ramming_travel_time.get_at(idx));
         if (!config.filament_ramming_travel_time_nc.is_nil(idx)) m_filpar[idx].ramming_travel_time.second = float(config.filament_ramming_travel_time_nc.get_at(idx));
     }
-    m_perimeter_width = perimeter_width(nozzle_diameter, float(config.prime_tower_line_width.value));
+    m_perimeter_width = perimeter_width(nozzle_diameter, m_handle_hotend_as_extruder ? float(config.prime_tower_line_width.value) : 0.f);
     // Orca: custom presets may use nozzle diameters outside the BBS table; fall back to the
     // previous 2*perimeter_width rule (identical to the table for 0.4) instead of throwing.
     {

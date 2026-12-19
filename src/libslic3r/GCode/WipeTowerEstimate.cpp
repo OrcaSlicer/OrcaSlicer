@@ -194,7 +194,7 @@ WipeTowerFootprint estimate_wipe_tower_footprint(const ConfigBase &config, WipeT
     }
 
     const double min_depth      = WipeTower::get_limit_depth_by_height(float(max_object_height));
-    const float  configured_line_width = type1 ? float(opt_float("prime_tower_line_width")) : 0.f;
+    const float  configured_line_width = type1 && opt_bool("handle_hotend_as_extruder") ? float(opt_float("prime_tower_line_width")) : 0.f;
     const float  perimeter_width = WipeTower::perimeter_width(float(nozzle_diameter), configured_line_width);
     // With nothing to purge, plan_tower_new sizes the tower for wrapping detection or the
     // stability minimum; WipeTower2 only knows the latter.

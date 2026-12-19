@@ -2372,7 +2372,9 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
         return iter;
     };
 
-    if ((!pre_cooling && !pre_heating) || block.free_upper_gcode_id <= block.free_lower_gcode_id)
+    const bool no_action = !pre_cooling && !pre_heating;
+    const bool empty_span = block.free_upper_gcode_id <= block.free_lower_gcode_id;
+    if (handle_hotend_as_extruder ? (no_action || empty_span) : (no_action && empty_span))
         return;
 
     const unsigned int cooling_gcode_id = handle_hotend_as_extruder

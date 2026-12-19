@@ -2447,7 +2447,7 @@ std::vector<GCode::LayerToPrint> GCode::collect_layers_to_print(const PrintObjec
             // Allow empty support layers, as the support generator may produce no extrusions for non-empty support regions.
             || (layer_to_print.support_layer /* && layer_to_print.support_layer->has_extrusions() */)) {
             double top_cd = object.config().support_top_z_distance;
-            double bottom_cd = object.config().support_bottom_z_distance < 0. ? top_cd : object.config().support_bottom_z_distance;
+            double bottom_cd = object.config().support_bottom_z_distance == 0. ? top_cd : object.config().support_bottom_z_distance;
             //if (!object.print()->config().independent_support_layer_height)
             { // the actual support gap may be larger than the configured one due to rounding to layer height for organic support, regardless of independent support layer height
                 top_cd    = std::ceil(top_cd / object.config().layer_height) * object.config().layer_height;
@@ -8441,17 +8441,6 @@ void GCode::apply_print_config(const PrintConfig &print_config)
 void GCode::append_full_config(const Print &print, std::string &str)
 {
     DynamicPrintConfig cfg = print.full_print_config();
-    if (!print.config().handle_hotend_as_extruder)
-        cfg.erase("hotend_cooling_rate_on_rack");
-    if (print.config().prime_tower_line_width.value == 0.)
-        cfg.erase("prime_tower_line_width");
-    if (print.config().prime_tower_line_ironing.value)
-        cfg.erase("prime_tower_line_ironing");
-    if (print.config().prime_tower_feedrate_factor.value == 1.)
-        cfg.erase("prime_tower_feedrate_factor");
-    const auto &wipe_curves = print.config().filament_prime_tower_speed_factor_curve.values;
-    if (std::all_of(wipe_curves.begin(), wipe_curves.end(), [](const std::string &curve) { return curve.empty(); }))
-        cfg.erase("filament_prime_tower_speed_factor_curve");
     { // correct the flush_volumes_matrix with flush_multiplier values
         // Fast purge mode uses flush_multiplier_fast; Default is inert.
         std::vector<double> temp_cfg_flush_multiplier = (print.config().prime_volume_mode == PrimeVolumeMode::pvmFast)
