@@ -5,11 +5,123 @@
 
 #include <vector>
 #include <cstddef>
+#include <utility>
 
 #include "libslic3r/Slicing.hpp"
+#include "libslic3r/SlicingAdaptive.hpp"
 #include "libslic3r/libslic3r.h"
 
 using namespace Slic3r;
+
+static SlicingParameters alignment_params(double top)
+{
+    SlicingParameters p;
+    p.first_print_layer_height = p.first_object_layer_height = p.layer_height = .16;
+    p.min_layer_height = .08;
+    p.max_layer_height = .28;
+    p.object_print_z_max = p.object_print_z_uncompensated_max = top;
+    p.object_shrinkage_compensation_z = 1.;
+    p.valid = true;
+    return p;
+}
+
+TEST_CASE("Adaptive collects both horizontal normals once in print coordinates", "[Slicing][LayerAlignment]")
+{
+    indexed_triangle_set mesh;
+    mesh.vertices = {{0,0,0}, {1,0,0}, {0,1,0}, {0,0,.32f}, {1,0,.32f}, {0,1,.32f},
+                     {0,0,.64f}, {1,0,.64f}, {0,1,.64f}, {0,.0001f,.64005f}};
+    mesh.indices = {{0,1,2}, {3,4,5}, {5,4,3}, {6,8,7}, {6,7,9}, {3,3,3}};
+    SlicingAdaptive adaptive;
+    adaptive.set_slicing_parameters(alignment_params(1.));
+    adaptive.prepare(mesh);
+    auto levels = adaptive.horizontal_surfaces();
+    REQUIRE(levels.size() == 2);
+    CHECK(levels[0].z == 320);
+    CHECK(levels[1].z == 640);
+    for (auto &v : mesh.vertices)
+        v.z() += .125f;
+    adaptive.prepare(mesh);
+    levels = adaptive.horizontal_surfaces();
+    REQUIRE(levels.size() == 3);
+    CHECK(levels[0].z == 125);
+    CHECK(levels[1].z == 445);
+    CHECK(levels[2].z == 765);
+}
+
+TEST_CASE("A shared stepped profile survives alignment and reapplication", "[Slicing][LayerAlignment]")
+{
+    std::vector<std::vector<double>> curves{
+        {0,.16, .16,.16, .16,.08, .56,.08},
+        {0,.16, .16,.16, .16,.08, .56,.08, .56,.24, 1.04,.24}};
+    const std::vector<SlicingParameters> params{alignment_params(.56), alignment_params(1.04)};
+    for (int pass = 0; pass < 2; ++pass) {
+        const auto plan = align_adaptive_profiles(params, {{560}, {1040}}, curves);
+        REQUIRE(plan.error.empty());
+        CHECK(plan.layers == std::vector<int>{160,240,320,400,480,560,800,1040});
+    }
+}
+
+TEST_CASE("Preserving consecutive plate events keeps their covering layers intact", "[Slicing][LayerAlignment]")
+{
+    std::vector<std::vector<double>> curves{{0,.16, .16,.16, .16,.08, .8,.08}};
+    const auto plan = align_adaptive_profiles({alignment_params(.8)}, {{800}}, curves, {{320,480}, {480,640}});
+    REQUIRE(plan.error.empty());
+    CHECK(plan.layers == std::vector<int>{160,240,320,480,640,720,800});
+    CHECK(plan.aligned == std::vector<int>{800});
+}
+
+TEST_CASE("An unprintable alignment leaves the entire selection unchanged", "[Slicing][LayerAlignment]")
+{
+    std::vector<SlicingParameters> params{alignment_params(1.), alignment_params(.8)};
+    std::vector<std::vector<double>> curves{{0,.16, 1.,.16}, {0,.16, .8,.16}};
+    auto reject = [&](std::vector<std::pair<int,int>> events = {}) {
+        const auto before = curves;
+        const auto plan = align_adaptive_profiles(params, {{400}, {800}, {1000}}, curves, events);
+        REQUIRE_FALSE(plan.error.empty());
+        CHECK(plan.layers.empty());
+        CHECK(curves == before);
+    };
+    SECTION("a plate event above the model") { reject({{2240,2400}}); }
+    SECTION("overlapping events") { reject({{480,640}, {560,720}}); }
+    SECTION("mismatched first layer") { params.back().first_object_layer_height = .2; reject(); }
+    SECTION("mismatched first print layer") { params.back().first_print_layer_height = .2; reject(); }
+    SECTION("out-of-budget curve") { params.back() = alignment_params(100000.); curves.back()[2] = 100000.; reject(); }
+    SECTION("shrinkage compensation") { params.back().object_shrinkage_compensation_z = 1.01; reject(); }
+    SECTION("decreasing curve") { curves.back() = {0,.16, .9,.08, .8,.16}; reject(); }
+    SECTION("target beyond the generated last layer") {
+        params = {alignment_params(.2)};
+        curves = {{0,.16, .2,.16}};
+        const auto before = curves;
+        const auto plan = align_adaptive_profiles(params, {}, curves, {{160,240}});
+        REQUIRE_FALSE(plan.error.empty());
+        CHECK(curves == before);
+    }
+}
+
+TEST_CASE("Protected layers displace soft surfaces but never override a lock", "[Slicing][LayerAlignment]")
+{
+    const auto p = alignment_params(.8);
+    std::vector<std::vector<double>> curves{{0,.16, .16,.16, .16,.08, .8,.08}};
+    const auto plan = align_adaptive_profiles({p}, {{400}, {410}, {480}}, curves, {{320,480}});
+    REQUIRE(plan.error.empty());
+    CHECK(plan.layers == std::vector<int>{160,240,320,480,560,640,720,800});
+    CHECK(plan.deviation == std::vector<int>{-80,70,0});
+    CHECK(plan.shared == std::vector<bool>{false,true,true});
+    const auto before = curves;
+    CHECK_FALSE(align_adaptive_profiles({p}, {{400,true}}, curves, {{320,480}}).error.empty());
+    CHECK(curves == before);
+}
+
+TEST_CASE("A rounded tip can need one more layer after moving the last shelf", "[Slicing][LayerAlignment]")
+{
+    const auto p = alignment_params(.55);
+    std::vector<std::vector<double>> curves{{0,.16, .55,.16}};
+    const auto plan = align_adaptive_profiles({p}, {{420}}, curves);
+    REQUIRE(plan.error.empty());
+    CHECK(plan.layers.back() == 580);
+    CHECK(plan.aligned.front() == 420);
+    CHECK(generate_object_layers(p, curves.front(), false).size() == 2 * plan.layers.size());
+}
 
 // Profiles are flat lists of (z, layer height) pairs.
 static void check_profile(const std::vector<coordf_t> &profile, const std::vector<coordf_t> &expected)
