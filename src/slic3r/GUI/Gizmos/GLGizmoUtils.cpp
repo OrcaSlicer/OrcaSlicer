@@ -158,6 +158,24 @@ namespace Slic3r::GUI::GLGizmoUtils {
         ImGui::SetCursorPosX(posX);
     }
 
+    void push_slim_scrollbar_style(float width, bool dark)
+    {
+        const ImVec4 grab = dark ? ImVec4(1.f, 1.f, 1.f, 0.26f) : ImVec4(0.f, 0.f, 0.f, 0.26f);
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarSize, width);
+        ImGui::PushStyleVar(ImGuiStyleVar_ScrollbarRounding, 0.5f * width);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarBg, ImVec4(0.f, 0.f, 0.f, 0.f));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrab, grab);
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabHovered, ImVec4(grab.x, grab.y, grab.z, 0.45f));
+        ImGui::PushStyleColor(ImGuiCol_ScrollbarGrabActive, ImVec4(grab.x, grab.y, grab.z, 0.65f));
+        ImGui::PushStyleColor(ImGuiCol_ChildBg, ImVec4(0.f, 0.f, 0.f, 0.f));
+    }
+
+    void pop_slim_scrollbar_style()
+    {
+        ImGui::PopStyleColor(5);
+        ImGui::PopStyleVar(2);
+    }
+
     void push_orca_button_style()
     {
         ImVec4 base_orca = ImGuiWrapper::COL_ORCA;

@@ -32,6 +32,13 @@ namespace GLGizmoUtils {
 
 	void pop_orca_button_style();
 
+    // The scrollbar of a tall panel's scrolling areas. ImGui's stock scrollbar is a wide, square-cornered
+    // slab in a tinted track; against a flat panel it reads as a raw widget bolted onto the edge, so it
+    // is slimmed to a rounded thumb over an invisible track. The child background goes transparent with
+    // it, so the area reads as part of the panel.
+    void push_slim_scrollbar_style(float width, bool dark);
+    void pop_slim_scrollbar_style();
+
     bool toolbar_circular_button(ImTextureID textureID, const char* id, float scale);
 
 } // namespace GLGizmoUtils
