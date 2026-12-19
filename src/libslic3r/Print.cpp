@@ -5270,11 +5270,16 @@ std::vector<std::set<int>> Print::get_physical_unprintable_filaments(const std::
     // grouping may only move it to a tool with a nozzle of that diameter.
     const std::shared_ptr<const MachineTopology> topology = this->topology();
     const bool assigns_tools  = this->filament_map_assigns_tools();
-    const bool keeps_diameter = assigns_tools && !topology->nozzles.empty();
-    auto tool_has_diameter = [&topology](int tool, double diameter) {
-        return std::any_of(topology->nozzles.begin(), topology->nozzles.end(), [tool, diameter](const MachineTopology::Nozzle &nozzle) {
-            return nozzle.tool == tool && is_approx(nozzle.diameter, diameter);
-        });
+    const bool keeps_diameter = assigns_tools;
+    auto tool_has_diameter = [&](int tool, double diameter) {
+        bool listed = false;
+        for (const MachineTopology::Nozzle &nozzle : topology->nozzles)
+            if (nozzle.tool == tool && nozzle.installed) {
+                if (is_approx(nozzle.diameter, diameter))
+                    return true;
+                listed = true;
+            }
+        return !listed && is_approx(m_config.nozzle_diameter.get_at(tool), diameter);
     };
 
     // The tools the objects' positions bar each filament from, which the grouping adds to these limits.

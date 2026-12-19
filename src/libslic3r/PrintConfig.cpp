@@ -10054,10 +10054,9 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{ 1 });
 
-    // Bambu Studio's key for its one AMS-fed hotend on a hotend rack printer (H3C): the rack slot whose hotend the AMS
-    // feeds and that can switch filaments, while every other hotend holds one filament. How a rack feeds its hotends
-    // is still open on #18438 (question 1), where the plan is for the machine topology to store which hotend each feed
-    // slot reaches, so new code should not treat this key as the feed model. Ported from BambuStudio.
+    // Bambu Studio's key for the hotend the AMS feeds on a hotend rack printer (H3C): its rack position, with every other
+    // hotend fed by the rack's own lane. A negative value means no hotend. The machine topology stores the feed as the
+    // nozzle each lane reaches (MaterialUnit::lane_nozzles). Ported from BambuStudio.
     def = this->add("ams_nozzle_idx", coInts);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{ 0 });

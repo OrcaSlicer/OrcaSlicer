@@ -2873,6 +2873,112 @@ TEST_CASE("The objects' positions lift the diameter limit only when that leaves 
     CHECK(print.get_physical_unprintable_filaments({0})[1].count(0) == (may_use_second ? 0u : 1u));
 }
 
+namespace {
+// Slices a one-tool print once, so a later apply shows which steps a change takes back.
+void process_settled(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.apply(model, print.full_print_config());
+    print.process();
+}
+} // namespace
+
+TEST_CASE("A change of the rack's keys slices the grouping again", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/2);
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    Print print;
+    Model model;
+    process_settled(print, model, config);
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    // The same config changes nothing.
+    print.apply(model, print.full_print_config());
+    CHECK(print.is_step_done(psWipeTower));
+
+    DynamicPrintConfig two_nozzles = print.full_print_config();
+    two_nozzles.set_deserialize_strict("extruder_nozzle_count", "2");
+    two_nozzles.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,High Flow");
+    two_nozzles.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.6");
+    two_nozzles.set_deserialize_strict("extruder_nozzle_slot", "0,3");
+    print.apply(model, two_nozzles);
+    std::vector<int> installed;
+    for (const MachineTopology::Nozzle &nozzle : print.topology()->nozzles)
+        if (nozzle.installed)
+            installed.push_back(nozzle.addr_id);
+    CHECK(installed == std::vector<int>{0, 3});
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("A change of the profile's per-slot defaults or of ams_nozzle_idx slices the grouping again", "[MultiFilament]")
+{
+    const auto [key, before, after] = GENERATE(table<const char *, const char *, const char *>({
+        {"default_nozzle_volume_type", "Standard", "High Flow"},
+        {"ams_nozzle_idx", "0", "2"},
+    }));
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/2);
+    config.set_deserialize_strict(key, before);
+    Print print;
+    Model model;
+    process_settled(print, model, config);
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    config = print.full_print_config();
+    config.set_deserialize_strict(key, after);
+    print.apply(model, config);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("A printer that reports nozzles has them in its topology", "[MultiFilament]")
+{
+    Print print;
+    Model model;
+    process_settled(print, model, slot_tool_warning_config(/*tools=*/1, /*filaments=*/2));
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    MachineTopology::Nozzle nozzle;
+    nozzle.diameter  = 0.6;
+    nozzle.flow_type = nvtHighFlow;
+    ReportedCapabilities reported;
+    reported.nozzles = {nozzle};
+    print.set_reported_capabilities(reported);
+    print.apply(model, print.full_print_config());
+    CHECK(print.topology()->nozzles == reported.nozzles);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+
+    // A report that differs only in its nozzles is a change.
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    reported.nozzles[0].installed = false;
+    print.set_reported_capabilities(reported);
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("A tool whose own flow type has no counts is still compared on its own diameter", "[MultiFilament]")
+{
+    // Synced counts hold only Standard nozzles, so the High Flow second tool lists none and keeps its 0.6 nozzle.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/1);
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.6");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
+    config.set_deserialize_strict("nozzle_volume_type", "Standard,High Flow");
+    config.set_deserialize_strict("extruder_nozzle_stats", ";Standard#4");
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    // The tool the filament starts on, and the other tool it is barred from by its diameter.
+    const auto [filament_map, barred_tool] = GENERATE(table<const char *, int>({{"2", 0}, {"1", 1}}));
+    config.set_deserialize_strict("filament_map", filament_map);
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    REQUIRE(print.filament_map_assigns_tools());
+
+    const std::vector<std::set<int>> unprintable = print.get_physical_unprintable_filaments({0});
+    CHECK(unprintable[size_t(barred_tool)].count(0) == 1);
+    CHECK(unprintable[size_t(1 - barred_tool)].count(0) == 0);
+}
+
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {
