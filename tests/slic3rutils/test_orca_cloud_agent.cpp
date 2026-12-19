@@ -1397,6 +1397,38 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
     CHECK(by_id.count("printer-no-role") == 0);
 }
 
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model id, and by its name only without one", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "id-and-name", "name": "A", "access_role": "owner",
+             "model": "Workshop printer", "model_id": "custom-generic-klipper-printer"},
+            {"id": "id-only", "name": "B", "access_role": "owner", "model": null, "model_id": "my_klipper_01"},
+            {"id": "name-only", "name": "C", "access_role": "owner", "model": "Generic Klipper Printer", "model_id": null},
+            {"id": "empty-id", "name": "D", "access_role": "owner", "model": "Generic Klipper Printer", "model_id": ""},
+            {"id": "neither", "name": "E", "access_role": "owner", "model": null}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+
+    std::map<std::string, std::string> model_of;
+    const nlohmann::json               devices = nlohmann::json::parse(body)["devices"];
+    for (const auto& device : devices)
+        model_of[device["dev_id"].get<std::string>()] = device.value("dev_model_name", "(none)");
+
+    CHECK(model_of == std::map<std::string, std::string>{
+                          {"id-and-name", "custom-generic-klipper-printer"},
+                          {"id-only", "my_klipper_01"},
+                          {"name-only", "Generic Klipper Printer"},
+                          {"empty-id", "Generic Klipper Printer"},
+                          {"neither", "(none)"},
+                      });
+}
+
 TEST_CASE("An Orca Cloud print error marker round-trips the full unsigned code", "[OrcaCloudServiceAgent]")
 {
     const std::string encoded = OrcaCloudPrintError::encode(0x80004005u, 409);
