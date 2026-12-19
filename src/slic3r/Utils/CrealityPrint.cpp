@@ -514,6 +514,13 @@ bool CrealityPrint::supports_multi_color_print() const
     return model_supports_multi_color(m_model);
 }
 
+bool CrealityPrint::is_k1_family_board() const
+{
+    query_model();
+    // K1-family boards are the ones whose /info model is a name starting with "K1".
+    return m_model.rfind("K1", 0) == 0;
+}
+
 std::string CrealityPrint::model_name() const
 {
     query_model();
