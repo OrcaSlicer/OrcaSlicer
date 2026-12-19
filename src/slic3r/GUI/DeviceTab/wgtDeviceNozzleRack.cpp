@@ -890,8 +890,9 @@ void wgtDeviceH3CFilament::Render(wxDC& dc)
             ext_font.SetStyle(wxFONTSTYLE_ITALIC);
             dc.SetFont(ext_font);
             dc.SetTextForeground(muted_clr);
-            const wxSize es = dc.GetTextExtent("Ext");
-            dc.DrawText("Ext", rc.GetRight() - FromDIP(6) - es.x, pill.y + (pill.height - es.y) / 2);
+            const wxString ext = _L("Ext");
+            const wxSize   es  = dc.GetTextExtent(ext);
+            dc.DrawText(ext, rc.GetRight() - FromDIP(6) - es.x, pill.y + (pill.height - es.y) / 2);
         }
 
         // spool: filament colour with a hub, or a dashed outline when the slot is empty
