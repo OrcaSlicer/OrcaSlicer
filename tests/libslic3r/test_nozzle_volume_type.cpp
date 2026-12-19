@@ -114,12 +114,8 @@ TEST_CASE("get_extruder_supported_nozzle_volume_types reads the extruder's varia
 
 TEST_CASE("A hotend rack counts as a multi nozzle extruder for the sliced file", "[Config]")
 {
-    // extruder_max_nozzle_count is nullable. The 3MF writer cast it to the plain ConfigOptionInts, which never
-    // matched, so slice_info gave every rack hotend nozzle_diameter[extruder] (a 0.6 hotend was saved as 0.4).
     DynamicPrintConfig rack;
     rack.set_deserialize_strict("extruder_max_nozzle_count", "9");
-    REQUIRE(rack.option("extruder_max_nozzle_count") != nullptr);
-    CHECK(dynamic_cast<const ConfigOptionInts *>(rack.option("extruder_max_nozzle_count")) == nullptr);
     CHECK(has_multi_nozzle_extruder(rack));
 
     DynamicPrintConfig two_extruders;

@@ -8861,8 +8861,6 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                 // config value; the grouping result rounds it to the nearest of {0.2,0.4,0.6,0.8} for its
                 // internal matching key, so reading that back would rewrite a non-standard nozzle
                 // (e.g. 0.5 -> 0.4). Use this flag to keep the exact config value in that case.
-                // extruder_max_nozzle_count is nullable: a cast to the plain ConfigOptionInts never matched, so every
-                // multi-nozzle printer had its rack diameters replaced with nozzle_diameter[extruder].
                 const bool has_multi_nozzle_extruder = Slic3r::has_multi_nozzle_extruder(config);
 
                 stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PRINTER_MODEL_ID_ATTR       << "\" " << VALUE_ATTR << "=\"" << plate_data->printer_model_id << "\"/>\n";
