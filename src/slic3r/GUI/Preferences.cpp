@@ -470,14 +470,26 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
 
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index, onchange](wxCommandEvent& e) {
-        app_config->set(param, config_name_index[e.GetSelection()]);
+        const int selection = e.GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= config_name_index.size()) {
+            e.Skip();
+            return;
+        }
+        const std::string& chosen = config_name_index[selection];
+        // Picking the entry that is already in effect is not a change: it must not clear
+        // a skipped version. update_channel's empty value is the Stable entry.
+        if (Ops::same_preference_text(param, app_config->get(param), chosen)) {
+            e.Skip();
+            return;
+        }
+        app_config->set(param, chosen);
         if (param == SETTING_OPENGL_SHADING_MODEL) {
-            const bool pathtrace = config_name_index[e.GetSelection()] == "pathtrace";
+            const bool pathtrace = chosen == "pathtrace";
             if (m_pathtrace_quality_combobox) m_pathtrace_quality_combobox->Enable(pathtrace);
             if (m_pathtrace_resolution_combobox) m_pathtrace_resolution_combobox->Enable(pathtrace);
             if (m_pathtrace_filament_layers_checkbox) m_pathtrace_filament_layers_checkbox->Enable(pathtrace);
         }
-        if (onchange != nullptr) onchange(config_name_index[e.GetSelection()]);
+        if (onchange != nullptr) onchange(chosen);
         e.Skip();
     });
 
@@ -2331,11 +2343,15 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
         auto item_customize_toolbar = create_item_button(_L("Toolbar"), _L("Customize"), "",
             _L("Choose which toolbar icons are shown and in what order."), [this]() { show_toolbar_customize_dialog(this); });
         g_sizer->Add(item_customize_toolbar);
-    } else if (p.key == "enable_cad_feature") {
+    }
+#ifdef SLIC3R_CAD
+    else if (p.key == "enable_cad_feature") {
         // The checkbox is the saved preference; --cad turns the feature on for this run without changing it.
         if (wxGetApp().cad_feature_set_for_run())
             row->Add(run_override_label(m_parent), 0, wxALIGN_CENTER | wxLEFT, FromDIP(5));
-    } else if (p.key == "mcp_port") {
+    }
+#endif
+    else if (p.key == "mcp_port") {
         auto item_mcp_address = create_item_mcp_address(_L("Server address"),
             _L("The address agents connect to over HTTP, with the access token."));
         g_sizer->Add(item_mcp_address);

@@ -68,6 +68,10 @@ std::string preference_text(const Preference& p, const nlohmann::json& value);
 // is where it is no number), the text for the others.
 nlohmann::json preference_value(const Preference& p, const std::string& stored);
 
+// True when two stored texts of `key` stand for the same choice. An empty update
+// channel is Stable, the first choice, so picking the entry already shown is no change.
+bool same_preference_text(const std::string& key, const std::string& a, const std::string& b);
+
 // Why `values` ({key: value}) cannot be written to `table`'s preferences, checked key by key in the keys' order (the
 // map's), the first refusal winning, or none:
 // not_a_preference (a key `table` lacks, with the closest keys), preference_refused (the reason the table gives,

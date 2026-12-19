@@ -47,6 +47,8 @@ class PresetBundle;
 
 namespace GUI {
 
+enum class UIColorSet : unsigned char; // GUI_Colors.hpp
+
 class PartPlateList;
 class OpenGLManager;
 
@@ -425,10 +427,12 @@ private:
     bool m_contained_in_bed{ true };
 mutable bool m_no_render_path { false };
     bool m_is_dark = false;
+    // ORCA: color set of the palette in use, see update_ranges_colors()
+    UIColorSet m_ui_color_set{};
 
     bool  m_belt_view_enabled = false;
     bool  m_belt_show_designed = true;   // Designed (upright, back-transformed) view by default; off shows
-                                         // the raw machine-frame G-code (canvas view menu, hotkey B).
+                                         // the raw machine-frame G-code (preview menu, hotkey B).
     float m_belt_angle_deg = 0.f;
 
     libvgcode::Viewer m_viewer;
@@ -607,6 +611,8 @@ public:
     bool is_translucent_filaments() const { return m_viewer.is_translucent_filaments(); }
     bool is_option_visible(libvgcode::EOptionType type) const { return m_viewer.is_option_visible(type); }
     ColorRGBA get_option_color(libvgcode::EOptionType type) const { return libvgcode::convert(m_viewer.get_option_color(type)); }
+    // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
+    void update_ranges_colors();
 
     // whether the mouse is holding either slider's handle
     bool is_slider_dragging() const { return m_layers_slider->is_dragging() || m_moves_slider->is_dragging(); }
