@@ -6514,8 +6514,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Smoothing segment length");
     def->tooltip = L("A lower value results in smoother extrusion rate transitions. "
                      "However, this results in a significantly larger G-code file and more instructions for the printer to process.\n\n"
-                     "A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n\n"
-                     "Allowed values: 0.5-5");
+                     "A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.");
     def->min = 0.5;
     def->max = 5;
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
