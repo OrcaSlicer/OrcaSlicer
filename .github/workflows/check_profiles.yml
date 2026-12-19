@@ -40,7 +40,7 @@ jobs:
     name: Check profiles
     runs-on: ubuntu-24.04
     # approve_pr_checks.yml starts first-time contributors' runs without a maintainer looking
-    # at the pull request first. A run takes 2-6 minutes; this bounds a runaway one.
+    # at the pull request first. A run takes 2-8 minutes; this bounds a runaway one.
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -96,9 +96,14 @@ jobs:
           python3 ./scripts/orca_profile_tool.py legacy-compat --base "$base/resources/profiles" --check 2>&1 | tee ${{ runner.temp }}/legacy_compat.log
 
       # download
+      # The nightly-builds tag moves only after the validator is uploaded, so reading it first gives a
+      # commit no newer than the validator. A run in the seconds between the upload and the tag, or
+      # after a failed tag push, can still get a validator newer than the tag.
       - name: Download
+        id: download
         working-directory: ${{ github.workspace }}
         run: |
+          echo "commit=$(git ls-remote https://github.com/OrcaSlicer/OrcaSlicer 'refs/tags/nightly-builds^{}' | cut -f1)" >> "$GITHUB_OUTPUT"
           curl -L -o OrcaSlicer_profile_validator https://github.com/OrcaSlicer/OrcaSlicer/releases/download/nightly-builds/OrcaSlicer_profile_validator_Linux_Ubuntu2404_nightly
           chmod +x ./OrcaSlicer_profile_validator
 
@@ -127,13 +132,25 @@ jobs:
       # templates no printer's own slice reaches, so every custom g-code and filename_format shipped is
       # expanded (names in {if} branches not taken included) - catches undefined-placeholder /
       # invalid-flow bugs the static checks above cannot see.
+      # --grouping also slices the multi-material grouping fixtures, which load shipped presets by name.
+      # The fixtures are compiled into the validator, so they are left out when the nightly was built
+      # from a different OrcaSlicer_profile_validator.cpp than this tree's, as on a release branch.
       - name: validate slice (expand custom g-code)
         id: validate_slice
         if: ${{ steps.engine_changes.outputs.changed != 'true' }}
         continue-on-error: true
         run: |
           set +e
-          ./OrcaSlicer_profile_validator -p ${{ github.workspace }}/resources/profiles -s -l 2 2>&1 | tee ${{ runner.temp }}/validate_slice.log
+          grouping=
+          nightly=${{ steps.download.outputs.commit }}
+          if [ -z "$nightly" ] || ! git fetch --no-tags --depth=1 https://github.com/OrcaSlicer/OrcaSlicer "$nightly"; then
+            echo "::notice::The nightly validator's commit could not be fetched, so the grouping fixtures are not sliced."
+          elif ! git diff --quiet FETCH_HEAD HEAD -- src/dev-utils/OrcaSlicer_profile_validator.cpp; then
+            echo "::notice::The nightly validator was built from a different OrcaSlicer_profile_validator.cpp, so the grouping fixtures are not sliced."
+          else
+            grouping=--grouping
+          fi
+          ./OrcaSlicer_profile_validator -p ${{ github.workspace }}/resources/profiles -s $grouping -l 2 2>&1 | tee ${{ runner.temp }}/validate_slice.log
           exit ${PIPESTATUS[0]}
       # All vendors' filament_id collisions were fixed, so the duplicate-filament-subtype
       # check runs tree-wide.
@@ -327,7 +344,7 @@ jobs:
             fi
 
             if [ "${{ steps.validate_slice.outcome }}" = "failure" ]; then
-              echo "### Slice Validation Failed (custom g-code expansion)"
+              echo "### Slice Validation Failed"
               echo ""
               echo '```'
               head -c 30000 ${{ runner.temp }}/validate_slice.log || echo "No output captured"
