@@ -17384,8 +17384,9 @@ msgid "Small perimeters threshold"
 msgstr "เกณฑ์ขอบเขตขนาดเล็ก"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length."
-msgstr "นี่เป็นการกำหนดเกณฑ์สำหรับความยาวเส้นรอบวงเล็กน้อย"
+# Needs human review: Check that วงผนังแบบปิด reads as a closed wall loop and the sentence breaks without periods.
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "กำหนดว่าผนังใดนับเป็นเส้นรอบวงเล็ก วงผนังแบบปิดจะพิมพ์ด้วยความเร็ว \"เส้นรอบวงเล็ก\" เมื่อยาวไม่เกินเส้นรอบวงของวงกลมที่มีรัศมีนี้ (2π × ค่านี้) ตัวอย่างเช่น 1 มม. ครอบคลุมวงกลมที่มีเส้นผ่านศูนย์กลางไม่เกิน 2 มม. ตั้งค่าเป็น 0 เพื่อปิดใช้งาน"
 
 # AI Translated
 msgid "Small support perimeters"

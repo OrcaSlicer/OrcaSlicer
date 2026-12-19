@@ -17675,8 +17675,8 @@ msgid "Small perimeters threshold"
 msgstr "Поріг малих периметрів"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length."
-msgstr "При цьому встановлюється поріг для невеликої довжини периметра."
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Визначає, які стінки вважаються малими периметрами. Замкнений контур стінки друкується зі швидкістю «Маленькі периметри», якщо він не довший за коло цього радіуса (2π × значення). Наприклад, 1 мм охоплює круглі контури діаметром до 2 мм. Встановіть 0, щоб вимкнути."
 
 # AI Translated
 msgid "Small support perimeters"
