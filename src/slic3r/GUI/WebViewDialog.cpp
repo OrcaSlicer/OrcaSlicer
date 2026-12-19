@@ -83,6 +83,7 @@ static json home_page_strings()
         {"plugin_not_detected", _u8L("Bambu Network plug-in not detected. Click <a>here</a> to install it.")},
         {"log_out", _u8L("Log Out")},
         {"recent", _u8L("Recent")},
+        {"plugins", _u8L("Plugins")},
         {"new_project", _u8L("New Project")},
         {"create_new_project", _u8L("Create new project")},
         {"open_project", _u8L("Open Project")},
