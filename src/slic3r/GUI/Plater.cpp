@@ -200,7 +200,6 @@
 #include "GUI.hpp"
 #include "GUI_App.hpp"
 #include "GLTexture.hpp"
-#include "OpenGLManager.hpp"
 #include "Operations/PreferenceOps.hpp"
 
 #include <glad/gl.h>
@@ -25210,10 +25209,15 @@ unsigned int Plater::get_realistic_env_map_id()
         p->realistic_env_map_file = std::find(files.begin(), files.end(), setting) != files.end() ? setting :
                                     files.empty()                                                 ? std::string() :
                                                                                                     files.front();
+        if (p->realistic_env_map_file != setting)
+            BOOST_LOG_TRIVIAL(warning) << "The realistic view environment map \"" << setting << "\" is not in env_maps, drawing \""
+                                       << p->realistic_env_map_file << "\" instead";
     }
     if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed) {
-        const std::string& file     = p->realistic_env_map_file;
-        const int          max_size = OpenGLManager::get_gl_info().get_max_tex_size();
+        const std::string& file = p->realistic_env_map_file;
+        // The hardware's limit: OpenGLManager's is a smaller one for the textures the app makes itself.
+        GLint max_size = 0;
+        glsafe(::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size));
         if (file.empty() || !p->realistic_env_map.load_from_file(resources_dir() + "/env_maps/" + file, true, GLTexture::None, false)) {
             p->realistic_env_map_failed = true;
             BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map \"" << file << "\"";
