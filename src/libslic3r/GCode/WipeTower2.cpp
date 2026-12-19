@@ -1435,9 +1435,12 @@ WipeTower::ToolChangeResult WipeTower2::tool_change(size_t tool)
                                     m_filpar[tool].interface_print_temperature :
                                     (is_first_layer() || m_filpar[tool].temperature == 0 ? m_filpar[tool].first_layer_temperature : m_filpar[tool].temperature);
             toolchange_Change(writer, tool, m_filpar[tool].material, wait_for_temp, true); // Change the tool, set a speed override for soluble and flex materials.
+            const float outgoing_width = m_perimeter_width;
             apply_perimeter_width_for(tool);
-            writer.set_extrusion_flow(m_extrusion_flow)
-                  .change_analyzer_line_width(m_perimeter_width);
+            writer.set_extrusion_flow(m_extrusion_flow);
+            // Unload restored this width tag; only emit a new one for a different nozzle width.
+            if (m_perimeter_width != outgoing_width)
+                writer.change_analyzer_line_width(m_perimeter_width);
             toolchange_Load(writer, cleaning_box);
             writer.travel(writer.x(), writer.y()-m_perimeter_width); // cooling and loading were done a bit down the road
             int base_temp = is_first_layer() ? m_filpar[tool].first_layer_temperature : m_filpar[tool].temperature;
