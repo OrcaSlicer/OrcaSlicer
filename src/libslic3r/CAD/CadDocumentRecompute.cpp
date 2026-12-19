@@ -13,6 +13,7 @@
 #include <boost/log/trivial.hpp>
 #include <atomic>
 #include <exception>
+#include <functional>
 #include <cstdint>
 #include <cereal/details/helpers.hpp>
 #include <BRepAdaptor_Surface.hxx>
@@ -638,6 +639,20 @@ bool CadDocument::preview(const CadFeature& candidate, TriangleMesh& out_mesh, s
 {
     std::vector<TriangleMesh> ignore;
     return preview(candidate, out_mesh, ignore, err);
+}
+
+bool CadDocument::default_cut_flip(CadFeature cut, const std::function<bool(const CadFeature&)>& builds) const
+{
+    // Art placed on a face turns inward. Otherwise keep the sketch normal unless only the other side cuts.
+    const bool on_face = cut.sketch_ref >= 0 && cut.sketch_ref < int(features.size()) && features[cut.sketch_ref].import_on_face;
+    auto ok = [&](bool flip) {
+        cut.flip = flip;
+        if (builds) return builds(cut);
+        TriangleMesh mesh;
+        std::string  err;
+        return preview(cut, mesh, err);
+    };
+    return !ok(on_face) && ok(!on_face) ? !on_face : on_face;
 }
 
 } // namespace Slic3r

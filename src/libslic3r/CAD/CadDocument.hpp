@@ -7,6 +7,7 @@
 #include "libslic3r/CAD/GeometryEngine.hpp"   // FaceGroup
 #include "libslic3r/Color.hpp"            // ColorRGBA (per-body display colour override)
 
+#include <functional>
 #include <TopoDS_Face.hxx>
 #include <gp_Trsf.hxx>
 #include <TopoDS_Shape.hxx>
@@ -1180,6 +1181,10 @@ public:
     // the Extrude default: a profile drawn on a body joins it, one in free space is a new body.
     int body_touching_sketch(int sketch_ref) const;
     bool preview(const CadFeature& candidate, TriangleMesh& out_mesh, std::string& err) const;
+
+    // The flip a new cut should start with: a sketch on a face has its normal out of the body, so
+    // the cut must go the other way. `builds` overrides the trial build (the card's edit mode).
+    bool default_cut_flip(CadFeature cut, const std::function<bool(const CadFeature&)>& builds = {}) const;
     // Same, but also returns the per-body meshes (in `bodies` order; the candidate may append
     // one), so the GUI can apply its display-only per-body Move transforms to the ghost and keep
     // it overlaid on the moved body instead of floating back at the untransformed origin.

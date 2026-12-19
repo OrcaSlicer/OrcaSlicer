@@ -621,6 +621,9 @@ std::function<int(const std::string&)> cad_sketch_extrude(CadDocument& doc, cons
         const int e = by_loop ? doc.add_extrude_entities(subset, plane, d, false, m, name) : doc.add_extrude(si, d, false, m, name);
         set_extrude_options(doc.features[e], params, end, d);
         doc.features[e].target_body = body;
+        // No flip given: a cut goes into the material, as the card does.
+        if (m == BooleanMode::Cut && !params.contains("flip"))
+            doc.features[e].flip = doc.default_cut_flip(doc.features[e]);
         return e;
     };
 }

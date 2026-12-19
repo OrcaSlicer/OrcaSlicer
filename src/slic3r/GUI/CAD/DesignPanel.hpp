@@ -1330,6 +1330,7 @@ private:
     // refresh_preview's verdict on the open card's candidate (open_tool resets it). Kept here, not
     // read back from the ✓, which every card and mode shares; the ✓ is greyed from confirm_enabled().
     bool                   m_candidate_ok{true};
+    int                    m_extrude_mode_seen{-1};   // Extrude card's last previewed Result, -1 = just opened
 
     // Edit-in-place state: add-mode is m_edit_index == -1. Single-feature edit
     // (Sketch or Extrude independently) uses only m_edit_index as the row to replace.

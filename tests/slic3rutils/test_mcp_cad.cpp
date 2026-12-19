@@ -1324,6 +1324,25 @@ TEST_CASE("operation takes Fusion's four words", "[Mcp][CAD]")
     CHECK_THAT(GeometryEngine::mass_properties(doc.bodies.at(0).shape).volume, WithinAbs(40.0 * 20.0 * 10.0 - 10.0 * 10.0 * 4.0, 1e-6));
 }
 
+TEST_CASE("extrude cut from a sketch on top of the body goes into it unless flip is given", "[Mcp][CAD]")
+{
+    CadDocument doc;
+    add_box(doc);
+    GUI::DesignSketchTool tool;
+    SketchPlane top = SketchPlane::XY();
+    top.origin      = Vec3d(0, 0, 10);
+    const int sk    = doc.add_sketch(SketchShape::Rectangle, top, 10, 10, 0, "Sketch");
+
+    const int cut = GUI::Mcp::cad_sketch_extrude(doc, tool, {{"sketch", sk}, {"distance", 4}, {"operation", "cut"}})("Extrude");
+    CHECK(doc.features[cut].flip);
+    REQUIRE(doc.recompute());
+    CHECK_THAT(GeometryEngine::mass_properties(doc.bodies.at(0).shape).volume, WithinAbs(40.0 * 20.0 * 10.0 - 10.0 * 10.0 * 4.0, 1e-6));
+
+    // A flip the caller states is kept, even when that side has nothing to cut.
+    const int kept = GUI::Mcp::cad_sketch_extrude(doc, tool, {{"sketch", sk}, {"distance", 4}, {"operation", "cut"}, {"flip", false}})("Extrude");
+    CHECK_FALSE(doc.features[kept].flip);
+}
+
 TEST_CASE("an old argument is refused, not ignored", "[Mcp][CAD]")
 {
     const GUI::CommandCatalog catalog = cad_catalog();
