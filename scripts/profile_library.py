@@ -261,12 +261,23 @@ class Library:
         return {fid for fid in fits if fid not in limits or nozzle in limits[fid]}
 
 
+def nozzle_range(product):
+    """A product's nozzle_temp_min and nozzle_temp_max when both are integers above 0 and the
+    minimum is not above the maximum, else nothing."""
+    ends = (product.get("nozzle_temp_min"), product.get("nozzle_temp_max"))
+    if all(type(end) is int and end > 0 for end in ends) and ends[0] <= ends[1]:
+        return {"nozzle_temp_min": ends[0], "nozzle_temp_max": ends[1]}
+    return {}
+
+
 def lookup_filament(libs, order, fid):
-    """The product `fid` in the first file that knows it, with only the fields the format defines."""
+    """The product `fid` in the first file that knows it: its vendor, name and type, and its nozzle
+    range when that file gives a usable one. A range is never taken from another file."""
     for channel in order:
         found = libs[channel].filament(fid)
         if found is not None:
-            return {"file": channel, "vendor": found["vendor"], "name": found["name"], "type": found["type"]}
+            return {"file": channel, "vendor": found["vendor"], "name": found["name"], "type": found["type"],
+                    **nozzle_range(found)}
     return None
 
 

@@ -38,6 +38,16 @@ enum class HintDataNavigation {
 	Random,
 };
 
+enum TagCheckResult
+{
+	TagCheckAffirmative,
+	TagCheckNegative,
+	TagCheckNotCompatible
+};
+
+// Checks whether `tag` is a known PrintConfig `filament_type` enum value and matches `edited_filament_type`.
+TagCheckResult check_filament_material_tag(const std::string& tag, const std::string& edited_filament_type);
+
 class HintDatabase
 {
 public:

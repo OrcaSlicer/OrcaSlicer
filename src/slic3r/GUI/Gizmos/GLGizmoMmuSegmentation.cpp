@@ -110,7 +110,8 @@ static std::vector<int> get_extruder_id_for_volumes(const ModelObject &model_obj
 void GLGizmoMmuSegmentation::init_extruders_data()
 {
     m_extruders_colors      = wxGetApp().plater()->get_extruders_colors();
-    m_selected_extruder_idx = 0;
+    if (m_selected_extruder_idx >= m_extruders_colors.size())
+        m_selected_extruder_idx = 0;
 
     m_gradient_ramps = wxGetApp().plater()->get_filament_gradient_ramps();
     m_gradient_ramps.resize(m_extruders_colors.size());
@@ -219,11 +220,15 @@ void GLGizmoMmuSegmentation::render_painter_gizmo()
 void GLGizmoMmuSegmentation::data_changed(bool is_serializing)
 {
     GLGizmoPainterBase::data_changed(is_serializing);
-    if (m_state != On || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF || wxGetApp().extruders_edited_cnt() <= 1)
+
+    if (m_state != On || wxGetApp().preset_bundle->printers.get_edited_preset().printer_technology() != ptFFF || wxGetApp().filaments_cnt() <= 1)
         return;
 
     ModelObject* model_object = m_c->selection_info()->model_object();
     int prev_extruders_count = int(m_extruders_colors.size());
+    // A mixed slot can switch between blended and gradient without its colour changing.
+    auto gradient_ramps = wxGetApp().plater()->get_filament_gradient_ramps();
+    gradient_ramps.resize(m_extruders_colors.size());
     if (prev_extruders_count != wxGetApp().filaments_cnt()) {
         if (wxGetApp().filaments_cnt() > int(GLGizmoMmuSegmentation::EXTRUDERS_LIMIT))
             show_notification_extruders_limit_exceeded();
@@ -232,7 +237,7 @@ void GLGizmoMmuSegmentation::data_changed(bool is_serializing)
         // Reinitialize triangle selectors because of change of extruder count need also change the size of GLIndexedVertexArray
         if (prev_extruders_count != wxGetApp().filaments_cnt())
             this->init_model_triangle_selectors();
-    } else if (wxGetApp().plater()->get_extruders_colors() != m_extruders_colors) {
+    } else if (wxGetApp().plater()->get_extruders_colors() != m_extruders_colors || gradient_ramps != m_gradient_ramps) {
         this->init_extruders_data();
         this->update_triangle_selectors_colors();
     }
@@ -805,10 +810,11 @@ PainterGizmoType GLGizmoMmuSegmentation::get_painter_type() const
 // BBS
 ColorRGBA GLGizmoMmuSegmentation::get_cursor_hover_color() const
 {
-    if (m_selected_extruder_idx < m_extruders_colors.size())
-        return m_extruders_colors[m_selected_extruder_idx];
-    else
-        return m_extruders_colors[0];
+    ColorRGBA color = m_selected_extruder_idx < m_extruders_colors.size() ? m_extruders_colors[m_selected_extruder_idx] : m_extruders_colors[0];
+    // ORCA: translucent hover sphere, so the colors under it stay visible
+    if (m_current_tool == ImGui::SphereButtonIcon)
+        color.a(0.4f);
+    return color;
 }
 
 void GLGizmoMmuSegmentation::on_set_state()

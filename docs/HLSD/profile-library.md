@@ -3,7 +3,8 @@
 The profile library is a small JSON file, compiled from OrcaSlicer's system profiles, that tells
 other software which filament products exist and which of them fit each printer model. A printer
 or a cloud service that only knows a spool's `filament_id` and a printer's `model_id` can use it
-to show the spool's brand and product name, and to offer the filaments that fit the printer,
+to show the spool's brand and product name, to offer the filaments that fit the printer, and to
+fill in a filament's nozzle temperature range when it records the filament in a printer's slot,
 without shipping OrcaSlicer's profiles. Its first readers are OrcaSonar, the printer-side agent,
 and OrcaCloud.
 
@@ -46,7 +47,8 @@ same data gives the same bytes. Readers must not depend on key order.
   "source": { "orca_version": "2.6.0-dev", "commit": "<40 hex digits>", "data_hash": "sha256:<64 hex digits>",
               "bundles": { "BBL": "02.08.00.16", "OrcaFilamentLibrary": "02.04.00.26" } },
   "filaments": {
-    "OF5CgdDq": { "vendor": "Polymaker", "name": "PolyLite PLA", "type": "PLA" }
+    "OF5CgdDq": { "vendor": "Polymaker", "name": "PolyLite PLA", "type": "PLA",
+                  "nozzle_temp_min": 190, "nozzle_temp_max": 240 }
   },
   "universal_filaments": [ "OFDSrzZ8" ],
   "printer_models": {
@@ -67,7 +69,8 @@ same data gives the same bytes. Readers must not depend on key order.
 | `source.data_hash` | `sha256:` and the SHA-256 of the file without `version` and `source`, serialized as compact JSON with sorted keys in UTF-8. Two files with equal hashes carry the same data. |
 | `source.bundles` | Each profile bundle's id and version. |
 | `source.tag` | `release` only: the stable release tag the profiles were read at. Two stable releases on one commit therefore still differ. |
-| `filaments` | Every filament product the library knows, keyed by `filament_id` (`docs/HLSD/filament_id.md`), each with `vendor`, `name` and `type`. Only the products in the current profiles of the file's own source are listed. |
+| `filaments` | Every filament product the library knows, keyed by `filament_id` (`docs/HLSD/filament_id.md`), each with `vendor`, `name` and `type`, and a nozzle temperature range. Only the products in the current profiles of the file's own source are listed. |
+| `filaments.*.nozzle_temp_min`, `filaments.*.nozzle_temp_max` | The product's nozzle temperature range, in whole °C: the first values of `nozzle_temperature_range_low` and `nozzle_temperature_range_high` in the product's Orca Filament Library preset that names no printer, so a vendor's tuned copy of a library product does not set it. A product without such a preset takes them from the preset its name comes from, the first system preset with its `filament_id` in the order OrcaSlicer lists filament presets (names starting `Generic ` first, then by name). Where the profile states no range, these are OrcaSlicer's defaults, 190 and 240, as OrcaSlicer's own slot dialog sends them. Both are present or both are absent: they are left out when either value is zero, or the minimum is above the maximum. They carry the names OPCP gives a slot's range, so a reader copies them into a slot write as they are. A printer's own preset for the product may give another range; the library keeps one per product. |
 | `universal_filaments` | Products that fit every printer model: the Orca Filament Library products, generic and branded, that name no printer. They are listed once instead of in every model. |
 | `printer_models` | Printer models, keyed by model name. |
 | `printer_models.*.vendor` | The display name of the model's profile bundle, such as `Bambulab`. |
@@ -87,6 +90,9 @@ create, and models no printer preset uses, are not in the library.
   `<major>.<minor>.<patch>_<yyyymmddHHMM>`, or whose `channel` is neither `nightly` nor `release`,
   and fall back to what the reader shows without a library.
 - **Ignore** fields you don't know. Future v1 files may add some.
+- **A product's nozzle range** is its `nozzle_temp_min` and `nozzle_temp_max` in the file that
+  answers the product. Use them only when both are integers above 0 and the minimum is not above
+  the maximum; otherwise the product has no range. Never take a range from the other file.
 - **Products that fit a model** are `universal_filaments` − `hidden` + `filaments`.
 - **For one nozzle,** drop the products whose `nozzle_limits` exclude it. A nozzle is matched by its
   exact name: on a model with `0.4` and `0.4HF` nozzles, `0.4` means the plain nozzle only. A
@@ -137,14 +143,14 @@ with the next successful Build all, or at once by a manual run.
 
 | Case list | Input | Expected |
 |---|---|---|
-| `filament` | `order` (the files to search, in order) and `id` | the answering `file` with `vendor`, `name` and `type`, or `null` |
+| `filament` | `order` (the files to search, in order) and `id` | the answering `file` with `vendor`, `name` and `type`, plus `nozzle_temp_min` and `nozzle_temp_max` when that file gives the product a range, or `null` |
 | `model` | `order` and `model_id` | the answering `file` with `name`, `vendor` and `nozzles`; or a `reason` (`shared` with `models`, or `unknown_model`) |
 | `fits` | `order`, `model_id` and `nozzle` | the answering `file` with `filaments`; or a `reason` (`shared` with `models`, `unknown_nozzle` with `nozzles`, or `unknown_model`) |
 | `models` | the two libraries | `expect`: the model list as `[vendor, name, model_id]` rows |
 | `refuse` | a `library` | the reader refuses it |
 
 Lists in expectations are compared as sets. The libraries cover a hidden generic, nozzle limits,
-two nozzles of one size, a model whose id differs between the files, an id two models share, a
-model with an empty id, products and models found in one file only, and fields readers don't know.
-Each reader runs the cases in its own tests, so a reader that forgets `universal_filaments`,
-`hidden` or a nozzle limit fails at once.
+a product with a nozzle range in one file and none in the other, two nozzles of one size, a model
+whose id differs between the files, an id two models share, a model with an empty id, products and
+models found in one file only, and fields readers don't know. Each reader runs the cases in its own
+tests, so a reader that forgets `universal_filaments`, `hidden` or a nozzle limit fails at once.
