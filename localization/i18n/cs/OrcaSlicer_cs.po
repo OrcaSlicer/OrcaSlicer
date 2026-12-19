@@ -20479,7 +20479,6 @@ msgstr "Použít šikmé spojení pouze na hladké obvody, kde tradiční švy n
 msgid "Conditional angle threshold"
 msgstr "Prahová hodnota úhlu pro podmínku"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20518,7 +20517,6 @@ msgstr "Tento faktor ovlivňuje množství materiálu pro napojení spojů."
 msgid "Scarf start height"
 msgstr "Počáteční výška švu"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20615,7 +20613,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Rychlost očištění"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Rychlost setření je určena nastavením rychlosti uvedeným v této konfiguraci. Pokud je hodnota zadána v procentech (např. 80 %), vypočítá se na základě nastavení rychlosti posuvu výše."
 
@@ -21209,7 +21206,6 @@ msgstr "Šířka čáry podpory. Pokud je zadáno v %, bude vypočteno vůči pr
 msgid "Loop pattern interface"
 msgstr "Rozhraní používá vzor smyčky"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Zakryjte vrchní kontaktní vrstvu podpor smyčkami."
 
@@ -22057,7 +22053,6 @@ msgstr "Formát miniatur G-code: PNG pro nejlepší kvalitu, JPG pro nejmenší 
 msgid "Use relative E distances"
 msgstr "Použít relativní vzdálenosti E"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Relativní extruze je doporučena při použití volby \"label_objects\". Některé extrudery fungují lépe, když tato volba není zaškrtnutá (absolutní režim extruze). Věž na očištění trysky je kompatibilní pouze s relativním režimem. Doporučeno pro většinu tiskáren."
 
@@ -22383,7 +22378,6 @@ msgstr "Počet opakování celého modelu."
 msgid "Ensure on bed"
 msgstr "Zajistit na desku"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Zvedne objekt nad podložku, pokud je částečně pod ní."
 

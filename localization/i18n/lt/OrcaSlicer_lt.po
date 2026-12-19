@@ -20270,7 +20270,6 @@ msgstr "Taikyti įstrižąsias jungtis (Scarf joint) tik ties lygiais perimetrai
 msgid "Conditional angle threshold"
 msgstr "Sąlyginė kampo ribinė reikšmė"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20309,7 +20308,6 @@ msgstr "Šis koeficientas keičia medžiagos kiekį, naudojamą įstrižosioms j
 msgid "Scarf start height"
 msgstr "Įstrižosios jungties pradžios aukštis"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20406,7 +20404,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Gijos valymo greitis"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Valymo greitis nustatomas pagal šioje konfigūracijoje nurodytą reikšmę. Jei reikšmė nurodyta procentais (pvz., 80%), ji bus apskaičiuojama pagal aukščiau nustatytą judėjimo (travel) greitį."
 
@@ -20990,7 +20987,6 @@ msgstr "Atramos linijos plotis. Jei išreiškiamas %, jis apskaičiuojamas pagal
 msgid "Loop pattern interface"
 msgstr "Kilpos modelio sąsaja."
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Tai uždengia viršutinį atramų kontaktinį sluoksnį kilpomis."
 
@@ -21835,7 +21831,6 @@ msgstr "G-code miniatiūrų formatas: PNG – geriausia kokybė, JPG – mažiau
 msgid "Use relative E distances"
 msgstr "Naudoti santykinius E atstumus"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Naudojant parinktį „label_objects“ rekomenduojama naudoti santykinį išspaudimą (relative extrusion). Kai kurie ekstruderiai veikia geriau, kai ši parinktis nepažymėta (absoliutaus išspaudimo režimas). Valymo bokštelis suderinamas tik su santykiniu režimu. Jį rekomenduojama naudoti daugumoje spausdintuvų."
 
@@ -22172,7 +22167,6 @@ msgstr "Viso modelio pakartojimų skaičius."
 msgid "Ensure on bed"
 msgstr "Užtikrinti ant pagrindo"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Pakelti daiktą virš pagrindo, kai jis iš dalies yra žemiau."
 

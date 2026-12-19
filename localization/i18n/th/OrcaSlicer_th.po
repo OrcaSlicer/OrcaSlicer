@@ -20319,7 +20319,6 @@ msgstr "ใช้รอยต่อ Scarf กับขอบเรียบเ�
 msgid "Conditional angle threshold"
 msgstr "เกณฑ์มุมแบบมีเงื่อนไข"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20358,7 +20357,6 @@ msgstr "ปัจจัยนี้ส่งผลต่อปริมาณว
 msgid "Scarf start height"
 msgstr "ความสูงเริ่มต้นของรอยต่อ Scarf"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -21895,7 +21893,6 @@ msgstr "รูปแบบของภาพขนาดย่อ G-code: PNG �
 msgid "Use relative E distances"
 msgstr "ใช้ระยะห่าง E สัมพัทธ์"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "แนะนำให้ใช้การอัดขึ้นรูปแบบสัมพัทธ์เมื่อใช้ตัวเลือก \"label_objects\" ชุดดันเส้นบางชนิดทำงานได้ดีกว่าหากไม่ได้เลือกตัวเลือกนี้ (โหมดการอัดขึ้นรูปสัมบูรณ์) Wipe Tower ใช้งานได้กับโหมดสัมพัทธ์เท่านั้น แนะนำให้ใช้กับเครื่องพิมพ์ส่วนใหญ่"
 
@@ -22235,7 +22232,6 @@ msgstr "การนับซ้ำของทั้งโมเดล"
 msgid "Ensure on bed"
 msgstr "มั่นใจบนฐานพิมพ์"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "ยกสิ่งของไว้เหนือฐานพิมพ์เมื่ออยู่ด้านล่างบางส่วน"
 

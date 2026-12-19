@@ -19858,7 +19858,6 @@ msgstr "Ограничить область применения косого ш
 msgid "Conditional angle threshold"
 msgstr "Порог угла для косого шва"
 
-# AI Translated
 # Needs human review: Rewrote a person's translation: Default-value sentence removed per source change; kept the human translation of the first sentence and added a literal translation of the second (new) English sentence to satisfy line-break validation
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
@@ -19898,7 +19897,6 @@ msgstr "Поток материала для косого шва."
 msgid "Scarf start height"
 msgstr "Начальная высота косого шва"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20014,7 +20012,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Скорость очистки"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Скорость возвратного движения при очистке. Можно указать процент от скорости холостых перемещений или ограничить её настройкой выше."
 
@@ -20575,7 +20572,6 @@ msgstr "Ширина линий поддержки. Можно указать п
 msgid "Loop pattern interface"
 msgstr "Связующий слой петлями"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Печатать по периметру последнего связующего слоя поддержки непрерывную полилинию. Устаревшая функция, которая не всегда работает корректно."
 
@@ -21429,7 +21425,6 @@ msgstr "Формат эскизов G-кода: PNG для наилучшего 
 msgid "Use relative E distances"
 msgstr "Относительные координаты экструдера"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Относительная экструзия рекомендуется при использовании опции «Помечать объекты». Некоторые экструдеры работают лучше при отключении этой опции (абсолютный режим экструзии). Черновая башня совместима только с относительной экструзии. Рекомендуется включить для большинства принтеров."
 
@@ -21767,7 +21762,6 @@ msgstr "Количество повторений всей модели."
 msgid "Ensure on bed"
 msgstr "Обеспечивать размещение на столе"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Поднимает модель над столом, когда она частично находится ниже его уровня."
 

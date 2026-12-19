@@ -21963,7 +21963,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Veegsnelheid"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "De veegsnelheid wordt bepaald door de snelheidsinstelling die in deze configuratie is opgegeven. Als de waarde wordt uitgedrukt als percentage (bijv. 80%), wordt deze berekend op basis van de bovenstaande instelling van de rijsnelheid."
 
@@ -22612,7 +22611,6 @@ msgstr "Lijnbreedte van de ondersteuning. Als dit als % wordt uitgedrukt, wordt 
 msgid "Loop pattern interface"
 msgstr "Luspatroon interface"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Dit bedekt de bovenste laag van de support met lussen."
 
@@ -23543,7 +23541,6 @@ msgstr "Bestandstype van G-code-voorbeelden: PNG voor de beste kwaliteit, JPG vo
 msgid "Use relative E distances"
 msgstr "Relatieve E-afstanden gebruiken"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Relatieve extrusie wordt aanbevolen bij gebruik van de optie \"label_objects\". Sommige extruders werken beter als deze optie niet is aangevinkt (absolute extrusiemodus). Wipe tower is alleen compatibel met relatieve modus. Het wordt aanbevolen op de meeste printers."
 

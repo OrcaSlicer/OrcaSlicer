@@ -20350,7 +20350,6 @@ msgstr "Csak olyan sima kerületeken alkalmaz átlapolt illesztést, ahol nincse
 msgid "Conditional angle threshold"
 msgstr "Feltételes szögküszöb"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20389,7 +20388,6 @@ msgstr "Ez a tényező az átlapolt varratokhoz felhasznált anyag mennyiségét
 msgid "Scarf start height"
 msgstr "Átlapolás kezdőmagassága"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20486,7 +20484,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Törlés sebessége"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "A törlés sebességét az itt megadott beállítás határozza meg. Ha az érték százalékban van megadva (pl. 80%), akkor azt a rendszer a mozgási sebességbeállítás alapján számítja ki."
 
@@ -21075,7 +21072,6 @@ msgstr "A támasz vonalszélessége. Ha százalékban van megadva, a fúvókaát
 msgid "Loop pattern interface"
 msgstr "Hurokminta felület"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Lefedi a támasz felső érintkező rétegét körökkel."
 
@@ -21922,7 +21918,6 @@ msgstr "A G-code miniatűrjeinek formátuma: PNG a legjobb minőséghez, JPG a l
 msgid "Use relative E distances"
 msgstr "Relatív E távolságok használata"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "A relatív extrudálás használata ajánlott a \"label_objects\" opcióval. Bizonyos extruderek jobban működnek, ha ez az opció nincs bejelölve (abszolút extrudálási mód). A törlőtorony csak a relatív móddal kompatibilis. A legtöbb nyomtatón ajánlott."
 
@@ -22246,7 +22241,6 @@ msgstr "A teljes modell ismétlésszáma"
 msgid "Ensure on bed"
 msgstr "Ágyra igazítás"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "A tárgy az ágy fölé emelve, ha az részben alatta van."
 

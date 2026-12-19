@@ -20205,7 +20205,6 @@ msgstr "Atkı dikişini yalnızca, geleneksel dikişlerin keskin köşelerde giz
 msgid "Conditional angle threshold"
 msgstr "Koşullu açı eşiği"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20244,7 +20243,6 @@ msgstr "Bu faktör, atkı dikişleri için kullanılacak malzeme miktarını etk
 msgid "Scarf start height"
 msgstr "Atkı başlangıç yüksekliği"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20341,7 +20339,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Temizleme hızı"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Temizleme hızı, bu konfigürasyonda belirtilen hız ayarına göre belirlenir. Değer yüzde olarak ifade edilirse (örn. %80), yukarıdaki ilerleme hızı ayarına göre hesaplanır."
 
@@ -20941,7 +20938,6 @@ msgstr "Desteğin çizgi genişliği. % olarak ifade edilirse Nozul çapı üzer
 msgid "Loop pattern interface"
 msgstr "Arayüz kullanım döngüsü modeli"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Desteklerin üst temas katmanını ilmeklerle örtün."
 
@@ -21789,7 +21785,6 @@ msgstr "G-code küçük resimlerinin formatı: En iyi kalite için PNG, en küç
 msgid "Use relative E distances"
 msgstr "Göreceli (relative) E mesafelerini kullan"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "\"label_objects\" seçeneği kullanılırken göreceli ekstrüzyon önerilir. Bazı ekstrüderler bu seçenek işaretlenmediğinde daha iyi çalışır (mutlak ekstrüzyon modu). Silme kulesi yalnızca göreceli modla uyumludur. Çoğu yazıcıda önerilir."
 
@@ -22129,7 +22124,6 @@ msgstr "Tüm modelin tekrar sayısı."
 msgid "Ensure on bed"
 msgstr "Baskı yatağında olduğundan emin olun"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Kısmen aşağıda olduğunda nesneyi yatağın üzerine kaldırın."
 

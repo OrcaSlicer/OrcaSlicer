@@ -22198,7 +22198,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Hastighet för avtorkning"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Torkhastigheten bestäms av den hastighetsinställning som anges i denna konfiguration. Om värdet uttrycks i procent (t.ex. 80%), kommer det att beräknas baserat på inställningen för förflyttnings hastigheten ovan."
 
@@ -22832,7 +22831,6 @@ msgstr "Linjebredd för support. Om värdet anges i % beräknas det utifrån noz
 msgid "Loop pattern interface"
 msgstr "Loop mönstrets gränssnitt"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Täcker den övre kontaktytan av support med öglor."
 

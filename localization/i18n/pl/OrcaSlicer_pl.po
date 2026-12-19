@@ -20704,7 +20704,6 @@ msgstr "Zastosuj szwy ukośne jedynie do gładkich obwodów, gdzie tradycyjne sz
 msgid "Conditional angle threshold"
 msgstr "Warunkowy próg kąta"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20743,7 +20742,6 @@ msgstr "Ten współczynnik wpływa na ilość materiału potrzebną dla szwów u
 msgid "Scarf start height"
 msgstr "Wysokość początkowa szwu ukośnego"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20840,7 +20838,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Prędkość wycierania"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Prędkość wycierania dyszy jest ustalona przez ustawienie prędkości określone w tej konfiguracji. Jeśli wartość jest wyrażona w procentach (np. 80%), będzie obliczana na podstawie wcześniej ustawionej prędkości."
 
@@ -21438,7 +21435,6 @@ msgstr "Szerokość linii podpory. Jeśli wyrażona w procentach, będzie oblicz
 msgid "Loop pattern interface"
 msgstr "Użyj wzoru pętli dla warstw łączących"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Przykryj górną warstwę stykową podpór pętlami."
 
@@ -22296,7 +22292,6 @@ msgstr "Format miniatur G-code: PNG dla najlepszej jakości, JPG dla najmniejsze
 msgid "Use relative E distances"
 msgstr "Użyj względnych wartości dla Extrudera"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Względna ekstruzja jest zalecana przy użyciu opcji „label_objects”. Niektóre extrudery działają lepiej z tą opcją odznaczoną (tryb absolutnej ekstruzji). Wieża czyszcząca jest kompatybilna tylko z trybem względnym. Zalecana na większości drukarek."
 
@@ -22623,7 +22618,6 @@ msgstr "Liczba powtórzeń całego modelu"
 msgid "Ensure on bed"
 msgstr "Zapewnij na stole roboczym"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Podnieś obiekt ponad stół roboczy, gdy jest częściowo poniżej."
 

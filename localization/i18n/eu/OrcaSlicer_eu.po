@@ -19933,7 +19933,6 @@ msgstr "Aplikatu alaka junturak perimetro leunetan bakarrik, jostura tradizional
 msgid "Conditional angle threshold"
 msgstr "Baldintzapeko angeluaren atalasea"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -19972,7 +19971,6 @@ msgstr "Faktore honek alaka junturako material kantitateari eragiten dio."
 msgid "Scarf start height"
 msgstr "Alakaren hasierako altuera"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20646,7 +20644,6 @@ msgstr "Euskarriaren lerro-zabalera. % gisa adierazten bada, pitaren diametroare
 msgid "Loop pattern interface"
 msgstr "Begizta-patroiko interfazea"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Honek euskarrien goiko kontaktu-geruza begiztekin estaltzen du."
 
@@ -21475,7 +21472,6 @@ msgstr "G-codearen miniaturen formatua: PNG kalitate onenerako, JPG tamaina txik
 msgid "Use relative E distances"
 msgstr "Erabili E distantzia erlatiboak"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Estrusio erlatiboa gomendatzen da \"label_objects\" aukera erabiltzean. Estrusore batzuek hobeto funtzionatzen dute aukera hau desmarkatuta dagoenean (estrusio absolutuaren modua). Purgatze-dorrea modu erlatiboarekin bakarrik da bateragarria. Inprimagailu gehienetan gomendatzen da."
 
@@ -21795,7 +21791,6 @@ msgstr "Modelo osoaren errepikapen kopurua."
 msgid "Ensure on bed"
 msgstr "Ziurtatu ohean dagoela"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Altxatu objektua ohearen gainera, zati bat azpian badago."
 

@@ -20636,7 +20636,6 @@ msgstr "전통적인 재봉선가 날카로운 모서리의 재봉선를 효과�
 msgid "Conditional angle threshold"
 msgstr "조건부 각도 임계값"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20675,7 +20674,6 @@ msgstr "이 요소는 스카프 조인트의 재료 양에 영향을 미칩니�
 msgid "Scarf start height"
 msgstr "스카프 시작 높이"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20772,7 +20770,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "노즐 청소 속도"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "노즐 청소 속도는 이 구성에 지정된 속도 설정에 따라 결정됩니다. 값이 백분율(예: 80%)로 표시되면 이동 속도 설정을 기준으로 계산됩니다."
 
@@ -21370,7 +21367,6 @@ msgstr "서포트의 선 너비. %로 입력 시 노즐 직경에 대한 비율�
 msgid "Loop pattern interface"
 msgstr "접점에서 루프 패턴 사용"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "서포트 상단 접촉 레이어를 루프로 덮습니다."
 
@@ -22572,7 +22568,6 @@ msgstr "전체 모델의 반복 횟수"
 msgid "Ensure on bed"
 msgstr "베드에서 확인"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "객체의 일부가 베드 아래에 있을 때 베드 위로 객체를 들어올립니다."
 

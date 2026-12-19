@@ -19725,7 +19725,6 @@ msgstr "Aplique costuras en bisel sólo en perímetros lisos en los que las junt
 msgid "Conditional angle threshold"
 msgstr "Umbral angular para costura en bisel condicional"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -19764,7 +19763,6 @@ msgstr "Este factor afecta a la cantidad de material para las costuras en bisel.
 msgid "Scarf start height"
 msgstr "Altura de inicio del bisel"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -19861,7 +19859,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Velocidad de purgado"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "La velocidad de purgado es determinada por este parámetro. Si el valor se expresa como un porcentaje (por ejemplo, 80%), se calculará en función del ajuste de velocidad de desplazamiento anterior."
 
@@ -20434,7 +20431,6 @@ msgstr "Ancho de línea de los soportes. Si se expresa como %, se calculará en 
 msgid "Loop pattern interface"
 msgstr "Uso de la interfaz en forma de bucle"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Cubrir la capa de contacto superior de los soportes con bucles."
 
@@ -21258,7 +21254,6 @@ msgstr "Formato de las miniaturas de G-Code: PNG para la mejor calidad, JPG para
 msgid "Use relative E distances"
 msgstr "Usar distancias E relativas"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Se recomienda la extrusión relativa cuando se utiliza la opción \"label_objects\". Algunos extrusores funcionan mejor con esta opción desactivada (modo de extrusión absoluta). La torre de purga sólo es compatible con el modo relativo. Se recomienda en la mayoría de las impresoras."
 
@@ -21576,7 +21571,6 @@ msgstr "Cantidad de repeticiones del modelo completo."
 msgid "Ensure on bed"
 msgstr "Auto-ajustar a la cama"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Eleva el objeto sobre la cama cuando está parcialmente debajo."
 

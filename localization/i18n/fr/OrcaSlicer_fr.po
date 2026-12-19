@@ -19917,7 +19917,6 @@ msgstr "N’appliquer les couture en biseau que sur les périmètres lisses, lor
 msgid "Conditional angle threshold"
 msgstr "Seuil d’angle conditionnel"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -19956,7 +19955,6 @@ msgstr "Ce facteur influe sur la quantité de matériau pour les coutures en bis
 msgid "Scarf start height"
 msgstr "Hauteur de départ du biseau"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20053,7 +20051,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Vitesse d’essuyage"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "La vitesse d’essuyage est déterminée par le paramètre de vitesse spécifié dans cette configuration. Si la valeur est exprimée en pourcentage (par exemple 80%), elle sera calculée en fonction du paramètre de vitesse de déplacement ci-dessus."
 
@@ -20635,7 +20632,6 @@ msgstr "Largeur de ligne des supports. Si elle est exprimée en %, elle sera cal
 msgid "Loop pattern interface"
 msgstr "Modèle de boucle d'utilisation d'interface"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Recouvrir la couche de contact supérieure des supports avec des boucles."
 
@@ -21474,7 +21470,6 @@ msgstr "Format des vignettes G-code : PNG pour la meilleure qualité, JPG pour l
 msgid "Use relative E distances"
 msgstr "Utiliser l’extrusion relative"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "L’extrusion relative est recommandée lors de l’utilisation de l’option « label_objects ». Certains extrudeurs fonctionnent mieux avec cette option non verrouillée (mode d’extrusion absolu). La tour d’amorçage n’est compatible qu’avec le mode relatif. Il est recommandé sur la plupart des imprimantes."
 
@@ -21796,7 +21791,6 @@ msgstr "Nombre de répétitions de l'ensemble du modèle"
 msgid "Ensure on bed"
 msgstr "Assurer sur le plateau"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Placer l’objet sur le plateau lorsqu’il est partiellement en dessous."
 

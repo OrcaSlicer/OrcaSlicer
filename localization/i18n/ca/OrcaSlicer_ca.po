@@ -20483,7 +20483,6 @@ msgstr "Aplicar Unions en Bisell només per suavitzar perímetres on les costure
 msgid "Conditional angle threshold"
 msgstr "Llindar d'angle condicional"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20522,7 +20521,6 @@ msgstr "Aquest factor afecta la quantitat de material per a les Unions en Bisell
 msgid "Scarf start height"
 msgstr "Alçada d'inici de l'Unió en Bisell"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20619,7 +20617,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Velocitat de neteja"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "La velocitat de neteja està determinada per l'ajustament de velocitat especificada en aquesta configuració. Si el valor s'expressa en percentatge ( per exemple, 80% ), es calcularà en funció de la configuració de velocitat de desplaçament anterior."
 
@@ -21205,7 +21202,6 @@ msgstr "Amplada de línia de suport. Si s'expressa en %, es calcularà sobre el 
 msgid "Loop pattern interface"
 msgstr "La interfície usa patró de bucle"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Cobrir la capa de contacte superior dels suports amb bucles."
 
@@ -22045,7 +22041,6 @@ msgstr "Format de les miniatures del G-code: PNG per a la millor qualitat, JPG p
 msgid "Use relative E distances"
 msgstr "Utilitzar distàncies E relatives"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Es recomana l'extrusió relativa quan s'utilitza l'opció \"label_objects\". Algunes extrusores funcionen millor amb aquesta opció sense marcar (mode d'extrusió absolut). La torre de neteja només és compatible amb el mode relatiu. Es recomana a la majoria d'impressores."
 
@@ -22386,7 +22381,6 @@ msgstr "Recompte de repeticions de tot el model"
 msgid "Ensure on bed"
 msgstr "Assegurar a la placa"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Aixeca l'objecte per sobre del llit quan estigui parcialment a sota."
 

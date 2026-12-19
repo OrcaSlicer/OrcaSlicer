@@ -20883,7 +20883,6 @@ msgstr "这个参数影响斜拼接缝的材料用量。"
 msgid "Scarf start height"
 msgstr "斜拼接缝起始高度"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -22502,7 +22501,6 @@ msgstr "G-Code 缩略图格式：PNG 质量最佳，JPG 尺寸最小，QOI 用�
 msgid "Use relative E distances"
 msgstr "使用相对E距离"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "相对挤出建议在使用\"label_objects\"选项时使用。某些挤出机在未选中此选项（绝对挤出模式）时工作得更好。擦拭塔仅与相对模式兼容。建议在大多数打印机上使用。"
 
@@ -22848,7 +22846,6 @@ msgstr "整个模型的重复次数。"
 msgid "Ensure on bed"
 msgstr "确保在热床上"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "当对象有部位超出热床的下方时，将对象提升到热床的上方。"
 

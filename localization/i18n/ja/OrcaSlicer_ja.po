@@ -22016,7 +22016,6 @@ msgstr "サポートの線幅です。%で指定した場合、ノズル径に�
 msgid "Loop pattern interface"
 msgstr "接触面は同心パターンにする"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "これにより、サポートの上部接触層がループで覆われます。"
 

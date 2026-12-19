@@ -20132,7 +20132,6 @@ msgstr "Wenden Sie Schrägnähte nur auf glatte Umfänge an, bei denen tradition
 msgid "Conditional angle threshold"
 msgstr "Winkel-Schwellenwert"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -20171,7 +20170,6 @@ msgstr "Dieser Faktor beeinflusst die Menge an Material für Schrägnähte."
 msgid "Scarf start height"
 msgstr "Starthöhe der Schrägnaht"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -20268,7 +20266,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Wipe Geschwindigkeit"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Die Wischengeschwindigkeit wird durch die im Konfigurationsmenü angegebene Geschwindigkeit bestimmt.Wenn der Wert als Prozentsatz (z.B. 80%) angegeben ist, wird er aufgrund der oben angegebenen Reisegeschwindigkeit berechnet."
 
@@ -20849,7 +20846,6 @@ msgstr "Linienbreite der Stützstrukturen. Wenn als Prozentsatz angegeben, wird 
 msgid "Loop pattern interface"
 msgstr "Schleifenmuster-Schnittstelle"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Deckt die obere Kontaktschicht der Stützstrukturen mit Schleifen ab."
 
@@ -21685,7 +21681,6 @@ msgstr "Format der G-Code-Vorschaubilder: PNG für beste Qualität, JPG für kle
 msgid "Use relative E distances"
 msgstr "Relative Extrusion"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Relative Extrusion wird empfohlen, wenn die Option \"label_objects\" verwendet wird. Einige Extruder arbeiten besser mit dieser Option deaktiviert (absoluter Extrusionsmodus). Der Reinigungsturm ist nur mit dem relativen Modus kompatibel. Es wird auf den meisten Druckern empfohlen."
 
@@ -22007,7 +22002,6 @@ msgstr "Anzahl der Wiederholungen des gesamten Modells"
 msgid "Ensure on bed"
 msgstr "Auf dem Bett stellen"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Heben Sie das Objekt über das Bett, wenn es teilweise darunter liegt."
 

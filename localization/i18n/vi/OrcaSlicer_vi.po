@@ -21067,7 +21067,6 @@ msgstr "Áp dụng khớp vát chỉ cho chu vi mịn nơi đường nối truy�
 msgid "Conditional angle threshold"
 msgstr "Ngưỡng góc có điều kiện"
 
-# AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
 "If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
@@ -21106,7 +21105,6 @@ msgstr "Hệ số này ảnh hưởng đến lượng vật liệu cho khớp v�
 msgid "Scarf start height"
 msgstr "Chiều cao bắt đầu vát"
 
-# AI Translated
 msgid ""
 "Start height of the scarf.\n"
 "This amount can be specified in millimeters or as a percentage of the current layer height."
@@ -21203,7 +21201,6 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Tốc độ lau"
 
-# AI Translated
 msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
 msgstr "Tốc độ lau được xác định bởi cài đặt tốc độ được chỉ định trong cấu hình này. Nếu giá trị được biểu thị dưới dạng phần trăm (ví dụ 80%), nó sẽ được tính dựa trên cài đặt tốc độ di chuyển ở trên."
 
@@ -21791,7 +21788,6 @@ msgstr "Độ rộng đường của support. Nếu được biểu thị dướ
 msgid "Loop pattern interface"
 msgstr "Giao diện sử dụng mẫu vòng"
 
-# AI Translated
 msgid "This covers the top contact layer of the supports with loops."
 msgstr "Bao phủ lớp tiếp xúc trên của support bằng vòng."
 
@@ -22644,7 +22640,6 @@ msgstr "Định dạng hình thu nhỏ G-code: PNG cho chất lượng tốt nh�
 msgid "Use relative E distances"
 msgstr "Sử dụng khoảng cách E tương đối"
 
-# AI Translated
 msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
 msgstr "Đùn tương đối được khuyến nghị khi sử dụng tùy chọn \"label_objects\". Một số extruder hoạt động tốt hơn khi tùy chọn này không được chọn (chế độ đùn tuyệt đối). Wipe tower chỉ tương thích với chế độ tương đối. Nó được khuyến nghị trên hầu hết máy in."
 
@@ -22985,7 +22980,6 @@ msgstr "Số lần lặp lại của toàn bộ model."
 msgid "Ensure on bed"
 msgstr "Đảm bảo trên bàn"
 
-# AI Translated
 msgid "Lift the object above the bed when it is partially below."
 msgstr "Nâng đối tượng lên trên bàn khi nó một phần ở dưới."
 
