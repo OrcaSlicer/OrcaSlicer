@@ -2289,6 +2289,30 @@ TEST_CASE("An overhang speed model that does not read stops the export only whil
     }
 }
 
+// A speed that rounds to 0mm/s would be written as a feed rate of 0, which firmware rejects.
+TEST_CASE("Overhang speed model speeds below 1mm/s print at 1mm/s", "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    // 0.5% of the 60mm/s wall speed is 0.3mm/s too.
+    const std::string model = GENERATE(as<std::string>{}, "10,0.3;30,0.3;100,0.3", "10,0.5%;30,0.5%;100,0.5%");
+    INFO("model: " << model);
+
+    const std::string gcode = shallow_prism_gcode(speed_model_config("classic", true, model), speed_model_top_offset);
+    const std::vector<double> feed_rates = shallow_face_feed_rates(gcode, true);
+    info_feed_rates("overhanging face", feed_rates);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(1., shallow_speed_rounding));
+    std::vector<std::string> stopped;
+    for (const std::string &command : gcode_commands(gcode)) {
+        std::istringstream words(command);
+        for (std::string word; words >> word;)
+            if (word.size() > 1 && word[0] == 'F' && std::stod(word.substr(1)) < 0.5)
+                stopped.push_back(command);
+    }
+    CHECK(stopped.empty());
+}
+
 TEST_CASE("Benchmark caged overhang interior sampling", "[ExtrusionProcessor][!benchmark]"){
     const char* wall_generator = GENERATE("classic", "arachne");
 
