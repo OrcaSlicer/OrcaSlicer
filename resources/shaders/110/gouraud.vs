@@ -38,6 +38,9 @@ uniform bool use_flat_face_colors;
 uniform vec2 z_range;
 // Clipping plane - general orientation. Used by the SLA gizmo.
 uniform vec4 clipping_plane;
+// ORCA: preview cuts - the X / Y range the solid model keeps, x min, x max, y min, y max in world coordinates
+uniform vec4 clipping_box;
+uniform bool use_clipping_box;
 // Color clip plane - general orientation. Used by the cut gizmo.
 uniform vec4 color_clip_plane;
 // ORCA: realistic view - static shadows also light the scene from their fixed light.
@@ -52,6 +55,7 @@ attribute vec3 v_normal;
 varying vec2 intensity;
 
 varying vec3 clipping_planes_dots;
+varying vec4 clipping_box_dots;
 varying float color_clip_plane_dot;
 
 varying vec4 world_pos;
@@ -86,5 +90,6 @@ void main()
     gl_Position = projection_matrix * position;
     // Fill in the scalars for fragment shader clipping. Fragments with any of these components lower than zero are discarded.
     clipping_planes_dots = vec3(dot(world_pos, clipping_plane), world_pos.z - z_range.x, z_range.y - world_pos.z);
+    clipping_box_dots = use_clipping_box ? vec4(world_pos.x - clipping_box.x, clipping_box.y - world_pos.x, world_pos.y - clipping_box.z, clipping_box.w - world_pos.y) : vec4(1.0);
     color_clip_plane_dot = dot(world_pos, color_clip_plane);
 }

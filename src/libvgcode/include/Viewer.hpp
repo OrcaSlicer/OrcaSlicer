@@ -94,6 +94,11 @@ public:
     //
     void set_clipping_plane(const std::array<float, 4>& plane);
     //
+    // ORCA: preview cuts. Keeps what lies within { x_min, x_max, y_min, y_max } (world coordinates), cut faces
+    // included; { -1e9, 1e9, -1e9, 1e9 } keeps all. Applies together with the clipping plane.
+    //
+    void set_clipping_box(const std::array<float, 4>& box);
+    //
     // ORCA: direction to the top light in eye space, shading the toolpaths and biasing their shadow lookup.
     //
     void set_light_top_dir(const Vec3& direction);

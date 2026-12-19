@@ -785,6 +785,7 @@ void ViewerImpl::SegmentsUniforms::init(unsigned int shader_id)
     first_instance         = glGetUniformLocation(shader_id, "first_instance");
     // ORCA: section view
     clipping_plane         = glGetUniformLocation(shader_id, "clipping_plane");
+    clipping_box           = glGetUniformLocation(shader_id, "clipping_box");
 }
 
 void ViewerImpl::init(const std::string& opengl_context_version)
@@ -875,6 +876,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     m_uni_options_segment_index_tex_id      = glGetUniformLocation(m_options_shader_id, "segment_index_tex");
     // ORCA: section view
     m_uni_options_clipping_plane_id         = glGetUniformLocation(m_options_shader_id, "clipping_plane");
+    m_uni_options_clipping_box_id           = glGetUniformLocation(m_options_shader_id, "clipping_box");
     m_uni_options_layer_colors.init(m_options_shader_id);
     glcheck();
     assert(m_uni_options_view_matrix_id != -1 &&
@@ -2393,6 +2395,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
     const bool reverse_order = (view_matrix[10] > 0.0f) != translucent;
     glsafe(glUniform1i(uni.reverse_order, reverse_order ? 1 : 0));
     glsafe(glUniform4fv(uni.clipping_plane, 1, m_clipping_plane.data()));
+    glsafe(glUniform4fv(uni.clipping_box, 1, m_clipping_box.data()));
 #ifndef ENABLE_OPENGL_ES
     if (depth_only)
         glsafe(glUniform1i(m_uni_segments_depth_opaque_depth_id, TRANSLUCENT_TEXTURE_UNIT));
@@ -2560,6 +2563,7 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
     glsafe(glUniformMatrix4fv(m_uni_options_view_matrix_id, 1, GL_FALSE, view_matrix.data()));
     glsafe(glUniformMatrix4fv(m_uni_options_projection_matrix_id, 1, GL_FALSE, projection_matrix.data()));
     glsafe(glUniform4fv(m_uni_options_clipping_plane_id, 1, m_clipping_plane.data()));
+    glsafe(glUniform4fv(m_uni_options_clipping_box_id, 1, m_clipping_box.data()));
     set_layer_colors(m_uni_options_layer_colors);
 
     glsafe(glEnable(GL_CULL_FACE));

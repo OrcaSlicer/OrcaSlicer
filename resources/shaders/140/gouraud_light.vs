@@ -17,12 +17,17 @@ const vec3 LIGHT_FRONT_DIR = vec3(0.6985074, 0.1397015, 0.6985074);
 uniform mat4 view_model_matrix;
 uniform mat4 projection_matrix;
 uniform mat3 view_normal_matrix;
+// ORCA: the X / Y range of the G-code preview's cuts, in world coordinates
+uniform mat4 volume_world_matrix;
+uniform vec4 clipping_box;
+uniform bool use_clipping_box;
 
 in vec3 v_position;
 in vec3 v_normal;
 
 // x = tainted, y = specular;
 out vec2 intensity;
+out vec4 clipping_box_dots;
 
 void main()
 {
@@ -40,6 +45,9 @@ void main()
     // Perform the same lighting calculation for the 2nd light source (no specular applied).
     NdotL = max(dot(normal, LIGHT_FRONT_DIR), 0.0);
     intensity.x += NdotL * LIGHT_FRONT_DIFFUSE;
+
+    vec4 world_pos = volume_world_matrix * vec4(v_position, 1.0);
+    clipping_box_dots = use_clipping_box ? vec4(world_pos.x - clipping_box.x, clipping_box.y - world_pos.x, world_pos.y - clipping_box.z, clipping_box.w - world_pos.y) : vec4(1.0);
 
     gl_Position = projection_matrix * position;
 }
