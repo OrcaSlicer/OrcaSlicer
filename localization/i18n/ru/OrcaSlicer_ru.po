@@ -19858,6 +19858,7 @@ msgstr "Ограничить область применения косого ш
 msgid "Conditional angle threshold"
 msgstr "Порог угла для косого шва"
 
+# AI Translated
 # Needs human review: Rewrote a person's translation: Default-value sentence removed per source change; kept the human translation of the first sentence and added a literal translation of the second (new) English sentence to satisfy line-break validation
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
