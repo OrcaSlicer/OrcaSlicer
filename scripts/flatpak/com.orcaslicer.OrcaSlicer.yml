@@ -123,6 +123,9 @@ modules:
         # commit, which fails once the fork's branch moves past it. With the commit alone it
         # fetches as much history as the commit needs on its own.
         commit: 89844cb1f80b17a5916d5274cd88317cac3e2a3c
+      # Same patch as deps/wxWidgets/wxWidgets.cmake applies.
+      - type: patch
+        path: ../../deps/wxWidgets/0001-wxWidgets-EGL-renderable-type.patch
 
   # OrcaSlicer C++ dependencies (built offline with pre-downloaded archives)
   - name: orca_deps
