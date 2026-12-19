@@ -1,6 +1,6 @@
 #include "DevNozzleRack.h"
 #include "DevUtil.h"
-#include "DevFilaSystem.h" // H3C_DATA_LAYER
+#include "DevFilaSystem.h"
 
 #include <wx/event.h>
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
@@ -135,7 +135,6 @@ void DevNozzleRack::ParseRackInfoV1_0(const nlohmann::json& rack_info)
     }
 }
 
-// H3C_DATA_LAYER
 int DevNozzleRack::GetTotalRackNozzleCount() const
 {
     if (IsDirectConnectedRack()) {

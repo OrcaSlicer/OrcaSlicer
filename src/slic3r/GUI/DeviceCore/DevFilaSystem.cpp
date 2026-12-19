@@ -732,7 +732,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         }
                     }
 
-                    // H3C_DATA_LAYER: zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
+                    // zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
                     curr_ams->m_zones.clear();
                     if (it->contains("zone_info") && (*it)["zone_info"].is_array()) {
                         for (const auto& j_zone : (*it)["zone_info"]) {
@@ -1160,7 +1160,6 @@ void DevFilaSystemParser::ParseAgentFilament(const json& data, MachineObject* ob
     }
 }
 
-// H3C_DATA_LAYER
 const DevAms::DevAmsZone* DevAms::FindZoneBySlot(int slot_id) const
 {
     for (const auto& [id, zone] : m_zones) {
