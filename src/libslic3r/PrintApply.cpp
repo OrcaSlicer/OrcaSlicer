@@ -1752,6 +1752,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
         m_extruder_filament_info_pending = false;
     }
+    if (m_nozzle_loaded_filament_info_pending) {
+        device_state_changed |= m_nozzle_loaded_filament_info != m_pending_nozzle_loaded_filament_info;
+        m_nozzle_loaded_filament_info = std::move(m_pending_nozzle_loaded_filament_info);
+        m_nozzle_loaded_filament_info_pending = false;
+    }
     if (device_state_changed) {
         // Both steps are attempted on purpose, and the status escalates only when one was actually
         // taken back, so a print that is already invalid stays UNCHANGED.
