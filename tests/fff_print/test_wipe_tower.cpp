@@ -269,8 +269,6 @@ TEST_CASE("Rack hotends use their normal prime volume and configured tower geome
     constexpr double feedrate_factor = 0.8;
     constexpr double line_area = layer_height * (line_width - layer_height * (1. - PI / 4.));
     constexpr double target_feedrate = filament_flow * feedrate_factor * 60. / line_area;
-    const bool previous_bbl = GCodeProcessor::s_IsBBLPrinter;
-    const ScopeGuard restore_bbl([previous_bbl] { GCodeProcessor::s_IsBBLPrinter = previous_bbl; });
 
     DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
     config.set_deserialize_strict({
@@ -292,14 +290,14 @@ TEST_CASE("Rack hotends use their normal prime volume and configured tower geome
         { "use_relative_e_distances", true },
     });
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Model model;
     init_print({ cube(10) }, print, model, config);
     print.apply(model, config);
     const std::string output = gcode(print);
 
     const std::string wipe_tag = ";" + GCodeProcessor::Toolchange_Wipe_Tag + " CT0 FL0";
-    const std::string wipe_end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End);
+    const std::string wipe_end = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_End, true);
     GCodeReader parser;
     parser.apply_config(config);
     bool in_wipe = false;
