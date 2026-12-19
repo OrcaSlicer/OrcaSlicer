@@ -51,6 +51,17 @@ ring takes the most loops, up to its average thickness over the line spacing, th
 all wide enough. If that makes any too wide, as round a hole far off centre, or the
 spokes cross, the surface is not filled as a ring.
 
+## Bridges
+
+External bridges can be filled with loops as well, those of contour concentric or spiral
+inset (`bridge_pattern`). A loop in the air needs the one beside it to hold on to, so they
+always print in order: inwards from the anchors next to the walls, or outwards for a
+bridge held in the middle (`bridge_fill_order`), never by the shortest path. They are
+fitted to the surface at any density: as if each filled its share of it, and then printed
+as wide as at 100 %, so the space between them is even and the density asked for. A line
+that is wider or narrower to fit keeps the height of the bridge flow, which for thick
+bridges is that of a round thread, and takes material in proportion to its width.
+
 ## Sparse rings
 
 Below full density the loops are plain offsets. On a surface with holes those of the two
