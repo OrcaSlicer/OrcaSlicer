@@ -726,6 +726,63 @@ TEST_CASE("save_to_json round-trips plugin capability references as strings", "[
     CHECK(reloaded.option<ConfigOptionStrings>("slicing_pipeline_plugin")->values == refs);
 }
 
+TEST_CASE("an empty hotend rack list stays empty through save_to_json and load_from_json", "[Config][MultiNozzle]") {
+    // A project saved on a printer without a hotend rack writes these lists as []. Reading [] back
+    // must not make a one-element list (a float list used to come back as {0}).
+    ScopedTemporaryFile tmp(".json");
+    const std::vector<std::string> keys = {"extruder_nozzle_diameter", "extruder_nozzle_slot", "ams_nozzle_idx", "filament_diameter_map"};
+
+    std::unique_ptr<DynamicPrintConfig> config_ptr(DynamicPrintConfig::new_from_defaults_keys(keys));
+    DynamicPrintConfig config = std::move(*config_ptr);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values.clear();
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values.clear();
+    config.option<ConfigOptionInts>("ams_nozzle_idx", true)->values.clear();
+    config.option<ConfigOptionStrings>("filament_diameter_map", true)->values.clear();
+    config.save_to_json(tmp.string(), "project_settings", "project", "1.0.0.0");
+
+    nlohmann::json j;
+    {
+        boost::nowide::ifstream ifs(tmp.string());
+        ifs >> j;
+    }
+    for (const std::string &key : keys)
+        REQUIRE(j[key] == nlohmann::json::array());
+
+    // Start from non-empty lists so the load has to clear them.
+    DynamicPrintConfig reloaded = DynamicPrintConfig::full_print_config();
+    reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.2};
+    reloaded.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 1};
+    reloaded.option<ConfigOptionInts>("ams_nozzle_idx", true)->values = {0};
+    reloaded.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4"};
+
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reason.empty());
+    CHECK(reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values.empty());
+    CHECK(reloaded.option<ConfigOptionInts>("extruder_nozzle_slot")->values.empty());
+    CHECK(reloaded.option<ConfigOptionInts>("ams_nozzle_idx")->values.empty());
+    CHECK(reloaded.option<ConfigOptionStrings>("filament_diameter_map")->values.empty());
+}
+
+TEST_CASE("a filled hotend rack list keeps its values through save_to_json and load_from_json", "[Config][MultiNozzle]") {
+    ScopedTemporaryFile tmp(".json");
+    std::unique_ptr<DynamicPrintConfig> config_ptr(DynamicPrintConfig::new_from_defaults_keys({"extruder_nozzle_diameter", "extruder_nozzle_slot"}));
+    DynamicPrintConfig config = std::move(*config_ptr);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.2};
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 3};
+    config.save_to_json(tmp.string(), "project_settings", "project", "1.0.0.0");
+
+    DynamicPrintConfig reloaded = DynamicPrintConfig::full_print_config();
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values == std::vector<double>{0.4, 0.2});
+    CHECK(reloaded.option<ConfigOptionInts>("extruder_nozzle_slot")->values == std::vector<int>{0, 3});
+}
+
 TEST_CASE("load_from_json hands a preset's include list to the caller instead of the config", "[Config]") {
     ScopedTemporaryFile tmp(".json");
     {
@@ -2201,4 +2258,114 @@ TEST_CASE("effective_physical_extruder_map - result is always one entry per extr
 TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yields a usable map", "[Config][PhysicalExtruderMap]") {
     // Never hand back an empty map: several consumers index it as a raw vector.
     REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
+}
+
+TEST_CASE("The automatic modes start a filament on an extruder its filament_printable allows", "[Config]")
+{
+    PrintConfig config;
+    config.nozzle_diameter.values = {0.4, 0.6};
+    config.filament_map.values    = {2, 1};
+    // Filament 1 may print only on the first extruder, filament 2 only on the second.
+    config.filament_printable.values = {1, 2};
+
+    SECTION("an automatic mode moves each filament to the extruder it allows") {
+        config.filament_map_mode.value = fmmAutoForFlush;
+        CHECK(starting_filament_map(config) == std::vector<int>{1, 2});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.4, 1e-9));
+        CHECK_THAT(nozzle_diameter_for_filament(config, 2, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+    SECTION("Manual keeps the map") {
+        config.filament_map_mode.value = fmmManual;
+        CHECK(starting_filament_map(config) == std::vector<int>{2, 1});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+}
+
+TEST_CASE("A filament moved off a barred extruder starts on one with its nozzle diameter when there is one", "[Config]")
+{
+    PrintConfig config;
+    config.filament_map_mode.value = fmmAutoForFlush;
+    config.filament_map.values     = {1};
+
+    SECTION("an allowed extruder with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4, 0.6, 0.6};
+        // Extruders 2 to 4.
+        config.filament_printable.values = {0b1110};
+        CHECK(starting_extruder_for_filament(config, 1) == 3);
+    }
+    SECTION("none with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4};
+        // Extruder 2.
+        config.filament_printable.values = {0b10};
+        CHECK(starting_extruder_for_filament(config, 1) == 2);
+    }
+}
+
+TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layout had", "[Config][FlushMatrix]")
+{
+    DynamicPrintConfig config;
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = { 0, 11, 12, 0 };
+    config.option<ConfigOptionFloats>("flush_multiplier", true)->values     = { 1 };
+    config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values = { 100, 200, 300, 400 };
+    const auto matrix = [&config] { return config.option<ConfigOptionFloats>("flush_volumes_matrix")->values; };
+
+    SECTION("a matrix of the right size is left alone") {
+        resize_flush_volumes_matrix(config, 2, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 11, 12, 0 });
+    }
+    SECTION("a matrix of the right size laid out for another nozzle count is rebuilt") {
+        // One filament on four nozzles is also four values.
+        config.option<ConfigOptionFloats>("flush_multiplier")->values = { 1, 1, 1, 1 };
+        resize_flush_volumes_matrix(config, 2, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 100 + 400, 300 + 200, 0 });
+        CHECK(config.option<ConfigOptionFloats>("flush_multiplier")->values == std::vector<double>{ 1 });
+    }
+    SECTION("a third filament keeps the first two and sums the new pairs from the vector") {
+        resize_flush_volumes_matrix(config, 3, 1);
+        // Row i, column j: flush from i to j is vector[2 i] + vector[2 j + 1]; the new filament copies the first.
+        CHECK(matrix() == std::vector<double>{ 0, 11, 100 + 200, 12, 0, 300 + 200, 100 + 200, 100 + 400, 0 });
+        CHECK(config.option<ConfigOptionFloats>("flush_volumes_vector")->values == std::vector<double>{ 100, 200, 300, 400, 100, 200 });
+    }
+    SECTION("a second nozzle gets its own block, seeded from the vector") {
+        resize_flush_volumes_matrix(config, 2, 2);
+        CHECK(matrix() == std::vector<double>{ 0, 11, 12, 0, 0, 100 + 400, 300 + 200, 0 });
+        CHECK(config.option<ConfigOptionFloats>("flush_multiplier")->values == std::vector<double>{ 1, 1 });
+    }
+    SECTION("deleting the first filament keeps the pairs of the second") {
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0, 11, 12, 0 };
+        resize_flush_volumes_matrix(config, 1, 1, 0);
+        CHECK(matrix() == std::vector<double>{ 0 });
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0, 11, 13, 12, 0, 23, 31, 32, 0 };
+        config.option<ConfigOptionFloats>("flush_volumes_vector")->values = { 1, 2, 3, 4, 5, 6 };
+        resize_flush_volumes_matrix(config, 2, 1, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 13, 31, 0 });
+    }
+    SECTION("a matrix that is not one block per multiplier entry is read as one block for the first nozzle") {
+        // Sixteen cells for four filaments, with two multiplier entries: not two 2 x 2 blocks.
+        std::vector<double> four(16);
+        for (size_t i = 0; i < four.size(); ++i)
+            four[i] = i % 5 == 0 ? 0. : 100. + static_cast<double>(i);
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = four;
+        config.option<ConfigOptionFloats>("flush_multiplier")->values     = { 0.3, 0.3 };
+
+        resize_flush_volumes_matrix(config, 4, 2);
+
+        const std::vector<double> resized = matrix();
+        REQUIRE(resized.size() == 32);
+        CHECK(std::vector<double>(resized.begin(), resized.begin() + 16) == four);
+        CHECK(config.option<ConfigOptionFloats>("flush_multiplier")->values == std::vector<double>{ 0.3, 0.3 });
+    }
+    SECTION("a vector with a value missing its pair ends at two values per filament") {
+        const size_t filaments = GENERATE(size_t(2), size_t(3));
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0 };
+        config.option<ConfigOptionFloats>("flush_volumes_vector")->values = { 100, 200, 300, 400, 500 };
+        resize_flush_volumes_matrix(config, filaments, 1);
+        CHECK(config.option<ConfigOptionFloats>("flush_volumes_vector")->values.size() == 2 * filaments);
+        CHECK(matrix()[1] == 100 + 400);
+    }
+    SECTION("a matrix written for more filaments than the project has is cut to the pairs it keeps") {
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0, 123, 999, 456, 0, 999, 999, 999, 0 };
+        resize_flush_volumes_matrix(config, 2, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 123, 456, 0 });
+    }
 }
