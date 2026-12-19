@@ -134,4 +134,13 @@ std::vector<ToolbarBarSlot> compute_bar_slots(const std::vector<std::string>&   
 // The id shown by the slot holding id (itself or as a group member), or "" when no slot holds it.
 std::string bar_slot_shown_for(const std::vector<ToolbarBarSlot>& slots, const std::string& id);
 
+// The ids a cycling shortcut tries from open_id, nearest first, leaving out cannot_open. Within a group it goes round the
+// group's members. From an id in no group, or with between_slots, it goes round the slots, entering a group at the member
+// its slot shows. Empty when no slot holds open_id.
+std::vector<std::string> bar_cycle_order(const std::vector<ToolbarBarSlot>& slots,
+                                         const std::string&                 open_id,
+                                         bool                               between_slots,
+                                         bool                               forward,
+                                         const std::set<std::string>&       cannot_open);
+
 }} // namespace Slic3r::GUI
