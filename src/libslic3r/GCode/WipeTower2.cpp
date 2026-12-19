@@ -1561,7 +1561,7 @@ void WipeTower2::toolchange_Unload(
         float sum_of_depths = 0.f;
         size_t change_index = 0;
         for (const auto& tch : m_layer_info->tool_changes) {
-            if (++change_index == m_toolchange_index) {
+            if (m_is_tool_region ? ++change_index == m_toolchange_index : tch.old_tool == m_current_tool) {
                 sum_of_depths += tch.ramming_depth;
                 float ramming_end_y = sum_of_depths;
                 ramming_end_y -= (y_step/m_extra_spacing_ramming-m_perimeter_width) / 2.f;   // center of final ramming line
@@ -2494,7 +2494,10 @@ void WipeTower2::save_on_last_wipe()
 
         for (int i=0; i<int(m_layer_info->tool_changes.size()); ++i) {
             auto& toolchange = m_layer_info->tool_changes[i];
-            m_current_tool = toolchange.old_tool;
+            // Separate height columns skip other tools' visits. A shared tower carries
+            // its current tool and wipe direction from one planning pass to the next.
+            if (m_is_tool_region)
+                m_current_tool = toolchange.old_tool;
             tool_change(toolchange.new_tool);
 
             if (i == idx && !toolchange.ramming_only) {
@@ -2923,7 +2926,8 @@ void WipeTower2::generate(std::vector<std::vector<WipeTower::ToolChangeResult>> 
 
         m_toolchange_index = 0;
         for (int i=0; i<int(layer.tool_changes.size()); ++i) {
-            m_current_tool = layer.tool_changes[i].old_tool;
+            if (m_is_tool_region)
+                m_current_tool = layer.tool_changes[i].old_tool;
             layer_result.emplace_back(tool_change(layer.tool_changes[i].new_tool));
             if (i == idx) // finish_layer will be called after this toolchange
                 finish_layer_tcr = finish_layer();
