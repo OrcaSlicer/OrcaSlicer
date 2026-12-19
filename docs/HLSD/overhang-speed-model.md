@@ -69,7 +69,9 @@ The control points then are:
 - At 0%, the speed of the path, as with the 0–10% speed. A path that prints at another speed than
   the wall speed, because of small perimeters or resonance avoidance for example, starts from its
   own speed.
-- The samples of the curve, through its last point at 100%.
+- The samples of the curve, through its last point at 100%. A sample below 1 mm/s becomes 1 mm/s: the
+  estimator rounds speeds to whole mm/s, and a speed of 0 would be written as a feed rate of 0, which
+  firmware such as Klipper rejects.
 
 **The contour error.** A wall and the layer below it are simplified separately, so a fully supported
 wall can read as overhanging by up to `overhang_contour_error()`: the resolution plus 0.0025 mm, or
