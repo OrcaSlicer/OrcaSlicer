@@ -388,6 +388,50 @@ TEST_CASE("resize_to_cardinality sizes a single option through the public per-ke
     CHECK(vsize(cfg, "filament_printable") == 2);
 }
 
+TEST_CASE("enforce_cardinality keeps a per-rack-slot default_nozzle_volume_type whole", "[Cardinality]")
+{
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    const std::string  h3c_slots = "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard";
+    const auto flagged = [](const DynamicPrintConfig &c) {
+        for (const CardinalityMismatch &m : cardinality_contradictions(c))
+            if (m.key == "default_nozzle_volume_type")
+                return true;
+        return false;
+    };
+
+    SECTION("H3C: one extruder with nine rack slots, the eighth one TPU285") {
+        cfg.set_deserialize_strict({ { "nozzle_diameter", "0.4" }, { "extruder_max_nozzle_count", "9" },
+                                     { "default_nozzle_volume_type", h3c_slots } });
+        CHECK(axis_counts(cfg).rack_slots == 9);
+        CHECK_FALSE(flagged(cfg));
+
+        cfg.enforce_cardinality();
+
+        CHECK(cfg.opt_serialize("default_nozzle_volume_type") == h3c_slots);
+        const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(cfg, 0);
+        REQUIRE(slots.size() == 9);
+        CHECK(slots[7] == nvtTPU285);
+    }
+    SECTION("any other length on a rack printer is still sized per extruder") {
+        cfg.set_deserialize_strict({ { "nozzle_diameter", "0.4" }, { "extruder_max_nozzle_count", "9" },
+                                     { "default_nozzle_volume_type", "Standard,TPU285,Standard" } });
+        CHECK(flagged(cfg));
+
+        cfg.enforce_cardinality();
+
+        CHECK(vsize(cfg, "default_nozzle_volume_type") == 1);
+    }
+    SECTION("a printer without a rack sizes it per extruder as before") {
+        cfg.set_deserialize_strict({ { "nozzle_diameter", "0.4,0.4" },
+                                     { "default_nozzle_volume_type", "Standard,High Flow,Standard" } });
+        CHECK(axis_counts(cfg).rack_slots == 2);
+
+        cfg.enforce_cardinality();
+
+        CHECK(cfg.opt_serialize("default_nozzle_volume_type") == "Standard,High Flow");
+    }
+}
+
 namespace {
 
 std::vector<double> flush_matrix(const DynamicPrintConfig &c) { return c.option<ConfigOptionFloats>("flush_volumes_matrix")->values; }
@@ -557,7 +601,7 @@ TEST_CASE("Every resolved profile satisfies the cardinality length invariant aft
                 if (! opt || ! opt->is_vector())
                     continue;
                 const size_t got = static_cast<const ConfigOptionVectorBase *>(opt)->size();
-                if (got == want)
+                if (got == want || is_rack_slot_length(key, got, n)) // a per-rack-slot list is kept whole
                     continue;
                 if (got == 0) {                           // mirror enforce_cardinality's empty-skip
                     const ConfigOption *def = FullPrintConfig::defaults().option(key);
