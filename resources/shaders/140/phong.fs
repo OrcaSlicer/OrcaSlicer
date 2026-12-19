@@ -184,7 +184,8 @@ vec4 env_reflection(vec3 normal, vec3 view_dir)
     dx.x *= stretch;
     dy.x *= stretch;
     vec3 env = textureGrad(env_map, uv, dx * ENV_BLUR, dy * ENV_BLUR).rgb;
-    float fresnel = pow(1.0 - clamp(dot(normal, view_dir), 0.0, 1.0), 5.0);
+    // The back of a surface, seen where a mesh is open, reflects as its front does.
+    float fresnel = pow(1.0 - min(abs(dot(normal, view_dir)), 1.0), 5.0);
     float k = mix(ENV_REFLECTANCE, ENV_REFLECTANCE_GRAZING, fresnel);
     return vec4(env * k, k);
 }

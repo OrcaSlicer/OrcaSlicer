@@ -39,6 +39,7 @@
 #include <admesh/stl.h>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
+#include <boost/system/error_code.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
 #include <atomic>
@@ -1521,14 +1522,14 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
     REQUIRE(language != nullptr);
     CHECK(language->tab == "general");
     REQUIRE(language->refused != nullptr);
-    // The environment map's choices are disable, the default, and the PNGs of resources/env_maps (the test run's
+    // The environment map's choices are disable, the default, and the images of resources/env_maps (the test run's
     // resources are the repository's), stored by file name and shown without the extension.
     const Preference* env_map = find_preference(preferences(), SETTING_OPENGL_REALISTIC_ENV_MAP);
     REQUIRE(env_map != nullptr);
     CHECK(env_map->fallback == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
     const std::pair<std::string, std::string> disabled{SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED, "Disabled"};
     CHECK(env_map->choices.front() == disabled);
-    const std::pair<std::string, std::string> shipped{"envmap1.png", "envmap1"};
+    const std::pair<std::string, std::string> shipped{"envmap1.jpg", "envmap1"};
     CHECK(std::count(env_map->choices.begin(), env_map->choices.end(), shipped) == 1);
     // The checking function refuses the Python scripts' setting as a key the table lacks.
     const std::optional<Refusal> python_refused = check_preferences(preferences(), {{"python_scripts_unrestricted", true}});
@@ -1537,13 +1538,33 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
     CHECK(python_refused->english() == "python_scripts_unrestricted is not a setting of the Preferences dialog.");
 }
 
-TEST_CASE("the environment maps are the PNG and JPEG files of resources/env_maps", "[Operations]")
+TEST_CASE("the environment maps are the PNG and JPEG files shipped in env_maps, then the user's own", "[Operations]")
 {
+    namespace fs = boost::filesystem;
     Slic3r::ScopedResourcesDir resources("env-maps");
-    boost::filesystem::create_directories(resources.dir / "env_maps");
+    Slic3r::ScopedDataDir      data("env-maps-user");
+    const fs::path             shipped = resources.dir / "env_maps";
+    const fs::path             user    = data.dir / "env_maps";
+    const auto                 listed  = [&user] {
+        std::vector<std::string> names;
+        for (const fs::path& file : env_map_files())
+            names.push_back((file.parent_path() == user ? "user/" : "shipped/") + file.filename().string());
+        return names;
+    };
+
+    fs::create_directories(shipped);
     for (const char* name : {"b.JPG", "a.png", "c.jpeg", "d.bmp", "e.txt"})
-        std::ofstream((resources.dir / "env_maps" / name).string()) << "x";
-    CHECK(env_map_files() == std::vector<std::string>{"a.png", "b.JPG", "c.jpeg"});
+        std::ofstream((shipped / name).string()) << "x";
+    // A link to itself cannot be read, and is left out. Windows may not let the test create one.
+    boost::system::error_code ec;
+    fs::create_symlink("loop.png", shipped / "loop.png", ec);
+    CHECK(listed() == std::vector<std::string>{"shipped/a.png", "shipped/b.JPG", "shipped/c.jpeg"});
+
+    // A user's map with the name of a shipped one takes its place.
+    fs::create_directories(user);
+    for (const char* name : {"0.png", "b.JPG", "f.txt"})
+        std::ofstream((user / name).string()) << "x";
+    CHECK(listed() == std::vector<std::string>{"shipped/a.png", "user/b.JPG", "shipped/c.jpeg", "user/0.png"});
 }
 
 TEST_CASE("a preference whose control has a side effect is written, and one whose control asks first or moves this server is refused",

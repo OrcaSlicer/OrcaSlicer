@@ -21,13 +21,16 @@ Phong shading is off, since the shader cannot show the map without it. A change 
 canvas through `Ops::apply_preference()`; the key is also in `Ops::canvas_preferences()`, so a write through
 `set_preferences()` redraws the view too.
 
-The choices come from `Ops::env_map_files()`, which lists the regular files directly in
-`resources_dir()/env_maps` with a `.png`, `.jpg` or `.jpeg` extension in any case, sorted by file name. Each is
-stored by file name and shown without its extension. The list is built with the preference table once per run, so
-an image added to the folder appears after the app restarts. No other extensions are offered.
+The choices come from `Ops::env_map_files()`, which lists the regular files with a `.png`, `.jpg` or `.jpeg`
+extension in any case, directly in two folders: first the maps shipped in `resources_dir()/env_maps`, then the
+user's own in `data_dir()/env_maps`, each sorted by file name. The user's folder exists because the resources are
+read-only in an AppImage, a Flatpak or a signed macOS bundle, and an update replaces them; the app does not create
+it. A user's map with the file name of a shipped one takes its place in the list. Each map is stored by file name
+and shown without its extension. The list is built with the preference table once per run, so an image added to
+the folder appears after the app restarts. No other extensions are offered.
 
 A stored file name that is no longer in the folder resolves to the first map, as the Preferences drop-down also
-shows (it selects the entry after “Disabled”). If the folder has no maps at all, the stored file cannot be loaded
+shows (it selects the entry after “Disabled”). If there are no maps at all, the stored file cannot be loaded
 and nothing is reflected. `Plater::get_realistic_env_map_id()` logs a warning when it substitutes the first map
 and an error when loading fails.
 
@@ -36,15 +39,16 @@ and an error when loading fails.
 One `GLTexture`, `realistic_env_map`, belongs to `Plater`, so every canvas shares the same map and the image is
 decoded once. `Plater::get_realistic_env_map_id()` is called from rendering code with the GL context current:
 
-- It returns 0 straight away when the setting is `"disable"`.
 - While the stored setting is unchanged it reuses the texture, or the recorded failure. A failed load is not
   retried every frame.
-- When the setting changes, it resets the texture, records the new setting and resolves its file against
-  `env_map_files()`.
+- When the setting changes, it resets the texture and the recorded failure, records the new setting and resolves
+  its file against `env_map_files()`.
+- It returns 0 when the setting is `"disable"`. Disabling is a change like any other, so it frees the texture, and
+  choosing a map that failed before loads it again.
 - It loads the file with `GLTexture::load_from_file()`, requesting mipmaps, no texture compression and no
   anisotropy. That path decodes PNG and JPEG through `wxImage`; PNG may carry alpha, while JPEG is opaque.
-- After loading it compares the image dimensions with `GL_MAX_TEXTURE_SIZE`, the hardware limit the upload used.
-  A larger image leaves a texture without an image, so the texture is reset and the load marked failed.
+- It passes a size limit, the smaller of 4096 px and `GL_MAX_TEXTURE_SIZE`. An image with a longer side is scaled
+  down to it before the upload: the reflection is blurred, so a larger one would only take video memory.
 - On success it binds the texture and sets wrap S to `GL_REPEAT` and wrap T to `GL_CLAMP_TO_EDGE`: the longitude
   wraps around the back of the map, while the latitude stops at the poles so the top row does not blend into the
   bottom one.
@@ -83,5 +87,4 @@ than only tinting the surface.
 
 The scene benchmark's report includes the stored environment map value among the realistic view settings. The
 feature needs realistic view with Phong shading; smooth normals look best, as the shader reflects the normals it
-is given. Only one map can be active at a time, shared by all canvases, and the image must fit the graphics card's
-maximum texture size.
+is given. Only one map can be active at a time, shared by all canvases.

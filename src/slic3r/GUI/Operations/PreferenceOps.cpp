@@ -139,8 +139,8 @@ bool not_in_store_package() { return !is_running_in_msix(); }
 Choices env_map_choices()
 {
     Choices choices{{SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED, L("Disabled")}};
-    for (const std::string& file : env_map_files())
-        choices.emplace_back(file, boost::filesystem::path(file).stem().string());
+    for (const boost::filesystem::path& file : env_map_files())
+        choices.emplace_back(file.filename().string(), file.stem().string());
     return choices;
 }
 
@@ -502,8 +502,9 @@ std::vector<Preference> build_table()
              {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
                 "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
                 "Requires Phong shading, and looks best with Smooth normals on.\n"
-                "Add your own images to the env_maps folder of OrcaSlicer's resources: an equirectangular PNG or JPG, twice as "
-                "wide as it is high, with the sky at the top, whose left and right edges meet.")});
+                "To add your own images, put them in a folder named env_maps in the configuration folder (Help > Show "
+                "Configuration Folder) and restart OrcaSlicer. Use equirectangular PNG or JPG images, ideally about twice as wide "
+                "as they are high, with the sky at the top and left and right edges that meet.")});
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
                {L("Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
                   "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.")});
@@ -1013,18 +1014,30 @@ const std::vector<std::string>& canvas_preferences()
     return keys;
 }
 
-std::vector<std::string> env_map_files()
+std::vector<boost::filesystem::path> env_map_files()
 {
     namespace fs = boost::filesystem;
-    std::vector<std::string>  files;
-    boost::system::error_code ec;
-    for (fs::directory_iterator it(fs::path(resources_dir()) / "env_maps", ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string ext = it->path().extension().string();
-        if (fs::is_regular_file(it->status()) &&
-            (boost::iequals(ext, ".png") || boost::iequals(ext, ".jpg") || boost::iequals(ext, ".jpeg")))
-            files.push_back(it->path().filename().string());
+    std::vector<fs::path> files;
+    for (const std::string& dir : {resources_dir(), data_dir()}) {
+        std::vector<fs::path>     found;
+        boost::system::error_code ec;
+        for (fs::directory_iterator it(fs::path(dir) / "env_maps", ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string         ext = it->path().extension().string();
+            boost::system::error_code status_ec; // an entry that cannot be read, such as a looping link, is left out
+            if ((boost::iequals(ext, ".png") || boost::iequals(ext, ".jpg") || boost::iequals(ext, ".jpeg")) &&
+                fs::is_regular_file(it->status(status_ec)))
+                found.push_back(it->path());
+        }
+        std::sort(found.begin(), found.end());
+        for (const fs::path& file : found) {
+            const auto same_name = std::find_if(files.begin(), files.end(),
+                                                [&file](const fs::path& other) { return other.filename() == file.filename(); });
+            if (same_name != files.end())
+                *same_name = file;
+            else
+                files.push_back(file);
+        }
     }
-    std::sort(files.begin(), files.end());
     return files;
 }
 
