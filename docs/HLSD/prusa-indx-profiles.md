@@ -6,8 +6,8 @@ independent-tool printers, not single-extruder MMU3 machines. Both inherit
 `fdm_machine_common_coreone_indx`, which inherits the ordinary CORE One HF
 printer; the concrete printer presets supply their tool-count-dependent arrays. The bed and wizard resources come from Prusa.
 
-The source configuration is PrusaResearch 2.5.10 from
-[Prusa's profile repository](https://github.com/prusa3d/PrusaSlicer-settings-prusa-fff/blob/65c5c8f1e1c3836f306119c49d717759cbc368db/PrusaResearch/2.5.10.ini).
+The source configuration is PrusaResearch 2.5.20 from
+[Prusa's offline profile bundle](https://storage.googleapis.com/prusa3d-content-prod-14e8-preset-repo-api-public/prusa-fff/prusa-fff-offline.zip).
 Its printer, process and filament settings are translated to Orca option names.
 The supplied process presets cover 0.10, 0.15, 0.20 and 0.25 mm layers. Their
 shared `fdm_process_coreone_indx` base inherits the ordinary CORE One HF SPEED
@@ -20,7 +20,7 @@ The start script initializes a persistent `tool_init` vector, counts the tools
 used by the job, homes and probes using a loaded tool, calibrates the used tools,
 and primes the initial tool at the cleaning station. The change script preserves
 Prusa's `G27`, `P0`, `T`, `G12`, `G750` and `M906` sequences. It updates
-`e_retracted` so Orca's subsequent unretraction agrees with the script's extrusion.
+`e_retracted` and `e_restart_extra` separately so a restart adjustment does not change the physical retraction.
 Per-tool temperature commands are guarded by `is_extruder_used`.
 
 The off-bed purge station is the default. With a prime tower enabled, a newly
