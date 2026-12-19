@@ -310,6 +310,7 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
 
 bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
                                       const std::string& filename,
+                                      const std::string& /*directory*/,
                                       const std::string& base_url,
                                       const std::string& api_key,
                                       OnUpdateStatusFn update_fn,
