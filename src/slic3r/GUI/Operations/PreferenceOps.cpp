@@ -134,10 +134,11 @@ bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 // is hidden too, because the Store ships only stable releases.
 bool not_in_store_package() { return !is_running_in_msix(); }
 
-// The environment maps (env_map_files()): each one's file name, stored, and its name without the extension, shown.
+// The environment map choices: disable, then each environment map (env_map_files()) by its file name, stored, and its
+// name without the extension, shown.
 Choices env_map_choices()
 {
-    Choices choices;
+    Choices choices{{SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED, L("Disabled")}};
     for (const std::string& file : env_map_files())
         choices.emplace_back(file, boost::filesystem::path(file).stem().string());
     return choices;
@@ -497,14 +498,12 @@ std::vector<Preference> build_table()
              {L("Renders cast shadows on the plate, other objects, and each object onto itself in realistic view.\n"
                 "Static: the light stays fixed in the world, so the shadows are only recomputed when the scene changes.\n"
                 "Orbit: the light turns with the camera, recomputing the shadows every frame the camera moves.")});
-    t.checkbox(SETTING_OPENGL_REALISTIC_ENV_MAP, L("Environment map"),
-               {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
-                  "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
-                  "Requires Phong shading, and looks best with Smooth normals on.")});
-    t.choice(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE, L("Environment image"), env_map_choices(),
-             {L("The image the objects reflect when Environment map is on.\n"
-                "Add your own to the env_maps folder of OrcaSlicer's resources: an equirectangular PNG, twice as wide as it is "
-                "high, with the sky at the top, whose left and right edges meet.")});
+    t.choice(SETTING_OPENGL_REALISTIC_ENV_MAP, L("Environment map"), env_map_choices(),
+             {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
+                "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
+                "Requires Phong shading, and looks best with Smooth normals on.\n"
+                "Add your own images to the env_maps folder of OrcaSlicer's resources: an equirectangular PNG, twice as wide as "
+                "it is high, with the sky at the top, whose left and right edges meet.")});
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
                {L("Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
                   "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.")});
@@ -905,7 +904,7 @@ void apply_preference(const std::string& key)
                 canvas->request_extra_frame();
             }
         }
-    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP || key == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) {
+    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
         // Shown at once, also under the open Preferences dialog, whose closing would redraw it only then.
         if (Plater* plater = wxGetApp().plater())
             if (GLCanvas3D* canvas = plater->get_current_canvas3D()) {
@@ -1010,8 +1009,7 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_FXAA_ENABLED,       SETTING_OPENGL_FPS_CAP,           SETTING_OPENGL_SHOW_FPS_OVERLAY,
         SETTING_OPENGL_SHOW_RENDER_TIMINGS, SETTING_OPENGL_SCENE_CACHE,       SETTING_OPENGL_SKIP_IDENTICAL_FRAMES,
         SETTING_OPENGL_REALISTIC_SHADOWS,   SETTING_OPENGL_REALISTIC_GLOSS,   SETTING_OPENGL_OUTLINE_PERSISTENT,
-        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
-        SETTING_OPENGL_REALISTIC_ENV_MAP_FILE};
+        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP};
     return keys;
 }
 

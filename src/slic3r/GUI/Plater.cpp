@@ -25199,7 +25199,9 @@ unsigned int Plater::get_realistic_env_map_id()
 {
     // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
     // retried every frame.
-    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE);
+    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+    if (setting == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED)
+        return 0;
     if (setting != p->realistic_env_map_setting) {
         p->realistic_env_map.reset();
         p->realistic_env_map_setting = setting;

@@ -10741,7 +10741,8 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         // Realistic view's environment map, reflected in world space so it stays fixed in the scene.
         // Set on every use, as the program is shared.
         const unsigned int env_map_id = (realistic_mode && !studio && shader->get_name() == "phong" &&
-                                         wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_ENV_MAP)) ?
+                                         wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP) !=
+                                             SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED) ?
                                             wxGetApp().plater()->get_realistic_env_map_id() : 0;
         shader->set_uniform("use_env_map", env_map_id != 0);
         if (env_map_id != 0) {

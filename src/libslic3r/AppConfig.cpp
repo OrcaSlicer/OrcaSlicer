@@ -352,10 +352,7 @@ void AppConfig::set_defaults()
         set_bool(SETTING_OPENGL_REALISTIC_PREVIEW, false);
 
     if (get(SETTING_OPENGL_REALISTIC_ENV_MAP).empty())
-        set_bool(SETTING_OPENGL_REALISTIC_ENV_MAP, false);
-
-    if (get(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE).empty())
-        set(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE, "envmap1.png");
+        set(SETTING_OPENGL_REALISTIC_ENV_MAP, SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
 
     if (get(SETTING_OPENGL_SHADING_MODEL).empty())
         set(SETTING_OPENGL_SHADING_MODEL, "gouraud");

@@ -1489,9 +1489,9 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
                 CHECK(values.insert(value).second);
                 CHECK_FALSE(label.empty());
             }
-            // The environment images are the files in the resources, however many there are. Of the others, only the two
-            // whose entries the running app lists have none, and a call may write neither.
-            if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) {
+            // The environment map's choices are disable and the files in the resources, however many there are. Of the
+            // others, only the two whose entries the running app lists have fewer than two, and a call may write neither.
+            if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
             } else if (p.choices.empty()) {
                 CHECK(std::set<std::string>{"language", "network_plugin_version"}.count(p.key) == 1);
                 CHECK(p.refused != nullptr);
@@ -1518,10 +1518,13 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
     REQUIRE(language != nullptr);
     CHECK(language->tab == "general");
     REQUIRE(language->refused != nullptr);
-    // The environment images are the PNGs of resources/env_maps (the test run's resources are the repository's),
-    // stored by file name and shown without the extension.
-    const Preference* env_map = find_preference(preferences(), SETTING_OPENGL_REALISTIC_ENV_MAP_FILE);
+    // The environment map's choices are disable, the default, and the PNGs of resources/env_maps (the test run's
+    // resources are the repository's), stored by file name and shown without the extension.
+    const Preference* env_map = find_preference(preferences(), SETTING_OPENGL_REALISTIC_ENV_MAP);
     REQUIRE(env_map != nullptr);
+    CHECK(env_map->fallback == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
+    const std::pair<std::string, std::string> disabled{SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED, "Disabled"};
+    CHECK(env_map->choices.front() == disabled);
     const std::pair<std::string, std::string> shipped{"envmap1.png", "envmap1"};
     CHECK(std::count(env_map->choices.begin(), env_map->choices.end(), shipped) == 1);
     // The checking function refuses the Python scripts' setting as a key the table lacks.
