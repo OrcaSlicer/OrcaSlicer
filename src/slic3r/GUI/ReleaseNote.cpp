@@ -574,6 +574,8 @@ void UpdateVersionDialog::update_version_info(wxString release_note, wxString ve
     Fit();
 }
 
+static constexpr int SECONDARY_CHECK_TEXT_START_HEIGHT = 60; // DIP
+
 SecondaryCheckDialog::SecondaryCheckDialog(wxWindow* parent, wxWindowID id, const wxString& title, enum VisibleButtons btn_style, const wxPoint& pos, const wxSize& size, long style, bool not_show_again_check) // ORCA VisibleButtons instead ButtonStyle 
     :DPIFrame(parent, id, title, pos, size, style)
 {
@@ -593,7 +595,9 @@ SecondaryCheckDialog::SecondaryCheckDialog(wxWindow* parent, wxWindowID id, cons
     m_vebview_release_note = new wxScrolledWindow(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxVSCROLL);
     m_vebview_release_note->SetScrollRate(0, FromDIP(20));
     m_vebview_release_note->SetBackgroundColour(*wxWHITE);
-    m_vebview_release_note->SetMinSize(wxSize(FromDIP(400), FromDIP(380)));
+    // Start small: update_text() sizes this to the message. A frame first fitted around a tall text area kept that
+    // height on GTK, so a one-line question showed in a mostly empty window.
+    m_vebview_release_note->SetMinSize(wxSize(FromDIP(400), FromDIP(SECONDARY_CHECK_TEXT_START_HEIGHT)));
     m_sizer_right->Add(m_vebview_release_note, 0, wxEXPAND | wxRIGHT | wxLEFT, FromDIP(15));
 
 
