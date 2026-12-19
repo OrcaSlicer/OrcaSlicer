@@ -17656,24 +17656,31 @@ msgstr "이 별도의 설정은 반지름이 small_perimeter_threshold 이하인
 msgid "Small perimeters threshold"
 msgstr "작은 둘레 임계값"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "작은 둘레 길이에 대한 임계값을 설정합니다. 기본 임계값은 0mm입니다"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "어떤 벽을 작은 둘레로 볼지 설정합니다. 닫힌 벽 루프의 길이가 이 반지름을 가진 원의 원주(2π × 이 값) 이하이면 \"작은 둘레\" 속도로 출력됩니다. 예를 들어 1mm이면 지름 2mm 이하의 원형 루프가 해당합니다. 0으로 설정하면 비활성화됩니다."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "작은 서포트 둘레"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "\"작은 둘레\"와 같지만 서포트에 적용됩니다. 이 별도 설정은 `small_support_perimeter_threshold` 이하 영역의 서포트 속도에 영향을 줍니다. 백분율(예: 80%)로 입력하면 위의 서포트 또는 서포트 접점 속도를 기준으로 계산됩니다."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"\"작은 둘레\"와 같지만 서포트에 적용됩니다. 이 별도 설정은 \"작은 서포트 둘레 임계값\"이 작다고 판단하는 서포트 및 서포트 접점 압출에 적용됩니다. 따라서 이 임계값이 기본값인 0이면 효과가 없습니다. 백분율(예: 80%)로 입력하면 위의 서포트 또는 서포트 접점 속도를 기준으로 계산됩니다.\n"
+"\n"
+"결과 속도는 필라멘트의 \"최대 압출 속도\"로 제한됩니다."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "작은 서포트 둘레 임계값"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "작은 서포트 둘레 길이의 임계값을 설정합니다. 기본 임계값은 0mm입니다."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "어떤 서포트 선을 작은 것으로 볼지 설정합니다. 서포트 선 또는 루프의 길이가 이 반지름을 가진 원의 원주(2π × 이 값) 이하이면 \"작은 서포트 둘레\" 속도로 출력됩니다. 예를 들어 1mm이면 길이 6.28mm 이하의 선이 해당합니다. 0으로 설정하면 비활성화됩니다."
 
 msgid "Walls printing order"
 msgstr "벽 출력 순서"
