@@ -301,6 +301,39 @@ TEST_CASE("Layer cooling slowdown reaches the minimum layer time with accelerati
     }
 }
 
+// The cooling buffer times each layer from a G92 that sets X, Y and Z, so the arcs must be timed from that origin too.
+TEST_CASE("Layer cooling slowdown reaches the minimum layer time on layers printed with arcs", "[Cooling][Regression]")
+{
+    constexpr double minimum_layer_time = 20.;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_arc_fitting",            "enabled" },
+        { "filament_max_volumetric_speed", 100 },
+        { "initial_layer_print_height",    0.3 },
+        { "layer_height",                  0.3 },
+        { "slow_down_for_layer_cooling",   false },
+        { "slow_down_layer_time",          minimum_layer_time },
+        { "slow_down_min_speed",           1 },
+    });
+    // 20 mm across and 6 mm tall: 20 layers of 0.3 mm, most of them under the minimum layer time (checked below).
+    const TriangleMesh cylinder = make_cylinder(10.0, 6.0, 2.0 * PI / 180.0);
+    std::string gcode_text;
+    const std::vector<EstimatedLayer> unslowed = estimated_layers(cylinder, config, &gcode_text);
+    const bool has_arcs = gcode_text.find("\nG2 ") != std::string::npos || gcode_text.find("\nG3 ") != std::string::npos;
+    REQUIRE(has_arcs);
+    config.set_deserialize_strict({ { "slow_down_for_layer_cooling", true } });
+    const std::vector<EstimatedLayer> slowed = estimated_layers(cylinder, config);
+    REQUIRE(slowed.size() == unslowed.size());
+
+    // Layer 0 holds the start G-code, and the last layer the end G-code.
+    const size_t quick = std::count_if(unslowed.begin() + 1, unslowed.end() - 1,
+                                       [](const EstimatedLayer &layer) { return layer.time < minimum_layer_time; });
+    REQUIRE(quick > 10);
+    for (size_t i = 1; i + 1 < slowed.size(); ++i)
+        if (unslowed[i].time < minimum_layer_time)
+            CHECK(slowed[i].time > 0.97 * minimum_layer_time);
+}
+
 TEST_CASE("Fan speed follows the layer time with acceleration", "[Cooling]")
 {
     constexpr double full_fan_time    = 2.;
