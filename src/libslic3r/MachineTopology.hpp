@@ -49,8 +49,8 @@ struct MachineTopology
         // The tool each lane feeds, one entry per lane, for a unit whose lanes go to different tools; when set, it
         // replaces feeds.
         std::vector<int> lane_feeds;
-        // The addr_id each lane feeds on its tool, one entry per lane; empty when a lane reaches every nozzle of its
-        // tool.
+        // The addr_id each lane feeds on its tool, one entry per lane, with -1 for a lane that reaches every nozzle of
+        // its tool; empty when no lane names a nozzle.
         std::vector<int> lane_nozzles;
 
         bool operator==(const MaterialUnit &rhs) const
@@ -98,11 +98,15 @@ struct ReportedCapabilities
     }
 };
 
+// A unit whose lanes go to the tools lane_feeds lists, one per lane; its feeds holds each listed tool once, leaving out
+// a negative entry, which marks a lane with no known tool.
+MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds);
+
 // Describes the printer that config configures. full_config is the print's full config, which holds the keys the static
 // PrintConfig lacks (has_filament_switcher, default_nozzle_volume_type, ams_nozzle_idx). The nozzles of a tool come from
 // reported, the project's per-slot rack keys, the profile's per-slot defaults, extruder_nozzle_stats or the tool's own
-// settings, the first that answers for it. The units come from reported when there is a report, and from
-// extruder_ams_count and the rack's feeder otherwise.
+// settings, the first that answers for it. The units come from reported when there is a report; otherwise from
+// lane_feeds as one unit, and then from extruder_ams_count.
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported = nullptr);
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
@@ -123,7 +127,8 @@ struct NozzleKind
 
 // The kind of nozzle that prints a filament (1-based), which is the first installed nozzle of the tool that
 // filament_map gives it where the map assigns tools, and of the tool with the filament's number otherwise, the first
-// tool for 0 or a number past the tools.
+// tool for 0 or a number past the tools. A tool with no installed nozzle gives the kind of its first nozzle; a tool
+// with no nozzle at all gives the default kind.
 NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id);
 
 } // namespace Slic3r

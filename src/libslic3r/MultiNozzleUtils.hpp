@@ -283,8 +283,8 @@ FilamentChangeSimResult simulate_filament_change_time(
 void normalize_nozzle_map_per_layer(std::vector<std::vector<int>>&                layer_filament_nozzle_maps,
                                     const std::vector<std::vector<unsigned int>>& layer_filaments);
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> info);
-// The nozzle list of a topology: one entry per nozzle in topology order, so group_id is the index and extruder_id the
-// tool. An empty position's entry has installed false.
+// Lists a topology's nozzles in topology order, so group_id is the index and extruder_id the tool, with installed false
+// for an empty position.
 std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology);
 // The nozzle sizes the given filaments (0-based) were set to that no installed nozzle of the topology has, smallest
 // first.

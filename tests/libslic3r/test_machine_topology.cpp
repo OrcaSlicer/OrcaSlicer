@@ -1,3 +1,4 @@
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -63,7 +64,11 @@ constexpr double           H3C_DIAMETERS[9] = {0.4, 0.6, 0.4, 0.6, 0.4, 0.4, 0.4
 const NozzleVolumeType     H3C_FLOWS[9]     = {nvtStandard, nvtHighFlow, nvtStandard, nvtHighFlow, nvtStandard,
                                                nvtStandard, nvtStandard, nvtTPU285,   nvtStandard};
 
-// The H3C's profile: one tool, nine docks, a Hybrid project type, the TPU285 hotend at addr_id 7 and the AMS on the hotend at 0.
+// The H3C's nine lanes, each feeding the dock of its number on the only toolhead.
+constexpr const char *H3C_LANE_FEEDS = "1:1,1:2,1:3,1:4,1:5,1:6,1:7,1:8,1:9";
+
+// One Hybrid tool with nine docks, the TPU285 hotend at addr_id 7, the AMS on the hotend at 0 and a lane per dock in
+// lane_feeds, as an H3C profile describes it.
 DynamicPrintConfig h3c_config()
 {
     return dynamic_config({{"nozzle_diameter", "0.4"},
@@ -71,7 +76,8 @@ DynamicPrintConfig h3c_config()
                            {"handle_hotend_as_extruder", "1"},
                            {"nozzle_volume_type", "Hybrid"},
                            {"default_nozzle_volume_type", "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard"},
-                           {"ams_nozzle_idx", "0"}});
+                           {"ams_nozzle_idx", "0"},
+                           {"lane_feeds", H3C_LANE_FEEDS}});
 }
 
 // The keys the rack sync writes for the H3C's nozzles, without the one at empty_dock (an addr_id) when it is not negative.
@@ -114,6 +120,25 @@ PrintConfig h2d_config()
 
 // Four toolheads with no AMS, as the Snapmaker U1.
 PrintConfig u1_config() { return printer_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}); }
+
+// The U1 with lanes 1 and 2 on its first toolhead and lanes 3 to 5 on the others; a list of plain entries applies only
+// without single extruder multi-material, which is on by default.
+PrintConfig u1_lane_feeds_config()
+{
+    PrintConfig config = u1_config();
+    config.set_deserialize_strict("single_extruder_multi_material", "0");
+    config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    return config;
+}
+
+// Two tools, the second holding six nozzles, with the given lane_feeds and no single extruder multi-material.
+PrintConfig two_tool_rack_config(const char *lane_feeds)
+{
+    return printer_config({{"nozzle_diameter", "0.4,0.4"},
+                           {"extruder_max_nozzle_count", "1,6"},
+                           {"single_extruder_multi_material", "0"},
+                           {"lane_feeds", lane_feeds}});
+}
 
 } // namespace
 
@@ -580,26 +605,181 @@ TEST_CASE("A tool that is not Hybrid takes only its own flow type from the stats
     CHECK(tool_flows == flows);
 }
 
-TEST_CASE("A one-tool rack has a feeder with a lane for each dock", "[MachineTopology]")
+TEST_CASE("A rack's lane_feeds gives a lane for each dock", "[MachineTopology]")
 {
     const MachineTopology t = describe(h3c_config());
 
     REQUIRE(t.material_units.size() == 1);
     CHECK(t.material_units[0].lane_count == 9);
     CHECK(t.material_units[0].feeds == std::vector<int>{0});
+    CHECK(t.material_units[0].lane_feeds == std::vector<int>(9, 0));
     CHECK(t.material_units[0].lane_nozzles == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8});
     for (int addr = 0; addr < 9; ++addr)
         CHECK(t.lanes_feeding(0, addr) == 1);
     CHECK(t.lanes_feeding(0, 9) == 0);
     CHECK(t.feeds_each_nozzle(0));
+    CHECK(bambu_tool_capacities(t, false, 6) == std::vector<int>{1, 1});
+    CHECK(reported_tool_capacities(t) == std::vector<int>{1, 1});
 }
 
-TEST_CASE("A rack without handle_hotend_as_extruder has no feeder", "[MachineTopology]")
+TEST_CASE("A blank or malformed lane_feeds gives no unit", "[MachineTopology]")
 {
+    const char *text = GENERATE("", "   ", "1:10", "1:0", "2:1", "1:1,1:10", "1:1,x", "1,1");
     DynamicPrintConfig config = h3c_config();
-    config.set_deserialize_strict("handle_hotend_as_extruder", "0");
+    config.set_deserialize_strict("lane_feeds", text);
+    const MachineTopology t = describe(config);
 
+    CAPTURE(text);
+    CHECK(t.material_units.empty());
+    CHECK_FALSE(t.feeds_each_nozzle(0));
+}
+
+TEST_CASE("lane_feeds gives its unit with or without handle_hotend_as_extruder", "[MachineTopology]")
+{
+    const char *flag = GENERATE("0", "1");
+    DynamicPrintConfig config = h3c_config();
+    config.set_deserialize_strict("handle_hotend_as_extruder", flag);
+    const MachineTopology t = describe(config);
+
+    CAPTURE(flag);
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units[0].lane_count == 9);
+}
+
+TEST_CASE("Single extruder multi-material turns off a list of plain entries and not one that names a position", "[MachineTopology]")
+{
+    // The nozzle diameters, the positions of the tools, single extruder multi-material, lane_feeds, and whether a unit results.
+    const auto [diameters, positions, semm, text, has_unit] = GENERATE(table<const char *, const char *, const char *, const char *, bool>({
+        {"0.4", "1", "0", "1,1", false},                       // one toolhead needs no list of plain entries
+        {"0.4,0.4,0.4,0.4", "1", "1", "1,1,2,3,4", false},     // single extruder multi-material
+        {"0.4,0.4,0.4,0.4", "1", "0", "1,1,2,3,4", true},
+        {"0.4", "9", "1", H3C_LANE_FEEDS, true},                // a position applies either way
+        {"0.4", "9", "0", H3C_LANE_FEEDS, true},
+    }));
+    CAPTURE(diameters, semm, text);
+    const MachineTopology t = describe(printer_config({{"nozzle_diameter", diameters},
+                                                       {"extruder_max_nozzle_count", positions},
+                                                       {"single_extruder_multi_material", semm},
+                                                       {"lane_feeds", text}}));
+
+    CHECK(t.material_units.empty() == !has_unit);
+}
+
+TEST_CASE("A mixed list gives -1 where no position is named", "[MachineTopology]")
+{
+    const MachineTopology t = describe(two_tool_rack_config("1,2:3,2:1"));
+
+    REQUIRE(t.material_units.size() == 1);
+    const MachineTopology::MaterialUnit &unit = t.material_units[0];
+    CHECK(unit.lane_feeds == std::vector<int>{0, 1, 1});
+    CHECK(unit.lane_nozzles == std::vector<int>{-1, 2, 0});
+    CHECK(unit.feeds == std::vector<int>{0, 1});
+    CHECK(t.lanes_feeding(1, 2) == 1);
+    CHECK(t.lanes_feeding(1, 0) == 1);
+    CHECK(t.lanes_feeding(0, 0) == 0);
+    // The unit gives its lanes several nozzles, so its plain lane adds no capacity either.
+    CHECK(t.own_lanes(0) == 0);
+    CHECK(t.own_lanes(1) == 0);
+}
+
+TEST_CASE("A position past the toolhead's positions voids the list", "[MachineTopology]")
+{
+    const char *text = GENERATE("2:7", "1:2", "3:1");
+    CAPTURE(text);
+    CHECK(describe(two_tool_rack_config(text)).material_units.empty());
+
+    const MachineTopology t = describe(two_tool_rack_config("2:6"));
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units[0].lane_nozzles == std::vector<int>{5});
+}
+
+TEST_CASE("The extruder_ams_count units come after the lane_feeds unit and follow ams_nozzle_idx", "[MachineTopology]")
+{
+    const bool one_tool_rack = GENERATE(true, false);
+    if (one_tool_rack) {
+        DynamicPrintConfig config = h3c_config();
+        config.set_deserialize_strict("extruder_ams_count", "4#1");
+        config.set_deserialize_strict("ams_nozzle_idx", "2");
+        const MachineTopology t = describe(config);
+
+        REQUIRE(t.material_units.size() == 2);
+        CHECK(t.material_units[0].lane_count == 9);
+        CHECK(t.material_units[1].lane_count == 4);
+        CHECK(t.material_units[1].lane_nozzles == std::vector<int>{2, 2, 2, 2});
+        CHECK(t.lanes_feeding(0, 2) == 5);
+        CHECK(t.lanes_feeding(0, 0) == 1);
+    } else {
+        DynamicPrintConfig config;
+        config.apply(u1_lane_feeds_config());
+        config.set_deserialize_strict("extruder_ams_count", "4#1;;;");
+        config.set_deserialize_strict("ams_nozzle_idx", "2");
+        const MachineTopology t = describe(config);
+
+        REQUIRE(t.material_units.size() == 2);
+        CHECK(t.material_units[0].lane_count == 5);
+        CHECK(t.material_units[1].feeds == std::vector<int>{0});
+        CHECK(t.material_units[1].lane_nozzles.empty());
+    }
+}
+
+TEST_CASE("The filament switcher puts the extruder_ams_count units behind it and leaves the lane_feeds unit alone", "[MachineTopology]")
+{
+    PrintConfig config = u1_config();
+    config.set_deserialize_strict("single_extruder_multi_material", "0");
+    config.set_deserialize_strict("lane_feeds", "1,1,2");
+    config.set_deserialize_strict("extruder_ams_count", "4#1;;;");
+    const MachineTopology t = describe(config, true);
+
+    REQUIRE(t.material_units.size() == 2);
+    CHECK(t.material_units[0].feeds == std::vector<int>{0, 1});
+    CHECK(t.material_units[0].lane_feeds == std::vector<int>{0, 0, 1});
+    CHECK(t.material_units[1].feeds == std::vector<int>{0, 1, 2, 3});
+}
+
+TEST_CASE("The lane_feeds unit takes part in equality", "[MachineTopology]")
+{
+    const MachineTopology t = describe(h3c_config());
+    REQUIRE(t.material_units.size() == 1);
+
+    MachineTopology other = t;
+    CHECK(other == t);
+    other.material_units[0].lane_feeds[0] = 1;
+    CHECK_FALSE(other == t);
+    other = t;
+    other.material_units[0].lane_nozzles[0] = 5;
+    CHECK_FALSE(other == t);
+}
+
+TEST_CASE("lane_feeds such as 1,1,2,3,4 describes the unit a printer reports for that wiring", "[MachineTopology]")
+{
+    const MachineTopology t = describe(u1_lane_feeds_config());
+
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units.front() == MachineTopology::MaterialUnit{5, {0, 1, 2, 3}, {0, 0, 1, 2, 3}});
+    CHECK(t.own_lanes(0) == 2);
+    CHECK(t.own_lanes(3) == 1);
+    // Nothing reports, so the grouping counts the lanes of each toolhead.
+    CHECK(bambu_tool_capacities(t, false, 5) == std::vector<int>{2, 1, 1, 1});
+}
+
+TEST_CASE("A reported unit wins over lane_feeds, and an unusable lane_feeds adds no unit", "[MachineTopology]")
+{
+    PrintConfig config = u1_lane_feeds_config();
+    ReportedCapabilities reported;
+    reported.material_units.push_back({6, {0, 1, 2, 3}, {0, 0, 1, 1, 2, 3}});
+    CHECK(describe(config, false, &reported).material_units == reported.material_units);
+
+    // A toolhead the printer does not have, and a single extruder multi-material printer.
+    config.set_deserialize_strict("lane_feeds", "1,1,2,3,5");
     CHECK(describe(config).material_units.empty());
+    config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    config.set_deserialize_strict("single_extruder_multi_material", "1");
+    CHECK(describe(config).material_units.empty());
+}
+
+TEST_CASE("A lane-fed unit lists each tool its lanes feed once", "[MachineTopology]")
+{
+    CHECK(lane_fed_unit({2, 0, 0, -1}) == MachineTopology::MaterialUnit{4, {0, 2}, {2, 0, 0, -1}});
 }
 
 TEST_CASE("An AMS on a one-tool rack feeds the hotend ams_nozzle_idx names", "[MachineTopology]")
@@ -611,6 +791,7 @@ TEST_CASE("An AMS on a one-tool rack feeds the hotend ams_nozzle_idx names", "[M
     const MachineTopology t = describe(config);
 
     REQUIRE(t.material_units.size() == 2);
+    CHECK(t.material_units[0].lane_count == 9);
     CHECK(t.material_units[1].lane_count == 4);
     if (std::string(index) == "2") {
         CHECK(t.material_units[1].lane_nozzles == std::vector<int>{2, 2, 2, 2});
@@ -631,7 +812,7 @@ TEST_CASE("A rack that shares one path has no lane for each nozzle", "[MachineTo
     CHECK(t.lanes_feeding(1, 0) == 0);
 }
 
-TEST_CASE("The feeder's lanes add no capacity to the tool", "[MachineTopology]")
+TEST_CASE("A rack's lanes add no capacity to the tool", "[MachineTopology]")
 {
     DynamicPrintConfig config = h3c_config();
     CHECK(bambu_tool_capacities(describe(config), false, 6) == std::vector<int>{1, 1});
@@ -643,7 +824,7 @@ TEST_CASE("The feeder's lanes add no capacity to the tool", "[MachineTopology]")
     CHECK(t.lanes_reaching(0) == 4);
 }
 
-TEST_CASE("A lane list read from a report passes through, and a report adds no feeder", "[MachineTopology]")
+TEST_CASE("A lane list read from a report passes through, and a report adds no unit of its own", "[MachineTopology]")
 {
     ReportedCapabilities reported;
     reported.material_units.push_back({4, {0}, {}, {5, 5, 6, 6}});
@@ -664,7 +845,7 @@ TEST_CASE("A lane's feed is read from its own tool when the unit's lanes go to d
     CHECK(t.lanes_feeding(0, 3) == 0);
 }
 
-TEST_CASE("Every new field takes part in equality", "[MachineTopology]")
+TEST_CASE("A nozzle's addr_id and installed and a unit's lane_nozzles take part in equality", "[MachineTopology]")
 {
     DynamicPrintConfig config = h3c_config();
     config.set_deserialize_strict("extruder_ams_count", "4#1");
@@ -700,4 +881,22 @@ TEST_CASE("A filament's nozzle is the first installed nozzle of its tool", "[Mac
     const NozzleKind kind = filament_nozzle(t, {}, false, 1);
     CHECK_THAT(kind.diameter, Catch::Matchers::WithinAbs(0.6, 1e-9));
     CHECK(kind.flow_type == nvtHighFlow);
+}
+
+TEST_CASE("A tool with no installed nozzle gives the kind of its first nozzle", "[MachineTopology]")
+{
+    // Neither reported position is installed, and both are 0.6 High Flow.
+    ReportedCapabilities reported;
+    reported.nozzles.push_back(nozzle_at(0, 0, false, 0.6, nvtHighFlow));
+    reported.nozzles.push_back(nozzle_at(0, 1, false, 0.6, nvtHighFlow));
+    const MachineTopology t = describe(h3c_config(), false, &reported);
+
+    const NozzleKind kind = filament_nozzle(t, {}, false, 1);
+    CHECK_THAT(kind.diameter, Catch::Matchers::WithinAbs(0.6, 1e-9));
+    CHECK(kind.flow_type == nvtHighFlow);
+
+    // A tool with no nozzle at all keeps the default kind.
+    const NozzleKind none = filament_nozzle(MachineTopology{}, {}, false, 1);
+    CHECK_THAT(none.diameter, Catch::Matchers::WithinAbs(NozzleKind{}.diameter, 1e-9));
+    CHECK(none.flow_type == NozzleKind{}.flow_type);
 }

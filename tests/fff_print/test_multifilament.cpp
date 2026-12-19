@@ -2911,6 +2911,93 @@ TEST_CASE("A change of the rack's keys slices the grouping again", "[MultiFilame
     CHECK_FALSE(print.is_step_done(psWipeTower));
 }
 
+TEST_CASE("A change of lane_feeds changes the topology and slices the grouping again", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    config.set_deserialize_strict("lane_feeds", "1,2");
+    Print print;
+    Model model;
+    process_settled(print, model, config);
+    REQUIRE(print.is_step_done(psWipeTower));
+    CHECK(print.topology()->own_lanes(0) == 1);
+    const MachineTopology earlier = *print.topology();
+
+    // The same config changes nothing.
+    print.apply(model, print.full_print_config());
+    CHECK(*print.topology() == earlier);
+    CHECK(print.is_step_done(psWipeTower));
+
+    DynamicPrintConfig changed = print.full_print_config();
+    changed.set_deserialize_strict("lane_feeds", "1,1");
+    print.apply(model, changed);
+    CHECK(print.topology()->own_lanes(0) == 2);
+    CHECK(print.topology()->own_lanes(1) == 0);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[MultiFilament]")
+{
+    // Validates a printer of the given tool count whose extruder_max_nozzle_count is max_nozzles.
+    const auto validate_error = [](size_t tools, bool semm, const char *max_nozzles, const char *lane_feeds) {
+        DynamicPrintConfig config = slot_tool_warning_config(tools, /*filaments=*/tools, semm);
+        config.set_deserialize_strict("extruder_max_nozzle_count", max_nozzles);
+        config.set_deserialize_strict("lane_feeds", lane_feeds);
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+        return print.validate();
+    };
+
+    SECTION("a malformed list on two tools is reported") {
+        // 1:2 names position 2 of a toolhead that has one position.
+        const char *text = GENERATE("1,x", "1,3", "0,1", "1,,2", "1:2");
+        CAPTURE(text);
+        const StringObjectException err = validate_error(2, false, "1,1", text);
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a list the topology reads is not an error") {
+        const char *text = GENERATE("1,2", "1:1,2:1", "1,2:1");
+        CAPTURE(text);
+        const StringObjectException err = validate_error(2, false, "1,1", text);
+        INFO(err.string);
+        CHECK(err.string.empty());
+    }
+
+    SECTION("a list that names a position is read under single extruder multi-material too") {
+        const StringObjectException err = validate_error(2, true, "1,1", "1:1,2:x");
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+        CHECK(validate_error(2, true, "1,1", "1:1,2:1").string.empty());
+    }
+
+    SECTION("a rack takes positions up to its nozzle count") {
+        CHECK(validate_error(1, false, "9", "1:1,1:9").string.empty());
+        const StringObjectException err = validate_error(1, false, "9", "1:10");
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a rack reports a malformed list under single extruder multi-material too") {
+        const StringObjectException err = validate_error(1, true, "9", "1:10");
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a list that applies to no printer is not read") {
+        const auto [tools, semm, text] = GENERATE(table<size_t, bool, const char *>({
+            {2, true, "1,x"},   // single extruder multi-material
+            {1, false, "x"},    // one tool and no rack
+            {2, false, "   "},  // blank
+        }));
+        CAPTURE(tools, semm, text);
+        const StringObjectException err = validate_error(tools, semm, tools == 2 ? "1,1" : "1", text);
+        INFO(err.string);
+        CHECK(err.string.empty());
+    }
+}
+
 TEST_CASE("A change of the profile's per-slot defaults or of ams_nozzle_idx slices the grouping again", "[MultiFilament]")
 {
     const auto [key, before, after] = GENERATE(table<const char *, const char *, const char *>({

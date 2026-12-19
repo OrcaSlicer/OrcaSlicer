@@ -140,6 +140,19 @@ static std::vector<std::vector<MachineTopology::Nozzle>> nozzles_from_slot_keys(
     return result;
 }
 
+MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds)
+{
+    MachineTopology::MaterialUnit unit;
+    unit.lane_count = int(lane_feeds.size());
+    for (const int tool : lane_feeds)
+        if (tool >= 0)
+            unit.feeds.push_back(tool);
+    std::sort(unit.feeds.begin(), unit.feeds.end());
+    unit.feeds.erase(std::unique(unit.feeds.begin(), unit.feeds.end()), unit.feeds.end());
+    unit.lane_feeds = std::move(lane_feeds);
+    return unit;
+}
+
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported)
 {
     MachineTopology t;
@@ -183,9 +196,8 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
             continue;
         }
 
-        // The profile's flow types by position, which differ on a rack such as the H3C's (eight Standard hotends and a
-        // TPU285 one). A Hybrid tool takes them whatever its counts say; a tool with a concrete type and counts takes
-        // the counts.
+        // A tool uses the profile's flow types by position when they differ, as on the H3C's rack of eight Standard
+        // hotends and a TPU285 one, unless it has a concrete type with counts.
         const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(full_config, int(i));
         const bool has_counts = i < stats.size() && !stats[i].empty();
         if (!slots.empty() && int(slots.size()) == t.tools[i].nozzle_positions &&
@@ -214,18 +226,30 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
     if (reported != nullptr) {
         t.material_units = reported->material_units;
     } else {
-        // A one-tool rack has its own feeder, a unit with a lane per position.
-        const bool rack_feeder = is_single_ext_multi_nozzle(config);
-        const int  positions   = rack_feeder ? t.tools.front().nozzle_positions : 1;
-        if (rack_feeder) {
-            MachineTopology::MaterialUnit feeder;
-            feeder.lane_count = positions;
-            feeder.feeds      = {0};
-            for (int lane = 0; lane < positions; ++lane)
-                feeder.lane_nozzles.push_back(lane);
-            t.material_units.push_back(std::move(feeder));
+        // lane_feeds gives the first unit, a lane per entry.
+        std::vector<int> tool_positions;
+        for (const MachineTopology::Tool &tool : t.tools)
+            tool_positions.push_back(tool.nozzle_positions);
+        const std::vector<LaneFeed> lanes          = parse_lane_feed_list(config.lane_feeds.value, tool_positions);
+        const bool                  names_position = std::any_of(lanes.begin(), lanes.end(), [](const LaneFeed &lane) { return lane.position != 0; });
+        if (!lanes.empty() && (names_position || (tool_count > 1 && !config.single_extruder_multi_material.value))) {
+            std::vector<int> lane_feeds;
+            std::vector<int> lane_nozzles;
+            for (const LaneFeed &lane : lanes) {
+                lane_feeds.push_back(lane.toolhead - 1);
+                lane_nozzles.push_back(lane.position - 1);
+            }
+            MachineTopology::MaterialUnit unit = lane_fed_unit(std::move(lane_feeds));
+            if (names_position)
+                unit.lane_nozzles = std::move(lane_nozzles);
+            t.material_units.push_back(std::move(unit));
         }
-        const int ams_nozzle = rack_feeder ? get_effective_ams_nozzle_idx(full_config) : -1;
+
+        // The extruder_ams_count units follow, and on a one-tool rack they feed the hotend ams_nozzle_idx names.
+        const size_t first_ams_unit = t.material_units.size();
+        const bool   one_tool_rack  = is_single_ext_multi_nozzle(config);
+        const int    positions      = one_tool_rack ? t.tools.front().nozzle_positions : 1;
+        const int    ams_nozzle     = one_tool_rack ? get_effective_ams_nozzle_idx(full_config) : -1;
 
         // extruder_ams_count lists each tool's AMS units as lanes#units.
         const std::vector<std::map<int, int>> ams_units = get_extruder_ams_count(config.extruder_ams_count.values);
@@ -240,13 +264,13 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
                     t.material_units.push_back(std::move(unit));
                 }
 
-        // The filament switcher puts every unit behind it, so each one feeds every tool.
+        // The filament switcher puts every extruder_ams_count unit behind it, so each one feeds every tool.
         const auto *switcher = full_config.option<ConfigOptionBool>("has_filament_switcher");
         if (switcher != nullptr && switcher->value && tool_count > 1)
-            for (MachineTopology::MaterialUnit &unit : t.material_units) {
-                unit.feeds.clear();
+            for (size_t u = first_ams_unit; u < t.material_units.size(); ++u) {
+                t.material_units[u].feeds.clear();
                 for (size_t i = 0; i < tool_count; ++i)
-                    unit.feeds.push_back(int(i));
+                    t.material_units[u].feeds.push_back(int(i));
             }
     }
 
@@ -276,8 +300,11 @@ NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<in
         tool = 0;
 
     NozzleKind kind;
-    const auto first = std::find_if(topology.nozzles.begin(), topology.nozzles.end(),
-                                    [tool](const MachineTopology::Nozzle &nozzle) { return nozzle.tool == tool && nozzle.installed; });
+    auto first = std::find_if(topology.nozzles.begin(), topology.nozzles.end(),
+                              [tool](const MachineTopology::Nozzle &nozzle) { return nozzle.tool == tool && nozzle.installed; });
+    if (first == topology.nozzles.end())
+        first = std::find_if(topology.nozzles.begin(), topology.nozzles.end(),
+                             [tool](const MachineTopology::Nozzle &nozzle) { return nozzle.tool == tool; });
     if (first == topology.nozzles.end())
         return kind;
     kind.diameter  = first->diameter;
