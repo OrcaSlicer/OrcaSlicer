@@ -1940,7 +1940,6 @@ void PreferencesDialog::create()
 
     SetSizer(m_sizer_body);
     Layout();
-    Fit();
 
     // Shrink the dialog when it doesn't fit the screen (high UI scaling on a small display).
     // The pages scroll vertically, so nothing is lost.
