@@ -1919,6 +1919,7 @@ static FilamentGroupContext build_filament_group_context(
     }
 
     context.machine_info.machine_filament_info    = machine_filament_info;
+    context.machine_info.nozzle_loaded_filaments  = print->get_nozzle_loaded_filament_info();
     context.machine_info.max_group_size           = std::move(group_size);
     context.machine_info.master_extruder_id       = print_config.master_extruder_id.value - 1;
     context.machine_info.prefer_non_model_filament = prefer_non_model_filament;
@@ -2169,7 +2170,37 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             ret = calc_filament_group_for_manual_multi_nozzle(manual_filament_map, context);
         } else if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch) {
-            ret = calc_filament_group_for_match_multi_nozzle(context);
+            // A rack printer that reports the filament in its nozzles, as Bambu Studio: each filament goes to the
+            // nozzle loaded with it, so it prints from the hotend its feed lane reaches. The nozzles of the rack by
+            // slot, whose group ids are the hotends' rack addresses the printer reports them by.
+            if (!context.machine_info.nozzle_loaded_filaments.empty()) {
+                int  ams_nozzle_idx = -1;
+                auto rack_nozzles   = rack_manual_nozzle_list(*print, ams_nozzle_idx);
+                if (!rack_nozzles.empty()) {
+                    FilamentGroupContext match_context        = context;
+                    match_context.nozzle_info.nozzle_list          = rack_nozzles;
+                    match_context.nozzle_info.extruder_nozzle_list = FilamentGroupUtils::build_extruder_nozzle_list(rack_nozzles);
+                    // The AMS-fed nozzle holds its AMS slots and the external spool, every other nozzle one filament.
+                    match_context.nozzle_info.per_nozzle_capacity.assign(rack_nozzles.size(), 1);
+                    if (ams_nozzle_idx >= 0 && ams_nozzle_idx < int(rack_nozzles.size())) {
+                        const int ams_slots = context.machine_info.max_group_size.empty() ? 0 : context.machine_info.max_group_size.front();
+                        match_context.nozzle_info.per_nozzle_capacity[ams_nozzle_idx] = std::max(1, ams_slots + 1);
+                    }
+                    if (has_installed_loaded_nozzle(match_context)) {
+                        auto map        = calc_filament_group_for_nozzle_match(match_context);
+                        auto result_opt = LayeredNozzleGroupResult::create(map, match_context.nozzle_info.nozzle_list, used_filaments);
+                        return result_opt ? *result_opt : LayeredNozzleGroupResult();
+                    }
+                }
+            }
+            if (print_config.handle_hotend_as_extruder.value) {
+                // Bambu Studio: a rack printer that reports no filament in an installed hotend groups to save flush.
+                FilamentGroupContext flush_context = context;
+                flush_context.group_info.mode      = FGMode::FlushMode;
+                FilamentGroup fg(flush_context);
+                ret = fg.calc_filament_group_for_flush();
+            } else
+                ret = calc_filament_group_for_match_multi_nozzle(context);
         } else {
             // TPU: keep the dedicated TPU split for single-nozzle-per-extruder printers.
             auto tpu_filaments = get_filament_by_type(used_filaments, &print_config, "TPU");

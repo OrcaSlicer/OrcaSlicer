@@ -8549,6 +8549,7 @@ struct Plater::priv
 #endif
     }
     std::vector<std::vector<DynamicPrintConfig>> get_extruder_filament_info();
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> get_nozzle_loaded_filament_info();
     void update_print_volume_state();
     void schedule_background_process();
     void schedule_auto_reslice_if_needed();
@@ -12556,6 +12557,112 @@ std::vector<std::vector<DynamicPrintConfig>> Plater::priv::get_extruder_filament
     return filament_infos;
 }
 
+// Bambu Studio 2.9.2: the filaments that can reach each hotend of a P3C's rack, for Auto For Match. A hotend takes the
+// tray feeding it now, else its AMS-3P lane (lane N feeds the hotend at rack address N), else its external spool
+// (255 - N), plus every tray of an AMS bound to it. Keyed by rack address, the nozzle group id the slicer uses.
+// Empty for any other printer.
+std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> Plater::priv::get_nozzle_loaded_filament_info()
+{
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> filament_infos;
+    DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
+    if (!dev || !wxGetApp().preset_bundle)
+        return filament_infos;
+    MachineObject *obj = dev->get_selected_machine();
+    if (!obj || !obj->GetNozzleSystem() || !obj->GetNozzleSystem()->GetNozzleRack() || !obj->GetFilaSystem())
+        return filament_infos;
+
+    DevNozzleSystem *nozzle_system = obj->GetNozzleSystem();
+    if (!nozzle_system->GetNozzleRack()->IsDirectConnectedRack())
+        return filament_infos;
+    const DynamicPrintConfig &printer_config = wxGetApp().preset_bundle->printers.get_edited_preset().config;
+    const auto *max_nozzle_count = printer_config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
+    if (!max_nozzle_count || std::none_of(max_nozzle_count->values.begin(), max_nozzle_count->values.end(), [](int v) { return v > 1; }))
+        return filament_infos;
+
+    // The device colour may come without '#'; the grouping needs #RRGGBB or #RRGGBBAA.
+    auto normalize_color = [](const std::string &color) {
+        if (color.empty())
+            return std::string();
+        std::string normalized = color[0] == '#' ? color : "#" + color;
+        if (normalized.size() != 7 && normalized.size() != 9)
+            return std::string();
+        for (size_t idx = 1; idx < normalized.size(); ++idx)
+            if (!std::isxdigit(static_cast<unsigned char>(normalized[idx])))
+                return std::string();
+        return normalized;
+    };
+
+    auto append_tray = [&](int addr_id, DevAmsTray tray) {
+        const std::string color = normalize_color(!tray.color.empty() ? tray.color : (!tray.cols.empty() ? tray.cols.front() : std::string()));
+        const std::string type  = tray.get_filament_type();
+        if (type.empty() || color.empty())
+            return;
+        auto base_info = tray.setting_id.empty() ? std::nullopt : wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);
+        FilamentGroupUtils::NozzleLoadedFilamentInfo info;
+        info.nozzle_id   = addr_id;
+        info.filament_id = tray.setting_id;
+        info.color       = FilamentGroupUtils::Color(color);
+        info.type        = type;
+        info.is_support  = base_info ? base_info->is_support : false;
+        info.usage_type  = info.is_support ? FilamentUsageType::SupportOnly : FilamentUsageType::ModelOnly;
+        info.valid       = true;
+        filament_infos.emplace_back(std::move(info));
+    };
+
+    auto fila_system = obj->GetFilaSystem();
+    auto rack_lane_tray = [&](int addr_id) -> std::optional<DevAmsSlotId> {
+        for (const auto &[ams_id, ams] : fila_system->GetAmsList())
+            if (ams && is_built_in_rack_feeder(*ams) && fila_system->GetAmsTray(ams_id, std::to_string(addr_id)))
+                return DevAmsSlotId{ std::atoi(ams_id.c_str()), addr_id };
+        return std::nullopt;
+    };
+    auto has_tray = [obj](const DevAmsSlotId &slot) { return obj->contains_tray(std::to_string(slot.first), std::to_string(slot.second)); };
+
+    auto append_nozzle = [&](const DevNozzle &nozzle) {
+        if (nozzle.IsEmpty() || nozzle.IsUnknown() || nozzle.IsAbnormal())
+            return;
+        // A docked hotend's rack slot is its address; one on the toolhead says where it came from.
+        const std::optional<int> addr = nozzle.GetAddrId() ? nozzle.GetAddrId() : (nozzle.IsOnRack() ? std::optional<int>(nozzle.GetNozzleId()) : std::nullopt);
+        if (!addr)
+            return;
+        const int addr_id = *addr;
+        const auto &bind_ams = nozzle.GetBindAms();
+        auto is_bound = [&bind_ams](int ams_id) { return std::find(bind_ams.begin(), bind_ams.end(), ams_id) != bind_ams.end(); };
+
+        std::vector<DevAmsSlotId> slots;
+        // The tray feeding it now, unless that is an AMS bound to it, which comes in whole below.
+        const auto slot_now = nozzle.GetSlotNowId();
+        if (slot_now && has_tray(*slot_now) && !is_bound(slot_now->first))
+            slots.push_back(*slot_now);
+        else if (auto lane = rack_lane_tray(addr_id))
+            slots.push_back(*lane);
+        else if (has_tray({ 255 - addr_id, 0 }))
+            slots.push_back({ 255 - addr_id, 0 });
+        // Its AMS-3P lane even while it is fed from the external spool, and every tray of a bound AMS.
+        if (auto lane = rack_lane_tray(addr_id))
+            slots.push_back(*lane);
+        for (int ams_id : bind_ams)
+            if (DevAms *ams = fila_system->GetAmsById(std::to_string(ams_id)))
+                for (const auto &[slot_id, tray] : ams->GetTrays())
+                    if (tray)
+                        slots.push_back({ ams_id, std::atoi(slot_id.c_str()) });
+        slots.push_back({ 255 - addr_id, 0 });
+
+        std::set<DevAmsSlotId> emitted;
+        for (const auto &slot : slots) {
+            if (!emitted.insert(slot).second || !has_tray(slot))
+                continue;
+            append_tray(addr_id, obj->get_tray(std::to_string(slot.first), std::to_string(slot.second)));
+        }
+    };
+
+    for (const auto &[id, nozzle] : nozzle_system->GetExtNozzles())
+        append_nozzle(nozzle);
+    for (const auto &[id, nozzle] : nozzle_system->GetRackNozzles())
+        append_nozzle(nozzle);
+    return filament_infos;
+}
+
 void Plater::priv::update_print_volume_state()
 {
     //BBS: use the plate's bounding box instead of the bed's
@@ -12757,6 +12864,8 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
     Print::ApplyStatus invalidated;
     const auto& preset_bundle = wxGetApp().preset_bundle;
+    // Before Print::apply, which regroups when the filaments in the rack's hotends changed.
+    background_process.fff_print()->set_nozzle_loaded_filament_info(get_nozzle_loaded_filament_info());
     if (preset_bundle->get_printer_extruder_count() > 1) {
         PartPlate* cur_plate = background_process.get_current_plate();
         std::vector<int> f_maps = cur_plate->get_real_filament_maps(preset_bundle->project_config);
