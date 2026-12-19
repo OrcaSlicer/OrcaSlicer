@@ -155,6 +155,11 @@ public:
     // publish funnel turns into a dialog.
     virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    /**
+     * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
+     * draws no refresh button on the slots of a printer that cannot.
+     */
+    virtual bool supports_ams_slot_refresh() const { return true; }
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
