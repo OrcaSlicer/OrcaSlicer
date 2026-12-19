@@ -1085,9 +1085,18 @@ public:
     // becomes k + 1 and the bar moves down onto it (what lies below stays unbuilt). `last_added` is where the last one landed.
     int last_added{-1};
     int append_feature(const CadFeature& f);
-    // Copies of features, in order, added at the bar. Each item is {index it had, the feature}; a reference to another copied
-    // feature follows to its copy, any other reference stays where it was. Returns the index of the first copy (-1: nothing).
-    int paste_features(const std::vector<std::pair<int, CadFeature>>& items);
+    // What Copy takes: copies of the features, and what every row was then, so a paste can find what a copy reads again
+    // after deletes and reorders have moved it.
+    struct FeatureClip {
+        std::vector<std::pair<int, CadFeature>> items;    // {row it had, the feature}
+        std::vector<uint64_t>                   uids;     // CadFeature::uid of every row
+        std::vector<int>                        planes;   // the rows datum ordinals counted: the enabled Plane features
+    };
+    FeatureClip copy_features(const std::vector<int>& rows) const;
+    // Copies of features, in order, added at the bar, each a feature of its own (its own uid). A reference to another copied
+    // feature follows to its copy, any other one to the feature it named, wherever that stands now. Returns the index of
+    // the first copy (-1 with nothing added: nothing to paste, or `error` says which copy reads a feature that is gone).
+    int paste_features(const FeatureClip& clip);
     // The feature whose replay threw in the last recompute(), or -1. Lets the tree mark the row
     // that failed instead of leaving the user a global message and no suspect.
     int error_feature{-1};

@@ -93,6 +93,12 @@ std::pair<bool, std::string> GLShadersManager::init()
         , { "ENABLE_ENVIRONMENT_MAP"sv }
 #endif // ENABLE_ENVIRONMENT_MAP
         );
+    // the Design canvas: the same files with the Gooch output, so no other view's program changes
+    valid &= append_shader("gouraud_gooch", { prefix + "gouraud.vs", prefix + "gouraud.fs" }, { "DESIGN_GOOCH"sv
+#if ENABLE_ENVIRONMENT_MAP
+        , "ENABLE_ENVIRONMENT_MAP"sv
+#endif // ENABLE_ENVIRONMENT_MAP
+        });
     // used to render objects in 3d editor with phong shading
     valid &= append_shader("phong", { prefix + "phong.vs", prefix + "phong.fs" }
 #if ENABLE_ENVIRONMENT_MAP

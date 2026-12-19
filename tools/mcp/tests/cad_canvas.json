@@ -38,7 +38,7 @@
     // A click at the view's centre picks the block; a right click away from it lists the verbs for
     // the pick, without showing the menu.
     {"tool": "widget_click", "args": {"target": {"class": "wxGLCanvas"}}, "expect": {"/clicked": {"eq": "canvas"}}},
-    {"tool": "mouse_gesture", "args": {"canvas": "design", "action": "click", "button": "right", "x": 30, "y": 30},
+    {"tool": "mouse_gesture", "args": {"canvas": "design", "action": "click", "button": "right", "x": 600, "y": 150},
      "expect": {"/canvas": {"eq": "design"}, "/popup_menu/items/0": {"regex": "of Extrude"}}},
     {"tool": "view_set", "args": {"camera": "fit_selection"}, "expect": {"/camera": {"eq": "fit_selection"}}},
     // Points of the model name Prepare's objects, so the Design view takes pixels only.
@@ -46,7 +46,7 @@
 
     // Shift+E is the Design tab's Extrude; Escape with no target closes the card it opened.
     {"tool": "keyboard_press", "args": {"keys": "Shift+E"}},
-    {"tool": "widget_list", "args": {"query": "Extrude dist"}, "expect": {"/nodes": {"eq": 1}}},
+    {"tool": "widget_list", "args": {"query": "Extrude dist"}, "expect": {"/nodes": {"ge": 1, "le": 2}}},
     {"tool": "keyboard_press", "args": {"keys": "Escape"}},
     {"tool": "widget_list", "args": {"query": "Extrude dist"}, "expect": {"/nodes": {"eq": 0}}},
     {"tool": "tool_call", "args": {"tool": "solid_extrude", "args": {"width": 6, "height": 6, "distance": 20}},

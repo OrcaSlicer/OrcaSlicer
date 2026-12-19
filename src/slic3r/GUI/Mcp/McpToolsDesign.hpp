@@ -486,6 +486,10 @@ nlohmann::json cad_committed_constraints(const CadFeature& sketch);
 // dimension of `f`.
 std::string cad_dimension_field(const CadFeature& f, const std::string& field);
 
+// feature_rollback's `feature`: params "feature" when it is an integer with -1 <= feature < doc.features.size()
+// (-1 the whole history), which changes nothing; throws std::runtime_error otherwise.
+int cad_rollback_index(const CadDocument& doc, const nlohmann::json& params);
+
 // The names of the fields feature_edit takes on `f`, as feature_describe's `editable` lists them; design_describe shows
 // them for each feature, so that a caller sees at once that what it means to change can be edited.
 nlohmann::json cad_feature_editable(const CadFeature& f);
