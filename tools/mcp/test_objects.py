@@ -25,8 +25,6 @@ from checks import (GENERIC_PLA, KLIPPER, KLIPPER_STD, SLOT_COLOURS, Checks, add
 
 CUBE = {"shape": "cube", "size": [20, 20, 20]}
 START = {"printer": KLIPPER, "process": KLIPPER_STD, "filaments": [GENERIC_PLA]}
-# How far along x and y an instance a call adds goes from the object's last one: 0.05 of the bed's 250 mm.
-STEP = 12.5
 FILAMENT_ADD = "orca_command:filament_add:orca"
 FILAMENT_DELETE = "orca_command:filament_delete:orca"
 # The plate types the Klipper printer offers with support_multi_bed_types on.
@@ -964,8 +962,13 @@ class Places(Part):
         self.run("part_add", object=1, type="modifier", shape="cube", size=[5, 5, 5])
 
         def a(n):
-            """a's n instances: each one a call adds goes STEP further along x and y than the one before."""
-            return [I(0, (60 + STEP * k, 60 + STEP * k)) for k in range(n)]
+            """a's n instances on plate 0: instance 0 at +(60, 60), and each added one placed by the app."""
+            return [I(0, (60, 60))] + [I(0) for _ in range(n - 1)]
+
+        def at_on_0(sc, obj, inst):
+            cx, cy = corner(self.c, 0)
+            ox, oy = sc[obj]["instances"][inst]["offset"][:2]
+            return (ox - cx, oy - cy)
 
         self.add("a", *a(1))
         self.add("b", I(0, (180, 60)))
@@ -979,19 +982,23 @@ class Places(Part):
         self.t.equal(f"{s} 3: the reply", (reply.get("object"), reply.get("instances"), named(reply)),
                      (0, 3, [(0, "a")]))
         self.want[0]["inst"] = a(3)
-        self.expect(f"{s} 3", '"" 2 *', "a@0×3 · b@0")
+        sc = self.expect(f"{s} 3", '"" 2 *', "a@0×3 · b@0")
+        self.spread_on(f"{s} 3", 0, self.squares(sc, 0))
         self.t.equal(f"{s} 3: selection() objects", selection(self.c)["objects"], [0])
         self.undo()
         self.want = copy.deepcopy(after1)
         self.expect(f"{s} 4: the count was one undo step", '"" 2 *', "a@0 · b@0")
         self.run("object_set_instances", object=0, count=" 2 ")
         self.want[0]["inst"] = a(2)
-        self.expect(f"{s} 5: a count written as text is read as the number", '"" 2 *', "a@0×2 · b@0")
+        sc = self.expect(f"{s} 5: a count written as text is read as the number", '"" 2 *', "a@0×2 · b@0")
+        self.spread_on(f"{s} 5", 0, self.squares(sc, 0))
+        self.inst(0, 1)["at"] = at_on_0(sc, 0, 1)
         self.run("object_set_instances", object=0, delta=1)
-        self.want[0]["inst"] = a(3)
-        self.expect(f"{s} 6", '"" 2 *', "a@0×3 · b@0")
+        self.want[0]["inst"].append(I(0))
+        sc = self.expect(f"{s} 6", '"" 2 *', "a@0×3 · b@0")
+        self.spread_on(f"{s} 6", 0, self.squares(sc, 0))
         self.run("object_set_instances", object=0, delta=-1)
-        self.want[0]["inst"] = a(2)
+        self.want[0]["inst"].pop()
         self.expect(f"{s} 7: the last instance goes", '"" 2 *', "a@0×2 · b@0")
         self.run("object_set_instances", object=0, count=1)
         self.want[0]["inst"] = a(1)
@@ -1011,19 +1018,26 @@ class Places(Part):
         reply = self.run("object_select", instances=[[0, 1]])
         self.t.equal(f"{s} 11: the reply", (reply.get("objects"), reply.get("instances")), ([0], [[0, 1]]))
         self.t.equal(f"{s} 11: selection()", selection(self.c), {"objects": [0], "instances": [[0, 1]]})
-        self.expect(f"{s} 11", '"" 2 *', "a@0×2 · b@0")
+        sc = self.expect(f"{s} 11", '"" 2 *', "a@0×2 · b@0")
+        self.spread_on(f"{s} 11", 0, self.squares(sc, 0))
+        self.inst(0, 1)["at"] = at_on_0(sc, 0, 1)
         reply = self.run("object_select", objects=[0])
         self.t.equal(f"{s} 12: the selection names the instances it is in", reply.get("instances"),
                      [[0, 0], [0, 1]])
         self.expect(f"{s} 12", '"" 2 *', "a@0×2 · b@0")
         self.run("object_select", instances=[[0, 1]])
         self.run("object_set_instances", count=4)
-        self.want[0]["inst"] = a(4)
-        self.expect(f"{s} 13: the selected instance stands for its object", '"" 2 *', "a@0×4 · b@0")
+        self.want[0]["inst"] += [I(0), I(0)]
+        sc = self.expect(f"{s} 13: the selected instance stands for its object", '"" 2 *', "a@0×4 · b@0")
+        self.spread_on(f"{s} 13", 0, self.squares(sc, 0))
+        a_places = [at_on_0(sc, 0, i) for i in range(4)]
+        self.want[0]["inst"] = [I(0, p) for p in a_places]
         self.run("object_select", parts=[[1, 1]])
         self.run("object_set_instances", count=2)
-        self.want[1]["inst"] = [I(0, (180, 60)), I(0, (180 + STEP, 60 + STEP))]
-        self.expect(f"{s} 14: the selected part stands for its object", '"" 2 *', "a@0×4 · b@0×2")
+        self.want[1]["inst"] = [I(0, (180, 60)), I(0)]
+        sc = self.expect(f"{s} 14: the selected part stands for its object", '"" 2 *', "a@0×4 · b@0×2")
+        self.spread_on(f"{s} 14", 0, self.squares(sc, 0))
+        self.inst(1, 1)["at"] = at_on_0(sc, 1, 1)
         self.run("object_set_printable", instances=[[1, 0]], printable=False)
         self.inst(1, 0)["printable"] = False
         self.refused(f"{s} 15: more instances of an object with one not printable are refused",
@@ -1044,13 +1058,15 @@ class Places(Part):
         self.t.equal(f"{s} 17: the job's result after Cancel", (done.get("object"), done.get("instances")), (1, 1))
         self.expect(f"{s} 17", '"" 2 *', "a@0×4 · b@0")
         self.run("object_set_instances", object=1, count=2)
-        self.want[1]["inst"] = [I(0, (180, 60)), I(0, (180 + STEP, 60 + STEP))]
+        b1_at = at_on_0(scene(self.c), 1, 1)
+        self.want[1]["inst"] = [I(0, (180, 60)), I(0, b1_at)]
         after_count = self.saved()
         reply = self.run("object_separate_instances", object=1)
         self.t.equal(f"{s} 18: the reply's objects", named(reply), [(1, "b"), (2, "b")])
         self.want[1]["inst"] = [I(0, (180, 60))]
-        self.add("b", I(0, (180 + STEP, 60 + STEP)))
+        self.add("b", I(0, b1_at))
         sc = self.expect(f"{s} 18", '"" 3 *', "a@0×4 · b@0 · b@0")
+        self.spread_on(f"{s} 18", 0, self.squares(sc, 0))
         self.t.equal(f"{s} 18: each instance's object keeps the parts", [[p["type"] for p in o["parts"]] for o in sc],
                      [["part"], ["part", "modifier"], ["part", "modifier"]])
         self.undo()
@@ -1058,18 +1074,24 @@ class Places(Part):
         self.expect(f"{s} 19: Set as Individual Objects was one undo step", '"" 2 *', "a@0×4 · b@0×2")
         reply = self.run("object_separate_instances", instances=[[0, 3]])
         self.t.equal(f"{s} 20: the reply's objects", named(reply), [(2, "a")])
-        self.want[0]["inst"] = a(3)
-        self.add("a", I(0, (60 + 3 * STEP, 60 + 3 * STEP)))
+        self.want[0]["inst"] = [I(0, p) for p in a_places[:3]]
+        self.add("a", I(0, a_places[3]))
         self.expect(f"{s} 20: where the instance stood", '"" 3 *', "a@0×3 · b@0×2 · a@0")
         self.run("object_select", objects=[0])
         reply = self.run("object_separate_instances")
         self.t.equal(f"{s} 21: the reply's objects", named(reply), [(0, "a"), (3, "a"), (4, "a")])
-        self.want[0]["inst"] = a(1)
-        self.add("a", I(0, (60 + 2 * STEP, 60 + 2 * STEP)))
-        self.add("a", I(0, (60 + STEP, 60 + STEP)))
+        self.want[0]["inst"] = [I(0, a_places[0])]
+        self.add("a", I(0, a_places[2]))
+        self.add("a", I(0, a_places[1]))
         self.expect(f"{s} 21: each instance but the first becomes an object, the last instance first", '"" 5 *',
                     "a@0 · b@0×2 · a@0 · a@0 · a@0")
-        self.renew(f"{s} 22")
+        self.run("plate_add")
+        self.run("object_set_instances", object=0, count=2)
+        self.want[0]["inst"].append(I(0))
+        sc = self.expect(f"{s} 22: an object on another plate than the current one gets its new instance on its own plate",
+                         '"" 5 · "" 0 *', "a@0×2 · b@0×2 · a@0 · a@0 · a@0")
+        self.spread_on(f"{s} 22", 0, self.squares(sc, 0))
+        self.renew(f"{s} 23")
         self.run("view_set", camera="top")
         self.run("object_add_primitive", name="cut", **CUBE)
         self.run("object_select", objects=[0])
@@ -1080,11 +1102,11 @@ class Places(Part):
         self.c.call("widget_click", target={"imgui": "Confirm connectors"})
         self.c.call("widget_click", target={"imgui": "Perform cut"})
         wait(self.c, "idle")
-        self.refused(f"{s} 22: instances of a cut object are refused", "object_set_instances", code="cut_object",
+        self.refused(f"{s} 23: instances of a cut object are refused", "object_set_instances", code="cut_object",
                      object=0, count=2)
         self.add("cut", I(0))
         self.add("cut", I(0))
-        self.expect(f"{s} 22: the cut's halves keep one instance each", '"" 2 *', "cut@0 · cut@0")
+        self.expect(f"{s} 23: the cut's halves keep one instance each", '"" 2 *', "cut@0 · cut@0")
 
     def placing(self):
         s = "placing objects"
@@ -1384,6 +1406,15 @@ class Places(Part):
         self.add("cube", I(0))
         self.expect(f"{s} 7: a selected instance is copied as a new object of one instance", '"" 3 *',
                     "cube@0×2 · cube@0 · cube@0")
+        self.run("object_set_auto_drop", objects=[2], auto_drop=False)
+        self.run("object_transform", object=2, translate=[0, 0, 15])
+        self.run("object_clone", objects=[2], arrange=False)
+        self.want[2]["auto_drop"] = False
+        self.inst(2)["z"] = 15
+        self.add("cube", I(0, z=15), auto_drop=False)
+        sc = self.expect(f"{s} 8: copying and pasting an object with Auto Drop off keeps auto_drop and z", '"" 4 *',
+                         "cube@0×2 · cube@0 · cube@0 · cube@0")
+        self.spread_on(f"{s} 8", 0, self.squares(sc, 0))
 
     def printable(self):
         s = "leaving instances out of the print"
@@ -1393,11 +1424,16 @@ class Places(Part):
         self.run("object_set_instances", object=0, count=3)
         self.run("object_select", none=True)
         self.run("object_add_primitive", shape="cube", size=[15, 15, 15], name="b", position=self.corner(0, 180, 60))
-        self.add("a", I(0, (60, 60)), I(0, (60 + STEP, 60 + STEP)), I(0, (60 + 2 * STEP, 60 + 2 * STEP)))
+        self.add("a", I(0, (60, 60)), I(0), I(0))
         self.add("b", I(0, (180, 60)))
-        after1 = self.saved()
         rows = '"" 2 *', "a@0×3 · b@0"
-        self.expect(f"{s} 1", *rows)
+        sc = self.expect(f"{s} 1", *rows)
+        self.spread_on(f"{s} 1", 0, self.squares(sc, 0))
+        cx, cy = corner(self.c, 0)
+        for i in (1, 2):
+            ox, oy = sc[0]["instances"][i]["offset"][:2]
+            self.inst(0, i)["at"] = (ox - cx, oy - cy)
+        after1 = self.saved()
         reply = self.run("object_set_printable", instances=[[0, 1]], printable=False)
         self.t.equal(f"{s} 2: the reply", ([(i.get("object"), i.get("instance"), i.get("printable"))
                                             for i in reply.get("instances", [])], "objects" in reply),
@@ -1428,13 +1464,18 @@ class Places(Part):
         self.run("plate_add")
         self.run("object_add_primitive", plate=0, name="kept", position=self.corner(0, 60, 60), **CUBE)
         self.run("object_set_instances", object=0, count=2)
+        sc0 = scene(self.c)
+        self.spread_on(f"{s} 1: kept's instances before the transforms", 0, self.squares(sc0, 0))
+        cx, cy = corner(self.c, 0)
+        ox, oy = sc0[0]["instances"][1]["offset"][:2]
+        kept1_at = (ox - cx, oy - cy)
         self.run("object_transform", object=0, instance=0, rotate=[0, 0, 30], mode="absolute")
         self.run("object_transform", object=0, instance=1, scale=1.5)
         self.run("object_select", instances=[[0, 1]])
         self.run("object_mirror", axis="x")
         self.run("object_set_printable", instances=[[0, 1]], printable=False)
         self.add("kept", I(0, (60, 60), rot=None, mirrored=True),
-                 I(0, (60 + STEP, 60 + STEP), scale=[1.5] * 3, mirrored=True, printable=False))
+                 I(0, kept1_at, scale=[1.5] * 3, mirrored=True, printable=False))
 
         def turned(label, sc):
             self.size(f"{label}: kept's instance 0, turned 30 degrees,", sc[0]["instances"][0],
