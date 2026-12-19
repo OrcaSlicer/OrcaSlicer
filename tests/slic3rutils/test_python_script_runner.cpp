@@ -1768,6 +1768,51 @@ TEST_CASE("a window callback of a run is refused tool calls", "[PythonScript][Py
     CHECK(bridge.calls.empty());
 }
 
+TEST_CASE("closing a run's tools waits until a call that returned has the GIL back", "[PythonScript][Python]")
+{
+    RunnerHarness harness;
+    if (!harness.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + PythonInterpreter::instance().last_error());
+
+    // A run that ends while one of its threads still waits for the GIL after a call lets the interpreter be finalized
+    // under that thread, which Python then ends with pthread_exit inside the GIL guard: the process aborts.
+    FakeBridge        bridge;
+    auto              scope = std::make_shared<PythonRunScope>(0, kScriptIdentityAgent, boost::filesystem::path(), &bridge);
+    std::atomic<bool> entered{false};
+    std::atomic<bool> go{false};
+    bridge.hook = [&](const std::string&, const json&) -> std::optional<json> {
+        entered = true;
+        while (!go)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        return json::object();
+    };
+    std::thread caller([&] {
+        ScopedPythonRun in_run(scope, PythonRunThread::Started);
+        PythonGILState  gil;
+        py::exec("import orca\norca.host.tools.call('app_state')\n");
+    });
+    while (!entered)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+    std::atomic<bool> closed{false};
+    std::thread       closer;
+    {
+        // The call returns while this thread holds the GIL, so the caller waits for it after the bridge.
+        PythonGILState gil;
+        go = true;
+        closer = std::thread([&] {
+            scope->close_tools();
+            closed = true;
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(300));
+        CHECK_FALSE(closed);
+    }
+    closer.join();
+    caller.join();
+    CHECK(closed);
+    CHECK(bridge.calls == std::vector<std::string>{"app_state"});
+}
+
 TEST_CASE("a script passes every plugin gate it can reach without an app", "[PythonScript][Python]")
 {
     RunnerHarness harness;
