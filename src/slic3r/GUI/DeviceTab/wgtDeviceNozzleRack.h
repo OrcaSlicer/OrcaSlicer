@@ -46,7 +46,7 @@ namespace GUI
     class wgtDeviceNozzleRackTitle;
     class wgtDeviceNozzleRackUpgradeDlg;
     class wgtDeviceNozzleRackDirect;
-    class wgtDeviceH3CFilament;
+    class wgtDeviceRackFilament;
 }
 };
 
@@ -321,10 +321,10 @@ private:
 // Filament view for a direct-connected rack (H3C). Ported from Bambu Studio's Device
 // page Filament tab: positions in two tiers, Ext tags on virtual trays, dryer box and humidity
 // chips, feed lines into the hotends. Drawn with wx primitives; read-only (controls come later).
-class wgtDeviceH3CFilament : public wxPanel
+class wgtDeviceRackFilament : public wxPanel
 {
 public:
-    explicit wgtDeviceH3CFilament(wxWindow* parent);
+    explicit wgtDeviceRackFilament(wxWindow* parent);
 
 public:
     void UpdateByObj(MachineObject* obj);

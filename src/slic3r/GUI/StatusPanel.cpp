@@ -1288,15 +1288,15 @@ static void s_h3c_task_display(MachineObject* obj, wxString& title, wxString& su
     }
 }
 
-H3CNozzleBadge::H3CNozzleBadge(wxWindow* parent) : wxPanel(parent)
+RackNozzleBadge::RackNozzleBadge(wxWindow* parent) : wxPanel(parent)
 {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
     SetFont(::Label::Body_12);
-    Bind(wxEVT_PAINT, &H3CNozzleBadge::OnPaint, this);
+    Bind(wxEVT_PAINT, &RackNozzleBadge::OnPaint, this);
     Rescale();
 }
 
-void H3CNozzleBadge::SetInfo(int number, const wxString& text)
+void RackNozzleBadge::SetInfo(int number, const wxString& text)
 {
     if (m_number != number || m_text != text) {
         m_number = number;
@@ -1305,7 +1305,7 @@ void H3CNozzleBadge::SetInfo(int number, const wxString& text)
     }
 }
 
-void H3CNozzleBadge::Rescale()
+void RackNozzleBadge::Rescale()
 {
     const int circle = FromDIP(18);
     const wxSize ts  = GetTextExtent(m_text.empty() ? wxString(" ") : m_text);
@@ -1315,7 +1315,7 @@ void H3CNozzleBadge::Rescale()
     Refresh();
 }
 
-void H3CNozzleBadge::OnPaint(wxPaintEvent& WXUNUSED(evt))
+void RackNozzleBadge::OnPaint(wxPaintEvent& WXUNUSED(evt))
 {
     wxPaintDC pdc(this);
     wxGCDC    dc(pdc);
@@ -2008,7 +2008,7 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
 
     sizer->Add(m_tempCtrl_nozzle_deputy, 0, wxEXPAND | wxALL, 1);
     // Studio's active-hotend badge (rack position, "0.4 mm / Standard"), shown only for a direct-connected rack
-    m_h3c_nozzle_badge = new H3CNozzleBadge(parent);
+    m_h3c_nozzle_badge = new RackNozzleBadge(parent);
     m_h3c_nozzle_badge->Hide();
     sizer->Add(m_h3c_nozzle_badge, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
     sizer->Add(m_tempCtrl_nozzle, 0, wxEXPAND | wxALL, 1);
@@ -2341,7 +2341,7 @@ wxBoxSizer *StatusBasePanel::create_ams_group(wxWindow *parent)
     m_ams_control->SetDoubleBuffered(true);
     sizer_box->Add(m_ams_control, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(10));
     // native Filament view for a direct-connected rack, shown instead of AMSControl
-    m_h3c_fila_panel = new wgtDeviceH3CFilament(m_ams_control_box);
+    m_h3c_fila_panel = new wgtDeviceRackFilament(m_ams_control_box);
     m_h3c_fila_panel->Hide();
     sizer_box->Add(m_h3c_fila_panel, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(10));
     // Load / Unload for the position picked in the Filament view (same rules as AMSControl's buttons)
