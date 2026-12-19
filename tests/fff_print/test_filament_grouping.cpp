@@ -364,12 +364,11 @@ TEST_CASE("A filament change on one toolhead flushes and keeps the toolhead hot"
         SKIP("shipped profiles not present: " << PROFILES_DIR);
     // Two filaments on alternating objects, so most layers change between them. The change G-code prints the flush
     // length it is given, and ooze prevention cools the toolhead a change leaves.
-    auto slice = [](const char *map, bool takes_filament_mapping) {
+    auto slice = [](const char *map, const ReportedCapabilities &reported) {
         const GroupingFixture fixture{"u1_flush", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 2, 4,
                                       {{"filament_map_mode", "Manual"}, {"filament_map", map}, {"change_filament_gcode", "; flush_length=[flush_length]"},
                                        {"ooze_prevention", "1"}, {"standby_temperature_delta", "-20"}},
                                       {}, false};
-        const ReportedCapabilities reported = u1_lanes_report(takes_filament_mapping);
         Print print;
         return slice_fixture(fixture, print, &reported);
     };
@@ -392,15 +391,20 @@ TEST_CASE("A filament change on one toolhead flushes and keeps the toolhead hot"
 
     // The second filament replaces the first in the first toolhead, so changes between them flush, and the toolhead
     // that goes on printing is not cooled.
-    const std::string shared_toolhead = slice("1,1", true);
+    const std::string shared_toolhead = slice("1,1", u1_lanes_report(true));
     CHECK(flushes(shared_toolhead) > 0);
     CHECK(cooldowns(shared_toolhead) == 0);
     // Toolheads that keep their own filament never flush, and the one a change leaves is cooled.
-    const std::string own_toolheads = slice("1,2", true);
+    const std::string own_toolheads = slice("1,2", u1_lanes_report(true));
     CHECK(flushes(own_toolheads) == 0);
     CHECK(cooldowns(own_toolheads) > 0);
+    // The same lanes as units that each feed a whole toolhead.
+    ReportedCapabilities own_units;
+    own_units.material_units = {{2, {0}, {}}, {2, {1}, {}}, {1, {2}, {}}, {1, {3}, {}}};
     // A printer that takes no map treats every change as a change of tool.
-    CHECK(cooldowns(slice("1,1", false)) > 0);
+    CHECK(cooldowns(slice("1,1", own_units)) > 0);
+    // Lanes that each feed one toolhead pick the tools, so such a printer keeps its toolhead hot too.
+    CHECK(cooldowns(slice("1,1", u1_lanes_report(false))) == 0);
 }
 
 TEST_CASE("A U1 whose lane_feeds wires its lanes prints each filament on the toolhead its lane feeds in any map mode", "[FilamentGrouping]")

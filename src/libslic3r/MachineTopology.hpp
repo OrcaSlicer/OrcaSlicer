@@ -56,6 +56,8 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
+    // Whether a unit lists the tool of each lane, on a printer with more than one tool.
+    bool lanes_pick_tools() const;
     // The lanes that feed the tool alone.
     int own_lanes(int tool) const;
     // The lanes that can feed the tool, its own and those of units behind a switch that reaches it.
@@ -91,12 +93,11 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
 // or the printer through its agent. It does on a printer family whose slicer groups the filaments onto its nozzles
-// (vendor_groups_filaments), on one tool with a nozzle rack, and on a printer that takes a filament_mapping when a
-// print starts.
+// (vendor_groups_filaments), on one tool with a nozzle rack, on a printer that takes a filament_mapping when a
+// print starts, and on one whose lanes pick its tools.
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
 
-// The same for a printer config no Print has applied yet, such as the printer selected in the GUI. A configured
-// lane_feeds counts as taking a filament_mapping, as in Print::takes_filament_mapping().
+// The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping);
 
 // The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the

@@ -1401,16 +1401,17 @@ public:
     }
     // Whether a printer agent reported the printer's capabilities.
     bool reports_capabilities() const { return m_reports_capabilities.load(); }
-    // Whether the printer reports that it takes a filament_mapping when a print starts, or has a lane_feeds, whose
-    // wiring is its filament_map.
+    // Whether the printer reports that it takes a filament_mapping when a print starts.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
     bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
-    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping.
+    // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping or whose
+    // lanes pick its tools.
     bool flushes_per_toolhead() const
     {
-        return takes_filament_mapping() && !m_config.single_extruder_multi_material.value && topology()->tools.size() > 1;
+        return (takes_filament_mapping() || topology()->lanes_pick_tools()) && !m_config.single_extruder_multi_material.value &&
+               topology()->tools.size() > 1;
     }
     // The diameter and flow type of the nozzle that prints a filament (1-based), with its diameter from
     // nozzle_diameter_for_filament(), which the line widths use.

@@ -49,9 +49,10 @@ one-entry-per-nozzle shape. Every tool has exactly one external spool, so the to
 | `material_units` | Each unit's lane count and the tools it reaches: `feeds` for the whole unit (several behind a switch), or `lane_feeds` per lane for a unit whose lanes go to different tools. |
 | `master_tool` | The tool the grouping prefers when the cost is equal, and where TPU goes. |
 
-Three questions are answered from these parts:
+Four questions are answered from these parts:
 
 - `has_nozzle_rack()`: a tool holds more than one nozzle.
+- `lanes_pick_tools()`: a unit lists the tool of each lane, on a printer with more than one tool.
 - `own_lanes(tool)`: the lanes that feed that tool alone.
 - `lanes_reaching(tool)`: the lanes that can feed the tool, its own and those behind a switch.
 
@@ -78,9 +79,8 @@ already holds another list, so the project slices the same offline.
 `filament_map` is the plan: which tool prints each filament. `filament_map_assigns_tools()` says whether it holds,
 whoever filled it in: the slicer's grouping, the user, or the printer through its agent. It does on a printer family
 whose slicer groups filaments onto its nozzles (Bambu today, `is_BBL_printer()`), on one tool with a nozzle rack,
-on any printer whose agent reports `takes_filament_mapping`, and on a printer with a `lane_feeds` setting, which
-`Print::apply()` counts as taking a filament mapping (`Print::takes_filament_mapping()`). Where it does not, filament n
-prints on tool n.
+on any printer whose agent reports `takes_filament_mapping`, and on a printer whose lanes pick its tools
+(`lanes_pick_tools()`), such as one with a `lane_feeds` setting. Where it does not, filament n prints on tool n.
 
 `lane_feeds` describes a toolchanger fed by a filament changer such as AFC, where G-code `T<n>` loads lane n+1 and
 each lane reaches one fixed tool. No map is sent to such a printer: its wiring carries the plan out, so the plan
@@ -96,8 +96,9 @@ filaments (`T<filament>`); the agent carries the map to the printer.
 `Print::apply()` slices the objects again whenever the answer changes, whether the printer, its report or its
 topology changed it, so a caller sets the printer's identity before `apply()`.
 The GUI's bed exclusion checks and the calibration dialogs ask it for the selected printer's config, since a print
-has the previous printer's settings until its next `apply()`. They pass the print's `takes_filament_mapping()`, and
-the config's own `lane_feeds` counts as well, so editing the setting is seen at once.
+has the previous printer's settings until its next `apply()`. They pass the print's `takes_filament_mapping()`, which
+only an agent's report sets, and read `lanes_pick_tools()` from the topology the config describes, so a change of
+printer or of `lane_feeds` is seen at once.
 
 The line widths use a filament's nozzle diameter from `nozzle_diameter_for_filament()` (`PrintConfig`), which reads
 the filament's tool from `filament_map` when it is passed `filament_map_assigns_tools()`, and uses tool n for
@@ -125,8 +126,8 @@ into a capacity are grouping policy and live in `FilamentGroupUtils`:
 ## Flushing per toolhead
 
 `Print::flushes_per_toolhead()` says whether a toolhead changes between filaments of its own. It does on a printer
-with several toolheads that takes a filament mapping, such as a toolchanger whose toolheads are fed from several
-lanes. Then:
+with several toolheads that takes a filament mapping or whose lanes pick its tools, such as a toolchanger whose
+toolheads are fed from several lanes. Then:
 
 - the filament ordering uses the real flush volumes, whatever the tower type, and orders each toolhead's filaments
   on their own (`reorder_filaments_for_multi_nozzle_extruder`), on the static path;

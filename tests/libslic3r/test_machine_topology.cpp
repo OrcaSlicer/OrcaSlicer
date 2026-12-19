@@ -342,6 +342,27 @@ TEST_CASE("lane_feeds in a printer config that no print has applied makes filame
     CHECK_FALSE(filament_map_assigns_tools(toolchanger, false, false));
 }
 
+TEST_CASE("Lanes pick the tools where a unit lists the tool of each lane on a printer with several tools", "[MachineTopology]")
+{
+    const MachineTopology lane_fed = describe_topology(u1_lane_feeds_config(), false);
+    CHECK(lane_fed.lanes_pick_tools());
+    CHECK(filament_map_assigns_tools(lane_fed, false, false));
+
+    // A printer that reports such a unit and takes no filament_mapping.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({6, {0, 1, 2, 3}, {0, 0, 1, 1, 2, 3}});
+    const MachineTopology reporting = describe_topology(u1_config(), false, &reported);
+    CHECK(reporting.lanes_pick_tools());
+    CHECK(filament_map_assigns_tools(reporting, false, false));
+
+    // The same unit on one tool, AMS units that each feed a whole tool, and no unit.
+    MachineTopology single = describe_topology(printer_config({{"nozzle_diameter", "0.4"}}), false);
+    single.material_units = lane_fed.material_units;
+    CHECK_FALSE(single.lanes_pick_tools());
+    CHECK_FALSE(describe_topology(h2d_config(), false).lanes_pick_tools());
+    CHECK_FALSE(describe_topology(u1_config(), false).lanes_pick_tools());
+}
+
 TEST_CASE("lane_feeds_text writes the units a printer reports as the lane_feeds setting", "[MachineTopology]")
 {
     CHECK(lane_feeds_text({lane_fed_unit({0, 0, 1, 2, 3})}, 4) == "1,1,2,3,4");

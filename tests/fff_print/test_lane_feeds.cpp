@@ -457,7 +457,8 @@ TEST_CASE("No lane layout advice without a configured lane_feeds", "[lane_feeds]
     slice_boxes_on_filaments(print, model, lane_printer_config(""), { 1, 2, 3 });
     CHECK_FALSE(print.lane_layout_advice());
 
-    // Nor with an AMS on each toolhead, as on a Bambu printer: each lane feeds a known toolhead, but nothing opts in.
+    // Nor with an AMS on each toolhead, as on a Bambu printer: each lane feeds a known toolhead, but no unit lists
+    // the tool of each lane and nothing takes a filament_mapping.
     DynamicPrintConfig ams_config = lane_printer_config("");
     ams_config.set_deserialize_strict("extruder_ams_count", "4#1;4#1;4#1;4#1");
     Print ams_print;

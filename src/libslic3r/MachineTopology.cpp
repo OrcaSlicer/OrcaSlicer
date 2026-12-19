@@ -17,6 +17,12 @@ bool MachineTopology::has_nozzle_rack() const
     return std::any_of(tools.begin(), tools.end(), [](const Tool &tool) { return tool.nozzle_positions > 1; });
 }
 
+bool MachineTopology::lanes_pick_tools() const
+{
+    return tools.size() > 1 &&
+           std::any_of(material_units.begin(), material_units.end(), [](const MaterialUnit &unit) { return !unit.lane_feeds.empty(); });
+}
+
 int MachineTopology::own_lanes(int tool) const
 {
     int lanes = 0;
@@ -113,16 +119,17 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping)
 {
-    return vendor_groups_filaments || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping;
+    return vendor_groups_filaments || (topology.tools.size() == 1 && topology.has_nozzle_rack()) || takes_filament_mapping ||
+           topology.lanes_pick_tools();
 }
 
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping)
 {
     PrintConfig config;
     config.apply(printer_config, true);
-    // The filament switcher changes only the material units, which the predicate does not read.
-    return filament_map_assigns_tools(describe_topology(config, false), vendor_groups_filaments,
-                                      takes_filament_mapping || !configured_lane_feeds(config).empty());
+    // The filament switcher changes only the feeds of the units from extruder_ams_count, which have no lane_feeds, so
+    // it does not change the answer.
+    return filament_map_assigns_tools(describe_topology(config, false), vendor_groups_filaments, takes_filament_mapping);
 }
 
 std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
