@@ -96,11 +96,14 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
 
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI. A configured
-// lane_feeds counts as taking a filament_mapping, as in Print::filament_map_assigns_tools().
+// lane_feeds counts as taking a filament_mapping, as in Print::takes_filament_mapping().
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping);
 
-// The lane_feeds text (1-based toolheads, one per lane in order) for the units a printer reports, empty when a lane
-// has no single tool among the tool_count tools.
+// The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the
+// tool_count tools.
+std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
+
+// toolheads_of_lanes() as the lane_feeds text, for the units a printer reports.
 std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
 
 // The diameter and flow type of a nozzle.

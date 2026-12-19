@@ -1718,7 +1718,6 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
             device_state_changed = true;
             m_reported_capabilities = std::move(m_pending_reported_capabilities);
             m_reports_capabilities  = m_reported_capabilities.has_value();
-            m_takes_filament_mapping = m_reported_capabilities && m_reported_capabilities->takes_filament_mapping;
         }
         m_reported_capabilities_pending = false;
     }
@@ -1791,7 +1790,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     if (!(*topology == *this->topology()))
         std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
 
-    m_lane_feeds_configured = !configured_lane_feeds(m_config).empty();
+    // A printer with a lane_feeds takes filament_map as its plan too, as its wiring carries the map out.
+    m_takes_filament_mapping = (m_reported_capabilities && m_reported_capabilities->takes_filament_mapping) ||
+                               !configured_lane_feeds(m_config).empty();
 
     // Whether filament_map assigns the tools decides which nozzle prints a filament, so an object that has started
     // slicing is sliced again when that answer changes.

@@ -2824,8 +2824,15 @@ TEST_CASE("lane_feeds makes a toolchanger follow filament_map and flush per tool
     CHECK(print.flushes_per_toolhead());
     CHECK(print.topology()->own_lanes(0) == 2);
     // Nothing reports, so the setting alone opts in.
-    CHECK_FALSE(print.takes_filament_mapping());
+    CHECK(print.takes_filament_mapping());
     CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+
+    // Clearing the setting opts out again.
+    wired.set_deserialize_strict("lane_feeds", "");
+    print.apply(model, wired);
+    CHECK_FALSE(print.takes_filament_mapping());
+    CHECK_FALSE(print.filament_map_assigns_tools());
+    CHECK_FALSE(print.flushes_per_toolhead());
 }
 
 TEST_CASE("A printer change that changes who assigns the tools slices the objects again", "[MultiFilament]")

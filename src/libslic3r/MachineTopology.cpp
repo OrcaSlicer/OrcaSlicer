@@ -125,9 +125,9 @@ bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool v
                                       takes_filament_mapping || !configured_lane_feeds(config).empty());
 }
 
-std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
 {
-    std::string text;
+    std::vector<int> toolheads;
     for (const MachineTopology::MaterialUnit &unit : material_units)
         for (int lane = 0; lane < unit.lane_count; ++lane) {
             int tool = -1;
@@ -137,10 +137,19 @@ std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &ma
                 tool = unit.feeds.front();
             if (tool < 0 || tool >= tool_count)
                 return {};
-            if (!text.empty())
-                text += ',';
-            text += std::to_string(tool + 1);
+            toolheads.push_back(tool + 1);
         }
+    return toolheads;
+}
+
+std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+{
+    std::string text;
+    for (const int toolhead : toolheads_of_lanes(material_units, tool_count)) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(toolhead);
+    }
     return text;
 }
 

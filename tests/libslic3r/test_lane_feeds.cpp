@@ -88,6 +88,27 @@ TEST_CASE("apply_lane_feeds writes the filament map and selects the manual mode"
         CHECK(config.option<ConfigOptionInts>("filament_map")->values == std::vector<int>({ 4, 3, 2, 1, 1 }));
         CHECK(filament_map_mode(config) == int(fmmAutoForFlush));
     }
+
+    SECTION("a filament map apart from the config, as the GUI's full config builds, gets the same wiring") {
+        DynamicPrintConfig config = printer_config(4, "1,1,2,3,4");
+        config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
+        std::vector<int> filament_map{ 4, 4, 4, 4, 1, 3 };
+
+        REQUIRE(apply_lane_feeds(config, filament_map));
+        CHECK(filament_map == std::vector<int>({ 1, 1, 2, 3, 4, 3 }));
+        CHECK(filament_map_mode(config) == int(fmmManual));
+        // Fewer filaments than lanes take the first lanes.
+        std::vector<int> short_map{ 4, 4 };
+        REQUIRE(apply_lane_feeds(config, short_map));
+        CHECK(short_map == std::vector<int>({ 1, 1 }));
+
+        std::vector<int> unwired_map{ 4, 3 };
+        config = printer_config(4, "");
+        config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
+        REQUIRE_FALSE(apply_lane_feeds(config, unwired_map));
+        CHECK(unwired_map == std::vector<int>({ 4, 3 }));
+        CHECK(filament_map_mode(config) == int(fmmAutoForFlush));
+    }
 }
 
 TEST_CASE("filaments_sharing_a_toolhead lists the filaments of each toolhead that has several", "[lane_feeds]")

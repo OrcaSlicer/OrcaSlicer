@@ -1,6 +1,7 @@
 #include "LaneLayout.hpp"
 
 #include "GCode/ToolOrdering.hpp"
+#include "MachineTopology.hpp"
 #include "ParallelForFirstError.hpp"
 #include "Print.hpp"
 #include "PrintConfig.hpp"
@@ -11,6 +12,7 @@
 #include <cstddef>
 #include <functional>
 #include <math.h>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -306,9 +308,12 @@ std::optional<LaneLayoutAdvice> best_lane_layout(const FilamentSequenceOnToolhea
 
 std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
 {
-    const PrintConfig     &config         = print.config();
-    const std::vector<int> lane_toolheads = configured_lane_feeds(config);
-    if (lane_toolheads.empty() || config.print_sequence.value == PrintSequence::ByObject)
+    const PrintConfig &config = print.config();
+    if (!print.flushes_per_toolhead() || config.print_sequence.value == PrintSequence::ByObject)
+        return std::nullopt;
+    const std::shared_ptr<const MachineTopology> topology       = print.topology();
+    const std::vector<int>                       lane_toolheads = toolheads_of_lanes(topology->material_units, int(topology->tools.size()));
+    if (lane_toolheads.empty())
         return std::nullopt;
 
     const ToolOrdering &tool_ordering = print.get_tool_ordering();

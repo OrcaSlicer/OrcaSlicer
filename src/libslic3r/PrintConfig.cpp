@@ -247,15 +247,23 @@ std::vector<int> configured_lane_feeds(const ConfigBase &config)
 
 bool apply_lane_feeds(DynamicPrintConfig &config)
 {
+    const auto      *filament_diameter = config.option<ConfigOptionFloats>("filament_diameter");
+    const auto      *filament_map_opt  = config.option<ConfigOptionInts>("filament_map");
+    std::vector<int> filament_map      = filament_map_opt ? filament_map_opt->values : std::vector<int>();
+    filament_map.resize(filament_diameter ? filament_diameter->values.size() : 0, 1);
+    if (!apply_lane_feeds(config, filament_map))
+        return false;
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::move(filament_map);
+    return true;
+}
+
+bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map)
+{
     const std::vector<int> toolheads = configured_lane_feeds(config);
     if (toolheads.empty())
         return false;
 
-    const auto  *filament_diameter = config.option<ConfigOptionFloats>("filament_diameter");
-    const size_t filament_count    = filament_diameter ? filament_diameter->values.size() : 0;
-    auto        &filament_map      = config.option<ConfigOptionInts>("filament_map", true)->values;
-    filament_map.resize(filament_count, 1);
-    for (size_t slot = 0; slot < std::min(toolheads.size(), filament_count); ++slot)
+    for (size_t slot = 0; slot < std::min(toolheads.size(), filament_map.size()); ++slot)
         filament_map[slot] = toolheads[slot];
     config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
     return true;

@@ -9,6 +9,7 @@
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/LaneLayout.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
 #include "libslic3r/Point.hpp"
@@ -446,6 +447,15 @@ TEST_CASE("No lane layout advice without a configured lane_feeds", "[lane_feeds]
     Model model;
     slice_boxes_on_filaments(print, model, lane_printer_config(""), { 1, 2, 3 });
     CHECK_FALSE(print.lane_layout_advice());
+
+    // Nor with an AMS on each toolhead, as on a Bambu printer: each lane feeds a known toolhead, but nothing opts in.
+    DynamicPrintConfig ams_config = lane_printer_config("");
+    ams_config.set_deserialize_strict("extruder_ams_count", "4#1;4#1;4#1;4#1");
+    Print ams_print;
+    Model ams_model;
+    slice_boxes_on_filaments(ams_print, ams_model, ams_config, { 1, 2, 3 });
+    REQUIRE(ams_print.topology()->own_lanes(0) == 4);
+    CHECK_FALSE(ams_print.lane_layout_advice());
 }
 
 namespace {

@@ -433,9 +433,7 @@ DynamicPrintConfig PresetBundle::construct_full_config(
 
     // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
     // picks the extruder values of each filament.
-    const std::vector<int> filament_toolheads = configured_lane_feeds(out);
-    for (size_t slot = 0; slot < std::min(filament_toolheads.size(), filament_maps.size()); ++slot)
-        filament_maps[slot] = filament_toolheads[slot];
+    apply_lane_feeds(out, filament_maps);
     if (filament_volume_maps.size() != num_filaments) {
         filament_volume_maps.resize(num_filaments, nvtStandard);
     }
@@ -590,8 +588,6 @@ DynamicPrintConfig PresetBundle::construct_full_config(
     out.option<ConfigOptionString>("printer_settings_id", true)->value    = in_printer_preset.name;
     out.option<ConfigOptionStrings>("filament_ids", true)->values         = filament_ids;
     out.option<ConfigOptionInts>("filament_map", true)->values            = filament_maps;
-    if (!filament_toolheads.empty())
-        out.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
     out.option<ConfigOptionInts>("filament_volume_map", true)->values     = filament_volume_maps;
 
     auto add_if_some_non_empty = [&out](std::vector<std::string> &&values, const std::string &key) {
@@ -5894,9 +5890,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
 
     // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
     // picks the extruder values of each filament.
-    const std::vector<int> filament_toolheads = configured_lane_feeds(out);
-    for (size_t slot = 0; slot < std::min(filament_toolheads.size(), filament_maps.size()); ++slot)
-        filament_maps[slot] = filament_toolheads[slot];
+    apply_lane_feeds(out, filament_maps);
     if (filament_volume_maps.size() != num_filaments) {
         filament_volume_maps.resize(num_filaments, nvtStandard);
     }
@@ -6157,8 +6151,6 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     out.option<ConfigOptionString >("printer_settings_id",  true)->value  = this->printers.get_selected_preset_name();
     out.option<ConfigOptionStrings>("filament_ids", true)->values = filament_ids;
     out.option<ConfigOptionInts>("filament_map", true)->values = filament_maps;
-    if (!filament_toolheads.empty())
-        out.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
     // Serialize the collected "compatible_printers_condition" and "inherits" fields.
     // There will be 1 + num_exturders fields for "inherits" and 2 + num_extruders for "compatible_printers_condition" stored.
     // The vector will not be stored if all fields are empty strings.

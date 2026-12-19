@@ -2912,8 +2912,10 @@ std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
 // The parsed lane_feeds when it applies: more than one nozzle and not single extruder multi material.
 std::vector<int> configured_lane_feeds(const ConfigBase &config);
-// Writes the configured lane_feeds into filament_map (slots past the list keep their value) and selects
-// the manual filament map mode, as the lanes fix the toolhead of each filament. Returns whether it did.
+// Writes the configured lane_feeds of config into filament_map (slots past the list keep their value) and selects
+// the manual filament map mode in config, as the lanes fix the toolhead of each filament. Returns whether it did.
+bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map);
+// The same for the filament_map of config, sized to its filaments.
 bool apply_lane_feeds(DynamicPrintConfig &config);
 
 } // namespace Slic3r
