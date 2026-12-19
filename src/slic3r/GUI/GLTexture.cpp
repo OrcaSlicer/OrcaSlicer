@@ -533,6 +533,18 @@ bool GLTexture::generate_from_text_string(const std::string& text_str, wxFont &f
     return generate_from_text(text_str, font, background, foreground);
 }
 
+GLTexture::TextDimensions GLTexture::measure_text(const wxString& text, const wxFont& font)
+{
+    wxMemoryDC dc;
+    dc.SetFont(font);
+    wxCoord width, height;
+    dc.GetMultiLineTextExtent(text, &width, &height);
+    return {
+        wxSize(width, height),
+        wxSize(next_highest_power_of_2(uint32_t(width)), next_highest_power_of_2(uint32_t(height)))
+    };
+}
+
 bool GLTexture::generate_from_text(const std::string &text_str, wxFont &font, wxColor background, wxColor foreground)
 {
     if (text_str.empty())
@@ -541,30 +553,32 @@ bool GLTexture::generate_from_text(const std::string &text_str, wxFont &font, wx
         return false;
     }
 
-    wxString msg = from_u8(text_str);
-    wxMemoryDC memDC;
+    const wxString msg = from_u8(text_str);
+    return generate_from_text(msg, font, measure_text(msg, font), background, foreground);
+}
 
-    memDC.SetFont(font);
+bool GLTexture::generate_from_text(const wxString& text, const wxFont& font, const TextDimensions& dimensions, wxColor background, wxColor foreground)
+{
+    if (dimensions.texture.x <= 0 || dimensions.texture.y <= 0)
+        return false;
 
-    // calculates texture size
-    wxCoord w, h;
-    memDC.GetMultiLineTextExtent(msg, &w, &h);
-
-    m_original_width = (int)w;
-    m_original_height = (int)h;
-    m_width = (int)next_highest_power_of_2((uint32_t)w);
-    m_height = (int)next_highest_power_of_2((uint32_t)h);
+    m_original_width = dimensions.text.x;
+    m_original_height = dimensions.text.y;
+    m_width = dimensions.texture.x;
+    m_height = dimensions.texture.y;
 
     // generates bitmap
     wxBitmap bitmap(m_width, m_height);
 
+    wxMemoryDC memDC;
+    memDC.SetFont(font);
     memDC.SelectObject(bitmap);
     memDC.SetBackground(wxBrush(background));
     memDC.Clear();
 
     // draw message
     memDC.SetTextForeground(*wxWHITE);
-    memDC.DrawLabel(msg, wxRect(0, 0, m_original_width, m_original_height), wxALIGN_CENTER);
+    memDC.DrawLabel(text, wxRect(0, 0, m_original_width, m_original_height), wxALIGN_CENTER);
 
     memDC.SelectObject(wxNullBitmap);
 
