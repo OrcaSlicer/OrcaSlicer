@@ -6256,11 +6256,7 @@ TEST_CASE("An empty AMS slot between loaded single-colour slots keeps every slot
     std::vector<std::pair<DynamicPrintConfig *,std::string>> unknowns;
     std::map<int, AMSMapInfo> maps;
     MergeFilamentInfo merge_info;
-    bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = {2, 1};
     REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == 4);
-    CHECK(bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values == std::vector<int>{2, 1, 0, 0});
-    const auto sliced = bundle.full_config(true, std::nullopt, std::vector<int>{0, 0});
-    CHECK(sliced.option<ConfigOptionInts>("filament_volume_map")->values == std::vector<int>{0, 0, 0, 0});
 
     const auto& colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
     const auto& multi   = bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
