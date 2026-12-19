@@ -3,7 +3,7 @@
 #include "DevNozzleRack.h"
 #include "DevNozzleSystem.h"
 #include "DevUtil.h"
-#include "DevFilaSystem.h" // H3C_DATA_LAYER
+#include "DevFilaSystem.h"
 
 #include <cstdlib>
 #include <nlohmann/json.hpp>
@@ -537,7 +537,7 @@ void DevNozzleSystemParser::ParseV1_0(const nlohmann::json& nozzletype_json,
 
 void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* system)
 {
-    // H3C_DATA_LAYER: holder first, so the rack type is known before nozzle stat bits are decoded (as Studio does)
+    // holder first, so the rack type is known before nozzle stat bits are decoded (as Studio does)
     if (device_json.contains("holder"))
     {
         system->m_nozzle_rack->ParseRackInfo(device_json["holder"]);
@@ -619,7 +619,7 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_filament_clr = njon["color_m"].get<std::string>();
             }
 
-            // H3C_DATA_LAYER: fields ported from Bambu Studio DevNozzleSystemParser::ParseV2_0
+            // fields ported from Bambu Studio DevNozzleSystemParser::ParseV2_0
             if (njon.contains("addr_id") && njon["addr_id"].is_number_integer()) {
                 nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
                 if (hc_bits_opt.has_value()) {
@@ -674,7 +674,6 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
 
 }
 
-// H3C_DATA_LAYER ------------------------------------------------------------
 std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
 {
     for (const auto& [id, nozzle] : m_ext_nozzles) {

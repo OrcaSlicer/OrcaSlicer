@@ -83,7 +83,7 @@ static std::string get_humidity_level_img_path(int humidity_percent)
 
 }
 
-// H3C_P5B: Studio DevDryer (DevDryerMgr::FromAms) - an AMS with a dryable zone (AMS 3H on the H3C) reports
+// Studio DevDryer (DevDryerMgr::FromAms) - an AMS with a dryable zone (AMS 3H on the H3C) reports
 // its dryer's readings and state in that zone; other AMS keep the AMS-level values.
 static const DevAms::DevAmsZone* s_dry_zone(const DevAms* ams)
 {
@@ -144,7 +144,7 @@ static std::string get_dry_status_img_path(DevAmsType type, DevAms::DryStatus st
         case DevAmsType::N3F:
             img_name += "n3f";
             break;
-        case DevAmsType::ZMULTI_A: // H3C_P5B: Studio dev_ams_dry_ctr_zmulti_a_*
+        case DevAmsType::ZMULTI_A: // Studio dev_ams_dry_ctr_zmulti_a_*
             img_name += "zmulti_a";
             break;
         default:
@@ -827,7 +827,7 @@ void AMSDryCtrWin::start_sending_drying_command()
 
     fila_system->CtrlAmsStartDryingHour(std::stoi(m_ams_info.m_ams_id), m_tray_ids[tray_index].filament_type,
         temperature, time, m_rotate_spool_toggle->GetValue(), cooling_temp, false,
-        s_dry_zone_id(fila_system->GetAmsById(m_ams_info.m_ams_id))); // H3C_P5B: AMS 3H dries its dryable zone
+        s_dry_zone_id(fila_system->GetAmsById(m_ams_info.m_ams_id))); // AMS 3H dries its dryable zone
 
     m_dry_setting.m_filament_names[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_name;
     m_dry_setting.m_filament_type[m_ams_info.m_ams_id] = m_tray_ids[tray_index].filament_type;
@@ -1173,7 +1173,7 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
     static const AmsTempLimit ams_limits[] = {
         { DevAmsType::N3F, 45, 65, "AMS2" },
         { DevAmsType::N3S, 45, 85, "AMS-S" },
-        { DevAmsType::ZMULTI_A, 45, 85, "AMS 3H" } // H3C_P5B: Studio s_ams_dryer_specs
+        { DevAmsType::ZMULTI_A, 45, 85, "AMS 3H" } // Studio s_ams_dryer_specs
     };
 
     for (const auto& lim : ams_limits) {
@@ -1428,7 +1428,7 @@ int AMSDryCtrWin::update_ams_change(DevAms* dev_ams)
     m_ams_info.m_ams_id = dev_ams->GetAmsId();
     if (dev_ams->GetAmsType() == DevAmsType::N3F) {
         m_temperature_input->SetHint("45-65" + wxString::FromUTF8(u8"\u2103" /* °C */));
-    } else if (dev_ams->GetAmsType() == DevAmsType::N3S || dev_ams->GetAmsType() == DevAmsType::ZMULTI_A) { // H3C_P5B
+    } else if (dev_ams->GetAmsType() == DevAmsType::N3S || dev_ams->GetAmsType() == DevAmsType::ZMULTI_A) {
         m_temperature_input->SetHint("45-85" + wxString::FromUTF8(u8"\u2103" /* °C */));
     }
 

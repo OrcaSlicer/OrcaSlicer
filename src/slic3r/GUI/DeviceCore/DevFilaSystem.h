@@ -259,7 +259,7 @@ public:
     int   GetHumidityLevel() const { return m_humidity_level; }
     int   GetHumidityPercent() const { return m_humidity_percent; }
 
-    bool  SupportDrying() const { // H3C_P5B: Studio DevAms::SupportDrying - a rack AMS dries when one of its zones can
+    bool  SupportDrying() const { // Studio DevAms::SupportDrying - a rack AMS dries when one of its zones can
         if (m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S) return true;
         if (m_ams_type == DevAmsType::ZMULTI_A || m_ams_type == DevAmsType::ZMULTI_B) {
             for (const auto& kv : m_zones) { if (kv.second.SupportDrying()) return true; }
@@ -279,7 +279,7 @@ public:
 
     bool AmsIsDrying();
 
-    // H3C_DATA_LAYER: per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
+    // per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
     struct DevAmsZone
     {
         int zone_id = -1;
@@ -331,7 +331,7 @@ private:
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
 
-    std::map<int, DevAmsZone> m_zones; // H3C_DATA_LAYER
+    std::map<int, DevAmsZone> m_zones;
 };
 
 /**
@@ -418,7 +418,7 @@ public:
 
     // crtl
     int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false,
-                                std::optional<int> zone_id = std::nullopt) const; // H3C_P5B zone_id (Studio DevDryer::FillCommandTarget)
+                                std::optional<int> zone_id = std::nullopt) const; // zone_id (Studio DevDryer::FillCommandTarget)
     int  CtrlAmsStopDrying(int ams_id) const;
 
 public:

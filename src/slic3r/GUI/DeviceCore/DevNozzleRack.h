@@ -73,7 +73,6 @@ public:
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
 
-    // H3C_DATA_LAYER
     int      GetTotalRackNozzleCount() const; // 6 for A/B rack, one per external spool for a direct-connected rack
 
     DevNozzle GetNozzle(int idx) const;
