@@ -1,6 +1,8 @@
 #include "libslic3r/PathTracer.hpp"
 #include "libslic3r/Point.hpp"
 
+#include <Eigen/Core>
+
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_approx.hpp>
 #include <catch2/generators/catch_generators.hpp>
