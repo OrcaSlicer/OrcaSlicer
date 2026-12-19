@@ -17396,21 +17396,29 @@ msgstr "Šis atskiras nustatymas valdo perimetrų, kurių spindulys <= small_per
 msgid "Small perimeters threshold"
 msgstr "Mažų perimetrų riba"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Nustato mažų perimetrų ilgio arba spindulio ribą. Numatytoji reikšmė – 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Nustato, kurios sienelės laikomos mažais perimetrais. Uždaras sienelės kontūras spausdinamas greičiu „Mažos trajektorijos (Small perimeters)“, jei jis nėra ilgesnis už šio spindulio apskritimo ilgį (2π × ši reikšmė). Pavyzdžiui, 1 mm apima apvalius kontūrus, kurių skersmuo iki 2 mm. Nustatykite 0, kad išjungtumėte."
 
 msgid "Small support perimeters"
 msgstr "Maži atramų perimetrai"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Tas pats, kas „Mažos trajektorijos (Small perimeters)“, bet skirta atramoms. Šis atskiras nustatymas turės įtakos atramų greičiui tose vietose, kurios yra <= `small_support_perimeter_threshold`. Jei išreikšta procentais (pavyzdžiui: 80 %), bus skaičiuojama nuo aukščiau nustatyto atramų arba atramų sąsajos greičio."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Tas pats, kas „Mažos trajektorijos (Small perimeters)“, bet skirta atramoms. Šis atskiras nustatymas taikomas atramų ir atramų sąsajos ekstruzijoms, kurias „Mažo atramų perimetro ribos“ laiko mažomis, todėl, kai ši riba yra 0 (numatytoji reikšmė), jis neturi jokio poveikio. Jei išreikšta procentais (pavyzdžiui: 80 %), bus skaičiuojama nuo aukščiau nustatyto atramų arba atramų sąsajos greičio.\n"
+"\n"
+"Gautą greitį riboja gijos „Maksimalus tūrinis greitis“."
 
 msgid "Small support perimeters threshold"
 msgstr "Mažo atramų perimetro ribos"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Nustatoma mažo atramų perimetro ilgio riba. Numatytoji riba yra 0 mm"
+# AI Translated
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Nustato, kurios atramų linijos laikomos mažomis. Atramų linija ar kontūras spausdinamas greičiu „Maži atramų perimetrai“, jei jis nėra ilgesnis už šio spindulio apskritimo ilgį (2π × ši reikšmė). Pavyzdžiui, 1 mm apima linijas iki 6,28 mm ilgio. Nustatykite 0, kad išjungtumėte."
 
 msgid "Walls printing order"
 msgstr "Sienelių spausdinimo eiliškumas"

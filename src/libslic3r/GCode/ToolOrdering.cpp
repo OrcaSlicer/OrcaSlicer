@@ -12,6 +12,7 @@
 #include "GCode/ToolOrderUtils.hpp"
 #include "FilamentGroupUtils.hpp"
 #include "MultiNozzleUtils.hpp"
+#include "MachineTopology.hpp"
 #include "FilamentMixer.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -105,10 +106,11 @@ bool check_filament_printable_after_group(const std::vector<unsigned int> &used_
         std::string filament_type = print_config->filament_type.get_at(filament_id);
         int printable_status = print_config->filament_printable.get_at(filament_id);
         int extruder_idx = filament_maps[filament_id];
-        if (!(printable_status >> extruder_idx & 1)) {
-            std::string error_msg = extruder_idx == 0 ?
-                                        Slic3r::format(_L("Grouping error: %1% cannot be placed in the left nozzle"), filament_type) :
-                                        Slic3r::format(_L("Grouping error: %1% cannot be placed in the right nozzle"), filament_type);
+        if (!filament_printable_on_extruder(printable_status, extruder_idx)) {
+            std::string error_msg = extruder_idx == 0 ? Slic3r::format(_L("Grouping error: %1% cannot be placed in the left nozzle"), filament_type) :
+                                    extruder_idx == 1 ? Slic3r::format(_L("Grouping error: %1% cannot be placed in the right nozzle"), filament_type) :
+                                                        // TRN %1% is a filament type, %2% the extruder number counted from 1.
+                                                        Slic3r::format(_L("Grouping error: %1% cannot be placed on extruder %2%"), filament_type, extruder_idx + 1);
             throw Slic3r::RuntimeError(error_msg);
         }
     }
@@ -1549,26 +1551,51 @@ static std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_
     return nozzle_flush_mtx;
 }
 
-// Per-extruder physical nozzle groups.
-// Orca: bounds-guards the nozzle_volume_type / extruder_max_nozzle_count arrays, which may be
-// shorter than the extruder count on some profiles.
-static std::vector<MultiNozzleUtils::NozzleGroupInfo> build_nozzle_groups(const PrintConfig& print_config, size_t extruder_nums)
+// Groups each tool's nozzles into runs of the same diameter and flow type, or uses the nozzles the printer
+// reports installed on the tool (extruder_nozzle_stats) when it reports any.
+// full_config supplies default_nozzle_volume_type, which is not a static PrintConfig member.
+static std::vector<MultiNozzleUtils::NozzleGroupInfo> build_nozzle_groups(const MachineTopology& topology, const PrintConfig& print_config, const ConfigBase& full_config)
 {
     std::vector<MultiNozzleUtils::NozzleGroupInfo> nozzle_groups;
     auto extruder_nozzle_counts = get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values);
-    const auto& nozzle_volume_types = print_config.nozzle_volume_type.values;
-    for (size_t idx = 0; idx < extruder_nums; ++idx) {
-        std::string diameter = format_diameter_to_str(print_config.nozzle_diameter.values[idx]);
-        NozzleVolumeType vt = idx < nozzle_volume_types.size() ? NozzleVolumeType(nozzle_volume_types[idx]) : nvtStandard;
-        int max_count = idx < print_config.extruder_max_nozzle_count.values.size() ? print_config.extruder_max_nozzle_count.values[idx] : 1;
+    for (size_t idx = 0; idx < topology.tools.size(); ++idx) {
+        std::vector<std::pair<const MachineTopology::Nozzle*, int>> kinds;
+        for (const MachineTopology::Nozzle& nozzle : topology.nozzles) {
+            if (nozzle.tool != int(idx))
+                continue;
+            if (!kinds.empty() && kinds.back().first->diameter == nozzle.diameter && kinds.back().first->flow_type == nozzle.flow_type)
+                ++kinds.back().second;
+            else
+                kinds.emplace_back(&nozzle, 1);
+        }
+        if (kinds.empty())
+            continue;
         if (idx >= extruder_nozzle_counts.size() || extruder_nozzle_counts[idx].empty()) {
-            nozzle_groups.emplace_back(diameter, vt, (int)idx, max_count);
+            // No rack synced or set: use the printer's per-slot defaults when they differ by slot (H3C: eight
+            // Standard hotends and one TPU285), so each filament can only land on a hotend that prints it.
+            // A profile with one default per extruder keeps the topology's nozzles.
+            const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(full_config, int(idx));
+            const bool mixed = !slots.empty() && int(slots.size()) == topology.tools[idx].nozzle_positions &&
+                std::any_of(slots.begin(), slots.end(), [&slots](NozzleVolumeType t) { return t != slots.front(); });
+            if (mixed) {
+                const std::string diameter = format_diameter_to_str(kinds.front().first->diameter);
+                std::map<NozzleVolumeType, int> counts;
+                for (NozzleVolumeType t : slots)
+                    ++counts[t];
+                for (const auto& [volume_type, count] : counts)
+                    nozzle_groups.emplace_back(diameter, volume_type, int(idx), count);
+            } else {
+                for (const auto& [nozzle, count] : kinds)
+                    nozzle_groups.emplace_back(format_diameter_to_str(nozzle->diameter), nozzle->flow_type, int(idx), count);
+            }
         } else {
+            std::string diameter = format_diameter_to_str(kinds.front().first->diameter);
+            NozzleVolumeType vt = kinds.front().first->flow_type;
             if (vt == nvtHybrid) {
                 for (auto& [volume_type, count] : extruder_nozzle_counts[idx])
-                    nozzle_groups.emplace_back(diameter, volume_type, (int)idx, count);
+                    nozzle_groups.emplace_back(diameter, volume_type, int(idx), count);
             } else {
-                nozzle_groups.emplace_back(diameter, vt, (int)idx, extruder_nozzle_counts[idx][vt]);
+                nozzle_groups.emplace_back(diameter, vt, int(idx), extruder_nozzle_counts[idx][vt]);
             }
         }
     }
@@ -1619,36 +1646,29 @@ static FilamentGroupContext build_filament_group_context(
     FilamentGroupContext context;
 
     const auto&  print_config  = print->config();
+    const std::shared_ptr<const MachineTopology> topology_ptr = print->topology();
+    const MachineTopology&                       topology     = *topology_ptr;
     const size_t filament_nums = print_config.filament_colour.values.size();
-    const size_t extruder_nums = print_config.nozzle_diameter.values.size();
-    bool         has_multiple_nozzle = std::any_of(print_config.extruder_max_nozzle_count.values.begin(), print_config.extruder_max_nozzle_count.values.end(),
-                                                   [](int v) { return v > 1; });
+    const size_t extruder_nums = topology.tools.size();
+    bool         has_multiple_nozzle = topology.has_nozzle_rack();
 
     auto nozzle_flush_mtx = prepare_flush_matrices(print_config);
-    auto nozzle_groups    = build_nozzle_groups(print_config, extruder_nums);
+    auto nozzle_groups    = build_nozzle_groups(topology, print_config, print->full_print_config());
 
     std::vector<std::set<int>> ext_unprintable_filaments;
-    collect_unprintable_limits(physical_unprintables, geometric_unprintables, ext_unprintable_filaments);
+    collect_unprintable_limits(physical_unprintables, geometric_unprintables, extruder_nums, ext_unprintable_filaments);
 
     bool ignore_ext_filament = false;
-    auto extruder_ams_counts = get_extruder_ams_count(print_config.extruder_ams_count.values);
-    std::vector<int> group_size = calc_max_group_size(extruder_ams_counts, ignore_ext_filament);
-
     // The GUI sets has_filament_switcher in the project config, which the static PrintConfig lacks.
     const bool has_filament_switcher = cfg_bool(print->full_print_config(), "has_filament_switcher", false);
-    // When a filament switcher is connected, disable the AMS capacity limit for grouping.
-    if (has_filament_switcher) {
-        int total_filaments = (int)filament_nums;
-        for (auto& s : group_size)
-            s = std::max(s, total_filaments);
-    }
+    std::vector<int> group_size = print->reports_capabilities() ? reported_tool_capacities(topology) :
+                                                                  bambu_tool_capacities(topology, has_filament_switcher, int(filament_nums));
 
     std::vector<bool> prefer_non_model_filament(extruder_nums, false);
     for (size_t idx = 0; idx < extruder_nums; ++idx)
-        if (idx < print_config.extruder_type.values.size())
-            prefer_non_model_filament[idx] = (print_config.extruder_type.values[idx] == ExtruderType::etBowden);
+        prefer_non_model_filament[idx] = topology.tools[idx].bowden;
 
-    auto machine_filament_info = build_machine_filaments(print->get_extruder_filament_info(), extruder_ams_counts, ignore_ext_filament);
+    auto machine_filament_info = build_machine_filaments(print->get_extruder_filament_info(), extruder_nums, ignore_ext_filament);
 
     // The grouping code walks filament_ids and indexes filament_info by the same position.
     std::vector<std::string> filament_ids = print_config.filament_ids.values;
@@ -1671,6 +1691,8 @@ static FilamentGroupContext build_filament_group_context(
         info.color      = print_config.filament_colour.get_at(idx);
         info.type       = print_config.filament_type.get_at(idx);
         info.is_support = print_config.filament_is_support.get_at(idx);
+        if (idx < print_config.filament_diameter.size())
+            info.diameter = float(print_config.filament_diameter.get_at(idx));
         info.usage_type = usage_types[idx];
         context.model_info.filament_info.emplace_back(std::move(info));
     }
@@ -1689,7 +1711,7 @@ static FilamentGroupContext build_filament_group_context(
 
     context.machine_info.machine_filament_info    = machine_filament_info;
     context.machine_info.max_group_size           = std::move(group_size);
-    context.machine_info.master_extruder_id       = print_config.master_extruder_id.value - 1;
+    context.machine_info.master_extruder_id       = topology.master_tool;
     context.machine_info.prefer_non_model_filament = prefer_non_model_filament;
 
     context.group_info.total_filament_num  = (int)(filament_nums);
@@ -1711,7 +1733,30 @@ static FilamentGroupContext build_filament_group_context(
     else
         context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));
 
-    context.nozzle_info.nozzle_list          = build_nozzle_list(nozzle_groups);
+    // Prefer the per-slot rack (type and diameter per physical slot) when a project or printer sync
+    // provided it; otherwise the per-type groups above.
+    {
+        std::vector<MultiNozzleUtils::NozzleInfo> per_slot = MultiNozzleUtils::build_nozzle_list_from_extruder_nozzles(print_config);
+        context.nozzle_info.nozzle_list = per_slot.empty() ? build_nozzle_list(nozzle_groups) : std::move(per_slot);
+    }
+
+    // Multi nozzle diameter mode keeps every nozzle and restricts each filament to its chosen
+    // diameter in the solver. With the mode off only nozzles of the printer's diameter are usable.
+    const bool multi_diameter_mode = multi_nozzle_diameter_mode_enabled(print->full_print_config());
+    {
+        const std::vector<double>& extruder_diameters = print_config.nozzle_diameter.values;
+        for (MultiNozzleUtils::NozzleInfo& nozzle : context.nozzle_info.nozzle_list) {
+            if (multi_diameter_mode)
+                continue;
+            const int ext = nozzle.extruder_id >= 0 && nozzle.extruder_id < (int)extruder_diameters.size() ? nozzle.extruder_id : 0;
+            if (!extruder_diameters.empty() && nozzle.diameter != format_diameter_to_str(extruder_diameters[ext]))
+                nozzle.installed = false;
+        }
+    }
+    if (multi_diameter_mode)
+        context.model_info.selected_nozzle_diameters = print_config.filament_diameter_map.values;
+    context.model_info.selected_nozzle_diameters.resize(filament_nums);
+
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
 
     if (context.nozzle_info.nozzle_list.empty())
@@ -1735,10 +1780,10 @@ static FilamentGroupContext build_filament_group_context(
             }
         }
         for (auto fil_id : used_filaments) {
-            if (ext_unprintable_filaments_with_volume[0].count(fil_id) && ext_unprintable_filaments_with_volume[1].count(fil_id)) {
-                ext_unprintable_filaments_with_volume[0].erase(fil_id);
-                ext_unprintable_filaments_with_volume[1].erase(fil_id);
-            }
+            auto& limits = ext_unprintable_filaments_with_volume;
+            if (std::all_of(limits.begin(), limits.end(), [fil_id](const std::set<int>& s) { return s.count(fil_id) > 0; }))
+                for (auto& s : limits)
+                    s.erase(fil_id);
         }
         context.model_info.unprintable_filaments = ext_unprintable_filaments_with_volume;
     }
@@ -1746,10 +1791,10 @@ static FilamentGroupContext build_filament_group_context(
     return context;
 }
 
-// Orca: the master-extruder preference for flush-mode grouping on two-extruder machines. It keeps a
-// light-filament print on the master extruder, which the engine's own in-enum penalty is too weak to
-// do against a non-zero right-extruder self-flush term in the flush matrix (that term pulls a lone
-// filament onto the non-master extruder). It lives in this slicing wrapper, not in the FilamentGroup
+// Orca: the master-extruder preference for flush-mode grouping. It keeps a light-filament print on the
+// master extruder, which the engine's own in-enum penalty is too weak to do against a non-zero
+// right-extruder self-flush term in the flush matrix (that term pulls a lone filament onto the
+// non-master extruder). It lives in this slicing wrapper, not in the FilamentGroup
 // engine, so the engine and its golden tests stay comparable with BambuStudio's. It only breaks ties
 // against the filaments loaded in the printer: get_recommended_filament_maps keeps the engine's
 // grouping when that matches them better.
@@ -1759,8 +1804,7 @@ static bool can_swap_extruder_groups(int extruder_id_0, const std::set<int>& gro
     std::vector<std::set<int>> extruder_unprintables(2);
     {
         std::vector<std::set<int>> unprintable_filaments = ctx.model_info.unprintable_filaments;
-        if (unprintable_filaments.size() > 1)
-            remove_intersection(unprintable_filaments[0], unprintable_filaments[1]);
+        remove_shared(unprintable_filaments);
         std::map<int, std::vector<int>> unplaceable_limits;
         for (int group_id : {extruder_id_0, extruder_id_1})
             if (group_id >= 0 && group_id < (int)unprintable_filaments.size())
@@ -1783,28 +1827,31 @@ static bool can_swap_extruder_groups(int extruder_id_0, const std::set<int>& gro
     return true;
 }
 
-// Balance a filament->nozzle map toward the master extruder (2-extruder machines only). If the
-// non-master extruder holds strictly more used filaments than the master and the swap is valid, move
-// each group's filaments onto nozzles of the opposite extruder. The exact nozzle within an extruder
-// does not affect static g-code (which emits H-1), so re-nozzling round-robin is byte-safe.
+// Balance a filament->nozzle map toward the master extruder. If the other extruder with the most used
+// filaments (the first on a tie) holds strictly more than the master and the swap is valid, swap the
+// extruders of the two groups. The exact nozzle within an extruder does not affect static g-code (which
+// emits H-1), so re-nozzling round-robin is byte-safe.
 static std::vector<int> apply_master_extruder_preference(const FilamentGroupContext& ctx, const std::vector<unsigned int>& used_filaments, std::vector<int> nozzle_ret)
 {
     const auto& extruder_nozzle_list = ctx.nozzle_info.extruder_nozzle_list;
     int master = ctx.machine_info.master_extruder_id;
-    if (extruder_nozzle_list.size() != 2 || master < 0 || master > 1) return nozzle_ret;
-    int other = 1 - master;
-    if (extruder_nozzle_list.count(master) == 0 || extruder_nozzle_list.count(other) == 0) return nozzle_ret;
+    if (extruder_nozzle_list.size() < 2 || extruder_nozzle_list.count(master) == 0) return nozzle_ret;
     auto ext_of_nozzle = [&](int nid) -> int {
         return (nid >= 0 && nid < (int)ctx.nozzle_info.nozzle_list.size()) ? ctx.nozzle_info.nozzle_list[nid].extruder_id : -1;
     };
-    std::set<int> group_master, group_other;
+    std::map<int, std::set<int>> groups;
     for (auto fu : used_filaments) {
         int f = (int)fu;
         if (f >= (int)nozzle_ret.size()) continue;
         int e = ext_of_nozzle(nozzle_ret[f]);
-        if (e == master) group_master.insert(f);
-        else if (e == other) group_other.insert(f);
+        if (extruder_nozzle_list.count(e) > 0) groups[e].insert(f);
     }
+    int other = -1;
+    for (const auto& [extruder_id, nozzles] : extruder_nozzle_list)
+        if (extruder_id != master && (other < 0 || groups[extruder_id].size() > groups[other].size()))
+            other = extruder_id;
+    const std::set<int>& group_master = groups[master];
+    const std::set<int>& group_other  = groups[other];
     // Never swaps a support-only filament off a Bowden extruder.
     auto holds_preferred_support = [&ctx](int extruder_id, const std::set<int>& group) {
         const auto& prefers_support = ctx.machine_info.prefer_non_model_filament;
@@ -1843,8 +1890,7 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     size_t       filament_nums = print_config.filament_colour.values.size();
     size_t       extruder_nums = print_config.nozzle_diameter.values.size();
     auto         used_filaments = collect_sorted_used_filaments(layer_filaments);
-    bool         has_multiple_nozzle = std::any_of(print_config.extruder_max_nozzle_count.values.begin(), print_config.extruder_max_nozzle_count.values.end(),
-                                                   [](int v) { return v > 1; });
+    bool         has_multiple_nozzle = print->topology()->has_nozzle_rack();
     bool         has_multiple_extruder = extruder_nums > 1;
 
     auto nozzle_list = build_default_nozzle_list(print_config, extruder_nums);
@@ -1879,8 +1925,8 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
     int              master_extruder_id = print_config.master_extruder_id.value - 1;
     std::vector<int> ret(filament_nums, master_extruder_id);
 
-    // Non-BBL multi-extruder printers do not support filament grouping: filament id == extruder id.
-    if (has_multiple_extruder && !print->is_BBL_printer()) {
+    // Where filament_map does not assign the extruders, filament n prints on extruder n.
+    if (has_multiple_extruder && !print->filament_map_assigns_tools()) {
         for (size_t i = 0; i < filament_nums && i < extruder_nums; i++)
             ret[i] = (int)i;
         auto result_opt = LayeredNozzleGroupResult::create(ret, nozzle_list, used_filaments);
@@ -1911,13 +1957,34 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         } else if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch) {
             ret = calc_filament_group_for_match_multi_nozzle(context);
         } else {
-            // TPU: keep the dedicated TPU split for single-nozzle-per-extruder printers.
+            // On single-nozzle extruders TPU prints alone on the master, and the engine spreads the rest over
+            // the other extruders when there is more than one.
             auto tpu_filaments = get_filament_by_type(used_filaments, &print_config, "TPU");
-            if (!has_multiple_nozzle && !tpu_filaments.empty()) {
-                ret = std::vector<int>(context.group_info.total_filament_num, context.machine_info.master_extruder_id);
+            const bool split_tpu = !has_multiple_nozzle && !tpu_filaments.empty();
+            const int  master    = context.machine_info.master_extruder_id;
+            if (split_tpu && extruder_nums == 2) {
+                ret = std::vector<int>(context.group_info.total_filament_num, master);
                 for (size_t fidx = 0; fidx < (size_t)context.group_info.total_filament_num; ++fidx)
-                    ret[fidx] = tpu_filaments.count((int)fidx) ? context.machine_info.master_extruder_id : (1 - context.machine_info.master_extruder_id);
+                    ret[fidx] = tpu_filaments.count((int)fidx) ? master : (1 - master);
             } else {
+                if (split_tpu) {
+                    // A filament whose own limits would leave it no extruder after the pin is not pinned.
+                    auto& unprintables = context.model_info.unprintable_filaments;
+                    for (auto f : used_filaments) {
+                        const bool       tpu     = tpu_filaments.count((int)f) > 0;
+                        bool             allowed = false;
+                        std::vector<int> pinned_off;
+                        for (int eid = 0; eid < (int)unprintables.size(); ++eid) {
+                            if ((eid == master) != tpu)
+                                pinned_off.emplace_back(eid);
+                            else if (unprintables[eid].count((int)f) == 0)
+                                allowed = true;
+                        }
+                        if (allowed)
+                            for (int eid : pinned_off)
+                                unprintables[eid].insert((int)f);
+                    }
+                }
                 FilamentGroup fg(context);
                 if (!has_multiple_nozzle)
                     fg.get_custom_seq = get_custom_seq;
@@ -2959,7 +3026,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
         std::vector<float> flush_matrix(cast<float>(get_flush_volumes_matrix(print_config->flush_volumes_matrix.values, nozzle_id, nozzle_nums)));
         std::vector<std::vector<float>> wipe_volumes;
         // A single extruder multi-material printer flushes these volumes at each change, in the prime tower or by the firmware from the flush length.
-        if (print_config->single_extruder_multi_material || wipe_tower_type == WipeTowerType::Type1) {
+        if (print_config->single_extruder_multi_material || wipe_tower_type == WipeTowerType::Type1 || m_print->flushes_per_toolhead()) {
             for (unsigned int i = 0; i < number_of_extruders; ++i)
                 wipe_volumes.push_back(std::vector<float>(flush_matrix.begin() + i * number_of_extruders, flush_matrix.begin() + (i + 1) * number_of_extruders));
         } else {
@@ -3175,7 +3242,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
         }
         std::transform(filament_maps.begin(), filament_maps.end(), filament_maps.begin(), [](int value) { return value - 1; });
 
-        if (m_print->is_BBL_printer())
+        if (m_print->filament_map_assigns_tools())
         check_filament_printable_after_group(used_filaments, filament_maps, print_config);
     }
     else {
@@ -3198,12 +3265,21 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     for (auto& item : maps_without_group)
         item = 0;
 
+    // A toolhead that flushes when it changes between its own filaments orders the filaments it prints, but only
+    // when every used filament has a nozzle, as the reorder drops a filament without one from its layer.
+    const bool orders_by_toolhead = !dynamic_reorder && m_print->flushes_per_toolhead() &&
+                                    std::all_of(used_filaments.begin(), used_filaments.end(), [&grouping_result](unsigned int filament) {
+                                        return grouping_result.get_nozzle_for_filament(int(filament), -1).has_value();
+                                    });
+
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
-    if (!dynamic_reorder) {
+    if (orders_by_toolhead) {
+        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq, &filament_sequences);
+    } else if (!dynamic_reorder) {
         reorder_filaments_for_minimum_flush_volume(
             filament_lists,
-            m_print->is_BBL_printer() ? filament_maps : maps_without_group, // non-bbl printers do not support filament group yet
+            m_print->filament_map_assigns_tools() ? filament_maps : maps_without_group, // otherwise all filaments are ordered as one group
             layer_filaments,
             nozzle_flush_mtx,
             get_custom_seq,
