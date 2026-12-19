@@ -1473,6 +1473,12 @@ bool MoonrakerPrinterAgent::fetch_device_info(const std::string&           base_
     info.dev_name         = result.value("machine_name", result.value("hostname", ""));
     info.version          = result.value("moonraker_version", "");
     info.klippy_state     = result.value("klippy_state", "");
+    if (result.contains("components") && result["components"].is_array()) {
+        for (const auto& component : result["components"]) {
+            if (component.is_string())
+                info.components.insert(component.get<std::string>());
+        }
+    }
 
     return true;
 }
@@ -1578,14 +1584,14 @@ bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std
     return true;
 }
 
-bool MoonrakerPrinterAgent::fetch_object_list(const std::string&     base_url,
-                                              const std::string&     api_key,
-                                              std::set<std::string>& objects,
-                                              std::string&           error) const
+bool MoonrakerPrinterAgent::fetch_object_list(const std::string&           base_url,
+                                              const std::string&           api_key,
+                                              std::set<std::string>&       objects,
+                                              std::string&                 error,
+                                              const std::function<bool()>& cancelled) const
 {
     nlohmann::json json;
-    // Gives up once the status stream, the only caller, stops
-    if (!get_json(join_url(base_url, "/printer/objects/list"), api_key, [this] { return ws_stop.load(); }, json, error)) {
+    if (!get_json(join_url(base_url, "/printer/objects/list"), api_key, cancelled, json, error)) {
         return false;
     }
 
@@ -1936,7 +1942,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, std::string ba
             std::set<std::string> subscribe_objects = {"print_stats", "virtual_sdcard"};
             std::set<std::string> available_objects;
             std::string           list_error;
-            if (fetch_object_list(base_url, api_key, available_objects, list_error)) {
+            if (fetch_object_list(base_url, api_key, available_objects, list_error, [this] { return ws_stop.load(); })) {
                 {
                     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
                     this->available_objects = std::move(available_objects);
@@ -2100,6 +2106,9 @@ void MoonrakerPrinterAgent::handle_ws_message(const std::string& dev_id, const s
             update_status_cache(json["params"][0]);
             updated = true;
             // Note: is_critical stays false for regular status updates (telemetry)
+        } else if (method == "notify_proc_stat_update" && json.contains("params") && json["params"].is_array() && !json["params"].empty() &&
+                   json["params"][0].is_object()) {
+            on_proc_stats(json["params"][0]);
         } else if (method == "notify_klippy_ready") {
             nlohmann::json updates;
             updates["print_stats"]["state"] = "standby";
@@ -2383,6 +2392,8 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     const auto now_ms = static_cast<uint64_t>(
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count());
     payload["t_utc"] = now_ms;
+
+    add_print_capabilities(payload["print"]);
 
     return payload;
 }
