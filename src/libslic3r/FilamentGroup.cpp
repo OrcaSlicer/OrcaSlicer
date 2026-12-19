@@ -4,6 +4,7 @@
 #include "FlushVolPredictor.hpp"
 #include "MultiNozzleUtils.hpp"
 #include "PrintConfig.hpp"
+#include "Exception.hpp"
 #include "libslic3r.h"
 #include <queue>
 #include <cstdint>

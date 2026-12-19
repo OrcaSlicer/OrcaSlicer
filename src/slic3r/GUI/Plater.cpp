@@ -11,6 +11,7 @@
 
 #include <boost/assert/source_location.hpp>
 #include <boost/optional/optional.hpp>
+#include <cctype>
 #include <cmath>
 #include <boost/algorithm/string/join.hpp>
 #include <cassert>
@@ -185,6 +186,7 @@
 #include "libslic3r/SLA/ReprojectPointsOnMesh.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
