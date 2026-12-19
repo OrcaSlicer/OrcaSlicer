@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Flashforge Device</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main class="shell">
+    <header class="header">
+      <div class="header-left">
+        <h1 id="printer-name" class="t1">Connecting…</h1>
+        <p id="printer-meta" class="t3"></p>
+      </div>
+      <div class="header-right">
+        <div id="status-badge" class="badge badge-warn" role="status">
+          <span class="badge-dot" aria-hidden="true"></span>
+          <span id="status-badge-text">Connecting</span>
+        </div>
+        <span id="updated" class="t3">Updated —</span>
+        <button type="button" id="btn-refresh" class="btn btn-icon" title="Refresh" aria-label="Refresh">⟳</button>
+      </div>
+    </header>
+
+    <section class="card card-job" aria-labelledby="job-title">
+      <div class="card-head">
+        <h2 id="job-title" class="card-title">Current job</h2>
+      </div>
+      <div class="job-grid">
+        <div class="camera-pane">
+          <div id="camera-wrap" class="camera-frame" title="">
+            <div id="camera-placeholder" class="camera-placeholder">
+              <span id="camera-placeholder-text" class="t2">Camera off</span>
+            </div>
+            <img id="camera" class="camera-img" alt="Printer camera" />
+            <div class="camera-toggles">
+              <label class="switch">
+                <input type="checkbox" id="toggle-camera" />
+                <span class="switch-ui" aria-hidden="true"></span>
+                <span class="switch-label">Camera</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="job-info">
+          <div class="job-main">
+          <div id="job-active" class="job-active hidden">
+            <div class="job-head">
+              <div class="job-thumb"><img id="job-thumb" alt="" /></div>
+              <div class="job-head-text">
+                <p id="job-filename" class="t2 job-filename" title="">—</p>
+                <div class="job-status-row">
+                  <p id="job-status" class="t3">—</p>
+                  <span id="progress-value" class="t1 nums">0&nbsp;%</span>
+                </div>
+              </div>
+            </div>
+            <div class="progress-bar" aria-hidden="true">
+              <div id="progress-bar" class="progress-fill"></div>
+            </div>
+          </div>
+
+          <div id="job-idle" class="job-idle">
+            <p class="t2">No active print</p>
+            <p class="t3">Select a file below to start.</p>
+          </div>
+
+          <div class="setpoints" role="group" aria-label="Setpoints">
+            <div class="setpoint" data-sp="nozzle">
+              <div class="sp-head">
+                <span class="sp-label">Nozzle</span>
+                <span class="sp-state t3" id="nozzle-state">Off</span>
+              </div>
+              <div class="sp-controls">
+                <div class="sp-gauge" id="gauge-nozzle">
+                  <div class="sp-gauge-track">
+                    <div class="sp-gauge-fill" id="gauge-nozzle-fill"></div>
+                    <div class="sp-gauge-marker" id="gauge-nozzle-marker"></div>
+                    <div class="sp-gauge-preview" id="gauge-nozzle-preview"></div>
+                  </div>
+                </div>
+                <span class="sp-actual t1 nums" id="nozzle-temp">—</span>
+                <div class="sp-stepper">
+                  <button type="button" class="btn btn-icon" data-sp-dec="nozzle" title="Decrease" aria-label="Decrease nozzle">−</button>
+                  <label class="sr-only" for="nozzle-input">Nozzle target</label>
+                  <div class="sp-field" id="nozzle-field">
+                    <input id="nozzle-input" type="text" inputmode="numeric" autocomplete="off" />
+                    <span class="sp-suffix" id="nozzle-suffix">°C</span>
+                  </div>
+                  <button type="button" class="btn btn-icon" data-sp-inc="nozzle" title="Increase" aria-label="Increase nozzle">+</button>
+                </div>
+                <div class="sp-actions">
+                  <button type="button" class="btn btn-icon" id="btn-nozzle-apply" title="Apply" aria-label="Apply" disabled><span class="btn-label">✓</span></button>
+                  <button type="button" class="btn btn-icon" id="btn-nozzle-discard" title="Discard" aria-label="Discard" disabled>✕</button>
+                  <button type="button" class="btn btn-icon" id="btn-nozzle-off" title="Heater off" aria-label="Heater off">⏻</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="setpoint" data-sp="bed">
+              <div class="sp-head">
+                <span class="sp-label">Bed</span>
+                <span class="sp-state t3" id="bed-state">Off</span>
+              </div>
+              <div class="sp-controls">
+                <div class="sp-gauge" id="gauge-bed">
+                  <div class="sp-gauge-track">
+                    <div class="sp-gauge-fill" id="gauge-bed-fill"></div>
+                    <div class="sp-gauge-marker" id="gauge-bed-marker"></div>
+                    <div class="sp-gauge-preview" id="gauge-bed-preview"></div>
+                  </div>
+                </div>
+                <span class="sp-actual t1 nums" id="bed-temp">—</span>
+                <div class="sp-stepper">
+                  <button type="button" class="btn btn-icon" data-sp-dec="bed" title="Decrease" aria-label="Decrease bed">−</button>
+                  <label class="sr-only" for="bed-input">Bed target</label>
+                  <div class="sp-field" id="bed-field">
+                    <input id="bed-input" type="text" inputmode="numeric" autocomplete="off" />
+                    <span class="sp-suffix" id="bed-suffix">°C</span>
+                  </div>
+                  <button type="button" class="btn btn-icon" data-sp-inc="bed" title="Increase" aria-label="Increase bed">+</button>
+                </div>
+                <div class="sp-actions">
+                  <button type="button" class="btn btn-icon" id="btn-bed-apply" title="Apply" aria-label="Apply" disabled><span class="btn-label">✓</span></button>
+                  <button type="button" class="btn btn-icon" id="btn-bed-discard" title="Discard" aria-label="Discard" disabled>✕</button>
+                  <button type="button" class="btn btn-icon" id="btn-bed-off" title="Heater off" aria-label="Heater off">⏻</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="setpoint" data-sp="speed" id="speed-row">
+              <div class="sp-head">
+                <span class="sp-label">Speed</span>
+                <span class="sp-state t3" id="speed-state">Default</span>
+              </div>
+              <div class="sp-controls">
+                <div class="sp-gauge" id="gauge-speed">
+                  <div class="sp-gauge-track">
+                    <div class="sp-gauge-fill" id="gauge-speed-fill"></div>
+                    <div class="sp-gauge-marker" id="gauge-speed-marker"></div>
+                    <div class="sp-gauge-preview" id="gauge-speed-preview"></div>
+                  </div>
+                </div>
+                <span class="sp-actual t1 nums" id="speed-actual">100&nbsp;%</span>
+                <div class="sp-stepper">
+                  <button type="button" class="btn btn-icon" data-sp-dec="speed" title="Decrease" aria-label="Decrease speed">−</button>
+                  <label class="sr-only" for="speed-input">Print speed</label>
+                  <div class="sp-field" id="speed-field">
+                    <input id="speed-input" type="text" inputmode="numeric" autocomplete="off" />
+                    <span class="sp-suffix">%</span>
+                  </div>
+                  <button type="button" class="btn btn-icon" data-sp-inc="speed" title="Increase" aria-label="Increase speed">+</button>
+                </div>
+                <div class="sp-actions">
+                  <button type="button" class="btn btn-icon" id="btn-speed-apply" title="Apply" aria-label="Apply" disabled><span class="btn-label">✓</span></button>
+                  <button type="button" class="btn btn-icon" id="btn-speed-discard" title="Discard" aria-label="Discard" disabled>✕</button>
+                  <button type="button" class="btn btn-icon" id="btn-speed-reset" title="Reset to 100 %" aria-label="Reset to 100 %">↺</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="setpoint setpoint-light" role="group" aria-label="Chamber light">
+              <div class="sp-head">
+                <span class="sp-label">Light</span>
+              </div>
+              <div class="sp-controls sp-controls-light">
+                <div class="light-actions-btns">
+                  <button type="button" id="btn-light-on" class="btn btn-secondary btn-compact" title="Turn chamber light on">
+                    <span class="btn-label">On</span>
+                  </button>
+                  <button type="button" id="btn-light-off" class="btn btn-secondary btn-compact" title="Turn chamber light off">
+                    <span class="btn-label">Off</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          </div>
+
+          <div id="job-actions" class="job-actions"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card card-files" aria-labelledby="files-title">
+      <div class="card-head">
+        <h2 id="files-title" class="card-title">Files</h2>
+        <div class="card-head-actions">
+          <span id="files-count" class="t3">—</span>
+          <button type="button" id="btn-files" class="btn btn-icon" title="Reload" aria-label="Reload">⟳</button>
+        </div>
+      </div>
+      <div class="files-grid">
+        <div class="files-list-pane">
+          <div class="files-search-sticky">
+            <label class="sr-only" for="file-search">Search files</label>
+            <input id="file-search" type="search" placeholder="Search files" autocomplete="off" />
+          </div>
+          <ul id="file-list" class="file-list" role="listbox" aria-label="Printer files"></ul>
+        </div>
+        <div class="files-detail-pane">
+          <div class="file-detail-top">
+            <div id="file-preview-wrap" class="file-thumb-frame">
+              <img id="file-preview" class="hidden" alt="" />
+            </div>
+            <div class="file-detail-text">
+              <p id="file-name" class="t2 file-detail-name" title="">Select a file to preview</p>
+              <p id="file-path" class="t3 file-detail-path" title=""></p>
+            </div>
+          </div>
+          <button type="button" id="btn-file-start" class="btn btn-primary btn-block" disabled>Print</button>
+          <p id="file-busy-note" class="t3 file-busy-note hidden">Printer is busy</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast-host" class="toast-host" aria-live="polite"></div>
+
+  <dialog id="dlg-stop" class="modal">
+    <form method="dialog" class="modal-body">
+      <h3 class="t2">Stop print?</h3>
+      <p class="t3">The current print will be cancelled and cannot be resumed.</p>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+        <button type="submit" value="stop" class="btn btn-danger">Stop print</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dlg-start" class="modal">
+    <form method="dialog" class="modal-body">
+      <h3 class="t2" id="dlg-start-title">Start printing?</h3>
+      <div class="modal-actions">
+        <button type="submit" value="cancel" class="btn btn-secondary">Cancel</button>
+        <button type="submit" value="start" class="btn btn-primary">Start print</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/app.js"></script>
+</body>
+</html>
