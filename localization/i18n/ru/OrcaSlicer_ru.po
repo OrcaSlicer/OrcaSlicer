@@ -21762,8 +21762,8 @@ msgstr "Количество повторений всей модели."
 msgid "Ensure on bed"
 msgstr "Обеспечивать размещение на столе"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Поднимает модель над столом, когда она частично находится ниже его уровня."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Поднимает модель над столом, когда она частично находится ниже его уровня. По умолчанию отключено."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Расставьте представленные модели на столе и объединить их в одну модель, чтобы выполнить действия один раз."

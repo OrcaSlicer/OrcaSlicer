@@ -21790,8 +21790,8 @@ msgstr "Modelo osoaren errepikapen kopurua."
 msgid "Ensure on bed"
 msgstr "Ziurtatu ohean dagoela"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Altxatu objektua ohearen gainera, zati bat azpian badago."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Altxatu objektua ohearen gainera, zati bat azpian badago. Lehenespenez desgaituta dago."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Antolatu emandako modeloak plaka batean eta batu modelo bakar batean, ekintzak behin bakarrik egiteko."

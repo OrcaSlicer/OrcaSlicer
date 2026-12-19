@@ -23883,8 +23883,8 @@ msgid "Ensure on bed"
 msgstr "Plaats op bed"
 
 # AI Translated
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Til het object boven het bed als het er gedeeltelijk onder ligt."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Til het object boven het bed als het er gedeeltelijk onder ligt. Standaard uitgeschakeld."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Schik de toegevoegde modellen en combineer ze tot één model om eenmalig acties uit te voeren."

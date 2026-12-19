@@ -22001,8 +22001,8 @@ msgstr "Anzahl der Wiederholungen des gesamten Modells"
 msgid "Ensure on bed"
 msgstr "Auf dem Bett stellen"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Heben Sie das Objekt über das Bett, wenn es teilweise darunter liegt."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Heben Sie das Objekt über das Bett, wenn es teilweise darunter liegt. Standardmäßig deaktiviert"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Die zur Verfügung stehenden Modelle in einer Platte anordnen und zu einem einzigen Modell zusammenführen, um Aktionen zusammen durchführen zu können."

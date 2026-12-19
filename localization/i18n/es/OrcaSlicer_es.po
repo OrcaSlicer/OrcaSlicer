@@ -21570,8 +21570,8 @@ msgstr "Cantidad de repeticiones del modelo completo."
 msgid "Ensure on bed"
 msgstr "Auto-ajustar a la cama"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Eleva el objeto sobre la cama cuando está parcialmente debajo."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Eleva el objeto sobre la cama cuando está parcialmente debajo. Deshabilitado por defecto."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Organizar los modelos suministrados en una base y combinarlos en un solo modelo para realizar acciones una vez."

@@ -22617,8 +22617,8 @@ msgstr "Liczba powtórzeń całego modelu"
 msgid "Ensure on bed"
 msgstr "Zapewnij na stole roboczym"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Podnieś obiekt ponad stół roboczy, gdy jest częściowo poniżej."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Podnieś obiekt ponad stół roboczy, gdy jest częściowo poniżej. Domyślnie wyłączone."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Ułóż modele na stole i połącz je w jedną grupę, aby zastosować ustawienia do wszystkich na raz."

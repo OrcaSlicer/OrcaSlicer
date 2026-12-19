@@ -22979,8 +22979,8 @@ msgstr "Số lần lặp lại của toàn bộ model."
 msgid "Ensure on bed"
 msgstr "Đảm bảo trên bàn"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Nâng đối tượng lên trên bàn khi nó một phần ở dưới."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Nâng đối tượng lên trên bàn khi nó một phần ở dưới. Bị tắt theo mặc định."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Sắp xếp các model được cung cấp trong một bản và hợp nhất chúng trong một model duy nhất để  thực hiện hành động một lần."

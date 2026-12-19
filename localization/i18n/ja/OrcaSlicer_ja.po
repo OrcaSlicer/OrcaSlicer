@@ -23292,8 +23292,8 @@ msgid "Ensure on bed"
 msgstr "ベッド上に配置"
 
 # AI Translated
-msgid "Lift the object above the bed when it is partially below."
-msgstr "オブジェクトの一部がベッドより下にある場合、オブジェクトをベッドの上まで持ち上げます。"
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "オブジェクトの一部がベッドより下にある場合、オブジェクトをベッドの上まで持ち上げます。デフォルトでは無効です。"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "モデルをプレート上に配置し、それらを1つのモデルにマージして、一度で実行できるようにします。"

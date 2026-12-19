@@ -21790,8 +21790,8 @@ msgstr "Nombre de répétitions de l'ensemble du modèle"
 msgid "Ensure on bed"
 msgstr "Assurer sur le plateau"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Placer l’objet sur le plateau lorsqu’il est partiellement en dessous."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Placer l’objet sur le plateau lorsqu’il est partiellement en dessous. Désactivé par défaut"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Agencer les modèles fournis sur une plaque et les fusionner en un seul modèle afin de ne réaliser les actions qu'une seule fois."

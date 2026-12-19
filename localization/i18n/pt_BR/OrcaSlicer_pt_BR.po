@@ -20963,8 +20963,8 @@ msgstr "Contagem de repetições do modelo inteiro."
 msgid "Ensure on bed"
 msgstr "Garantir na mesa"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Eleve o objeto acima da mesa quando estiver parcialmente abaixo."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Eleve o objeto acima da mesa quando estiver parcialmente abaixo. Desativado por padrão."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Organize os modelos fornecidos em uma placa e junte-os em um único modelo, a fim de executar ações uma só vez."

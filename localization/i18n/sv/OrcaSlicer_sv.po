@@ -24084,8 +24084,8 @@ msgid "Ensure on bed"
 msgstr "Säkerställ på byggplattan"
 
 # AI Translated
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Lyft upp objektet ovanför byggplattan när det delvis ligger under."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Lyft upp objektet ovanför byggplattan när det delvis ligger under. Avstängt som standard."
 
 # AI Translated
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."

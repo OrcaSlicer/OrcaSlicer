@@ -22231,8 +22231,8 @@ msgstr "การนับซ้ำของทั้งโมเดล"
 msgid "Ensure on bed"
 msgstr "มั่นใจบนฐานพิมพ์"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "ยกสิ่งของไว้เหนือฐานพิมพ์เมื่ออยู่ด้านล่างบางส่วน"
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "ยกสิ่งของไว้เหนือฐานพิมพ์เมื่ออยู่ด้านล่างบางส่วน ปิดใช้งานตามค่าเริ่มต้น"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "จัดเรียงโมเดลที่ให้มาในจานและรวมเข้าด้วยกันเป็นโมเดลเดียวเพื่อดำเนินการเพียงครั้งเดียว"

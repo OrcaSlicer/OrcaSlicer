@@ -22240,8 +22240,8 @@ msgstr "A teljes modell ismétlésszáma"
 msgid "Ensure on bed"
 msgstr "Ágyra igazítás"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "A tárgy az ágy fölé emelve, ha az részben alatta van."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "A tárgy az ágy fölé emelve, ha az részben alatta van. Alapértelmezés szerint le van tiltva."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "A megadott modellek elrendezése és egyetlen modellé egyesítése az asztalon, hogy a műveletek egyszerre legyenek végrehajthatók."

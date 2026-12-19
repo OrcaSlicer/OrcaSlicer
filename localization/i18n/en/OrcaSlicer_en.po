@@ -19376,7 +19376,7 @@ msgstr ""
 msgid "Ensure on bed"
 msgstr ""
 
-msgid "Lift the object above the bed when it is partially below."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
 msgstr ""
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."

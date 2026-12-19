@@ -22166,8 +22166,8 @@ msgstr "Viso modelio pakartojimų skaičius."
 msgid "Ensure on bed"
 msgstr "Užtikrinti ant pagrindo"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Pakelti daiktą virš pagrindo, kai jis iš dalies yra žemiau."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Pakelti daiktą virš pagrindo, kai jis iš dalies yra žemiau. Pagal numatytuosius nustatymus išjungta."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Išdėstyti pateiktus modelius plokštėje ir sujungti juos į vieną modelį, kad veiksmai būtų atliekami vienu metu."

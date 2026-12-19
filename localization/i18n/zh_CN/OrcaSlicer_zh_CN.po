@@ -22845,8 +22845,8 @@ msgstr "整个模型的重复次数。"
 msgid "Ensure on bed"
 msgstr "确保在热床上"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "当对象有部位超出热床的下方时，将对象提升到热床的上方。"
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "当对象有部位超出热床的下方时，将对象提升到热床的上方。默认为禁用。"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "将提供的模型自动摆放在一个盘上，并将它们合并为单个模型，以便执行一次操作。"

@@ -23311,8 +23311,8 @@ msgid "Ensure on bed"
 msgstr "確保位於列印板上"
 
 # AI Translated
-msgid "Lift the object above the bed when it is partially below."
-msgstr "物件有部分位於列印板下方時，將其提升到列印板上方。"
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "物件有部分位於列印板下方時，將其提升到列印板上方。預設停用。"
 
 # AI Translated
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."

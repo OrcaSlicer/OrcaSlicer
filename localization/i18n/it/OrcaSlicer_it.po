@@ -22114,8 +22114,8 @@ msgstr "Numero di ripetizioni dell'intero modello."
 msgid "Ensure on bed"
 msgstr "Accerta che sia sul piano"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Solleva l'oggetto sopra il piatto quando è parzialmente sotto."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Solleva l'oggetto sopra il piatto quando è parzialmente sotto. Disabilitato per impostazione predefinita."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Disponi i modelli su un piano e uniscili in un singolo modello al fine di effettuare le operazioni una singola volta."

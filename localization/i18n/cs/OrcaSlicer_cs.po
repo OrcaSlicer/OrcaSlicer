@@ -22377,8 +22377,8 @@ msgstr "Počet opakování celého modelu."
 msgid "Ensure on bed"
 msgstr "Zajistit na desku"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Zvedne objekt nad podložku, pokud je částečně pod ní."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Zvedne objekt nad podložku, pokud je částečně pod ní. Ve výchozím nastavení deaktivováno."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Uspořádejte dodané modely na desku a spojte je do jednoho modelu, abyste mohli provést akce najednou."

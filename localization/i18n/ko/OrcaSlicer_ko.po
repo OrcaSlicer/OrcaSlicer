@@ -22567,8 +22567,8 @@ msgstr "전체 모델의 반복 횟수"
 msgid "Ensure on bed"
 msgstr "베드에서 확인"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "객체의 일부가 베드 아래에 있을 때 베드 위로 객체를 들어올립니다."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "객체의 일부가 베드 아래에 있을 때 베드 위로 객체를 들어올립니다. 기본적으로 비활성화됩니다"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "제공된 모델을 플레이트에 배열하고 단일 모델로 병합하여 작업을 한 번 수행합니다."

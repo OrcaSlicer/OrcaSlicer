@@ -22380,8 +22380,8 @@ msgstr "Recompte de repeticions de tot el model"
 msgid "Ensure on bed"
 msgstr "Assegurar a la placa"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Aixeca l'objecte per sobre del llit quan estigui parcialment a sota."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Aixeca l'objecte per sobre del llit quan estigui parcialment a sota. Desactivat per defecte"
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Organitzar els models subministrats en una base i combinar-los en un sol model per fer accions una vegada."

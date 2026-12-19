@@ -22123,8 +22123,8 @@ msgstr "Tüm modelin tekrar sayısı."
 msgid "Ensure on bed"
 msgstr "Baskı yatağında olduğundan emin olun"
 
-msgid "Lift the object above the bed when it is partially below."
-msgstr "Kısmen aşağıda olduğunda nesneyi yatağın üzerine kaldırın."
+msgid "Lift the object above the bed when it is partially below. Disabled by default."
+msgstr "Kısmen aşağıda olduğunda nesneyi yatağın üzerine kaldırın. Varsayılan olarak devre dışı."
 
 msgid "Arrange the supplied models in a plate and merge them in a single model in order to perform actions once."
 msgstr "Tedarik edilen modelleri bir plaka içinde düzenleyin ve bir kez işlem yapmak için bunları tek bir modelde birleştirin."
