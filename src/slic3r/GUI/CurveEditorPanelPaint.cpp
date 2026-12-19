@@ -82,6 +82,16 @@ void CurveEditorPanel::paint_chart()
         }
         fill_area();
     }
+    // The shaded range is hatched over the fill and under the grid and the curve.
+    if (m_appearance.shaded_max_x > m_appearance.shaded_min_x) {
+        const int first = std::clamp(chart_point(m_appearance.shaded_min_x, m_view.min_y, plot).x, left, left + width);
+        const int last = std::clamp(chart_point(m_appearance.shaded_max_x, m_view.min_y, plot).x, left, left + width);
+        if (last > first) {
+            dc.SetPen(*wxTRANSPARENT_PEN);
+            dc.SetBrush(wxBrush(wxColour(dark ? "#5A5A5A" : "#B0B0B0"), wxBRUSHSTYLE_BDIAGONAL_HATCH));
+            dc.DrawRectangle(first, top, last - first, height);
+        }
+    }
     dc.DrawText(m_appearance.y_label, left, 0);
     const wxString& x_label = m_appearance.x_label;
     dc.DrawText(x_label, left + (width - dc.GetTextExtent(x_label).x) / 2,
