@@ -225,7 +225,7 @@ public:
     // AMS-Lite-mixed for N9 (A2L)
     bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
 
-    // rack AMS (H3C AMS-3H / AMS-B)
+    // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
 
     // connected to a direct-connected rack: its "info" reports extruder 0xE and no filament switch is installed

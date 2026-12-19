@@ -168,7 +168,7 @@ static std::unordered_map<int, wxString> s_ams_display_formats = {
     {DevAms::N3F,      "AMS 2 PRO-%d"},
     {DevAms::N3S,      "AMS HT-%d"},
     {DevAms::ZMULTI_A, "AMS-3H"},
-    {DevAms::ZMULTI_B, "AMS-B"}
+    {DevAms::ZMULTI_B, "AMS-3P"}
 };
 
 wxString DevAms::GetDisplayName() const
@@ -209,7 +209,7 @@ wxString DevAms::GetDisplayName() const
     }
 
     if (!ams_display_format.Contains("%")) {
-        return ams_display_format; // e.g. "AMS-3H" / "AMS-B" carry no index
+        return ams_display_format; // e.g. "AMS-3H" / "AMS-3P" carry no index
     }
     return wxString::Format(ams_display_format, loc);
 }
@@ -573,7 +573,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             // while switch-aware code reads the binding set instead.
                             extuder_id = MAIN_EXTRUDER_ID;
                         } else if (extuder_id == 0xE && (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
-                            // Rack AMS (H3C AMS-3H / AMS-B) reports extruder 0xE; Bambu Studio binds it to the
+                            // Rack AMS (H3C AMS-3H / AMS-3P) reports extruder 0xE; Bambu Studio binds it to the
                             // main extruder, so it is kept instead of being dropped as uninitialized below.
                             binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
@@ -660,7 +660,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             }
                             else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
                             {
-                                // Rack AMS: AMS-3H exist flag at bit 13, AMS-B at bit 14 (Bambu Studio DevAms::IsExist).
+                                // Rack AMS: AMS-3H exist flag at bit 13, AMS-3P at bit 14 (Bambu Studio DevAms::IsExist).
                                 curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, type_id == DevAms::ZMULTI_A ? 13 : 14);
                             }
                             else
@@ -952,7 +952,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                                     }
                                     else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
                                     {
-                                        // Rack AMS: bit 28+slot (AMS-3H) / 37+slot (AMS-B), Bambu Studio DevAms::GetTrayId.
+                                        // Rack AMS: bit 28+slot (AMS-3H) / 37+slot (AMS-3P), Bambu Studio DevAms::GetTrayId.
                                         curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, curr_ams->GetTrayId(tray_id_int));
                                     }
                                     else
