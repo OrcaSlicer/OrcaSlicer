@@ -8388,6 +8388,16 @@ void PrintConfigDef::init_fff_params()
     def->mode = comSimple;
     def->set_default_value(new ConfigOptionInt(0));
 
+    def = this->add("support_match_model_filament", coBool);
+    def->label = L("Match model filament at contact");
+    def->category = L("Support");
+    def->tooltip = L("Print the support that touches the model with the filament of the model surface it touches: the support "
+                     "interface, and where the support meets the model without one, as at the tips of tree supports, the support "
+                     "layers next to the model. On a multi-color model this keeps the support from leaving marks of another color "
+                     "on the model.\nThis can add tool changes on layers where the support touches the model.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
     auto support_interface_top_layers = def = this->add("support_interface_top_layers", coInt);
     def->gui_type = ConfigOptionDef::GUIType::i_enum_open;
     def->label = L("Top interface layers");
