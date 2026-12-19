@@ -17561,8 +17561,9 @@ msgstr "Aquest ajustament independent afectarà la velocitat dels perímetres am
 msgid "Small perimeters threshold"
 msgstr "Llindar de perímetres petits"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Això estableix el llindar per a la longitud perimetral petita. El llindar predeterminat és de 0mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Defineix quins perímetres es consideren petits. Un bucle de perímetre tancat s'imprimeix a la velocitat \"Petits perímetres\" si no és més llarg que la circumferència d'un cercle d'aquest radi (2π × aquest valor). Per exemple, 1 mm inclou bucles rodons de fins a 2 mm de diàmetre. Poseu 0 per desactivar-ho."
 
 # AI Translated
 msgid "Small support perimeters"
