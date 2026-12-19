@@ -1,5 +1,5 @@
 // The place Design, its Inspect heading: body_describe, a body's faces and edges with their ids; measure;
-// body_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
+// body_print_check and design_show_print_check, whether a body prints and where it overhangs; body_mass_properties; body_section;
 // body_compare, a body against a reference; and interference.
 // inspect_silent_forms() binds them to their tool blocks, and run_design_tool() (DesignTools.cpp) runs them behind the
 // Design commands' gate.
@@ -119,7 +119,18 @@ json measure(DesignPanel* panel, const json& params) { return cad_measure(panel-
 json print_check(DesignPanel* panel, const json& params)
 {
     // Where the Move gizmo or body_place put the body, which is what Commit to Plate sends to print.
-    return cad_print_check(panel->mcp_doc(), params, panel->mcp_body_placement(params.value("body", 0)));
+    return cad_print_check(panel->mcp_doc(), params, panel->mcp_body_placement(params.value("body", 0)), panel->mcp_print_check_options());
+}
+
+// design_show_print_check: the print check's notes pinned on a body, or closed. A view setting, like the dimensions.
+json show_print_check(DesignPanel* panel, const json& params)
+{
+    const bool  show = cad_flag_arg(params, "show", "design_show_print_check", true);
+    const int   body = params.value("body", 0);
+    std::string why;
+    if (!panel->mcp_show_print_check(show, body, why))
+        throw CadPrecondition(why);
+    return json{{"ok", true}, {"shown", show}, {"body", body}};
 }
 
 // design_show_dimensions: the viewport's dimension overlay shown or hidden. A view setting, not a step of the history.
@@ -608,32 +619,45 @@ json cad_measure(const CadDocument& doc, const json& params)
 }
 
 // Read-only, and on a copy of the body's mesh, so the document is never changed.
-json cad_print_check(const CadDocument& doc, const json& params, const Transform3d& placement)
+json cad_print_check(const CadDocument& doc, const json& params, const Transform3d& placement, const PrintCheck::Options& options)
 {
     const int b = params.value("body", 0);
     if (b < 0 || b >= int(doc.bodies.size()) || b >= int(doc.display_body_meshes.size()))
         throw std::runtime_error("no body " + std::to_string(b));
-    const double ang = params.value("overhang_angle", 45.0);
+    const double ang = params.value("overhang_angle", options.overhang_angle);   // the preset's, unless given
     TriangleMesh m   = doc.display_body_meshes[b];
     m.transform(placement);
+    Transform3d turn = Transform3d::Identity();   // the trial orientation, about the body's centre
     if (params.contains("rotate")) {
         const json& r = params["rotate"];
         if (!r.is_array() || r.size() != 3 || !r[0].is_number() || !r[1].is_number() || !r[2].is_number())
             throw std::runtime_error("'rotate' is [rx, ry, rz] in degrees");
         const double k = M_PI / 180.0;
         const Vec3d  c = m.bounding_box().center();
-        Transform3d  t = Transform3d::Identity();
-        t.translate(c);
-        t.rotate(Eigen::AngleAxisd(r[2].get<double>() * k, Vec3d::UnitZ()) * Eigen::AngleAxisd(r[1].get<double>() * k, Vec3d::UnitY()) *
-                 Eigen::AngleAxisd(r[0].get<double>() * k, Vec3d::UnitX()));
-        t.translate(-c);
-        m.transform(t);
+        turn.translate(c);
+        turn.rotate(Eigen::AngleAxisd(r[2].get<double>() * k, Vec3d::UnitZ()) * Eigen::AngleAxisd(r[1].get<double>() * k, Vec3d::UnitY()) *
+                    Eigen::AngleAxisd(r[0].get<double>() * k, Vec3d::UnitX()));
+        turn.translate(-c);
+        m.transform(turn);
     }
     const PrintCheck::Report report = PrintCheck::check(doc.bodies[b].shape, m, ang);
     json                     lv     = json::array();
     for (const PrintCheck::Level& l : report.levels)
         lv.push_back(json{{"z", l.z}, {"area_mm2", l.area}, {"min", {l.min.x(), l.min.y()}}, {"max", {l.max.x(), l.max.y()}}});
-    return json{{"body", b}, {"height_mm", report.height}, {"footprint_mm", {report.footprint.x(), report.footprint.y()}},
+    PrintCheck::Options opt = options;
+    opt.overhang_angle = std::min(ang, 89.9);
+    json notes = json::array();
+    for (const PrintCheck::Note& n : PrintCheck::notes(doc, b, m, turn * placement, opt)) {
+        json j{{"kind", n.kind}, {"severity", n.warning ? "warning" : "suggestion"}, {"text", n.text}};
+        if (n.value) j["value"] = *n.value;
+        if (n.limit) j["limit"] = *n.limit;
+        if (n.at) {
+            const Vec3d at = turn.inverse() * *n.at;   // on the body where it is, not where the trial put it
+            j["at"]        = {at.x(), at.y(), at.z()};
+        }
+        notes.push_back(std::move(j));
+    }
+    return json{{"notes", std::move(notes)}, {"body", b}, {"height_mm", report.height}, {"footprint_mm", {report.footprint.x(), report.footprint.y()}},
                 {"bed_contact_mm2", report.bed_contact}, {"overhang_mm2", report.overhang}, {"overhang_pct", report.overhang_pct},
                 {"overhang_angle", ang}, {"overhang_levels", lv}, {"solids", report.solids},
                 {"warnings", report.solids > 1 ? json::array({"the body is " + std::to_string(report.solids) + " disconnected solids"}) : json::array()}};
@@ -654,6 +678,7 @@ void inspect_silent_forms(std::vector<SilentForm>& forms)
         {"design_measure",               measure},
         {"body_print_check",           print_check},
         {"design_show_dimensions",       show_dimensions},
+        {"design_show_print_check",      show_print_check},
         {"body_mass_properties",         body_mass_properties},
         {"body_section",                 body_section},
         {"body_compare",                 body_compare},
