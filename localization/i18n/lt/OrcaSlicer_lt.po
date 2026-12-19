@@ -17396,8 +17396,9 @@ msgstr "Šis atskiras nustatymas valdo perimetrų, kurių spindulys <= small_per
 msgid "Small perimeters threshold"
 msgstr "Mažų perimetrų riba"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Nustato mažų perimetrų ilgio arba spindulio ribą. Numatytoji reikšmė – 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Nustato, kurios sienelės laikomos mažais perimetrais. Uždaras sienelės kontūras spausdinamas greičiu „Mažos trajektorijos (Small perimeters)“, jei jis nėra ilgesnis už šio spindulio apskritimo ilgį (2π × ši reikšmė). Pavyzdžiui, 1 mm apima apvalius kontūrus, kurių skersmuo iki 2 mm. Nustatykite 0, kad išjungtumėte."
 
 msgid "Small support perimeters"
 msgstr "Maži atramų perimetrai"

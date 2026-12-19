@@ -1841,7 +1841,8 @@ void PerimeterGenerator::process_classic()
                 if (! gaps.empty())
                     gaps = diff_ex(gaps, one_wall_region);
                 if (! dropped_wall_bands.empty())
-                    one_wall_reclaimed = diff_ex(dropped_wall_bands, one_wall_region);
+                    // ORCA: rounding leaves hairline slits between the bands of neighbouring walls, which would split the infill.
+                    one_wall_reclaimed = diff_ex(union_safety_offset(dropped_wall_bands), one_wall_region);
             }
 
             // nest loops: holes first

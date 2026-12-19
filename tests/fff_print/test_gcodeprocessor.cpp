@@ -391,6 +391,10 @@ TEST_CASE("Rack hotend heating and cooling stay outside filament changes", "[GCo
         { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
     });
     config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(rack_hotends));
+    if (rack_hotends && GENERATE(false, true)) {
+        config.set_deserialize_strict("hotend_cooling_rate", "0.8");
+        config.set_deserialize_strict("hotend_cooling_rate_on_rack", "nil");
+    }
     if (!rack_hotends) {
         // Two physical extruders give the non-rack scheduler independent idle windows.
         config.set_num_extruders(2);

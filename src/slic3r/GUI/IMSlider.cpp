@@ -1272,11 +1272,14 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
         imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
         imgui.begin(std::string("moves_slider"), windows_flag);
+        imgui.name_window("Moves slider");
         int value = GetHigherValue();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
         if (horizontal_slider("moves_slider", &value, GetMinValue(), GetMaxValue(), size, scale)) {
             result = true;
             SetHigherValue(value);
         }
+        imgui.record_named_item("Moves", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
         imgui.end();
     } else {
         // ORCA: use 80% of the canvas height but stay above the buttons in the bottom-right corner
@@ -1287,6 +1290,8 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         // Set size explicitly, ImGui fits a window to its content only when it first appears
         ImGui::SetNextWindowSize(size);
         imgui.begin(std::string("laysers_slider"), windows_flag);
+        imgui.name_window("Layers slider");
+        const ImVec2 at = ImGui::GetCursorScreenPos();
 
         int higher_value = GetHigherValue();
         int lower_value = GetLowerValue();
@@ -1302,6 +1307,9 @@ bool IMSlider::render(int canvas_width, int canvas_height)
                 SetLowerValue(lower_value);
             result = true;
         }
+        // 1-based, as app_state's preview gives the layers.
+        imgui.record_named_item("Layers", "slider", at, at + size, -1,
+                                std::to_string(GetLowerValue() + 1) + "-" + std::to_string(GetHigherValue() + 1));
         render_menu();
         imgui.end();
         // ORCA: one layer mode button moved to GLCanvas3D::_render_preview_toolbar()

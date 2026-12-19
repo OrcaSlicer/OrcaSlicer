@@ -2419,9 +2419,8 @@ void GCodeProcessor::PreCoolingInjector::inject_cooling_heating_command(TimeProc
     int extruder_id = get_valid_extruder_id(block.last_nozzle_id);
     float ext_heating_rate = value_at_or_front(heating_rate, extruder_id, 1.0);
     const float ext_cooling_rate = value_at_or_front(cooling_rate, extruder_id, 1.0);
-    const float parked_cooling_rate = handle_hotend_as_extruder
-        ? static_cast<float>(value_at_or_front(cooling_rate_on_rack, extruder_id, static_cast<double>(ext_cooling_rate)))
-        : ext_cooling_rate;
+    const double rack_rate = value_at_or_front(cooling_rate_on_rack, extruder_id, ConfigOptionFloatsNullable::nil_value());
+    const float parked_cooling_rate = handle_hotend_as_extruder && !std::isnan(rack_rate) ? static_cast<float>(rack_rate) : ext_cooling_rate;
     if (handle_hotend_as_extruder && (!(ext_heating_rate > 0) || !std::isfinite(ext_heating_rate)
                                      || !(parked_cooling_rate > 0) || !std::isfinite(parked_cooling_rate)))
         return;
@@ -3969,7 +3968,7 @@ void GCodeProcessor::reset()
     m_filament_types.clear();
     m_nozzle_diameter.clear();
     m_hotend_cooling_rate = m_hotend_heating_rate = { 2.f };
-    m_hotend_cooling_rate_on_rack = { 2.f };
+    m_hotend_cooling_rate_on_rack.clear();
     m_filament_pre_cooling_temp = { 0 };
     m_filament_preheat_temperature_delta.clear();
     m_enable_pre_heating = false;
