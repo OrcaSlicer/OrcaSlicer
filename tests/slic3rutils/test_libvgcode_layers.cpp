@@ -16,6 +16,7 @@
 
 using libvgcode::EGCodeExtrusionRole;
 using libvgcode::EMoveType;
+using libvgcode::ETimeMode;
 using libvgcode::Interval;
 using libvgcode::Layers;
 using libvgcode::PathVertex;
@@ -389,4 +390,86 @@ TEST_CASE("Of two pauses on a layer only the one at a tool change is part of it"
     const Layers layers = layers_of({ { 0, EMoveType::Extrude }, { 0, EMoveType::PausePrint }, { 0, EMoveType::Extrude },
                                       { 0, EMoveType::PausePrint }, { 0, EMoveType::ToolChange }, { 0, EMoveType::Extrude } });
     CHECK(layers.layer_contains_colorprint_options(0));
+}
+
+namespace {
+
+struct TimedMove
+{
+    uint32_t            layer;
+    EMoveType           type;
+    EGCodeExtrusionRole role;
+    float               seconds;
+};
+
+// The given moves, in order, each on its layer and taking the given time in both time modes.
+Layers timed_layers(const std::vector<TimedMove>& moves)
+{
+    Layers layers;
+    uint32_t id = 0;
+    for (const TimedMove& move : moves) {
+        PathVertex v;
+        v.layer_id = move.layer;
+        v.position = { 0.0f, 0.0f, 0.2f * static_cast<float>(move.layer + 1) };
+        v.type = move.type;
+        v.role = move.role;
+        v.times = { move.seconds, move.seconds };
+        layers.update(v, id++);
+    }
+    return layers;
+}
+
+} // namespace
+
+// The start G-code, tagged as custom G-code, shares the first layer: its bed leveling, waits and purge line would
+// make that layer look the slowest and stretch the layer time scale.
+TEST_CASE("The start G-code's time stays out of the first layer's print time", "[Libvgcode][Regression]")
+{
+    const Layers layers = timed_layers({
+        { 0, EMoveType::Travel,  EGCodeExtrusionRole::Custom,            260.0f }, // bed leveling
+        { 0, EMoveType::Extrude, EGCodeExtrusionRole::Custom,             20.0f }, // purge line
+        { 0, EMoveType::Travel,  EGCodeExtrusionRole::Custom,              1.0f },
+        { 0, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter,  10.0f },
+        { 0, EMoveType::Travel,  EGCodeExtrusionRole::ExternalPerimeter,   2.0f },
+        { 1, EMoveType::Extrude, EGCodeExtrusionRole::Perimeter,          15.0f } });
+    const ETimeMode mode = GENERATE(ETimeMode::Normal, ETimeMode::Stealth);
+    CHECK(layers.get_layer_time(mode, 0) == 12.0f);
+    CHECK(layers.get_layer_time(mode, 1) == 15.0f);
+    CHECK(layers.get_print_times(mode) == std::vector<float>{ 12.0f, 15.0f });
+    // the time to reach a layer still includes the start G-code
+    CHECK(layers.get_times(mode) == std::vector<float>{ 293.0f, 15.0f });
+}
+
+TEST_CASE("Custom G-code after the print's first extrusion counts toward its layer's print time", "[Libvgcode]")
+{
+    const Layers layers = timed_layers({
+        { 0, EMoveType::Extrude, EGCodeExtrusionRole::Custom,            20.0f },
+        { 0, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 10.0f },
+        { 1, EMoveType::Travel,  EGCodeExtrusionRole::Custom,             5.0f }, // layer change G-code
+        { 1, EMoveType::Extrude, EGCodeExtrusionRole::Perimeter,         15.0f } });
+    CHECK(layers.get_print_times(ETimeMode::Normal) == std::vector<float>{ 10.0f, 20.0f });
+}
+
+TEST_CASE("G-code without role tags is timed from its first extrusion", "[Libvgcode]")
+{
+    const Layers layers = timed_layers({
+        { 0, EMoveType::Travel,  EGCodeExtrusionRole::None, 30.0f },
+        { 0, EMoveType::Extrude, EGCodeExtrusionRole::None, 10.0f },
+        { 1, EMoveType::Extrude, EGCodeExtrusionRole::None, 15.0f } });
+    CHECK(layers.get_print_times(ETimeMode::Normal) == std::vector<float>{ 10.0f, 15.0f });
+}
+
+TEST_CASE("A reset layer table leaves the next G-code's start G-code out again", "[Libvgcode]")
+{
+    Layers layers = timed_layers({ { 0, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 10.0f } });
+    layers.reset();
+    PathVertex v;
+    v.type = EMoveType::Extrude;
+    v.role = EGCodeExtrusionRole::Custom;
+    v.times = { 20.0f, 20.0f };
+    layers.update(v, 0);
+    v.role = EGCodeExtrusionRole::ExternalPerimeter;
+    v.times = { 10.0f, 10.0f };
+    layers.update(v, 1);
+    CHECK(layers.get_layer_time(ETimeMode::Normal, 0) == 10.0f);
 }
