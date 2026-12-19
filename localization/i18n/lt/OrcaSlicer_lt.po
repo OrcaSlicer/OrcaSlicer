@@ -21830,8 +21830,8 @@ msgstr "G-code miniatiūrų formatas: PNG – geriausia kokybė, JPG – mažiau
 msgid "Use relative E distances"
 msgstr "Naudoti santykinius E atstumus"
 
-msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
-msgstr "Naudojant parinktį „label_objects“ rekomenduojama naudoti santykinį išspaudimą (relative extrusion). Kai kurie ekstruderiai veikia geriau, kai ši parinktis nepažymėta (absoliutaus išspaudimo režimas). Valymo bokštelis suderinamas tik su santykiniu režimu. Jį rekomenduojama naudoti daugumoje spausdintuvų."
+msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers. Default is checked."
+msgstr "Naudojant parinktį „label_objects“ rekomenduojama naudoti santykinį išspaudimą (relative extrusion). Kai kurie ekstruderiai veikia geriau, kai ši parinktis nepažymėta (absoliutaus išspaudimo režimas). Valymo bokštelis suderinamas tik su santykiniu režimu. Jį rekomenduojama naudoti daugumoje spausdintuvų. Pagal numatytuosius nustatymus parinktis yra įjungta."
 
 msgid "The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width."
 msgstr "Klasikinis sienelių generatorius sukuria pastovaus ekstruzijos pločio sieneles, o labai plonoms vietoms užpildyti naudojamas tarpų užpildymas (angl. \"gap-fill\"). „Arachne“ variklis sukuria kintamo ekstruzijos pločio sieneles."

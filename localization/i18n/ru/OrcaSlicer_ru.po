@@ -21425,8 +21425,8 @@ msgstr "Формат эскизов G-кода: PNG для наилучшего 
 msgid "Use relative E distances"
 msgstr "Относительные координаты экструдера"
 
-msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
-msgstr "Относительная экструзия рекомендуется при использовании опции «Помечать объекты». Некоторые экструдеры работают лучше при отключении этой опции (абсолютный режим экструзии). Черновая башня совместима только с относительной экструзии. Рекомендуется включить для большинства принтеров."
+msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers. Default is checked."
+msgstr "Относительная экструзия рекомендуется при использовании опции «Помечать объекты». Некоторые экструдеры работают лучше при отключении этой опции (абсолютный режим экструзии). Черновая башня совместима только с относительной экструзии. Рекомендуется включить для большинства принтеров (по умолчанию включено)."
 
 msgid "The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width."
 msgstr "Классический генератор создаёт периметры с постоянной шириной линии, а для очень тонких участков используется заполнение щелей. Генератор Arachne создаёт периметры с адаптивной шириной линии, что при правильно настроенном Pressure Advance позволяет избегать образования щелей и лучше печатать мелкие элементы."

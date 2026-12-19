@@ -21680,8 +21680,8 @@ msgstr "Format der G-Code-Vorschaubilder: PNG für beste Qualität, JPG für kle
 msgid "Use relative E distances"
 msgstr "Relative Extrusion"
 
-msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
-msgstr "Relative Extrusion wird empfohlen, wenn die Option \"label_objects\" verwendet wird. Einige Extruder arbeiten besser mit dieser Option deaktiviert (absoluter Extrusionsmodus). Der Reinigungsturm ist nur mit dem relativen Modus kompatibel. Es wird auf den meisten Druckern empfohlen."
+msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers. Default is checked."
+msgstr "Relative Extrusion wird empfohlen, wenn die Option \"label_objects\" verwendet wird. Einige Extruder arbeiten besser mit dieser Option deaktiviert (absoluter Extrusionsmodus). Der Reinigungsturm ist nur mit dem relativen Modus kompatibel. Es wird auf den meisten Druckern empfohlen. Standardmäßig ist es aktiviert."
 
 msgid "The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width."
 msgstr "Der klassische Wandgenerator erzeugt Wände mit konstanter Extrusionsbreite, wobei für sehr dünne Bereiche die Lückenfüllung verwendet wird. Die Arachne-Engine erzeugt Wände mit variabler Extrusionsbreite."

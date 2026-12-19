@@ -23747,8 +23747,8 @@ msgid "Use relative E distances"
 msgstr "Använd relativa E avstånd"
 
 # AI Translated
-msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
-msgstr "Relativ extrudering rekommenderas när alternativet \"label_objects\" används. Vissa extrudrar fungerar bättre med det här alternativet omarkerat (absolut extruderingsläge). Prime tornet är endast kompatibelt med relativt läge. Det rekommenderas på de flesta skrivare."
+msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers. Default is checked."
+msgstr "Relativ extrudering rekommenderas när alternativet \"label_objects\" används. Vissa extrudrar fungerar bättre med det här alternativet omarkerat (absolut extruderingsläge). Prime tornet är endast kompatibelt med relativt läge. Det rekommenderas på de flesta skrivare. Standard är markerat."
 
 msgid "The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width."
 msgstr "Den klassiska vägg generatorn producerar väggar med konstant extruderings bredd och för mycket tunna områden används gap-fill. Arachne-motorn producerar väggar med variabel extruderings bredd."

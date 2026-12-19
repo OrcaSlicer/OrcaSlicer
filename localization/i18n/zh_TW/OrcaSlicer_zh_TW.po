@@ -22953,8 +22953,8 @@ msgid "Use relative E distances"
 msgstr "使用相對 E 距離"
 
 # AI Translated
-msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers."
-msgstr "使用 \"label_objects\" 選項時，建議使用相對擠出。部分擠出機在取消勾選此選項（絕對擠出模式）時效果較好。換料塔僅相容於相對模式。大多數列印裝置都建議使用此選項。"
+msgid "Relative extrusion is recommended when using \"label_objects\" option. Some extruders work better with this option unchecked (absolute extrusion mode). Wipe tower is only compatible with relative mode. It is recommended on most printers. Default is checked."
+msgstr "使用 \"label_objects\" 選項時，建議使用相對擠出。部分擠出機在取消勾選此選項（絕對擠出模式）時效果較好。換料塔僅相容於相對模式。大多數列印裝置都建議使用此選項。預設為勾選。"
 
 # AI Translated
 msgid "The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width."
