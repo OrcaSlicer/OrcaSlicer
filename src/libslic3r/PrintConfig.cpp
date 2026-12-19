@@ -8867,7 +8867,7 @@ void PrintConfigDef::init_fff_params()
     def = this->add("tree_support_wall_count", coInt);
     def->label = L("Support wall loops");
     def->category = L("Support");
-    def->tooltip = L("This setting specifies the count of support walls in the range of [0,2]. 0 means auto.");
+    def->tooltip = L("This setting specifies the count of support walls. 0 means auto.");
     def->min = 0;
     def->max = 2;
     def->mode = comAdvanced;

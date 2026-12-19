@@ -21570,8 +21570,8 @@ msgstr "Úhel průměru větví, jak postupně sílí směrem ke dnu. Úhel 0 zp
 msgid "Support wall loops"
 msgstr "Smyčky stěn podpory"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Toto nastavení určuje počet stěn podpory v rozsahu [0,2]. 0 znamená automaticky."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Toto nastavení určuje počet stěn podpory. 0 znamená automaticky."
 
 msgid "Tree support with infill"
 msgstr "Stromová podpora s výplní"

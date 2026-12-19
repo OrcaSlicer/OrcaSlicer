@@ -21348,8 +21348,8 @@ msgstr "Šakų skersmens kampas, joms palaipsniui storėjant link apačios. Jei 
 msgid "Support wall loops"
 msgstr "Atramų sienelių kontūrai (loops)"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Šis nustatymas nurodo atramų sienelių skaičių intervale [0,2]. 0 reiškia automatiškai."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Šis nustatymas nurodo atramų sienelių skaičių. 0 reiškia automatiškai."
 
 msgid "Tree support with infill"
 msgstr "Medžių atramos su užpildymu"

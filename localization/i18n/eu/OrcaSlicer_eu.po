@@ -21005,8 +21005,8 @@ msgstr "Adarren diametroaren angelua, beherantz loditzen diren heinean. 0 angelu
 msgid "Support wall loops"
 msgstr "Euskarri-hormaren begiztak"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Ezarpen honek euskarri-hormen kopurua zehazten du [0,2] tartean. 0 balioakautomatikoa esan nahi du."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Ezarpen honek euskarri-hormen kopurua zehazten du. 0 balioakautomatikoa esan nahi du."
 
 msgid "Tree support with infill"
 msgstr "Zuhaitz-euskarria betegarriarekin"

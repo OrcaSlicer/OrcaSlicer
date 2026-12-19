@@ -21431,8 +21431,8 @@ msgstr "Az ágak átmérőjének szöge, ahogy lefelé haladva fokozatosan vasta
 msgid "Support wall loops"
 msgstr "Támaszfalak száma"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Ez a beállítás a támaszfalak számát adja meg a [0,2] tartományban. A 0 automatikus értéket jelent."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Ez a beállítás a támaszfalak számát adja meg. A 0 automatikus értéket jelent."
 
 msgid "Tree support with infill"
 msgstr "Fa támasz kitöltéssel"

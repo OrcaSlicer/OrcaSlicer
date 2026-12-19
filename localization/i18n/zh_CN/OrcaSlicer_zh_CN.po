@@ -21984,8 +21984,8 @@ msgstr "分支直径的角度，随着分支向底部逐渐变厚。如果角度
 msgid "Support wall loops"
 msgstr "支撑墙层数"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "此设置指定[0,2]范围内的支撑墙层数。0表示自动。"
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "此设置指定支撑墙层数。0表示自动。"
 
 msgid "Tree support with infill"
 msgstr "树状支撑生成填充"

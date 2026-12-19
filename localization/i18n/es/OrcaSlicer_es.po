@@ -20790,8 +20790,8 @@ msgstr "El ángulo del diámetro de las ramas a medida que se hacen más gruesas
 msgid "Support wall loops"
 msgstr "Bucles de perímetro de apoyo"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Esta configuración especifica el número de muros de soporte en el rango [0,2]. 0 significa automático."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Esta configuración especifica el número de muros de soporte. 0 significa automático."
 
 msgid "Tree support with infill"
 msgstr "Soporte de Árbol con relleno"

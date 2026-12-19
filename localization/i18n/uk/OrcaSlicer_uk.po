@@ -21777,8 +21777,8 @@ msgstr "Кут нахилу діаметра гілок, оскільки вон
 msgid "Support wall loops"
 msgstr "Опорні стінові петлі"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Ця налаштування визначає кількість опорних стінок в діапазоні [0,2]. 0 означає автоматичний режим."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Ця налаштування визначає кількість опорних стінок. 0 означає автоматичний режим."
 
 msgid "Tree support with infill"
 msgstr "Підтримка дерева із заповненням"

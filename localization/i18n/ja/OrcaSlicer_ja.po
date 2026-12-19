@@ -22393,8 +22393,8 @@ msgstr "枝の直径が、下に向かって徐々に太くなっていくとき
 msgid "Support wall loops"
 msgstr "サポートの壁面層数"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "サポートの壁面（ウォール）層数を0から2の範囲で指定します。0は自動。"
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "サポートの壁面（ウォール）層数を指定します。0は自動。"
 
 msgid "Tree support with infill"
 msgstr "ツリーサポートインフィル使用"

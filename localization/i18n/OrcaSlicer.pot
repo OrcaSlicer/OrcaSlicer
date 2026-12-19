@@ -18690,7 +18690,7 @@ msgstr ""
 msgid "Support wall loops"
 msgstr ""
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
+msgid "This setting specifies the count of support walls. 0 means auto."
 msgstr ""
 
 msgid "Tree support with infill"

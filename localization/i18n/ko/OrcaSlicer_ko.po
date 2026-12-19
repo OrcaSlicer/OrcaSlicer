@@ -21727,8 +21727,8 @@ msgstr "아래로 갈수록 가지의 직경이 점차 굵어지는 각도. 각�
 msgid "Support wall loops"
 msgstr "서포트 벽 루프"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "이 설정은 [0,2] 범위에서 지지벽의 개수를 지정합니다. 0은 자동을 의미합니다."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "이 설정은 지지벽의 개수를 지정합니다. 0은 자동을 의미합니다."
 
 msgid "Tree support with infill"
 msgstr "채우기가 있는 트리 서포트"

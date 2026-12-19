@@ -23211,8 +23211,8 @@ msgid "Support wall loops"
 msgstr "Vägg support"
 
 # AI Translated
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Den här inställningen anger antalet supportväggar i intervallet [0,2]. 0 innebär auto."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Den här inställningen anger antalet supportväggar. 0 innebär auto."
 
 msgid "Tree support with infill"
 msgstr "Tree support med ifyllnad"

@@ -21300,8 +21300,8 @@ msgstr "Aşağıya doğru giderek kalınlaşan dalların çapının açısı. A�
 msgid "Support wall loops"
 msgstr "Destek duvarı döngüleri"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Bu ayar [0,2] aralığındaki destek duvarlarının sayısını belirtir. 0 otomatik anlamına gelir."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Bu ayar destek duvarlarının sayısını belirtir. 0 otomatik anlamına gelir."
 
 msgid "Tree support with infill"
 msgstr "Dolgulu ağaç desteği"

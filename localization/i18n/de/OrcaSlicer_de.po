@@ -21203,8 +21203,8 @@ msgstr "Der Winkel des Ast-Durchmessers, da sie sich allmählich zum Boden hin v
 msgid "Support wall loops"
 msgstr "Wände um Stützstrukturen"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Diese Einstellung gibt die Anzahl der Wände um die Stützstrukturen im Bereich von [0,2] an. 0 bedeutet automatisch."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Diese Einstellung gibt die Anzahl der Wände um die Stützstrukturen an. 0 bedeutet automatisch."
 
 msgid "Tree support with infill"
 msgstr "Baumsupport mit Füllung"

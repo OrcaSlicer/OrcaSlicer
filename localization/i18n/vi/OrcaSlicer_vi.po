@@ -22148,8 +22148,8 @@ msgstr "Góc của đường kính nhánh khi chúng dần dày lên về phía 
 msgid "Support wall loops"
 msgstr "Vòng thành support"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Cài đặt này chỉ định số lượng thành support trong phạm vi [0,2]. 0 có nghĩa là tự động."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Cài đặt này chỉ định số lượng thành support. 0 có nghĩa là tự động."
 
 msgid "Tree support with infill"
 msgstr "Support cây có infill"

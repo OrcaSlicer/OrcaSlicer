@@ -22998,8 +22998,8 @@ msgid "Support wall loops"
 msgstr "Steunmuurlussen"
 
 # AI Translated
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Deze instelling bepaalt het aantal ondersteuningswanden in het bereik [0,2]. 0 betekent automatisch."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Deze instelling bepaalt het aantal ondersteuningswanden. 0 betekent automatisch."
 
 msgid "Tree support with infill"
 msgstr "Tree support met vulling"

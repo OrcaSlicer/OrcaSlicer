@@ -20200,8 +20200,8 @@ msgstr "O ângulo das ramificações à medida que elas gradualmente se tornam m
 msgid "Support wall loops"
 msgstr "Voltas de parede de suporte"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Esta configuração especifica a contagem de paredes de suporte no intervalo de [0,2]. 0 significa automático."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Esta configuração especifica a contagem de paredes de suporte. 0 significa automático."
 
 msgid "Tree support with infill"
 msgstr "Suporte de árvore com preenchimento"

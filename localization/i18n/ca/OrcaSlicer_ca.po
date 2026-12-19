@@ -21561,8 +21561,8 @@ msgstr "L'angle del diàmetre de les branques a mesura que es fan més gruixudes
 msgid "Support wall loops"
 msgstr "Parets al voltant del suport"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Aquesta configuració especifica el recompte de parets de suport en el rang de [0,2]. 0 significa automàtic."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Aquesta configuració especifica el recompte de parets de suport. 0 significa automàtic."
 
 msgid "Tree support with infill"
 msgstr "Suport en arbre amb farciment"

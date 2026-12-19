@@ -21404,8 +21404,8 @@ msgstr "มุมของเส้นผ่านศูนย์กลางก
 msgid "Support wall loops"
 msgstr "รองรับห่วงติดผนัง"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "การตั้งค่านี้ระบุจำนวนผนังรองรับในช่วง [0,2] 0 หมายถึงอัตโนมัติ"
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "การตั้งค่านี้ระบุจำนวนผนังรองรับ 0 หมายถึงอัตโนมัติ"
 
 msgid "Tree support with infill"
 msgstr "ส่วนรองรับต้นไม้พร้อมไส้ใน"

@@ -21795,8 +21795,8 @@ msgstr "Kąt średnicy gałęzi w miarę stopniowego zagęszczania się ich ku d
 msgid "Support wall loops"
 msgstr "Pętle ścian podpory"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Ta opcja określa liczbę ścian podpory w przedziale [0, 2]. 0 oznacza wybór automatyczny."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Ta opcja określa liczbę ścian podpory. 0 oznacza wybór automatyczny."
 
 msgid "Tree support with infill"
 msgstr "Podpora w formie drzewa z wypełnieniem"
