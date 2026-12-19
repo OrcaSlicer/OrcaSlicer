@@ -93,6 +93,7 @@ private:
     int grid_height() const;
     void layout_actions();
     void update_grid_metrics();
+    void fit_grid_columns();
     void update_grid_colours();
 
     CurveEditorAppearance m_appearance;

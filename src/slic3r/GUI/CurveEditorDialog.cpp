@@ -470,18 +470,7 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     });
     m_grid->GetGridWindow()->Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
         event.Skip();
-        wxRecursionGuard guard(m_grid_resize_depth);
-        if (guard.IsInside()) return;
-        const int available = m_grid->GetGridWindow()->GetClientSize().x;
-        if (available > 0) {
-            const int first = available * m_column_widths[0] / (m_column_widths[0] + m_column_widths[1]);
-            if (m_grid->GetColSize(0) != first)
-                m_grid->SetColSize(0, first);
-            if (m_grid->GetColSize(1) != available - first)
-                m_grid->SetColSize(1, available - first);
-            if (available != m_grid->GetGridWindow()->GetClientSize().x)
-                m_grid->GetGridWindow()->SendSizeEvent(wxSEND_EVENT_POST);
-        }
+        fit_grid_columns();
     });
     grid_sizer->Add(m_grid, 1, wxEXPAND | wxALL, FromDIP(2));
     grid_frame->SetSizer(grid_sizer);
@@ -817,6 +806,24 @@ void CurveEditorDialog::update_grid_metrics()
     m_grid->SetColLabelSize(dc.GetTextExtent("Ag").y + FromDIP(8));
     m_grid->SetMinSize(wxSize(std::max(FromDIP(280), m_column_widths[0] + m_column_widths[1] +
         m_grid->GetRowLabelSize() + wxSystemSettings::GetMetric(wxSYS_VSCROLL_X, m_grid)), FromDIP(180)));
+    // A new appearance keeps the grid's size, so no size event fits the columns again.
+    fit_grid_columns();
+}
+
+void CurveEditorDialog::fit_grid_columns()
+{
+    // The columns fill the grid in the proportion of their widths.
+    wxRecursionGuard guard(m_grid_resize_depth);
+    if (guard.IsInside()) return;
+    const int available = m_grid->GetGridWindow()->GetClientSize().x;
+    if (available <= 0) return;
+    const int first = available * m_column_widths[0] / (m_column_widths[0] + m_column_widths[1]);
+    if (m_grid->GetColSize(0) != first)
+        m_grid->SetColSize(0, first);
+    if (m_grid->GetColSize(1) != available - first)
+        m_grid->SetColSize(1, available - first);
+    if (available != m_grid->GetGridWindow()->GetClientSize().x)
+        m_grid->GetGridWindow()->SendSizeEvent(wxSEND_EVENT_POST);
 }
 
 void CurveEditorDialog::update_grid_colours()
