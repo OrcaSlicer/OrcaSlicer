@@ -17390,8 +17390,8 @@ msgid "Small support perimeters threshold"
 msgstr "Soglia dei perimetri di supporto piccoli"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Imposta la soglia per la lunghezza dei perimetri di supporto piccoli."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Imposta la soglia per la lunghezza dei perimetri di supporto piccoli. La soglia predefinita è 0 mm."
 
 msgid "Walls printing order"
 msgstr "Ordine stampa pareti"

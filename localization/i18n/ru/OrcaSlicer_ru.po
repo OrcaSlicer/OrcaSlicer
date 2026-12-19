@@ -16927,9 +16927,8 @@ msgstr "Аналогично скорости «Коротких перимет�
 msgid "Small support perimeters threshold"
 msgstr "Порог коротких периметров поддержек"
 
-# AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров поддержек (по формуле длины окружности)."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров поддержек (по формуле длины окружности). Значение по умолчанию – 0 мм."
 
 msgid "Walls printing order"
 msgstr "Порядок печати периметров"

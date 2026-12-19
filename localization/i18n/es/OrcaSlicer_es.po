@@ -16937,9 +16937,8 @@ msgstr "Igual que \"Perímetros pequeños\", pero para los soportes. Este ajuste
 msgid "Small support perimeters threshold"
 msgstr "Umbral de perímetros pequeños de soporte"
 
-# AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Esto establece el umbral para la longitud de los perímetros pequeños de soporte."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Esto establece el umbral para la longitud de los perímetros pequeños de soporte. El umbral predeterminado es 0mm."
 
 msgid "Walls printing order"
 msgstr "Orden de impresión de perímetros"

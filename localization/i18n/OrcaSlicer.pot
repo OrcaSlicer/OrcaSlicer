@@ -15318,7 +15318,7 @@ msgstr ""
 msgid "Small support perimeters threshold"
 msgstr ""
 
-msgid "This sets the threshold for small support perimeter length."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
 msgstr ""
 
 msgid "Walls printing order"

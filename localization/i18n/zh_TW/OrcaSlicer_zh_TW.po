@@ -18177,8 +18177,8 @@ msgid "Small support perimeters threshold"
 msgstr "支撐微小部位臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "設定支撐微小部位周長的臨界值。"
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "設定支撐微小部位周長的臨界值。預設臨界值為 0mm。"
 
 msgid "Walls printing order"
 msgstr "牆列印順序"

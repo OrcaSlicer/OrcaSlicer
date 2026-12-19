@@ -18815,8 +18815,8 @@ msgid "Small support perimeters threshold"
 msgstr "Tröskel för små supportperimetrar"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Detta anger tröskeln för längden på små supportperimetrar."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Detta anger tröskeln för längden på små supportperimetrar. Standardtröskeln är 0 mm."
 
 # AI Translated
 msgid "Walls printing order"

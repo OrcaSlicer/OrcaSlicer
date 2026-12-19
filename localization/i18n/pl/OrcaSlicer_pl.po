@@ -17775,8 +17775,8 @@ msgid "Small support perimeters threshold"
 msgstr "Próg małych obrysów podpór"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Ustawia próg długości małego obrysu podpory."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Ustawia próg długości małego obrysu podpory. Domyślny próg to 0 mm."
 
 msgid "Walls printing order"
 msgstr "Kolejność drukowania ścian"

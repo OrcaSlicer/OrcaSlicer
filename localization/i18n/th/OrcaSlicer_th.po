@@ -17401,8 +17401,8 @@ msgid "Small support perimeters threshold"
 msgstr "เกณฑ์เส้นรอบรูปส่วนรองรับขนาดเล็ก"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "ตั้งค่าเกณฑ์สำหรับความยาวเส้นรอบรูปส่วนรองรับขนาดเล็ก"
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "ตั้งค่าเกณฑ์สำหรับความยาวเส้นรอบรูปส่วนรองรับขนาดเล็ก เกณฑ์เริ่มต้นคือ 0mm"
 
 msgid "Walls printing order"
 msgstr "สั่งพิมพ์ผนัง"

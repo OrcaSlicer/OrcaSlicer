@@ -17614,8 +17614,8 @@ msgid "Small support perimeters threshold"
 msgstr "Práh malých obvodů podpor"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Nastavuje práh pro délku malého obvodu podpor."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Nastavuje práh pro délku malého obvodu podpor. Výchozí práh je 0 mm."
 
 msgid "Walls printing order"
 msgstr "Pořadí tisku stěn"

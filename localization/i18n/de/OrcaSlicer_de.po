@@ -17304,8 +17304,8 @@ msgid "Small support perimeters threshold"
 msgstr "Schwellenwert für feine Strukturen der Stützen"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Legt den Schwellenwert für die Länge feiner Stützstrukturen fest."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Legt den Schwellenwert für die Länge feiner Stützstrukturen fest. Der Standardschwellenwert beträgt 0 mm."
 
 msgid "Walls printing order"
 msgstr "Anordnung der Wände"

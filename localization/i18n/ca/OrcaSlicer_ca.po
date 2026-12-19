@@ -17586,8 +17586,8 @@ msgid "Small support perimeters threshold"
 msgstr "Llindar de petits perímetres de suport"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Estableix el llindar per a la longitud dels petits perímetres de suport."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Estableix el llindar per a la longitud dels petits perímetres de suport. El llindar per defecte és 0 mm."
 
 msgid "Walls printing order"
 msgstr "Ordre d'impressió de perímetres"

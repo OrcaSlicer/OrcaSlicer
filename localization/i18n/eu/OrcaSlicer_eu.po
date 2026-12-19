@@ -17116,9 +17116,8 @@ msgstr "\"Perimetro txikiak\" ezarpenaren berdina, baina euskarrietarako. Ezarpe
 msgid "Small support perimeters threshold"
 msgstr "Euskarri-perimetro txikien atalasea"
 
-# AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Honek euskarri-perimetro txikien luzera-atalasea ezartzen du."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Honek euskarri-perimetro txikien luzera-atalasea ezartzen du. Lehenetsitako atalasea 0 mm da."
 
 msgid "Walls printing order"
 msgstr "Hormen inprimatze-ordena"

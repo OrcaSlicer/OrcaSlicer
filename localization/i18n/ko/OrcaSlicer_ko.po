@@ -17681,8 +17681,8 @@ msgid "Small support perimeters threshold"
 msgstr "작은 서포트 둘레 임계값"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "작은 서포트 둘레 길이의 임계값을 설정합니다."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "작은 서포트 둘레 길이의 임계값을 설정합니다. 기본 임계값은 0mm입니다."
 
 msgid "Walls printing order"
 msgstr "벽 출력 순서"

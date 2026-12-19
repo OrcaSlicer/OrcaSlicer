@@ -17691,8 +17691,8 @@ msgid "Small support perimeters threshold"
 msgstr "Поріг малих периметрів підтримок"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Задає поріг довжини малого периметра підтримок."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Задає поріг довжини малого периметра підтримок. Типовий поріг — 0 мм."
 
 msgid "Walls printing order"
 msgstr "Послідовність друку стінок"

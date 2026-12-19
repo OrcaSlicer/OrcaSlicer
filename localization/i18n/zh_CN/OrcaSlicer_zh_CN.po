@@ -17840,8 +17840,8 @@ msgid "Small support perimeters threshold"
 msgstr "支撑微小部位阈值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "此项设置支撑微小部位周长的阈值。"
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "此项设置支撑微小部位周长的阈值。默认阈值为 0mm。"
 
 msgid "Walls printing order"
 msgstr "墙顺序"

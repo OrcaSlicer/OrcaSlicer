@@ -18121,8 +18121,8 @@ msgid "Small support perimeters threshold"
 msgstr "Ngưỡng chu vi support nhỏ"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Đặt ngưỡng cho độ dài chu vi support nhỏ."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Đặt ngưỡng cho độ dài chu vi support nhỏ. Ngưỡng mặc định là 0mm."
 
 msgid "Walls printing order"
 msgstr "Thứ tự in thành"

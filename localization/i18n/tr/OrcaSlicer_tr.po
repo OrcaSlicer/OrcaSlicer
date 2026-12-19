@@ -17309,8 +17309,8 @@ msgid "Small support perimeters threshold"
 msgstr "Küçük destek çevreleri eşiği"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Bu, küçük destek çevresi uzunluğu için eşiği belirler."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Bu, küçük destek çevresi uzunluğu için eşiği belirler. Varsayılan eşik 0 mm'dir."
 
 msgid "Walls printing order"
 msgstr "Duvar baskı sırası"

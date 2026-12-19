@@ -17479,8 +17479,8 @@ msgid "Small support perimeters threshold"
 msgstr "Kis támaszfalak küszöbértéke"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Ez állítja be a kis támaszfalak hosszának küszöbértékét."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Ez állítja be a kis támaszfalak hosszának küszöbértékét. Az alapértelmezett küszöbérték 0 mm."
 
 msgid "Walls printing order"
 msgstr "Falak nyomtatási sorrendje"

@@ -17418,9 +17418,8 @@ msgstr "Tas pats, kas „Mažos trajektorijos (Small perimeters)“, bet skirta 
 msgid "Small support perimeters threshold"
 msgstr "Mažo atramų perimetro ribos"
 
-# AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "Nustatoma mažo atramų perimetro ilgio riba."
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "Nustatoma mažo atramų perimetro ilgio riba. Numatytoji riba yra 0 mm"
 
 msgid "Walls printing order"
 msgstr "Sienelių spausdinimo eiliškumas"

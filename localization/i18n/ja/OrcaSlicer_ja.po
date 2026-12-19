@@ -18077,8 +18077,8 @@ msgid "Small support perimeters threshold"
 msgstr "小さなサポート外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length."
-msgstr "小さなサポート外周の長さのしきい値を設定します。"
+msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
+msgstr "小さなサポート外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
 
 msgid "Walls printing order"
 msgstr "壁の印刷順序"
