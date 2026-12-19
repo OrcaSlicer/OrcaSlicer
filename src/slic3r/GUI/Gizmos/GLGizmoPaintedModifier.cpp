@@ -312,9 +312,7 @@ void GLGizmoPaintedModifier::on_render_input_window(float x, float y, float bott
 
     if (painted_modifier != nullptr && m_target_mesh_id < 0) {
         ImGui::Separator();
-        ImGui::PushStyleColor(ImGuiCol_Text, ImGuiWrapper::COL_WARNING);
-        m_imgui->text_wrapped(m_desc["no_host"], ImGui::GetContentRegionAvail().x);
-        ImGui::PopStyleColor();
+        GLGizmoUtils::render_warning_text(m_parent, m_desc["no_host"], ImGui::GetContentRegionAvail().x);
     }
 
     ImGui::PopStyleVar(1); // ImGuiStyleVar_FramePadding

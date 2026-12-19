@@ -25,6 +25,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
+#include "GLGizmoUtils.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -980,11 +981,8 @@ void GLGizmoMeshBoolean::on_render_input_window(float x, float y, float bottom_l
     if (operate_button(label + "##btn", can_execute()))
         execute();
 
-    if (m_warning != MeshBooleanWarning::None) {
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap_width);
-        m_imgui->warning_text(warning_message(m_warning, m_target).c_str());
-        ImGui::PopTextWrapPos();
-    }
+    if (m_warning != MeshBooleanWarning::None)
+        GLGizmoUtils::render_warning_text(m_parent, warning_message(m_warning, m_target), wrap_width);
 
     float win_w = ImGui::GetWindowWidth();
     if (last_w != win_w || last_y != y) {
