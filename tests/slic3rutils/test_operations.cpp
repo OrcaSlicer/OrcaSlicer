@@ -853,6 +853,37 @@ TEST_CASE("Auto Drop is set on the objects named alone", "[Operations]")
     CHECK(model.objects[2]->auto_drop);
 }
 
+TEST_CASE("The position lock is set on the objects named alone, and refuses to move them", "[Operations]")
+{
+    Slic3r::Model model;
+    add_cubes(model, "first", 2, 1);
+    add_cubes(model, "second", 1, 1);
+    add_cubes(model, "third", 1, 2);
+
+    Targets named;
+    named.objects   = {0};
+    named.instances = {{2, 0}};
+    CHECK(set_position_locked(model, named, true) == std::vector<int>{0, 2});
+    CHECK(model.objects[0]->position_locked);
+    CHECK_FALSE(model.objects[1]->position_locked);
+    CHECK(model.objects[2]->position_locked);
+
+    // A locked object is refused whole or by an instance; its parts move within it, and the others are free.
+    Targets free;
+    free.objects = {1};
+    free.parts   = {{2, 1}};
+    CHECK_FALSE(position_locked_refusal(model, free).has_value());
+    Targets instance;
+    instance.instances = {{0, 1}};
+    CHECK(code_of(position_locked_refusal(model, instance)) == "position_locked");
+    CHECK(code_of(mirror_refusal(model, named)) == "position_locked");
+
+    named.instances.clear();
+    CHECK(set_position_locked(model, named, false) == std::vector<int>{0});
+    CHECK_FALSE(model.objects[0]->position_locked);
+    CHECK(model.objects[2]->position_locked);
+}
+
 TEST_CASE("an object's mesh errors count the open edges of its meshes", "[Operations]")
 {
     Slic3r::Model model;

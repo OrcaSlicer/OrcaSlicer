@@ -97,7 +97,7 @@ bool GLGizmoFlatten::on_is_activable() const
 {
     // This is assumed in GLCanvas3D::do_rotate, do not change this
     // without updating that function too.
-    return m_parent.get_selection().is_single_full_instance();
+    return m_parent.get_selection().is_single_full_instance() && !m_parent.get_selection().is_position_locked();
 }
 
 void GLGizmoFlatten::on_render()

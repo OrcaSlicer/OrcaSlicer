@@ -58,11 +58,17 @@ void OrientJob::prepare_selection(std::vector<bool> obj_sel, bool only_one_plate
     PartPlateList& plate_list = m_plater->get_partplate_list();
     //OrientMeshs selected_in_lock, unselect_in_lock;
     bool selected_is_locked = false;
+    bool selected_is_position_locked = false;
 
     // Go through the objects and check if inside the selection
     for (size_t oidx = 0; oidx < obj_sel.size(); ++oidx) {
         bool selected = obj_sel[oidx];
         ModelObject* mo = model.objects[oidx];
+        // An object whose position is locked keeps its orientation.
+        if (mo->position_locked) {
+            selected_is_position_locked |= selected;
+            continue;
+        }
 
         for (size_t inst_idx = 0; inst_idx < mo->instances.size(); ++inst_idx)
         {
@@ -92,7 +98,11 @@ void OrientJob::prepare_selection(std::vector<bool> obj_sel, bool only_one_plate
 
     // If the selection was empty orient everything
     if (m_selected.empty()) {
-        if (!selected_is_locked) {
+        if (selected_is_position_locked) {
+            m_plater->get_notification_manager()->push_notification(NotificationType::BBLPlateInfo,
+                NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(_L("All the selected objects have their position locked.\nCannot auto-orient these objects.")));
+        }
+        else if (!selected_is_locked) {
             m_selected.swap(m_unselected);
             //m_unselected.insert(m_unselected.begin(), unselect_in_lock.begin(), unselect_in_lock.end());
         }

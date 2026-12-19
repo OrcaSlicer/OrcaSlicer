@@ -306,6 +306,30 @@ ArrangePolygon ArrangeJob::prepare_arrange_polygon(void *model_instance, const P
     return polygon;
 }
 
+// An instance of an object whose position is locked stays where it is, and the arranger packs the others around it,
+// as around the wipe tower: it gets no setter, the arranger's index of the plate it stands on (`bed_idx`) and its
+// place relative to that plate.
+static void fix_in_place(ArrangePolygon& ap, PartPlateList& plate_list, int plate_idx, int bed_idx)
+{
+    const int cols = plate_list.get_plate_cols();
+    ap.setter  = nullptr;
+    ap.bed_idx = bed_idx;
+    ap.row     = plate_idx / cols;
+    ap.col     = plate_idx % cols;
+    ap.translation(X) -= scaled<double>(plate_list.plate_stride_x() * ap.col);
+    ap.translation(Y) += scaled<double>(plate_list.plate_stride_y() * ap.row);
+}
+
+// The arranger's index of plate `plate_idx` when all the plates are arranged: the locked plates are left out.
+static int bed_index_among_unlocked(PartPlateList& plate_list, int plate_idx)
+{
+    int bed_idx = plate_idx;
+    for (int i = 0; i < plate_idx; ++i)
+        if (plate_list.get_plate(i)->is_locked())
+            --bed_idx;
+    return bed_idx;
+}
+
 void ArrangeJob::prepare_selected() {
     PartPlateList& plate_list = m_plater->get_partplate_list();
 
@@ -377,7 +401,6 @@ void ArrangeJob::prepare_selected() {
                 NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(_L("All the selected objects are on a locked plate.\nCannot auto-arrange these objects.")));
             }
         }
-
     prepare_wipe_tower();
     prepare_belt_regions(MAX_NUM_PLATES);
 
@@ -406,6 +429,7 @@ void ArrangeJob::prepare_all() {
 
     Model &model = m_plater->model();
     bool selected_is_locked = false;
+    bool has_position_locked = false;
 
     // Go through the objects and check if inside the selection
     for (size_t oidx = 0; oidx < model.objects.size(); ++oidx) {
@@ -421,7 +445,17 @@ void ArrangeJob::prepare_all() {
             //BBS: partplate_list preprocess
             //remove the locked plate's instances, neither in selected, nor in un-selected
             bool locked = plate_list.preprocess_arrange_polygon(oidx, i, ap, true);
-            if (!locked)
+            if (!locked && mo->position_locked)
+            {
+                // Off the plates it is in nothing's way, and stays there.
+                if (const int plate_idx = plate_list.find_instance(oidx, i); plate_idx >= 0) {
+                    fix_in_place(ap, plate_list, plate_idx, bed_index_among_unlocked(plate_list, plate_idx));
+                    ap.itemid = m_unselected.size();
+                    m_unselected.emplace_back(std::move(ap));
+                }
+                has_position_locked = true;
+            }
+            else if (!locked)
             {
                 ArrangePolygons& cont = mo->instances[i]->printable ? m_selected :m_unprintable;
 
@@ -443,7 +477,11 @@ void ArrangeJob::prepare_all() {
     // If the selection was empty arrange everything
     //if (m_selected.empty()) m_selected.swap(m_unselected);
     if (m_selected.empty()) {
-        if (!selected_is_locked) {
+        if (has_position_locked && !selected_is_locked) {
+            m_plater->get_notification_manager()->push_notification(NotificationType::BBLPlateInfo,
+                NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(_L("All the objects have their position locked.\nCannot auto-arrange these objects.")));
+        }
+        else if (!selected_is_locked) {
             m_plater->get_notification_manager()->push_notification(NotificationType::BBLPlateInfo,
                 NotificationManager::NotificationLevel::WarningNotificationLevel, into_u8(_L("No arrangeable objects are selected.")));
         }
@@ -619,7 +657,14 @@ void ArrangeJob::prepare_partplate() {
                 (in_plate ? m_selected : m_unselected) :
                 m_unprintable;
             bool locked = plate_list.preprocess_arrange_polygon_other_locked(oidx, inst_idx, ap, in_plate);
-            if (!locked)
+            if (!locked && mo->position_locked)
+            {
+                // The one plate arranged is the arranger's bed 0.
+                fix_in_place(ap, plate_list, current_plate_index, 0);
+                ap.itemid = m_unselected.size();
+                m_unselected.emplace_back(std::move(ap));
+            }
+            else if (!locked)
             {
                 ap.itemid = cont.size();
                 cont.emplace_back(std::move(ap));

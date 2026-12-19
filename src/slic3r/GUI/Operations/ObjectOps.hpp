@@ -363,6 +363,27 @@ struct SetAutoDropArgs
 // objects set.
 Outcome<std::vector<int>> set_objects_auto_drop(const SetAutoDropArgs& args);
 
+// ---- Lock position ----
+
+// Sets ModelObject::position_locked of each object `targets` names or names an instance or a part of, which all its
+// instances share. Returns those objects, each once, in the order named.
+std::vector<int> set_position_locked(Model& model, const Targets& targets, bool locked);
+
+struct SetPositionLockedArgs
+{
+    Targets targets;
+    bool    locked = true;
+};
+// Locks or unlocks the position of the targets' objects (set_position_locked()), as the object list's lock cell and
+// the Lock position menu item do, in one undo step; the object list, the gizmos and the 3D view take the change.
+// A locked object is not moved, rotated, scaled, mirrored or laid on a face in the 3D view, and the arrange and orient
+// jobs leave it where it is. Returns the objects set.
+Outcome<std::vector<int>> set_objects_position_locked(const SetPositionLockedArgs& args);
+
+// Why the objects and instances `targets` names can't be moved, rotated, scaled, mirrored or laid on a face: one of
+// them is locked in place. Parts are not refused: they move within their object.
+std::optional<Refusal> position_locked_refusal(const Model& model, const Targets& targets);
+
 // ---- Fix Model ----
 
 // The mesh errors of an object's parts, as the object list's warning icon reads them
