@@ -12,6 +12,8 @@
 #include "I18N.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PrintConfigOverrides.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "Operations/PreferenceOps.hpp"
 #include <wx/dataobj.h>
@@ -2233,6 +2235,48 @@ wxBoxSizer* PreferencesDialog::create_preference_row(const Ops::Preference& p)
 wxBoxSizer* PreferencesDialog::create_own_row(wxFlexGridSizer* g_sizer, const Ops::Preference& p)
 {
     const wxString label = translated(p.label), tooltip = tooltip_of(p);
+    if (p.key == "print_config_overrides") {
+        wxBoxSizer* sizer = create_item_label(label, tooltip, from_u8(p.wiki));
+        auto* input = new ::TextInput(m_parent, from_u8(app_config->get_print_config_overrides()), wxEmptyString, wxEmptyString,
+                                      wxDefaultPosition, DESIGN_INPUT_SIZE, wxTE_PROCESS_ENTER);
+        input->SetName(p.key);
+        input->SetToolTip(tooltip);
+        auto* report = new wxStaticText(m_parent, wxID_ANY, wxEmptyString);
+        report->SetForegroundColour(DESIGN_GRAY900_COLOR);
+        report->SetFont(::Label::Body_14);
+        sizer->Add(input , 0, wxALIGN_CENTER_VERTICAL);
+        sizer->Add(report, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(2));
+
+        // Writes the text and tells the user at once what the next slice will do with it: a typo has
+        // to be visible here, not in a failed print.
+        auto commit = [this, input, report]() {
+            const std::string text = into_u8(input->GetTextCtrl()->GetValue());
+            // Stores the text and, through AppConfig, hands the parsed entries to the slicing core.
+            app_config->set("print_config_overrides", text);
+            // A result sliced with the previous overrides is no longer what this file would produce.
+            Ops::apply_preference("print_config_overrides");
+            wxString message;
+            if (text.empty()) {
+                message = _L("Nothing is overridden: every slice uses the settings of its profile.");
+            } else {
+                // Checked against the real option table now, so that the field can name what it left out.
+                DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+                const ConfigOverrideOutcome outcome = apply_config_overrides(config, parse_config_overrides(text));
+                wxString applied;
+                for (const std::string& key : outcome.applied)
+                    applied += (applied.IsEmpty() ? wxString() : ", ") + from_u8(key);
+                message = applied.IsEmpty() ? _L("Nothing is overridden:") : _L("Overridden for every slice: ") + applied;
+                for (const std::string& skipped : outcome.skipped)
+                    message += "\n" + from_u8(skipped);
+            }
+            report->SetLabel(message);
+            report->Wrap(DESIGN_INPUT_SIZE.x * 2);
+            report->GetParent()->Layout();
+        };
+        input->GetTextCtrl()->Bind(wxEVT_TEXT_ENTER, [commit](wxCommandEvent& e) { commit(); e.Skip(); });
+        input->GetTextCtrl()->Bind(wxEVT_KILL_FOCUS, [commit](wxFocusEvent& e) { commit(); e.Skip(); });
+        return sizer;
+    }
     if (p.key == "language")
         return create_item_language_combobox(label, tooltip);
     if (p.key == "use_inches") {

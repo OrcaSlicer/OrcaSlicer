@@ -118,7 +118,9 @@ public:
 		m_mode(EAppMode::Editor),
 		m_legacy_datadir(false)
 	{
-		this->reset();
+        // Defaults only: publishing here would wipe the overrides a transient instance has no
+        // opinion about, which is exactly what a headless run creates on its way to the presets.
+        this->set_defaults();
 	}
 
 	std::string get_language_code();
@@ -194,6 +196,8 @@ public:
 		if (old != value) {
 			old = value;
 			m_dirty = true;
+			if (section == "app" && key == "print_config_overrides")
+				this->publish_print_config_overrides();
 		}
 	}
 
@@ -229,6 +233,14 @@ public:
 
 	void			    set(const std::string &key, const std::string &value)
 		{ this->set("app", key, value);  }
+
+	// Install-level overrides of slicing settings, saved as "key=value;key=value" under "app".
+	// See PrintConfigOverrides.hpp for their syntax and for where they are applied.
+	std::string		get_print_config_overrides() const
+		{ return this->get("app", "print_config_overrides"); }
+	// Hands the overrides to the slicing core. Called when the key changes and after the settings
+	// file is read, so that the core never reads OrcaSlicer.conf itself.
+	void			    publish_print_config_overrides() const;
 
 	void                set_bool(const std::string &key, const bool &value)
 		{
