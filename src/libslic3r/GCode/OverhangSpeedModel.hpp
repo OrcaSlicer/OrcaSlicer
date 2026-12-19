@@ -35,6 +35,10 @@ struct OverhangSpeedCurve
 // with point set to the zero-based index of the entry it refers to, or -1.
 const char* read_overhang_speed_curve(const std::string& value, OverhangSpeedCurve& curve, int& point);
 
+// The message for a saved value that does not read, translated, with the row of the editor's table and the entry it
+// refers to. Empty for a value that reads, a blank value included.
+std::string overhang_speed_curve_error(const std::string& value);
+
 // Points of the PCHIP curve through (0, anchor) and the points of the curve, from 0% to 100%, close enough together
 // that the polyline through them stays within tolerance (in the curve's unit) of the curve, unless that needs samples
 // closer than 1/1024 of the distance between two points, or two points are a few ULPs apart. They include every point

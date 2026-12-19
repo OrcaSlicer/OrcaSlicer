@@ -185,6 +185,20 @@ const char* read_overhang_speed_curve(const std::string& value, OverhangSpeedCur
     return nullptr;
 }
 
+std::string overhang_speed_curve_error(const std::string& value)
+{
+    OverhangSpeedCurve curve;
+    int point = -1;
+    const char* error = read_overhang_speed_curve(value, curve, point);
+    if (error == nullptr) return {};
+    std::string message = _u8L(error);
+    const std::vector<std::string> entries = split_entries(value);
+    // The first row of the editor's table is the point at 0%, which is not saved.
+    if (point >= 0 && point < int(entries.size()))
+        message = Slic3r::format(_u8L("Table row %d: %s"), point + 2, message) + " [" + entries[point] + "]";
+    return message;
+}
+
 std::vector<std::pair<double, double>> sample_overhang_speed_curve(const OverhangSpeedCurve& curve, double anchor,
                                                                    double tolerance)
 {
@@ -229,15 +243,11 @@ const OverhangSpeedCurves::Samples& OverhangSpeedCurves::samples(const std::stri
     if (curve == m_curves.end()) {
         OverhangSpeedCurve read;
         int point = -1;
-        if (const char* error = read_overhang_speed_curve(value, read, point)) {
-            std::string message = _u8L(error);
-            const std::vector<std::string> entries = split_entries(value);
-            // The first row of the editor's table is the point at 0%, which is not saved.
-            if (point >= 0 && point < int(entries.size()))
-                message = Slic3r::format(_u8L("Table row %d: %s"), point + 2, message) + " [" + entries[point] + "]";
-            // TRN %s is the reason the overhang speed model is invalid.
-            throw Slic3r::SlicingError(Slic3r::format(_u8L("Overhang speed model: %s"), message));
-        }
+        // Print::validate() reports such a value before slicing starts.
+        if (read_overhang_speed_curve(value, read, point) != nullptr)
+            throw Slic3r::SlicingError(
+                // TRN %s is the reason the overhang speed model is invalid.
+                Slic3r::format(_u8L("Overhang speed model: %s"), overhang_speed_curve_error(value)));
         curve = m_curves.emplace(value, std::move(read)).first;
     }
     const bool percent = curve->second.unit == OverhangSpeedUnit::Percent;
