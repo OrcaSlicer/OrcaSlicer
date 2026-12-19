@@ -78,7 +78,6 @@
 #include <wx/filedlg.h>
 #include <wx/weakref.h>
 #include <wx/textentry.h>
-#include <wx/menu.h>
 #include <wx/window.h>
 
 #include <boost/algorithm/string/predicate.hpp>
@@ -108,7 +107,6 @@
 #include "IMEXModesCtrl.hpp"
 #include "MultiChoiceDialog.hpp"
 #include "MsgDialog.hpp"
-#include "SyntheticInput.hpp"
 #include "Notebook.hpp"
 
 #include "Widgets/ComboBox.hpp"
@@ -369,10 +367,7 @@ void Tab::create_variant_switch()
         m_extruder_sync->SetToolTip(_L("Copy the modified or differing parameters to the corresponding parameters of another extruder."));
         m_extruder_sync->Bind(wxEVT_BUTTON, [this](auto &evt) {
             evt.Skip();
-            wxMenu menu;
-            menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) { sync_excluder(true); }, menu.Append(wxID_ANY, _L("Copy modified parameters"))->GetId());
-            menu.Bind(wxEVT_MENU, [this](wxCommandEvent &) { sync_excluder(false); }, menu.Append(wxID_ANY, _L("Copy all parameters that differ"))->GetId());
-            popup_menu(*m_extruder_sync, menu);
+            sync_excluder();
         });
         auto sync_box_sizer = new wxBoxSizer(wxHORIZONTAL);
         sync_box_sizer->Add(m_extruder_sync, 1, wxEXPAND);
@@ -9991,12 +9986,13 @@ void Tab::switch_excluder(int extruder_id, bool reload)
     }
 }
 
-void Tab::sync_excluder(bool only_modified)
+void Tab::sync_excluder()
 {
-    // Orca: copies the modified values of the switch's selection, or all its values that differ, to the extruders that
-    // can take them, or, on the filament tab, to the filament's other nozzle variants. Each option keeps its values at
-    // its own position in every column: the variant column of the active nozzle, the extruder for per-extruder options
-    // of the printer's Extruder page, the variant for a filament.
+    // Orca: copies the values of the switch's selection that differ to the extruders that can take them, or, on the
+    // filament tab, to the filament's other nozzle variants. The dialog lists the options of every page with the open
+    // page's column rules: the modified ones, ticked where the open page shows them, and on request those that only
+    // differ. Each option keeps its values at its own position in every column: the variant column of the active
+    // nozzle, the extruder for per-extruder options of the printer's Extruder page, the variant for a filament.
     const bool extruder_page = is_printer_extruder_page(m_active_page);
     // Motion ability options hold a (normal, silent) pair per variant, so switch_excluder indexes that page with stride 2.
     auto page_stride = [](const Page *page) { return page->title().StartsWith("Motion ability") ? 2 : 1; };
@@ -10040,26 +10036,18 @@ void Tab::sync_excluder(bool only_modified)
     if (columns.size() < 2)
         return;
 
-    UnsavedChangesDialog::SyncExtruderParams params{nullptr, {}, 0, {}};
-    const std::vector<std::string> dirty_options = only_modified ? m_presets->current_dirty_options(true) : std::vector<std::string>();
-    // The open page offers its modified options, or every page with its column rules offers all its per-column options.
+    UnsavedChangesDialog::SyncExtruderParams params{nullptr, {}, 0, {}, {}, {}};
+    const std::vector<std::string> dirty_options = m_presets->current_dirty_options(true);
+    // Every page with the open page's column rules offers all its per-column options.
     std::vector<Page *> pages;
     for (const PageShp &page : m_pages)
-        if (only_modified ? page.get() == m_active_page :
-                            page_stride(page.get()) == stride && is_printer_extruder_page(page.get()) == extruder_page)
+        if (page_stride(page.get()) == stride && is_printer_extruder_page(page.get()) == extruder_page)
             pages.push_back(page.get());
     std::set<std::string> keys;
-    auto add_key = [&keys](const std::string &opt_id) {
-        if (const size_t n = opt_id.find('#'); n != std::string::npos)
-            keys.insert(opt_id.substr(0, n));
-    };
-    if (only_modified)
-        for (const std::string &opt : dirty_options)
-            add_key(opt);
-    else
-        for (const Page *page : pages)
-            for (const auto &[opt_id, page_opt_id] : page->m_opt_id_map)
-                add_key(opt_id);
+    for (const Page *page : pages)
+        for (const auto &[opt_id, page_opt_id] : page->m_opt_id_map)
+            if (const size_t n = opt_id.find('#'); n != std::string::npos)
+                keys.insert(opt_id.substr(0, n));
     // Whether the source holds one of the option's modified values.
     auto source_modified = [&](const std::string &key, int from) {
         const std::string prefix = key + '#';
@@ -10070,16 +10058,14 @@ void Tab::sync_excluder(bool only_modified)
             return slot >= from && slot < from + stride;
         });
     };
-    // Whether a page shows the option at the source. Lines outlive a page's controls, which only the open page has built.
-    auto shown = [&](const std::string &key, int from) {
-        return std::any_of(pages.begin(), pages.end(), [&](Page *page) {
-            return (!only_modified || page->get_field(key, from + 256) != nullptr) && page->get_line(key, from + 256) != nullptr;
-        });
+    // Whether the page shows the option at the source. Lines outlive a page's controls, which only the open page has built.
+    auto shown = [&](Page *page, const std::string &key, int from) {
+        return page->get_line(key, from + 256) != nullptr && (page != m_active_page || page->get_field(key, from + 256) != nullptr);
     };
     DynamicConfig config_origin;
     for (const std::string &key : keys) {
         const int from = position(key, source);
-        if (from < 0 || !shown(key, from) || (only_modified && !source_modified(key, from)))
+        if (from < 0 || std::none_of(pages.begin(), pages.end(), [&](Page *page) { return shown(page, key, from); }))
             continue;
         UnsavedChangesDialog::SyncExtruderParams::Positions positions{stride, {}};
         size_t width = 0; // values the option needs to hold one for every column
@@ -10101,11 +10087,15 @@ void Tab::sync_excluder(bool only_modified)
         if (changes) {
             config_origin.set_key_value(key, origin.release());
             params.positions.emplace(key, std::move(positions));
+            if (source_modified(key, from)) {
+                params.modified.insert(key);
+                if (shown(m_active_page, key, from))
+                    params.ticked.insert(key);
+            }
         }
     }
     if (config_origin.empty()) {
-        MessageDialog md(wxGetApp().plater(), only_modified ? _L("No modifications need to be copied.") : _L("No parameters need to be copied."),
-                         _L("Copy parameters"), wxICON_INFORMATION | wxOK);
+        MessageDialog md(wxGetApp().plater(), _L("No parameters need to be copied."), _L("Copy parameters"), wxICON_INFORMATION | wxOK);
         md.ShowModal();
         return;
     }
