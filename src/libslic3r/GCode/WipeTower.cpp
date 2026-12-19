@@ -1764,7 +1764,11 @@ float WipeTower::estimate_brim_real_width(float brim_width, float nozzle_diamete
 {
     if (brim_width <= 0.f)
         return brim_width;
-    const float spacing = perimeter_width(nozzle_diameter, configured_line_width) - first_layer_height * float(1. - M_PI_4);
+    // Keep the automatic-width expression intact. Rounding the width before subtracting
+    // changes brim spacing on targets that fuse the multiply and subtract.
+    const float spacing = configured_line_width > 0.f
+        ? configured_line_width - first_layer_height * float(1. - M_PI_4)
+        : nozzle_diameter * 1.25f - first_layer_height * float(1. - M_PI_4);
     if (spacing <= EPSILON)
         return brim_width;
     const int loops_num = int((brim_width + spacing / 2.f) / spacing);
