@@ -20361,8 +20361,8 @@ msgid "Conditional overhang threshold"
 msgstr "Feltételes túlnyúlási küszöb"
 
 # AI Translated
-#, no-c-format, no-boost-format
 # Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
+#, no-c-format, no-boost-format
 msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
 msgstr "Ez a beállítás határozza meg az átlapolt varratok túlnyúlási küszöbét. Ha a kerület alá nem támasztott része kisebb ennél a küszöbnél, a szeletelő átlapolt varratot alkalmaz. A küszöb a külső fal szélességének százaléka. Teljesítménybeli okokból a túlnyúlás mértéke csak becsült érték."
 

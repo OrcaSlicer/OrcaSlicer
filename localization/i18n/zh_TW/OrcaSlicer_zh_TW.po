@@ -21280,8 +21280,8 @@ msgid "Conditional overhang threshold"
 msgstr "條件式懸空臨界值"
 
 # AI Translated
-#, no-c-format, no-boost-format
 # Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
+#, no-c-format, no-boost-format
 msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
 msgstr "此選項設定套用斜拼接縫的懸空臨界值。若牆未受支撐的部分小於此臨界值，將套用斜拼接縫。此臨界值為外牆寬度的百分比。基於效能考量，懸空程度為估算值。"
 

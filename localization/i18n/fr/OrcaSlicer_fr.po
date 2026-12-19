@@ -19928,8 +19928,8 @@ msgid "Conditional overhang threshold"
 msgstr "Seuil de surplomb conditionnel"
 
 # AI Translated
-#, no-c-format, no-boost-format
 # Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
+#, no-c-format, no-boost-format
 msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
 msgstr "Cette option détermine le seuil de surplomb pour l’application des coutures en biseau. Si la partie non soutenue du périmètre est inférieure à ce seuil, des coutures en biseau seront appliquées. Le seuil est un pourcentage de la largeur de la paroi extérieure. Pour des raisons de performance, le degré de surplomb est estimé."
 

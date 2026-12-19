@@ -20216,8 +20216,8 @@ msgid "Conditional overhang threshold"
 msgstr "Koşullu çıkıntı eşiği"
 
 # AI Translated
-#, no-c-format, no-boost-format
 # Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
+#, no-c-format, no-boost-format
 msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
 msgstr "Bu seçenek, atkı dikişlerinin uygulanacağı çıkıntı eşiğini belirler. Çevrenin desteklenmeyen kısmı bu eşikten azsa, atkı dikişi uygulanır. Eşik, dış duvar genişliğinin yüzdesidir. Performans değerlendirmeleri nedeniyle çıkıntı derecesi tahmini olarak hesaplanır."
 

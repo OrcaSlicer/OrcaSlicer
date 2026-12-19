@@ -20647,8 +20647,8 @@ msgid "Conditional overhang threshold"
 msgstr "조건부 오버행 임계값"
 
 # AI Translated
-#, no-c-format, no-boost-format
 # Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
+#, no-c-format, no-boost-format
 msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
 msgstr "이 옵션은 스카프 조인트 이음새 적용을 위한 돌출 임계값을 결정합니다. 둘레의 지지되지 않은 부분이 이 임계값보다 작으면 스카프 조인트 심이 적용됩니다. 임계값은 외벽 너비의 백분율입니다. 성능 고려 사항으로 인해 돌출 정도가 추정됩니다."
 
