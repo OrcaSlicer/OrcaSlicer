@@ -100,6 +100,8 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
     float z = 0.f;
     float declared_layer_height = 0.f;
     const bool connect_skipped_travels = !m_config.spiral_mode && m_config.use_relative_e_distances.value;
+    const bool  filter_short_extrusions = m_filter_short_extrusions;
+    const float min_segment_length = std::max(float(EPSILON), 2 * float(m_config.resolution.value));
 
     if (const size_t pos = gcode.find("; LAYER_HEIGHT:"); pos != std::string::npos) {
         std::istringstream iss(gcode.substr(pos + 15));
@@ -110,11 +112,14 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
         //FIXME Performance warning: This copies the GCodeConfig of the reader.
         GCodeReader r = m_reader;  // clone
         bool set_z = false;
-        r.parse_buffer(gcode, [&total_layer_length, &layer_height, &z, &set_z, connect_skipped_travels]
+        r.parse_buffer(gcode, [&total_layer_length, &layer_height, &z, &set_z, connect_skipped_travels, filter_short_extrusions, min_segment_length]
             (GCodeReader &reader, const GCodeReader::GCodeLine &line) {
             if (line.cmd_is("G1")) {
                 if (line.extruding(reader)) {
-                    total_layer_length += line.dist_XY(reader);
+                    // Skip the short extrusions the second pass drops, otherwise the Z ramp ends below the layer top
+                    // and the next layer change becomes a Z-only move.
+                    if (const float dist_XY = line.dist_XY(reader); !filter_short_extrusions || dist_XY >= min_segment_length)
+                        total_layer_length += dist_XY;
                     if (!set_z && line.has(Z)) {
                         z = line.new_Z(reader);
                         set_z = true;
@@ -159,11 +164,9 @@ std::string SpiralVase::process_layer(const std::string &gcode, bool last_spiral
     bool  transition_in = m_transition_layer && m_config.use_relative_e_distances.value;
     bool  transition_out = last_spiral_layer && m_config.use_relative_e_distances.value;
     bool  skip_travel_moves = true;
-    bool  filter_short_extrusions = m_filter_short_extrusions;
 
     float starting_flowrate  = m_starting_flow_ratio;
     float finishing_flowrate = m_finishing_flow_ratio;
-    const float min_segment_length = std::max(float(EPSILON), 2 * float(m_config.resolution.value));
 
     const int xyz_digits = GCodeFormatter::xyz_digits(m_config.high_precision_gcode.value);
     const int e_digits = GCodeFormatter::e_digits(m_config.high_precision_gcode.value);
