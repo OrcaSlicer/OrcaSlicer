@@ -220,6 +220,8 @@ struct SupportParameters {
                 support_style = smsGrid;
             }
         }
+        if (support_style == smsTreeOrganic && object.organic_tree_requires_hybrid())
+            support_style = smsTreeHybrid;
     }
     // Zero-gap interface flags for top / bottom contact.
     bool                    zero_gap_interface_top;
