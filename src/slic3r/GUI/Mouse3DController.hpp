@@ -6,11 +6,13 @@
 #include <limits>
 #include <deque>
 #include <map>
+#include <optional>
 #include <string>
 #include <array>
 #define ENABLE_3DCONNEXION_DEVICES_DEBUG_OUTPUT 0
 
 #include "libslic3r/Point.hpp"
+#include "libslic3r/SpaceMouseCalibration.hpp"
 
 #include "hidapi.h"
 
@@ -74,6 +76,8 @@ class Mouse3DController
         bool                                     invert_yaw{ false };
         bool                                     invert_pitch{ false };
         bool                                     invert_roll{ false };
+        // Measured by the calibration wizard; empty = the device is read as before.
+        std::optional<SpaceMouseCalibration::Calibration> calibration;
     };
 
 	// Queue of the 3DConnexion input events (translations, rotations, button presses).
@@ -101,6 +105,8 @@ class Mouse3DController
     	// is guarded with m_input_queue_mutex.
         std::deque<QueueItem> m_input_queue;
         mutable std::mutex	  m_input_queue_mutex;
+        SpaceMouseCalibration::Raw m_raw {};          // guarded by m_input_queue_mutex
+        std::atomic<bool>          m_capture_only { false };
 
 #ifdef WIN32
         // When the 3Dconnexion driver is running the system gets, by default, mouse wheel events when rotations around the X axis are detected.
@@ -118,6 +124,13 @@ class Mouse3DController
         void append_translation(const Vec3d& translation, size_t input_queue_max_size);
         void append_rotation(const Vec3f& rotation, size_t input_queue_max_size);
         void append_button(unsigned int id, size_t input_queue_max_size);
+
+        // Stores raw device values [first, first+count) into the latch and returns the whole latched reading.
+        SpaceMouseCalibration::Raw store_raw(const int* values, size_t first, size_t count);
+        SpaceMouseCalibration::Raw latest_raw() const;
+        // While the calibration wizard is open, readings are latched but no motion is queued.
+        void set_capture_only(bool on) { m_capture_only = on; }
+        bool capture_only() const { return m_capture_only; }
 
 #ifdef WIN32
         // Called by GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
@@ -179,6 +192,10 @@ class Mouse3DController
     mutable bool 		m_show_settings_dialog { false };
     // Set to true when ther user closes the dialog by clicking on [X] or [Close] buttons. Accessed from UI thread only.
     mutable bool 		m_settings_dialog_closed_by_user { false };
+    // The calibration wizard replaces the settings dialog while it is open. Accessed from UI thread only.
+    mutable std::optional<SpaceMouseCalibration::Wizard> m_wizard;
+    void render_calibration_wizard(GLCanvas3D& canvas) const;
+    void close_calibration_wizard() const;
 
 public:
 	// Load the device parameter database from appconfig. To be called on application startup.
@@ -245,6 +262,9 @@ private:
     static bool handle_packet_translation(const DataPacketRaw& packet, const Params &params, State &state_in_out);
     static bool handle_packet_rotation(const DataPacketRaw& packet, unsigned int first_byte, const Params &params, State &state_in_out);
     static bool handle_packet_button(const DataPacketRaw& packet, unsigned int packet_size, const Params &params, State &state_in_out);
+    // Queues the calibrated reading as translation and / or rotation. Returns true if anything was queued.
+    static bool append_calibrated(const Params& params, State& state, const SpaceMouseCalibration::Raw& raw,
+                                  SpaceMouseCalibration::Path path, bool translation, bool rotation);
 #endif /* __APPLE__ */
 };
 
