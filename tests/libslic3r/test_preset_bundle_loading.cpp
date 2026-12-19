@@ -10092,6 +10092,21 @@ TEST_CASE("A printer with mixed default rack counts starts in Hybrid flow mode",
     CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtStandard});
 }
 
+// Mixed nozzle sizes: filament_diameter_map is a per-filament project array like filament_colour,
+// so adding and deleting filaments must keep each size with its filament.
+TEST_CASE("Filament nozzle sizes follow their filaments when filaments are added or deleted", "[Preset][Bundle][MultiNozzle]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3, std::string("#FF0000"));
+    bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4", "0.8", "0.6"};
+
+    bundle.update_num_filaments(1);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{"0.4", "0.6"});
+
+    bundle.set_num_filaments(4, std::string("#00FF00"));
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values ==
+          std::vector<std::string>{"0.4", "0.6", "", ""});
+}
 
 TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
 {
