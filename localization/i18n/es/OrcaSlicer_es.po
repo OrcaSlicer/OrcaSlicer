@@ -16915,8 +16915,9 @@ msgstr "Este ajuste independiente afectará a la velocidad de los perímetros co
 msgid "Small perimeters threshold"
 msgstr "Umbral de Perímetros pequeños"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Esto configura el umbral de longitud de perímetros pequeños. El umbral por defecto es 0mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Define qué perímetros se consideran pequeños. Un bucle de perímetro cerrado se imprime a la velocidad «Perímetros pequeños» si no es más largo que la circunferencia de un círculo de este radio (2π × este valor). Por ejemplo, 1 mm abarca bucles redondos de hasta 2 mm de diámetro. Ajústelo a 0 para desactivarlo."
 
 msgid "Small support perimeters"
 msgstr "Perímetros pequeños de soporte"

@@ -25,6 +25,8 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -1025,6 +1027,7 @@ TEST_CASE("Sequential selector prints publish a stitched result and cache the pl
     instance_b->arrange_order = 2;
 
     Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.apply(model, config);
     REQUIRE(print.objects().size() == 2);
     print.process();
@@ -1324,6 +1327,7 @@ TEST_CASE("Selector slicing keeps the result valid across re-apply", "[Print][H2
     object->add_instance()->set_offset(Vec3d(100., 100., 0.));
 
     Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.apply(model, config);
     print.process();
     REQUIRE(print.is_step_done(psSlicingFinished));
@@ -1575,4 +1579,121 @@ TEST_CASE("Different extruder counts are compared bucket by bucket", "[ToolOrder
     SECTION("an extruder that holds no tray is the same as a missing one") {
         CHECK_FALSE(filaments_changed(AmsPayload{{tray}}, AmsPayload{{tray}, {}}));
     }
+}
+
+namespace {
+// A printer with `extruders` single-nozzle extruders, four slots each and the first the master, printing
+// filaments of the given types, where any filament change flushes 100.
+DynamicPrintConfig several_extruder_config(int extruders, const std::vector<std::string> &types)
+{
+    const size_t n = types.size();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(extruders);
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = std::vector<double>(extruders, 0.4);
+    config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = std::vector<int>(extruders, 1);
+    config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = std::vector<std::string>(extruders, "Standard#1");
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = std::vector<int>(extruders, etDirectDrive);
+    config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = std::vector<int>(extruders, nvtStandard);
+    config.option<ConfigOptionStrings>("extruder_ams_count", true)->values = std::vector<std::string>(extruders, "1#0|4#1");
+    config.option<ConfigOptionInt>("master_extruder_id", true)->value = 1;
+
+    const std::vector<std::string> palette = {"#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#00FFFF", "#FF00FF"};
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = std::vector<std::string>(palette.begin(), palette.begin() + n);
+    config.option<ConfigOptionStrings>("filament_type", true)->values = types;
+    config.option<ConfigOptionBools>("filament_is_support", true)->values = std::vector<unsigned char>(n, 0);
+    config.option<ConfigOptionFloats>("filament_diameter", true)->values = std::vector<double>(n, 1.75);
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(n, 1);
+    std::vector<double> flush;
+    for (int extruder = 0; extruder < extruders; ++extruder)
+        for (size_t from = 0; from < n; ++from)
+            for (size_t to = 0; to < n; ++to)
+                flush.push_back(from == to ? 0. : 100.);
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = flush;
+    config.option<ConfigOptionFloats>("flush_multiplier", true)->values = std::vector<double>(extruders, 1.);
+    return config;
+}
+
+// Groups for least flush with every filament printed on each of three layers.
+MultiNozzleUtils::LayeredNozzleGroupResult group_every_layer(const DynamicPrintConfig &config, const std::vector<std::set<int>> &physical_unprintables = {})
+{
+    Model model;
+    model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+    Print print;
+    print.apply(model, config);
+    print.set_machine(Machine::from_bambu_flag(true));
+    std::vector<unsigned int> filaments(config.option<ConfigOptionStrings>("filament_type")->values.size());
+    std::iota(filaments.begin(), filaments.end(), 0u);
+    return ToolOrdering::get_recommended_filament_maps({filaments, filaments, filaments}, &print, FilamentMapMode::fmmAutoForFlush,
+                                                       physical_unprintables, {});
+}
+} // namespace
+
+TEST_CASE("Grouping on more than two extruders keeps a filament off every extruder it cannot print on", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+    // The one filament cannot print on any extruder but the last.
+    std::vector<std::set<int>> physical_unprintables(extruders - 1, std::set<int>{0});
+
+    auto result = group_every_layer(several_extruder_config(extruders, {"PLA"}), physical_unprintables);
+
+    REQUIRE(result.get_extruder_id(0) == extruders - 1);
+}
+
+TEST_CASE("Grouping on more than two extruders prints TPU alone on the master and spreads the rest over the others", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+
+    auto result = group_every_layer(several_extruder_config(extruders, {"TPU", "PLA", "PLA"}));
+
+    REQUIRE(result.get_extruder_id(0) == 0);
+    REQUIRE(result.get_extruder_id(1) != 0);
+    REQUIRE(result.get_extruder_id(2) != 0);
+    // Separate extruders save the change between the two PLAs.
+    REQUIRE(result.get_extruder_id(1) != result.get_extruder_id(2));
+}
+
+TEST_CASE("Grouping on more than two extruders keeps TPU off a master it cannot print on", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+    const std::vector<std::set<int>> physical_unprintables = {{0}};
+
+    auto result = group_every_layer(several_extruder_config(extruders, {"TPU", "PLA"}), physical_unprintables);
+
+    REQUIRE(result.get_extruder_id(0) > 0);
+    REQUIRE(result.get_extruder_id(0) < extruders);
+}
+
+TEST_CASE("Flush reorder sequences the filaments of every extruder group", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+    std::vector<unsigned int> filaments(extruders);
+    std::iota(filaments.begin(), filaments.end(), 0u);
+    std::vector<int> maps(filaments.begin(), filaments.end()); // filament n on extruder n
+    FlushMatrix flush(extruders, std::vector<float>(extruders, 100.f));
+    for (int f = 0; f < extruders; ++f)
+        flush[f][f] = 0.f;
+
+    std::vector<std::vector<unsigned int>> sequences;
+    reorder_filaments_for_minimum_flush_volume(filaments, maps, {filaments, filaments}, std::vector<FlushMatrix>(extruders, flush),
+                                               std::nullopt, &sequences);
+
+    REQUIRE(sequences.size() == 2);
+    for (auto layer_sequence : sequences) {
+        std::sort(layer_sequence.begin(), layer_sequence.end());
+        CHECK(layer_sequence == filaments);
+    }
+    // A layer starts on the extruder the layer below ended on.
+    REQUIRE(sequences[1].front() == sequences[0].back());
+}
+
+TEST_CASE("Unprintable limits keep each filament at least one extruder", "[ToolOrdering]")
+{
+    // Filament 6 cannot print anywhere, and filament 5's geometric limit on 2 would leave it no extruder
+    // after its physical limits on 0 and 1.
+    std::vector<std::set<int>> physical   = {{5, 6}, {5, 6}, {6}};
+    std::vector<std::set<int>> geometric  = {{}, {}, {5}};
+    std::vector<std::set<int>> limits;
+
+    REQUIRE_FALSE(FilamentGroupUtils::collect_unprintable_limits(physical, geometric, 3, limits));
+    REQUIRE(limits == std::vector<std::set<int>>{{5}, {5}, {}});
 }

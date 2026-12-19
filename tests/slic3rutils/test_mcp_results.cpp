@@ -217,6 +217,20 @@ TEST_CASE("what covers a click is named by its title, or a notification by its t
     CHECK(imgui_window_description("!!Ntfctn3", texts) == "the notification \"" + std::string(57, 'x') + "...\"");
 }
 
+TEST_CASE("a popup that covers a click is named by the name its code gave it", "[Mcp]")
+{
+    std::vector<ImGuiWrapper::RecordedText> texts(1);
+    texts[0].window      = "##Popup_1A2B3C4D";
+    texts[0].window_name = "Canvas menu";
+    texts[0].text        = "Axes";
+    CHECK(imgui_window_description("##Popup_1A2B3C4D", texts) == "the \"Canvas menu\" window");
+    CHECK(imgui_window_description("##Popup_5E6F7A8B", texts) == "an ImGui window");
+    std::vector<ImGuiWrapper::RecordedItem> items(1);
+    items[0].window      = "moves_slider";
+    items[0].window_name = "Moves slider";
+    CHECK(imgui_window_description("moves_slider", texts, items) == "the \"Moves slider\" window");
+}
+
 TEST_CASE("a modifier or negative part is a surface target, and see-through for other targets", "[Mcp]")
 {
     // A 10 mm part, a negative part standing 5 mm out of its top, and a modifier above that.
