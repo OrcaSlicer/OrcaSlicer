@@ -16906,21 +16906,30 @@ msgstr "Ограничение скорости движения головы (�
 msgid "Small perimeters threshold"
 msgstr "Порог коротких периметров"
 
-# Информация о формуле с Вики
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров (по формуле длины окружности). Значение по умолчанию – 0 мм."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Определяет, какие периметры считаются короткими. Замкнутый периметр печатается со скоростью «Короткие периметры», если он не длиннее окружности этого радиуса (2π × значение). Например, при 1 мм короткими считаются круглые периметры диаметром до 2 мм. Установите 0 для отключения."
 
 msgid "Small support perimeters"
 msgstr "Короткие периметры поддержек"
 
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Аналогично скорости «Коротких периметров», но для небольших отростков поддержек. Значительно повышает стабильность печати маленьких ветвей древовидных поддержек. Можно указать абсолютную скорость или процент от текущей скорости печати поддержки (например, 80%)."
+# AI Translated
+# Needs human review: Rewrote a person's translation: The human text described tree branch stability and lacked the threshold rule and the volumetric limit; rewritten from the new English, keeping its wording for the percentage.
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"То же, что «Короткие периметры», но для поддержек. Эта отдельная настройка применяется к экструзиям поддержек и связующего слоя, которые «Порог коротких периметров поддержек» считает короткими, поэтому при пороге 0, заданном по умолчанию, она ни на что не влияет. Можно указать абсолютную скорость или процент (например, 80%) от заданной выше скорости поддержек или связующего слоя.\n"
+"\n"
+"Итоговая скорость ограничена параметром материала «Предел объёмного расхода»."
 
 msgid "Small support perimeters threshold"
 msgstr "Порог коротких периметров поддержек"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров поддержек (по формуле длины окружности). Значение по умолчанию – 0 мм."
+# AI Translated
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Определяет, какие линии поддержек считаются короткими. Линия или петля поддержки печатается со скоростью «Короткие периметры поддержек», если она не длиннее окружности этого радиуса (2π × значение). Например, при 1 мм короткими считаются линии длиной до 6,28 мм. Установите 0 для отключения."
 
 msgid "Walls printing order"
 msgstr "Порядок печати периметров"

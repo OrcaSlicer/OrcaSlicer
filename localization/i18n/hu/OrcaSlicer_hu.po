@@ -17454,24 +17454,31 @@ msgstr "Ez a külön beállítás a <= small_perimeter_threshold sugarú kerüle
 msgid "Small perimeters threshold"
 msgstr "Kis kerületek küszöbértéke"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "A kis peremek hosszának küszöbértékét határozza meg. Az alapértelmezett érték 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Meghatározza, mely falak számítanak kis kerületnek. Egy zárt falhurok a „Kis peremek” sebességgel nyomtatódik, ha nem hosszabb egy ilyen sugarú kör kerületénél (2π × az érték). Például 1 mm a legfeljebb 2 mm átmérőjű kör alakú hurkokat fedi le. A kikapcsoláshoz állítsd 0-ra."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "Kis támaszfalak"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Ugyanaz, mint a „Kis peremek”, de a támaszokra vonatkozik. Ez a külön beállítás a támasz sebességét befolyásolja a `small_support_perimeter_threshold` értéknél kisebb vagy azzal egyenlő területeken. Ha százalékban van megadva (például: 80%), a fenti támasz- vagy támasz érintkező felület sebességéből számítódik."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Ugyanaz, mint a „Kis peremek”, de a támaszokra vonatkozik. Ez a külön beállítás a támasz és a támasz érintkező felület azon extrudálásaira vonatkozik, amelyeket a „Kis támaszfalak küszöbértéke” kicsinek tekint, így ha ez a küszöb 0 (az alapértelmezett), nincs hatása. Ha százalékban van megadva (például: 80%), a fenti támasz- vagy támasz érintkező felület sebességéből számítódik.\n"
+"\n"
+"Az eredő sebességet a filament „Max. volumetrikus sebesség” értéke korlátozza."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Kis támaszfalak küszöbértéke"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Ez állítja be a kis támaszfalak hosszának küszöbértékét. Az alapértelmezett küszöbérték 0 mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Meghatározza, mely támaszvonalak számítanak kicsinek. Egy támaszvonal vagy támaszhurok a „Kis támaszfalak” sebességgel nyomtatódik, ha nem hosszabb egy ilyen sugarú kör kerületénél (2π × az érték). Például 1 mm a legfeljebb 6,28 mm hosszú vonalakat fedi le. A kikapcsoláshoz állítsd 0-ra."
 
 msgid "Walls printing order"
 msgstr "Falak nyomtatási sorrendje"

@@ -16395,21 +16395,29 @@ msgstr "Essa configuração separada afetará a velocidade dos perímetros com r
 msgid "Small perimeters threshold"
 msgstr "Limiar de pequenos perímetros"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Isso define o limiar para o comprimento do perímetro pequeno. O limiar padrão é 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Define quais paredes contam como pequenos perímetros. Uma volta de parede fechada é impressa na velocidade \"Pequenos perímetros\" quando não é mais longa que a circunferência de um círculo com esse raio (2π × esse valor). Por exemplo, 1 mm abrange voltas redondas de até 2 mm de diâmetro. Defina como 0 para desativar."
 
 msgid "Small support perimeters"
 msgstr "Pequenos perímetros de suporte"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Igual a \"Pequenos perímetros\", mas para suportes. Esta configuração separada afetará a velocidade do suporte para áreas <= `small_support_perimeter_threshold`. Se expressa como uma porcentagem (por exemplo: 80%), será calculada com base na configuração de velocidade de suporte ou de interface de suporte acima."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Igual a \"Pequenos perímetros\", mas para suportes. Esta configuração separada se aplica às extrusões de suporte e de interface de suporte que o \"Limiar de pequenos perímetros de suporte\" considera pequenas; por isso, com esse limiar em 0, o padrão, ela não tem efeito. Se expressa como uma porcentagem (por exemplo: 80%), será calculada com base na configuração de velocidade de suporte ou de interface de suporte acima.\n"
+"\n"
+"A velocidade resultante é limitada pela \"Velocidade volumétrica máxima\" do filamento."
 
 msgid "Small support perimeters threshold"
 msgstr "Limiar de pequenos perímetros de suporte"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Isto define o limite para o comprimento de pequenos perímetros de suporte. O limite padrão é 0mm."
+# AI Translated
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Define quais linhas de suporte contam como pequenas. Uma linha ou volta de suporte é impressa na velocidade \"Pequenos perímetros de suporte\" quando não é mais longa que a circunferência de um círculo com esse raio (2π × esse valor). Por exemplo, 1 mm abrange linhas de até 6,28 mm de comprimento. Defina como 0 para desativar."
 
 msgid "Walls printing order"
 msgstr "Ordem de impressão das paredes"

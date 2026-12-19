@@ -726,6 +726,63 @@ TEST_CASE("save_to_json round-trips plugin capability references as strings", "[
     CHECK(reloaded.option<ConfigOptionStrings>("slicing_pipeline_plugin")->values == refs);
 }
 
+TEST_CASE("an empty hotend rack list stays empty through save_to_json and load_from_json", "[Config][MultiNozzle]") {
+    // A project saved on a printer without a hotend rack writes these lists as []. Reading [] back
+    // must not make a one-element list (a float list used to come back as {0}).
+    ScopedTemporaryFile tmp(".json");
+    const std::vector<std::string> keys = {"extruder_nozzle_diameter", "extruder_nozzle_slot", "ams_nozzle_idx", "filament_diameter_map"};
+
+    std::unique_ptr<DynamicPrintConfig> config_ptr(DynamicPrintConfig::new_from_defaults_keys(keys));
+    DynamicPrintConfig config = std::move(*config_ptr);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values.clear();
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values.clear();
+    config.option<ConfigOptionInts>("ams_nozzle_idx", true)->values.clear();
+    config.option<ConfigOptionStrings>("filament_diameter_map", true)->values.clear();
+    config.save_to_json(tmp.string(), "project_settings", "project", "1.0.0.0");
+
+    nlohmann::json j;
+    {
+        boost::nowide::ifstream ifs(tmp.string());
+        ifs >> j;
+    }
+    for (const std::string &key : keys)
+        REQUIRE(j[key] == nlohmann::json::array());
+
+    // Start from non-empty lists so the load has to clear them.
+    DynamicPrintConfig reloaded = DynamicPrintConfig::full_print_config();
+    reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.2};
+    reloaded.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 1};
+    reloaded.option<ConfigOptionInts>("ams_nozzle_idx", true)->values = {0};
+    reloaded.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4"};
+
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reason.empty());
+    CHECK(reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values.empty());
+    CHECK(reloaded.option<ConfigOptionInts>("extruder_nozzle_slot")->values.empty());
+    CHECK(reloaded.option<ConfigOptionInts>("ams_nozzle_idx")->values.empty());
+    CHECK(reloaded.option<ConfigOptionStrings>("filament_diameter_map")->values.empty());
+}
+
+TEST_CASE("a filled hotend rack list keeps its values through save_to_json and load_from_json", "[Config][MultiNozzle]") {
+    ScopedTemporaryFile tmp(".json");
+    std::unique_ptr<DynamicPrintConfig> config_ptr(DynamicPrintConfig::new_from_defaults_keys({"extruder_nozzle_diameter", "extruder_nozzle_slot"}));
+    DynamicPrintConfig config = std::move(*config_ptr);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.2};
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 3};
+    config.save_to_json(tmp.string(), "project_settings", "project", "1.0.0.0");
+
+    DynamicPrintConfig reloaded = DynamicPrintConfig::full_print_config();
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values == std::vector<double>{0.4, 0.2});
+    CHECK(reloaded.option<ConfigOptionInts>("extruder_nozzle_slot")->values == std::vector<int>{0, 3});
+}
+
 TEST_CASE("load_from_json hands a preset's include list to the caller instead of the config", "[Config]") {
     ScopedTemporaryFile tmp(".json");
     {

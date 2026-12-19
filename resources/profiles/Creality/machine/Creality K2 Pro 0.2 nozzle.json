@@ -9,7 +9,7 @@
 	"gcode_flavor": "klipper",
 	"host_type": "crealityprint",
 	"printer_agent": "crealityprint",
-	"default_print_profile": "0.16mm Optimal @Creality K2 Pro 0.2 nozzle",
+	"default_print_profile": "0.14mm Optimal @Creality K2 Pro 0.2 nozzle",
 	"nozzle_diameter": [
 		"0.2"
 	],

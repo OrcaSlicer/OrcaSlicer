@@ -1181,7 +1181,9 @@ json preview_state(GCodeViewer& viewer)
                 {"time_mode", silent ? "silent" : "normal"},
                 {"layers", {layers->GetLowerValue() + 1, layers->GetHigherValue() + 1}},
                 {"z", {rounded(layers->GetLowerValueD(), 1000.), rounded(layers->GetHigherValueD(), 1000.)}},
-                {"layer_count", layers->GetMaxValue() + 1}};
+                {"layer_count", layers->GetMaxValue() + 1},
+                // The top layer's last move drawn, as the moves slider's label shows it, and the layer's move count.
+                {"moves", {viewer.get_moves_slider()->GetHigherValue(), viewer.get_moves_slider()->GetMaxValue() + 1}}};
 }
 
 namespace {
