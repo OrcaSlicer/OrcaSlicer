@@ -393,6 +393,8 @@ public:
     void                del_layers_from_object(const int obj_idx);
     bool                del_from_cut_object(bool is_connector, bool is_model_part = false, bool is_negative_volume = false);
     bool                del_subobject_from_object(const int obj_idx, const int idx, const int type);
+    // When object `obj_idx` has one part left, moves the settings of the part to the object and updates its row.
+    void                move_last_volume_config_to_object(const int obj_idx);
     void                del_info_item(const int obj_idx, InfoItemType type);
     // Split > To Parts on the selected object or part.
     void                split();
@@ -405,6 +407,11 @@ public:
     // them becomes an object of its own. Without it, merges the selected object's parts into one.
     void                merge(bool to_multipart_object, const wxDataViewItemArray& items = {});
     // void                merge_volumes(); // BBS: merge parts to single part
+    // Split > To New Object: moves the selected parts out of their object into a new object, where they stay. A painted
+    // modifier goes with the part it is painted on. Follows Bambu Studio's "Split as New Object".
+    void                split_to_new_object();
+    // Whether the selection is parts of one object, which keeps a model part and gives the new object one.
+    bool                can_split_to_new_object();
     void                layers_editing();
 
     void                boolean();    // BBS: Boolean Operation of parts
@@ -623,6 +630,10 @@ private:
 
     // BBS
     void update_name_column_width() const;
+
+    // The object of the selected parts and the indices of the parts Split > To New Object moves, the selected ones and
+    // the painted modifiers of them, in order. Returns false when the selection cannot be split to a new object.
+    bool get_volumes_to_split_to_new_object(int& obj_idx, std::vector<size_t>& vol_idxs);
 
     void OnBeginDrag(wxDataViewEvent &event);
     void OnDropPossible(wxDataViewEvent &event);
