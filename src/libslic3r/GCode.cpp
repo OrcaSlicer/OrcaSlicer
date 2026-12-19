@@ -1515,7 +1515,12 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // travel to the tower here, or its first wipe line extrudes all the way from the part.
         // A joined layer also needs this travel when the tower printed its wall first, so the head
         // is over the tower before it descends to the tower layer below.
-        if (!tcr.priming && (!tcr.is_finish_first || joined_below_layer) && !need_travel_after_change_filament_gcode && !is_nozzle_change) {
+        // A switch to another physical extruder with no change G-code leaves the head wherever the
+        // firmware's Tn put it (a tool changer docks and returns beside the tower), so travel back
+        // to the tower then too, or the unretract and first wipe line start from that spot.
+        const bool travel_after_tool_switch = tool_may_travel && change_filament_gcode.empty();
+        if (!tcr.priming && !need_travel_after_change_filament_gcode &&
+            (travel_after_tool_switch || (!is_nozzle_change && (!tcr.is_finish_first || joined_below_layer)))) {
             std::string start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d), erMixed, "Move to start pos");
             check_add_eol(start_pos_str);
             wipe_next_start_point_str = start_pos_str;
