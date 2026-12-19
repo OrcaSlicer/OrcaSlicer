@@ -199,6 +199,7 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "GLTexture.hpp"
 #include "I18N.hpp"
 #include "Lazy.hpp"
 #include "Shortcuts.hpp"
@@ -7518,6 +7519,9 @@ struct Plater::priv
 #if ENABLE_ENVIRONMENT_MAP
     GLTexture environment_texture;
 #endif // ENABLE_ENVIRONMENT_MAP
+    // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
+    GLTexture realistic_env_map;
+    bool      realistic_env_map_failed{false};
     Mouse3DController mouse3d_controller;
     View3D* view3D;
     // BBS
@@ -25201,6 +25205,17 @@ unsigned int Plater::get_environment_texture_id() const
     return p->environment_texture.get_id();
 }
 #endif // ENABLE_ENVIRONMENT_MAP
+
+unsigned int Plater::get_realistic_env_map_id()
+{
+    // Loaded on first use, with the GL context current. A failed load is not retried every frame.
+    if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed &&
+        !p->realistic_env_map.load_from_file(resources_dir() + "/env_maps/envmap1.png", true, GLTexture::None, false)) {
+        p->realistic_env_map_failed = true;
+        BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map";
+    }
+    return p->realistic_env_map.get_id();
+}
 
 const BuildVolume& Plater::build_volume() const
 {

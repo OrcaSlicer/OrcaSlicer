@@ -1124,6 +1124,8 @@ public:
     void init_environment_texture();
     unsigned int get_environment_texture_id() const;
 #endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, loaded on the first call; 0 when it cannot be loaded.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 

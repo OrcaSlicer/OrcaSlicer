@@ -10743,6 +10743,20 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         if (static_light.has_value())
             shader->set_uniform("static_light_dir", *static_light);
 
+        // Realistic view's environment map, reflected in world space so it stays fixed in the scene.
+        // Set on every use, as the program is shared.
+        const unsigned int env_map_id = (realistic_mode && !studio && shader->get_name() == "phong" &&
+                                         wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_ENV_MAP)) ?
+                                            wxGetApp().plater()->get_realistic_env_map_id() : 0;
+        shader->set_uniform("use_env_map", env_map_id != 0);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE5));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+            shader->set_uniform("env_map", 5);
+            const Matrix3d view_rot = wxGetApp().plater()->get_camera().get_view_matrix().matrix().block<3, 3>(0, 0);
+            shader->set_uniform("env_view_to_world", Matrix3d(view_rot.transpose()));
+        }
         std::vector<GLVolume*>* outlined_volumes = wxGetApp().show_outline() ? &m_outlined_volumes : nullptr;
         switch (type)
         {
@@ -10831,7 +10845,13 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
             glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
             glsafe(::glActiveTexture(GL_TEXTURE0));
         }
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE5));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+        }
         shader->set_uniform("use_static_light", false);
+        shader->set_uniform("use_env_map", false);
 
         shader->stop_using();
     }

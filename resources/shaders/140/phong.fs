@@ -79,6 +79,19 @@ uniform bool use_static_light;
 uniform vec3 static_light_dir;
 vec3 top_light_dir() { return use_static_light ? static_light_dir : LIGHT_TOP_DIR; }
 
+// ORCA: realistic view - a studio environment reflected on the objects. env_map is an equirectangular
+// (latitude-longitude) image with world +Z at its top row; env_view_to_world turns eye-space directions
+// into world ones, so the environment stays fixed in the scene while the camera turns.
+uniform sampler2D env_map;
+uniform bool use_env_map;
+uniform mat3 env_view_to_world;
+// Share of the reflection facing the surface and at grazing angles, as glossy plastic.
+#define ENV_REFLECTANCE         0.18
+#define ENV_REFLECTANCE_GRAZING 0.75
+// Widens the footprint the mip level is chosen for, blurring the reflection a little as on a glossy rather
+// than a mirror finish.
+#define ENV_BLUR                2.0
+
 in vec3 clipping_planes_dots;
 in float color_clip_plane_dot;
 
@@ -149,6 +162,30 @@ vec3 compute_window_reflection(vec3 normal, vec3 view_dir)
     intensity = clamp(intensity, 0.0, 0.25);
 
     return vec3(intensity);
+}
+
+// rgb = the environment reflected by the surface, a = the share of the light it reflects, which the
+// diffuse color gives up.
+vec4 env_reflection(vec3 normal, vec3 view_dir)
+{
+    vec3 r = normalize(env_view_to_world * reflect(-view_dir, normal));
+    vec2 uv = vec2(atan(r.y, r.x) * 0.15915494 + 0.5, acos(clamp(r.z, -1.0, 1.0)) * 0.31830989);
+    // The longitude jumps from 1 to 0 at the back of the map; derivatives taken across the jump would pick the
+    // smallest mip level and draw a line there. Each one is taken instead of whichever of it and a longitude with
+    // its jump on the opposite side changes less.
+    float u_alt = fract(uv.x + 0.5);
+    vec2 dx = vec2(dFdx(uv.x), dFdx(uv.y));
+    vec2 dy = vec2(dFdy(uv.x), dFdy(uv.y));
+    if (abs(dFdx(u_alt)) < abs(dx.x)) dx.x = dFdx(u_alt);
+    if (abs(dFdy(u_alt)) < abs(dy.x)) dy.x = dFdy(u_alt);
+    // The map stretches a row toward the poles, where the longitude changes fast yet its texels hardly do.
+    float stretch = sqrt(max(1.0 - r.z * r.z, 0.0));
+    dx.x *= stretch;
+    dy.x *= stretch;
+    vec3 env = textureGrad(env_map, uv, dx * ENV_BLUR, dy * ENV_BLUR).rgb;
+    float fresnel = pow(1.0 - clamp(dot(normal, view_dir), 0.0, 1.0), 5.0);
+    float k = mix(ENV_REFLECTANCE, ENV_REFLECTANCE_GRAZING, fresnel);
+    return vec4(env * k, k);
 }
 
 // Returns a lighting multiplier in [1 - shadow_intensity, 1]: < 1 where the fragment is
@@ -254,12 +291,20 @@ void main()
     vec3 half_front = normalize(LIGHT_FRONT_DIR + view_dir);
     specular += LIGHT_FRONT_SPECULAR * pow(max(dot(normal, half_front), 0.0), LIGHT_FRONT_SHININESS);
     vec3 window_reflection = compute_window_reflection(normal, view_dir);
+    // The environment map, when on, replaces the window reflection.
+    vec3 reflection = window_reflection;
+    float diffuse_share = 1.0;
+    if (use_env_map) {
+        vec4 env = env_reflection(normal, view_dir);
+        reflection = env.rgb;
+        diffuse_share = 1.0 - env.a;
+    }
 
     // SSAO is applied in post-process pass. Keep base lighting unchanged here.
 
     float shade = shadow_shade();
     vec3 lit = (lighting_model == 1) ? studio_shade(color.rgb, normal, view_dir)
-                                     : (vec3(specular) + window_reflection + color.rgb * diffuse) * PHONG_BRIGHTNESS;
+                                     : (vec3(specular) + reflection + color.rgb * diffuse * diffuse_share) * PHONG_BRIGHTNESS;
 
 #ifdef ENABLE_ENVIRONMENT_MAP
     if (use_environment_tex)
@@ -268,7 +313,7 @@ void main()
 #endif
     if (translucent_filament)
         out_color = translucent_filament_color(clamp(color.rgb * diffuse * PHONG_BRIGHTNESS * shade, vec3(0.0), vec3(1.0)), color.a,
-                                               translucent_gloss ? (vec3(specular) + window_reflection) * PHONG_BRIGHTNESS * shade : ZERO,
+                                               translucent_gloss ? (vec3(specular) + reflection) * PHONG_BRIGHTNESS * shade : ZERO,
                                                abs(dot(normal, view_dir)));
     else
         out_color = vec4(clamp(lit * shade, vec3(0.0), vec3(1.0)), color.a);
