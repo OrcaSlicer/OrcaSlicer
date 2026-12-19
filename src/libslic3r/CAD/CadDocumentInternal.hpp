@@ -48,6 +48,8 @@ struct CombineFailed : std::runtime_error {
 
 // Replay cache keys
 uint64_t fnv_chain(uint64_t h, const void* data, size_t n);
+// Replay-cache keys leave out what meshing changes in an imported solid, unless ORCA_CAD_STABLE_CACHE_KEY=0.
+bool stable_cache_key();
 uint64_t feature_key(const CadFeature& f);
 
 // Repeat rules, one per kind of feature, behind CadDocument::repeats_of(): `a` is the earlier feature, `b` the later.

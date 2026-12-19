@@ -274,6 +274,7 @@ bool CadDocument::recompute()
         fp = fnv_chain(fp, modeling_origin.data(), 3 * sizeof(double));
         fp = fnv_chain(fp, &auto_close_loops, sizeof auto_close_loops);
         std::map<uint64_t, std::vector<CadBody>> seen_now;
+        const bool stable_key = stable_cache_key();
         auto own_hash = [&prof](const CadFeature& f) {
             const auto th = Prof::clock::now();
             const uint64_t h = feature_key(f);
@@ -420,7 +421,7 @@ bool CadDocument::recompute()
                 std::ostringstream fos;
                 // cad_save_feature, not fa(features[fi]): that is the frozen legacy list, blind to every field added since v7,
                 // so a changed xf_scale (or any newer field) hit the cache entry of the old value.
-                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi]); }
+                { cereal::BinaryOutputArchive fa(fos); cad_save_feature(fa, features[fi], stable_key); }
                 const std::string fb = fos.str();
                 fp = fnv_chain(fp, fb.data(), fb.size());
                 prof.hash_ms += Prof::since(th);
