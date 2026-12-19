@@ -1,0 +1,13 @@
+{
+	"type": "process",
+	"name": "0.20mm Push Plastic PETG @MK4S HF0.4",
+	"inherits": "0.20mm SPEED @MK4S HF0.4",
+	"from": "system",
+	"setting_id": "XmVZ8M5obKcBCx9v",
+	"instantiation": "true",
+	"outer_wall_speed": "70",
+	"sparse_infill_speed": "270",
+	"overhang_2_4_speed": "0",
+	"overhang_3_4_speed": "0",
+	"overhang_4_4_speed": "0"
+}

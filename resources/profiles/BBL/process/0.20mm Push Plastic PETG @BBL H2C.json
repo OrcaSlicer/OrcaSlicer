@@ -1,0 +1,46 @@
+{
+	"type": "process",
+	"name": "0.20mm Push Plastic PETG @BBL H2C",
+	"inherits": "0.20mm Standard @BBL H2C",
+	"from": "system",
+	"setting_id": "PPP01_H2C",
+	"instantiation": "true",
+	"outer_wall_speed": [
+		"70",
+		"500",
+		"500",
+		"200",
+		"500"
+	],
+	"sparse_infill_speed": [
+		"270",
+		"600",
+		"600",
+		"350",
+		"600"
+	],
+	"overhang_2_4_speed": [
+		"0",
+		"50",
+		"50",
+		"50",
+		"50"
+	],
+	"overhang_3_4_speed": [
+		"0",
+		"30",
+		"30",
+		"30",
+		"30"
+	],
+	"overhang_4_4_speed": [
+		"0",
+		"10",
+		"10",
+		"10",
+		"10"
+	],
+	"compatible_printers": [
+		"Bambu Lab H2C 0.4 nozzle"
+	]
+}
