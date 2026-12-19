@@ -1,0 +1,9 @@
+{
+	"type": "filament",
+	"name": "NOVTAU PETG Matte @System",
+	"inherits": "NOVTAU PETG Matte @base",
+	"from": "system",
+	"setting_id": "OEDaXMZj5gRIKQWl",
+	"instantiation": "true",
+	"compatible_printers": []
+}

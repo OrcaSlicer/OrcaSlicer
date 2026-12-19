@@ -1,0 +1,53 @@
+{
+	"type": "filament",
+	"name": "NOVTAU POM @base",
+	"inherits": "fdm_filament_pa",
+	"from": "system",
+	"filament_id": "OFshvfA6",
+	"instantiation": "false",
+	"filament_vendor": [
+		"NOVTAU"
+	],
+	"filament_type": [
+		"PA"
+	],
+	"nozzle_temperature": [
+		"230"
+	],
+	"nozzle_temperature_initial_layer": [
+		"230"
+	],
+	"nozzle_temperature_range_low": [
+		"215"
+	],
+	"nozzle_temperature_range_high": [
+		"240"
+	],
+	"required_nozzle_HRC": [
+		"3"
+	],
+	"hot_plate_temp": [
+		"110"
+	],
+	"hot_plate_temp_initial_layer": [
+		"110"
+	],
+	"textured_plate_temp": [
+		"110"
+	],
+	"textured_plate_temp_initial_layer": [
+		"110"
+	],
+	"cool_plate_temp": [
+		"0"
+	],
+	"cool_plate_temp_initial_layer": [
+		"0"
+	],
+	"eng_plate_temp": [
+		"110"
+	],
+	"eng_plate_temp_initial_layer": [
+		"110"
+	]
+}
