@@ -3520,7 +3520,11 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         /*the param is invalid in np for Yeshu*/
                         if (jj.contains("hw_switch_state")) {
                             hw_switch_state = jj["hw_switch_state"].get<int>();
-                            m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_ext_has_filament = hw_switch_state;
+                            // ExtderSystemParser::ParseV2_0 can leave the extruder list empty (a push whose
+                            // device.extruder.info has no entries), so don't index it then.
+                            if (!m_extder_system->m_extders.empty()) {
+                                m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_ext_has_filament = hw_switch_state;
+                            }
                         }
                         if (jj.contains("mc_print_line_number")) {
                             if (jj["mc_print_line_number"].is_string() && !jj["mc_print_line_number"].is_null())
@@ -3782,13 +3786,16 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                     if (!key_field_only) {
                         /*get filam_bak*/
                         try {
-                            m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_filam_bak.clear();
+                            // The extruder list can be empty here too, see hw_switch_state above.
+                            if (!m_extder_system->m_extders.empty()) {
+                                m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_filam_bak.clear();
 
-                            if (jj.contains("filam_bak")) {
-                                if (jj["filam_bak"].is_array()) {
-                                    for (auto it = jj["filam_bak"].begin(); it != jj["filam_bak"].end(); it++) {
-                                        const auto& filam_bak_val = it.value().get<int>();
-                                        m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_filam_bak.push_back(filam_bak_val);
+                                if (jj.contains("filam_bak")) {
+                                    if (jj["filam_bak"].is_array()) {
+                                        for (auto it = jj["filam_bak"].begin(); it != jj["filam_bak"].end(); it++) {
+                                            const auto& filam_bak_val = it.value().get<int>();
+                                            m_extder_system->m_extders[MAIN_EXTRUDER_ID].m_filam_bak.push_back(filam_bak_val);
+                                        }
                                     }
                                 }
                             }
