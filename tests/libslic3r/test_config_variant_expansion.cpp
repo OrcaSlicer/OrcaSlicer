@@ -250,6 +250,55 @@ TEST_CASE("get_extruder_nozzle_volume_count reads the per-extruder volume-type l
         REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>{nvtStandard});
         REQUIRE(nozzle_volume_types[1] == std::vector<NozzleVolumeType>({nvtStandard, nvtHighFlow}));
     }
+
+    SECTION("a Hybrid extruder without stats takes the volume types its default slots declare") {
+        // H3C layout: one extruder with a 9-slot rack whose defaults mix Standard and TPU285
+        DynamicPrintConfig config;
+        config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+        config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+        config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {
+            nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtTPU285, nvtStandard};
+        config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtHybrid};
+        REQUIRE(config.get_extruder_nozzle_volume_count(1, nozzle_volume_types) == 2);
+        REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>({nvtStandard, nvtTPU285}));
+    }
+
+    SECTION("reported stats still win over the declared defaults of a Hybrid extruder") {
+        DynamicPrintConfig config;
+        config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+        config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+        config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {
+            nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtTPU285, nvtStandard};
+        config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtHybrid};
+        config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#9"};
+        REQUIRE(config.get_extruder_nozzle_volume_count(1, nozzle_volume_types) == 1);
+        REQUIRE(nozzle_volume_types[0] == std::vector<NozzleVolumeType>{nvtStandard});
+    }
+}
+
+TEST_CASE("A Hybrid extruder with no reported nozzles keeps a settings column per declared type", "[Config]")
+{
+    DynamicPrintConfig config;
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+    config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+    config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {
+        nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtStandard, nvtTPU285, nvtStandard};
+    config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtHybrid};
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive};
+    config.option<ConfigOptionInts>("print_extruder_id", true)->values = {1, 1, 1};
+    config.option<ConfigOptionStrings>("print_extruder_variant", true)->values = {"Direct Drive Standard", "Direct Drive High Flow",
+                                                                                  "Direct Drive TPU285"};
+    config.option<ConfigOptionFloats>("outer_wall_speed", true)->values = {30., 200., 20.};
+
+    std::vector<std::vector<NozzleVolumeType>> nozzle_volume_types;
+    const int count = config.get_extruder_nozzle_volume_count(1, nozzle_volume_types);
+    REQUIRE(count == 2);
+
+    std::vector<int> variant_index = config.update_values_to_printer_extruders(config, 1, count, nozzle_volume_types,
+        print_options_with_variant, "print_extruder_id", "print_extruder_variant");
+
+    REQUIRE(variant_index == std::vector<int>({0, 2}));
+    REQUIRE(config.option<ConfigOptionFloats>("outer_wall_speed")->values == std::vector<double>({30., 20.}));
 }
 
 TEST_CASE("update_values_to_printer_extruders expands one slot per (extruder x volume type)", "[Config]")

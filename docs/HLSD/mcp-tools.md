@@ -112,6 +112,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 | `app_benchmark_3d_scene` | Time the 3D views on a test model: it asks first, then replaces the project as New Project does |  |
 | `preferences_get` | The preferences the Preferences dialog shows, as it shows them, with each one's kind, choices or range | `keys`, `tab` |
 | `preferences_set` | Change preferences as their controls do, all checked first and written together | `values` |
+| `app_notify` | Show a notification on the 3D view, for checking what draws over or under one | `text`; `level`: info, warning, error |
 | `job_cancel` | Stop the running slice or export, or one job an MCP call started | `job` |
 
 ### The project
@@ -312,7 +313,7 @@ whose plugin has unloaded, or loaded again since, is refused.
 | Command | What it does | Variants and main arguments |
 |---|---|---|
 | `view_toggle_activity_panel` | Show or hide the Agent Activity pane, where a person watches the calls of agents, Action Replay, Run Script, a `--run` and plugins |  |
-| `view_set` | Set what the window shows: the tab, the 3D view and its camera, the Preview's colour scheme, legend and layers, the section view, the display switches and the sidebar | `tab`, `canvas`; `camera`, `look_at`, `orbit`, `zoom`, `projection`; `view_type`, `time_mode`, `layer`, `layer_range`, `layer_z`, `layer_percent`; `section`; the switches; `layout` |
+| `view_set` | Set what the window shows: the tab, the 3D view and its camera, the Preview's colour scheme, legend, layers and moves, the section view, the display switches and the sidebar | `tab`, `canvas`; `camera`, `look_at`, `orbit`, `zoom`, `projection`; `view_type`, `time_mode`, `layer`, `layer_range`, `layer_z`, `layer_percent`, `one_layer`, `moves`, `belt_raw_gcode`; `section`; the switches; `layout` |
 | `window_open` | Open one of the app's windows or dialogs for a person, as its menu item does | `window`: preferences, plugins, action_replay, preset_bundle, keyboard_shortcuts, setup_wizard, network_test, troubleshoot, tip_of_the_day, about; `tab` and `key` for preferences |
 | `window_list` | The open windows: the main window, then those that don't block the app, then the modal dialogs, the topmost last |  |
 | `window_set` | Size, move, maximize, minimize or raise a window | `target`; `size`, `position`; `state`: normal, maximized, minimized; `raise` |
@@ -418,7 +419,18 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   label when no other item of its window shares it, else its name (the label's `##` part, or the English name Orca
   gives a control with no label), else both; panel text is listed but never matched. Controls with the same name in
   one panel are told apart by their order, so a recorded target among them is not found once their number changes,
-  and after a reorder names the control in its place.
+  and after a reorder names the control in its place. An item drawn disabled reads `[disabled]`, and a click on it is
+  refused.
+- **The 3D view's own controls.** The round buttons of the canvas toolbar (`Section view`, checked while its panel is
+  open, as a click opens or closes the panel and `app_state.view.section` gives the cut, `Zoom to fit` and `Canvas menu`) and of the Preview's toolbar (`One layer mode`, checked while it is on,
+  and `Preview menu`) are listed by those English names. The toolbars and their menus list as the windows `Canvas Toolbar`,
+  `Preview Toolbar`, `Canvas menu` and `Preview menu`, in any language, which a locator's `window` takes; each item is a checkbox whose state is the eye beside it, and the
+  items a view does not offer (Overhangs in the Preview) read `[disabled]`. `widget_set_value` on an item clicks it
+  when its state differs and reads the state back a frame later, since the menu reads an item's state before it acts
+  on the click. The two dragging items of the Preview menu change in a call the app queues, so
+  `widget_set_value` keeps reading an item that has not changed until it does or the app has nothing queued, for up to 2 s. The layers and moves sliders list as the sliders `Layers`, whose
+  value is the shown range `first-last` (1-based, as `app_state.preview.layers`), and `Moves`, whose value is the
+  number its label shows; they take no typed value: `view_set` sets them, or `mouse_gesture` drags them.
 - **Gizmos.** A `gizmo` locator takes the name `app_state.gizmo` gives, or the English title of its toolbar button
   where that differs (Support Painting for `FdmSupports`), in any case, and a reply uses the first. Simplify and SVG,
   which are not on the toolbar, are listed on the Prepare canvas while they can open: Simplify while it can, SVG on a
@@ -480,6 +492,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `undo`, `redo` | `history` | project, design; left out, the Design tab's while it is shown, else the project's |
 | `app_wait` | `for` | ready, idle, dialog, no_dialog, job |
 | `app_open_web_page` | `page` | wiki, youtube, plugin_hub |
+| `app_notify` | `level` | info, which fades about 10 s after it shows; warning, error, which stay until closed; left out, info. Text already shown, spaces aside, keeps its level and its listed text, which the reply gives |
 | `project_export` | `format` | gcode, sliced_3mf, 3mf, stl, drc, toolpaths_obj; left out, the path's extension says which |
 | `object_add_primitive`, `part_add` | `shape` | cube, cylinder, sphere, cone, disc, torus |
 | `object_add_handy_model` | `model` | orca_cube, orcasliced_combo, orca_badge, orca_tolerance_test, 3dbenchy, cali_cat, autodesk_fdm_test, voron_cube, stanford_bunny, orca_string_hell |
@@ -986,7 +999,15 @@ set as it is):
   has not shown holds only the file's totals, so it is refused until it is sliced again. The feature shares leave out
   retractions, wipes, Z moves, tool changes and the prepare time, as the legend's do, and each layer carries its Z,
   so a tool that numbers layers by the slider's label joins on it. `view`, and `app_state.preview`, are null for a
-  plate the Preview has not loaded. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
+  plate the Preview has not loaded. `app_state.preview.moves` is the moves slider, `[shown, count]`: the last move of
+  the top layer drawn, as the slider's label numbers it from 0, and the layer's moves. A change of the layers puts it
+  at the new top layer's last move, so `view_set` takes `moves` in a call without the fields that change what the
+  Preview shows (the layers, `one_layer`, `view_type`, `legend`, `time_mode`, `belt_raw_gcode`). A refused `moves` leaves
+  the slider where it was, though the call still shows the Preview;
+  `one_layer`, as the Preview toolbar's button, is set before the layers. Both need the toolpaths of the plate
+  selected, except `one_layer` false. A refused Preview field leaves the others as they were. `belt_raw_gcode` is null, and refused
+  by `view_set`, unless the Preview shows a belt printer's G-code; `idex_toolhead`, the View menu's Show IDEX/IQEX Toolhead, is an app setting that only an IDEX or
+  IQEX printer's Preview draws. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
   it picks is also saved as the "Last used" preview default (`preview_last_view_type`), and before a slice it only
   sets the type the next toolpaths show. Every legend key and the time mode are checked before anything changes, and
   a row the print lacks is ignored, so a caller can hide everything but one feature by naming rows from the whole

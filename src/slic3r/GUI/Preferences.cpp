@@ -461,8 +461,20 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
 
     //// save config
     combobox->GetDropDown().Bind(wxEVT_COMBOBOX, [this, param, config_name_index, onchange](wxCommandEvent& e) {
-        app_config->set(param, config_name_index[e.GetSelection()]);
-        if (onchange != nullptr) onchange(config_name_index[e.GetSelection()]);
+        const int selection = e.GetSelection();
+        if (selection < 0 || static_cast<size_t>(selection) >= config_name_index.size()) {
+            e.Skip();
+            return;
+        }
+        const std::string& chosen = config_name_index[selection];
+        // Picking the entry that is already in effect is not a change: it must not clear
+        // a skipped version. update_channel's empty value is the Stable entry.
+        if (Ops::same_preference_text(param, app_config->get(param), chosen)) {
+            e.Skip();
+            return;
+        }
+        app_config->set(param, chosen);
+        if (onchange != nullptr) onchange(chosen);
         e.Skip();
     });
 
@@ -1891,7 +1903,6 @@ PreferencesDialog::PreferencesDialog(wxWindow *parent, wxWindowID id, const wxSt
     : DPIDialog(parent, id, _L("Preferences"), pos, size, style)
 {
     SetBackgroundColour(*wxWHITE);
-    SetMinSize(DESIGN_WINDOW_SIZE);
     create();
     wxGetApp().UpdateDlgDarkUI(this);
 }
@@ -1941,8 +1952,13 @@ void PreferencesDialog::create()
 
     SetSizer(m_sizer_body);
     Layout();
-    Fit();
+
+    // Shrink the dialog when it doesn't fit the screen (high UI scaling on a small display).
+    // The pages scroll vertically, so nothing is lost.
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
     CenterOnParent();
+    clamp_to_work_area(*this);
 }
 
 PreferencesDialog::~PreferencesDialog()
@@ -2011,6 +2027,10 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
     event.SetInt(sel);
     event.SetEventObject(m_pref_tabs);
     m_pref_tabs->GetEventHandler()->ProcessEvent(event);
+
+    SetMinSize(wxDefaultSize);
+    fit_in_display(*this, DESIGN_WINDOW_SIZE);
+    SetMinSize(GetSize());
 
     Refresh();
 }

@@ -28,6 +28,54 @@ TEST_CASE("Full collision-volume previews are opt-in and retain the user's prefe
     CHECK(config.get_bool("show_collision_volumes"));
 }
 
+TEST_CASE("A false check-stable-only preference leaves the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_bool("check_stable_update_only", false);
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A true check-stable-only preference leaves the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_bool("check_stable_update_only", true);
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A preset update channel keeps its value over the legacy preference", "[AppConfig]")
+{
+    AppConfig config;
+    config.set("update_channel", "stable");
+    config.set_bool("check_stable_update_only", false);
+    config.set_defaults();
+    CHECK(config.update_channel() == "stable");
+}
+
+TEST_CASE("Fresh installs leave the update channel empty", "[AppConfig]")
+{
+    AppConfig config;
+    config.set_defaults();
+    CHECK(config.update_channel().empty());
+}
+
+TEST_CASE("A saved legacy preference does not seed the prerelease channel on load", "[AppConfig]")
+{
+    ScopedDataDir data_dir("legacy-update-channel");
+    save_main_thread_id();
+    AppConfig config;
+    config.set_bool("check_stable_update_only", false);
+    config.save();
+
+    AppConfig reloaded;
+    REQUIRE(reloaded.load().empty());
+    CHECK(reloaded.update_channel().empty());
+
+    reloaded.set_defaults();
+    CHECK(reloaded.update_channel().empty());
+}
+
 TEST_CASE("Persistent outlines are opt-in and use white by default", "[AppConfig][Outline]")
 {
     AppConfig config;
