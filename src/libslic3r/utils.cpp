@@ -525,25 +525,41 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 #endif
 
 	//BBS log file at C:\\Users\\[yourname]\\AppData\\Roaming\\OrcaSlicer\\log\\[log_filename].log
+	//
+	// A log that cannot be written must not stop the application. boost::log's file backend
+	// throws a filesystem_error when it cannot open the file; the exception would leave the
+	// logging call and, from GUI_Run's error handler, take the process down before the user
+	// saw any message.
 	auto log_folder = boost::filesystem::path(g_data_dir) / "log";
-	if (!boost::filesystem::exists(log_folder)) {
-		boost::filesystem::create_directory(log_folder);
+	boost::system::error_code log_folder_ec;
+	if (!boost::filesystem::exists(log_folder, log_folder_ec)) {
+		// create_directories rather than create_directory, and with an error_code: a data
+		// directory the user just picked may not have its parents yet, and this runs before
+		// any log exists to report the failure to.
+		boost::filesystem::create_directories(log_folder, log_folder_ec);
 	}
-	auto full_path = (log_folder / file).make_preferred();
-
-	g_log_sink = boost::log::add_file_log(
-		keywords::file_name = full_path.string() + ".%N",
-		keywords::rotation_size = 100 * 1024 * 1024,
-		keywords::format =
-		(
-			expr::stream
-			<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
-			<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
-			<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
-			<< ":" << expr::smessage
-		),
-		keywords::auto_flush = true
-	);
+	if (log_folder_ec) {
+		BOOST_LOG_TRIVIAL(error) << "cannot create the log directory " << log_folder.string() << ": " << log_folder_ec.message();
+	} else {
+		auto full_path = (log_folder / file).make_preferred();
+		g_log_sink = boost::log::add_file_log(
+			keywords::file_name = full_path.string() + ".%N",
+			keywords::rotation_size = 100 * 1024 * 1024,
+			keywords::format =
+			(
+				expr::stream
+				<< "[" << expr::attr< logging::trivial::severity_level >("Severity") << "]\t"
+				<< expr::format_date_time< boost::posix_time::ptime >("TimeStamp", "%Y-%m-%d %H:%M:%S.%f")
+				<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
+				<< ":" << expr::smessage
+			),
+			keywords::auto_flush = true
+		);
+		// Without a handler boost::log rethrows what the backend threw. The backend retries
+		// the open on every record while the file cannot be written, so drop the record
+		// instead of letting the exception escape the logging call.
+		g_log_sink->set_exception_handler([] {});
+	}
 
 	shutdown_console_logging();
 
@@ -560,6 +576,8 @@ void set_log_path_and_level(const std::string& file, unsigned int level)
 		<<"[Thread " << expr::attr<attrs::current_thread_id::value_type>("ThreadID") << "]"
 		<< ": " << expr::smessage
 	);
+	// A record the console cannot take is dropped too: logging must never throw.
+	g_console_log_sink->set_exception_handler([] {});
 	boost::log::core::get()->add_sink(g_console_log_sink);
 #endif
 
