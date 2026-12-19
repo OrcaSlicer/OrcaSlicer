@@ -9994,7 +9994,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                     if (overhang > 0. && overhang <= ramp_start && overhang < 100.)
                         continue;
                     overhang_overlap_levels.values.push_back(100. - overhang);
-                    // A speed that rounds to 0mm/s would be written as a feed rate of 0, which firmware rejects.
+                    // The estimator rounds speeds to whole mm/s, and one below 0.5mm/s would be written as a feed
+                    // rate of 0, which firmware such as Klipper rejects; the curve's speeds start at 1mm/s.
                     const FloatOrPercent point{model_speed, percent};
                     dynamic_overhang_speeds.values.push_back(point.get_abs_value(ref_speed) < 1. ?
                                                                  FloatOrPercent{1., false} : point);
