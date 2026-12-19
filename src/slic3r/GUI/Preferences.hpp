@@ -105,6 +105,8 @@ public:
     ::SpinInput *m_dim_previous_layers_brightness_input = {nullptr};
     // Disabled while persistent outlines are off.
     wxWindow *   m_persistent_outline_color_button = {nullptr};
+    // Disabled while the realistic view's environment map is off.
+    ::ComboBox * m_env_map_file_combobox     = {nullptr};
     wxStaticText *m_download_path_text       = {nullptr}; // the downloads folder, in its row
     wxBoxSizer * m_download_path_row         = {nullptr};
     ::ComboBox * m_network_version_combo     = {nullptr};

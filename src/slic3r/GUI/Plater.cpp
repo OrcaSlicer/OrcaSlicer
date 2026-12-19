@@ -7517,8 +7517,9 @@ struct Plater::priv
     //ObjectTableDialog* m_popup_table{ nullptr };
 
     // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
-    GLTexture realistic_env_map;
-    bool      realistic_env_map_failed{false};
+    GLTexture   realistic_env_map;
+    std::string realistic_env_map_file; // the file realistic_env_map holds, or failed to load
+    bool        realistic_env_map_failed{false};
     Mouse3DController mouse3d_controller;
     View3D* view3D;
     // BBS
@@ -25192,11 +25193,18 @@ void Plater::update_filament_volume_map(int extruder_id, int volume_type)
 
 unsigned int Plater::get_realistic_env_map_id()
 {
-    // Loaded on first use, with the GL context current. A failed load is not retried every frame.
+    // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
+    // retried every frame.
+    const std::string file = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE);
+    if (file != p->realistic_env_map_file) {
+        p->realistic_env_map.reset();
+        p->realistic_env_map_file   = file;
+        p->realistic_env_map_failed = false;
+    }
     if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed &&
-        !p->realistic_env_map.load_from_file(resources_dir() + "/env_maps/envmap1.png", true, GLTexture::None, false)) {
+        !p->realistic_env_map.load_from_file(resources_dir() + "/env_maps/" + file, true, GLTexture::None, false)) {
         p->realistic_env_map_failed = true;
-        BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map";
+        BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map " << file;
     }
     return p->realistic_env_map.get_id();
 }

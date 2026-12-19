@@ -25,8 +25,13 @@
 #include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
 
+#include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem/directory.hpp>
+#include <boost/filesystem/file_status.hpp>
+#include <boost/filesystem/path.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/log/trivial.hpp>
+#include <boost/system/error_code.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -128,6 +133,20 @@ bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
 // A Store package cannot be updated from here and declares its file associations in its manifest. The channel setting
 // is hidden too, because the Store ships only stable releases.
 bool not_in_store_package() { return !is_running_in_msix(); }
+
+// The environment maps in resources/env_maps: each PNG's file name, stored, and its name without the extension, shown,
+// in name order.
+Choices env_map_choices()
+{
+    namespace fs = boost::filesystem;
+    Choices                   choices;
+    boost::system::error_code ec;
+    for (fs::directory_iterator it(fs::path(resources_dir()) / "env_maps", ec), end; !ec && it != end; it.increment(ec))
+        if (fs::is_regular_file(it->status()) && boost::iequals(it->path().extension().string(), ".png"))
+            choices.emplace_back(it->path().filename().string(), it->path().stem().string());
+    std::sort(choices.begin(), choices.end());
+    return choices;
+}
 
 std::vector<Preference> build_table()
 {
@@ -487,6 +506,10 @@ std::vector<Preference> build_table()
                {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
                   "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
                   "Requires Phong shading, and looks best with Smooth normals on.")});
+    t.choice(SETTING_OPENGL_REALISTIC_ENV_MAP_FILE, L("Environment image"), env_map_choices(),
+             {L("The image the objects reflect when Environment map is on.\n"
+                "Add your own to the env_maps folder of OrcaSlicer's resources: an equirectangular PNG, twice as wide as it is "
+                "high, with the sky at the top, whose left and right edges meet.")});
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
                {L("Highlights the toolpaths in Preview as glossy plastic in realistic view.\n"
                   "Off, a translucent filament is matte and an opaque one keeps the highlight of the plain view.")});
@@ -985,7 +1008,8 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_FXAA_ENABLED,       SETTING_OPENGL_FPS_CAP,           SETTING_OPENGL_SHOW_FPS_OVERLAY,
         SETTING_OPENGL_SHOW_RENDER_TIMINGS, SETTING_OPENGL_SCENE_CACHE,       SETTING_OPENGL_SKIP_IDENTICAL_FRAMES,
         SETTING_OPENGL_REALISTIC_SHADOWS,   SETTING_OPENGL_REALISTIC_GLOSS,   SETTING_OPENGL_OUTLINE_PERSISTENT,
-        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP};
+        SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR, SETTING_OPENGL_REALISTIC_ENV_MAP,
+        SETTING_OPENGL_REALISTIC_ENV_MAP_FILE};
     return keys;
 }
 

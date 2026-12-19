@@ -439,6 +439,8 @@ std::tuple<wxBoxSizer*, ComboBox*> PreferencesDialog::create_item_combobox_base(
 
     combobox->SetSelection(current_index);
 
+    if (param == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) { m_env_map_file_combobox = combobox; }
+
     m_sizer->Add(combobox, 0, wxALIGN_CENTER);
 
     return {m_sizer, combobox};
@@ -1187,6 +1189,9 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
         }
         else if (param == SETTING_OPENGL_OUTLINE_PERSISTENT) {
             if (m_persistent_outline_color_button) m_persistent_outline_color_button->Enable(checkbox->GetValue());
+        }
+        else if (param == SETTING_OPENGL_REALISTIC_ENV_MAP) {
+            if (m_env_map_file_combobox) m_env_map_file_combobox->Enable(checkbox->GetValue());
         }
         else if (param == "stealth_mode") {
             bool enabled = app_config->get_stealth_mode();
@@ -2402,6 +2407,8 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
                                SETTING_OPENGL_SELECTION_OUTLINE_COLOR);
     } else if (p.key == SETTING_OPENGL_SKIP_IDENTICAL_FRAMES) {
         if (m_skip_identical_frames_checkbox) m_skip_identical_frames_checkbox->Enable(app_config->get_bool(SETTING_OPENGL_SCENE_CACHE));
+    } else if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) {
+        if (m_env_map_file_combobox) m_env_map_file_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_ENV_MAP));
     } else if (p.key == SETTING_OPENGL_SHOW_RENDER_TIMINGS) {
         if (wxGetApp().is_editor()) {
             auto item_benchmark = create_item_button(_L("3D scene benchmark"), _L("Run") + " " + dots, "",

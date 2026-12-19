@@ -1120,7 +1120,8 @@ public:
     // re-assigns concrete volumes in the grouping dialog).
     void update_filament_volume_map(int extruder_id, int volume_type);
 
-    // The realistic view's environment map texture, loaded on the first call; 0 when it cannot be loaded.
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP_FILE names, loaded on the
+    // first call and again once another is picked; 0 when it cannot be loaded. GL context current.
     unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
