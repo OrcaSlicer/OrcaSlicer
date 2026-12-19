@@ -3,6 +3,7 @@ exit code, scenarios that fail on their own, refusals asserted by their code or 
 out of time, and readers that give the app's state in a fixed shape."""
 
 import contextlib
+import html
 import json
 import os
 import re
@@ -155,7 +156,8 @@ SLOT_COLOURS = ["#26A69A", "#00C1AE", "#F4E2C1", "#ED1C24", "#00FF7F", "#F26722"
                 "#ED1E79", "#2EBDEF", "#345B2F", "#800080", "#FA8173", "#800000", "#F7B763", "#A4C41E"]
 FLUSH_MULTIPLIER, PRIME_VOLUME_MODE = 0.3, "Default"
 VIEW = {"labels": False, "overhangs": False, "outline": False, "wireframe": False, "gridlines": True, "axes": True,
-        "navigator": True, "gcode_window": True, "projection": "perspective", "legend_collapsed": False}
+        "navigator": True, "gcode_window": True, "projection": "perspective", "legend_collapsed": False,
+        "one_layer": False, "idex_toolhead": True}
 WINDOW_SIZE = [1600, 900]
 RUN_SCRIPT_TOGGLE = "orca_command:toggle_run_script_panel:orca"
 
@@ -324,12 +326,15 @@ def reset_settings(client, plate_type):
         run(client, "action_run", id=RUN_SCRIPT_TOGGLE)
 
     run(client, "view_set", tab="prepare", canvas="3d", layout="default", camera="default")
+    if section_panel_open(client):
+        run(client, "widget_set_value", target={"imgui_name": "Section view", "window": "Canvas Toolbar"}, value=False)
     view = client.call("app_state")["view"]
     switches = {k: v for k, v in VIEW.items() if view.get(k) != v}
     if (view.get("section") or {}).get("on"):
         switches["section"] = {"on": False}
+    # With the tab given, a Preview switch is set without showing the Preview.
     if switches:
-        run(client, "view_set", **switches)
+        run(client, "view_set", tab="prepare", **switches)
     window = client.call("app_state")["window"]
     if window.get("maximized") or window.get("minimized"):
         run(client, "window_set", state="normal")
@@ -341,6 +346,8 @@ def reset_settings(client, plate_type):
     problems += [f"view {k} is {view.get(k)!r}" for k, v in VIEW.items() if view.get(k) != v]
     if (view.get("section") or {}).get("on"):
         problems.append("the section view is on")
+    if section_panel_open(client):
+        problems.append("the section view's panel is open")
     if state["mode"] != "simple":
         problems.append(f"the mode is {state['mode']}")
     if state["tab"] != "prepare":
@@ -353,6 +360,14 @@ def reset_settings(client, plate_type):
         problems += [f"preference {i['key']} is {i['value']!r}" for i in items
                      if not i.get("refused") and i["key"] in baseline and i["value"] != baseline[i["key"]]]
     return problems
+
+
+def section_panel_open(client):
+    """Whether the Canvas Toolbar's Section view button is checked, which it is while its panel is open."""
+    lines = client.call_with_text("widget_list", None, target="main", query="Section view", include_web=False,
+                                  include_menus=False, max_nodes=20)[1]
+    return any(" imgui " in line and "(button)" in line and "Section view" in line and "[checked]" in line
+               for line in "\n".join(lines).splitlines())
 
 
 def start(client, printer=KLIPPER, process=None, filaments=None, colours=None):
@@ -721,6 +736,31 @@ def sliced(path):
             with archive.open(name) as entry:
                 out[name] = gcode_facts(io.TextIOWrapper(entry, encoding="utf-8", errors="replace"))
         return out
+
+
+PUBLISHED_METADATA = re.compile(r'<metadata name="([^"]+)">(.*?)</metadata>', re.S)
+
+
+def published(path):
+    """A published 3MF's metadata, as the app writes it, as {flag, keys, materials, config, entries}. flag is
+    orca_published ("1" in a published file), keys the published print and printer keys, materials the
+    orca_published_material_keys entries as the app writes them ({slot, keys, full, full_keys, publish_type, type,
+    publish_color, color, material}, slot 0-based), config the payload parsed from its `key = value` lines, and
+    entries the archive's entry names."""
+    with zipfile.ZipFile(path) as archive:
+        entries = archive.namelist()
+        model = archive.read("3D/3dmodel.model").decode("utf-8", "replace")
+    items = {html.unescape(name): html.unescape(value) for name, value in PUBLISHED_METADATA.findall(model)}
+    config = {}
+    for line in (items.get("orca_published_config") or "").splitlines():
+        key, sep, value = line.partition(" = ")
+        if sep:
+            config[key] = value
+    return {"flag": items.get("orca_published"),
+            "keys": json.loads(items["orca_published_keys"]) if items.get("orca_published_keys") else [],
+            "materials": json.loads(items["orca_published_material_keys"])
+                         if items.get("orca_published_material_keys") else [],
+            "config": config, "entries": entries}
 
 
 def obj_facts(path):
