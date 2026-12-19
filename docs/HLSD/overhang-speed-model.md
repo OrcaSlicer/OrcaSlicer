@@ -49,7 +49,9 @@ two speeds stays between them, and two points at the same speed give a flat segm
 The point at 0% is the anchor: 100 in %, the wall speed in mm/s. A speed in % is a percentage of the
 reference speed of each wall, the outer wall speed for outer walls and the inner wall speed for
 inner walls, after the filament's volumetric limits and the scarf joint speed, as for the five
-speeds. A speed in mm/s is the same for both.
+speeds. A speed in mm/s is the same for both, but the anchor follows the wall: a curve in mm/s starts
+at the inner wall speed for inner walls, so up to its second point, whose slope the anchor also
+sets, it bends differently from the outer wall's curve, which the editor draws.
 
 ## Use in slicing
 
@@ -84,13 +86,16 @@ change the curve the user drew. The editor hatches the range instead, as a part 
 line width (`overhang_speed_supported_limit()`), and says that a speed set there slows supported
 walls too. A path at another speed than the wall speed is not on the drawn curve at 0%, so it keeps
 the ramp of the five speeds: the samples within the error are dropped, and the speed blends from the
-path's own speed to the first sample beyond it.
+path's own speed to the first sample beyond it. Where the curve is nearly straight it has few samples,
+and that one can lie as far out as the next point, as the five speeds blend to their next target.
 
 **The point at 100%.** With the five speeds, the last control point is the external bridge speed, or
 with the slowdown for curled perimeters the 87% target, and is never a speed-up. The model's last
 point is a speed the user set, so the estimator's `last_speedup` lets it speed walls up like the
 others. Bridge infill keeps the bridge speed at 100%, because the middle of a bridge has nothing
-under it by design. With `detect_overhang_wall` on, the default, a wall whose centerline lies more
+under it by design. Internal bridge infill takes the model's point there, but lies over sparse
+infill, inside the contours of the layer below that its overhang is measured against, so it reads as
+supported. With `detect_overhang_wall` on, the default, a wall whose centerline lies more
 than half the nozzle diameter beyond the layer below is an overhang wall (`erOverhangPerimeter`)
 already when the perimeters are generated. It prints at the bridge speed, which the estimator never
 raises, so the model only slows such walls down; the point at 100% speeds up only walls that remain
@@ -100,8 +105,13 @@ Speeds above the wall speed still print faster only under the conditions of the 
 overhang speeds above wall speed on, a path at the wall speed and not on a scarf joint, and the
 filament's volumetric speed as the limit. The slowdown for curled perimeters applies as with the five speeds.
 
-A string that does not read, such as one written by hand, throws a `SlicingError` that names the row
-of the editor's table, but only while the model is in use.
+A string that does not read, such as one written by hand, stops slicing while the model is in use.
+`Print::validate()` reports it before slicing starts, with the row of the editor's table. It names
+the object when the region's value or switches differ from the process's, set for the object, a part
+or a height range, and the extruder and its nozzle variant when each nozzle has a value of its own.
+Which nozzle prints an object is decided only during slicing, so the value of every nozzle of the
+printer with the model on counts. G-code export throws a `SlicingError` with the row should such a
+value reach it.
 
 **Walls of several regions.** `Layer::make_perimeters()` generates the walls of regions that print
 alike together. `Layer::is_perimeter_compatible()` therefore compares, at each nozzle, the curve each
@@ -192,7 +202,7 @@ therefore leaves the settings as they were.
 - `tests/libslic3r/test_config_variant_expansion.cpp`: the curves of each variant through the variant
   remaps of presets and objects.
 - `tests/fff_print/test_extrusion_processor.cpp`: wall speeds under the model, the drawn curve from 0%,
-  paths at another speed, speed-ups, bridge infill, the flag and the slicing error.
+  paths at another speed, speed-ups, bridge infill, the flag, and the errors of validation and slicing.
 - `tests/fff_print/test_perimeters.cpp`: regions with different models, and with models they do not use.
 - `tests/fff_print/test_print.cpp`: the options invalidate the perimeters.
 - `tests/slic3rutils/curve_editor_gui/test_curve_editor.cpp`: the graph lays out again for a new

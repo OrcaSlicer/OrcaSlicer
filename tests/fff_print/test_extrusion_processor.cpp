@@ -48,6 +48,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Layer.hpp"
@@ -4271,6 +4272,45 @@ TEST_CASE("Walls printed with overhang speed on match a print with it always on 
     }
 }
 
+namespace {
+
+// Two filaments, each on a nozzle of its own with a process column of its own, with overhang_speed as the overhang
+// speed switch of each column. The second nozzle prints the walls, the first the infill.
+DynamicPrintConfig two_nozzle_overhang_config(const char *overhang_speed)
+{
+    DynamicPrintConfig config = caged_overhang_config("classic", multifilament_config(2));
+    config.set_deserialize_strict({
+        {"nozzle_diameter", "0.4,0.4"},
+        {"printer_extruder_id", "1,2"},
+        {"printer_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+        {"extruder_printable_height", "0,0"},
+        {"filament_self_index", "1,2"},
+        {"single_extruder_multi_material", 0},
+        // Each filament on its own nozzle: left to the automatic grouping, both may share one.
+        {"filament_map_mode", "Manual"},
+        {"filament_map", "1,2"},
+        {"enable_prime_tower", 0},
+        // A process column per nozzle, or every nozzle reads the first overhang speed switch.
+        {"print_extruder_id", "1,2"},
+        {"print_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+        {"enable_overhang_speed", overhang_speed},
+        // The overhang fan has every layer prepared for overhang detection, whether overhang speed is on or not.
+        {"enable_overhang_bridge_fan", "0"},
+        {"outer_wall_filament_id", 2},
+        {"inner_wall_filament_id", 2},
+        {"sparse_infill_filament_id", 1},
+        {"internal_solid_filament_id", 1},
+        {"top_surface_filament_id", 1},
+        {"bottom_surface_filament_id", 1},
+        {"skirt_loops", 0},
+        {"brim_type", "no_brim"},
+    });
+    size_flush_to_nozzles(config);
+    return config;
+}
+
+} // namespace
+
 // Regression: process_layer() prepared the estimator only when overhang speed was on for the nozzle active before the
 // layer's tool changes. Here the second nozzle prints the walls and slows down for overhangs, the first prints the
 // infill and has overhang speed off. A layer starts with the nozzle that ended the layer below, so every other layer
@@ -4279,37 +4319,10 @@ TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with i
           "[ExtrusionProcessor][Regression]")
 {
     const auto two_nozzle_gcode = [](const char *overhang_speed) {
-        DynamicPrintConfig config = caged_overhang_config("classic", multifilament_config(2));
-        config.set_deserialize_strict({
-            {"nozzle_diameter", "0.4,0.4"},
-            {"printer_extruder_id", "1,2"},
-            {"printer_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
-            {"extruder_printable_height", "0,0"},
-            {"filament_self_index", "1,2"},
-            {"single_extruder_multi_material", 0},
-            // Each filament on its own nozzle: left to the automatic grouping, both may share one.
-            {"filament_map_mode", "Manual"},
-            {"filament_map", "1,2"},
-            {"enable_prime_tower", 0},
-            // A process column per nozzle, or every nozzle reads the first overhang speed switch.
-            {"print_extruder_id", "1,2"},
-            {"print_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
-            {"enable_overhang_speed", overhang_speed},
-            // The overhang fan has every layer prepared for overhang detection, whether overhang speed is on or not.
-            {"enable_overhang_bridge_fan", "0"},
-            {"outer_wall_filament_id", 2},
-            {"inner_wall_filament_id", 2},
-            {"sparse_infill_filament_id", 1},
-            {"internal_solid_filament_id", 1},
-            {"top_surface_filament_id", 1},
-            {"bottom_surface_filament_id", 1},
-            {"skirt_loops", 0},
-            {"brim_type", "no_brim"},
-        });
-        size_flush_to_nozzles(config);
         Print print;
         Model model;
-        init_print(std::vector<TriangleMesh>{wedge_mesh()}, print, model, config, nullptr, false);
+        init_print(std::vector<TriangleMesh>{wedge_mesh()}, print, model, two_nozzle_overhang_config(overhang_speed),
+                   nullptr, false);
         return gcode(print);
     };
     const std::string mixed     = two_nozzle_gcode("0,1");
@@ -4616,6 +4629,82 @@ TEST_CASE("An overhang speed model that does not read stops the export only whil
             {"overhang_fan_threshold", "10%"},
         });
         CHECK_NOTHROW(shallow_prism_gcode(config, speed_model_top_offset));
+    }
+}
+
+namespace {
+
+using ObjectOverrides = std::vector<std::vector<ConfigBase::SetDeserializeItem>>;
+
+// Print::validate() for two shallow prisms, each with its overrides. A value of the overhang speed model there is
+// one entry per process column: ';' separates the columns.
+StringObjectException speed_model_validation(DynamicPrintConfig config, const ObjectOverrides &overrides, Print &print)
+{
+    // Relative extrusion distances must be reset on each layer.
+    config.set_deserialize_strict({{"layer_change_gcode", "G92 E0"}});
+    Model model;
+    init_print({shallow_overhang_mesh(), shallow_overhang_mesh()}, print, model, config, &overrides);
+    return print.validate();
+}
+
+const std::string unread_model_message = "The last overhang must be 100%.";
+
+} // namespace
+
+TEST_CASE("Slicing tells before it starts that an overhang speed model in use does not read",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    const std::string broken = "10,50%;90,40%";
+    Print print;
+    SECTION("the process's") {
+        const StringObjectException error =
+            speed_model_validation(speed_model_config("classic", true, broken), {}, print);
+        CHECK(error.string == "Overhang speed model: Table row 3: " + unread_model_message + " [90,40%]");
+        CHECK(error.object == nullptr);
+        CHECK(error.opt_key == "overhang_speed_model");
+    }
+    SECTION("an object's, which names the object") {
+        const StringObjectException error = speed_model_validation(
+            speed_model_config("classic", true, "10,80%;100,50%"), {{}, {{"overhang_speed_model", "90,40%"}}}, print);
+        CHECK(error.string ==
+              "Overhang speed model of the object object.stl: Table row 2: " + unread_model_message + " [90,40%]");
+        REQUIRE(print.objects().size() == 2);
+        CHECK(error.object == print.objects()[1]);
+        CHECK(error.opt_key == "overhang_speed_model");
+    }
+    SECTION("none in use") {
+        DynamicPrintConfig config = speed_model_config("classic", true, broken);
+        ObjectOverrides    overrides;
+        const int          unused = GENERATE(0, 1, 2);
+        if (unused == 0)
+            config.set_deserialize_strict({{"enable_overhang_speed_model", "0"}});
+        else if (unused == 1)
+            config.set_deserialize_strict({{"enable_overhang_speed", "0"}});
+        else
+            overrides = {{{"enable_overhang_speed_model", "0"}}, {{"enable_overhang_speed_model", "0"}}};
+        INFO("unused = " << unused);
+        CHECK(speed_model_validation(config, overrides, print).string.empty());
+    }
+}
+
+TEST_CASE("Slicing names the extruder of the nozzle variant whose overhang speed model does not read",
+          "[ExtrusionProcessor][OverhangSpeedModel]")
+{
+    DynamicPrintConfig config = two_nozzle_overhang_config("1,1");
+    config.set_deserialize_strict({{"enable_overhang_speed_model", "1,1"}});
+    std::vector<std::string> &models = config.option<ConfigOptionStrings>("overhang_speed_model", true)->values;
+    Print print;
+    SECTION("the process's") {
+        models = {"10,80%;100,50%", "10,50%;90,40%"};
+        CHECK(speed_model_validation(config, {}, print).string ==
+              "Overhang speed model, extruder 2 (Direct Drive Standard): Table row 3: " + unread_model_message +
+                  " [90,40%]");
+    }
+    SECTION("an object's") {
+        models = {"10,80%;100,50%", "100,50%"};
+        CHECK(speed_model_validation(config, {{}, {{"overhang_speed_model", "90,40%;100,50%"}}}, print).string ==
+              "Overhang speed model of the object object.stl, extruder 1 (Direct Drive Standard): Table row 2: " +
+                  unread_model_message + " [90,40%]");
     }
 }
 
