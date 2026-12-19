@@ -131,7 +131,7 @@ static constexpr double MESH_IMPORT_TOLERANCE        = 0.01;   // mm
 // still keeping genuinely curved regions faceted.
 static constexpr double MESH_IMPORT_MERGE_ANGLE_DEG  = 5.0;
 // Above this, warn before converting: the build is one OCCT face per triangle.
-static constexpr size_t MESH_IMPORT_TRIANGLE_WARN    = 50000;
+static constexpr size_t MESH_IMPORT_TRIANGLE_WARN    = GeometryEngine::MESH_IMPORT_TRIANGLE_WARN;
 
 // Two-column parameter form (label left, control right), matching Prepare's row idiom. The
 // control column grows, so every control lines up on the panel's right edge instead of sitting

@@ -7,6 +7,7 @@
 #include <GeomAbs_SurfaceType.hxx>
 #include <TopoDS_Shape.hxx>
 #include <array>
+#include <cstddef>
 #include <TopoDS_Face.hxx>
 #include <TopoDS_Edge.hxx>
 #include <vector>
@@ -58,6 +59,14 @@ public:
                                      double tolerance,
                                      double merge_angle_deg,
                                      MeshBrepStats& stats);
+    // One OCCT face is built per triangle, so the cost grows faster than the triangle count: about 3 s
+    // for 27.8k triangles, about 6 minutes (window frozen) for a 459k-triangle scan.
+    // The Design tab asks before converting more than WARN; the MCP import has nobody to ask and
+    // refuses more than LIMIT.
+    static constexpr size_t MESH_IMPORT_TRIANGLE_WARN  = 50000;
+    static constexpr size_t MESH_IMPORT_TRIANGLE_LIMIT = 200000;
+    // Empty when a mesh of n_tris triangles may be converted, else why not and what to do instead.
+    static std::string mesh_import_limit_error(size_t n_tris);
 
     struct MassProps {
         double volume{0.0};
