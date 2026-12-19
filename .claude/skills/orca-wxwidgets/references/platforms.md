@@ -72,11 +72,14 @@ Contents: [Rules](#rules) Â· [The wx build Orca uses](#the-wx-build-orca-uses) Â
 - **The one local patch** is `deps/wxWidgets/0001-wxmsw-ui-scale-override.patch`, applied only
   `if (WIN32)`. The `PATCH_COMMAND` first restores the files it patches with `git checkout -f --` and
   then runs `git apply`, because the git update step reruns the patch step on every deps build. It adds
-  `wxMSWGetDPIOverride()` (declared in `wx/msw/private.h`), which turns the `ORCASLICER_UI_SCALE`
-  percentage into a DPI, or returns 0 when it is unset. While it is set, `wxWindowMSW::GetDPI()`,
-  `wxDisplayMSW::GetPPI()` and the Direct2D render target report that DPI, and `WM_DPICHANGED` only
-  refreshes the frame. `orca-slicer.exe --ui-scale <percent>` sets the variable
-  (`src/OrcaSlicer_app_msvc.cpp`), and `get_dpi_for_window()` returns the same override.
+  `wxMSWAdjustDPI()` (declared in `wx/msw/private.h`), which moves a display's DPI by the steps of the
+  Interface zoom level preference (`ui_scale_adjust`, -3 to 3 of the scales Windows offers, within 100% and
+  500%), or fixes one DPI for every display where `ORCASLICER_UI_SCALE` is set. `wxWindowMSW::GetDPI()`,
+  `wxDisplayMSW::GetPPI()` and the Direct2D render target report the adjusted DPI, and `WM_DPICHANGED`
+  rescales a window between adjusted DPIs. `wxMSWSetDPIAdjustment()` sets the steps and rescales the open
+  top-level windows as a move to another display does (`wxNonOwnedWindow::WXUpdateDPIAdjustment()`).
+  `orca-slicer.exe --ui-scale <percent>` sets the variable (`src/OrcaSlicer_app_msvc.cpp`), and
+  `get_dpi_for_window()` returns the adjusted DPI too (`get_system_dpi_for_window()` the display's own).
 - The macOS sRGB colour fix is part of the `Orca-deps-wxWidgets` fork itself, not a local patch: the
   `wxColour` component getters (`wxNSColorRefData::Red/Green/Blue/Alpha` and `IsSolid`) convert the
   `NSColor` with `[NSColorSpace sRGBColorSpace]` instead of `NSCalibratedRGBColorSpace`, so colours

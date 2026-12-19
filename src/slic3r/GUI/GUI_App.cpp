@@ -1282,6 +1282,13 @@ GUI_App::GUI_App()
 {
 	//app config initializes early becasuse it is used in instance checking in OrcaSlicer.cpp
     this->init_app_config();
+#ifdef _WIN32
+    // Before any window exists, so every window starts at the zoom level the preference asks for. A value the
+    // preference does not offer is stored as 0, which the Preferences dialog shows.
+    const int ui_scale_steps = Ops::ui_scale_adjust(*app_config);
+    app_config->set("ui_scale_adjust", std::to_string(ui_scale_steps));
+    set_ui_scale_adjust(ui_scale_steps);
+#endif
     m_shortcuts = std::make_unique<ShortcutRegistry>();
     m_shortcuts->load(*app_config);
     this->init_download_path();

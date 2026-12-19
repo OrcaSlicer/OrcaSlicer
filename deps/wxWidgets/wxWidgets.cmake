@@ -41,14 +41,15 @@ else ()
     set(_wx_precomp ON)
 endif ()
 
-# Windows only: the patch adds wxMSWGetDPIOverride(), which pins the DPI every window reports when
+# Windows only: the patch adds wxMSWAdjustDPI(), which moves the DPI every window, display and Direct2D
+# target reports by the steps of the UI scale preference (wxMSWSetDPIAdjustment()), or fixes it where
 # ORCASLICER_UI_SCALE is set (orca-slicer.exe --ui-scale, see src/OrcaSlicer_app_msvc.cpp).
 # The git update step runs on every deps build and the patch step after it, so the patched files are
 # restored first and the patch applies again cleanly.
 if (WIN32)
     set(_wx_patch_cmd
-        git checkout -f -- include/wx/msw/private.h src/msw/display.cpp src/msw/graphicsd2d.cpp
-                           src/msw/nonownedwnd.cpp src/msw/window.cpp
+        git checkout -f -- include/wx/msw/nonownedwnd.h include/wx/msw/private.h src/msw/display.cpp
+                           src/msw/graphicsd2d.cpp src/msw/nonownedwnd.cpp src/msw/window.cpp
         COMMAND git apply --verbose --ignore-space-change --whitespace=fix
                 ${CMAKE_CURRENT_LIST_DIR}/0001-wxmsw-ui-scale-override.patch)
 else ()

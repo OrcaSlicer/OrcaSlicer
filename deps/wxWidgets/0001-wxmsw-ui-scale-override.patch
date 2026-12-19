@@ -1,80 +1,211 @@
+diff --git a/include/wx/msw/nonownedwnd.h b/include/wx/msw/nonownedwnd.h
+index d0eca40627..aaad5f40fe 100644
+--- a/include/wx/msw/nonownedwnd.h
++++ b/include/wx/msw/nonownedwnd.h
+@@ -25,6 +25,11 @@ public:
+     virtual bool Reparent(wxWindowBase* newParent) override;
+     virtual bool IsThisEnabled() const override;
+ 
++    // OrcaSlicer: rescales the window to the DPI that wxMSWAdjustDPI() now
++    // gives its display, as a move to a display with that DPI does. Called by
++    // wxMSWSetDPIAdjustment().
++    void WXUpdateDPIAdjustment();
++
+ protected:
+     virtual bool DoClearShape() override;
+     virtual bool DoSetRegionShape(const wxRegion& region) override;
+@@ -37,6 +42,10 @@ protected:
+ private:
+     bool HandleDPIChange(const wxSize& newDPI, const wxRect& newRect);
+ 
++    // OrcaSlicer: the window's rectangle at `newDPI`, scaled from its current
++    // size by the ratio of the DPIs, around `centre`.
++    wxRect RescaledRect(const wxPoint& centre, int newDPI) const;
++
+ #if wxUSE_GRAPHICS_CONTEXT
+     wxNonOwnedWindowShapeImpl* m_shapeImpl;
+ #endif // wxUSE_GRAPHICS_CONTEXT
 diff --git a/include/wx/msw/private.h b/include/wx/msw/private.h
-index 4a0b13c8fd..67067ba2b9 100644
+index 4a0b13c8fd..3056c4b886 100644
 --- a/include/wx/msw/private.h
 +++ b/include/wx/msw/private.h
-@@ -496,6 +496,11 @@ private:
+@@ -496,6 +496,31 @@ private:
      wxDECLARE_NO_COPY_CLASS(MemoryHDC);
  };
  
-+// OrcaSlicer: optional UI scale override. Returns the DPI that all windows
-+// should pretend to have, taken from the ORCASLICER_UI_SCALE environment
-+// variable (a percentage, e.g. 100), or 0 when no override is active.
-+WXDLLIMPEXP_CORE int wxMSWGetDPIOverride();
++// OrcaSlicer: optional UI scale adjustment. Every window, display and Direct2D
++// render target reports the DPI that wxMSWAdjustDPI() makes of the one Windows
++// gives, so the whole UI is drawn larger or smaller than Windows' scale.
++//
++// Returns the DPI to use for a display whose DPI is `dpi`: the scale Windows
++// offers (100%, 125%, ... 500%) nearest to the display's, moved by the steps
++// that wxMSWSetDPIAdjustment() set, within 100% and 500%; where the steps go
++// past those ends, `unusedSteps` (if given) receives how many steps could not
++// be taken, negative below 100% and positive above 500%. With no steps, `dpi`
++// itself. The ORCASLICER_UI_SCALE environment variable (a percentage, from
++// orca-slicer.exe --ui-scale) instead fixes one DPI for every display and
++// takes precedence over the steps.
++WXDLLIMPEXP_CORE int wxMSWAdjustDPI(int dpi, int* unusedSteps = nullptr);
++
++// The steps wxMSWSetDPIAdjustment() set, 0 for none.
++WXDLLIMPEXP_CORE int wxMSWGetDPIAdjustment();
++
++// Whether ORCASLICER_UI_SCALE fixes the DPI, so the steps have no effect.
++WXDLLIMPEXP_CORE bool wxMSWIsUIScaleFixed();
++
++// Sets the steps wxMSWAdjustDPI() moves the scale by, 0 for none, and rescales
++// the open top-level windows to their new DPI as a move to a display with
++// another DPI does.
++WXDLLIMPEXP_CORE void wxMSWSetDPIAdjustment(int steps);
 +
  // Helper function returning the resolution of the given HDC.
  inline wxSize wxGetDPIofHDC(HDC hdc)
  {
 diff --git a/src/msw/display.cpp b/src/msw/display.cpp
-index 16645e7a89..bd288ca553 100644
+index 16645e7a89..9b859f5e42 100644
 --- a/src/msw/display.cpp
 +++ b/src/msw/display.cpp
-@@ -349,6 +349,9 @@ wxSize wxDisplayMSW::CallGetDpiForMonitor(int type) const
- 
- wxSize wxDisplayMSW::GetPPI() const
- {
-+    if ( const int dpiOverride = wxMSWGetDPIOverride() )
-+        return wxSize(dpiOverride, dpiOverride);
-+
-     wxSize ppi = CallGetDpiForMonitor(MDT_EFFECTIVE_DPI);
+@@ -353,7 +353,7 @@ wxSize wxDisplayMSW::GetPPI() const
      if ( ppi.IsEmpty() && IsPrimary() )
          ppi = wxDisplayImplSingleMSW().GetPPI();
+ 
+-    return ppi;
++    return wxSize(wxMSWAdjustDPI(ppi.x), wxMSWAdjustDPI(ppi.y));
+ }
+ 
+ wxSize wxDisplayMSW::GetRawPPI() const
 diff --git a/src/msw/graphicsd2d.cpp b/src/msw/graphicsd2d.cpp
-index de32e5d645..6a8d1a9dd4 100644
+index de32e5d645..5f838371f7 100644
 --- a/src/msw/graphicsd2d.cpp
 +++ b/src/msw/graphicsd2d.cpp
-@@ -3681,7 +3681,8 @@ private:
+@@ -3681,7 +3681,7 @@ private:
          wxCHECK_HRESULT_RET(hr);
  
          FLOAT dpiX, dpiY;
 -        dpiX = dpiY = (FLOAT)::GetDpiForWindow(m_hwnd);
-+        dpiX = dpiY = (FLOAT)(wxMSWGetDPIOverride() ? wxMSWGetDPIOverride()
-+                                                    : (int)::GetDpiForWindow(m_hwnd));
++        dpiX = dpiY = (FLOAT)wxMSWAdjustDPI((int)::GetDpiForWindow(m_hwnd));
  
          // Now we set up the Direct2D render target bitmap linked to the swapchain.
          // Whenever we render to this bitmap, it is directly rendered to the
 diff --git a/src/msw/nonownedwnd.cpp b/src/msw/nonownedwnd.cpp
-index 5af845f6c1..d43fbd44d9 100644
+index 5af845f6c1..75b0333e9a 100644
 --- a/src/msw/nonownedwnd.cpp
 +++ b/src/msw/nonownedwnd.cpp
-@@ -246,6 +246,18 @@ WXLRESULT wxNonOwnedWindow::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPA
-             break;
- 
-         case WM_DPICHANGED:
-+            if ( wxMSWGetDPIOverride() )
-+            {
-+                // OrcaSlicer: the UI scale is pinned, so moving to a monitor
-+                // with a different DPI must not rescale anything. Keep the
-+                // window's size and only refresh its frame.
-+                ::SetWindowPos(GetHwnd(), 0, 0, 0, 0, 0,
-+                               SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER |
-+                               SWP_NOACTIVATE | SWP_NOOWNERZORDER |
-+                               SWP_FRAMECHANGED);
-+                processed = true;
-+            }
-+            else
-             {
+@@ -250,9 +250,38 @@ WXLRESULT wxNonOwnedWindow::MSWWindowProc(WXUINT message, WXWPARAM wParam, WXLPA
                  const RECT* const prcNewWindow =
                                           reinterpret_cast<const RECT*>(lParam);
+ 
+-                processed = HandleDPIChange(wxSize(LOWORD(wParam),
+-                                                   HIWORD(wParam)),
+-                                            wxRectFromRECT(*prcNewWindow));
++                // OrcaSlicer: with a UI scale adjustment, the window works at
++                // the DPI wxMSWAdjustDPI() makes of the display's, see
++                // wx/msw/private.h.
++                if ( !wxMSWIsUIScaleFixed() && wxMSWGetDPIAdjustment() == 0 )
++                {
++                    processed = HandleDPIChange(wxSize(LOWORD(wParam),
++                                                       HIWORD(wParam)),
++                                                wxRectFromRECT(*prcNewWindow));
++                    break;
++                }
++
++                const int newDPI = wxMSWAdjustDPI(HIWORD(wParam));
++                if ( m_activeDPI.y == newDPI )
++                {
++                    // The window keeps its DPI and its size; only its frame,
++                    // which Windows draws at the display's own DPI, changes.
++                    ::SetWindowPos(GetHwnd(), 0, 0, 0, 0, 0,
++                                   SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER |
++                                   SWP_NOACTIVATE | SWP_NOOWNERZORDER |
++                                   SWP_FRAMECHANGED);
++                    processed = true;
++                }
++                else
++                {
++                    // Windows proposes a size for the display's own DPI; the
++                    // window's follows the adjusted DPIs, around the centre
++                    // Windows proposes.
++                    const wxRect proposed = wxRectFromRECT(*prcNewWindow);
++                    processed = HandleDPIChange(wxSize(newDPI, newDPI),
++                                                RescaledRect(proposed.GetPosition() + proposed.GetSize() / 2,
++                                                             newDPI));
++                }
+             }
+             break;
+     }
+@@ -320,3 +349,35 @@ bool wxNonOwnedWindow::HandleDPIChange(const wxSize& newDPI, const wxRect& newRe
+ 
+     return true;
+ }
++
++wxRect wxNonOwnedWindow::RescaledRect(const wxPoint& centre, int newDPI) const
++{
++    const wxSize oldSize = GetSize();
++    if ( m_activeDPI.x <= 0 || m_activeDPI.y <= 0 )
++        return wxRect(centre - wxPoint(oldSize.x / 2, oldSize.y / 2), oldSize);
++
++    const wxSize newSize(static_cast<int>(static_cast<long long>(oldSize.x) * newDPI / m_activeDPI.x),
++                         static_cast<int>(static_cast<long long>(oldSize.y) * newDPI / m_activeDPI.y));
++    return wxRect(centre - wxPoint(newSize.x / 2, newSize.y / 2), newSize);
++}
++
++void wxNonOwnedWindow::WXUpdateDPIAdjustment()
++{
++    HWND hwnd = GetHwnd();
++    if ( !hwnd || !m_perMonitorDPIaware || m_activeDPI == wxDefaultSize )
++        return;
++
++    const wxSize newDPI = GetDPI();
++    if ( newDPI == m_activeDPI )
++        return;
++
++    // A maximized or minimized window keeps the size Windows gives it.
++    if ( ::IsZoomed(hwnd) || ::IsIconic(hwnd) )
++    {
++        HandleDPIChange(newDPI, GetRect());
++        return;
++    }
++
++    const wxRect rect = GetRect();
++    HandleDPIChange(newDPI, RescaledRect(rect.GetPosition() + rect.GetSize() / 2, newDPI.y));
++}
 diff --git a/src/msw/window.cpp b/src/msw/window.cpp
-index 0522e6e7d9..c1246eea30 100644
+index 0522e6e7d9..05b886b27a 100644
 --- a/src/msw/window.cpp
 +++ b/src/msw/window.cpp
-@@ -4936,8 +4936,31 @@ bool wxSystemParametersInfo(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWi
+@@ -75,6 +75,7 @@
+ #endif
+ 
+ #include "wx/msw/private.h"
++#include "wx/nonownedwnd.h"
+ #include "wx/msw/private/darkmode.h"
+ #include "wx/msw/private/keyboard.h"
+ #include "wx/msw/private/metrics.h"
+@@ -85,6 +86,9 @@
+ #include "wx/private/textmeasure.h"
+ #include "wx/private/rescale.h"
+ 
++#include <cmath>
++#include <vector>
++
+ #if wxUSE_TOOLTIPS
+     #include "wx/tooltip.h"
+ #endif
+@@ -4936,6 +4940,106 @@ bool wxSystemParametersInfo(UINT uiAction, UINT uiParam, PVOID pvParam, UINT fWi
      return ::SystemParametersInfo(uiAction, uiParam, pvParam, fWinIni) == TRUE;
  }
  
-+/*extern*/
-+int wxMSWGetDPIOverride()
++// OrcaSlicer: optional UI scale adjustment, see wxMSWAdjustDPI() in wx/msw/private.h.
++namespace
++{
++
++// The scales Windows offers, in percent.
++const int s_uiScales[] = { 100, 125, 150, 175, 200, 225, 250, 300, 350, 400, 450, 500 };
++
++int s_uiScaleSteps = 0;
++
++// The DPI that ORCASLICER_UI_SCALE (a percentage) fixes for every display, or 0.
++int GetFixedUIScaleDPI()
 +{
 +    static int s_dpi = -1;
 +    if ( s_dpi < 0 )
@@ -86,18 +217,103 @@ index 0522e6e7d9..c1246eea30 100644
 +        if ( len > 0 && len < WXSIZEOF(buf) )
 +        {
 +            const long percent = wcstol(buf, nullptr, 10);
-+            if ( percent >= 100 && percent <= 400 )
++            if ( percent >= s_uiScales[0] && percent <= s_uiScales[WXSIZEOF(s_uiScales) - 1] )
 +                s_dpi = static_cast<int>(96.0 * percent / 100.0 + 0.5);
 +        }
 +    }
 +    return s_dpi;
 +}
 +
++} // anonymous namespace
++
++/*extern*/
++int wxMSWAdjustDPI(int dpi, int* unusedSteps)
++{
++    if ( unusedSteps )
++        *unusedSteps = 0;
++
++    if ( const int fixed = GetFixedUIScaleDPI() )
++        return fixed;
++
++    if ( s_uiScaleSteps == 0 || dpi <= 0 )
++        return dpi;
++
++    // The scale Windows offers nearest to the display's, moved by the steps.
++    const double percent = dpi * 100.0 / 96.0;
++    const int last = static_cast<int>(WXSIZEOF(s_uiScales)) - 1;
++    int nearest = 0;
++    for ( int i = 1; i <= last; ++i )
++    {
++        if ( std::abs(s_uiScales[i] - percent) < std::abs(s_uiScales[nearest] - percent) )
++            nearest = i;
++    }
++
++    const int wanted = nearest + s_uiScaleSteps;
++    const int index = wanted < 0 ? 0 : (wanted > last ? last : wanted);
++    if ( unusedSteps )
++        *unusedSteps = wanted - index;
++
++    return (96 * s_uiScales[index] + 50) / 100;
++}
++
++/*extern*/
++int wxMSWGetDPIAdjustment()
++{
++    return s_uiScaleSteps;
++}
++
++/*extern*/
++bool wxMSWIsUIScaleFixed()
++{
++    return GetFixedUIScaleDPI() != 0;
++}
++
++/*extern*/
++void wxMSWSetDPIAdjustment(int steps)
++{
++    if ( steps == s_uiScaleSteps )
++        return;
++
++    s_uiScaleSteps = steps;
++    if ( GetFixedUIScaleDPI() )
++        return;
++
++    // Rescale the open windows as a move to a display with another DPI does.
++    // A copy, as a window's handler may create or destroy windows.
++    std::vector<wxWindow*> windows;
++    for ( wxWindowList::compatibility_iterator node = wxTopLevelWindows.GetFirst();
++          node;
++          node = node->GetNext() )
++    {
++        windows.push_back(node->GetData());
++    }
++
++    for ( wxWindow* const window : windows )
++    {
++        if ( wxNonOwnedWindow* const win = dynamic_cast<wxNonOwnedWindow*>(window) )
++            win->WXUpdateDPIAdjustment();
++    }
++}
++
  wxSize wxWindowMSW::GetDPI() const
  {
-+    if ( const int dpiOverride = wxMSWGetDPIOverride() )
-+        return wxSize(dpiOverride, dpiOverride);
-+
      HWND hwnd = GetHwnd();
+@@ -4956,7 +5060,8 @@ wxSize wxWindowMSW::GetDPI() const
+             // about doing it but still return the screen DPI which will often,
+             // if not always, be the correct value to use anyhow.
+             wxLogDebug("Using possibly wrong DPI for %s", wxDumpWindow(this));
+-            return wxGetDPIofHDC(ScreenHDC());
++            const wxSize screenDPI = wxGetDPIofHDC(ScreenHDC());
++            return wxSize(wxMSWAdjustDPI(screenDPI.x), wxMSWAdjustDPI(screenDPI.y));
+         }
+     }
  
-     if ( hwnd == nullptr )
+@@ -4967,7 +5072,7 @@ wxSize wxWindowMSW::GetDPI() const
+         dpi = wxGetDPIofHDC(ClientHDC(hwnd));
+     }
+ 
+-    return dpi;
++    return wxSize(wxMSWAdjustDPI(dpi.x), wxMSWAdjustDPI(dpi.y));
+ }
+ 
+ double wxWindowMSW::GetDPIScaleFactor() const

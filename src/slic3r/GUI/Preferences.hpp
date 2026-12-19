@@ -93,6 +93,8 @@ public:
     ::CheckBox * m_sync_user_preset_checkbox = {nullptr};
     ::CheckBox * m_bambu_cloud_checkbox      = {nullptr};
     ::Label *    m_mcp_intro                 = {nullptr};
+    ::Label *    m_ui_scale_note             = {nullptr}; // under Interface zoom level, when its steps cannot all take effect
+    int          m_ui_scale_note_tab         = -1;        // the tab whose rows hold it
     ::Label *    m_mcp_status_dot            = {nullptr};
     ::Label *    m_mcp_status                = {nullptr};
     ::Label *    m_mcp_address               = {nullptr};
@@ -130,6 +132,11 @@ public:
     wxBoxSizer *create_item_downloads(wxString title, wxString tooltip);
     // Shows the downloads folder the app configuration holds in its row. Ops::apply_preference() calls it.
     void        show_download_path();
+#ifdef _WIN32
+    // Shows, under Interface zoom level, that --ui-scale sets the size for this run or that the dialog's display cannot take
+    // all the steps; hides the note otherwise. Ops::apply_preference() and a move to another display call it.
+    void        show_ui_scale_note();
+#endif
     wxBoxSizer *create_item_input(wxString title, wxString title2, wxString tooltip, std::string param, std::function<void(wxString)> onchange = {}, const wxString wiki_url = "");
     wxBoxSizer *create_item_spinctrl(wxString title, wxString title2, wxString side_label, wxString tooltip, std::string param, int min, int max, std::function<void(int)> onchange = nullptr, const wxString wiki_url = "");
     wxBoxSizer *create_camera_orbit_mult_input(wxString title, wxString tooltip);

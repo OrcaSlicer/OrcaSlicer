@@ -273,8 +273,9 @@ int wmain(int argc, wchar_t **argv)
             continue;
         }
         // --ui-scale <percent> or --ui-scale=<percent>: render the UI as if Windows display
-        // scaling were <percent>, whatever the monitor is set to. Passed on through the
-        // environment, which the patched wxWidgets and get_dpi_for_window() read.
+        // scaling were <percent> (100 to 500), whatever the monitor is set to, for this run.
+        // Passed on through the environment, which the patched wxWidgets reads
+        // (wxMSWAdjustDPI()); it takes precedence over the Interface zoom level preference.
         if (wcsncmp(argv[i], L"--ui-scale=", 11) == 0) {
             ::SetEnvironmentVariableW(L"ORCASLICER_UI_SCALE", argv[i] + 11);
             continue;

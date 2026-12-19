@@ -360,10 +360,35 @@ bool confirm_save_presets_with_unresolved_plugins(wxWindow* parent, const std::v
 int get_dpi_for_window(const wxWindow *window)
 {
 #ifdef _WIN32
-    // --ui-scale / ORCASLICER_UI_SCALE (see OrcaSlicer_app_msvc.cpp) pins the DPI of every window.
-    if (const int dpi_override = wxMSWGetDPIOverride())
-        return dpi_override;
+    // The interface zoom level preference and --ui-scale move the DPI the UI is drawn at (wxMSWAdjustDPI()).
+    return wxMSWAdjustDPI(get_system_dpi_for_window(window));
+#else
+    return get_system_dpi_for_window(window);
+#endif
+}
 
+#ifdef _WIN32
+void set_ui_scale_adjust(int steps)
+{
+    wxMSWSetDPIAdjustment(steps);
+}
+
+bool ui_scale_fixed()
+{
+    return wxMSWIsUIScaleFixed();
+}
+
+int ui_scale_unused_steps(const wxWindow* window)
+{
+    int unused = 0;
+    wxMSWAdjustDPI(get_system_dpi_for_window(window), &unused);
+    return unused;
+}
+#endif
+
+int get_system_dpi_for_window(const wxWindow *window)
+{
+#ifdef _WIN32
     enum MONITOR_DPI_TYPE_ {
         // This enum is inlined here to avoid build-time dependency
         MDT_EFFECTIVE_DPI_ = 0,
