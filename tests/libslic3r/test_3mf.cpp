@@ -3141,6 +3141,53 @@ TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round
     }
 }
 
+// An overhang speed curve of more than one point holds ';', so it is written in double quotes.
+TEST_CASE("An object's overhang speed models survive an Orca 3MF round trip", "[3mf][OverhangSpeedModel]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_object_speed_model");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    const std::vector<std::string> curves{"10,200;25,200;50,50;100,50", "50,30%;100,25%"};
+    DynamicPrintConfig settings;
+    settings.set_deserialize_strict({{"enable_overhang_speed_model", "1,1"}});
+    settings.option<ConfigOptionStrings>("overhang_speed_model", true)->values = curves;
+    object->config.assign_config(settings);
+    DynamicPrintConfig source;
+    source.set_key_value("filament_settings_id", new ConfigOptionStrings{"PLA"});
+    const std::string path = (temporary_dir.path() / "object_speed_model.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    REQUIRE(reloaded_model.objects.size() == 1);
+    const DynamicPrintConfig &reloaded = reloaded_model.objects.front()->config.get();
+    const auto *models = reloaded.option<ConfigOptionStrings>("overhang_speed_model");
+    REQUIRE(models != nullptr);
+    CHECK(models->values == curves);
+    const auto *flags = reloaded.option<ConfigOptionBoolsNullable>("enable_overhang_speed_model");
+    REQUIRE(flags != nullptr);
+    CHECK(flags->values == std::vector<unsigned char>{1, 1});
+}
+
 TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
 {
     const auto stored_object_name = [](const Machine &machine) {
