@@ -88,6 +88,7 @@ class Page: public std::enable_shared_from_this<Page>// : public wxScrolledWindo
 	// BBS: new layout
 	wxStaticText*	m_page_title;
     bool            m_show = true;
+    bool            m_hidden = false;
     bool            m_visibility_applied = false;
 public:
 	//BBS: GUI refactor
@@ -140,7 +141,9 @@ public:
 	const wxColour	get_item_colour() {
 			return *m_item_color;
 	}
-    bool get_show() const { return m_show; }
+    bool get_show() const { return m_show && !m_hidden; }
+    bool is_hidden() const { return m_hidden; }
+    void set_hidden(bool hidden) { m_hidden = hidden; }
 
     std::map<std::string, std::string> m_opt_id_map;
 
@@ -580,6 +583,7 @@ public:
 	virtual void	reload_config();
     void            update_mode();
     void            update_visibility();
+    void            set_page_hidden(const wxString& title, bool hidden, const wxString& reason);
     virtual void    msw_rescale();
     virtual void	sys_color_changed();
 	Field*			get_field(const t_config_option_key& opt_key, int opt_index = -1) const;
@@ -705,6 +709,8 @@ protected:
 
 // Resolves the same object/global settings owner for navigation and availability descriptions.
 Tab* get_tab_for_option(const std::string& opt_key, Preset::Type type);
+// Hides the Process and Filament Multimaterial pages while the project has one filament.
+void update_multimaterial_pages();
 
 // The unsaved changes of `presets`' edited preset that UnsavedChangesDialog lists, all of which its Transfer moves:
 // the changed options (key#index for one entry of a vector) that a settings page shows in the current mode.
