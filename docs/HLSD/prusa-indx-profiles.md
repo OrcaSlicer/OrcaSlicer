@@ -42,8 +42,10 @@ advance with `M572` and then starts the firmware's automatic calibration with
 `M573 R`, the commands PrusaSlicer emits after a tool change; the station purge
 disables pressure advance before it. The template also carries Prusa's
 multi-tool ramming and a 10 mm³ minimal purge. These profiles do not impose
-machine-owned filament overrides. Dock-fan control retains the source's material and layer
-conditions; shutdown parks the tool and turns off the used heaters and dock fan.
+machine-owned filament overrides. On multi-tool prints, Orca's zero-based layer
+indices 0 and 2 start dock cooling on the first layer for low-temperature
+materials and the third for PET-family materials. Shutdown parks the tool
+and turns off the used heaters and dock fan.
 
 ## Configuration boundaries
 
