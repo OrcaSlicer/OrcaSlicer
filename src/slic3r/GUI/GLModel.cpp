@@ -438,16 +438,24 @@ void GLModel::init_from(const indexed_triangle_set& its)
         return;
     }
 
-    Geometry& data = m_render_data.geometry;
+    init_from(geometry_from(its, smooth_normals_enabled()));
+}
+
+bool GLModel::smooth_normals_enabled()
+{
+    // CLI thumbnail generation can initialize models without a wx application.
+    return wxApp::GetInstance() != nullptr && wxGetApp().app_config != nullptr &&
+           wxGetApp().app_config->get_bool(SETTING_OPENGL_PHONG_SMOOTH_NORMALS);
+}
+
+GLModel::Geometry GLModel::geometry_from(const indexed_triangle_set& its, bool smooth_normals)
+{
+    Geometry data;
     data.format = { Geometry::EPrimitiveType::Triangles, Geometry::EVertexLayout::P3N3 };
     data.reserve_vertices(3 * its.indices.size());
     data.reserve_indices(3 * its.indices.size());
 
-    // CLI thumbnail generation can initialize models without a wx application.
-    const bool smooth_normals_enabled = wxApp::GetInstance() != nullptr && wxGetApp().app_config != nullptr &&
-                                        wxGetApp().app_config->get_bool(SETTING_OPENGL_PHONG_SMOOTH_NORMALS);
-
-    if (smooth_normals_enabled) {
+    if (smooth_normals) {
         const std::vector<Vec3f> corner_normals = its_smooth_corner_normals(its, 5.0);
 
         unsigned int vertices_counter = 0;
@@ -471,11 +479,7 @@ void GLModel::init_from(const indexed_triangle_set& its)
             vertices_counter += 3;
         }
     }
-
-    // update bounding box
-    for (size_t i = 0; i < vertices_count(); ++i) {
-        m_bounding_box.merge(data.extract_position_3(i).cast<double>());
-    }
+    return data;
 }
 
 void GLModel::init_from(const Polygons& polygons, float z)

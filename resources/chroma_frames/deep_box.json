@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Deep box",
+  "category": "plain",
+  "width_mm": 8.0,
+  "rise_mm": 10.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "rectangle",
+    "corner": 0.0,
+    "aspect": 1.0,
+    "section": "flat",
+    "curve": 0.0,
+    "count": 1,
+    "flip": false,
+    "lip": 0.0,
+    "inner_step": 0.25
+  }
+}

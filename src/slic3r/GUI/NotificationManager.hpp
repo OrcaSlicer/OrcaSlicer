@@ -381,7 +381,10 @@ public:
 	// finds ExportFinished notification and closes it if it was to removable device
 	void device_ejected();
 	// renders notifications in queue and deletes expired ones
-    void render_notifications(GLCanvas3D &canvas, float overlay_width, float bottom_margin, float right_margin);
+    // A notification whose top would reach above `obstacle_clear` (from the canvas's bottom edge) moves
+    // `obstacle_margin` further left, clear of a panel docked on the right; see GLGizmoBase.
+    void render_notifications(GLCanvas3D &canvas, float overlay_width, float bottom_margin, float right_margin,
+                              float obstacle_margin = 0.f, float obstacle_clear = 0.f);
 	// finds and closes all notifications of given type
 	void close_notification_of_type(const NotificationType type);
 	// True while a notification of this type is on screen (not closed or finished).
@@ -521,6 +524,8 @@ private:
         void                   reinit() { m_state = EState::Unknown; }
 		// returns top after movement
 		float                  get_top() const { return m_top_y; }
+		// height as last laid out
+		float                  get_height() const { return m_window_height; }
 		// returns bottom after movement
 		float                  get_bottom() const { return m_bottom_y; }
 		//returns top in actual frame

@@ -83,6 +83,8 @@ public:
 
     void process(Ctl &ctl) override;
     void finalize(bool canceled, std::exception_ptr &eptr) override;
+    // Settles like a cancelled run, so the owner's in-flight latch clears.
+    void dropped() override { std::exception_ptr none; finalize(true, none); }
 };
 
 // `on_finished` runs on the UI thread once the result has been committed (or found not to need

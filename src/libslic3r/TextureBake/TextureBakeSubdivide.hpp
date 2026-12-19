@@ -36,10 +36,10 @@ static constexpr double SUBDIVIDE_GRADE = 1.0;
 // not drift.
 struct VertStore
 {
-    std::vector<Vec3d>  pos;
-    std::vector<Vec3d>  nrm;
-    std::vector<double> wgt;   // exclusion weights; empty when the caller supplied none
-    std::vector<int>    canon; // canonical position ids; empty in fast mode
+    ScratchVector<Vec3d>  pos;
+    ScratchVector<Vec3d>  nrm;
+    ScratchVector<double> wgt;   // exclusion weights; empty when the caller supplied none
+    ScratchVector<int>    canon; // canonical position ids; empty in fast mode
 
     size_t count() const { return pos.size(); }
     int    push(const Vec3d &p, const Vec3d &n)
@@ -62,9 +62,16 @@ struct IndexedMesh
 // Fraction, triangle count, longest remaining edge. Returning false cancels; what comes back is
 // still watertight, because passes apply whole or not at all.
 using SubdivideProgressFn = std::function<bool(double fraction, size_t triangles, double longest_edge)>;
-// Whether the region being refined comes within `radius` mm of `point`. Called from several threads
-// at once.
-using SubdivideWithinFn = std::function<bool(const Vec3d &point, double radius)>;
+// Whether the region being refined comes within `radius` mm of `point`, on the triangle facing `facing`
+// (unit, or zero when the triangle has no area). Called from several threads at once.
+//
+// Only paint facing within SUBDIVIDE_SHARP_ANGLE_DEG of the triangle counts: the grading is a smooth
+// transition from the refined surface into the coarse one around it, which means something on ground
+// continuing the painted surface and nothing across a sharp edge. A picture plate's frame, its bevels
+// meeting the picture at a sharp angle, was graded anyway: rows of narrow strips split along their
+// length, which was nearly all of a baked plate's triangles. The edges it shares with the refined region
+// still split, so no T-junction is left.
+using SubdivideWithinFn = std::function<bool(const Vec3d &point, double radius, const Vec3d &facing)>;
 
 struct SubdivideResult
 {
@@ -92,8 +99,8 @@ SubdivideResult subdivide(const TriSoup &geometry, double max_edge_length,
 // Displacement needs the same welding and sharp-edge clustering.
 IndexedMesh to_indexed(const TriSoup &geometry);
 IndexedMesh to_indexed_fast(const TriSoup &geometry);
-TriSoup     to_non_indexed(const VertStore &verts, const std::vector<int> &indices,
-                           const std::vector<uint8_t> &face_excluded);
+TriSoup     to_non_indexed(const VertStore &verts, const ScratchVector<int> &indices,
+                           const ScratchVector<uint8_t> &face_excluded);
 
 } // namespace TextureBake
 } // namespace Slic3r

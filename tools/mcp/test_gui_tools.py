@@ -46,7 +46,8 @@ DEFAULT = ["Add Primitive>Cube", "Add Primitive>Cylinder", "Add Primitive>Sphere
            "Add Handy models>Orca Cube", "Add Handy models>OrcaSliced Combo", "Add Handy models>Orca Badge",
            "Add Handy models>Orca Tolerance Test", "Add Handy models>3DBenchy", "Add Handy models>Cali Cat",
            "Add Handy models>Autodesk FDM Test", "Add Handy models>Voron Cube", "Add Handy models>Stanford Bunny",
-           "Add Handy models>Orca String Hell", "Add Models", "Paste", "Show Labels"]
+           "Add Handy models>Orca String Hell", "Add Models", "Add ChromaStack picture", "Paste",
+           "Show Labels"]
 # Merge with names the other slot by its preset's alias, the name before " @".
 FILAMENT_MENU = ["Edit", "Merge with>Generic PLA", "Decompose Color", "Delete"]
 PLATE_TYPES = ["Smooth Cool Plate", "Engineering Plate", "Smooth High Temp Plate", "Textured PEI Plate",

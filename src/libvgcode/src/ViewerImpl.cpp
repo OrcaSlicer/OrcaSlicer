@@ -835,6 +835,7 @@ void ViewerImpl::init(const std::string& opengl_context_version)
     m_uni_segments_saturation_id             = glGetUniformLocation(m_segments_shader_id, "saturation");
     m_uni_segments_light_top_dir_id          = glGetUniformLocation(m_segments_shader_id, "light_top_dir");
     m_uni_segments_gloss_id                  = glGetUniformLocation(m_segments_shader_id, "gloss_strength");
+    m_uni_segments_flat_tops_id              = glGetUniformLocation(m_segments_shader_id, "flat_tops");
     m_uni_segments_layer_colors.init(m_segments_shader_id);
     glcheck();
     assert(m_uni_segments.view_matrix != -1 &&
@@ -984,6 +985,10 @@ void ViewerImpl::reset()
     // should go back, not sit reserved until the next load
     std::vector<PathVertex>().swap(m_vertices);
     std::vector<ColorWithAlpha>().swap(m_vertices_colors);
+    // ORCA: the toolpaths the regions were matched to are gone, the regions themselves stay
+    std::vector<ChromaVertex>().swap(m_chroma_vertices);
+    m_chroma_extents.clear();
+    m_chroma_vertices_valid = false;
     m_has_translucent_colors = false;
     m_enabled_translucent_segments_count = 0;
     m_extrusions_box = { Vec3{ 0.0f, 0.0f, 0.0f }, Vec3{ 0.0f, 0.0f, 0.0f } };
@@ -1535,7 +1540,10 @@ void ViewerImpl::update_colors()
     }
 
     update_color_ranges();
-    
+    // ORCA
+    if (m_settings.view_type == EViewType::ChromaStack && !m_chroma_vertices_valid)
+        update_chroma_vertices();
+
     // Recalculate "normal" colors of all the vertices for current view settings.
     // If some part of the preview should be rendered in dark grey, it is taken
     // care of in the shaders, see set_layer_colors(). That is to avoid the need to recalculate
@@ -1940,6 +1948,10 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
         const ColorWithAlpha& color = m_tool_colors[v.extruder_id];
         return { color[0], color[1], color[2] };
     }
+    case EViewType::ChromaStack: // ORCA: a picture's own colour, everything else as ColorPrint
+        if (const Color* chroma = get_chroma_color(v); chroma != nullptr)
+            return *chroma;
+        [[fallthrough]];
     case EViewType::Summary: // ORCA
     case EViewType::ColorPrint:
     {
@@ -1964,6 +1976,11 @@ uint8_t ViewerImpl::get_vertex_alpha(const PathVertex& v) const
     {
     case EViewType::Tool:
         return m_tool_colors[v.extruder_id][3];
+    case EViewType::ChromaStack:
+        // A picture's colour already is the light that comes through its filaments.
+        if (get_chroma_color(v) != nullptr)
+            return 255;
+        [[fallthrough]];
     case EViewType::Summary:
     case EViewType::ColorPrint:
         return m_layers.layer_contains_colorprint_options(static_cast<size_t>(v.layer_id)) ? 255 :
@@ -1983,6 +2000,181 @@ void ViewerImpl::set_color_print_colors(const PaletteWithAlpha& colors)
 {
     m_color_print_colors = colors;
     m_settings.update_colors = true;
+}
+
+// ORCA
+void ViewerImpl::set_chroma_regions(const std::vector<ChromaRegion>& regions)
+{
+    m_chroma_regions = regions;
+    m_chroma_vertices_valid = false;
+    if (m_settings.view_type == EViewType::ChromaStack)
+        m_settings.update_colors = true;
+}
+
+// ORCA
+std::vector<uint16_t> ViewerImpl::get_chroma_extent(size_t region)
+{
+    if (!m_chroma_vertices_valid)
+        update_chroma_vertices();
+    return region < m_chroma_extents.size() ? m_chroma_extents[region] : std::vector<uint16_t>();
+}
+
+// ORCA
+void ViewerImpl::set_chroma_field(size_t region, std::vector<uint16_t> layers, Palette colors)
+{
+    if (region >= m_chroma_regions.size())
+        return;
+    ChromaRegion& r = m_chroma_regions[region];
+    const size_t cells = static_cast<size_t>(r.grid_cells[0]) * static_cast<size_t>(r.grid_cells[1]);
+    if (cells == 0 || layers.size() != cells || colors.size() != cells) {
+        layers.clear();
+        colors.clear();
+    }
+    r.field_layers = std::move(layers);
+    r.field_colors = std::move(colors);
+    if (m_settings.view_type == EViewType::ChromaStack)
+        m_settings.update_colors = true;
+}
+
+// ORCA: the roles a picture is printed with. Supports, the skirt, the brim and the tower stand under or
+// beside it and keep their filament's colour, even where they fall inside its outline.
+static bool is_chroma_role(EGCodeExtrusionRole role)
+{
+    switch (role)
+    {
+    case EGCodeExtrusionRole::Perimeter:
+    case EGCodeExtrusionRole::ExternalPerimeter:
+    case EGCodeExtrusionRole::OverhangPerimeter:
+    case EGCodeExtrusionRole::InternalInfill:
+    case EGCodeExtrusionRole::SolidInfill:
+    case EGCodeExtrusionRole::TopSolidInfill:
+    case EGCodeExtrusionRole::Ironing:
+    case EGCodeExtrusionRole::BridgeInfill:
+    case EGCodeExtrusionRole::GapFill:
+    case EGCodeExtrusionRole::BottomSurface:
+    case EGCodeExtrusionRole::InternalBridgeInfill:
+    case EGCodeExtrusionRole::Mixed:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// ORCA
+ViewerImpl::ChromaVertex ViewerImpl::find_chroma_vertex(const PathVertex& v) const
+{
+    if (m_chroma_regions.empty() || !v.is_extrusion() || !is_chroma_role(v.role))
+        return {};
+    const float x = v.position[0];
+    const float y = v.position[1];
+    for (size_t r = 0; r < m_chroma_regions.size(); ++r) {
+        const ChromaRegion& region = m_chroma_regions[r];
+        const size_t n = region.outline.size();
+        if (n < 3 || region.layer_colors.empty() || region.layer_height <= 0.0f)
+            continue;
+        // Inside a convex polygon is on the same side of every edge, whichever way it is wound.
+        bool positive = false;
+        bool negative = false;
+        for (size_t i = 0; i < n && !(positive && negative); ++i) {
+            const std::array<float, 2>& a = region.outline[i];
+            const std::array<float, 2>& b = region.outline[(i + 1) % n];
+            const float cross = (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]);
+            positive |= cross > 0.0f;
+            negative |= cross < 0.0f;
+        }
+        if (positive && negative)
+            continue;
+        // A toolpath's height is the top of the layer it prints, which is layer k's upper boundary;
+        // the tolerance keeps it in that layer rather than the next.
+        const float layers = (v.position[2] - region.z_bottom) / region.layer_height;
+        const int   count  = static_cast<int>(region.layer_colors.size());
+        const int   k      = std::clamp(static_cast<int>(std::ceil(layers - 1.0e-4f)), 1, count);
+        return { static_cast<int16_t>(r), static_cast<uint16_t>(k) };
+    }
+    return {};
+}
+
+// ORCA: one pass over the toolpaths finds the region and layer of every vertex, and stamps each
+// extrusion of a picture, at its own width, into its region's grid, keeping the outermost layer per cell.
+void ViewerImpl::update_chroma_vertices()
+{
+    m_chroma_vertices_valid = true;
+    m_chroma_extents.assign(m_chroma_regions.size(), std::vector<uint16_t>());
+    if (m_chroma_regions.empty() || m_vertices.empty()) {
+        std::vector<ChromaVertex>().swap(m_chroma_vertices);
+        return;
+    }
+    for (size_t r = 0; r < m_chroma_regions.size(); ++r) {
+        const ChromaRegion& region = m_chroma_regions[r];
+        if (region.grid_cell > 0.0f)
+            m_chroma_extents[r].assign(static_cast<size_t>(region.grid_cells[0]) * static_cast<size_t>(region.grid_cells[1]), 0);
+    }
+    m_chroma_vertices.assign(m_vertices.size(), ChromaVertex());
+    for (size_t i = 0; i < m_vertices.size(); ++i) {
+        const PathVertex& v = m_vertices[i];
+        const ChromaVertex found = find_chroma_vertex(v);
+        m_chroma_vertices[i] = found;
+        if (found.region < 0)
+            continue;
+        const ChromaRegion& region = m_chroma_regions[static_cast<size_t>(found.region)];
+        std::vector<uint16_t>& extent = m_chroma_extents[static_cast<size_t>(found.region)];
+        if (extent.empty())
+            continue;
+        const int nx = static_cast<int>(region.grid_cells[0]);
+        const int ny = static_cast<int>(region.grid_cells[1]);
+        const float cell = region.grid_cell;
+        const float half_width = 0.5f * v.width;
+        // The segment ends at this vertex and starts at the one before it.
+        const Vec3& b = v.position;
+        const Vec3& a = i > 0 ? m_vertices[i - 1].position : b;
+        const float dx = b[0] - a[0];
+        const float dy = b[1] - a[1];
+        const float length = std::sqrt(dx * dx + dy * dy);
+        const int steps = std::min(static_cast<int>(std::ceil(length / (0.5f * cell))), 100000);
+        for (int s = 0; s <= steps; ++s) {
+            const float t = steps > 0 ? static_cast<float>(s) / static_cast<float>(steps) : 1.0f;
+            const float px = a[0] + t * dx - region.grid_origin[0];
+            const float py = a[1] + t * dy - region.grid_origin[1];
+            const int x0 = std::max(0, static_cast<int>(std::floor((px - half_width) / cell)));
+            const int x1 = std::min(nx - 1, static_cast<int>(std::floor((px + half_width) / cell)));
+            const int y0 = std::max(0, static_cast<int>(std::floor((py - half_width) / cell)));
+            const int y1 = std::min(ny - 1, static_cast<int>(std::floor((py + half_width) / cell)));
+            for (int y = y0; y <= y1; ++y) {
+                for (int x = x0; x <= x1; ++x) {
+                    uint16_t& e = extent[static_cast<size_t>(y) * static_cast<size_t>(nx) + static_cast<size_t>(x)];
+                    if (e == 0 || (region.from_below ? found.layer < e : found.layer > e))
+                        e = found.layer;
+                }
+            }
+        }
+    }
+}
+
+// ORCA
+const Color* ViewerImpl::get_chroma_color(const PathVertex& v) const
+{
+    if (m_chroma_regions.empty() || !v.is_extrusion() || !is_chroma_role(v.role))
+        return nullptr;
+    // A vertex of the loaded toolpaths has its region found already; any other is looked up.
+    const bool cached = m_chroma_vertices_valid && !m_vertices.empty() && &v >= m_vertices.data() &&
+                        &v < m_vertices.data() + m_vertices.size() && m_chroma_vertices.size() == m_vertices.size();
+    const ChromaVertex found = cached ? m_chroma_vertices[static_cast<size_t>(&v - m_vertices.data())] : find_chroma_vertex(v);
+    if (found.region < 0)
+        return nullptr;
+    const ChromaRegion& region = m_chroma_regions[static_cast<size_t>(found.region)];
+    if (!region.field_layers.empty() && region.grid_cell > 0.0f) {
+        const int x = static_cast<int>(std::floor((v.position[0] - region.grid_origin[0]) / region.grid_cell));
+        const int y = static_cast<int>(std::floor((v.position[1] - region.grid_origin[1]) / region.grid_cell));
+        if (x >= 0 && y >= 0 && x < static_cast<int>(region.grid_cells[0]) && y < static_cast<int>(region.grid_cells[1])) {
+            const size_t cell = static_cast<size_t>(y) * static_cast<size_t>(region.grid_cells[0]) + static_cast<size_t>(x);
+            const uint16_t surface = region.field_layers[cell];
+            // On the surface the picture is seen on: what the caller worked out it shows there.
+            if (surface != 0 && (region.from_below ? found.layer <= surface : found.layer >= surface))
+                return &region.field_colors[cell];
+        }
+    }
+    // Under it, or on the side of the print: the cut edge of its own layer.
+    return &region.layer_colors[static_cast<size_t>(found.layer) - 1];
 }
 
 const Color& ViewerImpl::get_extrusion_role_color(EGCodeExtrusionRole role) const
@@ -2407,6 +2599,8 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         glsafe(glUniform1f(m_uni_segments_saturation_id, m_saturation));
         glsafe(glUniform3fv(m_uni_segments_light_top_dir_id, 1, m_light_top_dir.data()));
         glsafe(glUniform1f(m_uni_segments_gloss_id, m_gloss ? 0.6f : 0.0f));
+        // ORCA: a picture's surface is a print's top, not a field of ridges, see flat_tops in the shader
+        glsafe(glUniform1f(m_uni_segments_flat_tops_id, m_settings.view_type == EViewType::ChromaStack && !m_chroma_regions.empty() ? 1.0f : 0.0f));
         set_layer_colors(m_uni_segments_layer_colors);
 #ifndef ENABLE_OPENGL_ES
         glsafe(glUniform1i(m_uni_segments_oit_pass_id, m_translucent_pass));

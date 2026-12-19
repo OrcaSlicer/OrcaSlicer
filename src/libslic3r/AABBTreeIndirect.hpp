@@ -24,6 +24,7 @@
 
 // Definition of the ray intersection hit structure.
 #include <igl/Hit.h>
+#include <tbb/parallel_invoke.h>
 
 namespace Slic3r {
 namespace AABBTreeIndirect {
@@ -151,8 +152,15 @@ private:
 		// Insert an inner node into the tree. Inner node does not reference any input entity (triangle, line segment etc).
 		m_nodes[node].idx  = inner;
 		m_nodes[node].bbox = bbox;
-        build_recursive(input, node * 2 + 1, left, center);
-		build_recursive(input, node * 2 + 2, center + 1, right);
+        // The halves are disjoint runs of the input and fill disjoint subtrees, so a large one is
+        // built in parallel and comes out exactly as the serial build would.
+        if (right - left >= 65536)
+            tbb::parallel_invoke([&] { build_recursive(input, node * 2 + 1, left, center); },
+                                 [&] { build_recursive(input, node * 2 + 2, center + 1, right); });
+        else {
+            build_recursive(input, node * 2 + 1, left, center);
+            build_recursive(input, node * 2 + 2, center + 1, right);
+        }
 	}
 
 	// Partition the input m_nodes <left, right> at "k" and "dimension" using the QuickSelect method:

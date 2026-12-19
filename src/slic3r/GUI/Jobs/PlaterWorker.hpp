@@ -9,6 +9,8 @@
 #include <map>
 #include <chrono>
 
+#include <wx/app.h>
+
 #include "Worker.hpp"
 #include "BusyCursorJob.hpp"
 
@@ -109,6 +111,8 @@ class PlaterWorker: public Worker {
             }
         }
 
+        void dropped() override { m_job->dropped(); }
+
         PlaterJob(wxWindow *p, std::shared_ptr<Job> j)
             : m_job{std::move(j)}, m_plater{p}
         {
@@ -154,7 +158,11 @@ public:
 
     bool is_idle() const override { return m_w.is_idle(); }
     void cancel() override { m_w.cancel(); }
-    void cancel_all() override { m_w.cancel_all(); }
+    void cancel_all() override
+    {
+        m_w.cancel_all();
+        wxWakeUpIdle(); // the jobs it dropped are told so from the idle handler
+    }
     void process_events() override { m_w.process_events(); }
     bool wait_for_current_job(unsigned timeout_ms = 0) override
     {

@@ -321,6 +321,12 @@ set(SLIC3R_GUI_SOURCES
     GUI/Gizmos/GLGizmoSVG.hpp
     GUI/Gizmos/GLGizmoTextureDisplacement.cpp
     GUI/Gizmos/GLGizmoTextureDisplacement.hpp
+    GUI/Gizmos/GLGizmoTextureDisplacementChroma.cpp
+    GUI/Gizmos/GLGizmoTextureDisplacementInternal.hpp
+    GUI/Gizmos/GLGizmoTextureDisplacementLibrary.cpp
+    GUI/Gizmos/GLGizmoTextureDisplacementMesh.cpp
+    GUI/Gizmos/GLGizmoTextureDisplacementPreview.cpp
+    GUI/Gizmos/GLGizmoTextureDisplacementUV.cpp
     GUI/Gizmos/GLGizmoUtils.cpp
     GUI/Gizmos/GLGizmoUtils.hpp
     GUI/GLCanvas3D.cpp
@@ -405,6 +411,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/IdleScheduler.hpp
     GUI/ImageGrid.cpp
     GUI/ImageGrid.h
+    GUI/ImGuiPanelHost.cpp
     GUI/ImGuiWrapper.cpp
     GUI/FilamentPickerDialog.cpp
     GUI/FilamentPickerDialog.hpp
@@ -414,6 +421,7 @@ set(SLIC3R_GUI_SOURCES
     GUI/BaseTransparentDPIFrame.hpp
     GUI/SyncAmsInfoDialog.cpp
     GUI/SyncAmsInfoDialog.hpp
+    GUI/ImGuiPanelHost.hpp
     GUI/ImGuiWrapper.hpp
     GUI/IMSlider.cpp
     GUI/IMSlider.hpp
@@ -464,6 +472,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/Jobs/TextureDisplacementDebugJob.hpp
     GUI/Jobs/TextureDisplacementPreviewJob.cpp
     GUI/Jobs/TextureDisplacementPreviewJob.hpp
+    GUI/Jobs/ChromaStackJob.cpp
+    GUI/Jobs/ChromaStackJob.hpp
     GUI/Jobs/ThreadSafeQueue.hpp
     GUI/Jobs/UpgradeNetworkJob.cpp
     GUI/Jobs/UpgradeNetworkJob.hpp
@@ -674,6 +684,22 @@ set(SLIC3R_GUI_SOURCES
     GUI/TextLines.hpp
     GUI/TextureLibrary.cpp
     GUI/TextureLibrary.hpp
+    GUI/AssetGallery.cpp
+    GUI/AssetGallery.hpp
+    GUI/ChromaFrameDesigner.cpp
+    GUI/ChromaFrameDesigner.hpp
+    GUI/ChromaLibraries.cpp
+    GUI/ChromaLibraries.hpp
+    GUI/ChromaCompareFrame.cpp
+    GUI/ChromaStackStart.cpp
+    GUI/ChromaCompareFrame.hpp
+    GUI/ChromaCalibrationDialog.cpp
+    GUI/ChromaCalibrationDialog.hpp
+    GUI/ChromaColorPickDialog.cpp
+    GUI/ChromaColorPickDialog.hpp
+    GUI/ChromaStackStart.hpp
+    GUI/ChromaStackView.cpp
+    GUI/ChromaStackView.hpp
     GUI/TextureProjectorFrame.cpp
     GUI/TextureProjectorFrame.hpp
     GUI/TickCode.cpp
