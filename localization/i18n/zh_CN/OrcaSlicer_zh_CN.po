@@ -17815,24 +17815,31 @@ msgstr "此设置将影响半径小于等于 small_perimeter_threshold 的墙（
 msgid "Small perimeters threshold"
 msgstr "微小部位周长阈值"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "这将设置微小部位周长的阈值。默认阈值为0mm。"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "设置哪些墙算作微小部位。闭合墙环的长度不超过以此值为半径的圆的周长（2π × 此值）时，以“微小部位”速度打印。例如，1 mm 涵盖直径不超过 2 mm 的圆形墙环。设置为 0 以禁用。"
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "支撑微小部位"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "与“微小部位”相同，但用于支撑。此单独设置将影响面积 <= `small_support_perimeter_threshold` 的支撑速度。如果以%表示（例如：80%），将根据上方的支撑或支撑面速度设置计算。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"与“微小部位”相同，但用于支撑。此单独设置用于被“支撑微小部位阈值”判定为微小的支撑和支撑面挤出，因此当该阈值为默认值 0 时不起作用。如果以%表示（例如：80%），将根据上方的支撑或支撑面速度设置计算。\n"
+"\n"
+"最终速度受耗材丝的“最大体积流量”限制。"
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "支撑微小部位阈值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "此项设置支撑微小部位周长的阈值。默认阈值为 0mm。"
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "设置哪些支撑线条算作支撑微小部位。支撑线条或环的长度不超过以此值为半径的圆的周长（2π × 此值）时，以“支撑微小部位”速度打印。例如，1 mm 涵盖长度不超过 6.28 mm 的线条。设置为 0 以禁用。"
 
 msgid "Walls printing order"
 msgstr "墙顺序"
