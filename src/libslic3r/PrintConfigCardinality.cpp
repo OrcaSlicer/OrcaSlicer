@@ -108,6 +108,8 @@ static const std::set<std::string> custom_keys = {
     "imex_mode_names",
     "imex_mode_active_tools",
     "imex_mode_gcodes",
+    "imex_carriage_fans",
+    "imex_carriage_map", // Empty means the physical extruder map also describes the carriages.
 
     // --- LATENT per-N: currently Custom to preserve behavior, but each is really per-N. Promote in a follow-up. ---
     "extruder_variant_list",        // per-extruder

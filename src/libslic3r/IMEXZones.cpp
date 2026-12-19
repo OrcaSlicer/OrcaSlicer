@@ -338,22 +338,30 @@ ImexZoneLayout compute_imex_zone_layout(const DynamicPrintConfig& printer_cfg,
         if (zr == pri_row_k - 1 && sc == pri_col) has_bottom_sec = true;
     }
 
-    // X-axis boundaries (vertical strips, width = nozzle_clearance_x on primary side)
-    if (carriage_w > 0.0) {
-        if (has_right_sec) {
-            double bnd_x = x_min + (pri_col_k + 1) * zone_w;
-            double strip_inner = bnd_x - carriage_w;
-            add_strip(strip_inner, bnd_x, pz_y0, pz_y1);
-            if (margin > 0.0)
-                add_margin_band(strip_inner - margin, strip_inner, pz_y0, pz_y1);
-        }
-        if (has_left_sec) {
-            double bnd_x = x_min + pri_col_k * zone_w;
-            double strip_inner = bnd_x + carriage_w;
-            add_strip(bnd_x, strip_inner, pz_y0, pz_y1);
-            if (margin > 0.0)
-                add_margin_band(strip_inner, strip_inner + margin, pz_y0, pz_y1);
-        }
+    // Copy heads travel together, but firmware may reserve part of the bed at
+    // the split. Keep that limit separate from the mirrored carriage clearance.
+    double right_strip = has_right_sec ? carriage_w : 0.0;
+    double left_strip  = has_left_sec ? carriage_w : 0.0;
+    const double copy_clearance = imex_cfg_float(printer_cfg, "imex_copy_clearance_x");
+    for (const auto& [sc, sr] : copy_cells) {
+        if (sr != pri_row || !col_to_zone.count(sc))
+            continue;
+        if (col_to_zone.at(sc) == pri_col_k + 1)
+            right_strip = copy_clearance;
+        if (col_to_zone.at(sc) == pri_col_k - 1)
+            left_strip = copy_clearance;
+    }
+    if (right_strip > 0.0) {
+        double strip_inner = pz_x1 - right_strip;
+        add_strip(strip_inner, pz_x1, pz_y0, pz_y1);
+        if (margin > 0.0)
+            add_margin_band(strip_inner - margin, strip_inner, pz_y0, pz_y1);
+    }
+    if (left_strip > 0.0) {
+        double strip_inner = pz_x0 + left_strip;
+        add_strip(pz_x0, strip_inner, pz_y0, pz_y1);
+        if (margin > 0.0)
+            add_margin_band(strip_inner, strip_inner + margin, pz_y0, pz_y1);
     }
 
     // Y-axis boundaries (horizontal strips, width = nozzle_clearance_y on primary side)
@@ -394,6 +402,7 @@ bool update_imex_layout_key(std::optional<ImexLayoutKey>& key, const DynamicPrin
         s.tools_per_gantry = imex_cfg_int(*printer_cfg, "imex_tools_per_gantry");
         s.tool_layout      = int(imex_cfg_enum<ImexToolLayout>(*printer_cfg, "imex_tool_layout"));
         s.clearance_x      = imex_cfg_float(*printer_cfg, "imex_nozzle_clearance_x");
+        s.copy_clearance_x = imex_cfg_float(*printer_cfg, "imex_copy_clearance_x");
         s.clearance_y      = imex_cfg_float(*printer_cfg, "imex_nozzle_clearance_y");
         s.carriage_margin  = imex_cfg_float(*printer_cfg, "imex_carriage_margin");
         s.firmware_managed = imex_cfg_bool(*printer_cfg, "imex_firmware_managed_zones");
