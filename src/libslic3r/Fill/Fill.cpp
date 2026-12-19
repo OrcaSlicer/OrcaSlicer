@@ -186,7 +186,7 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
         };
 
         auto update_multiline = [&](int multiline_round, double multiline_value) {
-            return (!multiline_round) ? std::max(round(multiline_value), 1.) : ((multiline_round > 0) ? std::max(ceil(multiline_value), 1.) : std::max(floor(multiline_value), 1.));
+            return (!multiline_round) ? round(multiline_value) : ((multiline_round > 0) ? ceil(multiline_value) : floor(multiline_value));
         };
 
         for (int i = 0; i <= layer_id; i++) {
@@ -376,46 +376,48 @@ InfillParams calculate_infill_position_rad(const PrintObject* object,
                                         }
 
                                         if (!multiline_empty) { // only multiline is set
-                                            if (is_abs_multiline) {    // if absolute
+                                            if (is_abs_multiline) { // if absolute
                                                 if (zone_mark == 'D') {
                                                     if (multiline_round)
-                                                        multiline_start = update_multiline(multiline_round, multiline_value);
-                                                    else
-                                                        multiline_start = multiline_value;
+                                                        multiline_value = update_multiline(multiline_round, multiline_value);
+                                                    multiline_start = multiline_value;
                                                 } else { // zone_mark == 'd'
-                                                   if (density_empty)
-                                                        density_start *= multiline_start / (multiline_value ? multiline_value : std::numeric_limits<double>::min());
+                                                    if (multiline_start != multiline_value) {
+                                                        if (multiline_round) {
+                                                            double multiline_value2 = update_multiline(multiline_round, multiline_value);
+                                                            density_start *= multiline_start / (multiline_value2 ? multiline_value2 : std::numeric_limits<double>::min());
+                                                        } else
+                                                            density_start *= multiline_start / (multiline_value ? multiline_value : std::numeric_limits<double>::min());
+                                                    }
                                                     multiline_start = multiline_value;
                                                 }
                                             } else { // if relative
                                                 multiline_add += multiline_value;
                                                 if (multiline_form == ':') // has discrete form
-                                                       density_form = (zone_mark == 'D') ? 0 : 2;
+                                                    density_form = (zone_mark == 'D') ? 0 : 2;
                                                 else if (multiline_form == '=') // has linear form
-                                                       density_form = (zone_mark == 'D') ? 1 : 3;
+                                                    density_form = (zone_mark == 'D') ? 1 : 3;
                                             }
-                                        } 
-                                    }
+                                        }
+                                    } else
+                                        multiline_form = '\0';
 
                                     if (!density_empty) { // if density is set
+                                        if (multiline_empty && (multiline_form == ':' || multiline_form == '='))
+                                            multiline_start = update_multiline(multiline_round, multiline_start);
                                         if (is_abs_density) {
                                             if (zone_mark == 'D') {
                                                 density_start = density_value;
                                             } else // zone_mark == 'd'
-                                                if (multiline_form == ':' || multiline_form == '=')
-                                                    density_start = density_value / (multiline_start ? update_multiline(multiline_round, multiline_start) : std::numeric_limits<double>::min());
-                                                else
-                                                    density_start = density_value / multiline_start;
+                                                density_start = density_value / multiline_start;
                                         } else { // if relative density
                                             if (zone_mark == 'D') {
                                                 density_add += density_value;
                                             } else // zone_mark == 'd'
-                                                if (multiline_form == ':' || multiline_form == '=')
-                                                    density_add += density_value / (multiline_start ? update_multiline(multiline_round, multiline_start) : std::numeric_limits<double>::min());
-                                                else
-                                                    density_add += density_value / multiline_start;
+                                                density_add += density_value / multiline_start;
                                         }
-                                    } 
+                                    }
+
                                 } else if (angle_string.find(cs[0]) != std::string::npos) { // [A-zone] 
                                     if (cs[0] == 'A') // Angle mark (Optional)
                                         cs++;
