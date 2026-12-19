@@ -1866,3 +1866,44 @@ TEST_CASE("Without sparse layers the head goes down to the tower retracted and p
         CHECK(tower_z < printed_z - EPSILON);
     }
 }
+
+TEST_CASE("Type 2 tower emits a width tag at tool change only when nozzle widths differ", "[WipeTower][Regression]")
+{
+    const bool mixed = GENERATE(false, true);
+    CAPTURE(mixed);
+    DynamicPrintConfig config = wipe_tower_toolchange_config("klipper");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type2" }, { "single_extruder_multi_material", true } });
+    if (mixed) {
+        config.set_num_extruders(2);
+        config.set_deserialize_strict({
+            { "single_extruder_multi_material", false },
+            { "nozzle_diameter",                "0.4,0.6" },
+            { "printer_extruder_id",            "1,2" },
+            { "printer_extruder_variant",       "Direct Drive Standard,Direct Drive Standard" },
+            { "extruder_printable_height",      "0,0" },
+            { "filament_map_mode",              "Manual" },
+            { "filament_map",                   "1,2" } });
+        size_flush_to_nozzles(config);
+    }
+
+    Print print;
+    Model model;
+    init_print({ cube(10) }, print, model, config);
+    print.apply(model, config);
+    print.process();
+
+    size_t changes = 0;
+    for (const auto &layer : print.wipe_tower_data().tool_changes)
+        for (const auto &change : layer) {
+            const auto swap = change.gcode.find("[change_filament_gcode]");
+            if (swap == std::string::npos)
+                continue;
+            const auto wipe = change.gcode.find("; CP TOOLCHANGE WIPE", swap);
+            if (wipe == std::string::npos)
+                continue;
+            ++changes;
+            REQUIRE(change.gcode.find(";WIDTH:") < swap);
+            REQUIRE((change.gcode.find(";WIDTH:", swap) < wipe) == mixed);
+        }
+    CHECK(changes > 0);
+}
