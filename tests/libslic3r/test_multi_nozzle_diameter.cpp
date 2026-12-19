@@ -2,13 +2,19 @@
 #include <catch2/catch_approx.hpp>
 #include <vector>
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
+
+#include <nlohmann/json.hpp>
 
 using namespace Slic3r;
+using namespace Slic3r::MultiNozzleUtils;
 
 // H3C-shaped printer: one extruder with a 9-slot hotend rack.
 static PrintConfig h3c_config()
@@ -18,6 +24,61 @@ static PrintConfig h3c_config()
     config.set_deserialize_strict("extruder_max_nozzle_count", "9");
     config.set_deserialize_strict("handle_hotend_as_extruder", "1");
     return config;
+}
+
+TEST_CASE("The per-slot rack list is only used when a project or sync provided it", "[MultiNozzle]")
+{
+    SECTION("the one-nozzle defaults every printer carries are ignored") {
+        PrintConfig config = h3c_config();
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
+    }
+
+    SECTION("a volume-type list that does not match the nozzle count is ignored") {
+        PrintConfig config = h3c_config();
+        config.set_deserialize_strict("extruder_nozzle_count", "3");
+        config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,Standard");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.8");
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
+    }
+
+    SECTION("a printer without a hotend rack ignores rack keys left from an H3C slice") {
+        // As full_fff_config() hands them over after switching from an H3C to an H2D: the rack keys stay.
+        PrintConfig config;
+        config.set_deserialize_strict("nozzle_diameter", "0.4,0.4");
+        config.set_deserialize_strict("extruder_nozzle_count", "9");
+        config.set_deserialize_strict("extruder_nozzle_volume_type",
+                                      "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard");
+        config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4");
+        config.set_deserialize_strict("extruder_nozzle_slot", "0,1,2,3,4,5,6,7,8");
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).empty());
+        config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+        REQUIRE(build_nozzle_list_from_extruder_nozzles(config).size() == 9);
+    }
+}
+
+TEST_CASE("The per-slot rack list keeps each nozzle at its physical slot", "[MultiNozzle]")
+{
+    PrintConfig config = h3c_config();
+    // Three nozzles in slots 0, 2 and 7: 0.4 Standard, 0.8 Standard, 0.4 TPU285.
+    config.set_deserialize_strict("extruder_nozzle_count", "3");
+    config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,Standard,TPU285");
+    config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.8,0.4");
+    config.set_deserialize_strict("extruder_nozzle_slot", "0,2,7");
+
+    const std::vector<NozzleInfo> list = build_nozzle_list_from_extruder_nozzles(config);
+    REQUIRE(list.size() == 8);
+    for (size_t i = 0; i < list.size(); ++i) {
+        REQUIRE(list[i].group_id == int(i));
+        REQUIRE(list[i].extruder_id == 0);
+    }
+    REQUIRE(list[0].installed);
+    REQUIRE(list[0].diameter == "0.4");
+    REQUIRE(list[2].installed);
+    REQUIRE(list[2].diameter == "0.8");
+    REQUIRE(list[7].installed);
+    REQUIRE(list[7].volume_type == nvtTPU285);
+    for (int empty : {1, 3, 4, 5, 6})
+        REQUIRE_FALSE(list[size_t(empty)].installed);
 }
 
 TEST_CASE("nozzle_diameter_for_filament uses the filament's chosen diameter", "[MultiNozzle]")
@@ -97,6 +158,108 @@ TEST_CASE("A rack built from filament sizes gives each extra size its own hotend
     CHECK(build_multi_nozzle_rack_for_filaments(single, {0.4, 0.8}).counts.empty());
 }
 
+TEST_CASE("A synced rack reports the filament sizes no installed hotend has", "[MultiNozzle]")
+{
+    PrintConfig config;
+    config.handle_hotend_as_extruder.value = true;
+    config.nozzle_diameter.values           = {0.4};
+    config.extruder_max_nozzle_count.values = {9};
+    // A synced rack: 0.4 on the toolhead (slot 0), 0.8 in slot 3, TPU285 0.4 in slot 7.
+    config.extruder_nozzle_count.values       = {3};
+    config.extruder_nozzle_volume_type.values = {int(nvtStandard), int(nvtStandard), int(nvtTPU285)};
+    config.extruder_nozzle_diameter.values    = {0.4, 0.8, 0.4};
+    config.extruder_nozzle_slot.values        = {0, 3, 7};
+
+    const std::vector<MultiNozzleUtils::NozzleInfo> list = MultiNozzleUtils::build_nozzle_list_from_extruder_nozzles(config);
+    REQUIRE(list.size() == 8);
+    CHECK(list[0].installed);
+    CHECK_FALSE(list[1].installed);
+    CHECK(list[3].installed);
+    CHECK(list[3].diameter == "0.8");
+    CHECK(list[7].volume_type == nvtTPU285);
+
+    config.filament_diameter_map.values = {"0.4", "0.8", "", "0.6", "0.2", "0.6"};
+    CHECK(MultiNozzleUtils::missing_rack_nozzle_diameters(config, {0, 1, 2}).empty());
+    const std::vector<double> missing = MultiNozzleUtils::missing_rack_nozzle_diameters(config, {0, 1, 2, 3, 4, 5});
+    REQUIRE(missing.size() == 2);
+    CHECK(missing[0] == Catch::Approx(0.2));
+    CHECK(missing[1] == Catch::Approx(0.6));
+
+    // Without a per-slot rack every hotend has the printer's nozzle size.
+    PrintConfig plain;
+    plain.nozzle_diameter.values       = {0.4};
+    plain.filament_diameter_map.values = {"0.6", "0.4"};
+    CHECK(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {1}).empty());
+    REQUIRE(MultiNozzleUtils::missing_rack_nozzle_diameters(plain, {0, 1}).size() == 1);
+}
+
+TEST_CASE("A synced rack puts each hotend at the address the printer reports", "[MultiNozzle]")
+{
+    using Hotend = MultiNozzleUtils::ReportedRackHotend;
+
+    SECTION("an H3C with two empty docks keeps every hotend at its address") {
+        // As an H3C reports it: the toolhead's hotend at address 0, the docks at 1..8. Docks 2 and 5 are empty.
+        std::vector<Hotend> hotends;
+        for (int dock : {1, 3, 4, 6, 7, 8})
+            hotends.push_back({false, dock, dock});
+        hotends.push_back({true, 0, 0});
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
+        CHECK(placed == std::vector<int>{6, 0, -1, 1, 2, -1, 3, 4, 5});
+    }
+
+    SECTION("a reported address wins over the hotend id") {
+        // The rack hotend with id 3 reports address 6, and the toolhead's hotend reports address 4.
+        std::vector<Hotend> hotends = {{false, 1, 1}, {false, 3, 6}, {true, 0, 4}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
+        CHECK(placed == std::vector<int>{-1, 0, -1, -1, 2, -1, 1, -1, -1});
+    }
+
+    SECTION("without addresses the toolhead's hotend takes the first vacant dock") {
+        std::vector<Hotend> hotends = {{false, 1, std::nullopt}, {false, 3, std::nullopt}, {true, 0, std::nullopt}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 4);
+        CHECK(placed == std::vector<int>{2, 0, -1, 1});
+    }
+
+    SECTION("hotends outside the rack are left out") {
+        std::vector<Hotend> hotends = {{false, 12, std::nullopt}, {true, 0, 9}, {false, 1, 1}};
+        const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 3);
+        CHECK(placed == std::vector<int>{1, 2, -1});
+    }
+}
+
+TEST_CASE("A hotend pulled from its dock is left out of the synced rack", "[MultiNozzle]")
+{
+    using Hotend = MultiNozzleUtils::ReportedRackHotend;
+
+    // An H3C's nozzle report with the 0.2 hotend (id 24, dock 8) pulled out: it is still listed, with
+    // status 1 like the TPU hotend in dock 7, but its bit in "exist" is clear.
+    const nlohmann::json report = nlohmann::json::parse(R"({"exist":1099528339456,"hc":511,"info":[
+        {"id":16,"addr_id":0,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":17,"addr_id":1,"diameter":0.6,"type":"HH01","stat":160},
+        {"id":18,"addr_id":2,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":19,"addr_id":3,"diameter":0.6,"type":"HH01","stat":0},
+        {"id":20,"addr_id":4,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":21,"addr_id":5,"diameter":0.4,"type":"HS01","stat":160},
+        {"id":22,"addr_id":6,"diameter":0.4,"type":"HS01","stat":161},
+        {"id":23,"addr_id":7,"diameter":0.4,"type":"HT01","stat":1},
+        {"id":24,"addr_id":8,"diameter":0.2,"type":"HS01","stat":1}]})");
+    const uint64_t exist = report["exist"].get<uint64_t>();
+
+    std::vector<Hotend> present;
+    for (const auto &hotend : report["info"]) {
+        const int id = hotend["id"].get<int>();
+        CHECK(MultiNozzleUtils::reported_hotend_present(exist, id) == (id != 24));
+        if (MultiNozzleUtils::reported_hotend_present(exist, id))
+            present.push_back({false, id - 0x10, hotend["addr_id"].get<int>()});
+    }
+    const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(present, 9);
+    CHECK(placed == std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, -1});
+
+    // Ids the mask cannot hold count as present.
+    CHECK(MultiNozzleUtils::reported_hotend_present(0, -1));
+    CHECK(MultiNozzleUtils::reported_hotend_present(0, 64));
+    CHECK_FALSE(MultiNozzleUtils::reported_hotend_present(0, 63));
+}
 
 TEST_CASE("normalize_fdm_1 keeps only the chosen nozzle sizes the printer has", "[MultiNozzle]")
 {
