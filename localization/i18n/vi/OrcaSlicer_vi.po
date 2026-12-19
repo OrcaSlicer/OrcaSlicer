@@ -18096,24 +18096,31 @@ msgstr "Cài đặt riêng biệt này sẽ ảnh hưởng đến tốc độ c�
 msgid "Small perimeters threshold"
 msgstr "Ngưỡng chu vi nhỏ"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Điều này đặt ngưỡng cho độ dài chu vi nhỏ. Ngưỡng mặc định là 0mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Xác định thành nào được coi là chu vi nhỏ. Một vòng thành khép kín được in với tốc độ \"Chu vi nhỏ\" khi nó không dài hơn chu vi của đường tròn có bán kính này (2π × giá trị này). Ví dụ, 1 mm bao gồm các vòng tròn có đường kính đến 2 mm. Đặt 0 để tắt."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "Chu vi support nhỏ"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Giống như \"Chu vi nhỏ\", nhưng dành cho support. Cài đặt riêng này sẽ ảnh hưởng đến tốc độ support cho các vùng <= `small_support_perimeter_threshold`. Nếu biểu diễn dưới dạng phần trăm (ví dụ: 80%), nó sẽ được tính theo cài đặt tốc độ support hoặc giao diện support ở trên."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Giống như \"Chu vi nhỏ\", nhưng dành cho support. Cài đặt riêng này áp dụng cho các đường đùn support và giao diện support mà \"Ngưỡng chu vi support nhỏ\" coi là nhỏ, vì vậy khi ngưỡng này bằng 0, giá trị mặc định, nó không có tác dụng. Nếu biểu diễn dưới dạng phần trăm (ví dụ: 80%), nó sẽ được tính theo cài đặt tốc độ support hoặc giao diện support ở trên.\n"
+"\n"
+"Tốc độ thu được bị giới hạn bởi \"Tốc độ thể tích tối đa\" của filament."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Ngưỡng chu vi support nhỏ"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Đặt ngưỡng cho độ dài chu vi support nhỏ. Ngưỡng mặc định là 0mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Xác định những đường support nào được coi là nhỏ. Một đường hoặc một vòng support được in với tốc độ \"Chu vi support nhỏ\" khi nó không dài hơn chu vi của đường tròn có bán kính này (2π × giá trị này). Ví dụ, 1 mm bao gồm các đường dài đến 6,28 mm. Đặt 0 để tắt."
 
 msgid "Walls printing order"
 msgstr "Thứ tự in thành"
