@@ -17750,8 +17750,9 @@ msgstr "To ustawienie reguluje prędkość obrysów posiadających promień <= s
 msgid "Small perimeters threshold"
 msgstr "Próg małego obrysu"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "To ustawia próg długości małych obrysów. Domyślny próg to 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Określa, które ściany są uznawane za małe obrysy. Zamknięta pętla ściany jest drukowana z prędkością „Małe obrysy”, jeśli nie jest dłuższa niż obwód okręgu o tym promieniu (2π × ta wartość). Na przykład 1 mm obejmuje okrągłe pętle o średnicy do 2 mm. Ustaw 0, aby wyłączyć."
 
 # AI Translated
 msgid "Small support perimeters"

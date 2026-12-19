@@ -3364,7 +3364,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_perimeter_threshold", coFloats);
     def->label = L("Small perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small perimeter length. Default threshold is 0mm.");
+    def->tooltip = L("Sets which walls count as small perimeters. A closed wall loop is printed at the "
+                     "\"Small perimeters\" speed when it is no longer than the circumference of a circle of this "
+                     "radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. "
+                     "Set to 0 to disable.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;

@@ -18054,8 +18054,8 @@ msgid "Small perimeters threshold"
 msgstr "小さな外周のしきい値"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "小さな外周の長さのしきい値を設定します。デフォルトのしきい値は0mmです。"
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "どの壁を小さな外周とみなすかを設定します。閉じた壁ループの長さがこの半径の円周 (2π × この値) 以下であれば、「小さな外周」の速度で造形されます。たとえば 1 mm の場合、直径 2 mm までの円形ループが対象です。0 にすると無効になります。"
 
 # AI Translated
 msgid "Small support perimeters"
