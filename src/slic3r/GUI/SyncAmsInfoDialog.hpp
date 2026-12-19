@@ -293,6 +293,7 @@ private:
     void        update_panel_status(PageType page);
     void        show_color_panel(bool,bool update_layout = true);
     void        update_more_setting(bool layout = true,bool from_more_seting_text = false);
+    void        fit_scroll_height();
     void        add_two_image_control();
     void        to_next_plate(wxCommandEvent &event);
     void        to_previous_plate(wxCommandEvent &event);
