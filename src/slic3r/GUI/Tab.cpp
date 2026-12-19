@@ -9993,10 +9993,10 @@ void Tab::sync_excluder()
 {
     // Orca: copies the values of the switch's selection that differ to the extruders that can take them, or, on the
     // filament tab, to the filament's other nozzle variants. The dialog lists the options of every page with the open
-    // page's column rules: the modified ones, ticked where the open page shows them, and those that only differ,
-    // which the dialog can hide. Each option keeps its values at its own position in every column: the variant
-    // column of the active nozzle, the extruder for per-extruder options of the printer's Extruder page, the variant
-    // for a filament.
+    // page's column rules, except those describing an extruder's hardware: the modified ones, ticked where the open
+    // page shows them unless on the filament tab, and those that only differ, which the dialog can hide. Each option
+    // keeps its values at its own position in every column: the variant column of the active nozzle, the extruder for
+    // per-extruder options of the printer's Extruder page, the variant for a filament.
     const bool extruder_page = is_printer_extruder_page(m_active_page);
     // Motion ability options hold a (normal, silent) pair per variant, so switch_excluder indexes that page with stride 2.
     auto page_stride = [](const Page *page) { return page->title().StartsWith("Motion ability") ? 2 : 1; };
@@ -10006,7 +10006,12 @@ void Tab::sync_excluder()
     const int          source    = m_variant_combo ? std::max(0, m_variant_combo->GetSelection()) : get_current_active_extruder();
     const NozzleVolumeType active_nozzle = m_variant_combo ? NozzleVolumeType::nvtStandard : get_actual_nozzle_volume_type(source);
     const std::vector<int> targets       = m_variant_combo ? std::vector<int>() : get_extruder_sync_targets(source);
+    // The options describing an extruder's hardware, which no other extruder takes.
+    static const std::set<std::string> hardware_options = {"nozzle_diameter", "nozzle_type", "nozzle_volume", "extruder_printable_height",
+                                                           "extruder_printable_area", "extruder_bed_exclude_volumes", "extruder_offset"};
     auto position = [&](const std::string &key, int column) -> int {
+        if (hardware_options.count(key) > 0)
+            return -1;
         if (m_variant_combo)
             return filament_options_with_variant.count(key) > 0 ? column : -1;
         if (extruder_page && printer_options_with_variant_1.count(key) == 0)
@@ -10075,6 +10080,10 @@ void Tab::sync_excluder()
         size_t width = 0; // values the option needs to hold one for every column
         for (int column : columns) {
             positions.index.push_back(position(key, column));
+            // A publish host takes a copy only where it can write it to the real preset.
+            if (column != source && positions.index.back() >= 0 && m_publish_copy_writable &&
+                !m_publish_copy_writable(key, positions.index.back()))
+                positions.index.back() = -1;
             if (positions.index.back() >= 0)
                 width = std::max(width, size_t(positions.index.back() + stride));
         }
@@ -10096,7 +10105,8 @@ void Tab::sync_excluder()
             params.positions.emplace(key, std::move(positions));
             if (source_modified(key, from)) {
                 params.modified.insert(key);
-                if (shown(m_active_page, key, from))
+                // A filament's nozzle variants hold different values on purpose, so none of their copies starts ticked.
+                if (!m_variant_combo && shown(m_active_page, key, from))
                     params.ticked.insert(key);
             }
         }
