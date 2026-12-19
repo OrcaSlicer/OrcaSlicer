@@ -37,12 +37,9 @@ void DevNozzleRack::SendReadingFinished()
 
 bool DevNozzleRack::IsDirectConnectedRack() const
 {
-    // Type AB (0) is the H2C-style rack; direct-connected racks report a positive type.
-    if (m_rack_type >= 0)
-        return m_rack_type > 0;
-    // Reports without "info2": recognise the P3C by model.
-    const MachineObject* owner = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
-    return owner && owner->printer_type == "N11";
+    // Direct-connected racks report a positive type in "info2". Type AB (0) is the H2C-style rack,
+    // and a report without "info2" (type -1) is not a direct-connected rack.
+    return m_rack_type > 0;
 }
 
 DevNozzle DevNozzleRack::GetNozzle(int idx) const
@@ -137,12 +134,11 @@ void DevNozzleRack::ParseRackInfoV1_0(const nlohmann::json& rack_info)
 
 int DevNozzleRack::GetTotalRackNozzleCount() const
 {
-    if (IsDirectConnectedRack()) {
-        MachineObject* obj = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
-        int vt_count = obj ? (int) obj->vt_slot.size() : 0;
-        return vt_count > 0 ? vt_count : 9;
-    }
-    return m_rack_type == 0 ? 6 : 0; // type AB: the H2C's shared rack
+    // One position per external spool the printer reports, so 0 until the external spools are reported.
+    if (!IsDirectConnectedRack())
+        return 0;
+    MachineObject* obj = m_nozzle_system ? m_nozzle_system->GetOwner() : nullptr;
+    return obj ? (int) obj->vt_slot.size() : 0;
 }
 
 };

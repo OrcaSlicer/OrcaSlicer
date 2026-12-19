@@ -73,7 +73,7 @@ public:
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
 
-    int      GetTotalRackNozzleCount() const; // 6 for A/B rack, one per external spool for a direct-connected rack
+    int      GetTotalRackNozzleCount() const; // one per external spool for a direct-connected rack, 0 until they are reported
 
     DevNozzle GetNozzle(int idx) const;
     const std::map<int, DevNozzle>& GetRackNozzles() const { return m_rack_nozzles; }
