@@ -3,7 +3,6 @@
 	"name": "fdm_filament_pla",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "GFL99",
 	"instantiation": "false",
 	"fan_cooling_layer_time": [
 		"100"
@@ -36,6 +35,12 @@
 		"0"
 	],
 	"hot_plate_temp_initial_layer": [
+		"60"
+	],
+	"textured_plate_temp": [
+		"60"
+	],
+	"textured_plate_temp_initial_layer": [
 		"60"
 	],
 	"idle_temperature": "0",

@@ -3,7 +3,6 @@
 	"name": "fdm_filament_asa",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "GFB98",
 	"instantiation": "false",
 	"cool_plate_temp": [
 		"105"
@@ -14,6 +13,9 @@
 	"hot_plate_temp": [
 		"105"
 	],
+	"textured_plate_temp": [
+		"105"
+	],
 	"cool_plate_temp_initial_layer": [
 		"105"
 	],
@@ -21,6 +23,9 @@
 		"105"
 	],
 	"hot_plate_temp_initial_layer": [
+		"105"
+	],
+	"textured_plate_temp_initial_layer": [
 		"105"
 	],
 	"slow_down_for_layer_cooling": [

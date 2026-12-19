@@ -3,6 +3,18 @@
 #include "../GUI.hpp"
 #include "../GUI_Utils.hpp"
 #include "Label.hpp"
+#include <utility>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include <wx/dcclient.h>
+#include "slic3r/GUI/Widgets/StateHandler.hpp"
+#include <wx/dc.h>
+#include <wx/peninfobase.h>
+#include <algorithm>
+#include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <wx/dcgraph.h>
+#include <wx/region.h>
 
 LabeledStaticBox::LabeledStaticBox()
     : state_handler(this)
@@ -98,7 +110,7 @@ void LabeledStaticBox::SetBorderColor(StateColor const &color)
     Refresh();
 }
 
-void LabeledStaticBox::SetFont(wxFont set_font)
+bool LabeledStaticBox::SetFont(const wxFont &set_font)
 {
     m_font = set_font;
 
@@ -109,6 +121,7 @@ void LabeledStaticBox::SetFont(wxFont set_font)
     m_label_width  = tW;
 
     Refresh();
+    return true;
 }
 
 bool LabeledStaticBox::Enable(bool enable)
@@ -130,6 +143,15 @@ void LabeledStaticBox::PickDC(wxDC& dc)
     wxSize size = GetSize();
     if (size.x <= 0 || size.y <= 0)
         return;
+
+    // This handler replaces wxStaticBox::OnPaint, including its clipping of
+    // controls parented to the box or to its parent (as in calibration dialogs).
+    // The native helper returns screen coordinates; the paint DC uses local ones.
+    wxRegion clip_region(MSWGetRegionWithoutChildren());
+    const wxPoint screen_pos = GetScreenPosition();
+    clip_region.Offset(-screen_pos.x, -screen_pos.y);
+    dc.SetDeviceClippingRegion(clip_region);
+
     wxMemoryDC memdc(&dc);
     if (!memdc.IsOk()) {
         DrawBorderAndLabel(dc);

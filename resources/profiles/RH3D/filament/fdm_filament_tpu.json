@@ -3,7 +3,6 @@
 	"name": "fdm_filament_tpu",
 	"inherits": "fdm_filament_common",
 	"from": "system",
-	"filament_id": "GFRH05",
 	"instantiation": "false",
 	"cool_plate_temp": [
 		"30"
@@ -49,7 +48,7 @@
 		"240"
 	],
 	"fan_max_speed": [
-		"1000"
+		"100"
 	],
 	"fan_min_speed": [
 		"80"

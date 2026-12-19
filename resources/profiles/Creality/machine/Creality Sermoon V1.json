@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Creality Sermoon V1",
-	"model_id": "Creality_Sermoon_V1",
+	"model_id": "creality-creality-sermoon-v1",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "Creality",
@@ -11,5 +11,5 @@
 		"Spiral Lift"
 	],
 	"hotend_model": "",
-	"default_materials": "Creality Generic PLA;Creality Generic PETG;Creality Generic ABS;Creality Generic TPU"
+	"default_materials": "Generic PLA @Creality;Generic PETG @Creality;Generic ABS @Creality;Generic TPU @Creality"
 }

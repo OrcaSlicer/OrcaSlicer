@@ -1,0 +1,21 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Prusa MK4S HF0.4",
+	"renamed_from": "Prusa Generic PLA @MK4S HF0.4;Prusa Generic PLA MK4S HF0.4",
+	"inherits": "Generic PLA @Prusa MK4S",
+	"from": "system",
+	"setting_id": "BFvt90DhCobphEF9",
+	"filament_id": "OFDSrzZ8",
+	"instantiation": "true",
+	"include": [
+		"fdm_filament_template_nextruder_pla_hf"
+	],
+	"compatible_printers": [
+		"Prusa MK4S HF0.4 nozzle",
+		"Prusa MK4S MMU3 HF0.4 nozzle"
+	],
+	"filament_max_volumetric_speed": [
+		"21"
+	],
+	"nozzle_temperature": "225"
+}

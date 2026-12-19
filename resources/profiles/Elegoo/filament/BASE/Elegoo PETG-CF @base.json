@@ -1,0 +1,17 @@
+{
+	"type": "filament",
+	"name": "Elegoo PETG-CF @base",
+	"inherits": "Elegoo PETG @base",
+	"from": "system",
+	"filament_id": "OFuqSFok",
+	"instantiation": "false",
+	"filament_type": [
+		"PETG-CF"
+	],
+	"required_nozzle_HRC": [
+		"40"
+	],
+	"filament_density": [
+		"1.29"
+	]
+}

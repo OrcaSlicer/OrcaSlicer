@@ -1,0 +1,445 @@
+name: Publish to draft release
+
+# Manually pulls the platform binaries produced by a "Build all" run and uploads
+# them to an existing DRAFT release. Decoupled from the build so you can test a
+# build first, then publish exactly that run's artifacts once you're happy. Only a
+# successful "Build all" run from main or release/* is accepted.
+# It also writes an ordered download table into the draft's release notes.
+#
+# With "msstore_only" ticked it instead sends that run's MSIX packages to the
+# Microsoft Store and leaves the GitHub release alone (see the msstore job).
+#
+# Publishing that draft triggers this same workflow's release_metadata job, which
+# signs the release's macOS DMG and uploads release-metadata.json to the release.
+# The updater worker reads that file and builds Sparkle's feed from it. It has to
+# run after publication: the DMG's URL 404s while the release is a draft.
+#
+# Trigger: Actions tab -> "Publish to draft release" -> Run workflow, or the
+# release event when a maintainer publishes the draft.
+# Locked to named publishers: the preflight job aborts unless the actor is one of
+# the logins in the `RELEASE_PUBLISHER` repo variable, a comma-separated list.
+# To change who may publish, set that variable:
+#   gh variable set RELEASE_PUBLISHER --body "<login>,<login>"
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Run ID of the "Build all" workflow to pull binaries from (the number in the Actions run URL); must be a successful run from main or release/*'
+        required: true
+        type: string
+      tag:
+        description: 'Tag of the draft release to upload to (e.g. v2.4.0-beta); not needed with msstore_only'
+        required: false
+        type: string
+      msstore_only:
+        description: 'Publish only the MSIX packages to the Microsoft Store, skipping the GitHub draft release'
+        required: false
+        type: boolean
+        default: false
+  release:
+    types: [published]
+
+permissions:
+  contents: write   # upload release assets
+  actions: read     # download artifacts from another run
+
+env:
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  RUN_ID: ${{ inputs.run_id }}
+
+jobs:
+  # The release event has no run to pull assets from and no publisher to check,
+  # so the preflight below is for the manual dispatch only.
+  preflight:
+    name: Check publisher and source build
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Restrict to the release publishers
+        env:
+          PUBLISHERS: ${{ vars.RELEASE_PUBLISHER }}
+        run: |
+          if [ -z "$PUBLISHERS" ]; then
+            echo "::error::RELEASE_PUBLISHER repo variable is not set."
+            exit 1
+          fi
+          # Pad the space-separated list so only whole logins match.
+          if [[ " ${PUBLISHERS//,/ } " != *" ${{ github.actor }} "* ]]; then
+            echo "::error::Only $PUBLISHERS may run this workflow (you are @${{ github.actor }})."
+            exit 1
+          fi
+          echo "Authorized: @${{ github.actor }}"
+
+      - name: Verify source build run
+        run: |
+          info=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json workflowName,conclusion,headBranch,event)
+          name=$(echo "$info" | jq -r '.workflowName')
+          conclusion=$(echo "$info" | jq -r '.conclusion')
+          branch=$(echo "$info" | jq -r '.headBranch')
+          event=$(echo "$info" | jq -r '.event')
+          echo "Source run #$RUN_ID: '$name' on '$branch' (event: $event, conclusion: $conclusion)"
+          # Mirror the release condition in build_orca.yml: only a non-pull_request
+          # run from main or release/* gets ORCA_RELEASE_BUILD and the updater's
+          # signature pins, so only such a "Build all" run may be published.
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::Expected source run #$RUN_ID to have concluded 'success', got '$conclusion'. Pick a completed successful 'Build all' run."
+            exit 1
+          fi
+          if [ "$name" != "Build all" ]; then
+            echo "::error::Expected source run #$RUN_ID to be the 'Build all' workflow, got '$name'. Pick a 'Build all' run."
+            exit 1
+          fi
+          if [ "$branch" != "main" ]; then
+            case "$branch" in
+              release/*) ;;
+              *)
+                echo "::error::Expected source run #$RUN_ID to be on branch 'main' or 'release/*', got '$branch'. Pull-request and feature-branch runs build without the release signature pins and must not be published; pick a 'main' or 'release/*' run."
+                exit 1
+                ;;
+            esac
+          fi
+          if [ "$event" = "pull_request" ] || [ -z "$event" ] || [ "$event" = "null" ]; then
+            echo "::error::Expected source run #$RUN_ID to not be a pull_request run, got event '$event'. Pull-request runs build without the release signature pins and must not be published; pick a 'main' or 'release/*' run."
+            exit 1
+          fi
+
+  publish:
+    name: Publish binaries to draft release
+    needs: preflight
+    if: ${{ !inputs.msstore_only }}
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Verify target is a draft release
+        run: |
+          if [ -z "$TAG" ]; then
+            echo "::error::Set the tag of the draft release to upload to."
+            exit 1
+          fi
+          if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft >/dev/null 2>&1; then
+            echo "::error::Release '$TAG' not found. Create the draft (with this tag) first."
+            exit 1
+          fi
+          is_draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [ "$is_draft" != "true" ]; then
+            echo "::error::Release '$TAG' is published, not a draft. Aborting to avoid touching a live release."
+            exit 1
+          fi
+
+      - name: Verify the build run is the release's commit
+        run: |
+          set -euo pipefail
+          run_sha=$(gh run view "$RUN_ID" --repo "$GITHUB_REPOSITORY" --json headSha --jq .headSha)
+          # The tag only exists once the draft is published, so compare against the
+          # commit the draft targets (a branch name, tag or sha).
+          target=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json targetCommitish --jq .targetCommitish)
+          if [ -z "$target" ]; then
+            target=$(gh repo view "$GITHUB_REPOSITORY" --json defaultBranchRef --jq .defaultBranchRef.name)
+          fi
+          target_sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$target" --jq .sha)
+          if [ "$run_sha" != "$target_sha" ]; then
+            echo "::error::Run $RUN_ID was built from $run_sha, but draft $TAG targets $target at $target_sha. Uploading would put another commit's binaries on this release."
+            exit 1
+          fi
+          echo "Run $RUN_ID and draft $TAG ($target) are the same commit ($run_sha)."
+
+      - name: Download release artifacts from build run
+        run: |
+          # Windows_V* (not Windows_*) keeps the MSIX Store artifact out: the msstore job sends it to the Store, not GitHub releases.
+          gh run download "$RUN_ID" --repo "$GITHUB_REPOSITORY" --dir artifacts \
+            -p 'OrcaSlicer_Windows_V*' \
+            -p 'OrcaSlicer_Mac_universal_*' \
+            -p 'OrcaSlicer_Linux_ubuntu_*' \
+            -p 'OrcaSlicer-Linux-flatpak_*' \
+            -p 'PDB'
+          echo "Downloaded artifact folders:"
+          ls -1 artifacts
+
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          mkdir -p upload
+
+          # gh run download auto-extracts each artifact into a folder, so the inner
+          # binaries are already unzipped. Copy the inner binary for each platform.
+          # -type f is required (some artifact *folders* are named "*.flatpak").
+
+          # Windows installers (x64 + arm64): the .exe inside each installer
+          # artifact, NOT the orca-slicer.exe in the portable app folder. The installer
+          # names each copy with its arch (…_x64.exe / …_arm64.exe), so
+          # copy them straight through.
+          find artifacts -type f -name '*.exe' -path '*OrcaSlicer_Windows_V*' ! -path '*_portable*' -exec cp -v {} upload/ \;
+          # macOS universal DMG (profile-validator DMG isn't downloaded).
+          find artifacts -type f -name '*.dmg' -path '*OrcaSlicer_Mac_universal_*' -exec cp -v {} upload/ \;
+          # Linux AppImage.
+          find artifacts -type f -name '*.AppImage' -exec cp -v {} upload/ \;
+          # Flatpak bundles (x86_64 + aarch64).
+          find artifacts -type f -name '*.flatpak' -exec cp -v {} upload/ \;
+          # Windows debug symbols (PDB archive, for developers).
+          find artifacts -type f -name 'Debug_PDB_*.7z' -exec cp -v {} upload/ \;
+
+          # Portable Windows builds (x64 + arm64) are unzipped folder artifacts;
+          # re-zip each to its released filename (these stay .zip on the release).
+          mapfile -t portable_dirs < <(find artifacts -maxdepth 1 -type d -name 'OrcaSlicer_Windows_*_portable')
+          if [ ${#portable_dirs[@]} -eq 0 ]; then
+            echo "::warning::Windows portable artifact not found."
+          fi
+          for portable_dir in "${portable_dirs[@]}"; do
+            ( cd "$portable_dir" && zip -qr "$GITHUB_WORKSPACE/upload/$(basename "$portable_dir").zip" . )
+            echo "Zipped portable -> $(basename "$portable_dir").zip"
+          done
+
+          echo "Assets to upload:"
+          ls -lh upload
+          if [ -z "$(ls -A upload)" ]; then
+            echo "::error::No assets assembled. Check the run_id and that its artifacts haven't expired."
+            exit 1
+          fi
+
+      - name: Upload assets to draft release
+        run: |
+          gh release upload "$TAG" upload/* --repo "$GITHUB_REPOSITORY" --clobber
+          echo "Uploaded to draft release: $TAG"
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name'
+
+      # GitHub lists release assets alphabetically by filename whatever order they
+      # are uploaded in, so the platform order users see comes from this table in
+      # the release notes. The table sits between the two markers: a rerun
+      # replaces it in place, and notes without markers get it appended. Text
+      # outside the markers is kept. Links use the tag's download URL, which only
+      # resolves once the draft is published.
+      - name: Write download table into release notes
+        run: |
+          set -euo pipefail
+          start='<!-- downloads:start -->'
+          end='<!-- downloads:end -->'
+
+          # Sort key and label of an asset, in the order the table lists them.
+          describe() {
+            case "$1" in
+              *Windows_Installer_*_x64.exe)   echo "01|Windows installer (x64)" ;;
+              *Windows_Installer_*_arm64.exe) echo "02|Windows installer (ARM64)" ;;
+              *_x64_portable.zip)             echo "03|Windows portable (x64)" ;;
+              *_arm64_portable.zip)           echo "04|Windows portable (ARM64)" ;;
+              *.dmg)                          echo "05|macOS (Apple Silicon and Intel)" ;;
+              *_aarch64_*.AppImage)           echo "07|Linux AppImage (aarch64)" ;;
+              *.AppImage)                     echo "06|Linux AppImage (x86_64)" ;;
+              *_x86_64.flatpak)               echo "08|Linux Flatpak (x86_64)" ;;
+              *_aarch64.flatpak)              echo "09|Linux Flatpak (aarch64)" ;;
+              Debug_PDB_*)                    echo "10|Windows debug symbols (for developers)" ;;
+              *)                              echo "99|$1" ;;
+            esac
+          }
+
+          {
+            echo "$start"
+            echo
+            echo "## Downloads"
+            echo
+            echo "| Platform | File |"
+            echo "| --- | --- |"
+            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | while read -r name; do
+              echo "$(describe "$name")|$name"
+            done | sort | while IFS='|' read -r _ label name; do
+              echo "| $label | [$name](https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/$name) |"
+            done
+            echo
+            echo "$end"
+          } > table.md
+
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq '.body' > notes.md
+          starts=$(grep -cF "$start" notes.md || true)
+          ends=$(grep -cF "$end" notes.md || true)
+          if [ "$starts" -ne "$ends" ] || [ "$starts" -gt 1 ]; then
+            echo "::error::The release notes must contain each download-table marker exactly once, or neither. Fix them by hand and rerun."
+            exit 1
+          fi
+          if [ "$starts" -eq 1 ]; then
+            awk -v start="$start" -v end="$end" '
+              index($0, start) { while ((getline line < "table.md") > 0) print line; skip = 1; next }
+              index($0, end)   { skip = 0; next }
+              !skip
+              END { exit skip }
+            ' notes.md > notes.new || { echo "::error::The download-table end marker must be on its own line, after the start marker."; exit 1; }
+          else
+            { cat notes.md; echo; cat table.md; } > notes.new
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --notes-file notes.new
+          cat table.md
+
+  # Publishing made the DMG's URL resolve. The macOS DMG is signed here, with
+  # the EdDSA key, and release-metadata.json goes onto the release; the updater
+  # worker builds the Sparkle feed from it. A GitHub pre-release is tagged for
+  # the Sparkle prerelease channel by the worker, from the release's own flag.
+  release_metadata:
+    name: Sign the macOS DMG for the appcast
+    if: ${{ github.event_name == 'release' && github.event.release.tag_name != 'nightly-builds' }}
+    runs-on: macos-15
+    # SPARKLE_PRIVATE_KEY is a repository secret, so any workflow in this repository can
+    # use it; this job is gated only by the publisher check below and by the Build all run
+    # it looks up. Gating the key itself needs a `release-signing` environment with
+    # required reviewers, with the key stored there and the repository copy deleted.
+    # See Limits in docs/HLSD/updater.md.
+    permissions:
+      contents: write   # upload release-metadata.json to the release
+      actions: read     # read the Build all runs of the release's commit
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.event.release.tag_name }}
+    steps:
+      # The release event has no preflight job: check who is publishing here, and
+      # only sign a DMG that came from a Build all run on main or release/*.
+      - name: Restrict to the release publishers
+        env:
+          PUBLISHERS: ${{ vars.RELEASE_PUBLISHER }}
+          PUBLISHER: ${{ github.actor }}
+        run: |
+          if [ -z "$PUBLISHERS" ]; then
+            echo "::error::RELEASE_PUBLISHER repo variable is not set."
+            exit 1
+          fi
+          # Pad the space-separated list so only whole logins match.
+          if [[ " ${PUBLISHERS//,/ } " != *" $PUBLISHER "* ]]; then
+            echo "::error::Only $PUBLISHERS may publish a release (this one was published by @$PUBLISHER)."
+            exit 1
+          fi
+          echo "Authorized: @$PUBLISHER"
+
+      - name: Verify the release came from a Build all run
+        id: source
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          runs=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow build_all.yml --commit "$sha" --limit 50 \
+                   --json databaseId,conclusion,headBranch,event)
+          run_ids=$(jq -r '[.[] | select(.conclusion == "success" and .event != "pull_request"
+                     and (.headBranch == "main" or (.headBranch | startswith("release/"))))]
+                     | sort_by(.databaseId) | reverse
+                     | map(.databaseId | tostring) | join(" ")' <<<"$runs")
+          if [ -z "$run_ids" ]; then
+            echo "::error::No successful Build all run from main or release/* for $TAG ($sha). Refusing to sign its DMG."
+            exit 1
+          fi
+          echo "Candidate Build all runs for $TAG ($sha): $run_ids"
+          echo "run-ids=$run_ids" >> "$GITHUB_OUTPUT"
+
+      # Always sign from the default branch: a release tag can predate this
+      # tooling, and the DMG comes from the release anyway.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          lfs: 'false'
+
+      - name: Download the macOS DMG
+        env:
+          RUN_IDS: ${{ steps.source.outputs.run-ids }}
+        run: |
+          set -euo pipefail
+          mkdir -p dmgs built
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" \
+            --pattern 'OrcaSlicer_Mac_universal_*.dmg' --dir dmgs
+          released=$(find dmgs -maxdepth 1 -name '*.dmg' -print -quit)
+          if [ -z "$released" ]; then
+            echo "::error::No macOS DMG attached to $TAG."
+            exit 1
+          fi
+          # The DMG built by any successful Build all run of the tag's commit, to prove
+          # the DMG on the release is one of them before its bytes are signed.
+          matched=""
+          for run_id in $RUN_IDS; do
+            rm -rf built && mkdir -p built
+            if ! gh run download "$run_id" --repo "$GITHUB_REPOSITORY" \
+                 --pattern 'OrcaSlicer_Mac_universal_*' --dir built; then
+              echo "::warning::Could not download the macOS artifact from run $run_id; trying the next run."
+              continue
+            fi
+            built=$(find built -name '*.dmg' -print -quit)
+            if [ -n "$built" ] && cmp -s "$released" "$built"; then
+              matched=$run_id
+              break
+            fi
+          done
+          if [ -z "$matched" ]; then
+            echo "::error::The DMG on $TAG matches no successful Build all run of its commit; refusing to sign it."
+            exit 1
+          fi
+          echo "The DMG on $TAG is the one run $matched built."
+          find dmgs -maxdepth 1 -name '*.dmg' -print
+
+      - name: Write the signing key
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SPARKLE_PRIVATE_KEY" ]; then
+            echo "::error::The SPARKLE_PRIVATE_KEY secret is not set."
+            exit 1
+          fi
+          key_file="$RUNNER_TEMP/sparkle-key"
+          ( umask 077; printf '%s' "$SPARKLE_PRIVATE_KEY" > "$key_file" )
+          echo "KEY_FILE=$key_file" >> "$GITHUB_ENV"
+
+      - name: Sign the DMG and write the metadata
+        run: scripts/release_metadata.sh dmgs release-metadata.json "$KEY_FILE"
+
+      - name: Upload the metadata to the release
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" release-metadata.json --repo "$GITHUB_REPOSITORY" --clobber
+
+      - name: Remove the signing key
+        if: always()
+        # The write step exports KEY_FILE only after creating the file, so the fallback
+        # has to name the same path it writes to.
+        run: rm -f "${KEY_FILE:-$RUNNER_TEMP/sparkle-key}"
+
+  # The Store gets one bundle holding both architectures: msstore publish starts a
+  # new submission from the last published one and swaps in only the package of the
+  # same file type, so the x64 and arm64 packages have to travel together. It
+  # first deletes any pending submission, and fails if Partner Center refuses to.
+  # Credentials come from the PARTNER_CENTER_* secrets of the Microsoft Entra app
+  # linked to the Partner Center account; MSSTORE_PRODUCT_ID is the app's Store ID.
+  msstore:
+    name: Publish MSIX to the Microsoft Store
+    needs: preflight
+    if: ${{ inputs.msstore_only }}
+    runs-on: windows-latest
+    permissions:
+      actions: read   # download artifacts from another run
+    steps:
+      - name: Download MSIX packages from build run
+        run: gh run download $env:RUN_ID --repo $env:GITHUB_REPOSITORY --dir artifacts -p 'OrcaSlicer_Windows_MSIX_*'
+
+      - name: Bundle the packages
+        run: |
+          $packages = Get-ChildItem artifacts -Recurse -Filter *.msix
+          foreach ($arch in 'x64', 'arm64') {
+            if (-not ($packages | Where-Object Name -like "*_$arch.msix")) {
+              throw "The $arch MSIX package is missing from run $env:RUN_ID."
+            }
+          }
+          New-Item -ItemType Directory bundle_in | Out-Null
+          $packages | Copy-Item -Destination bundle_in
+          $makeappx = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.*\x64\makeappx.exe" |
+            Sort-Object { [version]$_.Directory.Parent.Name } -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+          & $makeappx bundle /d bundle_in /p OrcaSlicer.msixbundle /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx bundle failed with exit code $LASTEXITCODE" }
+
+      - name: Install the Microsoft Store CLI
+        uses: microsoft/microsoft-store-apppublisher@v1.4
+
+      - name: Publish the bundle to the Microsoft Store
+        env:
+          TENANT_ID: ${{ secrets.PARTNER_CENTER_TENANT_ID }}
+          SELLER_ID: ${{ secrets.PARTNER_CENTER_SELLER_ID }}
+          CLIENT_ID: ${{ secrets.PARTNER_CENTER_CLIENT_ID }}
+          CLIENT_SECRET: ${{ secrets.PARTNER_CENTER_CLIENT_SECRET }}
+          PRODUCT_ID: ${{ vars.MSSTORE_PRODUCT_ID }}
+        run: |
+          if (-not $env:PRODUCT_ID) { throw "MSSTORE_PRODUCT_ID repo variable is not set." }
+          $PSNativeCommandUseErrorActionPreference = $true
+          msstore reconfigure --tenantId $env:TENANT_ID --sellerId $env:SELLER_ID --clientId $env:CLIENT_ID --clientSecret $env:CLIENT_SECRET
+          msstore publish OrcaSlicer.msixbundle -id $env:PRODUCT_ID

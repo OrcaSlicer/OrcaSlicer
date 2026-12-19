@@ -4,6 +4,13 @@
 #include "GLGizmoPainterBase.hpp"
 
 #include "slic3r/GUI/I18N.hpp"
+#include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
+#include <string>
+#include <wx/string.h>
+#include "libslic3r/TriangleSelector.hpp"
+#include <map>
+#include <vector>
+#include <utility>
 
 namespace Slic3r::GUI {
 
@@ -52,6 +59,7 @@ private:
     std::vector<std::pair<wxString, wxString>> m_shortcuts_triangle;
     // Contains all shortcuts in the format of {shortcut, description}, e.g. {alt + _L("Left mouse button"), _L("Part_selection")}
     std::vector<std::pair<wxString, wxString>> m_shortcuts_smart_fill;
+    std::vector<std::pair<wxString, wxString>> m_shortcuts_planar_fill; // ORCA
 };
 
 } // namespace Slic3r::GUI

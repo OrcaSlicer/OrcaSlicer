@@ -2,18 +2,11 @@
 	"type": "filament",
 	"name": "Cubicon PA-CF @base",
 	"inherits": "fdm_filament_pa",
-	"filament_id": "P510cfd0",
-	"instantiation": "true",
-	"compatible_printers": [
-		"Cubicon xCeler-I 0.4 nozzle",
-		"Cubicon xCeler-Plus 0.4 nozzle"
-	],
+	"filament_id": "OFsbmcBO",
+	"instantiation": "false",
 	"default_filament_colour": "",
-	"filament_settings_id": [
-		"Cubicon PA-CF @base"
-	],
 	"filament_type": [
-		"PA"
+		"PA-CF"
 	],
 	"filament_vendor": [
 		"Cubicon"

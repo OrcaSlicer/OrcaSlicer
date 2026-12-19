@@ -10,8 +10,16 @@
 #include "slic3r/GUI/SceneRaycaster.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 
+#include <array>
+#include <cassert>
 #include <cereal/archives/binary.hpp>
+#include <cstdint>
+#include <memory>
+#include <cstddef>
+#include <optional>
 
+#include <string>
+#include <vector>
 #include <wx/event.h>
 
 #define ENABLE_FIXED_GRABBER 1
@@ -29,6 +37,7 @@ namespace GUI {
 
 
 class ImGuiWrapper;
+enum class Shortcut : uint8_t;
 class GLCanvas3D;
 enum class CommonGizmosDataID;
 class CommonGizmosDataPool;
@@ -48,8 +57,6 @@ public:
     static ColorRGBA DEFAULT_BASE_COLOR;
     static ColorRGBA DEFAULT_DRAG_COLOR;
     static ColorRGBA DEFAULT_HIGHLIGHT_COLOR;
-    static std::array<ColorRGBA, 3> AXES_COLOR;
-    static std::array<ColorRGBA, 3> AXES_HOVER_COLOR;
     static ColorRGBA CONSTRAINED_COLOR;
     static ColorRGBA FLATTEN_COLOR;
     static ColorRGBA FLATTEN_HOVER_COLOR;
@@ -57,6 +64,10 @@ public:
     static ColorRGBA GRABBER_HOVER_COL;
     static ColorRGBA GRABBER_UNIFORM_COL;
     static ColorRGBA GRABBER_UNIFORM_HOVER_COL;
+
+    // ORCA: axis colors of the color set
+    static const ColorRGBA& axis_color(size_t axis);
+    static ColorRGBA        axis_hover_color(size_t axis);
 
     static void update_render_colors();
     static void load_render_colors();
@@ -71,9 +82,6 @@ public:
         PosZ = 1 << 4,
         NegZ = 1 << 5,
     };
-
-    // Represents NO key(button on keyboard) value
-    static const int NO_SHORTCUT_KEY_VALUE = 0;
 
 protected:
     struct Grabber
@@ -138,7 +146,7 @@ protected:
 
     int m_group_id; // TODO: remove only for rotate
     EState m_state;
-    int m_shortcut_key;
+    std::optional<Shortcut> m_shortcut;   // the registry entry that opens this gizmo
     std::string m_icon_filename;
     unsigned int m_sprite_id;
     int m_hover_id{ -1 };
@@ -169,7 +177,7 @@ public:
     EState get_state() const { return m_state; }
     void set_state(EState state) { m_state = state; on_set_state(); }
 
-    int get_shortcut_key() const { return m_shortcut_key; }
+    std::optional<Shortcut> shortcut() const { return m_shortcut; }
 
     const std::string& get_icon_filename() const { return m_icon_filename; }
 
@@ -179,6 +187,8 @@ public:
     bool is_selectable() const { return on_is_selectable(); }
     CommonGizmosDataID get_requirements() const { return on_get_requirements(); }
     virtual bool wants_enter_leave_snapshots() const { return false; }
+    // True when what on_render() draws would change if the cursor moved.
+    virtual bool render_follows_cursor() const { return false; }
     virtual std::string get_gizmo_entering_text() const { assert(false); return ""; }
     virtual std::string get_gizmo_leaving_text() const { assert(false); return ""; }
     virtual std::string get_action_snapshot_name() const;
@@ -226,6 +236,9 @@ public:
 
     virtual bool is_in_editing_mode() const { return false; }
     virtual bool is_selection_rectangle_dragging() const { return false; }
+    // Whether work the gizmo started in the background has yet to show its latest result, for
+    // automation waiting for the app to settle.
+    virtual bool is_busy() const { return false; }
 
 protected:
     float last_input_window_width = 0;
