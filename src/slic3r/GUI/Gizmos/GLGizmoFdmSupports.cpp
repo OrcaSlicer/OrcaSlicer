@@ -487,8 +487,9 @@ void GLGizmoFdmSupports::on_render_input_window(float x, float y, float bottom_l
         m_parent.reset_all_gizmos();
     }
 
-    // null once Done has closed the gizmo
-    if (const ModelObject* mo = m_c->selection_info()->model_object()) {
+    // Done has closed the gizmo by now, and selection_info() is null from then on
+    const auto* sel_info = m_c->selection_info();
+    if (const ModelObject* mo = sel_info != nullptr ? sel_info->model_object() : nullptr) {
         const DynamicPrintConfig& obj_cfg = mo->config.get();
         const DynamicPrintConfig& glb_cfg = wxGetApp().preset_bundle->prints.get_edited_preset().config;
         const bool enable_support = obj_cfg.option("enable_support") ? obj_cfg.opt_bool("enable_support") : glb_cfg.opt_bool("enable_support");
