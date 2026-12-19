@@ -2139,8 +2139,6 @@ void PreferencesDialog::create_items()
     auto item_keyboard_layout_corrector = create_item_checkbox(_L("Keyboard layout corrector"), _L("Enable the keyboard layout corrector. It is used in the infill rotation template to ensure correct input before making a destructive change. This is not required for users who use a keyboard with a Latin layout."), "keyboard_layout_corrector");
     g_sizer->Add(item_keyboard_layout_corrector);
 
-    g_sizer->AddSpacer(FromDIP(10));
-    sizer_page->Add(g_sizer, 0, wxEXPAND);
     end_tab();
 
     //////////////////////////

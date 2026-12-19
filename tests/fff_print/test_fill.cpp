@@ -1053,12 +1053,12 @@ TEST_CASE("Infill rotation template D zone sets the sparse infill density", "[Fi
         {"D25%", std::vector<double>(20, 25.)},
         {"D0.2", std::vector<double>(20, 20.)},
         {"D1", std::vector<double>(20, 100.)},
-        // d an absolute density without multiline factor. Has not sense now.
-        // {"d25%", std::vector<double>(20, 25.)},
-        // D changes the density linearly over the range.
-        {"D20%d+40%/10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
-        // d changes the line spacing linearly, so the density follows 1/x.
-        {"D20%d+40%\\10", {21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60,
+        {"d25%", std::vector<double>(20, 25.)},
+        // The / joint changes the density linearly over the range.
+        {"D20%D+40%/10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
+        {"d20%d+40%/10", {24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60}},
+        // The \ joint changes the line spacing linearly, so the density follows 1/x.
+        {"D20%D+40%\\10", {21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60,
                           21.43, 23.08, 25, 27.27, 30, 33.33, 37.5, 42.86, 50, 60}},
     }));
     CAPTURE(rotate_template);
@@ -1073,12 +1073,12 @@ TEST_CASE("Infill rotation template D zone sets the sparse infill density", "[Fi
 TEST_CASE("Infill rotation template D zone sets the multiline count", "[Fill][RotateTemplate]")
 {
     const auto [rotate_template, multiline, density] = GENERATE(table<std::string, int, double>({
-        // d= keeps the spacing of one line, so 2 lines double the density.
-        {"d2=", 2, 30.},
-        // D: keeps the density.
-        {"D2:", 2, 15.},
-        // 2 lines of 66.67% density.
-        //{"d2=33.33%", 2, 66.67},
+        // D keeps the density of one line, so the density grows with the count.
+        {"D2:", 2, 30.},
+        {"D3:20%", 3, 60.},
+        // d keeps the density of all lines.
+        {"d2:", 2, 15.},
+        {"d3:20%", 3, 20.},
     }));
     CAPTURE(rotate_template);
     for (const InfillParams &params : rotate_template_params(rotate_template)) {
@@ -1090,10 +1090,12 @@ TEST_CASE("Infill rotation template D zone sets the multiline count", "[Fill][Ro
 TEST_CASE("Infill rotation template rounds a changing multiline count by its joint", "[Fill][RotateTemplate]")
 {
     const auto [rotate_template, expected] = GENERATE(table<std::string, std::vector<int>>({
-        // / rounds to the nearest count, \ rounds up and \- rounds down.
-        {"D1:d+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3}},
-        {"D1:d+1>:/10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}},
-        {"D1:d+1<:/10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3}},
+        // Without a rounding mark the count rounds to the nearest whole number, > rounds up and < rounds down.
+        {"D+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3}},
+        {"D+1>:/10", {2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3}},
+        {"D+1<:/10", {1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3}},
+        // D1: sets the count to 1 again at the start of each range.
+        {"D1:D+1:/10", {1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2}},
     }));
     CAPTURE(rotate_template);
     const std::vector<InfillParams> params = rotate_template_params(rotate_template);
@@ -1107,19 +1109,11 @@ TEST_CASE("Infill rotation template rounds a changing multiline count by its joi
 TEST_CASE("Infill rotation template D zone changes the multiline count over the range", "[Fill][RotateTemplate]")
 {
     const auto [rotate_template, multiline, density] = GENERATE(table<std::string, std::vector<int>, std::vector<double>>({
-        // D keeps the spacing of one line, so the density grows with the count.
-        {"d+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
+        // D keeps the density of one line, so the density grows with the count.
+        {"D+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
                      {15, 15, 15, 30, 30, 30, 30, 30, 30, 45, 45, 45, 45, 45, 45, 45, 60, 60, 60, 60}},
-        // d keeps the density.
-        {"D+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4}, std::vector<double>(20, 15.)},
-        // The count changes in steps, and the line spacing follows the linear count: 15% * count / linear count.
-        // {"d+1=100%/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
-        //               {13.03, 11.51, 10.31, 18.68, 17.07, 15.71, 15, 13.56, 12.69, 17.89,
-        //                16.88, 15.97, 15.15, 15, 13.75, 13.14, 16.78, 16.10, 15.47, 15}},
-        // No formula, so these are the current values.
-        // {"d+1=50%/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4},
-        //               {14.01, 13.26, 12.66, 24.34, 23.53, 22.86, 22.5, 22.5, 22.5, 33.75,
-        //                33.75, 33.75, 33.75, 33.75, 35.16, 35.84, 48.62, 49.39, 50.10, 50.63}},
+        // d keeps the density of all lines.
+        {"d+1:/33%", {1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4}, std::vector<double>(20, 15.)},
     }));
     CAPTURE(rotate_template);
     const std::vector<InfillParams> params = rotate_template_params(rotate_template);
