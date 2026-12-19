@@ -16906,9 +16906,9 @@ msgstr "Ограничение скорости движения головы (�
 msgid "Small perimeters threshold"
 msgstr "Порог коротких периметров"
 
-# Информация о формуле с Вики
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров (по формуле длины окружности). Значение по умолчанию – 0 мм."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Определяет, какие периметры считаются короткими. Замкнутый периметр печатается со скоростью «Короткие периметры», если он не длиннее окружности этого радиуса (2π × значение). Например, при 1 мм короткими считаются круглые периметры диаметром до 2 мм. Установите 0 для отключения."
 
 msgid "Small support perimeters"
 msgstr "Короткие периметры поддержек"

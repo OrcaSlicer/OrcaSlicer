@@ -18791,8 +18791,9 @@ msgstr "Den här separata inställningen påverkar hastigheten för perimetrar m
 msgid "Small perimeters threshold"
 msgstr "Tröskel för små perimetrar"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Detta ställer in tröskelvärdet för liten perimeterlängd. Standardgränsen är 0mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Anger vilka väggar som räknas som små perimetrar. En sluten väggslinga skrivs ut med hastigheten \"Små perimetrar\" om den inte är längre än omkretsen av en cirkel med den här radien (2π × värdet). Till exempel omfattar 1 mm runda slingor med upp till 2 mm diameter. Sätt till 0 för att inaktivera."
 
 # AI Translated
 msgid "Small support perimeters"

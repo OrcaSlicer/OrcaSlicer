@@ -12231,7 +12231,11 @@ static bool render_canvas_menu_item(float sc, const std::string& name, bool enab
 {
     ImGui::Dummy({2.f * sc,0});
     ImGui::SameLine();
-    if (ImGui::BBLMenuItem(("        " + _u8L(name)).c_str(), nullptr, false, enable, ImGui::CalcTextSize(_u8L(name).c_str()).y))
+    const std::string label   = _u8L(name);
+    const bool clicked = ImGui::BBLMenuItem(("        " + label).c_str(), nullptr, false, enable, ImGui::CalcTextSize(label.c_str()).y);
+    // Reports the eye's state as the item's check mark for automation.
+    wxGetApp().imgui()->record_named_item(label, nullptr, condition ? 1 : 0);
+    if (clicked)
         action();
     const bool hovered = ImGui::IsItemHovered();
     ImGui::SameLine(12.f * sc);
@@ -12269,6 +12273,7 @@ void GLCanvas3D::_render_canvas_toolbar()
     // ORCA: auto resize, otherwise the window keeps its first size after toggling the zoom button
     imgui.begin(_L("Canvas Toolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                            ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize);
+    imgui.name_window("Canvas Toolbar");
 
     // Section view, on top so its panel opens above the toolbar.
     const bool  section_view = is_section_view_active();
@@ -12279,7 +12284,10 @@ void GLCanvas3D::_render_canvas_toolbar()
         (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_ACTIVE_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_ACTIVE_HOVER) :
         (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_DARK_HOVER        : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_SECTION_HOVER));
 
-    if (ImGui::ImageButton3(s_normal_id, s_hover_id, btn_size)) {
+    const bool section_clicked = ImGui::ImageButton3(s_normal_id, s_hover_id, btn_size);
+    // Checked while its panel is open, which is what a click toggles.
+    imgui.record_named_item("Section view", "button", m_section_view->panel_open ? 1 : 0);
+    if (section_clicked) {
         m_section_view->panel_open = !m_section_view->panel_open;
         if (m_section_view->panel_open && !section_view)
             set_section_view_ratio(SECTION_VIEW_START_RATIO);
@@ -12300,7 +12308,9 @@ void GLCanvas3D::_render_canvas_toolbar()
         ImTextureID z_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM);
         ImTextureID z_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ZOOM_HOVER);
 
-        if (ImGui::ImageButton3(z_normal_id, z_hover_id, btn_size)) {
+        const bool zoom_clicked = ImGui::ImageButton3(z_normal_id, z_hover_id, btn_size);
+        imgui.record_named_item("Zoom to fit");
+        if (zoom_clicked) {
 #ifdef SLIC3R_CAD
             // The Design tab selects and sketches outside the canvas's selection and volumes, so
             // it names what to frame. Framed along the current view, which is often square to a
@@ -12336,7 +12346,9 @@ void GLCanvas3D::_render_canvas_toolbar()
     ImTextureID m_normal_id = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK       : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU);
     ImTextureID m_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_HOVER);
 
-    if (ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size)) {
+    const bool menu_clicked = ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size);
+    imgui.record_named_item("Canvas menu");
+    if (menu_clicked) {
         if(!ImGui::IsPopupOpen("CanvasToolbarMenu"))
             ImGui::OpenPopup("CanvasToolbarMenu");
     }
@@ -12350,6 +12362,7 @@ void GLCanvas3D::_render_canvas_toolbar()
     // ORCA: set position every frame so the menu follows its button on resize
     ImGui::SetNextWindowPos(ImVec2(pos[0] + padding.x + btn_size.x + spacing.x, pos[1] - padding.y), ImGuiCond_Always, ImVec2(0, 1)); // pivot bottom-left
     if (ImGui::BeginPopup("CanvasToolbarMenu", ImGuiWindowFlags_NoMove)) {
+        imgui.name_window("Canvas menu");
         ImGui::PushItemFlag(ImGuiItemFlags_SelectableDontClosePopup, true);
 
         Plater*    p   = wxGetApp().plater();
@@ -12513,6 +12526,7 @@ void GLCanvas3D::_render_preview_toolbar()
 
     imgui.begin(std::string("##PreviewToolbar"), ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoMove |
                                                  ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_AlwaysAutoResize);
+    imgui.name_window("Preview Toolbar");
 
     // One layer mode
     IMSlider*   layers_slider = m_gcode_viewer.get_layers_slider();
@@ -12524,7 +12538,9 @@ void GLCanvas3D::_render_preview_toolbar()
         (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_ACTIVE_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_ACTIVE_HOVER) :
         (m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_DARK_HOVER        : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_ONE_LAYER_HOVER));
 
-    if (ImGui::ImageButton3(l_normal_id, l_hover_id, btn_size)) {
+    const bool one_layer_clicked = ImGui::ImageButton3(l_normal_id, l_hover_id, btn_size);
+    imgui.record_named_item("One layer mode", "button", one_layer ? 1 : 0);
+    if (one_layer_clicked) {
         layers_slider->switch_one_layer_mode();
     } else if (ImGui::IsItemHovered()) {
         imgui.tooltip(_L("One layer mode"), ImGui::GetFontSize() * 20.0f);
@@ -12536,7 +12552,9 @@ void GLCanvas3D::_render_preview_toolbar()
     ImTextureID m_hover_id  = m_gizmos.get_icon_texture_id(m_is_dark ? GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_DARK_HOVER : GLGizmosManager::MENU_ICON_NAME::IC_CANVAS_MENU_HOVER);
 
     // Preview menu, opens on the left side of its button
-    if (ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size)) {
+    const bool menu_clicked = ImGui::ImageButton3(m_normal_id, m_hover_id, btn_size);
+    imgui.record_named_item("Preview menu");
+    if (menu_clicked) {
         if (!ImGui::IsPopupOpen("PreviewToolbarMenu"))
             ImGui::OpenPopup("PreviewToolbarMenu");
     }
@@ -12551,6 +12569,7 @@ void GLCanvas3D::_render_preview_toolbar()
     // Set position every frame so the menu follows its button on resize
     ImGui::SetNextWindowPos(ImVec2(pos.x - padding.x - btn_size.x - spacing, pos.y - padding.y), ImGuiCond_Always, ImVec2(1, 1)); // pivot bottom-right
     if (ImGui::BeginPopup("PreviewToolbarMenu", ImGuiWindowFlags_NoMove)) {
+        imgui.name_window("Preview menu");
         ImGui::PushItemFlag(ImGuiItemFlags_SelectableDontClosePopup, true);
 
         Plater*    p   = wxGetApp().plater();
