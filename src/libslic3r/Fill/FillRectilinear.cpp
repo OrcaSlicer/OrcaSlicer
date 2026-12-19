@@ -2794,8 +2794,11 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     // define flow spacing according to requested density
     if (params.full_infill() && !params.dont_adjust) {
+        const coord_t original_line_spacing = line_spacing;
         line_spacing = this->_adjust_solid_spacing(bounding_box_src.size().x(), line_spacing);
-        this->spacing = unscale<double>(line_spacing);
+        // Preserve the original flow spacing at 100% density if no adjustment is needed.
+        if (params.density != 1.f || line_spacing != original_line_spacing)
+            this->spacing = unscale<double>(line_spacing);
     } else {
         // extend bounding box so that our pattern will be aligned with other layers
         // Transform the reference point to the rotated coordinate system.
