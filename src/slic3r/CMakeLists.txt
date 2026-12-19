@@ -922,6 +922,10 @@ set(SLIC3R_GUI_SOURCES
     Utils/InstanceID.hpp
     Utils/json_diff.cpp
     Utils/json_diff.hpp
+    Utils/KobraX.cpp
+    Utils/KobraX.hpp
+    Utils/KobraXSession.cpp
+    Utils/KobraXSession.hpp
     Utils/MKS.cpp
     Utils/MKS.hpp
     Utils/NetworkAgent.cpp
