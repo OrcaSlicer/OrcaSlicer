@@ -22,6 +22,10 @@
 
 namespace Slic3r {
 
+// Turns on OCCT's parallel mode for booleans and defeaturing (ORCA_CAD_PARALLEL=0 turns it off). Idempotent;
+// called before any feature is applied.
+void configure_occt_parallel();
+
 // Sketches and curves
 TopoDS_Wire       make_helix_spine(const CadFeature& f, std::string& err);
 std::string       open_loop_message(const CadFeature& sketch,

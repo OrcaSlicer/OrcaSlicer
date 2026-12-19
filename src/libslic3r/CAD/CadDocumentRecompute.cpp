@@ -21,6 +21,9 @@
 #include <TopoDS_Compound.hxx>
 #include <BRep_Builder.hxx>
 #include <mutex>
+#include <BOPAlgo_Options.hxx>
+#include <OSD_Parallel.hxx>
+#include <OSD_ThreadPool.hxx>
 #include <list>
 #include <unordered_map>
 #include <chrono>
@@ -218,8 +221,25 @@ size_t CadDocument::retained_replay_states() const
          + m_rigid_log.size();
 }
 
+// OCCT runs its booleans (BRepAlgoAPI_*) and defeaturing in parallel when BOPAlgo_Options' global default says so; every
+// algorithm built afterwards inherits it, so one call covers all of them. The bundled OCCT is built with USE_TBB=OFF, so the
+// work goes to OCCT's own OSD_ThreadPool. ORCA_CAD_PARALLEL=0 turns it off. Idempotent; logs the mode once.
+void configure_occt_parallel()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const char* e = std::getenv("ORCA_CAD_PARALLEL");
+        const bool on = !(e && std::string(e) == "0");
+        BOPAlgo_Options::SetParallelMode(on);
+        BOOST_LOG_TRIVIAL(info) << "CAD: OCCT parallel mode " << (on ? "ON" : "OFF (ORCA_CAD_PARALLEL=0)") << ", "
+                                << (OSD_Parallel::ToUseOcctThreads() ? "OCCT thread pool" : "TBB") << ", "
+                                << OSD_ThreadPool::DefaultPool()->NbDefaultThreadsToLaunch() << " threads";
+    });
+}
+
 bool CadDocument::recompute()
 {
+    configure_occt_parallel();
     // Where a rebuild spends its time beyond the features themselves: logged when it took 20 ms or more.
     struct Prof {
         using clock = std::chrono::steady_clock;

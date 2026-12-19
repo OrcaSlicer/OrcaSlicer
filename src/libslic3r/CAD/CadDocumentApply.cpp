@@ -47,6 +47,7 @@ int solid_count(const TopoDS_Shape& s)
 void CadDocument::apply_feature(TopoDS_Shape& result, bool& have_body,
                                 const TopoDS_Shape& context, const CadFeature& f) const
 {
+    configure_occt_parallel();
     CAD_EVERY_FEATURE_TYPE_BEGIN
     switch (f.type) {
     case CadFeatureType::SmRule:
