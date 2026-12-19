@@ -4,8 +4,8 @@
 // offer a missing pack without blocking slicing.
 //
 // The GUI wiring lives in GUI_App::init_plugin_gui_wiring; the test binary has no app, so the same
-// registry callbacks are installed here. Each Catch2 test case runs in its own process
-// (catch_discover_tests), so the PluginManager and interpreter come up at most once per test.
+// registry callbacks are installed here. CTest runs cases in separate processes; a direct binary
+// run shares the interpreter and reinstalls the manager callbacks for every test.
 #include "test_utils.hpp"
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #ifdef WIN32
@@ -64,11 +64,7 @@ struct ScopedPluginManager
 
 void install_printer_asset_wiring()
 {
-    static bool installed = false;
-    if (installed)
-        return;
-    installed = true;
-
+    // PluginManager::shutdown() drops every subscription, so each test installs these again.
     PluginManager& manager = PluginManager::instance();
     manager.subscribe_on_load_callback([](const std::string& plugin_key) { PluginPrinterAssets::instance().on_plugin_register(plugin_key); });
     manager.subscribe_on_unload_callback([](const std::string& plugin_key) { PluginPrinterAssets::instance().on_plugin_deregister(plugin_key); });
