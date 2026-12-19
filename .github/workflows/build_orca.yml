@@ -595,7 +595,7 @@ jobs:
             Out-File -Append -FilePath $env:GITHUB_OUTPUT -Encoding utf8
           # The publisher the updater pins is the leaf certificate's simple name, which is
           # what CertGetNameStringW(CERT_NAME_SIMPLE_DISPLAY_TYPE) reports to the helper.
-          $leaf = [System.Security.Cryptography.X509Certificates.X509Certificate2]::CreateFromPemFile($cert)
+          $leaf = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($cert)
           $publisher = $leaf.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false)
           if (-not $publisher) { throw "The signing certificate has no simple name to pin." }
           "ORCA_UPDATER_PUBLISHER=$publisher" | Out-File -Append -FilePath $env:GITHUB_ENV -Encoding utf8
