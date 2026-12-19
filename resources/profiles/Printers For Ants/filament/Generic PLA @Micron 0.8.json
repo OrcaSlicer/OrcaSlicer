@@ -1,0 +1,22 @@
+{
+	"type": "filament",
+	"name": "Generic PLA @Micron 0.8",
+	"inherits": "fdm_filament_micron_pla",
+	"from": "system",
+	"setting_id": "RKwamJ5V49WDTRGC",
+	"filament_id": "OFDSrzZ8",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"16"
+	],
+	"filament_type": [
+		"PLA"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"compatible_printers": [
+		"Micron 120 0.8 nozzle",
+		"Micron 180 0.8 nozzle"
+	]
+}

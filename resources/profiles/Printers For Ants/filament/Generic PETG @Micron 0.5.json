@@ -1,0 +1,22 @@
+{
+	"type": "filament",
+	"name": "Generic PETG @Micron 0.5",
+	"inherits": "fdm_filament_micron_petg",
+	"from": "system",
+	"setting_id": "5670DsefJ3UYGkDS",
+	"filament_id": "OFYPdQJh",
+	"instantiation": "true",
+	"filament_max_volumetric_speed": [
+		"18"
+	],
+	"filament_type": [
+		"PETG"
+	],
+	"filament_vendor": [
+		"Generic"
+	],
+	"compatible_printers": [
+		"Micron 120 0.5 nozzle",
+		"Micron 180 0.5 nozzle"
+	]
+}
