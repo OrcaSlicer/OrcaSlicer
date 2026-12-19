@@ -457,6 +457,9 @@ wxBoxSizer *PreferencesDialog::create_item_combobox(wxString title, wxString too
         auto iterator = find_if(config_name_index.begin(), config_name_index.end(), compare);
         if (iterator != config_name_index.end())
             current_index = static_cast<unsigned int>(iterator - config_name_index.begin());
+        else if (param == SETTING_OPENGL_REALISTIC_ENV_MAP && config_name_index.size() > 1)
+            // A map no longer in env_maps draws the first one, as Plater::get_realistic_env_map_id() resolves it.
+            current_index = 1;
     }
 
     auto [sizer, combobox] = create_item_combobox_base(title, tooltip, param, vlist, current_index);
