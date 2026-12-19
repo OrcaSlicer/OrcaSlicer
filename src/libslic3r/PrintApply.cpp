@@ -7,6 +7,8 @@
 #include "Point.hpp"
 #include "Polygon.hpp"
 #include "Print.hpp"
+#include "AppConfig.hpp"
+#include "Utils.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
 #include "MachineTopology.hpp"
@@ -21,6 +23,7 @@
 #include <array>
 #include <atomic>
 #include <boost/log/trivial.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/format.hpp>
 #include <cassert>
 #include <cfloat>
@@ -1364,6 +1367,50 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     //BBS: add more logs
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", Line %1%: enter")%__LINE__;
+    // Install-level override (#17866): read from OrcaSlicer.conf on every apply, so GUI, CLI and
+    // calibration slicing all honour it and no preset, imported 3MF or profile switch can re-enable
+    // interference travel. The preference itself is never stored in a preset or project file.
+    {
+        const std::string dir = data_dir().empty() ? default_data_dir() : data_dir();
+        // General install-level override table (#17866): "key=value;key=value" in OrcaSlicer.conf,
+        // validated against print_config_def. Unknown/invalid entries are ignored and logged, never
+        // silently applied. This is the extensible layer; the checkbox below is a shortcut into it.
+        const std::string overrides = AppConfig::peek_string(dir, "print_config_overrides");
+        std::size_t pos = 0;
+        while (pos < overrides.size()) {
+            const std::size_t semi = overrides.find(';', pos);
+            const std::string entry = overrides.substr(pos, semi == std::string::npos ? std::string::npos : semi - pos);
+            pos = semi == std::string::npos ? overrides.size() : semi + 1;
+            const std::size_t eq = entry.find('=');
+            if (eq == std::string::npos) continue;
+            std::string key = entry.substr(0, eq), value = entry.substr(eq + 1);
+            boost::trim(key); boost::trim(value);
+            static const std::unordered_set<std::string> refused_keys = {
+                "disable_interference_travel", "printer_settings_id", "print_settings_id",
+                "filament_settings_id", "printer_model", "printer_variant",
+                "compatible_printers", "compatible_prints", "inherits"};
+            const ConfigOptionDef *optdef = print_config_def.get(key);
+            // v1 scope: scalar non-string options only; string/g-code/vector values need escaping
+            // and per-extruder semantics, so they are refused loudly instead of corrupted silently.
+            if (key.empty() || refused_keys.count(key) || optdef == nullptr || optdef->readonly ||
+                (optdef->type & coVectorType) || optdef->type == coString || optdef->type == coPoint) {
+                BOOST_LOG_TRIVIAL(warning) << "Install-level override ignored (unknown/reserved/unsupported key): " << key;
+                continue;
+            }
+            ConfigSubstitutionContext ctxt{ForwardCompatibilitySubstitutionRule::Disable};
+            if (new_full_config.set_deserialize_nothrow(key, value, ctxt))
+                BOOST_LOG_TRIVIAL(info) << "Install-level override: " << key << "=" << value;
+            else
+                BOOST_LOG_TRIVIAL(warning) << "Install-level override ignored (invalid value): " << key << "=" << value;
+        }
+        const bool disable = AppConfig::peek_bool(dir, "global_disable_interference_travel");
+        new_full_config.set("disable_interference_travel", disable);
+        if (disable) {
+            new_full_config.set("reduce_infill_retraction", false);
+            BOOST_LOG_TRIVIAL(info) << "Install-level override: interference travel disabled, reduce_infill_retraction forced off";
+        }
+    }
+
     // Normalize the config.
 	new_full_config.option("print_settings_id",            true);
 	new_full_config.option("filament_settings_id",         true);

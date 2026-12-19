@@ -498,6 +498,12 @@ void AppConfig::set_defaults()
     if (get("stealth_mode").empty()) {
         set_bool("stealth_mode", false);
     }
+    if (get("global_disable_interference_travel").empty()) {
+        set_bool("global_disable_interference_travel", false);
+    }
+    if (get("print_config_overrides").empty()) {
+        set("print_config_overrides", "");
+    }
     if (get("hide_login_side_panel").empty()) {
         set_bool("hide_login_side_panel", false);
     }
@@ -2016,6 +2022,19 @@ bool AppConfig::exists()
 std::string AppConfig::load_if_exists()
 {
     return boost::filesystem::exists(loading_path()) ? load(/*read_only=*/true) : std::string();
+}
+
+std::string AppConfig::peek_string(const std::string &data_dir, const std::string &key)
+{
+    try {
+        boost::nowide::ifstream ifs(config_path(data_dir, EAppMode::Editor));
+        if (!ifs.is_open()) return std::string();
+        json j; ifs >> j;
+        const auto app = j.find("app");
+        if (app == j.end() || !app->is_object()) return std::string();
+        const auto it = app->find(key);
+        return (it != app->end() && it->is_string()) ? it->get<std::string>() : std::string();
+    } catch (const std::exception &) { return std::string(); }
 }
 
 }; // namespace Slic3r

@@ -180,6 +180,7 @@ public:
 	// few settings that must act before the configuration is loaded. False when the file is
 	// missing, unreadable or has no such key.
 	static bool			peek_bool(const std::string &data_dir, const std::string &key);
+	static std::string	peek_string(const std::string &data_dir, const std::string &key);
 	void			    set(const std::string &section, const std::string &key, const std::string &value)
 	{
 #ifndef NDEBUG
