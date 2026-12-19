@@ -1166,6 +1166,7 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
 
     if (param == "sync_user_preset") { m_sync_user_preset_checkbox = checkbox; }
     if (param == SETTING_OPENGL_SKIP_IDENTICAL_FRAMES) { m_skip_identical_frames_checkbox = checkbox; }
+    if (param == SETTING_OPENGL_REALISTIC_ENV_MAP) { m_env_map_checkbox = checkbox; }
 
     m_sizer->Add(checkbox, 0, wxALIGN_CENTER);
 
@@ -1190,8 +1191,8 @@ wxBoxSizer *PreferencesDialog::create_item_checkbox(wxString title, wxString too
         else if (param == SETTING_OPENGL_OUTLINE_PERSISTENT) {
             if (m_persistent_outline_color_button) m_persistent_outline_color_button->Enable(checkbox->GetValue());
         }
-        else if (param == SETTING_OPENGL_REALISTIC_ENV_MAP) {
-            if (m_env_map_file_combobox) m_env_map_file_combobox->Enable(checkbox->GetValue());
+        else if (param == SETTING_OPENGL_REALISTIC_PHONG || param == SETTING_OPENGL_REALISTIC_ENV_MAP) {
+            update_env_map_rows();
         }
         else if (param == "stealth_mode") {
             bool enabled = app_config->get_stealth_mode();
@@ -2408,7 +2409,7 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
     } else if (p.key == SETTING_OPENGL_SKIP_IDENTICAL_FRAMES) {
         if (m_skip_identical_frames_checkbox) m_skip_identical_frames_checkbox->Enable(app_config->get_bool(SETTING_OPENGL_SCENE_CACHE));
     } else if (p.key == SETTING_OPENGL_REALISTIC_ENV_MAP_FILE) {
-        if (m_env_map_file_combobox) m_env_map_file_combobox->Enable(app_config->get_bool(SETTING_OPENGL_REALISTIC_ENV_MAP));
+        update_env_map_rows();
     } else if (p.key == SETTING_OPENGL_SHOW_RENDER_TIMINGS) {
         if (wxGetApp().is_editor()) {
             auto item_benchmark = create_item_button(_L("3D scene benchmark"), _L("Run") + " " + dots, "",
@@ -2448,6 +2449,16 @@ void PreferencesDialog::preference_changed(const std::string& key)
         m_filament_height_timer.StartOnce(500);
     else
         Ops::apply_preference(key);
+}
+
+void PreferencesDialog::update_env_map_rows()
+{
+    // The environment map is drawn by the Phong shader only.
+    const bool phong = app_config->get_bool(SETTING_OPENGL_REALISTIC_PHONG);
+    if (m_env_map_checkbox)
+        m_env_map_checkbox->Enable(phong);
+    if (m_env_map_file_combobox)
+        m_env_map_file_combobox->Enable(phong && app_config->get_bool(SETTING_OPENGL_REALISTIC_ENV_MAP));
 }
 
 void PreferencesDialog::create_sync_page()
