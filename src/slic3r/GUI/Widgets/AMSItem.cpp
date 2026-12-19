@@ -1137,7 +1137,7 @@ void AMSLib::render_lite_text(wxDC& dc)
             auto tsize = dc.GetMultiLineTextExtent("?");
             auto pot = wxPoint(0, 0);
             pot = wxPoint((libsize.x - tsize.x) / 2 + FromDIP(2), (libsize.y - tsize.y) / 2 - FromDIP(5));
-            dc.DrawText(L("?"), pot);
+            dc.DrawText("?", pot);
         }
         else {
             auto tsize = dc.GetMultiLineTextExtent(m_info.material_name);
@@ -1244,7 +1244,7 @@ void AMSLib::render_generic_text(wxDC &dc)
             else {
                 pot = wxPoint((libsize.x - tsize.x) / 2, (libsize.y - tsize.y) / 2 + FromDIP(3));
             }
-            dc.DrawText(L("?"), pot);
+            dc.DrawText("?", pot);
 
         }
         else {
@@ -3035,9 +3035,9 @@ void AMSHumidity::doRender(wxDC& dc)
             // percentage sign
             dc.SetFont(Label::Body_12);
             WxFontUtils::get_suitable_font_size(0.5 * size.GetHeight(), dc);
-            auto tsize2 = dc.GetMultiLineTextExtent(_L("%"));
+            auto tsize2 = dc.GetMultiLineTextExtent("%");
             pot.y = pot.y + ((tsize1.y - tsize2.y) / 2) + FromDIP(2);
-            dc.DrawText(_L("%"), pot);
+            dc.DrawText("%", pot);
 
             pot.x += tsize2.x;
         }
