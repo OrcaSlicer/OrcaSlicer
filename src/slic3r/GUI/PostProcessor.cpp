@@ -331,6 +331,14 @@ static void run_post_process_plugins(const ConfigOptionStrings& capabilities,
     execute_capabilities_from_refs<SlicingPipelinePluginCapability>(capabilities, plugins, PluginCapabilityType::SlicingPipeline, execute_fn);
 }
 
+void run_post_process_plugins(const std::string& gcode_path, const DynamicPrintConfig& config)
+{
+    const auto* slicing_pipeline_plugin = config.opt<ConfigOptionStrings>("slicing_pipeline_plugin");
+    if (slicing_pipeline_plugin == nullptr || slicing_pipeline_plugin->values.empty())
+        return;
+    run_post_process_plugins(*slicing_pipeline_plugin, config.opt<ConfigOptionStrings>("plugins"), gcode_path, "File", gcode_path, config);
+}
+
 // Run post-processing scripts ("post_process") and/or the slicing-pipeline plugins' psGCodePostProcess
 // step ("slicing_pipeline_plugin") if defined. Both run on the same working copy of the G-code (the
 // ".pp" temp when make_copy), so a

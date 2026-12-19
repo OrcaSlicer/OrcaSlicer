@@ -163,6 +163,10 @@ public:
     void set_shutting_down();
     bool is_shutting_down() const { return m_shutting_down.load(std::memory_order_acquire); }
 
+    // Set by the command-line slicer, where no one can answer a permission prompt. A load whose
+    // registration fails there is reported, but the package's saved enable state does not change.
+    void set_headless(bool headless) { m_headless.store(headless, std::memory_order_release); }
+
     void discover_plugins(bool async = false, bool clear = false);
     // Manually trigger a manifest-only rescan. Blocks until discovery is complete.
     void rescan_plugins();
@@ -470,6 +474,7 @@ private:
 
     std::string m_cloud_user_id;
     std::atomic<bool> m_shutting_down{false};
+    std::atomic<bool> m_headless{false};
 };
 
 // ── Async Script execution ──────────────────────────────────────────────────────────────────
@@ -540,6 +545,27 @@ private:
     std::unique_ptr<Impl> m_impl;
 };
 
+// The reference that a capability named in a preset dispatches through: its entry in the `plugins`
+// manifest, else the loaded capability of that name. The manifest is derived from the picker value
+// only when that value changes, so it can be stale or empty (e.g. derived before the plugin finished
+// loading) even though the capability is loaded now. `by_name` tells which of the two it was.
+inline std::optional<PluginCapabilityRef> resolve_configured_capability_ref(const std::string&         capability,
+                                                                            const ConfigOptionStrings* plugins,
+                                                                            PluginCapabilityType       type,
+                                                                            bool&                      by_name)
+{
+    by_name = false;
+    if (plugins != nullptr) {
+        for (const std::string& plugin_ref : plugins->values) {
+            auto parsed = Slic3r::parse_capability_ref(plugin_ref);
+            if (parsed && parsed->capability_name == capability)
+                return parsed;
+        }
+    }
+    by_name = true;
+    return PluginManager::instance().resolve_capability_ref(capability, type);
+}
+
 // Resolve each configured capability reference to a loaded capability of type T and run `execute`.
 template<typename T>
 void execute_capabilities_from_refs(const ConfigOptionStrings& capabilities,
@@ -563,25 +589,10 @@ void execute_capabilities_from_refs(const ConfigOptionStrings& capabilities,
         if (capability.empty())
             continue;
 
-        std::optional<PluginCapabilityRef> ref;
-        if (plugins != nullptr) {
-            for (const std::string& plugin_ref : plugins->values) {
-                auto parsed = Slic3r::parse_capability_ref(plugin_ref);
-                if (parsed && parsed->capability_name == capability) {
-                    ref = std::move(parsed);
-                    break;
-                }
-            }
-        }
-
-        // The manifest is derived from the picker value only when that value changes, so it can be
-        // stale or empty (e.g. derived before the plugin finished loading) even though the
-        // capability is loaded now. Resolve it by name instead of silently skipping the step.
-        if (!ref) {
-            ref = plugin_mgr.resolve_capability_ref(capability, type);
-            if (ref)
-                BOOST_LOG_TRIVIAL(warning) << tag << ": capability '" << capability << "' missing from the plugins manifest; resolved by name";
-        }
+        bool by_name = false;
+        const std::optional<PluginCapabilityRef> ref = resolve_configured_capability_ref(capability, plugins, type, by_name);
+        if (ref && by_name)
+            BOOST_LOG_TRIVIAL(warning) << tag << ": capability '" << capability << "' missing from the plugins manifest; resolved by name";
 
         if (!ref) {
             BOOST_LOG_TRIVIAL(warning) << tag << ": no plugin reference found for capability '" << capability << "'; skipping";

@@ -31,6 +31,24 @@ When the app runs with the MCP endpoint (see `tools/mcp/README.md` and
 `plugin.<plugin_key>.<operation>` calls an operation registered with `orca.register_operation`,
 and `tool_list` lists them.
 
+## Slicing from the command line
+
+The command-line slicer loads no plugins unless `--enable-plugins` is given, with `--datadir`. Then
+the enabled plugins in `{data_dir}/orca_plugins` load as in the GUI, and `--slice` runs the capabilities that
+`slicing_pipeline_plugin` names, `Step.psGCodePostProcess` included:
+
+```bash
+orca-slicer --datadir <dir> --enable-plugins --slice 0 --outputdir out part.3mf
+```
+
+No prompt can show, so a plugin has only the permissions saved in its sidecar. Grant them in the
+GUI first; a CI job can copy the plugin's folder, with its `.install_state.json`, from that data
+directory. A plugin whose request needs a prompt does not load, and it stays enabled for the GUI.
+The run ends non-zero when a named capability is not loaded, when a plugin returns `FatalError` or
+raises, and when `Step.psGCodePostProcess` returns `RecoverableError`.
+Without the flag, the run warns on stderr and in `result.json` for each named capability.
+`tests/cli/test_cli_enable_plugins.sh` is a working example.
+
 ## Iterating on host API code with `--run`
 
 `--run file.py` runs a *script* in the GUI session: `orca.host` and `orca.host.ui` work, but
