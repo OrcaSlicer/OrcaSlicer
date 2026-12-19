@@ -53,7 +53,9 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
        static wxString             GetNozzleTypeStr(NozzleType type);
 
    public:
-       bool     IsEmpty() const { return m_nozzle_id < 0; }
+       // Present when the printer reports the hotend and its "exist" bit is set, as in Bambu Studio.
+       bool     IsExist() const { return m_is_exist && m_nozzle_id > -1; }
+       bool     IsEmpty() const { return !IsExist(); }
 
        void     SetRack(const std::weak_ptr<DevNozzleRack>& rack) { m_nozzle_rack = rack; }
 
@@ -113,6 +115,7 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
 
    private:
        bool m_on_rack = false;
+       bool m_is_exist = true; // the hotend's bit in the "exist" mask; true when the printer sends no mask
 
        int   m_stat = 0;
        float m_wear = 0.0f;
