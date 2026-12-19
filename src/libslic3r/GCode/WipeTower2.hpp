@@ -297,6 +297,7 @@ private:
     bool            m_set_extruder_trimpot      = false;
     bool            m_adhesion                  = true;
     GCodeFlavor     m_gcode_flavor;
+    bool            m_use_firmware_retraction   = false;
 
     // Bed properties
     enum {

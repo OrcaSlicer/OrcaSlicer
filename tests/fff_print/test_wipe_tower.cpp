@@ -1852,6 +1852,7 @@ struct TowerCrossing
     double      return_z        = 0.; // Z of the next move in XY above the previous move in XY
     double      layer_z         = 0.; // Z of the object layer
     double      tower_z         = 0.; // Z of the previous move in XY
+    double      feedrate_after  = 0.; // F in effect at the next move in XY
     bool        resets_feedrate = false;
     bool        change_follows  = false;
 };
@@ -1899,7 +1900,8 @@ static std::vector<TowerCrossing> tower_crossings(const std::string &gcode, cons
             return;
         else if (line.dist_X(self) != 0.f || line.dist_Y(self) != 0.f) {
             if (is_pending && confirmed) {
-                pending.return_z = self.z() - pending.tower_z;
+                pending.return_z       = self.z() - pending.tower_z;
+                pending.feedrate_after = self.f();
                 crossings.push_back(pending);
             }
             is_pending = confirmed = false;
@@ -1947,9 +1949,14 @@ static bool retracts_for(const TowerCrossing &crossing) { return crossing.length
 
 TEST_CASE("A Type 2 tower retracts and lifts for its travel from the tool change to the layer finish", "[WipeTower][Regression]")
 {
-    const bool semm = GENERATE(false, true);
-    INFO((semm ? "single extruder MMU" : "toolchanger"));
-    const auto [out, footprint]                 = slice_with_tower_footprint({ cube(10) }, two_changes_per_layer_config(semm));
+    const bool semm     = GENERATE(false, true);
+    const bool firmware = GENERATE(false, true);
+    INFO((semm ? "single extruder MMU" : "toolchanger") << (firmware ? ", firmware retraction" : ""));
+    DynamicPrintConfig config = two_changes_per_layer_config(semm);
+    if (firmware)
+        // Firmware retraction retracts for a travel even with a retraction length of 0.
+        config.set_deserialize_strict({ { "use_firmware_retraction", true }, { "retraction_length", "0" } });
+    const auto [out, footprint]                 = slice_with_tower_footprint({ cube(10) }, config);
     const std::vector<TowerCrossing> crossings = tower_crossings(out, footprint);
     REQUIRE(std::count_if(crossings.begin(), crossings.end(), retracts_for) > 10);
     for (const TowerCrossing &crossing : crossings) {
@@ -1968,7 +1975,7 @@ TEST_CASE("A Type 2 tower retracts and lifts for its travel from the tool change
         CHECK_THAT(crossing.lift, Catch::Matchers::WithinAbs(0.4, 1e-3));
         CHECK_THAT(crossing.return_z, Catch::Matchers::WithinAbs(0., 1e-3));
         CHECK_THAT(crossing.unretracted, Catch::Matchers::WithinAbs(crossing.retracted, 1e-4));
-        CHECK(crossing.resets_feedrate);
+        CHECK_THAT(crossing.feedrate_after, Catch::Matchers::WithinAbs(7200., 1e-3));
     }
 }
 
