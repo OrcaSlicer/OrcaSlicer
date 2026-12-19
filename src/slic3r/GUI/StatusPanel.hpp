@@ -79,7 +79,7 @@ namespace GUI {
 // Previous definitions
 class MessageDialog;
 class wgtDeviceNozzleRack;
-class wgtDeviceH3CFilament;
+class wgtDeviceRackFilament;
 
 enum CameraRecordingStatus {
     RECORDING_NONE,
@@ -285,10 +285,10 @@ protected:
 };
 
 // a small self-drawn badge, ported from Studio's wgtCircleItem
-class H3CNozzleBadge : public wxPanel
+class RackNozzleBadge : public wxPanel
 {
 public:
-    explicit H3CNozzleBadge(wxWindow* parent);
+    explicit RackNozzleBadge(wxWindow* parent);
     void SetInfo(int number, const wxString& text);
     void Rescale();
 
@@ -532,7 +532,7 @@ protected:
     StaticBox*      m_fan_panel;
     StaticLine *    m_line_nozzle;
     TempInput*      m_tempCtrl_nozzle;
-    H3CNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // active hotend on a direct-connected rack
+    RackNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // active hotend on a direct-connected rack
     int             m_temp_nozzle_timeout{ 0 };
     TempInput*      m_tempCtrl_nozzle_deputy;
     int             m_temp_nozzle_deputy_timeout{ 0 };
@@ -578,7 +578,7 @@ protected:
 
     AMSControl*     m_ams_control;
     StaticBox*      m_ams_control_box;
-    wgtDeviceH3CFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
+    wgtDeviceRackFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
     bool            m_h3c_direct_rack{ false };
     wxPanel*        m_h3c_fila_btns{ nullptr };        // Load / Unload row under the Filament view
     Button*         m_h3c_btn_load{ nullptr };
