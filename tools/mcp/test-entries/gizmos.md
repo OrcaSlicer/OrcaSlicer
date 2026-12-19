@@ -304,17 +304,32 @@ the camera at `iso` and fitted to it.
 |---|---|---|---|
 | 0 | start | part 0 `mesh_volume` 8000 · part 1 1000, both type part | the object's `bbox` is x 90–115, y 90–115, z 0–25 |
 | 1 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked | as after 0 | |
-| 2 | `select_source_volume`, a click at `{object: 0, part: 0, spot: "front"}`, `select_tool_volume`, a click at `{object: 0, part: 1, spot: "top"}`, then `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` is as after 0, to 0.01: the union stays where the parts are, and mcut nudges the tool by up to 1e-4 of its size when the parts are not in general position, as these two are, here by about 0.001 mm in z; `gizmo()` none: with one part left the gizmo can no longer be open (`GLGizmoMeshBoolean::on_is_activable` asks for two), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
-| 3 | `undo` | as after 0 | the `bbox` as after 0 |
-| 4 | `redo` | as after 2 | |
-| 5 | a new project, then the same cube and part again, selected, the camera at `iso` | as after 0 | the `bbox` as after 0 |
-| 6 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::generate_new_volume`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
-| 7 | `undo` | as after 0 | the `bbox` as after 0 |
-| 8 | `redo` | as after 6 | |
-| 9 | a new project, the same cube and part, then `object_transform {object: 0, translate: [0, 0, -5], drop_to_bed: false}`, selected, the camera at `iso` | as after 0 | the object's `bbox` is x 90–115, y 90–115, z -5–20: it is sunk 5 mm into the bed |
-| 10 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked, the source and the tool picked as in 2, then `{imgui_name: "btn"}`, then idle | as after 2 | the `bbox` as after 9, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
-| 11 | as 9 | as after 0 | the `bbox` as after 9 |
-| 12 | as 6: an Intersection with "Delete input" left off | as after 6 | the `bbox` as after 6: the intersection and its tool are left 10 mm above the bed, so the object is no longer sinking, and it is put on the bed |
+| 2 | a click at `{object: 0, part: 0, spot: "front"}`, then at `{object: 0, part: 1, spot: "top"}`: Union's one list takes each part clicked | as after 0 | the panel's texts hold "Cube" and "Generic-Cube", the parts' names, in that order |
+| 3 | `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` as after 0, to 0.01 mm since MCUT shifts the cutter by a few micrometres before it cuts: the result is expressed in the source part's frame, so it does not move; `gizmo()` none: with one part left the selection is neither of the gizmo's modes (`GLGizmoMeshBoolean::target_for`), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
+| 4 | `undo` | as after 0 | the operation is one undo step |
+| 5 | `redo` | as after 3 | |
+| 6 | a new project, then the same cube and part again, selected, the camera at `iso` | as after 0 | the `bbox` as after 0 |
+| 7 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::apply_part_result`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
+| 8 | `undo` | as after 0 | the `bbox` as after 0 |
+| 9 | `redo` | as after 7 | |
+| 10 | a new project, the same cube and part, then `object_transform {object: 0, translate: [0, 0, -5], drop_to_bed: false}`, selected, the camera at `iso` | as after 0 | the object's `bbox` is x 90–115, y 90–115, z -5–20: it is sunk 5 mm into the bed |
+| 11 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | as after 3 | the `bbox` as after 10, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
+| 12 | as 10 | as after 0 | the `bbox` as after 10 |
+| 13 | as 7: an Intersection with "Delete input" left off | as after 7 | the `bbox` as after 7: the intersection and its tool are left 10 mm above the bed, so the object is no longer sinking, and it is put on the bed |
+
+**Scenario: Mesh Boolean on objects**
+
+A 20 mm cube A at (100, 100) and a 20 mm cube B at (110, 110), which share a 10 × 10 × 20 mm box; nothing selected,
+the camera at `iso` and fitted to them.
+
+| # | Step | Objects after | Also checked |
+|---|---|---|---|
+| 0 | start | A, B: one part each, `mesh_volume` 8000 | |
+| 1 | `part_boolean {objects: [0, 1]}` | as after 0 | reply `gizmo` "MeshBoolean", `objects` A and B; `gizmo()` MeshBoolean; `selected()` objects [0, 1] |
+| 2 | `{imgui: "Union", index: 0}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
+| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 1 | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
+| 4 | `undo` | as after 0 | the operation is one undo step |
+| 5 | `redo` | as after 3 | |
 
 **Scenario: brim ears**
 
@@ -573,9 +588,10 @@ negative text and the SVG parts there stand for the text part, the negative text
   `GLGizmoEmboss::draw_model_type` takes a snapshot and sets the part's type, then starts the job that moves the
   text inward, whose `update_volume` (`EmbossJob.cpp`) takes a snapshot of its own. The first undo takes back the
   move and leaves the part negative; the second takes back the type.
-- The union closes Mesh Boolean (Mesh Boolean, step 2): the app's own code, on `main`. The gizmo can be open only on
-  an object with more than one part (`GLGizmoMeshBoolean::on_is_activable`), and
-  `GLGizmosManager::refresh_on_off_state` closes it once the union leaves one, so no step closes it.
+- The union closes Mesh Boolean (step 3 of both its scenarios, and step 11 of the first): the app's own code. The gizmo can be open only on
+  an object with more than one part or on two objects or more (`GLGizmoMeshBoolean::target_for`), and
+  `GLGizmosManager::refresh_on_off_state` closes it once the union leaves one object of one part, so no step closes
+  it.
 - The SVG's file after reopening (SVG, step 7): the project keeps the SVG itself (`path_in_3mf`) and names the local
   file by its name alone, `star.svg`, since `to_xml` in `bbs_3mf.cpp` writes `filename()` unless full paths are
   exported: the app's own code, on `main`.
@@ -623,8 +639,11 @@ negative text and the SVG parts there stand for the text part, the negative text
   at an angle.
 - Cut: dowel and snap connectors, cutting by groove or contour, flipping or placing the halves, keeping one half,
   and the connector's size and depth, and so the lower half's height, which its connector part raises above the cut.
-- Simplify by error, Mesh Boolean's difference, its Delete input option turned on, and deleting or resizing brim
-  ears in the gizmo.
+- Simplify by error, Mesh Boolean's difference, its intersection on objects, putting an object made on objects on the
+  bed (a sunk source object, or a result left off the bed) and the auto-drop setting it takes, the Select buttons of
+  Difference's two lists and the Delete input option turned on, the Keep painting preference, removing a list entry with
+  its ✕ button, a Mesh Boolean refused on objects (on two plates, or a cut object), `part_boolean` with one entry in
+  `objects`, and deleting or resizing brim ears in the gizmo.
 - That Simplify is still working out its result when row 2 of its scenario closes it: the app decides when the
   calculation ends, and no tool reports it but `app_wait {for: "idle"}`, which waits for it to end. The row's checks
   hold whether it has ended or not.
