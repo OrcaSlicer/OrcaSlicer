@@ -17365,8 +17365,9 @@ msgstr "Questa impostazione influenzerà la velocità di stampa dei perimetri co
 msgid "Small perimeters threshold"
 msgstr "Soglia perimetri piccoli"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Imposta la soglia per la lunghezza dei perimetri piccoli. La soglia predefinita è 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Stabilisce quali pareti contano come perimetri piccoli. Un anello di parete chiuso viene stampato alla velocità \"Perimetri piccoli\" se non è più lungo della circonferenza di un cerchio di questo raggio (2π × questo valore). Ad esempio, 1 mm comprende anelli rotondi fino a 2 mm di diametro. Imposta a 0 per disattivare."
 
 # AI Translated
 msgid "Small support perimeters"

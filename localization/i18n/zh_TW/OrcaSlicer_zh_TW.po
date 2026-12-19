@@ -18154,8 +18154,8 @@ msgid "Small perimeters threshold"
 msgstr "微小部位周長臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "設定微小部位周長的臨界值。預設臨界值為 0mm。"
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "設定哪些牆視為微小部位。閉合牆環的長度不超過以此值為半徑之圓的圓周長（2π × 此值）時，會以「微小部位」速度列印。例如，1 mm 涵蓋直徑不超過 2 mm 的圓形牆環。設為 0 以停用。"
 
 # AI Translated
 msgid "Small support perimeters"

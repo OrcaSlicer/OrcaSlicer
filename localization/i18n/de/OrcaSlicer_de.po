@@ -17278,8 +17278,10 @@ msgstr "Diese separate Einstellung beeinflusst die Geschwindigkeit von Umfängen
 msgid "Small perimeters threshold"
 msgstr "Schwelle für kleine Strukturen"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Dies legt die Schwelle für eine kleine Umfangslänge fest. Der Standardwert für die Schwelle beträgt 0 mm."
+# AI Translated
+# Needs human review: The glossary renders Perimeter as "Umfang", but the catalog labels these settings "kleine/feine Strukturen"; check which reads better here.
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Legt fest, welche Wände als kleine Umfänge gelten. Eine geschlossene Wandschleife wird mit der Geschwindigkeit „Feine Strukturen“ gedruckt, wenn sie nicht länger ist als der Kreisumfang bei diesem Radius (2π × Wert). So erfasst 1 mm runde Schleifen bis 2 mm Durchmesser. Auf 0 setzen, um zu deaktivieren."
 
 # AI Translated
 msgid "Small support perimeters"
