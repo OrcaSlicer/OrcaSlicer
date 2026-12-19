@@ -458,8 +458,11 @@ bool ToolOrdering::insert_wipe_tower_extruder()
 static bool schedule_column_foundations(const Print &print, std::vector<LayerTools> &layers)
 {
     const auto &config = print.config();
-    if (!print.has_wipe_tower() || print.wipe_tower_type() != WipeTowerType::Type2 ||
-        config.single_extruder_multi_material.value || !has_extruder_layer_heights(config))
+    if (!print.has_wipe_tower() || !has_extruder_layer_heights(config) ||
+        config.single_extruder_multi_material.value || print.topology()->tools.size() < 2)
+        return false;
+    // Only the Type 2 generator builds separate columns at each tool's layer height.
+    if (print.wipe_tower_type() != WipeTowerType::Type2)
         return false;
 
     std::map<unsigned, size_t> last_use;

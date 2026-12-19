@@ -2265,7 +2265,8 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         if (const double height = extruder_layer_height_for_filament(m_config, filament + 1, 0.); !std::isfinite(height) || height < 0.)
             return {L("Extruder layer heights must be finite, non-negative values."), nullptr, "extruder_layer_height"};
     // Automatic grouping has not chosen physical tools yet, so their height overrides cannot be resolved.
-    if ((m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config)) && is_BBL_printer() && is_auto_filament_map_mode(m_config.filament_map_mode.value))
+    if ((m_range_layer_height_grid > 0. || has_extruder_layer_heights(m_config)) &&
+        filament_map_assigns_tools() && is_auto_filament_map_mode(m_config.filament_map_mode.value))
         return {L("Assign filaments to extruders manually before using per-extruder layer heights."), nullptr, "filament_map_mode"};
     if (std::any_of(m_objects.begin(), m_objects.end(), [](const PrintObject *object) { return has_extruder_layer_heights(*object); })) {
         if (m_config.spiral_mode)
@@ -2910,7 +2911,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
 		double min_nozzle_diameter = std::numeric_limits<double>::max();
 		double max_nozzle_diameter = 0;
 		for (unsigned int extruder_id : extruders) {
-			double dmr = nozzle_diameter_for_filament(m_config, extruder_id + 1, is_BBL_printer());
+			double dmr = nozzle_diameter_for_filament(m_config, extruder_id + 1, filament_map_assigns_tools());
 			min_nozzle_diameter = std::min(min_nozzle_diameter, dmr);
 			max_nozzle_diameter = std::max(max_nozzle_diameter, dmr);
 		}
@@ -3018,7 +3019,7 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
                     : object->config().support_filament-1;
                 first_layer_min_nozzle_diameter = (first_layer_extruder == size_t(-1)) ?
                     min_nozzle_diameter :
-                    nozzle_diameter_for_filament(m_config, first_layer_extruder + 1, is_BBL_printer());
+                    nozzle_diameter_for_filament(m_config, first_layer_extruder + 1, filament_map_assigns_tools());
             } else {
                 // if we don't have raft layers, any nozzle diameter is potentially used in first layer
                 first_layer_min_nozzle_diameter = min_nozzle_diameter;
