@@ -1,0 +1,21 @@
+{
+	"type": "process",
+	"name": "0.14mm Standard @Sovol M1D 0.2 nozzle",
+	"inherits": "fdm_process_sovol_m1d_0.2",
+	"from": "system",
+	"setting_id": "3jRRQ7Yv2aMvoO2t",
+	"instantiation": "true",
+	"default_acceleration": "6000",
+	"outer_wall_speed": "120",
+	"sparse_infill_pattern": "grid",
+	"outer_wall_acceleration": "5000",
+	"bridge_acceleration": "50%",
+	"layer_height": "0.14",
+	"overhang_1_4_speed": "0",
+	"overhang_2_4_speed": "30",
+	"overhang_3_4_speed": "20",
+	"overhang_4_4_speed": "10",
+	"prime_volume": "32",
+	"seam_gap": "10%",
+	"top_bottom_infill_wall_overlap": "25%"
+}

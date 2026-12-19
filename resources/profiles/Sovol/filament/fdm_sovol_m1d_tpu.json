@@ -1,0 +1,85 @@
+{
+	"type": "filament",
+	"name": "fdm_sovol_m1d_tpu",
+	"inherits": "fdm_filament_tpu",
+	"from": "system",
+	"instantiation": "false",
+	"enable_pressure_advance": [
+		"0"
+	],
+	"pressure_advance": [
+		"0.035"
+	],
+	"nozzle_temperature_range_low": [
+		"200"
+	],
+	"nozzle_temperature_range_high": [
+		"240"
+	],
+	"eng_plate_temp": [
+		"55"
+	],
+	"eng_plate_temp_initial_layer": [
+		"55"
+	],
+	"hot_plate_temp": [
+		"55"
+	],
+	"hot_plate_temp_initial_layer": [
+		"55"
+	],
+	"textured_plate_temp": [
+		"55"
+	],
+	"textured_plate_temp_initial_layer": [
+		"55"
+	],
+	"fan_min_speed": [
+		"100"
+	],
+	"fan_max_speed": [
+		"100"
+	],
+	"fan_cooling_layer_time": [
+		"100"
+	],
+	"full_fan_speed_layer": [
+		"3"
+	],
+	"slow_down_layer_time": [
+		"12"
+	],
+	"slow_down_min_speed": [
+		"5"
+	],
+	"overhang_fan_speed": [
+		"100"
+	],
+	"overhang_fan_threshold": [
+		"95%"
+	],
+	"temperature_vitrification": [
+		"60"
+	],
+	"activate_air_filtration": [
+		"0"
+	],
+	"filament_retraction_length": [
+		"nil"
+	],
+	"during_print_exhaust_fan_speed": [
+		"70"
+	],
+	"complete_print_exhaust_fan_speed": [
+		"0"
+	],
+	"filament_wipe": [
+		"nil"
+	],
+	"filament_wipe_distance": [
+		"nil"
+	],
+	"filament_retract_before_wipe": [
+		"nil"
+	]
+}
