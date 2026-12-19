@@ -430,6 +430,10 @@ DynamicPrintConfig PresetBundle::construct_full_config(
     if (filament_maps.size() != num_filaments) {
         filament_maps.resize(num_filaments, 1);
     }
+
+    // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
+    // picks the extruder values of each filament.
+    apply_lane_feeds(out, filament_maps);
     if (filament_volume_maps.size() != num_filaments) {
         filament_volume_maps.resize(num_filaments, nvtStandard);
     }
@@ -5883,6 +5887,10 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     else {
         assert(filament_maps.size() == num_filaments);
     }
+
+    // A printer whose lanes each feed a fixed toolhead overrides the plate's filament map with that wiring, which then
+    // picks the extruder values of each filament.
+    apply_lane_feeds(out, filament_maps);
     if (filament_volume_maps.size() != num_filaments) {
         filament_volume_maps.resize(num_filaments, nvtStandard);
     }

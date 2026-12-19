@@ -24,6 +24,7 @@
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
 #include "GCode/ToolOrdering.hpp"
+#include "LaneLayout.hpp"
 #include "GCode/WipeTower.hpp"
 #include "GCode/WipeTower2.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -1327,6 +1328,8 @@ public:
     size_t                      num_print_regions() const throw() { return m_print_regions.size(); }
     const PrintRegion&          get_print_region(size_t idx) const  { return *m_print_regions[idx]; }
     const ToolOrdering&         get_tool_ordering() const { return m_wipe_tower_data.tool_ordering; }
+    // The lane layout advice of the sliced print (see LaneLayout.hpp); set once the tool ordering is final.
+    const std::optional<LaneLayoutAdvice>& lane_layout_advice() const { return m_lane_layout_advice; }
 
     //BBS: plate's origin related functions
     void set_plate_origin(Vec3d origin) { m_origin = origin; }
@@ -1398,7 +1401,8 @@ public:
     }
     // Whether a printer agent reported the printer's capabilities.
     bool reports_capabilities() const { return m_reports_capabilities.load(); }
-    // Whether the printer reports that it takes a filament_mapping when a print starts.
+    // Whether the printer reports that it takes a filament_mapping when a print starts, or has a lane_feeds, whose
+    // wiring is its filament_map.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
     bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
@@ -1644,6 +1648,7 @@ private:
     // Following section will be consumed by the GCodeGenerator.
     ToolOrdering 							m_tool_ordering;
     WipeTowerData                           m_wipe_tower_data {m_tool_ordering};
+    std::optional<LaneLayoutAdvice>         m_lane_layout_advice;
 
     // Estimated print time, filament consumed.
     PrintStatistics                         m_print_statistics;

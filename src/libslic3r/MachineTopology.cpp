@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <map>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
@@ -48,6 +50,19 @@ static int nozzle_positions(const PrintConfig &config, size_t tool)
     return positions[tool];
 }
 
+MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds)
+{
+    MachineTopology::MaterialUnit unit;
+    unit.lane_count = int(lane_feeds.size());
+    for (const int tool : lane_feeds)
+        if (tool >= 0)
+            unit.feeds.push_back(tool);
+    std::sort(unit.feeds.begin(), unit.feeds.end());
+    unit.feeds.erase(std::unique(unit.feeds.begin(), unit.feeds.end()), unit.feeds.end());
+    unit.lane_feeds = std::move(lane_feeds);
+    return unit;
+}
+
 MachineTopology describe_topology(const PrintConfig &config, bool has_filament_switcher, const ReportedCapabilities *reported)
 {
     MachineTopology t;
@@ -69,6 +84,12 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 
     if (reported != nullptr) {
         t.material_units = reported->material_units;
+    } else if (const std::vector<int> toolheads = configured_lane_feeds(config); !toolheads.empty()) {
+        // lane_feeds describes one unit whose lanes go to the listed toolheads, 1-based in the setting.
+        std::vector<int> lane_feeds;
+        for (const int toolhead : toolheads)
+            lane_feeds.push_back(toolhead - 1);
+        t.material_units.push_back(lane_fed_unit(std::move(lane_feeds)));
     } else {
         // extruder_ams_count lists each tool's AMS units as lanes#units.
         const std::vector<std::map<int, int>> ams_units = get_extruder_ams_count(config.extruder_ams_count.values);
@@ -100,7 +121,36 @@ bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool v
     PrintConfig config;
     config.apply(printer_config, true);
     // The filament switcher changes only the material units, which the predicate does not read.
-    return filament_map_assigns_tools(describe_topology(config, false), vendor_groups_filaments, takes_filament_mapping);
+    return filament_map_assigns_tools(describe_topology(config, false), vendor_groups_filaments,
+                                      takes_filament_mapping || !configured_lane_feeds(config).empty());
+}
+
+std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+{
+    std::vector<int> toolheads;
+    for (const MachineTopology::MaterialUnit &unit : material_units)
+        for (int lane = 0; lane < unit.lane_count; ++lane) {
+            int tool = -1;
+            if (!unit.lane_feeds.empty())
+                tool = size_t(lane) < unit.lane_feeds.size() ? unit.lane_feeds[size_t(lane)] : -1;
+            else if (unit.feeds.size() == 1)
+                tool = unit.feeds.front();
+            if (tool < 0 || tool >= tool_count)
+                return {};
+            toolheads.push_back(tool + 1);
+        }
+    return toolheads;
+}
+
+std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)
+{
+    std::string text;
+    for (const int toolhead : toolheads_of_lanes(material_units, tool_count)) {
+        if (!text.empty())
+            text += ',';
+        text += std::to_string(toolhead);
+    }
+    return text;
 }
 
 NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id)

@@ -2,6 +2,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 
+#include <string>
 #include <vector>
 
 namespace Slic3r {
@@ -79,8 +80,13 @@ struct ReportedCapabilities
     }
 };
 
+// A unit whose lanes go to the tools lane_feeds lists, one per lane; its feeds holds each listed tool once, leaving out
+// a negative entry, which marks a lane with no known tool.
+MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds);
+
 // Describes the printer that config configures, with has_filament_switcher from the project setting of that name.
-// The units come from reported when there is a report, and from extruder_ams_count otherwise.
+// The units come from reported when there is a report, otherwise from lane_feeds as one unit, and from
+// extruder_ams_count when lane_feeds is not set.
 MachineTopology describe_topology(const PrintConfig &config, bool has_filament_switcher, const ReportedCapabilities *reported = nullptr);
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
@@ -89,8 +95,16 @@ MachineTopology describe_topology(const PrintConfig &config, bool has_filament_s
 // print starts.
 bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
 
-// The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
+// The same for a printer config no Print has applied yet, such as the printer selected in the GUI. A configured
+// lane_feeds counts as taking a filament_mapping, as in Print::takes_filament_mapping().
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping);
+
+// The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the
+// tool_count tools.
+std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
+
+// toolheads_of_lanes() as the lane_feeds text, for the units a printer reports.
+std::string lane_feeds_text(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count);
 
 // The diameter and flow type of a nozzle.
 struct NozzleKind

@@ -210,6 +210,77 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
+{
+    std::vector<int> toolheads;
+    size_t           entry_begin = 0;
+    while (entry_begin <= text.size()) {
+        size_t entry_end = text.find(',', entry_begin);
+        if (entry_end == std::string::npos)
+            entry_end = text.size();
+        std::string entry = text.substr(entry_begin, entry_end - entry_begin);
+        entry.erase(0, entry.find_first_not_of(" \t\r\n"));
+        entry.erase(entry.find_last_not_of(" \t\r\n") + 1);
+        // A blank text has no entries; a blank entry between commas is malformed.
+        if (entry.empty())
+            return {};
+        if (entry.size() > 9 || !std::all_of(entry.begin(), entry.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+            return {};
+        const int toolhead = std::atoi(entry.c_str());
+        if (toolhead < 1 || toolhead > toolhead_count)
+            return {};
+        toolheads.push_back(toolhead);
+        entry_begin = entry_end + 1;
+    }
+    return toolheads;
+}
+
+std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices)
+{
+    std::map<int, std::vector<size_t>> filaments_of_toolhead;
+    for (const size_t filament : filament_indices)
+        if (filament < toolheads.size())
+            filaments_of_toolhead[toolheads[filament]].push_back(filament);
+    for (auto it = filaments_of_toolhead.begin(); it != filaments_of_toolhead.end();)
+        it = it->second.size() < 2 ? filaments_of_toolhead.erase(it) : std::next(it);
+    return filaments_of_toolhead;
+}
+
+std::vector<int> configured_lane_feeds(const ConfigBase &config)
+{
+    const auto *map_text        = dynamic_cast<const ConfigOptionString*>(config.option("lane_feeds"));
+    const auto *nozzle_diameter = dynamic_cast<const ConfigOptionFloats*>(config.option("nozzle_diameter"));
+    const auto *single_extruder = dynamic_cast<const ConfigOptionBool*>(config.option("single_extruder_multi_material"));
+    if (map_text == nullptr || nozzle_diameter == nullptr || nozzle_diameter->values.size() < 2 ||
+        (single_extruder != nullptr && single_extruder->value))
+        return {};
+    return parse_lane_feeds(map_text->value, int(nozzle_diameter->values.size()));
+}
+
+bool apply_lane_feeds(DynamicPrintConfig &config)
+{
+    const auto      *filament_diameter = config.option<ConfigOptionFloats>("filament_diameter");
+    const auto      *filament_map_opt  = config.option<ConfigOptionInts>("filament_map");
+    std::vector<int> filament_map      = filament_map_opt ? filament_map_opt->values : std::vector<int>();
+    filament_map.resize(filament_diameter ? filament_diameter->values.size() : 0, 1);
+    if (!apply_lane_feeds(config, filament_map))
+        return false;
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::move(filament_map);
+    return true;
+}
+
+bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map)
+{
+    const std::vector<int> toolheads = configured_lane_feeds(config);
+    if (toolheads.empty())
+        return false;
+
+    for (size_t slot = 0; slot < std::min(toolheads.size(), filament_map.size()); ++slot)
+        filament_map[slot] = toolheads[slot];
+    config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmManual));
+    return true;
+}
+
 bool filament_printable_on_extruder(int printable, int extruder_id)
 {
     if (extruder_id < 0 || extruder_id >= 32)
@@ -7926,6 +7997,18 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("lane_feeds", coString);
+    def->label = L("Toolhead each lane feeds");
+    def->tooltip = L("For a multi-toolhead printer where a filament switcher (MMU, AFC) feeds a toolhead from more than one lane. "
+                     "List the toolhead each lane feeds, in tool number order, separated by commas. "
+                     "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
+                     "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
+                     "Filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
+                     "Flushing volumes are then used when a toolhead changes filament. "
+                     "Leave empty when every toolhead has one lane.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers.
     // Every key in this group is read at slice time from m_config, and the two per-plate process
     // keys (imex_parallel_mode, imex_head_filament_map) round-trip through the 3MF's
@@ -8183,6 +8266,19 @@ void PrintConfigDef::init_fff_params()
         "to the first layer, which is printed slowly and hot for adhesion.\n"
         "Enable this only if you need the exact same tool sequence on every layer, including the first, at "
         "the cost of that adhesion optimization."
+    );
+    def->mode = comExpert;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("toolchange_cyclic_reduce_purge", coBool);
+    def->label = L("Optimize tool ordering for reduced purge");
+    def->category = L("Advanced");
+    def->tooltip = L(
+        "With cyclic ordering on a printer whose toolheads are fed from several lanes, the toolheads still print "
+        "in the same order on every layer, but a toolhead that prints several of its filaments on a layer starts "
+        "with the one it already holds. This halves the lane swaps and the purge of that toolhead.\n"
+        "Its filaments then no longer print at the same point of every layer, which can show as banding on those "
+        "filaments only."
     );
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionBool(false));

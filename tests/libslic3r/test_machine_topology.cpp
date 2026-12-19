@@ -289,3 +289,84 @@ TEST_CASE("A lane-to-toolhead list such as 1,1,2,3,4 is one unit with a feed per
     CHECK(filament_map_assigns_tools(t, false, reported.takes_filament_mapping));
     CHECK(reported_tool_capacities(t) == std::vector<int>{3, 2, 2, 2});
 }
+
+namespace {
+
+// The U1 with AFC lanes 1 and 2 on its first toolhead and lanes 3 to 5 on the others; lane_feeds applies only without
+// single extruder multi-material, which is on by default.
+PrintConfig u1_lane_feeds_config()
+{
+    PrintConfig config = u1_config();
+    config.set_deserialize_strict("single_extruder_multi_material", "0");
+    config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    return config;
+}
+
+} // namespace
+
+TEST_CASE("lane_feeds such as 1,1,2,3,4 describes the unit a printer reports for that wiring", "[MachineTopology]")
+{
+    const PrintConfig config = u1_lane_feeds_config();
+    const MachineTopology t = describe_topology(config, false);
+
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units.front() == MachineTopology::MaterialUnit{5, {0, 1, 2, 3}, {0, 0, 1, 2, 3}});
+    CHECK(t.own_lanes(0) == 2);
+    CHECK(t.own_lanes(3) == 1);
+    // Nothing reports, so the grouping counts the lanes of each toolhead.
+    CHECK(bambu_tool_capacities(t, false, 5) == std::vector<int>{2, 1, 1, 1});
+}
+
+TEST_CASE("A reported unit wins over lane_feeds, and an unusable lane_feeds adds no unit", "[MachineTopology]")
+{
+    PrintConfig config = u1_lane_feeds_config();
+    ReportedCapabilities reported;
+    reported.material_units.push_back({6, {0, 1, 2, 3}, {0, 0, 1, 1, 2, 3}});
+    CHECK(describe_topology(config, false, &reported).material_units == reported.material_units);
+
+    // A toolhead the printer does not have, and a single extruder multi-material printer.
+    config.set_deserialize_strict("lane_feeds", "1,1,2,3,5");
+    CHECK(describe_topology(config, false).material_units.empty());
+    config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    config.set_deserialize_strict("single_extruder_multi_material", "1");
+    CHECK(describe_topology(config, false).material_units.empty());
+}
+
+TEST_CASE("lane_feeds in a printer config that no print has applied makes filament_map assign the tools", "[MachineTopology]")
+{
+    DynamicPrintConfig toolchanger;
+    toolchanger.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2,3,4"}});
+    CHECK(filament_map_assigns_tools(toolchanger, false, false));
+
+    toolchanger.set_deserialize_strict("lane_feeds", "");
+    CHECK_FALSE(filament_map_assigns_tools(toolchanger, false, false));
+}
+
+TEST_CASE("lane_feeds_text writes the units a printer reports as the lane_feeds setting", "[MachineTopology]")
+{
+    CHECK(lane_feeds_text({lane_fed_unit({0, 0, 1, 2, 3})}, 4) == "1,1,2,3,4");
+    // A unit that feeds one tool gives that tool to each of its lanes.
+    CHECK(lane_feeds_text({{2, {1}, {}}, lane_fed_unit({0, 3})}, 4) == "2,2,1,4");
+
+    // A lane with no known tool, a tool the printer does not have, or a unit behind a switch.
+    CHECK(lane_feeds_text({lane_fed_unit({0, -1, 1})}, 4).empty());
+    CHECK(lane_feeds_text({lane_fed_unit({0, 0, 4})}, 4).empty());
+    CHECK(lane_feeds_text({{4, {0, 1}, {}}}, 4).empty());
+}
+
+TEST_CASE("toolheads_of_lanes gives the 1-based toolhead of every lane", "[MachineTopology]")
+{
+    // The U1's lane_feeds comes back from the unit it describes.
+    const PrintConfig config = u1_lane_feeds_config();
+    CHECK(toolheads_of_lanes(describe_topology(config, false).material_units, 4) == configured_lane_feeds(config));
+    CHECK(toolheads_of_lanes({lane_fed_unit({0, 0, 1, 2, 3})}, 4) == std::vector<int>{1, 1, 2, 3, 4});
+    // A unit without a tool per lane gives its one tool to each lane, and a unit behind a switch gives none.
+    CHECK(toolheads_of_lanes({{2, {1}, {}}}, 4) == std::vector<int>{2, 2});
+    CHECK(toolheads_of_lanes({{4, {0, 1}, {}}}, 4).empty());
+    CHECK(toolheads_of_lanes({}, 4).empty());
+}
+
+TEST_CASE("A lane-fed unit lists each tool its lanes feed once", "[MachineTopology]")
+{
+    CHECK(lane_fed_unit({2, 0, 0, -1}) == MachineTopology::MaterialUnit{4, {0, 2}, {2, 0, 0, -1}});
+}

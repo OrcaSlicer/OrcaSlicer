@@ -182,6 +182,8 @@ class Sidebar : public wxPanel
     SyncAmsInfoDialog*                      m_sync_dlg{nullptr};
 
     void update_sync_ams_btn_enable(wxUpdateUIEvent &e);
+    // Fills the printer setting "Toolhead each lane feeds" from what the printer reported with its lanes.
+    void update_lane_feeds_from_printer();
 
 public:
     enum DockingState

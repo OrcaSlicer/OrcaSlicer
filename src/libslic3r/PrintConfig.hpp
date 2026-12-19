@@ -1970,6 +1970,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString,              machine_start_gcode))
     ((ConfigOptionStrings,             filament_start_gcode))
     ((ConfigOptionBool,                single_extruder_multi_material))
+    ((ConfigOptionString,              lane_feeds))
     ((ConfigOptionBool,                manual_filament_change))
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers
     ((ConfigOptionBool,                is_imex))
@@ -1988,6 +1989,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<ToolChangeOrderingType>, toolchange_ordering))
     ((ConfigOptionString,              toolchange_cyclic_order))
     ((ConfigOptionBool,                toolchange_cyclic_first_layer))
+    ((ConfigOptionBool,                toolchange_cyclic_reduce_purge))
     ((ConfigOptionBool,                wipe_tower_no_sparse_layers))
     ((ConfigOptionBool,                wipe_tower_sparse_layers_combination))
     ((ConfigOptionString,              change_filament_gcode))
@@ -3000,6 +3002,22 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+
+// lane_feeds lists the toolhead (1-based) each lane of a filament switcher feeds, in tool number
+// order, on a multi-toolhead printer whose toolheads can be fed from more than one lane, e.g. "1,1,2,3,4".
+// Filament N prints from lane N, so the list also gives the toolhead of every filament.
+// Empty when the text is blank or an entry is not an integer in 1..toolhead_count.
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
+// Of the filaments filament_indices, the ones each 1-based toolhead of the parsed list feeds, for the
+// toolheads that feed more than one. Only such filaments are ever flushed into each other.
+std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
+// The parsed lane_feeds when it applies: more than one nozzle and not single extruder multi material.
+std::vector<int> configured_lane_feeds(const ConfigBase &config);
+// Writes the configured lane_feeds of config into filament_map (slots past the list keep their value) and selects
+// the manual filament map mode in config, as the lanes fix the toolhead of each filament. Returns whether it did.
+bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map);
+// The same for the filament_map of config, sized to its filaments.
+bool apply_lane_feeds(DynamicPrintConfig &config);
 
 } // namespace Slic3r
 
