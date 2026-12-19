@@ -53,6 +53,22 @@ namespace Slic3r
             bool operator<(const MachineFilamentInfo& other) const;
         };
 
+        // A filament the printer reports in a rack nozzle (Bambu Studio 2.9.2): its nozzle's group id, which is the
+        // hotend's rack address, and the slot's filament preset id.
+        struct NozzleLoadedFilamentInfo : public FilamentInfo
+        {
+            int         nozzle_id = -1;
+            std::string filament_id;
+            bool        valid = false;
+
+            bool operator==(const NozzleLoadedFilamentInfo& other) const
+            {
+                return nozzle_id == other.nozzle_id && filament_id == other.filament_id && valid == other.valid &&
+                       color == other.color && type == other.type && is_support == other.is_support &&
+                       usage_type == other.usage_type && diameter == other.diameter;
+            }
+        };
+
 
         class FilamentGroupException: public std::exception {
         public:

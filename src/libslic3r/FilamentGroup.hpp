@@ -101,6 +101,8 @@ namespace Slic3r
         struct MachineInfo {
             std::vector<int> max_group_size;
             std::vector<std::vector<FilamentGroupUtils::MachineFilamentInfo>> machine_filament_info;
+            // The filament the printer reports in each rack nozzle, by nozzle group id (Auto For Match on a rack).
+            std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> nozzle_loaded_filaments;
             std::vector<bool> prefer_non_model_filament;
             int master_extruder_id;
         } machine_info;
@@ -118,6 +120,9 @@ namespace Slic3r
             std::map<int, std::vector<int>> extruder_nozzle_list;
             std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
             std::unordered_map<int, int> nozzle_status;
+            // How many filaments each nozzle group can hold: the AMS-fed nozzle of a rack its AMS slots and the
+            // external spool, every other nozzle one. Filled for Auto For Match on a rack only; empty means one each.
+            std::vector<int> per_nozzle_capacity;
         } nozzle_info;
     };
 
@@ -208,6 +213,10 @@ namespace Slic3r
     std::vector<int> calc_filament_group_for_manual_multi_nozzle(const std::vector<int>& filament_map_manual,const FilamentGroupContext& ctx);
 
     std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx);
+
+    bool has_installed_loaded_nozzle(const FilamentGroupContext& ctx);
+
+    std::vector<int> calc_filament_group_for_nozzle_match(FilamentGroupContext &ctx);
 
     struct FilamentPlanRes
     {
