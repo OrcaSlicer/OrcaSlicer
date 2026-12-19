@@ -9508,6 +9508,25 @@ void GLCanvas3D::_rectangular_selection_picking_pass()
                     idxs.insert(volume_id);
             }
 #endif // USE_PARALLEL
+
+            // Orca: The colors show only the frontmost volume at each pixel. Draw the other volumes
+            // without the depth test, to select the ones hidden behind too.
+            if (!idxs.empty()) {
+                // without a framebuffer, the viewport is the whole canvas
+                glsafe(::glEnable(GL_SCISSOR_TEST));
+                glsafe(::glScissor(left, top, width, height));
+                glsafe(::glDisable(GL_DEPTH_TEST));
+                glsafe(::glDepthMask(GL_FALSE));
+                glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+
+                _render_volumes_for_picking(*camera, &idxs);
+
+                glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+                glsafe(::glDepthMask(GL_TRUE));
+                glsafe(::glEnable(GL_DEPTH_TEST));
+                glsafe(::glDisable(GL_SCISSOR_TEST));
+            }
+
             if (camera != &main_camera)
                 main_camera.apply_viewport();
 
@@ -11441,7 +11460,7 @@ void GLCanvas3D::_render_style_editor()
     ImGui::End();
 }
 
-void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
+void GLCanvas3D::_render_volumes_for_picking(const Camera& camera, std::set<int>* found_idxs) const
 {
     GLShaderProgram* shader = wxGetApp().get_shader("flat_clip");
     if (shader == nullptr)
@@ -11449,6 +11468,10 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
 
     // do not cull backfaces to show broken geometry, if any
     glsafe(::glDisable(GL_CULL_FACE));
+
+    // Orca: With found_idxs, only the volumes missing from it are drawn, and the ones that got any
+    // pixel are added to it.
+    std::vector<std::pair<int, GLuint>> queries;
 
     const Transform3d& view_matrix = camera.get_view_matrix();
     for (size_t type = 0; type < 2; ++ type) {
@@ -11461,6 +11484,14 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
                 //BBS: remove the bed picking logic
                 const unsigned int id = volume.second.first;
                 //const unsigned int id = 1 + volume.second.first;
+                if (found_idxs != nullptr) {
+                    // the wipe tower can not be selected together with objects
+                    if (volume.first->is_wipe_tower || found_idxs->count((int)id) > 0)
+                        continue;
+                    queries.emplace_back((int)id, 0);
+                    glsafe(::glGenQueries(1, &queries.back().second));
+                    glsafe(::glBeginQuery(GL_SAMPLES_PASSED, queries.back().second));
+                }
                 volume.first->model.set_color(picking_decode(id));
                 shader->start_using();
                 shader->set_uniform("view_model_matrix", view_matrix * volume.first->world_matrix());
@@ -11472,8 +11503,18 @@ void GLCanvas3D::_render_volumes_for_picking(const Camera& camera) const
                 volume.first->render();
                 volume.first->picking = false;
                 shader->stop_using();
+                if (found_idxs != nullptr)
+                    glsafe(::glEndQuery(GL_SAMPLES_PASSED));
 	        }
 	}
+
+    for (const std::pair<int, GLuint>& query : queries) {
+        GLuint samples = 0;
+        glsafe(::glGetQueryObjectuiv(query.second, GL_QUERY_RESULT, &samples));
+        if (samples > 0)
+            found_idxs->insert(query.first);
+        glsafe(::glDeleteQueries(1, &query.second));
+    }
 
     glsafe(::glEnable(GL_CULL_FACE));
 }
