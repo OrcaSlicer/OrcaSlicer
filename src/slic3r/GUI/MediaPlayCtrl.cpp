@@ -85,7 +85,7 @@ static std::map<int, std::string> error_messages = {
 namespace Slic3r {
 namespace GUI {
 
-MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const wxPoint &pos, const wxSize &size)
+MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxWindow *status_page, wxMediaCtrl3 *media_ctrl, const wxPoint &pos, const wxSize &size)
     : wxPanel(parent, wxID_ANY, pos, size)
     , m_media_ctrl(media_ctrl)
     , m_active_media_controller(media_ctrl)
@@ -174,8 +174,8 @@ MediaPlayCtrl::MediaPlayCtrl(wxWindow *parent, wxMediaCtrl3 *media_ctrl, const w
 //    m_next_retry = wxDateTime::Now();
 //#endif
 
-    parent->Bind(wxEVT_SHOW, &MediaPlayCtrl::on_show_hide, this);
-    parent->GetParent()->GetParent()->Bind(wxEVT_SHOW, &MediaPlayCtrl::on_show_hide, this);
+    status_page->Bind(wxEVT_SHOW, &MediaPlayCtrl::on_show_hide, this);
+    status_page->GetParent()->GetParent()->Bind(wxEVT_SHOW, &MediaPlayCtrl::on_show_hide, this);
 
     m_lan_user = "bblp";
     m_lan_passwd = "bblp";
