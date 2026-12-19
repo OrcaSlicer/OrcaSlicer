@@ -18096,8 +18096,9 @@ msgstr "Cài đặt riêng biệt này sẽ ảnh hưởng đến tốc độ c�
 msgid "Small perimeters threshold"
 msgstr "Ngưỡng chu vi nhỏ"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Điều này đặt ngưỡng cho độ dài chu vi nhỏ. Ngưỡng mặc định là 0mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Xác định thành nào được coi là chu vi nhỏ. Một vòng thành khép kín được in với tốc độ \"Chu vi nhỏ\" khi nó không dài hơn chu vi của đường tròn có bán kính này (2π × giá trị này). Ví dụ, 1 mm bao gồm các vòng tròn có đường kính đến 2 mm. Đặt 0 để tắt."
 
 # AI Translated
 msgid "Small support perimeters"

@@ -17589,8 +17589,9 @@ msgstr "Toto samostatné nastavení ovlivní rychlost obvodů s poloměrem <= sm
 msgid "Small perimeters threshold"
 msgstr "Práh malých obvodů"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Tímto se nastavuje práh délky malého obvodu. Výchozí práh je 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Určuje, které stěny se považují za malé obvody. Uzavřená smyčka stěny se tiskne rychlostí „Malé obvody“, pokud není delší než kružnice o tomto poloměru (2π × tato hodnota). Například 1 mm zahrnuje kruhové smyčky o průměru do 2 mm. Nastavte na 0 pro vypnutí."
 
 # AI Translated
 msgid "Small support perimeters"
