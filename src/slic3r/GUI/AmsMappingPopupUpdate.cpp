@@ -473,11 +473,7 @@ void AmsMapingPopup::update_title(MachineObject* obj)
     size_t nozzle_nums = full_config.option<ConfigOptionFloatsNullable>("nozzle_diameter")->values.size();
     if (nozzle_nums > 1) {
         m_split_line_panel->Show();
-        // Only a printer with two nozzles has a left and a right one.
-        if (nozzle_nums > 2 || m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
-            m_title_text->SetLabelText(_L("Please select the filament."));
-            return;
-        } else if (m_show_type == ShowType::LEFT) {
+        if (m_show_type == ShowType::LEFT) {
             wxString nozzle_name = obj ? _L(DevPrinterConfigUtil::get_toolhead_display_name(
                 obj->printer_type, DEPUTY_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)) : _L("left nozzle");
             m_title_text->SetLabelText(wxString::Format(_L("Please select the filament installed on the %s."), nozzle_name));
@@ -486,6 +482,9 @@ void AmsMapingPopup::update_title(MachineObject* obj)
             wxString nozzle_name = obj ? _L(DevPrinterConfigUtil::get_toolhead_display_name(
                 obj->printer_type, MAIN_EXTRUDER_ID, ToolHeadComponent::Nozzle, ToolHeadNameCase::LowerCase)) : _L("right nozzle");
             m_title_text->SetLabelText(wxString::Format(_L("Please select the filament installed on the %s."), nozzle_name));
+            return;
+        } else if (m_show_type == ShowType::LEFT_AND_RIGHT_DYNAMIC) {
+            m_title_text->SetLabelText(_L("Please select the filament."));
             return;
         }
     } else if (nozzle_nums == 1) {
