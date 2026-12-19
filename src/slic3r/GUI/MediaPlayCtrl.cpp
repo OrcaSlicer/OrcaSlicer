@@ -406,6 +406,10 @@ void MediaPlayCtrl::Play()
 
     auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
     const bool is_bbl = (printer_agent ? printer_agent->get_agent_info().id : "") == BBL_PRINTER_AGENT_ID;
+    const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
+    m_media_ctrl->SetOrientation(orientation);
+    if (auto *web_ctrl = dynamic_cast<WebMediaController *>(m_web_ctrl))
+        web_ctrl->set_orientation(orientation);
 
     if (!is_bbl) {
         const bool is_webrtc = mode == CameraStreamMode::webrtc;
@@ -444,6 +448,22 @@ void MediaPlayCtrl::Play()
         } else if (is_snapshot) {
             m_last_state = wxMEDIASTATE_PLAYING;
             SetStatus(_L("Playing..."), false);
+        }
+
+        // Some printers serve their stream only once asked to start it. Bambu Lab printers never get here. The request
+        // goes ahead of the stream's load on the media thread, so a slow printer does not hold up the UI.
+        if (!is_webrtc && printer_agent) {
+            boost::unique_lock lock(m_mutex);
+            m_tasks.push_back({"<run>", nullptr, [printer_agent, dev_id = m_machine] {
+                                   const int ret = printer_agent->command_start_camera(dev_id);
+                                   if (ret == 0)
+                                       BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: the printer started its camera";
+                                   else if (ret == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED)
+                                       BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: the printer agent needs no camera start";
+                                   else if (ret != 0)
+                                       BOOST_LOG_TRIVIAL(warning) << "MediaPlayCtrl: the printer did not start its camera: " << ret;
+                               }});
+            m_cond.notify_all();
         }
 
         m_button_play->SetIcon("media_stop");
@@ -1012,6 +1032,13 @@ void MediaPlayCtrl::media_proc()
         }
         else if (task.command == "<exit>") {
             break;
+        }
+        else if (task.command == "<run>") {
+            task.run();
+            // Changes no media state, so no state event
+            lock.lock();
+            m_tasks.pop_front();
+            continue;
         }
         else if (task.command == "<play>") {
             BOOST_LOG_TRIVIAL(info) <<  "MediaPlayCtrl: start play";
