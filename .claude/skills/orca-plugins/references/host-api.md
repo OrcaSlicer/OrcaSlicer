@@ -17,7 +17,7 @@ contract, and the source is `src/slic3r/plugin/host/PluginHost*.cpp`.
 
 | Name | Notes |
 | --- | --- |
-| `plater()` | The live `Plater`: `model()`, `is_project_dirty()`, `is_presets_dirty()`, `inside_snapshot_capture()`, `project_path()`, `export_3mf_copy(path)`. Raises before the main window exists. |
+| `plater()` | The live `Plater`: `model()`, `is_project_dirty()`, `is_presets_dirty()`, `inside_snapshot_capture()`, `project_path()`, `export_3mf_copy(path)`, `load_project(path, ask_to_save=True)` (opens a .3mf in this window as File > Open does; False when cancelled, or when unsaved changes would be lost and `ask_to_save` is False). Raises before the main window exists. |
 | `model()` | The live project `Model` (same object as `plater().model()`). |
 | `preset_bundle()` | The live `PresetBundle`. Raises while presets are still loading. |
 | `app_info()` | dict: version, build, mode, language, app_config_version, stealth_mode, is_signed_in, is_bambu_signed_in, network_plugin_version, network_plugin_error. UI thread only. |

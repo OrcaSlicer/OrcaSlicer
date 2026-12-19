@@ -1,5 +1,6 @@
 #include "PluginHostBindings.hpp"
 #include <pybind11/cast.h>
+#include <pybind11/gil.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 
@@ -21,6 +22,7 @@
 #include <slic3r/Utils/bambu_networking.hpp>
 
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
 #include <boost/optional/optional.hpp>
 
@@ -90,6 +92,30 @@ void export_3mf_copy(GUI::Plater& plater, const std::string& path)
         throw py::error_already_set();
     if (!plater.export_3mf_copy(GUI::into_path(GUI::from_u8(path))))
         throw std::runtime_error("Failed to write " + path);
+}
+
+bool load_project(GUI::Plater& plater, const std::string& path, bool ask_to_save)
+{
+    require_main_thread("load_project");
+    if (!boost::iends_with(path, ".3mf"))
+        throw py::value_error("load_project() needs a path ending in .3mf");
+    // The file is read from C++, so raise the audit event Python's open(path) raises: the plugin gets the same deny
+    // list, permissions and prompt as for reading the file itself.
+    if (PySys_Audit("open", "ssi", path.c_str(), "r", 0) < 0)
+        throw py::error_already_set();
+    const boost::filesystem::path file = GUI::into_path(GUI::from_u8(path));
+    if (!boost::filesystem::is_regular_file(file)) {
+        PyErr_SetString(PyExc_FileNotFoundError, ("No such project file: " + path).c_str());
+        throw py::error_already_set();
+    }
+    // Without the question, unsaved changes are never dropped: the project stays as it is.
+    if (!ask_to_save && plater.is_project_dirty())
+        return false;
+    // Opened as a project with its settings, as File > Open Project does with Load behavior set to load all: the
+    // preference that can load the geometry alone is the person's choice for the files they open themselves.
+    // The GIL is released while the prompts are up, so other plugin threads keep running.
+    py::gil_scoped_release nogil;
+    return plater.load_project(GUI::from_path(file), "<loadall>");
 }
 
 py::object gl_info()
@@ -180,7 +206,16 @@ void host_bindings::register_app(py::module_& host)
              "file name and saved state are not changed, and the signed-in account is not written as the designer. "
              "The path must end in .3mf (ValueError otherwise), and writing it goes through the same permission check "
              "as open(path, \"w\"). Raises RuntimeError while the 3D view is not ready yet. UI thread only: from a "
-             "worker thread, where script_run scripts run, it raises RuntimeError.");
+             "worker thread, where script_run scripts run, it raises RuntimeError.")
+        .def("load_project", &load_project, py::arg("path"), py::arg("ask_to_save") = true,
+             "Open the .3mf project at path in this window, in place of the current project, as File > Open does; "
+             "the project's own settings are loaded with it. With ask_to_save, a project with unsaved changes gets "
+             "the same question as File > Open (save, don't save or cancel); without it, nothing is asked and a "
+             "project with unsaved changes is left as it is. Returns True when the file was loaded, False when the "
+             "person cancelled, the project had unsaved changes and ask_to_save is False, or nothing could be "
+             "loaded. The path must end in .3mf (ValueError otherwise) and exist (FileNotFoundError otherwise), and "
+             "reading it goes through the same permission check as open(path). UI thread only: from a worker "
+             "thread, where script_run scripts run, it raises RuntimeError.");
 
     host.def("plater", &current_plater, py::return_value_policy::reference,
              "The app's Plater, which holds the live project. Raises RuntimeError before the app's main window is up.");
