@@ -59,8 +59,13 @@ enum AMSModel {
     GENERIC_AMS         = 1,
     AMS_LITE            = 2,    //ams-lite
     N3F_AMS             = 3,
-    N3S_AMS             = 4     //n3s  single_ams
+    N3S_AMS             = 4,    //n3s  single_ams
+    ZMULTI_A_AMS        = 6,    //rack AMS-3H (H3C), mirrors DevAmsType::ZMULTI_A
+    ZMULTI_B_AMS        = 7     //rack AMS-B, mirrors DevAmsType::ZMULTI_B
 };
+
+// Orca: rack AMS (H3C AMS-3H / AMS-B), 9 slots drawn in two staggered rows
+inline bool is_rack_ams_model(AMSModel model) { return model == ZMULTI_A_AMS || model == ZMULTI_B_AMS; }
 
 enum AMSModelOriginType {
     GENERIC_EXT,
@@ -751,6 +756,7 @@ protected:
     void         paintEvent(wxPaintEvent &evt);
     void         render(wxDC &dc);
     void         doRender(wxDC &dc);
+    void         renderMultiRowGrid(wxDC &dc, const wxSize &size); // rack AMS (ZMULTI) preview
 };
 
 
