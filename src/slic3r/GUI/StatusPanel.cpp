@@ -121,6 +121,12 @@
 #include "slic3r/Utils/NetworkAgent.hpp"
 #include <wx/dcgraph.h>
 
+#if defined(__WXGTK__)
+#include "LinuxDisplayBackend.hpp"
+
+#include <gtk/gtk.h>
+#endif
+
 
 namespace Slic3r { namespace GUI {
 
@@ -1484,6 +1490,9 @@ StatusBasePanel::~StatusBasePanel()
 {
     // First: destroying this window sends it a last wxEVT_SHOW, which must not reach the custom camera view deleted below.
     Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+#if defined(__WXGTK__)
+    disconnect_compositor_visibility();
+#endif
     if (m_device_page)
         m_device_page->Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
     if (m_top_window)
@@ -1660,6 +1669,9 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
     if ((m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this))) != nullptr)
         m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+#if defined(__WXGTK__)
+    connect_compositor_visibility();
+#endif
 
     return sizer;
 }
@@ -1723,8 +1735,57 @@ void StatusBasePanel::on_custom_camera_iconize(wxIconizeEvent& event)
     refresh_custom_camera_load();
 }
 
+#if defined(__WXGTK__)
+// A Wayland compositor stops showing a suspended window (minimized, on another virtual desktop, screens off)
+// without telling wx: GDK passes xdg_toplevel's suspended state on as a visibility notify, which wxGTK does not
+// turn into an event. The custom page follows it as it follows wxEVT_ICONIZE, so a window that is not shown
+// pulls no stream. On X11 the same signal also reports a window merely covered by another one, which is no
+// reason to unload a stream, and wx reports minimizing there: the handler is installed on Wayland only.
+void StatusBasePanel::connect_compositor_visibility()
+{
+    if (m_top_window == nullptr || m_compositor_window != nullptr || !is_running_on_wayland())
+        return;
+    auto* widget = static_cast<GtkWidget*>(m_top_window->GetHandle());
+    if (widget == nullptr || !GTK_IS_WINDOW(widget))
+        return;
+    // The GdkEvent belongs to the emission and is gone once the handler returns: only the state is kept.
+    m_compositor_handler = g_signal_connect(widget, "visibility-notify-event",
+                                            G_CALLBACK(+[](GtkWidget*, GdkEvent* event, gpointer self) -> gboolean {
+                                                if (const auto* visibility = reinterpret_cast<const GdkEventVisibility*>(event);
+                                                    visibility != nullptr)
+                                                    static_cast<StatusBasePanel*>(self)->set_compositor_hidden(
+                                                        visibility->state == GDK_VISIBILITY_FULLY_OBSCURED);
+                                                return FALSE; // not handled: GTK and any other handler still see it
+                                            }),
+                                            this);
+    if (m_compositor_handler != 0)
+        m_compositor_window = widget;
+}
+
+void StatusBasePanel::disconnect_compositor_visibility()
+{
+    if (m_compositor_handler != 0 && m_compositor_window != nullptr)
+        g_signal_handler_disconnect(static_cast<GtkWidget*>(m_compositor_window), m_compositor_handler);
+    m_compositor_handler = 0;
+    m_compositor_window  = nullptr;
+}
+
+void StatusBasePanel::set_compositor_hidden(bool hidden)
+{
+    if (hidden == m_compositor_hidden)
+        return;
+    m_compositor_hidden = hidden;
+    // The signal arrives inside GTK's event dispatch, where loading a page would reenter it: unload after it.
+    CallAfter([this] { refresh_custom_camera_load(); });
+}
+#endif
+
 bool StatusBasePanel::custom_camera_on_screen() const
 {
+#if defined(__WXGTK__)
+    if (m_compositor_hidden)
+        return false;
+#endif
     return IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
 }
 

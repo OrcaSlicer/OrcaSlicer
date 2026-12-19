@@ -497,6 +497,11 @@ protected:
     bool            m_custom_camera_live{false};   // the custom source is loaded, not about:blank
     wxWindow*       m_device_page{nullptr};        // its wxEVT_SHOW reports the Device tab shown or hidden
     wxTopLevelWindow* m_top_window{nullptr};       // its wxEVT_ICONIZE reports the window minimized or restored
+#if defined(__WXGTK__)
+    bool            m_compositor_hidden{false};    // Wayland suspended the window: GTK reports it obscured
+    void*           m_compositor_window{nullptr};  // GtkWindow carrying the visibility handler, null when unset
+    unsigned long   m_compositor_handler{0};       // that handler, 0 when not connected
+#endif
 
     wxSimplebook*   m_extruder_book;
     std::vector<ExtruderImage *> m_extruderImage;
@@ -658,6 +663,11 @@ private:
     void refresh_custom_camera_load();
     void on_custom_camera_show_hide(wxShowEvent& event);
     void on_custom_camera_iconize(wxIconizeEvent& event);
+#if defined(__WXGTK__)
+    void connect_compositor_visibility();
+    void disconnect_compositor_visibility();
+    void set_compositor_hidden(bool hidden);
+#endif
     bool custom_camera_on_screen() const;
     void on_camera_switch_toggled(wxMouseEvent& event);
 };
