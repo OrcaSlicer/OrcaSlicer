@@ -150,6 +150,7 @@ std::optional<ColorSelection> normalize_color_selection(const ColorSelection& se
 
 std::optional<ColorSelection> color_selection_from_json(const nlohmann::json& value, ColorPickerOptions options)
 {
+    // trigger build
     if (!value.is_object())
         return std::nullopt;
     const auto type = value.find("type");
