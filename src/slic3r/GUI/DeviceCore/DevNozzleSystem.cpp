@@ -713,9 +713,9 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     if (!nozzle.GetAddrId().has_value()) { return std::nullopt; }
     const int addr = nozzle.GetAddrId().value();
 
-    // 2. the AMS slot with the same index, when the AMS has one slot per rack position
+    // 2. the slot with the same index on the AMS the printer reports as connected to the rack
     for (const auto& [ams_id, ams] : fila_sys->GetAmsList()) {
-        if (ams && ams->GetSlotCount() == m_nozzle_rack->GetTotalRackNozzleCount()) {
+        if (ams && ams->IsRackConnected()) {
             if (fila_sys->GetAmsTray(ams_id, std::to_string(addr))) { return DevAmsSlotId{ atoi(ams_id.c_str()), addr }; }
         }
     }

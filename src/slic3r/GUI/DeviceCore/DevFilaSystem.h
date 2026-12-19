@@ -228,6 +228,9 @@ public:
     // rack AMS (H3C AMS-3H / AMS-B)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
 
+    // connected to a direct-connected rack: its "info" reports extruder 0xE and no filament switch is installed
+    bool  IsRackConnected() const { return m_rack_connected; }
+
     // slots
     int   GetSlotCount() const;
     // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
@@ -307,6 +310,7 @@ private:
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
     bool          m_exist = false;
+    bool          m_rack_connected = false; // see IsRackConnected()
 
     // slots and trays
     std::map<std::string, DevAmsTray*> m_trays;//id -> DevAmsTray*

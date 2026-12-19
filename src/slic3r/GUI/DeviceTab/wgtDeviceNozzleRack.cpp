@@ -635,11 +635,11 @@ void wgtDeviceRackFilament::UpdateByObj(MachineObject* obj)
                 }
             }
             // Studio DevNozzle::GetRelatedAmsSlot - on a direct rack the position addr is the slot addr of
-            // an AMS with one slot per rack position, bound or not, so a bypass-fed position still sits in its dryer zone.
+            // the AMS the printer reports as connected to the rack, bound or not, so a bypass-fed position still sits in its dryer zone.
             if (p.dryer < 0) {
                 for (auto& ams_entry : fila->GetAmsList()) {
                     DevAms* ams = ams_entry.second;
-                    if (!ams || ams->GetSlotCount() != rack->GetTotalRackNozzleCount()) continue;
+                    if (!ams || !ams->IsRackConnected()) continue;
                     const auto* zone = ams->FindZoneBySlot(addr);
                     if (zone && zone->SupportDrying() && !zone->zone_slots.empty()) {
                         int ams_int = -1;
