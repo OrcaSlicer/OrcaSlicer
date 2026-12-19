@@ -204,12 +204,25 @@ if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
             set(ORCA_UV_ARCHIVE "${ORCA_UV_DOWNLOAD_DIR}/uv-archive.${ORCA_UV_EXT}")
             file(MAKE_DIRECTORY "${ORCA_UV_DOWNLOAD_DIR}")
             message(STATUS "Downloading uv ${ORCA_UV_VERSION} from ${ORCA_UV_URL} ...")
-            file(DOWNLOAD "${ORCA_UV_URL}" "${ORCA_UV_ARCHIVE}" STATUS ORCA_UV_DL_STATUS TLS_VERIFY ON)
-            list(GET ORCA_UV_DL_STATUS 0 ORCA_UV_DL_CODE)
-            list(GET ORCA_UV_DL_STATUS 1 ORCA_UV_DL_MSG)
+            set(_orca_uv_attempts 2)
+            foreach(_orca_uv_attempt RANGE 1 ${_orca_uv_attempts})
+                file(DOWNLOAD "${ORCA_UV_URL}" "${ORCA_UV_ARCHIVE}" STATUS ORCA_UV_DL_STATUS TLS_VERIFY ON INACTIVITY_TIMEOUT 60)
+                list(GET ORCA_UV_DL_STATUS 0 ORCA_UV_DL_CODE)
+                list(GET ORCA_UV_DL_STATUS 1 ORCA_UV_DL_MSG)
+                if(ORCA_UV_DL_CODE EQUAL 0 OR _orca_uv_attempt EQUAL _orca_uv_attempts)
+                    break()
+                endif()
+                message(STATUS "uv download failed, trying again: ${ORCA_UV_DL_MSG}")
+            endforeach()
             if(NOT ORCA_UV_DL_CODE EQUAL 0)
                 file(REMOVE "${ORCA_UV_ARCHIVE}")
-                message(FATAL_ERROR "Failed to download uv: ${ORCA_UV_DL_MSG}")
+                message(FATAL_ERROR
+                    "Failed to download uv: ${ORCA_UV_DL_MSG}\n"
+                    "To get past this, download\n"
+                    "  ${ORCA_UV_URL}\n"
+                    "extract uv from it to\n"
+                    "  ${ORCA_UV_BINARY}\n"
+                    "and configure again.")
             else()
                 file(SHA256 "${ORCA_UV_ARCHIVE}" _orca_uv_actual_sha256)
                 if(NOT _orca_uv_actual_sha256 STREQUAL "${ORCA_UV_SHA256_${ORCA_UV_ARCH}}")
