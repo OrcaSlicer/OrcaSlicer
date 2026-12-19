@@ -610,8 +610,6 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             {
                 nozzle_obj.m_filament_clr = njon["color_m"].get<std::string>();
             }
-            if (njon.contains("addr_id") && njon["addr_id"].is_number_integer())
-                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
             if (njon.contains("snow") && njon["snow"].is_number_integer()) {
                 const int snow = njon["snow"].get<int>();
                 if (DevUtil::get_flag_bits(snow, 0, 8) != 0xff)
