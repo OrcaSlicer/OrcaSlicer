@@ -337,7 +337,8 @@ void Layer::anchor_bridges_in_neighbours()
 // segmented into a region of its own would be walled in mid air along its neighbours, where a single-material bridge
 // has no walls. Generating its walls over these parts too and removing what lands on them leaves the walls to the
 // outline of the object, as on a single-material bridge.
-static ExPolygons neighbours_along_overhangs(const Layer &layer, const LayerRegionPtrs &layerms)
+static ExPolygons neighbours_along_overhangs(const Layer &layer, const LayerRegionPtrs &layerms,
+                                             const std::vector<SurfaceCollection> &slices)
 {
     const LayerRegion &layerm     = *layerms.front();
     const int          wall_loops = layerm.region().config().wall_loops.value;
@@ -346,7 +347,8 @@ static ExPolygons neighbours_along_overhangs(const Layer &layer, const LayerRegi
     ExPolygons own;
     ExPolygons others;
     for (const LayerRegion *region : layer.regions())
-        append(std::find(layerms.begin(), layerms.end(), region) == layerms.end() ? others : own, to_expolygons(region->slices.surfaces));
+        append(std::find(layerms.begin(), layerms.end(), region) == layerms.end() ? others : own,
+               to_expolygons(slices[region->region().print_object_region_id()].surfaces));
     const coord_t    wall_width = layerm.flow(frExternalPerimeter).scaled_width();
     const ExPolygons overhangs  = others.empty() ? ExPolygons() : bridged_overhangs(layer, own, wall_width);
     if (overhangs.empty())
@@ -453,6 +455,87 @@ static void remove_extrusions_over(ExtrusionEntityCollection &collection, const 
     collection.entities = std::move(kept);
 }
 
+// Orca: The regions each modifier region is clipped from, by print_object_region_id, nearest first.
+static std::vector<std::vector<int>> modifier_hosts(const PrintObjectRegions &shared)
+{
+    std::vector<std::vector<int>> hosts(shared.all_regions.size());
+    for (const PrintObjectRegions::LayerRangeRegions &range : shared.layer_ranges)
+        for (const PrintObjectRegions::VolumeRegion &volume_region : range.volume_regions) {
+            if (! volume_region.model_volume->is_modifier() || volume_region.region == nullptr)
+                continue;
+            std::vector<int> &out = hosts[volume_region.region->print_object_region_id()];
+            for (int i = volume_region.parent; i >= 0; i = range.volume_regions[i].parent)
+                if (const PrintRegion *parent = range.volume_regions[i].region; parent != nullptr && parent != volume_region.region &&
+                    std::find(out.begin(), out.end(), parent->print_object_region_id()) == out.end())
+                    out.emplace_back(parent->print_object_region_id());
+        }
+    return hosts;
+}
+
+// Orca: An island of a modifier region walled as part of the region it sits in.
+struct LentIsland
+{
+    int       from;
+    int       to;
+    ExPolygon island;
+};
+
+// Orca: A modifier inside a part has no walls of its own: move each of its islands which does not reach the outline of the
+// object or its holes to the region around it, in the slices the walls are generated from.
+static std::vector<LentIsland> lend_interior_modifier_islands(const Layer &layer, std::vector<SurfaceCollection> &slices,
+                                                              std::vector<ExPolygons> &raw_slices)
+{
+    std::vector<LentIsland> lent;
+    const PrintObjectRegions *shared = layer.object()->shared_regions();
+    if (shared == nullptr || layer.regions().size() < 2)
+        return lent;
+    const std::vector<std::vector<int>> hosts = modifier_hosts(*shared);
+    // A region is lent its islands before the modifiers inside it look for the region around them.
+    std::vector<int> order;
+    for (int id = 0; id < int(slices.size()); ++ id)
+        if (! hosts[id].empty() && ! slices[id].empty())
+            order.emplace_back(id);
+    if (order.empty())
+        return lent;
+    std::stable_sort(order.begin(), order.end(), [&hosts](int l, int r) { return hosts[l].size() < hosts[r].size(); });
+
+    const ExPolygons inside = offset_ex(layer.lslices, - float(scale_(0.001)));
+    const float      touch  = float(scale_(0.01));
+    for (const int id : order) {
+        const LayerRegion &modifier = *layer.regions()[id];
+        // A contact shorter than a wall is a corner, not a region around the island.
+        const double min_contact = double(touch) * modifier.flow(frExternalPerimeter).scaled_width();
+        Surfaces     kept;
+        ExPolygons   moved;
+        for (const Surface &surface : slices[id].surfaces) {
+            int around = -1;
+            int count  = 0;
+            if (diff_ex(surface.expolygon, inside).empty())
+                for (const int host : hosts[id])
+                    if (! slices[host].empty() &&
+                        area(intersection_ex(offset_ex(surface.expolygon, touch), to_expolygons(slices[host].surfaces))) > min_contact) {
+                        around = host;
+                        ++ count;
+                    }
+            // Compatible regions are walled together anyway.
+            if (count != 1 || layer.is_perimeter_compatible(*layer.object()->print(), modifier.region(), layer.regions()[around]->region())) {
+                kept.emplace_back(surface);
+                continue;
+            }
+            slices[around].surfaces.emplace_back(surface);
+            moved.emplace_back(surface.expolygon);
+            lent.push_back({ id, around, surface.expolygon });
+        }
+        if (moved.empty())
+            continue;
+        slices[id].surfaces = std::move(kept);
+        raw_slices[id]      = diff_ex(raw_slices[id], moved);
+    }
+    for (const LentIsland &l : lent)
+        raw_slices[l.to] = union_ex(raw_slices[l.to], ExPolygons{ l.island });
+    return lent;
+}
+
 // Here the perimeters are created cummulatively for all layer regions sharing the same parameters influencing the perimeters.
 // The perimeter paths and the thin fills (ExtrusionEntityCollection) are assigned to the first compatible layer region.
 // The resulting fill surface is split back among the originating regions.
@@ -469,11 +552,23 @@ void Layer::make_perimeters()
     // keep track of regions whose perimeters we have already generated
     std::vector<unsigned char> done(m_regions.size(), false);
 
+    // Orca: The slices the walls are generated from, by region.
+    std::vector<SurfaceCollection> slices;
+    std::vector<ExPolygons>        raw_slices;
+    for (const LayerRegion *layerm : m_regions) {
+        slices.emplace_back(layerm->slices);
+        raw_slices.emplace_back(layerm->raw_slices);
+    }
+    const std::vector<LentIsland> lent = lend_interior_modifier_islands(*this, slices, raw_slices);
+
     for (LayerRegionPtrs::iterator layerm = m_regions.begin(); layerm != m_regions.end(); ++ layerm)
-    	if ((*layerm)->slices.empty()) {
+    	if (slices[layerm - m_regions.begin()].empty()) {
  			(*layerm)->perimeters.clear();
  			(*layerm)->fills.clear();
  			(*layerm)->thin_fills.clear();
+ 			(*layerm)->fill_surfaces.clear();
+ 			(*layerm)->fill_expolygons.clear();
+ 			(*layerm)->fill_no_overlap_expolygons.clear();
     	} else {
 	        size_t region_id = layerm - m_regions.begin();
 	        if (done[region_id])
@@ -491,7 +586,7 @@ void Layer::make_perimeters()
 	        // three, the walls of one of the two could be generated with the settings of the other; in both of their
 	        // groups, the region would get its walls twice, or lose them.
 	        for (LayerRegionPtrs::const_iterator it = layerm + 1; it != m_regions.end(); ++it)
-	            if (! (*it)->slices.empty() && ! done[it - m_regions.begin()]) {
+            if (! slices[it - m_regions.begin()].empty() && ! done[it - m_regions.begin()]) {
 		            LayerRegion* other_layerm = *it;
 		            const PrintRegion &other_region = other_layerm->region();
                     // Per-part gradient tags a region with its owning ModelVolume; merging two
@@ -522,21 +617,25 @@ void Layer::make_perimeters()
 
 	        // Orca: The walls of these regions are generated over the neighbours along their bridges and over the strips they
 	        // handed to bridges of other regions to anchor on, then removed from there.
-	        ExPolygons clipped = neighbours_along_overhangs(*this, layerms);
+	        ExPolygons clipped = neighbours_along_overhangs(*this, layerms, slices);
 	        Polygons   group_slices;
 	        for (const LayerRegion *l : layerms)
-	            polygons_append(group_slices, to_polygons(l->slices.surfaces));
-	        for (const LayerRegion *l : layerms)
-	            if (const ExPolygons slices = to_expolygons(l->slices.surfaces); slices != l->raw_slices)
+	            polygons_append(group_slices, to_polygons(slices[l->region().print_object_region_id()].surfaces));
+	        bool lent_to_group = false;
+	        for (const LayerRegion *l : layerms) {
+	            const int id = l->region().print_object_region_id();
+	            lent_to_group |= std::any_of(lent.begin(), lent.end(), [id](const LentIsland &island) { return island.to == id; });
+	            if (to_expolygons(slices[id].surfaces) != raw_slices[id])
 	                // A strip handed to a region of this group keeps the walls they share.
-	                append(clipped, diff_ex(l->raw_slices, group_slices));
+	                append(clipped, diff_ex(raw_slices[id], group_slices));
+	        }
 	        clipped = union_ex(clipped);
-	        if (layerms.size() == 1 && clipped.empty()) {  // optimization
+	        if (layerms.size() == 1 && clipped.empty() && ! lent_to_group) {  // optimization
 	            // The perimeter generator appends to these, so perimeters made again (other walls) start from none, as a first
 	            // slice does.
 	            (*layerm)->fill_surfaces.surfaces.clear();
 	            (*layerm)->fill_no_overlap_expolygons.clear();
-                (*layerm)->make_perimeters((*layerm)->slices, {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
+                (*layerm)->make_perimeters(slices[region_id], {*layerm}, &(*layerm)->fill_surfaces, &(*layerm)->fill_no_overlap_expolygons);
 	            (*layerm)->fill_expolygons = to_expolygons((*layerm)->fill_surfaces.surfaces);
 	        } else {
 	            // Orca: Unlike the compatible regions above, the initiating region has not
@@ -548,17 +647,17 @@ void Layer::make_perimeters()
 	            LayerRegion *layerm_config = layerms.front();
 	            {
 	                // group slices (surfaces) according to number of extra perimeters
-	                std::map<unsigned short, Surfaces> slices;  // extra_perimeters => [ surface, surface... ]
+	                std::map<unsigned short, Surfaces> by_extra_perimeters;  // extra_perimeters => [ surface, surface... ]
 	                for (LayerRegion *layerm : layerms) {
-	                    for (const Surface &surface : layerm->slices.surfaces)
-	                        slices[surface.extra_perimeters].emplace_back(surface);
+	                    for (const Surface &surface : slices[layerm->region().print_object_region_id()].surfaces)
+	                        by_extra_perimeters[surface.extra_perimeters].emplace_back(surface);
 	                    if (layerm->region().config().sparse_infill_density > layerm_config->region().config().sparse_infill_density)
 	                    	layerm_config = layerm;
 	                }
 	                for (const ExPolygon &expoly : clipped)
-	                    slices.begin()->second.emplace_back(slices.begin()->second.front(), expoly);
+	                    by_extra_perimeters.begin()->second.emplace_back(by_extra_perimeters.begin()->second.front(), expoly);
 	                // merge the surfaces assigned to each group
-	                for (std::pair<const unsigned short,Surfaces> &surfaces_with_extra_perimeters : slices)
+	                for (std::pair<const unsigned short,Surfaces> &surfaces_with_extra_perimeters : by_extra_perimeters)
 	                    new_slices.append(offset_ex(surfaces_with_extra_perimeters.second, ClipperSafetyOffset), surfaces_with_extra_perimeters.second.front());
 	            }
 
@@ -582,11 +681,12 @@ void Layer::make_perimeters()
 	            if (!fill_surfaces.surfaces.empty()) {
 	                for (LayerRegionPtrs::iterator l = layerms.begin(); l != layerms.end(); ++l) {
 	                    // Separate the fill surfaces.
-	                    ExPolygons expp = intersection_ex(fill_surfaces.surfaces, (*l)->slices.surfaces);
+	                    const Surfaces &walled = slices[(*l)->region().print_object_region_id()].surfaces;
+	                    ExPolygons expp = intersection_ex(fill_surfaces.surfaces, walled);
 	                    (*l)->fill_expolygons = expp;
 	                    (*l)->fill_surfaces.set(std::move(expp), fill_surfaces.surfaces.front());
                         //BBS: Separate fill_no_overlap
-                        (*l)->fill_no_overlap_expolygons = intersection_ex((*l)->slices.surfaces, fill_no_overlap);
+                        (*l)->fill_no_overlap_expolygons = intersection_ex(walled, fill_no_overlap);
 	                }
 
 	                // When counterbore hole bridging (chbFilled) is active, process_no_bridge may
@@ -597,7 +697,7 @@ void Layer::make_perimeters()
 	                if (layerm_config->region().config().counterbore_hole_bridging.value != chbNone) {
 	                    Polygons all_region_slices_p;
 	                    for (LayerRegion *l : layerms)
-	                        polygons_append(all_region_slices_p, to_polygons(l->slices.surfaces));
+	                        polygons_append(all_region_slices_p, to_polygons(slices[l->region().print_object_region_id()].surfaces));
 	                    polygons_append(all_region_slices_p, to_polygons(clipped));
 	                    ExPolygons extra_fill = diff_ex(fill_surfaces.surfaces, all_region_slices_p, ApplySafetyOffset::Yes);
 	                    if (!extra_fill.empty()) {
@@ -609,6 +709,22 @@ void Layer::make_perimeters()
 	            }
 	        }
 	    }
+
+    // Orca: Hand the infill of the lent islands back to their modifiers.
+    for (const LentIsland &island : lent) {
+        LayerRegion      &host = *m_regions[island.to];
+        LayerRegion      &own  = *m_regions[island.from];
+        const ExPolygons  area{ island.island };
+        if (! host.fill_surfaces.empty()) {
+            const Surface surface = host.fill_surfaces.surfaces.front();
+            own.fill_surfaces.append(intersection_ex(host.fill_surfaces.surfaces, area), surface);
+            host.fill_surfaces.set(diff_ex(host.fill_surfaces.surfaces, area), surface);
+        }
+        append(own.fill_expolygons, intersection_ex(host.fill_expolygons, area));
+        host.fill_expolygons = diff_ex(host.fill_expolygons, area);
+        append(own.fill_no_overlap_expolygons, intersection_ex(host.fill_no_overlap_expolygons, area));
+        host.fill_no_overlap_expolygons = diff_ex(host.fill_no_overlap_expolygons, area);
+    }
     BOOST_LOG_TRIVIAL(trace) << "Generating perimeters for layer " << this->id() << " - Done";
 }
 
