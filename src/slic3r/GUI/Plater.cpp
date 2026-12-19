@@ -13988,8 +13988,8 @@ void Plater::priv::show_lane_layout_advice()
     notification_manager->close_notification_of_type(NotificationType::LaneLayoutAdvice);
 
     const std::optional<LaneLayoutAdvice> &advice = print->lane_layout_advice();
-    // Advice is given for a layout that saves at least one lane swap.
-    if (!advice || advice->best.lane_swaps >= advice->current.lane_swaps)
+    // The search moves filaments only for a layout that flushes less.
+    if (!advice || !advice->moves_filaments())
         return;
 
     wxString moves;
