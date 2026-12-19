@@ -2017,6 +2017,7 @@ void PreferencesDialog::on_dpi_changed(const wxRect &suggested_rect) {
     event.SetEventObject(m_pref_tabs);
     m_pref_tabs->GetEventHandler()->ProcessEvent(event);
 
+    SetMinSize(wxDefaultSize);
     fit_in_display(*this, DESIGN_WINDOW_SIZE);
     SetMinSize(GetSize());
 
