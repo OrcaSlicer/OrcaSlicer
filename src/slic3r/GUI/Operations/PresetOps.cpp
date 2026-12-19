@@ -349,7 +349,8 @@ Outcome<std::string> assign_filament_preset(const AssignFilamentArgs& args)
     std::optional<AnswerScope> answer;
     if (tab != nullptr)
         answer.emplace(*tab, args.changes);
-    sidebar.select_filament_preset(std::size_t(args.filament_slot) - 1, args.preset, args.switch_tab);
+    if (!sidebar.select_filament_preset(std::size_t(args.filament_slot) - 1, args.preset, args.switch_tab))
+        return Refusal{RefusalKind::Failed, "selection_cancelled", L("Selecting \"%1%\" was cancelled."), {args.preset}};
     return bundle.filament_presets[std::size_t(args.filament_slot) - 1];
 }
 

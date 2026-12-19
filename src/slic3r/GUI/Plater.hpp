@@ -328,6 +328,7 @@ public:
     void                    update_ui_from_settings();
 	bool                    show_object_list(bool show) const;
     void                    finish_param_edit();
+    int                     sofit_editing_slot() const;
 
     /**
      * @brief Automatically calculates flushing volumes
@@ -346,7 +347,7 @@ public:
     // slot's selector does: the slot's colour, the mapping, the flushing volumes, the project state and,
     // on a printer with one filament, the filament tab. `switch_tab` false leaves the tab to a caller
     // that has made it edit the preset already.
-    void                                 select_filament_preset(size_t slot_index, const std::string& preset_name, bool switch_tab = true);
+    bool                                 select_filament_preset(size_t slot_index, const std::string& preset_name, bool switch_tab = true);
     void                                 clear_combos_filament_badge();
     void                                 udpate_combos_filament_badge();
 

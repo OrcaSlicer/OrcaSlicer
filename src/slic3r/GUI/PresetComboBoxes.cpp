@@ -1,4 +1,6 @@
 #include "PresetComboBoxes.hpp"
+#include "SOFIT/SOFIT.hpp"
+#include <wx/msgdlg.h>
 
 #include <climits>
 #include <boost/log/trivial.hpp>
@@ -1101,6 +1103,24 @@ void PlaterPresetComboBox::OnSelect(wxCommandEvent &evt)
         //}
         return;
     } else if (marker == LABEL_ITEM_PHYSICAL_PRINTER ||  selected_item >= 0 || m_collection->current_is_dirty()) {
+        // Guard explicit sidebar preset replacement before changing project colours
+        // or propagating the selection to Plater.
+        if (m_type == Preset::TYPE_FILAMENT && selected_item >= 0 &&
+            m_filament_idx >= 0 &&
+            static_cast<size_t>(m_filament_idx) < m_preset_bundle->filament_presets.size()) {
+            const wxString stored = GetItemAlias(selected_item);
+            const std::string next_preset = !stored.empty()
+                ? Preset::remove_suffix_modified(stored.ToUTF8().data())
+                : m_preset_bundle->get_preset_name_by_alias(m_type,
+                    Preset::remove_suffix_modified(GetString(selected_item).ToUTF8().data()));
+            const std::string& previous_preset = m_preset_bundle->filament_presets[m_filament_idx];
+            if (!SOFIT::confirm_preset_replacement(m_preset_bundle->printers.get_selected_preset().name,
+                                                   m_filament_idx, previous_preset, next_preset, this)) {
+                SetSelection(m_last_selected);
+                evt.StopPropagation();
+                return;
+            }
+        }
         item_picked(selected_item);
     }
 
