@@ -7,6 +7,7 @@
 
 #include "FillConcentric.hpp"
 #include "libslic3r/Fill/FillBase.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "FillCornerSmoothing.hpp"
@@ -234,9 +235,8 @@ std::vector<Arachne::VariableWidthLines> ring_walls(const ExPolygon &ring, coord
 
 } // namespace
 
-std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height)
+std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, double nozzle, double layer_height)
 {
-    const double       nozzle  = *std::min_element(config.nozzle_diameter.values.begin(), config.nozzle_diameter.values.end());
     const ExPolygons   outline = concentric_outline({surface}, spacing);
     const InnerCorners corners = inner_corners(outline, 5. * spacing);
 
@@ -383,7 +383,7 @@ void FillConcentric::_fill_surface_single(const FillParams& params,
         return;
 
     if (params.density > 0.9999f && !params.dont_adjust) {
-        std::vector<Arachne::VariableWidthLines>   loops = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height);
+        std::vector<Arachne::VariableWidthLines>   loops = concentric_walls(expolygon, min_spacing, params.flow.nozzle_diameter(), params.layer_height);
         std::vector<const Arachne::ExtrusionLine*> all_extrusions;
         for (Arachne::VariableWidthLines& loop : loops) {
             if (loop.empty())

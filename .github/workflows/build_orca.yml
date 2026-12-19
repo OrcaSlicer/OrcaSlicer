@@ -610,7 +610,9 @@ jobs:
         working-directory: ${{ github.workspace }}
         shell: pwsh
         # CMakeFiles holds only object files and precompiled headers, which ctest never reads.
-        run: tar -cf build_tests.tar --exclude='*/CMakeFiles' ${{ env.BUILD_DIR }}/tests
+        run: |
+          Set-Content -LiteralPath "$env:BUILD_DIR/tests/build-workspace.txt" -Value $env:GITHUB_WORKSPACE
+          tar -cf build_tests.tar --exclude='*/CMakeFiles' ${{ env.BUILD_DIR }}/tests
 
       - name: Upload Test Artifact Win
         if: runner.os == 'Windows' && inputs.compiler == 'clang'

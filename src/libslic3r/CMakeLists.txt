@@ -453,6 +453,9 @@ set(lisbslic3r_sources
     PrintConfigCardinality.hpp
     Print.cpp
     Print.hpp
+    AdaptiveLayerMerge.cpp
+    AdaptiveLayerMerge.hpp
+    PrintObjectLayerHeight.cpp
     PrintObject.cpp
     PrintObjectSlice.cpp
     PrintRegion.cpp
