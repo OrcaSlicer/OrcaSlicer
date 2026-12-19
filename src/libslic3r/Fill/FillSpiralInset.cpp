@@ -6,6 +6,7 @@
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Fill/FillBase.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
 
@@ -370,7 +371,7 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
 
     // no rotation is supported for this infill pattern
     coord_t min_spacing = scaled<coord_t>(this->spacing);
-    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height);
+    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, params.flow.nozzle_diameter(), params.layer_height);
 
     // Open walls are the thin features Arachne fits between the closed ones. They cannot join a
     // spiral, so they go out as they are; leaving them behind is what would put the gaps back.
