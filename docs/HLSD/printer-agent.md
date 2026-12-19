@@ -84,7 +84,7 @@ other printer-agent implementations registered by the application. A printer age
 the cloud agent, a direct LAN connection, or both.
 
 The Device sidebar shows a web interface only when the selected printer's agent returns a URL.
-Moonraker returns the connected host and scheme, including the connection port when present.
+Moonraker returns the connected host and scheme, including the connection port when present. Moonraker's own port, 7125, serves only its API, so it is left out.
 
 ### `ICloudServiceAgent`
 
