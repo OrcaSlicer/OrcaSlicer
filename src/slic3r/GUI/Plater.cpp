@@ -7516,9 +7516,6 @@ struct Plater::priv
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
-#if ENABLE_ENVIRONMENT_MAP
-    GLTexture environment_texture;
-#endif // ENABLE_ENVIRONMENT_MAP
     // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
     GLTexture realistic_env_map;
     bool      realistic_env_map_failed{false};
@@ -25192,19 +25189,6 @@ void Plater::update_filament_volume_map(int extruder_id, int volume_type)
         plate->set_filament_volume_maps(filament_volume_map);
     }
 }
-
-#if ENABLE_ENVIRONMENT_MAP
-void Plater::init_environment_texture()
-{
-    if (p->environment_texture.get_id() == 0)
-        p->environment_texture.load_from_file(resources_dir() + "/images/Pmetal_001.png", false, GLTexture::SingleThreaded, false);
-}
-
-unsigned int Plater::get_environment_texture_id() const
-{
-    return p->environment_texture.get_id();
-}
-#endif // ENABLE_ENVIRONMENT_MAP
 
 unsigned int Plater::get_realistic_env_map_id()
 {

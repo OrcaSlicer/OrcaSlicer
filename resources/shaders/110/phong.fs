@@ -53,12 +53,6 @@ uniform vec4 uniform_color_clip_plane_1;
 uniform vec4 uniform_color_clip_plane_2;
 uniform SlopeDetection slope;
 
-
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
-
 uniform PrintVolumeDetection print_volume;
 
 uniform bool enable_ssao;
@@ -297,10 +291,5 @@ void main()
     vec3 lit = (lighting_model == 1) ? studio_shade(color.rgb, normal, view_dir)
                                      : (vec3(specular) + reflection + color.rgb * diffuse * diffuse_share) * PHONG_BRIGHTNESS;
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        gl_FragColor = vec4(clamp((0.45 * texture2D(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + window_reflection + 0.8 * color.rgb * diffuse) * PHONG_BRIGHTNESS * shade, vec3(0.0), vec3(1.0)), color.a);
-    else
-#endif
-        gl_FragColor = vec4(clamp(lit * shade, vec3(0.0), vec3(1.0)), color.a);
+    gl_FragColor = vec4(clamp(lit * shade, vec3(0.0), vec3(1.0)), color.a);
 }
