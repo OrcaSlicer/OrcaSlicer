@@ -1381,9 +1381,10 @@ void register_view_tools(CommandCatalog& catalog)
         "window_list", L("List the windows"),
         "List OrcaSlicer's open windows: the main window, then the windows that don't block the app (Plugins, an "
         "object's settings, a dock panel floating on its own), then the modal dialogs in the order they opened, the "
-        "topmost last. Under X11 the window manager shows a window a moment after it opens, and the reply waits up to 2 s "
-        "for every open window that isn't minimized to be on screen. A window's ref goes to `window_screenshot` as target to capture that window, to `widget_list` as target to "
-        "list it alone, and to `keyboard_press` as target; its title is the within of locators for its widgets.\n"
+        "topmost last. Under X11 the window manager shows a window a moment after it opens, and the reply waits up to "
+        "2 s for every open window that isn't minimized to be on screen. A window's ref goes to `window_screenshot` as "
+        "target to capture that window, to `widget_list` as target to list it alone, and to `keyboard_press` as target; "
+        "its title is the within of locators for its widgets.\n"
         "Reply: each window's title, kind (main, window, dialog, or panel: a dock panel floating on its own), modal, "
         "ref, web (it shows a web page), x and y on screen (not on Wayland, which doesn't say), width and height, state "
         "(normal, maximized or minimized) and resizable (it has a resize border); `window_set` changes them.\n"
