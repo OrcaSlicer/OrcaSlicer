@@ -1397,7 +1397,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
     CHECK(by_id.count("printer-no-role") == 0);
 }
 
-TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model id, and by its name only without one", "[OrcaCloudServiceAgent]")
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model id and never by its model's name", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");
     server.set_reply("200 OK", R"({
@@ -1406,8 +1406,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model
              "model": "Workshop printer", "model_id": "custom-generic-klipper-printer"},
             {"id": "id-only", "name": "B", "access_role": "owner", "model": null, "model_id": "my_klipper_01"},
             {"id": "name-only", "name": "C", "access_role": "owner", "model": "Generic Klipper Printer", "model_id": null},
-            {"id": "empty-id", "name": "D", "access_role": "owner", "model": "Generic Klipper Printer", "model_id": ""},
-            {"id": "neither", "name": "E", "access_role": "owner", "model": null}
+            {"id": "neither", "name": "D", "access_role": "owner", "model": null}
         ]
     })");
 
@@ -1423,8 +1422,7 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model
     CHECK(model_of == std::map<std::string, std::string>{
                           {"id-and-name", "custom-generic-klipper-printer"},
                           {"id-only", "my_klipper_01"},
-                          {"name-only", "Generic Klipper Printer"},
-                          {"empty-id", "Generic Klipper Printer"},
+                          {"name-only", "(none)"},
                           {"neither", "(none)"},
                       });
 }
