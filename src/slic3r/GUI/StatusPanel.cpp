@@ -1261,17 +1261,6 @@ void PrintingTaskPanel::update_left_time(wxString time)
 // ---------------------------------------------------------------------------
 // helpers and badges ported from Bambu Studio's StatusPanel
 // ---------------------------------------------------------------------------
-static wxString s_h3c_flow_long_name(NozzleFlowType flow_type)
-{
-    switch (flow_type) {
-    case NozzleFlowType::S_FLOW: return _L("Standard");
-    case NozzleFlowType::H_FLOW: return _L("High Flow");
-    case NozzleFlowType::U_FLOW: return _L("Ultra High Flow");
-    case NozzleFlowType::E_FLOW: return "E3D High Flow";
-    default: return wxEmptyString;
-    }
-}
-
 // Studio StatusPanel::resolve_task_display_info(): a cloud design's title wins over the file name
 static void s_h3c_task_display(MachineObject* obj, wxString& title, wxString& subtitle)
 {
@@ -3452,8 +3441,10 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
                     wxString info;
                     if (const auto nozzle = h3c_sys->GetNozzleByAddrId(*addr)) {
                         if (nozzle->GetNozzleDiameter() > 0) { info = nozzle->GetNozzleDiameterStr(); }
-                        const wxString flow = s_h3c_flow_long_name(nozzle->GetNozzleFlowType());
-                        if (!flow.empty()) { info += (info.empty() ? wxString() : wxString(" / ")) + flow; }
+                        if (nozzle->GetNozzleFlowType() != NozzleFlowType::NONE_FLOWTYPE) {
+                            const wxString flow = DevNozzle::GetNozzleFlowTypeStr(nozzle->GetNozzleFlowType());
+                            info += (info.empty() ? wxString() : wxString(" / ")) + flow;
+                        }
                     }
                     m_h3c_nozzle_badge->SetInfo(*addr + 1, info);
                     show_badge = true;
