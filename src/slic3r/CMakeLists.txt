@@ -71,8 +71,13 @@ set(SLIC3R_GUI_SOURCES
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
     GUI/Calibration.hpp
+    GUI/CalibrationBuiltins.cpp
+    GUI/CalibrationBuiltins.hpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
+    GUI/CalibrationInterface.hpp
+    GUI/CalibrationRegistry.cpp
+    GUI/CalibrationRegistry.hpp
     GUI/CalibrationWizardCaliPage.cpp
     GUI/CalibrationWizardCaliPage.hpp
     GUI/CalibrationWizard.cpp

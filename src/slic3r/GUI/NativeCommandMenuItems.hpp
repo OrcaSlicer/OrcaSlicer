@@ -12,8 +12,6 @@ namespace Slic3r {
 struct PublishedSelection;
 namespace GUI {
 
-enum class CalibKind : int;
-
 // The functions of the Speed Dial's menu items that are actions of a command: each does what its item does, as a
 // person's pick of the item does it: on what is selected in the Prepare view, on the current plate, or on the app and
 // its windows. A command made from menu items calls the function of the menu item its variant argument names, and a typed tool
@@ -60,8 +58,8 @@ AppActionRunResult obj_arrange();
 
 // ---- Plates ----
 AppActionRunResult plate_add();
-// The calibration test's dialog, as the Calibration menu opens it.
-AppActionRunResult calib(CalibKind kind);
+// The calibration test's dialog, as the Calibration menu opens it; `id` is the calibration's stable registry id.
+AppActionRunResult calib(const std::string& id);
 
 // ---- Presets and settings ----
 // With no arguments the Import Configs file dialog, else the file `args` names ({"path", "on_conflict"?}): a preset

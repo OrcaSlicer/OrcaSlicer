@@ -3,6 +3,8 @@
 #include "MsgDialog.hpp"
 #include "I18N.hpp"
 #include <algorithm>
+#include <slic3r/GUI/CalibrationInterface.hpp>
+#include <slic3r/GUI/Operations/Outcome.hpp>
 #include <sstream>
 #include <iterator>
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
@@ -28,6 +30,7 @@
 #include "MainFrame.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "format.hpp"
 #include "PresetComboBoxes.hpp"
 #include "Tab.hpp"
@@ -121,7 +124,16 @@ bool is_belt_printer_selected()
     return false;
 }
 
+// Routes a validated dialog's parameters to the registered calibration's preparation. The dialog
+// closes afterwards, as it always has.
+void prepare_calibration_from_dialog(wxDialog& dialog, Plater& plater, const Calib_Params& params)
+{
+    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(params.mode))
+        calibration->prepare(plater, params, Ops::Prompts::Ask);
+    dialog.EndModal(wxID_OK);
 }
+
+} // namespace
 
 int calib_filament_extruder(size_t filament_id)
 {
@@ -149,7 +161,7 @@ CalibFilamentSelector::CalibFilamentSelector(wxWindow* parent) : m_parent(parent
             m_on_change();
         event.Skip();
     });
-    // The dialogs are reused, so the list follows the project's filaments each time one opens.
+    // The list follows the project's filaments on every show, including when a cached dialog is reopened.
     parent->Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
         if (event.IsShown()) {
             refresh();
@@ -387,7 +399,7 @@ void PA_Calibration_Dlg::reset_params() {
     int method = m_rbMethod->GetSelection();
 
     m_params.mode = method == 1 ? CalibMode::Calib_PA_Line : method == 2 ? CalibMode::Calib_PA_Pattern : CalibMode::Calib_PA_Tower;
-    const Calib_Params defaults = calib_default_params(m_params.mode, edited_printer_config(), !isDDE);
+    const Calib_Params defaults = calibration_default_params(m_params.mode, edited_printer_config(), !isDDE);
     m_tiStartPA->GetTextCtrl()->SetValue(wxString::FromDouble(defaults.start));
     m_tiEndPA->GetTextCtrl()->SetValue(wxString::FromDouble(defaults.end));
     m_tiPAStep->GetTextCtrl()->SetValue(wxString::FromDouble(defaults.step));
@@ -417,7 +429,7 @@ void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
     ParseStringValues(m_tiBMAccels->GetTextCtrl()->GetValue().ToStdString(), m_params.accelerations);
     ParseStringValues(m_tiBMSpeeds->GetTextCtrl()->GetValue().ToStdString(), m_params.speeds);
 
-    const CalibParamsError error = read_double ? check_calib_params(m_params, edited_printer_config()) : CalibParamsError::Range;
+    const CalibParamsError error = read_double ? check_calibration_params(m_params, edited_printer_config()) : CalibParamsError::Range;
     if (error == CalibParamsError::Range) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\nStart PA: >= 0.0\nEnd PA: > Start PA\nPA step: >= 0.001"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
@@ -442,8 +454,7 @@ void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_pa(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 
 }
 void PA_Calibration_Dlg::on_extruder_type_changed(wxCommandEvent& event) {
@@ -512,7 +523,7 @@ Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plat
 
     auto st_size = wxSize(text_max, -1);
     auto ti_size = FromDIP(wxSize(120, -1));
-    const Calib_Params defaults = calib_default_params(CalibMode::Calib_Temp_Tower, edited_printer_config());
+    const Calib_Params defaults = calibration_default_params(CalibMode::Calib_Temp_Tower, edited_printer_config());
 
     LabeledStaticBox* stb = new LabeledStaticBox(this, _L("Settings"));
     wxStaticBoxSizer* settings_sizer = new wxStaticBoxSizer(stb, wxVERTICAL);
@@ -646,7 +657,7 @@ void Temp_Calibration_Dlg::on_start(wxCommandEvent& event) {
     m_params.start = start;
     m_params.end = end;
     m_params.mode = CalibMode::Calib_Temp_Tower;
-    if (!read_long || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
+    if (!read_long || check_calibration_params(m_params, edited_printer_config()) != CalibParamsError::None) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\nStart temp: <= 500\nEnd temp: >= 155\nStart temp >= End temp + 5"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;
@@ -655,8 +666,7 @@ void Temp_Calibration_Dlg::on_start(wxCommandEvent& event) {
     // Picker only exists on belt printers; default non-belt to the Standard model.
     m_params.test_model = m_rbModel ? m_rbModel->GetSelection() : 0;
     m_filament->apply_to(m_params);
-    m_plater->calib_temp(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 
 }
 
@@ -713,7 +723,7 @@ MaxVolumetricSpeed_Test_Dlg::MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWin
     // start vol
     auto start_vol_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto start_vol_text = new wxStaticText(this, wxID_ANY, start_vol_str, wxDefaultPosition, st_size, wxALIGN_LEFT);
-    const Calib_Params defaults = calib_default_params(CalibMode::Calib_Vol_speed_Tower, edited_printer_config());
+    const Calib_Params defaults = calibration_default_params(CalibMode::Calib_Vol_speed_Tower, edited_printer_config());
     m_tiStart = new TextInput(this, wxString::FromDouble(defaults.start), _L(u8"mm³/s"), "", wxDefaultPosition, ti_size);
     m_tiStart->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
 
@@ -778,15 +788,14 @@ void MaxVolumetricSpeed_Test_Dlg::on_start(wxCommandEvent& event) {
     read_double = read_double && m_tiStep->GetTextCtrl()->GetValue().ToDouble(&m_params.step);
 
     m_params.mode = CalibMode::Calib_Vol_speed_Tower;
-    if (!read_double || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
+    if (!read_double || check_calibration_params(m_params, edited_printer_config()) != CalibParamsError::None) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\nstart > 0\nstep >= 0\nend > start + step"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_max_vol_speed(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 
 }
 
@@ -830,7 +839,7 @@ VFA_Test_Dlg::VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
     // start vol
     auto start_vol_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto start_vol_text = new wxStaticText(this, wxID_ANY, start_str, wxDefaultPosition, st_size, wxALIGN_LEFT);
-    const Calib_Params defaults = calib_default_params(CalibMode::Calib_VFA_Tower, edited_printer_config());
+    const Calib_Params defaults = calibration_default_params(CalibMode::Calib_VFA_Tower, edited_printer_config());
     m_tiStart = new TextInput(this, wxString::FromDouble(defaults.start), _L("mm/s"), "", wxDefaultPosition, ti_size);
     m_tiStart->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
 
@@ -911,7 +920,7 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
     read_double = read_double && m_tiStep->GetTextCtrl()->GetValue().ToDouble(&m_params.step);
 
     m_params.mode = CalibMode::Calib_VFA_Tower;
-    if (!read_double || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
+    if (!read_double || check_calibration_params(m_params, edited_printer_config()) != CalibParamsError::None) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\nstart > 10\nstep >= 0\nend > start + step"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;
@@ -986,8 +995,7 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
         }
     }
 
-    m_plater->calib_VFA(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 }
 
 void VFA_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect)
@@ -1030,7 +1038,7 @@ Retraction_Test_Dlg::Retraction_Test_Dlg(wxWindow* parent, wxWindowID id, Plater
     // start length
     auto start_length_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto start_length_text = new wxStaticText(this, wxID_ANY, start_length_str, wxDefaultPosition, st_size, wxALIGN_LEFT);
-    const Calib_Params defaults = calib_default_params(CalibMode::Calib_Retraction_tower, edited_printer_config());
+    const Calib_Params defaults = calibration_default_params(CalibMode::Calib_Retraction_tower, edited_printer_config());
     m_tiStart = new TextInput(this, wxString::FromDouble(defaults.start), _L("mm"), "", wxDefaultPosition, ti_size);
     m_tiStart->GetTextCtrl()->SetValidator(wxTextValidator(wxFILTER_NUMERIC));
 
@@ -1097,15 +1105,14 @@ void Retraction_Test_Dlg::on_start(wxCommandEvent& event) {
     read_double = read_double && m_tiStep->GetTextCtrl()->GetValue().ToDouble(&m_params.step);
 
     m_params.mode = CalibMode::Calib_Retraction_tower;
-    if (!read_double || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
+    if (!read_double || check_calibration_params(m_params, edited_printer_config()) != CalibParamsError::None) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\nstart > 0\nstep >= 0\nend > start + step"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
         return;
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_retraction(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 
 }
 
@@ -1190,7 +1197,7 @@ Input_Shaping_Freq_Test_Dlg::Input_Shaping_Freq_Test_Dlg(wxWindow* parent, wxWin
 
     settings_sizer->AddSpacer(FromDIP(5));
 
-    const Calib_Params defaults = calib_default_params(CalibMode::Calib_Input_shaping_freq, edited_printer_config());
+    const Calib_Params defaults = calibration_default_params(CalibMode::Calib_Input_shaping_freq, edited_printer_config());
 
     // X axis frequencies
     auto x_freq_sizer = new wxBoxSizer(wxHORIZONTAL);
@@ -1305,7 +1312,7 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
     read_double = read_double && m_tiDampingFactor->GetTextCtrl()->GetValue().ToDouble(&m_params.start);
 
     m_params.mode = CalibMode::Calib_Input_shaping_freq;
-    const CalibParamsError error = read_double ? check_calib_params(m_params, edited_printer_config()) : CalibParamsError::Range;
+    const CalibParamsError error = read_double ? check_calibration_params(m_params, edited_printer_config()) : CalibParamsError::Range;
     if (error == CalibParamsError::Range) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\n(0 < FreqStart < FreqEnd < 500)"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
@@ -1332,8 +1339,7 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower
     
     m_filament->apply_to(m_params);
-    m_plater->calib_input_shaping_freq(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 }
 
 void Input_Shaping_Freq_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1416,7 +1422,7 @@ Input_Shaping_Damp_Test_Dlg::Input_Shaping_Damp_Test_Dlg(wxWindow* parent, wxWin
 
     settings_sizer->AddSpacer(FromDIP(5));
 
-    const Calib_Params defaults = calib_default_params(CalibMode::Calib_Input_shaping_damp, edited_printer_config());
+    const Calib_Params defaults = calibration_default_params(CalibMode::Calib_Input_shaping_damp, edited_printer_config());
 
     auto freq_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto freq_text = new wxStaticText(this, wxID_ANY, freq_str, wxDefaultPosition, st_size, wxALIGN_LEFT);
@@ -1508,7 +1514,7 @@ void Input_Shaping_Damp_Test_Dlg::on_start(wxCommandEvent& event) {
     read_double = read_double && m_tiDampingFactorEnd->GetTextCtrl()->GetValue().ToDouble(&m_params.end);
 
     m_params.mode = CalibMode::Calib_Input_shaping_damp;
-    const CalibParamsError error = read_double ? check_calib_params(m_params, edited_printer_config()) : CalibParamsError::Range;
+    const CalibParamsError error = read_double ? check_calibration_params(m_params, edited_printer_config()) : CalibParamsError::Range;
     if (error == CalibParamsError::Range) {
         MessageDialog msg_dlg(nullptr, _L("Please input valid values:\n(0 < Freq < 500)"), wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
@@ -1535,8 +1541,7 @@ void Input_Shaping_Damp_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower
     
     m_filament->apply_to(m_params);
-    m_plater->calib_input_shaping_damp(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 }
 
 void Input_Shaping_Damp_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1585,7 +1590,7 @@ Cornering_Test_Dlg::Cornering_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* 
 
     // Junction Deviation in mm, or Classic Jerk in mm/s.
     const bool         junction_deviation = has_junction_deviation(edited_printer_config());
-    const Calib_Params defaults           = calib_default_params(CalibMode::Calib_Cornering, edited_printer_config());
+    const Calib_Params defaults           = calibration_default_params(CalibMode::Calib_Cornering, edited_printer_config());
     const wxString     start_value_str    = wxString::Format("%.3f", defaults.start);
     const wxString     end_value_str      = wxString::Format("%.3f", defaults.end);
     const wxString     units_str          = junction_deviation ? "mm" : "mm/s";
@@ -1686,7 +1691,7 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
     const auto [max_end_value, warning_threshold] = cornering_end_limits(edited_printer_config());
 
     m_params.mode = CalibMode::Calib_Cornering;
-    if (!read_double || check_calib_params(m_params, edited_printer_config()) != CalibParamsError::None) {
+    if (!read_double || check_calibration_params(m_params, edited_printer_config()) != CalibParamsError::None) {
         wxString error_msg = wxString::Format(_L("Please input valid values:\n(0 <= Cornering <= %s)"), wxString::Format("%.3f", max_end_value));
         MessageDialog msg_dlg(nullptr, error_msg, wxEmptyString, wxICON_WARNING | wxOK);
         msg_dlg.ShowModal();
@@ -1701,8 +1706,7 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection();
 
     m_filament->apply_to(m_params);
-    m_plater->Calib_Cornering(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_params);
 }
 
 void Cornering_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1820,8 +1824,15 @@ void FlowRateCalibrationDialog::on_start(wxCommandEvent& event) {
     bool is_linear = (type >= 2);
     int pass = (type % 2) + 1;
 
-    m_plater->calib_flowrate(is_linear, pass, pattern, m_filament->filament_id(), m_filament->extruder_id());
-    EndModal(wxID_OK);
+    Calib_Params params;
+    params.mode        = CalibMode::Calib_Flow_Rate;
+    params.is_linear   = is_linear;
+    params.pass        = pass;
+    params.pattern     = pattern;
+    params.filament_id = m_filament->filament_id();
+    params.extruder_id = m_filament->extruder_id();
+
+    prepare_calibration_from_dialog(*this, *m_plater, params);
 }
 
 void FlowRateCalibrationDialog::on_dpi_changed(const wxRect& suggested_rect) {

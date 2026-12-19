@@ -124,6 +124,7 @@ class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;
 
 class Plater;
+struct CalibrationPlaterAccess;
 enum class ActionButtonType : int;
 
 // Sentinel filament id meaning "use the slot the sidebar context menu was opened on"
@@ -464,7 +465,8 @@ public:
     void add_file();
     // Returns false when no object was added (e.g. the user cancelled the load dialog). Without fname the
     // person picks the files; fname names one of Orca's own models, which loads as LoadStrategy::BundledModel.
-    bool add_model(bool imperial_units = false, std::string fname = "");
+    // Skip loads without asking: informational dialogs are skipped and a choice that needs a person is refused.
+    bool add_model(bool imperial_units = false, std::string fname = "", Ops::Prompts prompts = Ops::Prompts::Ask);
     // Without `archive`, the archive a file dialog asks for, then the files of it the archive's file list picks; with it,
     // the files `entries` names (as the archive's own paths give them) in place of the file list, which shows where
     // `entries` is null.
@@ -481,21 +483,10 @@ public:
     // toolpath geometry at load time. Keeps the current layer range and only-gcode mode.
 
     // SoftFever
-    // Each test starts a new project; Prompts::Skip skips its prompts (save the project, keep or
-    // discard modified presets), keeping the modified presets, for a caller that has decided both.
-    void calib_pa(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    //ORCA: Add pattern parameter to calib_flowrate
-    void calib_flowrate(bool is_linear, int pass, InfillPattern pattern = ipArchimedeanChords, int filament_id = 0, int extruder_id = 0,
-                        Ops::Prompts prompts = Ops::Prompts::Ask);
-    // True from calib_flowrate() until other files are loaded, like the print's calibration mode
+    // True from the flow-rate calibration until other files are loaded, like the print's calibration mode
     bool is_flowrate_calib() const;
-    void calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_VFA(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
-    void Calib_Cornering(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    // Clears the flow-rate test state that lives outside the project.
+    void clear_calibration_state();
 
     BuildVolume_Type get_build_volume_type() const;
 
@@ -849,6 +840,9 @@ public:
     wxString get_export_gcode_filename(const wxString& extension = wxEmptyString, bool only_filename = false, bool export_all = false) const;
     void set_project_filename(const wxString& filename);
     void update_print_error_info(int code, std::string msg, std::string extra);
+    // Routes an error to the calibration wizard that started the job, dropping it if that wizard is
+    // no longer active. Must be called on the UI thread.
+    void update_calibration_print_error_info(int job_target_id, int code, std::string msg, std::string extra);
 
     bool is_export_gcode_scheduled() const;
 
@@ -1344,20 +1338,20 @@ private:
     // BBS: add project slice related functions
     int start_next_slice();
 
-    void _calib_pa_pattern(const Calib_Params& params);
     void _calib_pa_pattern_gen_gcode();
-    void _calib_pa_tower(const Calib_Params& params);
-    void _calib_pa_select_added_objects();
-    void _calib_apply_belt_mode();
     // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
     bool _calib_select_filament(int filament_id);
     // Makes every test object print with that filament.
     void _calib_assign_filament(int filament_id);
-    void _calib_temp_belt_sectioned(const Calib_Params& params, double belt_angle_rad);
+    // Sets the calibration parameters on the active plate's print, the one the background process slices.
+    void _calib_set_active_print_params(const Calib_Params& params);
+    // Marks or clears the project as the flow-rate calibration test.
+    void _calib_set_flowrate_state(bool enabled);
 
     void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
     void on_filament_map_mode_change();
+    friend struct CalibrationPlaterAccess;
     friend class SuppressBackgroundProcessingUpdate;
     friend class Sidebar; // select_filament_preset() runs the plater's part of a selector pick
     friend class PlaterDropTarget;

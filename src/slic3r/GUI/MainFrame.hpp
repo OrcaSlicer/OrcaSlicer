@@ -34,6 +34,7 @@
 #include "Event.hpp"
 #include "IdleScheduler.hpp"
 #include "wxExtensions.hpp"
+#include "CalibrationRegistry.hpp"
 
 
 #include <boost/property_tree/ptree_fwd.hpp>
@@ -88,15 +89,6 @@ class ProjectPanel;
 class CalibrationPanel;
 class PrinterWebView;
 class FilamentGroupPopup;
-class PA_Calibration_Dlg;
-class FlowRateCalibrationDialog;
-class Temp_Calibration_Dlg;
-class MaxVolumetricSpeed_Test_Dlg;
-class VFA_Test_Dlg;
-class Retraction_Test_Dlg;
-class Input_Shaping_Freq_Test_Dlg;
-class Input_Shaping_Damp_Test_Dlg;
-class Cornering_Test_Dlg;
 template <class Panel> class LazyPage;
 class Plater;
 #ifdef SLIC3R_CAD
@@ -147,19 +139,7 @@ protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;
 };
 
-// Calibration wizard identity, shared by MainFrame::run_calibration and the Speed Dial command runners.
-enum class CalibKind : int
-{ 
-    Temperature, 
-    MaxVolumetric, 
-    PressureAdvance, 
-    FlowRatio, 
-    Retraction,
-    Cornering, 
-    InputShapingFreq, 
-    InputShapingDamp,
-    VFA
-};
+// CalibrationRegistry.hpp defines the built-in calibration entries.
 
 class MainFrame : public DPIFrame
 {
@@ -219,6 +199,11 @@ class MainFrame : public DPIFrame
     wxMenuBar*  m_menubar{ nullptr };
     //wxMenu* publishMenu{ nullptr };
     wxMenu *    m_calib_menu{nullptr};
+    // A pending idle refresh of the Calibration menu, coalesced across registry changes.
+    void        schedule_calibration_menu_refresh();
+    void        retire_removed_calibration_dialogs();
+    bool        m_calibration_menu_refresh_pending{false};
+    bool        m_calibration_closing{false};
     bool        enable_multi_machine{ false };
 
 #if 0
@@ -526,11 +511,14 @@ public:
 
     void        technology_changed();
 
-    // Opens the calibration wizard for `kind`. Single source of truth for the wizard lifecycle:
-    // the Calibration menu handlers and the Speed Dial native commands both call this. Most wizards
-    // are cached members; cornering/input-shaping are transient. Call while the Prepare (3D) panel
-    // is shown (menu items are gated on is_view3D_shown; the speed dial ensures it first).
-    void        run_calibration(CalibKind calib_kind);
+    // Opens a calibration wizard for `calibration_id`. Single source of truth for the wizard lifecycle:
+    // the Calibration menu handlers and the Speed Dial native commands both call this. Cached wizards
+    // reuse their dialog from m_calibration_dialogs; cornering and input shaping create and destroy a
+    // fresh dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
+    // is_view3D_shown; the speed dial ensures it first).
+    void        run_calibration(const std::string& calibration_id);
+    // Rebuilds the Calibration menu after the registry gains or loses an entry.
+    void        refresh_calibration_menu();
 
     //BBS
     void        load_url(wxString url);
@@ -547,17 +535,16 @@ public:
     bool is_prepare_or_preview_tab() const;
     PluginPages& plugin_pages() { return *m_plugin_pages; }
 
-    PA_Calibration_Dlg* m_pa_calib_dlg{ nullptr };
-    FlowRateCalibrationDialog* m_flow_rate_calib_dlg{ nullptr };
-    Temp_Calibration_Dlg* m_temp_calib_dlg{ nullptr };
-    MaxVolumetricSpeed_Test_Dlg* m_vol_test_dlg { nullptr };
-    VFA_Test_Dlg* m_vfa_test_dlg { nullptr };
-    Retraction_Test_Dlg* m_retraction_calib_dlg{ nullptr };
-    Input_Shaping_Freq_Test_Dlg* m_IS_freq_calib_dlg{ nullptr };
-    Input_Shaping_Damp_Test_Dlg* m_IS_damp_calib_dlg{ nullptr };
-    Cornering_Test_Dlg* m_cornering_calib_dlg{ nullptr };
     // Modeless and owned by this frame; the weak ref clears when it is destroyed.
     wxWeakRef<wxDialog> m_action_replay;
+
+    // Key by registration identity, not ID: an ID may be removed and registered again. Shared slots
+    // stay valid while an open_ui call runs a nested event loop.
+    std::map<std::weak_ptr<const CalibrationEntry>, std::shared_ptr<wxWeakRef<wxDialog>>,
+             std::owner_less<std::weak_ptr<const CalibrationEntry>>> m_calibration_dialogs;
+    // Keeps the Calibration menus in step with runtime registry changes; the subscription unsubscribes
+    // when this frame is destroyed.
+    CalibrationSubscription m_calibration_subscription;
 
     // BBS. Replace title bar and menu bar with top bar.
     BBLTopbar*            m_topbar{ nullptr };

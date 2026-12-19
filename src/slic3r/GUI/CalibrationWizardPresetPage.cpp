@@ -37,6 +37,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/chartype.h>
 #include "CalibrationWizardPresetPage.hpp"
+#include "CalibrationWizard.hpp"
 #include "CalibUtils.hpp"
 #include "GUI.hpp"
 #include "slic3r/Utils/NetworkAgent.hpp"
@@ -2116,6 +2117,9 @@ void CalibrationPresetPage::on_cali_finished_job()
 
 void CalibrationPresetPage::on_cali_cancel_job()
 {
+    CalibrationWizard* wizard = owning_wizard();
+    if (wizard == nullptr || wizard->is_retired())
+        return;
     BOOST_LOG_TRIVIAL(info) << "CalibrationWizard::print_job: enter canceled";
     CalibUtils::stop_print_worker();
 

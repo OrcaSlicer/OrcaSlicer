@@ -348,15 +348,15 @@ AppActionRunResult NativeCommands::stop_recording_in_app()
 
 namespace {
 
-// Calibration wizards. Routes through MainFrame::run_calibration, the same entry point as the
-// Calibration menu (which caches most of the wizard dialogs).
-AppActionRunResult calib_command(CalibKind kind)
+// Calibration wizards. Routes through MainFrame::run_calibration, the same entry point and dialog
+// lifecycle as the Calibration menu.
+AppActionRunResult calib_command(const std::string& id)
 {
     MainFrame* mf = wxGetApp().mainframe;
     if (!mf)
         return {AppActionRunResult::Level::Info, _L("Open the 3D view first.")};
     ensure_3d_view(wxGetApp().plater());
-    mf->run_calibration(kind);
+    mf->run_calibration(id);
     return {AppActionRunResult::Level::Succeeded};
 }
 
@@ -623,7 +623,7 @@ AppActionRunResult MenuItems::publish_3mf_from(const Slic3r::PublishedSelection 
     return AppActionRunResult{AppActionRunResult::Level::Succeeded, wxString(), true, json{{ "path", path }}.dump()};
 }
 
-AppActionRunResult MenuItems::calib(CalibKind kind) { return calib_command(kind); }
+AppActionRunResult MenuItems::calib(const std::string& id) { return calib_command(id); }
 
 // ---- Object ----
 AppActionRunResult MenuItems::obj_arrange() { return arrange_all(wxGetApp().plater()); }

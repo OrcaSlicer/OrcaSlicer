@@ -1,6 +1,8 @@
 #include "CalibrationWizardCaliPage.hpp"
+#include "CalibrationWizard.hpp"
 #include "CalibUtils.hpp"
 #include "I18N.hpp"
+#include <wx/weakref.h>
 
 #include "DeviceCore/DevManager.h"
 #include <wx/string.h>
@@ -94,6 +96,9 @@ void CalibrationCaliPage::create_page(wxWindow* parent)
 
 void CalibrationCaliPage::on_subtask_pause_resume(wxCommandEvent& event)
 {
+    CalibrationWizard* wizard = owning_wizard();
+    if (wizard == nullptr || wizard->is_retired())
+        return;
     DeviceManager* dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) return;
     MachineObject* obj = dev->get_selected_machine();
@@ -112,9 +117,17 @@ void CalibrationCaliPage::on_subtask_abort(wxCommandEvent& event)
     MachineObject* obj = dev->get_selected_machine();
     if (!obj) return;
 
+    CalibrationWizard* wizard = owning_wizard();
+    if (wizard == nullptr || wizard->is_retired())
+        return;
+
     if (abort_dlg == nullptr) {
         abort_dlg = new SecondaryCheckDialog(this->GetParent(), wxID_ANY, _L("Cancel print"));
-        abort_dlg->Bind(EVT_SECONDARY_CHECK_CONFIRM, [obj](wxCommandEvent& e) {
+        wxWeakRef<CalibrationWizard> wizard_ref(wizard);
+        abort_dlg->Bind(EVT_SECONDARY_CHECK_CONFIRM, [obj, wizard_ref](wxCommandEvent& e) {
+            CalibrationWizard* current_wizard = wizard_ref.get();
+            if (current_wizard == nullptr || current_wizard->is_retired())
+                return;
             if (obj) obj->command_task_abort();
             });
     }
