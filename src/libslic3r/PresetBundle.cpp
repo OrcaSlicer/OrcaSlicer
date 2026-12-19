@@ -423,7 +423,7 @@ DynamicPrintConfig PresetBundle::construct_full_config(
         filament_maps = *filament_maps_new;
     if (filament_volume_maps_new.has_value())
         filament_volume_maps = *filament_volume_maps_new;
-    else if (filament_volume_map_opt && filament_volume_map_opt->values.size() == num_filaments)
+    else if (filament_volume_map_opt)
         filament_volume_maps = filament_volume_map_opt->values;
 
     // in some middle state, they may be different
@@ -4457,7 +4457,7 @@ void PresetBundle::load_selections(AppConfig &config, const PresetPreferences& p
     }
 
     if (use_default_nozzle_volume_type) {
-        project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+        reset_default_nozzle_volume_type();
     } else {
         // Orca: make sure `nozzle_volume_type` not shorter than `default_nozzle_volume_type`, otherwise we got array out of bound access
         // later in `Tab::switch_excluder`
@@ -4974,7 +4974,7 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
     ConfigOptionStrings *filament_color = project_config.option<ConfigOptionStrings>("filament_colour");
     ConfigOptionStrings *filament_color_type = project_config.option<ConfigOptionStrings>("filament_colour_type");
     ConfigOptionInts *   filament_map = project_config.option<ConfigOptionInts>("filament_map");
-    ConfigOptionInts *   filament_volume_map = project_config.option<ConfigOptionInts>("filament_volume_map");
+    ConfigOptionInts *   filament_volume_map = project_config.option<ConfigOptionInts>("filament_volume_map", true);
     // Snapshot and temporarily strip mixed filament slots so AMS sync operates on physical
     // filaments only. A mixed slot is virtual and has no tray to sync against; leaving it in
     // would let AMS mapping overwrite it and would break the physical-first slot ordering the
@@ -5332,6 +5332,10 @@ unsigned int PresetBundle::sync_ams_list(std::vector<std::pair<DynamicPrintConfi
             if (mixed_per_part_opt)   mixed_per_part_opt->values.push_back((unsigned char)snap.mixed_gradient_per_part);
         }
     }
+
+    // Mixed slots are restored after the physical AMS slots. Keep both maps indexed by the final list.
+    project_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values.resize(filament_presets.size(), 0);
+    filament_volume_map->values.resize(filament_presets.size(), static_cast<int>(nvtStandard));
 
     // Update ams_multi_color_filment
     update_filament_multi_color();
@@ -5715,7 +5719,17 @@ bool PresetBundle::is_the_only_edited_filament(unsigned int filament_index)
 void PresetBundle::reset_default_nozzle_volume_type()
 {
     Preset& current_printer = this->printers.get_edited_preset();
-    this->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+    auto &types = project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values;
+    types = current_printer.config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type")->values;
+    const auto *defaults = current_printer.config.option<ConfigOptionStrings>("default_extruder_nozzle_stats");
+    if (defaults && !defaults->values.empty()) {
+        // Seed the same rack for GUI and headless preset loading.
+        current_printer.config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = defaults->values;
+        const auto stats = get_extruder_nozzle_stats(defaults->values);
+        for (size_t eid = 0; eid < types.size() && eid < stats.size(); ++eid)
+            if (stats[eid].size() > 1)
+                types[eid] = nvtHybrid;
+    }
 }
 
 int PresetBundle::get_printer_extruder_count() const
@@ -5870,11 +5884,9 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     ConfigOptionInts* filament_volume_map_opt = out.option<ConfigOptionInts>("filament_volume_map");
     if (filament_maps_new.has_value())
         filament_maps = *filament_maps_new;
-    if (filament_volume_maps_new.has_value()) {
+    if (filament_volume_maps_new.has_value())
         filament_volume_maps = *filament_volume_maps_new;
-        out.option<ConfigOptionInts>("filament_volume_map", true)->values = filament_volume_maps;
-    }
-    else if (filament_volume_map_opt && filament_volume_map_opt->values.size() == num_filaments)
+    else if (filament_volume_map_opt)
         filament_volume_maps = filament_volume_map_opt->values;
     //in some middle state, they may be different
     if (filament_maps.size() != num_filaments) {
@@ -6143,6 +6155,7 @@ DynamicPrintConfig PresetBundle::full_fff_config(bool apply_extruder, std::optio
     out.option<ConfigOptionString >("printer_settings_id",  true)->value  = this->printers.get_selected_preset_name();
     out.option<ConfigOptionStrings>("filament_ids", true)->values = filament_ids;
     out.option<ConfigOptionInts>("filament_map", true)->values = filament_maps;
+    out.option<ConfigOptionInts>("filament_volume_map", true)->values = filament_volume_maps;
     // Serialize the collected "compatible_printers_condition" and "inherits" fields.
     // There will be 1 + num_exturders fields for "inherits" and 2 + num_extruders for "compatible_printers_condition" stored.
     // The vector will not be stored if all fields are empty strings.

@@ -14,6 +14,7 @@
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
 #include "slic3r/GUI/Widgets/AnimaController.hpp"
 
+#include <utility>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <string>
@@ -24,6 +25,7 @@
 #include <memory>
 #include <wx/string.h>
 #include <wx/sizer.h>
+#include <functional> // H3C_P5
 
 // Previous definitions
 class Button;
@@ -34,6 +36,7 @@ namespace Slic3r
 {
     struct DevNozzle;
     class DevNozzleRack;
+    class MachineObject; // H3C_FILA
 namespace GUI
 {
     class wgtDeviceNozzleRackArea;
@@ -42,6 +45,8 @@ namespace GUI
     class wgtDeviceNozzleRackPos;
     class wgtDeviceNozzleRackTitle;
     class wgtDeviceNozzleRackUpgradeDlg;
+    class wgtDeviceNozzleRackDirect; // H3C_NATIVE
+    class wgtDeviceH3CFilament; // H3C_FILA
 }
 };
 
@@ -73,6 +78,8 @@ private:
     // GUI
     wgtDeviceNozzleRackToolHead* m_toolhead_panel{ nullptr };
     wgtDeviceNozzleRackArea* m_rack_area{ nullptr };
+    wxPanel* m_separator{ nullptr };                    // H3C_NATIVE
+    wgtDeviceNozzleRackDirect* m_direct_panel{ nullptr }; // H3C_NATIVE
 };
 
 
@@ -257,6 +264,113 @@ private:
     Label* m_nozzle_label_1{ nullptr };
     wxStaticBitmap* m_nozzle_status_icon = nullptr;
     Label* m_nozzle_label_2{ nullptr };
+};
+
+// H3C_NATIVE: Hotends view for a direct-connected rack (H3C, 9 positions). Ported from
+// Bambu Studio's Device page (PageHotend / ResolverSlotState) and drawn with wx primitives.
+class wgtDeviceNozzleRackDirect : public wxPanel
+{
+public:
+    explicit wgtDeviceNozzleRackDirect(wxWindow* parent);
+
+public:
+    void UpdateRackInfo(std::shared_ptr<DevNozzleRack> rack);
+    void Rescale();
+
+private:
+    struct CardInfo
+    {
+        bool        valid   = false; // the printer reported a nozzle at this address
+        bool        mounted = false; // on the toolhead (Studio shows "Taken")
+        bool        tool    = false; // tool connected in the holder
+        int         cur     = -1;
+        int         tgt     = -1;
+        int         trend   = 0;     // 0 steady, 1 heating, 2 cooling
+        wxString    diameter;
+        wxString    flow;
+        std::string color;           // filament colour hex, empty when none
+        bool        has_filament = false;
+
+        bool operator==(const CardInfo& o) const
+        {
+            return valid == o.valid && mounted == o.mounted && tool == o.tool && cur == o.cur && tgt == o.tgt &&
+                   trend == o.trend && diameter == o.diameter && flow == o.flow && color == o.color &&
+                   has_filament == o.has_filament;
+        }
+        bool operator!=(const CardInfo& o) const { return !(*this == o); }
+    };
+
+    void OnPaint(wxPaintEvent& evt);
+    void OnLeftUp(wxMouseEvent& evt);
+    void OnBtnReadAll(wxCommandEvent& evt);
+    void Render(wxDC& dc);
+    void DrawCard(wxDC& dc, const wxRect& rc, int pos, const CardInfo& c);
+    void OnBtnRackMove(int action);               // H3C_P5C: 1 lift, 2 lower, 0 centre (Studio's action ids)
+    void UpdateRackButtons(const std::shared_ptr<DevNozzleRack>& rack); // H3C_P5C
+
+private:
+    std::weak_ptr<DevNozzleRack> m_rack;
+    std::vector<CardInfo>        m_cards;
+    std::vector<wxRect>          m_menu_rects; // the "..." area of each card, opens Hotends Info
+    Button*                      m_btn_read_all{ nullptr };
+    Button*                      m_btn_rack_lift{ nullptr };   // H3C_P5C
+    Button*                      m_btn_rack_center{ nullptr };
+    Button*                      m_btn_rack_lower{ nullptr };
+};
+
+// H3C_FILA: Filament view for a direct-connected rack (H3C). Ported from Bambu Studio's Device
+// page Filament tab: positions in two tiers, Ext tags on virtual trays, dryer box and humidity
+// chips, feed lines into the hotends. Drawn with wx primitives; read-only (controls come later).
+class wgtDeviceH3CFilament : public wxPanel
+{
+public:
+    explicit wgtDeviceH3CFilament(wxWindow* parent);
+
+public:
+    void UpdateByObj(MachineObject* obj);
+    void Rescale();
+    // H3C_P5: the clicked position is the target of Load / Unload
+    bool GetSelection(std::string& ams_id, std::string& slot_id) const;
+    void SetSelectionChanged(std::function<void()> fn) { m_on_selection = std::move(fn); }
+
+private:
+    struct PosInfo
+    {
+        bool     nozzle  = false; // the printer reports a hotend at this address
+        bool     mounted = false; // that hotend is on the toolhead
+        bool     bound   = false; // a filament slot is bound to this hotend
+        bool     ext     = false; // the bound slot is a virtual tray (Studio "Ext")
+        bool     tray    = false; // filament present in the bound slot
+        bool     feed    = false; // filament at the hotend inlet
+        int      dryer   = -1;    // key of the dryer zone holding the bound slot, -1 none
+        wxColour colour;
+        wxString name;
+        wxString diameter;
+        wxString flow;
+        std::string ams_id;  // H3C_P5: bound slot, as the AMS load/unload flow names it
+        std::string slot_id;
+    };
+    struct DryerInfo
+    {
+        int  key      = -1;
+        int  humidity = -1;
+        bool drying   = false;
+    };
+
+    void OnPaint(wxPaintEvent& evt);
+    void Render(wxDC& dc);
+    void DrawHumidityChip(wxDC& dc, int x, int y, int humidity, const wxString& second_line, const wxColour& second_clr, bool one_line = false); // H3C_P5D one_line
+    void OnLeftDown(wxMouseEvent& evt);           // H3C_P5
+    int  HitTestCard(const wxPoint& pt) const;     // H3C_P5: position index under pt, -1 none
+
+private:
+    std::vector<PosInfo>   m_pos;
+    std::vector<DryerInfo> m_dryers;
+    int                    m_env_humidity = -1;
+    int                    m_env_temp     = -1000; // -1000 means unknown
+    std::string            m_signature;            // repaint only when what we draw changes
+    int                    m_selected = -1;        // H3C_P5: picked position, -1 none
+    std::function<void()>  m_on_selection;         // H3C_P5
 };
 
 };// end of namespace Slic3r::GUI

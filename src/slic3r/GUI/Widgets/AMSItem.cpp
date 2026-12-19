@@ -78,6 +78,16 @@ namespace Slic3r { namespace GUI {
 //#define AMS_SINGLE_CAN_SIZE wxSize(FromDIP(78), 144)
 #define AMS_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(174))
 #define AMS_SINGLE_CAN_SIZE wxSize(FromDIP(78), FromDIP(174))
+#define AMS_RACK_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(264))
+
+// Rack AMS (ZMULTI) slot rows, top to bottom. Follows Bambu Studio's AMS_PREVIEW_SLOT_GRID
+// ({1,3,5,7} over {0,2,4,6,8} for 9 slots) and generalises it to the reported slot count.
+static std::vector<std::vector<int>> rack_ams_slot_rows(size_t slot_count)
+{
+    std::vector<int> top, bottom;
+    for (int i = 0; i < (int)slot_count; ++i) { (i % 2 ? top : bottom).push_back(i); }
+    return { top, bottom };
+}
 bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, bool humidity_flag)
 {
     if (!ams) return false;
@@ -93,7 +103,8 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     this->humidity_raw = ams->GetHumidityPercent();
     this->left_dray_time = ams->GetLeftDryTime();
     this->current_temperature = ams->GetCurrentTemperature();
-    this->ams_type = AMSModel(ams->GetAmsType());
+    this->ams_type = ams->GetAmsType() == DevAmsType::ZMULTI_A || ams->GetAmsType() == DevAmsType::ZMULTI_B
+                         ? AMSModel::GENERIC_AMS : AMSModel(ams->GetAmsType());
 
     nozzle_id = ams->GetExtruderId();
     switch_pos = ams->GetSwitcherPos(); // Orca: carry the switch inlet for inlet-aware panel placement
@@ -2089,7 +2100,7 @@ AMSRoadUpPart::AMSRoadUpPart(wxWindow* parent, wxWindowID id, AMSinfo info, AMSM
     auto mode = AMSRoadMode::AMS_ROAD_MODE_END;
     m_ams_model = model;
 
-    if (m_ams_model == AMSModel::GENERIC_AMS){
+    if (m_ams_model == AMSModel::GENERIC_AMS || is_rack_ams_model(m_ams_model)){
         create(parent, id, pos, wxSize(FromDIP(264), FromDIP(34)));
     }
     else{
@@ -2202,6 +2213,17 @@ void AMSRoadUpPart::doRender(wxDC& dc)
     dc.SetPen(wxPen(AMS_CONTROL_GRAY500, 2, wxPENSTYLE_SOLID));
     dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
 
+    if (is_rack_ams_model(m_ams_model)) {
+        // Rack AMS: every slot feeds its own rack nozzle, so only the centre line to the panel road is drawn.
+        dc.DrawLine((size.x / 2), (0), (size.x / 2), (size.y));
+        if ((m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_2 || m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_3) &&
+            m_load_ams_index == atoi(m_amsinfo.ams_id.c_str()) && m_load_slot_index >= 0 && m_load_slot_index < (int)m_amsinfo.cans.size()) {
+            dc.SetPen(wxPen(_get_diff_clr(this, m_amsinfo.cans[m_load_slot_index].material_colour), 4, wxPENSTYLE_SOLID));
+            dc.DrawLine((size.x / 2), (0), (size.x / 2), (size.y));
+        }
+        return;
+    }
+
     if ((m_ams_model == N3S_AMS || m_ams_model == EXT_AMS) && m_amsinfo.cans.size() != 4){
         dc.DrawLine(((float)size.x / 2), (0), ((float)size.x / 2), (size.y));
         if (m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_2 || m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_3){
@@ -2214,7 +2236,7 @@ void AMSRoadUpPart::doRender(wxDC& dc)
         auto x = x_start;
         auto width = FromDIP(63);
         auto height = FromDIP(21);
-        for (int i = 0; i < 4; i++){
+        for (size_t i = 0; i < m_amsinfo.cans.size(); ++i) {
             dc.DrawLine((x), (0), (x), (height));
             x += width;
         }
@@ -2581,7 +2603,7 @@ AMSPreview::AMSPreview() {}
 AMSPreview::AMSPreview(wxWindow* parent, wxWindowID id, AMSinfo amsinfo, AMSModel itemType, const wxPoint& pos, const wxSize& size) : AMSPreview()
 {
     wxWindow::Create(parent, id, pos);
-    if (itemType == AMSModel::GENERIC_AMS || itemType == AMSModel::AMS_LITE || itemType == AMSModel::N3F_AMS) {
+    if (itemType == AMSModel::GENERIC_AMS || itemType == AMSModel::AMS_LITE || itemType == AMSModel::N3F_AMS || is_rack_ams_model(itemType)) {
         create(parent, id, pos, AMS_PREV_FOUR_SIZE);
     }
     else {
@@ -2617,7 +2639,7 @@ void AMSPreview::UpdateInfo(AMSinfo amsinfo)
     m_amsinfo = amsinfo;
     m_ams_item_type = amsinfo.ams_type;
 
-    if (m_ams_item_type == AMSModel::GENERIC_AMS || m_ams_item_type == AMSModel::AMS_LITE || m_ams_item_type == AMSModel::N3F_AMS) {
+    if (m_ams_item_type == AMSModel::GENERIC_AMS || m_ams_item_type == AMSModel::AMS_LITE || m_ams_item_type == AMSModel::N3F_AMS || is_rack_ams_model(m_ams_item_type)) {
         SetMinSize(AMS_PREV_FOUR_SIZE);
         SetMaxSize(AMS_PREV_FOUR_SIZE);
     } else {
@@ -2725,8 +2747,11 @@ void AMSPreview::doRender(wxDC &dc)
     dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(3));
 
     auto left = 0;
+    if (is_rack_ams_model(m_ams_item_type)) {
+        renderMultiRowGrid(dc, size);
+    }
     //four slot
-    if (m_ams_item_type != AMSModel::EXT_AMS && m_ams_item_type != AMSModel::N3S_AMS){
+    else if (m_ams_item_type != AMSModel::EXT_AMS && m_ams_item_type != AMSModel::N3S_AMS){
         left =  FromDIP(8);
         for (std::vector<Caninfo>::iterator iter = m_amsinfo.cans.begin(); iter != m_amsinfo.cans.end(); iter++) {
 
@@ -2853,6 +2878,44 @@ void AMSPreview::doRender(wxDC &dc)
         dc.SetPen(wxPen(border_colour, 1));
         dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
         dc.DrawRoundedRectangle(0, 0, size.x, size.y, 3);
+    }
+}
+
+// Rack AMS preview: slots in rows as Bambu Studio's AMSPreview::renderMultiRowGrid
+// (its drying/dryable-zone styling is left out, every slot is drawn with its colour or as empty).
+void AMSPreview::renderMultiRowGrid(wxDC &dc, const wxSize &size)
+{
+    const auto rows = rack_ams_slot_rows(m_amsinfo.cans.size());
+    const int pad       = FromDIP(2);
+    const int gap       = FromDIP(2);
+    const int row_count = static_cast<int>(rows.size());
+    const int row_h     = (size.y - 2 * pad - (row_count - 1) * gap) / row_count;
+
+    int y = pad;
+    for (const auto &row : rows) {
+        const int col_count = static_cast<int>(row.size());
+        if (col_count == 0) { y += row_h + gap; continue; }
+        const int col_w = (size.x - 2 * pad - (col_count - 1) * gap) / col_count;
+        const int row_w = col_count * col_w + (col_count - 1) * gap;
+        int x = pad + (size.x - 2 * pad - row_w) / 2;
+
+        for (int slot_id : row) {
+            wxRect cell(x, y, col_w, row_h);
+            // rows hold slot positions in m_amsinfo.cans, as AmsItem::create uses them
+            const Caninfo *can = (slot_id >= 0 && slot_id < (int)m_amsinfo.cans.size()) ? &m_amsinfo.cans[slot_id] : nullptr;
+            dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
+            if (can && can->material_colour.Alpha() != 0 && can->material_state != AMSCanType::AMS_CAN_TYPE_EMPTY) {
+                dc.SetBrush(wxBrush(can->material_colour));
+            } else {
+                dc.SetBrush(wxBrush(StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR)));
+            }
+            dc.DrawRoundedRectangle(cell, FromDIP(2));
+            dc.SetPen(wxPen(AMS_CONTROL_GRAY500, 1));
+            dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
+            dc.DrawRoundedRectangle(cell, FromDIP(2));
+            x += col_w + gap;
+        }
+        y += row_h + gap;
     }
 }
 
@@ -3099,6 +3162,12 @@ AmsItem::AmsItem(wxWindow *parent,AMSinfo info,  AMSModel model, AMSPanelPos pos
         SetMinSize(AMS_CANS_WINDOW_SIZE);
         SetMaxSize(AMS_CANS_WINDOW_SIZE);
     }
+    else if (is_rack_ams_model(m_ams_model)){
+        wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, AMS_RACK_CANS_WINDOW_SIZE);
+        SetSize(AMS_RACK_CANS_WINDOW_SIZE);
+        SetMinSize(AMS_RACK_CANS_WINDOW_SIZE);
+        SetMaxSize(AMS_RACK_CANS_WINDOW_SIZE);
+    }
     else{
         wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, AMS_SINGLE_CAN_SIZE);
         SetSize(AMS_SINGLE_CAN_SIZE);
@@ -3119,8 +3188,28 @@ AmsItem::~AmsItem()
 void AmsItem::create(wxWindow *parent)
 {
     Freeze();
+    if (is_rack_ams_model(m_ams_model)) {
+        // Rack AMS (H3C AMS-3H / AMS-B): all slots in two staggered rows (see rack_ams_slot_rows).
+        // canindex and the RFID refresh index are the slot id, so selection and load/unload keep using it.
+        sizer_item = new wxBoxSizer(wxVERTICAL);
+        sizer_can  = new wxBoxSizer(wxVERTICAL);
+        for (const auto &row : rack_ams_slot_rows(m_info.cans.size())) {
+            auto row_sizer = new wxBoxSizer(wxHORIZONTAL);
+            for (int slot : row) {
+                m_can_count = slot;
+                AddCan(m_info.cans[slot], slot, m_info.cans.size(), row_sizer);
+            }
+            sizer_can->Add(row_sizer, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+        }
+        m_can_count = m_info.cans.size();
+
+        m_panel_road = new AMSRoadUpPart(this, wxID_ANY, m_info, m_ams_model);
+        sizer_item->Add(sizer_can, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+        sizer_item->Add(m_panel_road, 1, wxEXPAND);
+        SetSizer(sizer_item);
+    }
     //if (m_ams_model == AMSModel::GENERIC_AMS)
-    if (m_ams_model != AMSModel::AMS_LITE) {
+    else if (m_ams_model != AMSModel::AMS_LITE) {
         sizer_can = new wxBoxSizer(wxHORIZONTAL);
         sizer_item = new wxBoxSizer(wxVERTICAL);
         auto it = m_info.cans.begin();
@@ -3258,7 +3347,14 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
     amscan->Layout();
     amscan->Fit();
 
-    sizer->Add(amscan, 0, wxUP | wxLEFT | wxRIGHT, FromDIP(5));
+    if (is_rack_ams_model(m_ams_model)) {
+        // rack AMS rows: no side margins so a 5-slot row fits the 264 px panel; draw and hit-test the can
+        // like a 4-slot AMS can (AMSLib has no rack-specific rendering)
+        m_panel_lib->m_ams_model = AMSModel::GENERIC_AMS;
+        sizer->Add(amscan, 0, wxTOP, FromDIP(2));
+    } else {
+        sizer->Add(amscan, 0, wxUP | wxLEFT | wxRIGHT, FromDIP(5));
+    }
 
     m_can_lib_list[caninfo.can_id] = m_panel_lib;
     //m_can_road_list[caninfo.can_id] = m_panel_road;

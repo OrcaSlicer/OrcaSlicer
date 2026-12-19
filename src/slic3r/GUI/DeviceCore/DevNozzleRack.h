@@ -48,6 +48,16 @@ public:
         RACK_POS_END,
     };
 
+    // H3C_DATA_LAYER: rack type from holder.info2 bits 1-4 (Bambu Studio DevNozzleRack.h)
+    enum RackType : int
+    {
+        RackType_Unknown = -1,
+        RackType_AB = 0,
+        RackType_A = 1, // DevAmsType::ZMULTI_A (H3C)
+        RackType_B = 2, // DevAmsType::ZMULTI_B
+        RackType_C = 3,
+    };
+
     enum RackCaliStatus
     {
         Rack_CALI_UNKNOWN = -1,
@@ -62,6 +72,8 @@ public:
 public:
     // Is supported by the printer
     bool IsSupported() const { return m_is_supported; };
+    // Each rack hotend is fed by its own AMS slot (H3C), so the slot also picks the hotend.
+    bool IsDirectConnectedRack() const;
     void SetSupported(bool supported) { m_is_supported = supported; }
 
     // getters
@@ -70,6 +82,10 @@ public:
     RackPos     GetPosition() const { return m_position; }
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
+
+    // H3C_DATA_LAYER
+    RackType GetRackType() const { return m_rack_type; }
+    int      GetTotalRackNozzleCount() const; // 6 for A/B rack, one per external spool for a direct-connected rack
 
     DevNozzle GetNozzle(int idx) const;
     const std::map<int, DevNozzle>& GetRackNozzles() const { return m_rack_nozzles; }
@@ -128,6 +144,7 @@ private:
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
+    RackType m_rack_type = RackType_Unknown; // H3C_DATA_LAYER
 
     std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;

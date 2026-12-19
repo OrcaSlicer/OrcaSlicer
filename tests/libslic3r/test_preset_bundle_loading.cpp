@@ -6256,7 +6256,11 @@ TEST_CASE("An empty AMS slot between loaded single-colour slots keeps every slot
     std::vector<std::pair<DynamicPrintConfig *,std::string>> unknowns;
     std::map<int, AMSMapInfo> maps;
     MergeFilamentInfo merge_info;
+    bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = {2, 1};
     REQUIRE(bundle.sync_ams_list(unknowns, false, maps, true, merge_info, false) == 4);
+    CHECK(bundle.project_config.option<ConfigOptionInts>("filament_nozzle_map")->values == std::vector<int>{2, 1, 0, 0});
+    const auto sliced = bundle.full_config(true, std::nullopt, std::vector<int>{0, 0});
+    CHECK(sliced.option<ConfigOptionInts>("filament_volume_map")->values == std::vector<int>{0, 0, 0, 0});
 
     const auto& colours = bundle.project_config.option<ConfigOptionStrings>("filament_colour")->values;
     const auto& multi   = bundle.project_config.option<ConfigOptionStrings>("filament_multi_colour")->values;
@@ -10072,6 +10076,22 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     // An ironing override defaults to nil: an absent key stays nil, so it is not sent.
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
+
+TEST_CASE("A printer with mixed default rack counts starts in Hybrid flow mode", "[Preset][Bundle][H3C]")
+{
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 1, true);
+    auto &config = bundle.printers.get_edited_preset().config;
+    config.option<ConfigOptionEnumsGeneric>("default_nozzle_volume_type", true)->values = {nvtStandard};
+    config.option<ConfigOptionStrings>("default_extruder_nozzle_stats", true)->values = {"Standard#8|TPU285#1"};
+    bundle.reset_default_nozzle_volume_type();
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtHybrid});
+    CHECK(config.option<ConfigOptionStrings>("extruder_nozzle_stats")->values == std::vector<std::string>{"Standard#8|TPU285#1"});
+    config.option<ConfigOptionStrings>("default_extruder_nozzle_stats")->values.clear();
+    bundle.reset_default_nozzle_volume_type();
+    CHECK(bundle.project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type")->values == std::vector<int>{nvtStandard});
+}
+
 
 TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
 {
