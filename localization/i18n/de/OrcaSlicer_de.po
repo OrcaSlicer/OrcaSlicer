@@ -17278,24 +17278,32 @@ msgstr "Diese separate Einstellung beeinflusst die Geschwindigkeit von Umfängen
 msgid "Small perimeters threshold"
 msgstr "Schwelle für kleine Strukturen"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Dies legt die Schwelle für eine kleine Umfangslänge fest. Der Standardwert für die Schwelle beträgt 0 mm."
+# AI Translated
+# Needs human review: The glossary renders Perimeter as "Umfang", but the catalog labels these settings "kleine/feine Strukturen"; check which reads better here.
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Legt fest, welche Wände als kleine Umfänge gelten. Eine geschlossene Wandschleife wird mit der Geschwindigkeit „Feine Strukturen“ gedruckt, wenn sie nicht länger ist als der Kreisumfang bei diesem Radius (2π × Wert). So erfasst 1 mm runde Schleifen bis 2 mm Durchmesser. Auf 0 setzen, um zu deaktivieren."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "Feine Strukturen für Stützen"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Wie „Feine Strukturen“, aber für Stützen. Diese separate Einstellung wirkt sich auf die Geschwindigkeit der Stützen für Bereiche <= `small_support_perimeter_threshold` aus. Wenn als Prozentsatz angegeben (zum Beispiel: 80%), wird sie auf die obige Geschwindigkeitseinstellung für Stützen oder die Stützstruktur-Schnittstelle berechnet."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Wie „Feine Strukturen“, aber für Stützen. Diese separate Einstellung gilt für Extrusionen der Stützen und der Stützstruktur-Schnittstelle, die der „Schwellenwert für feine Strukturen der Stützen“ als klein einstuft. Beim Standardwert 0 dieses Schwellenwerts hat sie daher keine Wirkung. Wenn als Prozentsatz angegeben (zum Beispiel: 80%), wird sie auf die obige Geschwindigkeitseinstellung für Stützen oder die Stützstruktur-Schnittstelle berechnet.\n"
+"\n"
+"Die resultierende Geschwindigkeit wird durch die „Maximale Volumengeschwindigkeit“ des Filaments begrenzt."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Schwellenwert für feine Strukturen der Stützen"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Legt den Schwellenwert für die Länge feiner Stützstrukturen fest. Der Standardschwellenwert beträgt 0 mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Legt fest, welche Stützlinien als klein gelten. Eine Stützlinie oder Stützschleife wird mit der Geschwindigkeit „Feine Strukturen für Stützen“ gedruckt, wenn sie nicht länger ist als der Kreisumfang bei diesem Radius (2π × Wert). So erfasst 1 mm Linien bis 6,28 mm Länge. Auf 0 setzen, um zu deaktivieren."
 
 msgid "Walls printing order"
 msgstr "Anordnung der Wände"
