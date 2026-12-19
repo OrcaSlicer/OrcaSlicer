@@ -1123,12 +1123,12 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
     m_sizer_button->Add(checkbox, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(22));
     checkbox->Show(bool(m_buttons & REMEMBER_CHOISE));
 
-    // The sync dialog lists the options that only differ on request.
-    LabeledCheckBox *differing_check = nullptr;
+    // The sync dialog can narrow its list to the options the source has modified.
+    LabeledCheckBox *modified_only_check = nullptr;
     if (params) {
-        differing_check = new LabeledCheckBox(this, _L("Show values that differ"));
-        differing_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &e) { show_differing_rows(e.IsChecked()); });
-        m_sizer_button->Add(differing_check, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(22));
+        modified_only_check = new LabeledCheckBox(this, _L("Only show modified values"));
+        modified_only_check->Bind(wxEVT_CHECKBOX, [this](wxCommandEvent &e) { show_differing_rows(!e.IsChecked()); });
+        m_sizer_button->Add(modified_only_check, 0, wxLEFT | wxALIGN_CENTER_VERTICAL, FromDIP(22));
     }
 
     if (dependent_presets != nullptr) {
@@ -1257,7 +1257,8 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
         m_scrolledWindow->SetMinSize(wxSize(fitted_width + scrollbar_w, UNSAVE_CHANGE_DIALOG_SCROLL_WINDOW_SIZE.y));
         m_action_line->SetMinSize(wxSize(fitted_width, -1));
         m_action_line->Wrap(fitted_width);
-        differing_check->Show(!m_differing_rows.empty());
+        // The box has nothing to narrow unless the list holds both kinds of options.
+        modified_only_check->Show(!m_differing_rows.empty() && !params->modified.empty());
     } else {
         update(type, dependent_presets, new_selected_preset, header);
     }
@@ -1269,9 +1270,8 @@ void UnsavedChangesDialog::build(Preset::Type type, PresetCollection *dependent_
             for (const auto &option : m_option_checks)
                 m_all_checks[k].second.push_back(std::get<0>(option));
     }
-    // The differing rows start hidden, after the columns are fitted over them.
     if (params)
-        show_differing_rows(false);
+        show_differing_rows(true);
     else
         update_all_checks();
     //SetSizer(topSizer);

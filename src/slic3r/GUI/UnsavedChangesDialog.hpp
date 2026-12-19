@@ -389,7 +389,7 @@ public:
         std::vector<wxString>             titles;    // the source and targets, in extruder (or nozzle variant) order
         int                               source;    // the source's column
         std::map<std::string, Positions>  positions; // per option
-        std::set<std::string>             modified;  // options the source has modified; the others only differ and are listed on request
+        std::set<std::string>             modified;  // options the source has modified; the others only differ and can be hidden
         std::set<std::string>             ticked;    // options whose copies start ticked
     };
 

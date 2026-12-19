@@ -9990,9 +9990,10 @@ void Tab::sync_excluder()
 {
     // Orca: copies the values of the switch's selection that differ to the extruders that can take them, or, on the
     // filament tab, to the filament's other nozzle variants. The dialog lists the options of every page with the open
-    // page's column rules: the modified ones, ticked where the open page shows them, and on request those that only
-    // differ. Each option keeps its values at its own position in every column: the variant column of the active
-    // nozzle, the extruder for per-extruder options of the printer's Extruder page, the variant for a filament.
+    // page's column rules: the modified ones, ticked where the open page shows them, and those that only differ,
+    // which the dialog can hide. Each option keeps its values at its own position in every column: the variant
+    // column of the active nozzle, the extruder for per-extruder options of the printer's Extruder page, the variant
+    // for a filament.
     const bool extruder_page = is_printer_extruder_page(m_active_page);
     // Motion ability options hold a (normal, silent) pair per variant, so switch_excluder indexes that page with stride 2.
     auto page_stride = [](const Page *page) { return page->title().StartsWith("Motion ability") ? 2 : 1; };
@@ -10075,6 +10076,9 @@ void Tab::sync_excluder()
                 width = std::max(width, size_t(positions.index.back() + stride));
         }
         std::unique_ptr<ConfigOptionVectorBase> origin(dynamic_cast<ConfigOptionVectorBase*>(m_config->option(key)->clone()));
+        // An empty vector has no value to copy, nor one to pad with.
+        if (origin->empty())
+            continue;
         // A vector shorter than the columns gives the missing ones its first value; pad it with that, so the
         // dialog can read every column.
         if (origin->size() < width)
