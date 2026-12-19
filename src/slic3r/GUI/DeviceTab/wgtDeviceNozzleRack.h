@@ -364,6 +364,7 @@ private:
     void DrawHumidityChip(wxDC& dc, int x, int y, int humidity, const wxString& second_line, const wxColour& second_clr, bool one_line = false);
     void OnLeftDown(wxMouseEvent& evt);
     int  HitTestCard(const wxPoint& pt) const;     // position index under pt, -1 none
+    void CardGeometry(int count, int& pitch, int& card_w, int& x0) const; // card spacing for count positions
 
 private:
     std::vector<PosInfo>   m_pos;

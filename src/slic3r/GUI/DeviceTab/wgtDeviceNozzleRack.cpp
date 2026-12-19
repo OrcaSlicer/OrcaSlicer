@@ -285,7 +285,7 @@ void wgtDeviceNozzleRackDirect::UpdateRackInfo(std::shared_ptr<DevNozzleRack> ra
     std::vector<CardInfo> cards;
     DevNozzleSystem* nozzle_system = rack ? rack->GetNozzleSystem() : nullptr;
     if (nozzle_system) {
-        const int count = std::max(0, std::min(rack->GetTotalRackNozzleCount(), 12));
+        const int count = std::max(0, rack->GetTotalRackNozzleCount());
         const std::optional<int> mounted_addr = nozzle_system->GetMountedNozzleAddrId(MAIN_EXTRUDER_ID);
         for (int addr = 0; addr < count; ++addr) {
             CardInfo card;
@@ -344,12 +344,15 @@ void wgtDeviceNozzleRackDirect::Render(wxDC& dc)
 {
     m_menu_rects.clear();
 
-    const int pitch = FromDIP(62);
-    const int card_w = FromDIP(56);
     const int card_h = FromDIP(150);
     const int top = FromDIP(44);
 
-    const int count = (int) m_cards.size();
+    // 62 DIP between cards and 56 DIP cards, narrower when more positions are reported than fit the width
+    const int count  = (int) m_cards.size();
+    const int gap    = FromDIP(6);
+    const int margin = FromDIP(8);
+    const int pitch  = count > 0 ? std::min(FromDIP(62), std::max(gap + 1, (GetClientSize().x - 2 * margin + gap) / count)) : FromDIP(62);
+    const int card_w = pitch - gap;
     if (count == 0) {
         dc.SetFont(Label::Body_13);
         dc.SetTextForeground(wxColour("#999999"));
@@ -360,7 +363,7 @@ void wgtDeviceNozzleRackDirect::Render(wxDC& dc)
     }
 
     const int total = (count - 1) * pitch + card_w;
-    const int x0    = std::max(FromDIP(8), (GetClientSize().x - total) / 2);
+    const int x0    = std::max(margin, (GetClientSize().x - total) / 2);
     for (int idx = 0; idx < count; ++idx) {
         DrawCard(dc, wxRect(x0 + idx * pitch, top, card_w, card_h), idx + 1, m_cards[idx]);
     }
@@ -546,7 +549,7 @@ void wgtDeviceNozzleRackDirect::OnBtnReadAll(wxCommandEvent& evt)
 // ---------------------------------------------------------------------------
 static const int H3C_FILA_W        = 566; // DIP; sits in the 586-wide AMS box with 10 px margins
 static const int H3C_FILA_H        = 424;
-static const int H3C_FILA_PITCH    = 58;  // centre-to-centre between neighbouring positions
+static const int H3C_FILA_PITCH    = 58;  // centre-to-centre between neighbouring positions, narrower when more fit
 static const int H3C_FILA_CARD_W   = 76;
 static const int H3C_FILA_CARD_H   = 108;
 static const int H3C_FILA_TOP_Y    = 48;  // even positions (2, 4, 6, 8)
@@ -576,7 +579,7 @@ void wgtDeviceH3CFilament::UpdateByObj(MachineObject* obj)
     std::shared_ptr<DevNozzleRack> rack = nozzle_system ? nozzle_system->GetNozzleRack() : nullptr;
     std::shared_ptr<DevFilaSystem> fila = obj ? obj->GetFilaSystem() : nullptr;
     if (nozzle_system && rack && fila) {
-        const int count = std::max(0, std::min(rack->GetTotalRackNozzleCount(), 12));
+        const int count = std::max(0, rack->GetTotalRackNozzleCount());
         const std::optional<int> mounted_addr = nozzle_system->GetMountedNozzleAddrId(MAIN_EXTRUDER_ID);
         for (int addr = 0; addr < count; ++addr) {
             PosInfo p;
@@ -692,16 +695,31 @@ void wgtDeviceH3CFilament::Rescale()
     Refresh();
 }
 
+// Spacing for count positions: H3C_FILA_PITCH and H3C_FILA_CARD_W, narrower when more positions are
+// reported than fit the view's width. Neighbouring positions sit in alternate rows, so a card can be
+// almost two pitches wide.
+void wgtDeviceH3CFilament::CardGeometry(int count, int& pitch, int& card_w, int& x0) const
+{
+    const int width = GetClientSize().x;
+    pitch  = FromDIP(H3C_FILA_PITCH);
+    card_w = FromDIP(H3C_FILA_CARD_W);
+    if (count > 1) {
+        pitch  = std::min(pitch, std::max(1, (width - card_w) / (count - 1)));
+        card_w = std::min(card_w, std::max(FromDIP(20), 2 * pitch - FromDIP(4)));
+        pitch  = std::min(FromDIP(H3C_FILA_PITCH), std::max(1, (width - card_w) / (count - 1)));
+    }
+    const int span = (std::max(count, 1) - 1) * pitch + card_w;
+    x0 = std::max(card_w / 2, (width - span) / 2 + card_w / 2);
+}
+
 // picking a position for Load / Unload
 int wgtDeviceH3CFilament::HitTestCard(const wxPoint& pt) const
 {
     const int count = (int) m_pos.size();
     if (count == 0) return -1;
-    const int pitch  = FromDIP(H3C_FILA_PITCH);
-    const int card_w = FromDIP(H3C_FILA_CARD_W);
+    int pitch = 0, card_w = 0, x0 = 0;
+    CardGeometry(count, pitch, card_w, x0);
     const int card_h = FromDIP(H3C_FILA_CARD_H);
-    const int span   = (count - 1) * pitch + card_w;
-    const int x0     = std::max(card_w / 2, (GetClientSize().x - span) / 2 + card_w / 2);
     for (int idx = 0; idx < count; ++idx) {
         const int top = FromDIP((idx + 1) % 2 == 0 ? H3C_FILA_TOP_Y : H3C_FILA_BOTTOM_Y);
         const wxRect rc(x0 + idx * pitch - card_w / 2, top, card_w, card_h);
@@ -817,11 +835,9 @@ void wgtDeviceH3CFilament::Render(wxDC& dc)
         return;
     }
 
-    const int pitch  = FromDIP(H3C_FILA_PITCH);
-    const int card_w = FromDIP(H3C_FILA_CARD_W);
+    int pitch = 0, card_w = 0, x0 = 0;
+    CardGeometry(count, pitch, card_w, x0);
     const int card_h = FromDIP(H3C_FILA_CARD_H);
-    const int span   = (count - 1) * pitch + card_w;
-    const int x0     = std::max(card_w / 2, (GetClientSize().x - span) / 2 + card_w / 2);
     auto cx    = [&](int idx) { return x0 + idx * pitch; };                                    // idx 0-based
     auto top_y = [&](int idx) { return FromDIP((idx + 1) % 2 == 0 ? H3C_FILA_TOP_Y : H3C_FILA_BOTTOM_Y); };
     auto white_ish = [](const wxColour& c) { return c.Red() > 230 && c.Green() > 230 && c.Blue() > 230; };
@@ -836,8 +852,8 @@ void wgtDeviceH3CFilament::Render(wxDC& dc)
             max_idx = idx;
         }
         if (min_idx < 0) continue;
-        const int left  = cx(min_idx) - FromDIP(46);
-        const int right = cx(max_idx) + FromDIP(46);
+        const int left  = cx(min_idx) - card_w / 2 - FromDIP(8);
+        const int right = cx(max_idx) + card_w / 2 + FromDIP(8);
         const int top   = top_y(min_idx) - FromDIP(8);
         dc.SetPen(*wxTRANSPARENT_PEN);
         dc.SetBrush(wxBrush(dryer_bg));
@@ -896,7 +912,7 @@ void wgtDeviceH3CFilament::Render(wxDC& dc)
         }
 
         // spool: filament colour with a hub, or a dashed outline when the slot is empty
-        const int sr  = FromDIP(22);
+        const int sr  = std::min(FromDIP(22), std::max(FromDIP(6), card_w / 2 - FromDIP(6)));
         const int scx = cx(idx);
         const int scy = rc.y + FromDIP(28) + sr;
         if (p.tray) {
