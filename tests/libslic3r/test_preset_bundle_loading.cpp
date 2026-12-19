@@ -10073,6 +10073,22 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
 
+// Mixed nozzle sizes: filament_diameter_map is a per-filament project array like filament_colour,
+// so adding and deleting filaments must keep each size with its filament.
+TEST_CASE("Filament nozzle sizes follow their filaments when filaments are added or deleted", "[Preset][Bundle][MultiNozzle]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3, std::string("#FF0000"));
+    bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4", "0.8", "0.6"};
+
+    bundle.update_num_filaments(1);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{"0.4", "0.6"});
+
+    bundle.set_num_filaments(4, std::string("#00FF00"));
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values ==
+          std::vector<std::string>{"0.4", "0.6", "", ""});
+}
+
 TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
 {
     // Five filaments on a four-nozzle printer: a fifth filament_settings_id cut here comes back as a

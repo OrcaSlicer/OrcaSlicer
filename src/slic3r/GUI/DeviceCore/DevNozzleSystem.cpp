@@ -18,6 +18,7 @@
 #include "libslic3r/CommonDefs.hpp"
 #include "slic3r/GUI/DeviceCore/DevFirmware.h"
 #include <cassert>
+#include <cstdint>
 #include <memory>
 #include <map>
 #include <vector>
@@ -564,6 +565,13 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             system->m_replace_nozzle_tar = std::make_optional(nozzle_json["tar_id"].get<int>());
         }
 
+        // The "exist" mask has one bit per hotend id. A hotend pulled from its dock is still listed in
+        // "info", so only its bit says it is gone (from Bambu Studio's ParseV2_0). The mask can be wider
+        // than an int, so read it as 64 bits.
+        std::optional<uint64_t> exist_bits;
+        if (nozzle_json.contains("exist") && nozzle_json["exist"].is_number_integer())
+            exist_bits = nozzle_json["exist"].get<uint64_t>();
+
         system->ClearNozzles();
         for (auto it = nozzle_json["info"].begin(); it != nozzle_json["info"].end(); it++)
         {
@@ -572,6 +580,8 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
 
             const auto& njon = it.value();
             nozzle_obj.m_nozzle_id = DevUtil::get_hex_bits(njon["id"].get<int>(), 0);
+            if (exist_bits.has_value())
+                nozzle_obj.m_is_exist = MultiNozzleUtils::reported_hotend_present(*exist_bits, njon["id"].get<int>());
             nozzle_obj.m_diameter = njon["diameter"].get<float>();
             s_parse_nozzle_type(njon["type"].get<std::string>(), nozzle_obj);
             if (njon.contains("stat"))/*maybe not contains*/
@@ -588,6 +598,12 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             if (njon.contains("color_m"))/*maybe not contains*/
             {
                 nozzle_obj.m_filament_clr = njon["color_m"].get<std::string>();
+            }
+
+            // The dock address, from Bambu Studio's DevNozzleSystemParser::ParseV2_0.
+            if (njon.contains("addr_id") && njon["addr_id"].is_number_integer())
+            {
+                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
             }
 
             if (DevUtil::get_hex_bits(njon["id"].get<int>(), 1) == 1)
