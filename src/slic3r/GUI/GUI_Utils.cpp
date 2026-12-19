@@ -675,7 +675,9 @@ std::deque<wxDialog*> dialogStack;
 
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size)
 {
-    const auto display_size = wxDisplay(window.GetParent()).GetClientArea();
+    // Before it is shown the window has no place of its own, so its parent's display stands for it.
+    wxWindow* const anchor       = window.IsShown() || !window.GetParent() ? &window : window.GetParent();
+    const auto      display_size = wxDisplay(anchor).GetClientArea();
     if (desired_size.GetWidth() > display_size.GetWidth()) {
         desired_size.SetWidth(display_size.GetWidth() * 4 / 5);
     }
