@@ -551,7 +551,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     /*ams info*/
                     std::set<int> binded_extruder_set;
                     std::optional<DevFilaSwitch::SwitchPos> binded_switcher_pos;
-                    bool rack_connected = false; // extruder 0xE without a filament switch: the unit feeds the rack
+                    bool rack_connected = false; // a rack AMS reporting extruder 0xE without a filament switch: the rack's own AMS
                     if (it->contains("info")) {
                         const std::string& info = (*it)["info"].get<std::string>();
                         type_id = DevUtil::get_flag_bits(info, 0, 4);
@@ -580,11 +580,12 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             rack_connected = true;
                         } else if (extuder_id == 0xE && obj->GetNozzleSystem() && obj->GetNozzleSystem()->GetNozzleRack() &&
                                    obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) {
-                            // Any unit reporting extruder 0xE on a printer with a direct-connected rack feeds the rack,
-                            // whatever its type; Bambu Studio binds it to the main extruder too.
+                            // Any other unit reporting extruder 0xE on a printer with a direct-connected rack (an
+                            // AMS 2 Pro or AMS HT) is bound to the main extruder too, as in Bambu Studio. It isn't
+                            // the rack's own AMS: Studio feeds hotends from it through each hotend's bind_ams list
+                            // (DevAmsTray::get_nozzle_addr_id()), not by slot index, so it isn't rack-connected.
                             binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
-                            rack_connected = true;
                         } else if (extuder_id != 0xE) {
                             binded_extruder_set = { extuder_id };
                         }
