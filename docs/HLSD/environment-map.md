@@ -24,10 +24,11 @@ canvas through `Ops::apply_preference()`; the key is also in `Ops::canvas_prefer
 The choices come from `Ops::env_map_files()`, which lists the regular files with a `.png`, `.jpg` or `.jpeg`
 extension in any case, directly in two folders: first the maps shipped in `resources_dir()/env_maps`, then the
 user's own in `data_dir()/env_maps`, each sorted by file name. The user's folder exists because the resources are
-read-only in an AppImage, a Flatpak or a signed macOS bundle, and an update replaces them; the app does not create
-it. A user's map with the file name of a shipped one takes its place in the list. Each map is stored by file name
-and shown without its extension. The list is built with the preference table once per run, so an image added to
-the folder appears after the app restarts. No other extensions are offered.
+read-only in an AppImage, a Flatpak or a signed macOS bundle, and an update replaces them. The app creates it empty
+at startup; a failure to is only logged, as nothing else needs the folder. A user's map with the file name of a
+shipped one takes its place in the list. Each map is stored by file name and shown without its extension. The list
+is built with the preference table once per run, so an image added to the folder appears after the app restarts.
+No other extensions are offered.
 
 A stored file name that is no longer in the folder resolves to the first map, as the Preferences drop-down also
 shows (it selects the entry after “Disabled”). If there are no maps at all, the stored file cannot be loaded

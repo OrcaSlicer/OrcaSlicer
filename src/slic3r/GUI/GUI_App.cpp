@@ -45,6 +45,8 @@
 #include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/exception.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/log/detail/native_typeof.hpp>
 #include <cstdint>
 #include <iomanip>
@@ -3563,6 +3565,11 @@ bool GUI_App::on_init_inner()
     // supplied as argument to --datadir; in that case we should still run the wizard
     preset_bundle->setup_directories();
 
+    // The folder the user copies environment maps to, read by Ops::env_map_files(). The app runs without it.
+    boost::system::error_code env_maps_ec;
+    boost::filesystem::create_directory(boost::filesystem::path(data_dir()) / "env_maps", env_maps_ec);
+    if (env_maps_ec)
+        BOOST_LOG_TRIVIAL(warning) << "Unable to create the env_maps folder: " << env_maps_ec.message();
 
     if (m_init_app_config_from_older)
         copy_older_config();

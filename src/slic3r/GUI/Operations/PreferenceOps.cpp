@@ -502,7 +502,7 @@ std::vector<Preference> build_table()
              {L("Reflects a studio environment on the objects in realistic view, which shows the curvature and finish of their "
                 "surfaces. The environment stays fixed in the scene, so the reflections move as the camera turns.\n"
                 "Requires Phong shading, and looks best with Smooth normals on.\n"
-                "To add your own images, put them in a folder named env_maps in the configuration folder (Help > Show "
+                "To add your own images, copy them to the env_maps folder inside the configuration folder (Help > Show "
                 "Configuration Folder) and restart OrcaSlicer. Use equirectangular PNG or JPG images, ideally about twice as wide "
                 "as they are high, with the sky at the top and left and right edges that meet.")});
     t.checkbox(SETTING_OPENGL_REALISTIC_GLOSS, L("Glossy toolpaths"),
