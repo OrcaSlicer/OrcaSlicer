@@ -33,7 +33,6 @@ REQUIRED_DEV_PACKAGES=(
     virtual/opengl
     x11-libs/gtk+:3
     dev-util/pkgconf
-    dev-lang/yasm
     dev-lang/nasm
 )
 

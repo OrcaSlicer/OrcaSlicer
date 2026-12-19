@@ -34,7 +34,6 @@ REQUIRED_DEV_PACKAGES=(
     wget
     libcurl-devel
     pkgconf
-    yasm
     nasm
 )
 
