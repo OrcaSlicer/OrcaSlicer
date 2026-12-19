@@ -524,9 +524,12 @@ bool filament_group_popup_available() { return should_pop_up(); }
 
 void FilamentGroupPopup::PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all)
 {
+    const auto place = [this, anchor] { Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y)); };
+    // Placed before it is shown, as GTK shows a popup the first time where it was last placed, and again after,
+    // as Init() in tryPopup() can resize it.
+    place();
     tryPopup(plater, partplate, slice_all);
-    // Placed once shown, as Init() in tryPopup() can resize it.
-    Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y));
+    place();
 }
 
 }} // namespace Slic3r::GUI
