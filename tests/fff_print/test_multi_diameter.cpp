@@ -12,6 +12,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Exception.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/GCode/ToolOrderUtils.hpp"
 #include "libslic3r/GCodeReader.hpp"
@@ -2137,4 +2138,105 @@ TEST_CASE("Multi diameter selections from a Bambu Studio project with two decima
         return out;
     };
     CHECK(without_map(gcode_bs) == without_map(gcode_orca));
+}
+
+namespace {
+
+// A filament the printer reports in a rack hotend.
+FilamentGroupUtils::NozzleLoadedFilamentInfo loaded_in(int nozzle_id, const std::string &colour, const std::string &type = "PLA")
+{
+    FilamentGroupUtils::NozzleLoadedFilamentInfo info;
+    info.nozzle_id   = nozzle_id;
+    info.color       = FilamentGroupUtils::Color(colour);
+    info.type        = type;
+    info.is_support  = false;
+    info.filament_id = "GFA00";
+    info.valid       = true;
+    return info;
+}
+
+// The three cubes of rack_ams_config in Auto For Match, with the printer's hotends loaded as given.
+std::vector<int> matched_nozzles(const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded, bool ams)
+{
+    Print print;
+    Model model;
+    DynamicPrintConfig config = rack_ams_config({0, 1, 2}, ams);
+    config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = fmmAutoForMatch;
+    print.set_nozzle_loaded_filament_info(loaded);
+    three_objects(print, model, config);
+    const std::string gcode = Test::gcode(print);
+    REQUIRE_FALSE(gcode.empty());
+    return print.get_filament_nozzle_maps();
+}
+
+} // namespace
+
+// Bambu Studio 2.9.2 (calc_filament_group_for_nozzle_match): in Auto For Match a rack printer puts each filament on the
+// hotend the printer reports loaded with the closest filament of its type, so it prints from the hotend its lane feeds.
+TEST_CASE("Rack printers in Auto For Match print each filament with the hotend loaded with it", "[MultiDiameter][NozzleMatch]")
+{
+    // White, black and red cubes; the printer has red in hotend 4, white in hotend 2 and black in hotend 5.
+    CHECK(matched_nozzles({loaded_in(4, "#FF0000"), loaded_in(2, "#FFFFFF"), loaded_in(5, "#000000")}, false) ==
+          std::vector<int>{2, 5, 4});
+    // The closest colour wins when none is the same.
+    CHECK(matched_nozzles({loaded_in(6, "#EE1010"), loaded_in(3, "#F0F0F0"), loaded_in(0, "#101010")}, false) ==
+          std::vector<int>{3, 0, 6});
+}
+
+TEST_CASE("Rack printers in Auto For Match put a filament no hotend is loaded with on a free hotend", "[MultiDiameter][NozzleMatch]")
+{
+    // Only black is loaded, in hotend 3; a PETG hotend takes nothing of the PLA job. White and red take free hotends,
+    // the lowest first, as Bambu Studio.
+    const std::vector<int> map = matched_nozzles({loaded_in(3, "#000000"), loaded_in(0, "#FFFFFF", "PETG")}, false);
+    REQUIRE(map.size() == 3);
+    CHECK(map[1] == 3);
+    CHECK(map[0] != 3);
+    CHECK(map[2] != 3);
+    CHECK(map[0] != map[2]);
+}
+
+TEST_CASE("Rack printers in Auto For Match print the AMS trays of the AMS-fed hotend with it", "[MultiDiameter][NozzleMatch][AmsGroup]")
+{
+    // An AMS feeds hotend 0 with all three colours; red is also on the 3P lane of hotend 4. Hotend 0 holds the AMS
+    // slots and the external spool, so white and black stay on it and red takes the hotend it is loaded in.
+    CHECK(matched_nozzles({loaded_in(0, "#FFFFFF"), loaded_in(0, "#000000"), loaded_in(4, "#FF0000")}, true) ==
+          std::vector<int>{0, 0, 4});
+}
+
+TEST_CASE("Rack printers without loaded hotends group Auto For Match to save flush", "[MultiDiameter][NozzleMatch]")
+{
+    // Bambu Studio: no printer data, or none for an installed hotend, groups as in Filament-Saving Mode: a hotend
+    // for each cube spares the purges between them.
+    const std::vector<int> plain = matched_nozzles({}, false);
+    REQUIRE(plain.size() == 3);
+    CHECK(std::set<int>(plain.begin(), plain.end()).size() == 3);
+    CHECK(matched_nozzles({loaded_in(9, "#FF0000")}, false) == plain);
+    auto invalid = loaded_in(2, "#FF0000");
+    invalid.valid = false;
+    CHECK(matched_nozzles({invalid}, false) == plain);
+}
+
+TEST_CASE("New filaments in the hotends of a rack printer regroup the print", "[MultiDiameter][NozzleMatch][Apply]")
+{
+    Print print;
+    Model model;
+    DynamicPrintConfig config = rack_ams_config({0, 1, 2}, false);
+    config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = fmmAutoForMatch;
+    const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> loaded{loaded_in(4, "#FF0000"), loaded_in(2, "#FFFFFF"), loaded_in(5, "#000000")};
+    print.set_nozzle_loaded_filament_info(loaded);
+    three_objects(print, model, config);
+    REQUIRE_FALSE(Test::gcode(print).empty());
+    REQUIRE(print.get_filament_nozzle_maps() == std::vector<int>{2, 5, 4});
+
+    // The same report keeps the plan.
+    print.set_nozzle_loaded_filament_info(loaded);
+    print.apply(model, config);
+    CHECK(print.is_step_done(psWipeTower));
+
+    // Red moved to hotend 6.
+    print.set_nozzle_loaded_filament_info({loaded_in(6, "#FF0000"), loaded_in(2, "#FFFFFF"), loaded_in(5, "#000000")});
+    print.apply(model, config);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    REQUIRE_FALSE(Test::gcode(print).empty());
+    CHECK(print.get_filament_nozzle_maps() == std::vector<int>{2, 5, 6});
 }
