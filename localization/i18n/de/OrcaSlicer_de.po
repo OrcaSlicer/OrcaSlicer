@@ -20151,7 +20151,6 @@ msgstr "Diese Option bestimmt den Überhangsschwellenwert für die Anwendung von
 msgid "Scarf joint speed"
 msgstr "Schrägnaht Geschwindigkeit"
 
-# AI Translated
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"

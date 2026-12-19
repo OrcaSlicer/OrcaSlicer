@@ -20655,7 +20655,6 @@ msgstr "이 옵션은 스카프 조인트 이음새 적용을 위한 돌출 임�
 msgid "Scarf joint speed"
 msgstr "스카프 조인트 속도"
 
-# AI Translated
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
