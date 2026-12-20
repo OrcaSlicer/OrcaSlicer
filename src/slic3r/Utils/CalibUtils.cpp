@@ -458,6 +458,53 @@ static bool check_nozzle_diameter_and_type(const DynamicPrintConfig &full_config
     return true;
 }
 
+// Slice for the rack hotends a calibration targets, as Bambu Studio does: the rack is described as holding
+// just those hotends, each at its own position, and every filament is mapped to the one it calibrates.
+// filament_maps holds each filament's extruder, counted from 1. Does nothing without a rack hotend.
+static void set_rack_nozzles_for_cali(DynamicPrintConfig& config, const std::vector<CalibInfo>& calib_infos, const std::vector<int>& filament_maps)
+{
+    if (calib_infos.empty() || calib_infos.size() != filament_maps.size())
+        return;
+    if (std::any_of(calib_infos.begin(), calib_infos.end(), [](const CalibInfo& info) { return info.nozzle_pos_id < 0x10; }))
+        return;
+
+    const auto* nozzle_diameters_opt = dynamic_cast<const ConfigOptionFloats*>(config.option("nozzle_diameter"));
+    const int   extruder_count       = nozzle_diameters_opt != nullptr ? std::max(1, int(nozzle_diameters_opt->size())) : 1;
+
+    std::vector<int>                              filament_nozzle_map, filament_volume_map;
+    std::map<std::pair<int, int>, const CalibInfo*> rack_nozzles; // by extruder and rack position
+    for (size_t i = 0; i < calib_infos.size(); ++i) {
+        const int extruder_idx = filament_maps[i] - 1;
+        if (extruder_idx < 0 || extruder_idx >= extruder_count)
+            return;
+        const int rack_position = calib_infos[i].nozzle_pos_id - 0x10;
+        filament_nozzle_map.push_back(rack_position);
+        filament_volume_map.push_back(int(calib_infos[i].nozzle_volume_type));
+        rack_nozzles.emplace(std::make_pair(extruder_idx, rack_position), &calib_infos[i]);
+    }
+
+    std::vector<int>                             nozzle_counts(extruder_count, 0), nozzle_volume_types, nozzle_slots;
+    std::vector<double>                          nozzle_diameters;
+    std::vector<std::map<NozzleVolumeType, int>> nozzle_stats(extruder_count);
+    for (const auto& [key, calib_info] : rack_nozzles) {
+        ++nozzle_counts[key.first];
+        ++nozzle_stats[key.first][calib_info->nozzle_volume_type];
+        nozzle_volume_types.push_back(int(calib_info->nozzle_volume_type));
+        nozzle_diameters.push_back(calib_info->nozzle_diameter);
+        nozzle_slots.push_back(key.second);
+    }
+
+    config.option<ConfigOptionInts>("extruder_nozzle_count", true)->values               = std::move(nozzle_counts);
+    config.option<ConfigOptionEnumsGeneric>("extruder_nozzle_volume_type", true)->values = std::move(nozzle_volume_types);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values          = std::move(nozzle_diameters);
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values                = std::move(nozzle_slots);
+    config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values            = save_extruder_nozzle_stats_to_string(nozzle_stats);
+
+    config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmNozzleManual;
+    config.option<ConfigOptionInts>("filament_nozzle_map", true)->values               = std::move(filament_nozzle_map);
+    config.option<ConfigOptionInts>("filament_volume_map", true)->values               = std::move(filament_volume_map);
+}
+
 static void init_multi_extruder_params_for_cali(DynamicPrintConfig& config, const CalibInfo& calib_info)
 {
     int extruder_count = 1;
@@ -493,6 +540,7 @@ static void init_multi_extruder_params_for_cali(DynamicPrintConfig& config, cons
 
     config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode", true)->value = FilamentMapMode::fmmManual;
 
+    set_rack_nozzles_for_cali(config, std::vector<CalibInfo>(num_filaments, calib_info), filament_maps);
 }
 
 
@@ -1194,6 +1242,7 @@ bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_
     DynamicPrintConfig full_config   = PresetBundle::construct_full_config(printer_preset, print_preset, preset_bundle->project_config, filament_presets, false, filament_map);
 
     set_for_auto_pa_model_and_config(calib_infos, full_config, model);
+    set_rack_nozzles_for_cali(full_config, calib_infos, full_config.option<ConfigOptionInts>("filament_map", true)->values);
     if (!process_and_store_3mf(&model, full_config, params, error_message))
         return false;
 
