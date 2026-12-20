@@ -2,7 +2,7 @@
 #
 # Local twin of the "Check profiles" CI job (.github/workflows/check_profiles.yml).
 #
-# Runs the same six checks, in the same order, with the same validator flags, and with the
+# Runs the same seven checks, in the same order, with the same validator flags, and with the
 # same semantics: every check runs even after an earlier one fails (the workflow's
 # continue-on-error), then the script exits non-zero once at the end.
 #
@@ -18,7 +18,9 @@
 #
 # -v/--vendor narrows a run to one vendor while working on that vendor's profiles - the one
 # deliberate divergence from CI, which always checks the whole tree. A check that cannot be
-# narrowed is left out of the run and reported as skipped; see usage().
+# narrowed is left out of the run and reported as skipped; see usage(). version_bump compares
+# the tree with the commit it left main at, where CI compares a PR with the branch it merges
+# into; --base points it elsewhere.
 #
 # Usage: scripts/check_profile.sh [OPTION]... [CHECK]...
 
@@ -55,11 +57,13 @@ VALIDATOR="${ORCA_PROFILE_VALIDATOR:-}"
 # So the flag is passed unconditionally below rather than kept in an array bash 3.2 cannot expand
 # empty under `set -u`.
 VENDOR=""
+BASE_REF=""
 LOG_LEVEL=2
 PREFER_DOWNLOAD=0
+VALIDATOR_DOWNLOADED=0
 REFRESH=0
 
-ALL_CHECKS=(profile_tool legacy_compat validate_system validate_slice validate_filament_subtypes validate_custom)
+ALL_CHECKS=(profile_tool version_bump legacy_compat validate_system validate_slice validate_filament_subtypes validate_custom)
 CHECKS=()
 # "<check><TAB>pass|fail" per check that ran, plus "<check><TAB>skip<TAB>why" for one a vendor
 # scope left out; a string rather than an array because bash 3.2 (still the /bin/bash on macOS)
@@ -74,16 +78,20 @@ Usage: scripts/check_profile.sh [OPTION]... [CHECK]...
 
 Checks (default: all, in this order):
   profile_tool                  scripts/orca_profile_tool.py check
+  version_bump                  scripts/orca_profile_tool.py version-check: every changed
+                                bundle's <Vendor>.json has a newer version than at --base
   legacy_compat                 scripts/orca_profile_tool.py legacy-compat --check against the
                                 v2.4.2 profiles
   validate_system               validator -p <profiles> -l <level>
-  validate_slice                validator -p <profiles> -s -l <level>
+  validate_slice                validator -p <profiles> -s --grouping -l <level>
   validate_filament_subtypes    validator -p <profiles> -l <level> -f
   validate_custom               validator against every released custom-preset fixture
 
 Options:
   -p, --profiles DIR   profile tree to validate (default: resources/profiles)
   -v, --vendor NAME    check only this vendor, named after its <Vendor>.json (e.g. "Co Print")
+      --base REF       the git ref version_bump compares the tree with (default: where the
+                       branch left upstream/main, else origin/main)
       --validator BIN  OrcaSlicer_profile_validator to use; also \$ORCA_PROFILE_VALIDATOR.
                        Default: the local build*/ Release build (then RelWithDebInfo, then
                        Debug) for this architecture, else the nightly release build is
@@ -94,17 +102,20 @@ Options:
   -l, --log-level N    validator log level (default: ${LOG_LEVEL}, as in CI)
   -h, --help           show this help
 
-Note: profile_tool is the only check that is not the validator binary; it makes the static
-checks the validator cannot, because the validator loads the tree the way the slicer does
-and so never sees a profile no <vendor>.json indexes, a preset name two files claim, or a
-file normalize and update-index would still rewrite.
+Note: profile_tool, version_bump and legacy_compat are the checks that are not the validator
+binary; they make the static checks the validator cannot, because the validator loads the tree
+the way the slicer does and so never sees a profile no <vendor>.json indexes, a preset name
+two files claim, a file normalize and update-index would still rewrite, or a bundle that
+changed without its version being bumped. version_bump is skipped, unless named, for a
+--profiles tree that is not inside a git checkout, or one with neither upstream/main nor
+origin/main to compare with when no --base is given.
 
 Note: --vendor narrows validate_custom too, by keeping only that vendor's presets in each
 fixture tree. The one check it cannot narrow is validate_slice for a vendor that ships no
 printers; the summary reports that one as skipped, and naming it explicitly still runs it.
-profile_tool keeps its two cross-vendor checks (setting_id and filament_id) tree-wide, so a
-scoped run can still fail on another vendor's files, and legacy_compat is tree-wide too: the map
-it checks covers every vendor.
+profile_tool keeps its cross-vendor checks (setting_id, filament_id, model_id and printer model
+names) tree-wide, so a scoped run can still fail on another vendor's files, and legacy_compat is
+tree-wide too: the map it checks covers every vendor.
 EOF
 }
 
@@ -124,6 +135,7 @@ while [ $# -gt 0 ]; do
         -h|--help) usage; exit 0 ;;
         -p|--profiles) [ $# -ge 2 ] || die "$1 needs a directory"; PROFILES_DIR="$2"; shift 2 ;;
         -v|--vendor) [ $# -ge 2 ] || die "$1 needs a vendor name"; VENDOR="$2"; shift 2 ;;
+        --base) [ $# -ge 2 ] || die "$1 needs a git ref"; BASE_REF="$2"; shift 2 ;;
         --validator) [ $# -ge 2 ] || die "$1 needs a path"; VALIDATOR="$2"; shift 2 ;;
         --work-dir) [ $# -ge 2 ] || die "$1 needs a directory"; WORK_DIR="$2"; shift 2 ;;
         -l|--log-level) [ $# -ge 2 ] || die "$1 needs a number"; LOG_LEVEL="$2"; shift 2 ;;
@@ -242,7 +254,8 @@ stash_user_presets
 
 # fetch URL DEST [force] - cached; --refresh, or a non-empty third argument, forces a new
 # download. Release assets never change, so caching them is safe; the fixture manifest is the
-# index that grows with every release, and CI re-reads it on every run.
+# index that grows with every release, and CI re-reads it on every run. The nightly validator is
+# replaced with each build of main, so nightly_fixtures_skip_reason checks it against the checkout.
 fetch() {
     local url="$1" dest="$2" force="${3:-}"
     if [ "${REFRESH}" -eq 0 ] && [ -z "${force}" ] && [ -s "${dest}" ]; then
@@ -374,6 +387,7 @@ resolve_validator() {
         fi
     fi
     VALIDATOR="$(download_validator)" || die "could not obtain a profile validator"
+    VALIDATOR_DOWNLOADED=1
     msg "using downloaded validator: ${VALIDATOR}"
 }
 
@@ -381,6 +395,29 @@ resolve_validator() {
 
 check_profile_tool() {
     python3 "${REPO_ROOT}/scripts/orca_profile_tool.py" check --profiles "${PROFILES_DIR}" --vendor "${VENDOR}"
+}
+
+# The app installs a bundle only when its version is newer than the installed one, and the OTA
+# profile update is named after it, so a changed bundle whose <Vendor>.json keeps its version
+# never reaches users.
+check_version_bump() {
+    python3 "${REPO_ROOT}/scripts/orca_profile_tool.py" version-check --profiles "${PROFILES_DIR}" \
+        --vendor "${VENDOR}" ${BASE_REF:+--base "${BASE_REF}"}
+}
+
+# Why the default run leaves version_bump out, on stdout; nothing, and status 1, when it can run.
+version_bump_skip_reason() {
+    local main
+    if ! git -C "${PROFILES_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+        echo "${PROFILES_DIR} is not in a git checkout"
+        return 0
+    fi
+    [ -z "${BASE_REF}" ] || return 1
+    for main in upstream/main origin/main; do
+        git -C "${PROFILES_DIR}" rev-parse -q --verify "${main}^{commit}" >/dev/null 2>&1 && return 1
+    done
+    echo "neither upstream/main nor origin/main exists to compare with; pass --base"
+    return 0
 }
 
 # The profile tree of the release resources/info/legacy_compatible_printers.json is generated
@@ -425,10 +462,62 @@ check_validate_system() {
     "${VALIDATOR}" -p "${PROFILES_DIR}" -v "${VENDOR}" -l "${LOG_LEVEL}"
 }
 
+# Why the downloaded nightly may have other grouping fixtures than this checkout, on stdout; nothing,
+# and status 1, when git shows no reason. A nightly is uploaded within about three hours of the
+# merge it is built from, so one downloaded less than four hours after the checkout's last commit
+# to OrcaSlicer_profile_validator.cpp may predate it.
+nightly_fixtures_skip_reason() {
+    local file=src/dev-utils/OrcaSlicer_profile_validator.cpp changed downloaded main mains=()
+    for main in upstream/main origin/main; do
+        if git -C "${REPO_ROOT}" rev-parse -q --verify "${main}^{commit}" >/dev/null 2>&1; then
+            mains+=("${main}")
+        fi
+    done
+    if [ "${#mains[@]}" -eq 0 ]; then
+        echo "git cannot compare this checkout with upstream/main or origin/main, so the grouping fixtures are not sliced"
+        return 0
+    fi
+    if ! git -C "${REPO_ROOT}" diff --quiet HEAD -- "${file}" 2>/dev/null ||
+        [ -n "$(git -C "${REPO_ROOT}" log -1 --format=%H HEAD --not "${mains[@]}" -- "${file}" 2>/dev/null)" ]; then
+        echo "this checkout changes OrcaSlicer_profile_validator.cpp, so the nightly's grouping fixtures are not sliced; build the validator from it"
+        return 0
+    fi
+    if [ -n "$(git -C "${REPO_ROOT}" log -1 --format=%H "${mains[@]}" --not HEAD -- "${file}" 2>/dev/null)" ]; then
+        echo "main has changed the grouping fixtures since this checkout, so they are not sliced; rebase onto it"
+        return 0
+    fi
+    changed="$(git -C "${REPO_ROOT}" log -1 --format=%ct -- "${file}" 2>/dev/null)"
+    case "${HOST_OS}" in
+        Darwin) downloaded="$(stat -f %m "${VALIDATOR}" 2>/dev/null)" ;;
+        *) downloaded="$(date -r "${VALIDATOR}" +%s 2>/dev/null)" ;;
+    esac
+    if [ -n "${changed}" ] && [ -n "${downloaded}" ] && [ $((changed + 4 * 3600)) -gt "${downloaded}" ]; then
+        echo "the downloaded validator may predate this checkout's grouping fixtures, so they are not sliced; pass --refresh once a nightly has been built from them"
+        return 0
+    fi
+    return 1
+}
+
 # Slices a two-colour cube through every printer so all custom g-code (incl. change_filament_gcode)
 # is expanded - catches undefined-placeholder / invalid-flow bugs the static checks cannot see.
+# --grouping also slices the multi-material grouping fixtures, which load shipped presets by name.
+# The fixtures are compiled into the validator, so a downloaded nightly that may not match this
+# checkout is run without --grouping.
 check_validate_slice() {
-    "${VALIDATOR}" -p "${PROFILES_DIR}" -v "${VENDOR}" -s -l "${LOG_LEVEL}"
+    local grouping=--grouping why
+    case "$("${VALIDATOR}" --help 2>&1)" in
+        *--grouping*)
+            if [ "${VALIDATOR_DOWNLOADED}" -eq 1 ] && why="$(nightly_fixtures_skip_reason)"; then
+                grouping=""
+                msg "${why}"
+            fi
+            ;;
+        *)
+            grouping=""
+            msg "this validator predates --grouping, so the grouping fixtures are not sliced; rebuild it or pass --download --refresh"
+            ;;
+    esac
+    "${VALIDATOR}" -p "${PROFILES_DIR}" -v "${VENDOR}" -s ${grouping:+"${grouping}"} -l "${LOG_LEVEL}"
 }
 
 check_validate_filament_subtypes() {
@@ -605,9 +694,10 @@ EOF
 comment_heading() {
     case "$1" in
         profile_tool) echo "### Profile Check Failed (orca_profile_tool.py)" ;;
+        version_bump) echo "### Profile Version Not Bumped" ;;
         legacy_compat) echo "### Legacy Compatible Printers Map Out of Date" ;;
         validate_system) echo "### System Profile Validation Failed" ;;
-        validate_slice) echo "### Slice Validation Failed (custom g-code expansion)" ;;
+        validate_slice) echo "### Slice Validation Failed" ;;
         validate_filament_subtypes) echo "### Filament Subtype Validation Failed" ;;
         validate_custom) echo "### Custom Preset Validation Failed" ;;
     esac
@@ -637,12 +727,16 @@ fi
 
 # An empty printer set is a failure to the sweep, so validate_slice is recorded as skipped rather
 # than run for a vendor that ships no printers (the filament-only OrcaFilamentLibrary); naming the
-# check explicitly still runs it.
+# check explicitly still runs it. So is version_bump for a --profiles tree git cannot diff, such
+# as a copy made to try a change on, or one with no main to diff against.
 for check in "${ALL_CHECKS[@]}"; do
     wants "${check}" || continue
     if [ "${check}" = validate_slice ] && [ "${NAMED_CHECKS}" -eq 0 ] && [ -n "${VENDOR}" ] &&
         [ ! -d "${PROFILES_DIR}/${VENDOR}/machine" ]; then
         RESULTS="${RESULTS}${check}"$'\t'"skip"$'\t'"${VENDOR} ships no printers"$'\n'
+    elif [ "${check}" = version_bump ] && [ "${NAMED_CHECKS}" -eq 0 ] &&
+        why="$(version_bump_skip_reason)"; then
+        RESULTS="${RESULTS}${check}"$'\t'"skip"$'\t'"${why}"$'\n'
     else
         run_check "${check}"
     fi

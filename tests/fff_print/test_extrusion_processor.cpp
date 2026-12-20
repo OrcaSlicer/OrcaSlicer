@@ -11,14 +11,19 @@
 #include "libslic3r/GCode/ExtrusionProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include "test_helpers.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
+#include <limits>
+#include <sstream>
 #include "libslic3r/Line.hpp"
 #include "libslic3r/Point.hpp"
 #include <cstddef>
@@ -29,8 +34,12 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Polygon.hpp"
+#include <limits>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include <catch2/interfaces/catch_interfaces_capture.hpp>
 
@@ -110,21 +119,84 @@ constexpr double caged_front_wall_y = 0.5 * caged_wall_width;
 constexpr double caged_wall_tolerance = 0.5 * caged_wall_width;
 
 // Feed rates in mm/min of the long outer wall extrusions `keep_line` selects.
-template<typename KeepLine> std::vector<double> outer_wall_feed_rates(const std::string& gcode, KeepLine keep_line)
+template<typename KeepLine>
+std::vector<double> outer_wall_feed_rates(const std::string& gcode, KeepLine keep_line, double min_length = 1.)
 {
     std::vector<double> feed_rates;
     bool outer_wall = false;
     GCodeReader parser;
-    parser.parse_buffer(gcode, [&feed_rates, &outer_wall, &keep_line](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+    parser.parse_buffer(gcode, [&](GCodeReader& self, const GCodeReader::GCodeLine& line) {
         const std::string_view comment = line.comment();
         if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
             outer_wall = comment.find("Outer wall") != std::string_view::npos ||
                          comment.find("External perimeter") != std::string_view::npos;
 
-        if (outer_wall && line.extruding(self) && line.dist_XY(self) > 1.0 && keep_line(self, line))
+        if (outer_wall && line.extruding(self) && line.dist_XY(self) > min_length && keep_line(self, line))
             feed_rates.push_back(line.new_F(self));
     });
 
+    return feed_rates;
+}
+
+std::vector<double> bridge_center_feed_rates(const std::string& gcode)
+{
+    struct BridgeMove { double start_x, end_x, speed; };
+    std::vector<BridgeMove> bridge_moves;
+    bool bridge = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&bridge_moves, &bridge](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            bridge = comment.find("Bridge") != std::string_view::npos && comment.find("Internal Bridge") == std::string_view::npos;
+
+        const double start_x = self.x();
+        const double end_x   = line.new_X(self);
+        if (bridge && line.extruding(self) && std::abs(line.new_Z(self) - 5.2) < 0.01 &&
+            std::abs(end_x - start_x) > 1.0)
+            bridge_moves.push_back({start_x, end_x, line.new_F(self) / MM_PER_MIN});
+    });
+
+    if (bridge_moves.empty())
+        return {};
+
+    double min_x = std::numeric_limits<double>::max();
+    double max_x = std::numeric_limits<double>::lowest();
+    for (const BridgeMove& move : bridge_moves) {
+        min_x = std::min({min_x, move.start_x, move.end_x});
+        max_x = std::max({max_x, move.start_x, move.end_x});
+    }
+
+    const double center_margin = 0.25 * (max_x - min_x);
+    std::vector<double> feed_rates;
+    for (const BridgeMove& move : bridge_moves) {
+        const double mid_x = 0.5 * (move.start_x + move.end_x);
+        if (mid_x > min_x + center_margin && mid_x < max_x - center_margin)
+            feed_rates.push_back(move.speed);
+    }
+    return feed_rates;
+}
+
+// Feed rates in mm/min of every extrusion printed as `feature`, matched by the whole feature name so that
+// "Bridge" leaves out "Internal Bridge".
+std::vector<double> feature_feed_rates(const std::string& gcode, std::string_view feature)
+{
+    std::vector<double> feed_rates;
+    bool selected = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&feed_rates, &selected, feature](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string_view comment = line.comment();
+        for (const std::string_view tag : {std::string_view("FEATURE:"), std::string_view("TYPE:")})
+            if (const size_t pos = comment.find(tag); pos != std::string_view::npos) {
+                std::string_view name = comment.substr(pos + tag.size());
+                while (!name.empty() && name.front() == ' ')
+                    name.remove_prefix(1);
+                while (!name.empty() && (name.back() == ' ' || name.back() == '\r' || name.back() == '\n'))
+                    name.remove_suffix(1);
+                selected = name == feature;
+            }
+        if (selected && line.extruding(self) && line.dist_XY(self) > 0.)
+            feed_rates.push_back(line.new_F(self));
+    });
     return feed_rates;
 }
 
@@ -304,8 +376,10 @@ double cooled_length(const std::vector<ExtendedPoint<2>>& points, float fan_over
     return length;
 }
 
-DynamicPrintConfig caged_overhang_config(const char* wall_generator){
-    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+// The overhang settings of these tests, on top of `config`, which gives the printer and its filaments. They set one
+// 0.4mm nozzle: a test on more nozzles sets nozzle_diameter again.
+DynamicPrintConfig caged_overhang_config(const char* wall_generator,
+                                         DynamicPrintConfig config = DynamicPrintConfig::full_print_config()){
     config.set_deserialize_strict({
         {"nozzle_diameter", "0.4"},
         {"initial_layer_print_height", caged_layer_height},
@@ -344,6 +418,130 @@ std::string caged_overhang_gcode(const char* wall_generator)
     return gcode(print);
 }
 
+constexpr double shallow_layer_height = 0.02;
+constexpr double shallow_wall_width = 0.23;
+constexpr double shallow_outer_wall_speed = 60.;
+constexpr double shallow_overhang_speed = 30.;
+constexpr double shallow_resolution = 0.002;
+constexpr double shallow_arachne_deviation = 0.005; // mm, the least maximum wall deviation the setting allows
+constexpr double shallow_speed_rounding = 0.6;      // G-code speeds are whole mm/s
+
+// Where the 0-10% overhang speed ramp of the shallow prism's walls starts: beyond the resolution plus the 0.0025mm
+// simplification of the sliced contours, where Arachne's maximum wall deviation replaces the resolution if larger.
+double shallow_ramp_start(const char *wall_generator)
+{
+    const bool arachne = std::string(wall_generator) == "arachne";
+    return (arachne ? std::max(shallow_resolution, shallow_arachne_deviation) : shallow_resolution) + 0.0025;
+}
+
+// How far along that ramp an overhang of `unsupported` of the line width lies: from 0 where it starts to 1 at 10%.
+double shallow_ramp_fraction(const char *wall_generator, double unsupported)
+{
+    const double start = shallow_ramp_start(wall_generator);
+    return (unsupported * shallow_wall_width - start) / (0.1 * shallow_wall_width - start);
+}
+
+// A 10 x 10 x 1mm prism whose front face moves outwards by top_offset over its height,
+// while the back face remains vertical and fully supported.
+TriangleMesh shallow_overhang_mesh(double top_offset = 0.5)
+{
+    const float top_y = -float(top_offset);
+    return TriangleMesh(
+        {
+            {0.f, 0.f, 0.f},    {10.f, 0.f, 0.f},   {10.f, 10.f, 0.f}, {0.f, 10.f, 0.f},
+            {0.f, top_y, 1.f},  {10.f, top_y, 1.f}, {10.f, 10.f, 1.f}, {0.f, 10.f, 1.f},
+        },
+        {
+            {0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+            {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
+            {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7},
+        });
+}
+
+// A 1mm high vertical prism, 40mm across, with a wavy outline: no part of it overhangs, but its finely faceted curves
+// are simplified wherever contours are.
+TriangleMesh wavy_prism_mesh()
+{
+    constexpr int segments = 720;
+    std::vector<Vec3f> vertices{{0.f, 0.f, 0.f}, {0.f, 0.f, 1.f}};
+    std::vector<Vec3i32> facets;
+    for (int i = 0; i < segments; ++i) {
+        const double angle  = 2. * PI * i / segments;
+        const double radius = 20. + 2. * std::sin(5. * angle) + 0.6 * std::sin(13. * angle);
+        for (float z : {0.f, 1.f})
+            vertices.emplace_back(float(radius * std::cos(angle)), float(radius * std::sin(angle)), z);
+        const int bottom = 2 + 2 * i, next_bottom = 2 + 2 * ((i + 1) % segments);
+        facets.emplace_back(0, next_bottom, bottom);
+        facets.emplace_back(1, bottom + 1, next_bottom + 1);
+        facets.emplace_back(bottom, next_bottom, next_bottom + 1);
+        facets.emplace_back(bottom, next_bottom + 1, bottom + 1);
+    }
+    return TriangleMesh(std::move(vertices), std::move(facets));
+}
+
+DynamicPrintConfig shallow_overhang_config(const char *wall_generator, double mild_overhang_speed)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"nozzle_diameter", "0.2"},
+        // Fine contours, so the 0-10% overhang speed starts at 2% of the line width, and with Arachne walls, which
+        // deviate as little as the setting allows, at 3.3%.
+        {"resolution", shallow_resolution},
+        {"wall_maximum_deviation", shallow_arachne_deviation},
+        {"initial_layer_print_height", shallow_layer_height},
+        {"layer_height", shallow_layer_height},
+        {"line_width", shallow_wall_width},
+        {"outer_wall_line_width", shallow_wall_width},
+        {"inner_wall_line_width", shallow_wall_width},
+        {"wall_loops", "1"},
+        {"wall_generator", wall_generator},
+        {"sparse_infill_density", "0%"},
+        {"top_shell_layers", "1"},
+        {"bottom_shell_layers", "1"},
+        {"detect_overhang_wall", "1"},
+        {"enable_overhang_speed", "1"},
+        {"allow_overhang_speedup", "1"}, // Speed-ups are opt-in, and most tests below exercise them
+        {"enable_overhang_bridge_fan", "0"},
+        {"slowdown_for_curled_perimeters", "0"},
+        {"zaa_enabled", "0"},
+        {"outer_wall_speed", shallow_outer_wall_speed},
+        {"inner_wall_speed", shallow_outer_wall_speed},
+        {"overhang_0_4_speed", mild_overhang_speed},
+        {"overhang_1_4_speed", "0"},
+        {"overhang_2_4_speed", "0"},
+        {"overhang_3_4_speed", "0"},
+        {"overhang_4_4_speed", "0"},
+        {"filament_max_volumetric_speed", "5"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+    });
+
+    return config;
+}
+
+std::string shallow_overhang_gcode(const char *wall_generator, double mild_overhang_speed, double top_offset = 0.5)
+{
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(top_offset)}, print, model,
+        shallow_overhang_config(wall_generator, mild_overhang_speed), nullptr, false);
+    return gcode(print);
+}
+
+std::vector<double> shallow_face_feed_rates(const std::string &gcode, bool overhanging_face)
+{
+    return outer_wall_feed_rates(gcode, [overhanging_face](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.new_Z(self) < 3. * shallow_layer_height || line.new_Z(self) > 0.9)
+            return false;
+        // The front and back faces run along X. Exclude adjoining side-wall moves,
+        // which can lie near a face while retaining the supported wall speed.
+        if (std::abs(line.dist_Y(self)) > 0.1 * std::abs(line.dist_X(self)))
+            return false;
+        const double middle_y = 0.5 * (self.y() + line.new_Y(self));
+        return overhanging_face ? middle_y < 1. : middle_y > 9.;
+    });
+}
+
 // Reports the matched move count alongside the extremes, so a filter that selected nothing is
 // distinguishable from a span that simply was not slowed.
 void info_feed_rates(const char* span, const std::vector<double>& feed_rates)
@@ -354,6 +552,38 @@ void info_feed_rates(const char* span, const std::vector<double>& feed_rates)
         UNSCOPED_INFO("slowest " << *extremes.first / MM_PER_MIN << " mm/s, fastest " << *extremes.second / MM_PER_MIN << " mm/s");
     }
 }
+
+// An estimator whose layer below is a 40 x 10mm slab, for single paths printed along the slab's y = 0 edge.
+struct SlabEstimator
+{
+    Print                     print;
+    Model                     model;
+    ExtrusionQualityEstimator estimator;
+
+    explicit SlabEstimator(const std::vector<CurledLine> &curled_lines = {})
+    {
+        init_print({cube(1.0)}, print, model);
+        PrintObject *object = print.get_object(0);
+        Layer       *lower  = object->add_layer(0, 0.2, 0.2, 0.1);
+        Layer       *upper  = object->add_layer(1, 0.2, 0.4, 0.3);
+        upper->lower_layer  = lower;
+        lower->lslices      = {ExPolygon(Polygon{Point::new_scale(0, 0), Point::new_scale(40, 0), Point::new_scale(40, 10),
+                                                 Point::new_scale(0, 10)})};
+        lower->curled_lines = curled_lines;
+        estimator.set_current_object(object);
+        estimator.prepare_for_new_layer(object, lower);
+        estimator.prepare_for_new_layer(object, upper);
+    }
+
+    // A 38mm path of `role` along the edge, with the fraction `unsupported` of its width beyond it.
+    static ExtrusionPath path(ExtrusionRole role, double unsupported, double width = 0.4)
+    {
+        ExtrusionPath path(role, 0.08, float(width), 0.2f);
+        const double  y = 0.5 * width - width * unsupported;
+        path.polyline.points = {Point3::new_scale(1, y, 0), Point3::new_scale(39, y, 0)};
+        return path;
+    }
+};
 
 } // namespace
 
@@ -394,6 +624,826 @@ TEST_CASE("Supported vertical walls keep their normal speed", "[ExtrusionProcess
 
     const double slowest = *std::min_element(feed_rates.begin(), feed_rates.end());
     REQUIRE(slowest >= caged_slow_speed * MM_PER_MIN);
+}
+
+TEST_CASE("Mild overhang speed is interpolated from the supported wall speed", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    INFO("wall generator: " << wall_generator);
+
+    const std::string gcode = shallow_overhang_gcode(wall_generator, shallow_overhang_speed);
+    const std::vector<double> overhang_feed_rates = shallow_face_feed_rates(gcode, true);
+    const std::vector<double> supported_feed_rates = shallow_face_feed_rates(gcode, false);
+    info_feed_rates("shallow overhang", overhang_feed_rates);
+    info_feed_rates("supported shallow-prism face", supported_feed_rates);
+
+    REQUIRE_FALSE(overhang_feed_rates.empty());
+    REQUIRE_FALSE(supported_feed_rates.empty());
+
+    // The front face moves 0.01mm per layer, about 4.3% of the 0.23mm line width. The speed is interpolated from 60mm/s
+    // where the ramp starts to 30mm/s at 10%: 51mm/s with classic walls.
+    const double ramp     = shallow_ramp_fraction(wall_generator, 0.01 / shallow_wall_width);
+    const double expected = shallow_outer_wall_speed - (shallow_outer_wall_speed - shallow_overhang_speed) * ramp;
+    for (double feed_rate : overhang_feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, shallow_speed_rounding));
+    for (double feed_rate : supported_feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+}
+
+TEST_CASE("Mild overhang speed is reached at ten percent unsupported", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    INFO("wall generator: " << wall_generator);
+
+    constexpr double ten_percent_top_offset = 0.1 * shallow_wall_width / shallow_layer_height;
+    const std::vector<double> feed_rates = shallow_face_feed_rates(
+        shallow_overhang_gcode(wall_generator, shallow_overhang_speed, ten_percent_top_offset), true);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_overhang_speed, 0.1));
+}
+
+// Orca: Contours are only as exact as the resolution, and Arachne walls as the maximum wall deviation, so the ramp
+// starts beyond their error and still ends at 10%.
+TEST_CASE("Mild overhang speed is interpolated from where overhangs exceed the resolution", "[ExtrusionProcessor][Regression]")
+{
+    // The resolution plus the 0.0025mm simplification of the sliced contours, where Arachne may also deviate from
+    // them by the maximum wall deviation. The 0.0025mm counts also at the finest resolutions, which slicing leaves
+    // unsimplified.
+    const auto [wall_generator, resolution, deviation, contour_error] =
+        GENERATE(table<const char *, const char *, const char *, double>({
+        {"classic", "0.0005", "0.005", 0.003},
+        {"classic", "0.01", "0.005", 0.0125},
+        {"classic", "0.002", "0.01", 0.0045}, // The deviation is Arachne's
+        {"arachne", "0.002", "0.01", 0.0125},
+        {"arachne", "0.01", "0.005", 0.0125},
+    }));
+    constexpr double ramp_end = 0.1 * shallow_wall_width;
+    const double     error    = contour_error; // C++17 lambdas cannot capture a structured binding
+    const auto [overhang, expected] = GENERATE_COPY(table<double, double>({
+        {0.9 * error, shallow_outer_wall_speed},
+        {0.5 * (error + ramp_end), 0.5 * (shallow_outer_wall_speed + shallow_overhang_speed)},
+        {ramp_end, shallow_overhang_speed},
+    }));
+    INFO("wall generator: " << wall_generator << ", resolution: " << resolution << "mm, deviation: " << deviation
+                            << "mm, overhang per layer: " << overhang << "mm");
+
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, shallow_overhang_speed);
+    config.set_deserialize_strict({{"resolution", resolution}, {"wall_maximum_deviation", deviation}});
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(overhang / shallow_layer_height)}, print, model, config, nullptr, false);
+    const std::vector<double> feed_rates = shallow_face_feed_rates(gcode(print), true);
+    info_feed_rates("shallow overhang", feed_rates);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, 0.1));
+}
+
+// Orca: Regression: simplified contours put a vertical curved wall up to about 0.014mm outside the layer below it, and
+// an Arachne wall up to about 0.02mm. The 0-10% overhang speed applied from under a micrometre on, so it changed the
+// speed along walls that are supported.
+TEST_CASE("Mild overhang speed leaves vertical curved walls at the wall speed", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const bool  speedup        = GENERATE(false, true);
+    INFO("wall generator: " << wall_generator << ", speed-up: " << speedup);
+
+    DynamicPrintConfig config = caged_overhang_config(wall_generator);
+    config.set_deserialize_strict({
+        {"resolution", "0.012"},
+        {"outer_wall_speed", shallow_outer_wall_speed},
+        {"inner_wall_speed", shallow_outer_wall_speed},
+        {"small_perimeter_threshold", "0"},
+        {"overhang_0_4_speed", speedup ? "120" : "30"},
+        {"allow_overhang_speedup", speedup ? "1" : "0"},
+    });
+    Print print;
+    Model model;
+    init_print({wavy_prism_mesh()}, print, model, config, nullptr, false);
+    const auto above_first_layer = [](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        return line.new_Z(self) > 1.5 * caged_layer_height;
+    };
+    // The facets of a curved wall are short, so count moves down to 0.05mm.
+    const std::vector<double> feed_rates = outer_wall_feed_rates(gcode(print), above_first_layer, 0.05);
+    info_feed_rates("vertical wall", feed_rates);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    const auto [slowest, fastest] = std::minmax_element(feed_rates.begin(), feed_rates.end());
+    CHECK_THAT(*slowest / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+    CHECK_THAT(*fastest / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+}
+
+// Orca: The contour error moves only a ramp that starts at 0%, and at most to that ramp's end.
+TEST_CASE("The contour error delays only the first overhang speed ramp", "[ExtrusionProcessor]")
+{
+    SlabEstimator slab;
+    // The speed of a 0.4mm wide, 60mm/s wall whose overhang speed is 30mm/s at 10% and 20mm/s at 50%.
+    const auto speed = [&slab](bool mild_ramp, double overhang, float contour_error, double width = 0.4) {
+        ConfigOptionPercents         overlaps({90, 50, 0});
+        ConfigOptionFloatsOrPercents speeds({{30.f, false}, {20.f, false}, {20.f, false}});
+        if (mild_ramp) {
+            overlaps.values.insert(overlaps.values.begin(), 100);
+            speeds.values.insert(speeds.values.begin(), FloatOrPercent{60.f, false});
+        }
+        const ExtrusionPath path = SlabEstimator::path(erExternalPerimeter, overhang / width, width);
+        const auto points = slab.estimator.estimate_extrusion_quality(path, overlaps, speeds, 60.f, 60.f, false, -1.f, 0.f,
+                                                                      contour_error);
+        REQUIRE(points.size() >= 2);
+        return points.front().speed;
+    };
+    // The ramp runs from the error to 0.04mm, 10% of the width.
+    CHECK_THAT(speed(true, 0.02, 0.f), Catch::Matchers::WithinAbs(45., 0.1));
+    CHECK_THAT(speed(true, 0.009, 0.01f), Catch::Matchers::WithinAbs(60., 0.1));
+    CHECK_THAT(speed(true, 0.025, 0.01f), Catch::Matchers::WithinAbs(45., 0.1));
+    CHECK_THAT(speed(true, 0.04, 0.01f), Catch::Matchers::WithinAbs(30., 0.1));
+    // An error past the end of the ramp leaves the ramp out: the speed changes right at 10%, and the speeds beyond it
+    // stay.
+    CHECK_THAT(speed(true, 0.039, 0.06f), Catch::Matchers::WithinAbs(60., 0.1));
+    CHECK_THAT(speed(true, 0.0401, 0.06f), Catch::Matchers::WithinAbs(30., 0.1));
+    CHECK_THAT(speed(true, 0.05, 0.06f), Catch::Matchers::WithinAbs(29., 0.1));
+    CHECK_THAT(speed(true, 0.12, 0.06f), Catch::Matchers::WithinAbs(25., 0.1));
+    // At exactly 10% the speed is the target as well. A 0.5mm wide wall reads its 10% point exactly as a float, where
+    // a 0.4mm one reads just beyond it.
+    CHECK_THAT(speed(true, 0.05, 0.06f, 0.5), Catch::Matchers::WithinAbs(30., 0.1));
+    // An error within a thousandth of the width leaves the ramp as it was without one.
+    for (double overhang = 0.001; overhang < 0.04; overhang += 0.0005) {
+        CAPTURE(overhang);
+        CHECK(speed(true, overhang, 0.00039f) == speed(true, overhang, 0.f));
+    }
+    // Without a speed below 10% the error plays no part.
+    CHECK_THAT(speed(false, 0.039, 0.06f), Catch::Matchers::WithinAbs(60., 0.1));
+    CHECK_THAT(speed(false, 0.05, 0.06f), Catch::Matchers::WithinAbs(29., 0.1));
+}
+
+// Orca: Curled edges are predicted, not read against simplified contours, so the contour error leaves their slowdown
+// alone.
+TEST_CASE("The contour error leaves the slowdown for curled perimeters alone", "[ExtrusionProcessor][Regression]")
+{
+    const float contour_error = GENERATE(0.f, 0.0275f);
+    CAPTURE(contour_error);
+    // A supported 0.4mm wall right over an edge of the layer below that curled up 0.12mm, which reads as 0.024mm, 6% of
+    // the width, overhanging.
+    SlabEstimator slab({CurledLine(Point::new_scale(1, 0.2), Point::new_scale(39, 0.2), 0.12f)});
+    const auto points = slab.estimator.estimate_extrusion_quality(SlabEstimator::path(erExternalPerimeter, 0.),
+        ConfigOptionPercents({100, 90, 50, 0}),
+        ConfigOptionFloatsOrPercents({{60.f, false}, {30.f, false}, {20.f, false}, {20.f, false}}), 60.f, 60.f, true,
+        -1.f, 0.f, contour_error);
+    REQUIRE(points.size() >= 2);
+    // 60% of the way from 60mm/s at 0% to 30mm/s at 10%.
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(42., 0.1));
+}
+
+TEST_CASE("Overhang control points above the wall speed speed up that band", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *setting = GENERATE("80", "120", "200%");
+    const double unsupported = GENERATE(0.05, 0.1);
+    const double requested = std::string(setting) == "80" ? 80. : 120.;
+    CAPTURE(wall_generator, setting, unsupported);
+
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, 0.);
+    config.set_deserialize_strict("overhang_0_4_speed", setting);
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(unsupported * shallow_wall_width / shallow_layer_height)},
+        print, model, config, nullptr, false);
+    const std::string exported = gcode(print);
+    const std::vector<double> overhang_feed_rates  = shallow_face_feed_rates(exported, true);
+    const std::vector<double> supported_feed_rates = shallow_face_feed_rates(exported, false);
+    info_feed_rates("speed-up overhang", overhang_feed_rates);
+    info_feed_rates("supported face", supported_feed_rates);
+
+    REQUIRE_FALSE(overhang_feed_rates.empty());
+    REQUIRE_FALSE(supported_feed_rates.empty());
+    const double ramp     = shallow_ramp_fraction(wall_generator, unsupported);
+    const double expected = shallow_outer_wall_speed + (requested - shallow_outer_wall_speed) * ramp;
+    for (double feed_rate : overhang_feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected, shallow_speed_rounding));
+    for (double feed_rate : supported_feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+}
+
+// Profiles and projects set overhang speeds above the wall speed to mean "do not slow down". Unless speed-ups
+// are allowed, such a speed still prints at the wall speed.
+TEST_CASE("Overhang speeds above the wall speed print at the wall speed unless speed-ups are allowed", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const auto [key, unsupported] = GENERATE(table<const char *, double>({
+        {"overhang_0_4_speed", 0.05},  // between 0% and the 10% control point
+        {"overhang_1_4_speed", 0.175}, // between the 10% and 25% control points
+    }));
+    const bool allowed = GENERATE(false, true);
+    INFO("wall generator: " << wall_generator << ", " << key << " = 120mm/s at " << unsupported << " unsupported, allowed: " << allowed);
+
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, 0.);
+    config.set_deserialize_strict(key, "120");
+    // The off row leaves the key unset, as presets and projects saved before it existed do.
+    if (!allowed)
+        config.erase("allow_overhang_speedup");
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(unsupported * shallow_wall_width / shallow_layer_height)},
+        print, model, config, nullptr, false);
+    const std::vector<double> feed_rates = shallow_face_feed_rates(gcode(print), true);
+    info_feed_rates("overhang", feed_rates);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates) {
+        if (allowed)
+            CHECK(feed_rate / MM_PER_MIN > shallow_outer_wall_speed + 1.);
+        else
+            CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+    }
+}
+
+// A small perimeter is printed at its own, lower speed, so overhang speeds never raise it, including the speed
+// below 10% unsupported.
+TEST_CASE("Overhang speed-ups preserve small perimeter limits at other control points", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const double mild_speed = GENERATE(30., 120.);
+    const double unsupported = GENERATE(0.05, 0.1, 0.25, 0.375, 0.5);
+    CAPTURE(wall_generator, mild_speed, unsupported);
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, mild_speed);
+    config.set_deserialize_strict({
+        {"small_perimeter_speed", "50%"}, {"small_perimeter_threshold", "100"},
+        {"resonance_avoidance", "0"}, {"overhang_1_4_speed", "0"}, {"overhang_2_4_speed", "50"},
+    });
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(unsupported * shallow_wall_width / shallow_layer_height)},
+        print, model, config, nullptr, false);
+    const auto feed_rates = shallow_face_feed_rates(gcode(print), true);
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed * 0.5, 0.1));
+}
+
+TEST_CASE("Overhang interpolation respects local speed requests and path limits", "[ExtrusionProcessor][Regression]")
+{
+    const size_t control = GENERATE(0, 1, 2, 3, 4);
+    const bool descending = GENERATE(false, true);
+    const float fraction = GENERATE(0.f, 0.5f, 1.f);
+    const float max_speed = GENERATE(0.f, 90.f, std::numeric_limits<float>::infinity());
+    const float requested = GENERATE(20.f, 120.f);
+    CAPTURE(control, descending, fraction, max_speed, requested);
+    constexpr float wall_speed = 60.f;
+    constexpr float actual_speed = 30.f;
+    constexpr float width = 0.4f;
+    const float unsupported[] = {0.f, 0.1f, 0.25f, 0.5f, 0.75f, 0.87f, 1.f};
+    const size_t interval = control + (descending ? 1 : 0);
+    const float distance = width * (unsupported[interval] + fraction * (unsupported[interval + 1] - unsupported[interval]));
+
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *upper = object->add_layer(1, 0.2, 0.4, 0.3);
+    upper->lower_layer = lower;
+    lower->lslices = {ExPolygon(Polygon{Point::new_scale(0, 0), Point::new_scale(40, 0),
+        Point::new_scale(40, 10), Point::new_scale(0, 10)})};
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, lower);
+    estimator.prepare_for_new_layer(object, upper);
+    ExtrusionPath path(erExternalPerimeter, 0.08, width, 0.2f);
+    path.polyline.points = {Point3::new_scale(1, width * 0.5 - distance, 0),
+        Point3::new_scale(39, width * 0.5 - distance, 0)};
+    ConfigOptionFloatsOrPercents speeds({{actual_speed, false}, {wall_speed, false}, {wall_speed, false},
+        {wall_speed, false}, {wall_speed, false}, {wall_speed, false}, {120.f, false}});
+    speeds.values[control + 1] = FloatOrPercent{requested, false};
+    const auto points = estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 90, 75, 50, 25, 13, 0}),
+        speeds, wall_speed, actual_speed, false, -1.f, max_speed);
+    // Slowdown-only intervals retain the old post-interpolation clamp. Speed-up intervals
+    // interpolate from the limited neighbor, and apply the volumetric limit afterwards.
+    const bool speedup = requested > wall_speed && max_speed > actual_speed;
+    float neighbor_speed = control == 0 ? actual_speed : wall_speed;
+    if (descending)
+        neighbor_speed = control == 4 ? 120.f : wall_speed;
+    if (speedup)
+        neighbor_speed = std::min(neighbor_speed, actual_speed);
+    const float from_speed = descending ? requested : neighbor_speed;
+    const float to_speed = descending ? neighbor_speed : requested;
+    const float expected = std::min(from_speed + fraction * (to_speed - from_speed), speedup ? max_speed : actual_speed);
+    REQUIRE(points.size() >= 2);
+    for (const auto &point : points)
+        CHECK_THAT(point.speed, Catch::Matchers::WithinAbs(expected, 0.1));
+
+    // A high bridge speed is not an overhang speed-up request.
+    path.polyline.points = {Point3::new_scale(1, -width * 0.5, 0), Point3::new_scale(39, -width * 0.5, 0)};
+    const auto bridge_points = estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 90, 75, 50, 25, 13, 0}),
+        speeds, wall_speed, actual_speed, false, -1.f, max_speed);
+    REQUIRE(bridge_points.size() >= 2);
+    for (const auto &point : bridge_points)
+        CHECK_THAT(point.speed, Catch::Matchers::WithinAbs(actual_speed, 0.1));
+}
+
+TEST_CASE("Speed-up sampling retains an overhang between supported endpoints", "[ExtrusionProcessor][Regression]")
+{
+    const float requested = GENERATE(30.f, 50.f, 120.f);
+    const float actual_speed = GENERATE(30.f, 60.f);
+    const double shoulder = GENERATE(2., 8.);
+    const float fan_overlap_threshold = GENERATE(-1.f, 0.95f);
+    CAPTURE(requested, actual_speed, shoulder, fan_overlap_threshold);
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *upper = object->add_layer(1, 0.2, 0.4, 0.3);
+    upper->lower_layer = lower;
+    lower->lslices = {ExPolygon(Polygon{
+        Point::new_scale(0, 0), Point::new_scale(shoulder, 0), Point::new_scale(shoulder, 0.04),
+        Point::new_scale(40 - shoulder, 0.04), Point::new_scale(40 - shoulder, 0), Point::new_scale(40, 0),
+        Point::new_scale(40, 10), Point::new_scale(0, 10)})};
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, lower);
+    estimator.prepare_for_new_layer(object, upper);
+    ExtrusionPath path(erExternalPerimeter, 0.08, 0.4f, 0.2f);
+    path.polyline.points = {Point3::new_scale(1, 0.2, 0), Point3::new_scale(39, 0.2, 0)};
+    const auto points = estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 90, 50, 0}),
+        ConfigOptionFloatsOrPercents({{actual_speed, false}, {requested, false}, {20.f, false}, {60.f, false}}),
+        60.f, actual_speed, false, fan_overlap_threshold, 200.f);
+    bool checked_interior = false;
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        if (unscale_(points[i].p.x()) <= 20. && unscale_(points[i + 1].p.x()) >= 20.) {
+            const float expected = requested > 60.f ? requested : std::min(requested, actual_speed);
+            CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected, 0.1));
+            // Cooling still needs overlap samples when a path-speed limit hides speed changes.
+            if (fan_overlap_threshold >= 0.f && requested == 50.f && actual_speed == 30.f && shoulder == 8.)
+                CHECK_THAT(points[i].overlap, Catch::Matchers::WithinAbs(0.9f, 0.001));
+            checked_interior = true;
+        }
+    }
+    REQUIRE(checked_interior);
+    if (requested <= 60.f && requested >= actual_speed && fan_overlap_threshold < 0.f)
+        CHECK(points.size() == 2);
+    if (requested > 60.f) {
+        CHECK_THAT(points.front().speed, Catch::Matchers::WithinAbs(actual_speed, 0.1));
+        CHECK_THAT(points[points.size() - 2].speed, Catch::Matchers::WithinAbs(actual_speed, 0.1));
+    }
+}
+
+// The speeds of a 0.4mm wide outer wall printed at y = 0.2mm from x = `from` to x = `to`, over a layer below with the
+// outline `lower_outline`. The wall speed is 60mm/s, a 10% overhang asks for 120mm/s and a 50% one for 20mm/s,
+// rising to 60mm/s again at 100%. The overhang fan switches on at `fan_overlap_threshold`, or never if negative.
+static std::vector<ProcessedPoint> straight_wall_speeds(const Polygon &lower_outline, double from, double to,
+                                                        float fan_overlap_threshold = -1.f)
+{
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *upper = object->add_layer(1, 0.2, 0.4, 0.3);
+    upper->lower_layer = lower;
+    lower->lslices = {ExPolygon(lower_outline)};
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, upper);
+    ExtrusionPath path(erExternalPerimeter, 0.08, 0.4f, 0.2f);
+    path.polyline.points = {Point3::new_scale(from, 0.2, 0), Point3::new_scale(to, 0.2, 0)};
+    return estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 90, 50, 0}),
+        ConfigOptionFloatsOrPercents({{60.f, false}, {120.f, false}, {20.f, false}, {60.f, false}}), 60.f, 60.f, false,
+        fan_overlap_threshold, 200.f);
+}
+
+// The segment of a straight wall along x that x lies on, given by its first point, which holds its speed and overlap.
+// Where x lies on none, a point with speed -1.
+static ProcessedPoint segment_at(const std::vector<ProcessedPoint> &points, double x)
+{
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        const double a = unscale_(points[i].p.x());
+        const double b = unscale_(points[i + 1].p.x());
+        if (std::min(a, b) <= x && x <= std::max(a, b))
+            return points[i];
+    }
+    return {Point3(), -1.f, 1.f};
+}
+
+// The speed of the segment of a straight wall along x that x lies on, or -1 where it lies on none.
+static float speed_at(const std::vector<ProcessedPoint> &points, double x) { return segment_at(points, x).speed; }
+
+// Regression: a line prints at the speed of its slower end, and lines under 2mm were not split at speed-ups. A 3mm
+// wall read its overhang only at the probe in its middle, between its supported ends, so it printed at the wall speed
+// along its whole length.
+TEST_CASE("A short wall speeds up over an overhang between its supported ends", "[ExtrusionProcessor][Regression]")
+{
+    // Under the middle 2mm of the wall the layer below stops 0.04mm short of the wall's outer edge, a 10% overhang.
+    const std::vector<ProcessedPoint> points = straight_wall_speeds(Polygon{
+        Point::new_scale(-5, 0), Point::new_scale(1.5, 0), Point::new_scale(1.5, 0.04), Point::new_scale(3.5, 0.04),
+        Point::new_scale(3.5, 0), Point::new_scale(10, 0), Point::new_scale(10, 10), Point::new_scale(-5, 10)}, 1., 4.);
+
+    double sped_up = 0.;
+    for (size_t i = 0; i + 1 < points.size(); ++i) {
+        const double from = unscale_(points[i].p.x());
+        const double to   = unscale_(points[i + 1].p.x());
+        CAPTURE(from, to);
+        if (points[i].speed > 61.f) {
+            // Only over the overhang, at the speed it asks for.
+            CHECK(from >= 1.5 - EPSILON);
+            CHECK(to <= 3.5 + EPSILON);
+            CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(120., 0.1));
+            sped_up += to - from;
+        } else
+            CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(60., 0.1));
+    }
+    REQUIRE(sped_up > 1.);
+}
+
+// Regression: of two cuts closer together than min_spacing, the first along the line was kept. On a short wall ending
+// over an overhang, that was the cut on the supported side of the step one way round and the one on its sped-up side
+// the other way round, so the same wall sped up only when printed towards its supported end.
+TEST_CASE("A short wall speeds up the same whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // The layer below steps in by 0.04mm, a 10% overhang, at x = 0.73mm. The cuts of a wall from 0 to 1.3mm fall at
+    // about 0.6mm, which reads as supported, and 0.66mm, which is near enough to the step to speed up part way.
+    const Polygon outline{Point::new_scale(-5, 0), Point::new_scale(0.73, 0), Point::new_scale(0.73, 0.04),
+                          Point::new_scale(10, 0.04), Point::new_scale(10, 10), Point::new_scale(-5, 10)};
+    const std::vector<ProcessedPoint> forward  = straight_wall_speeds(outline, 0., 1.3);
+    const std::vector<ProcessedPoint> backward = straight_wall_speeds(outline, 1.3, 0.);
+
+    for (double x = 0.025; x < 1.3; x += 0.05) {
+        CAPTURE(x);
+        CHECK_THAT(speed_at(forward, x), Catch::Matchers::WithinAbs(speed_at(backward, x), 0.1));
+    }
+    // The part of the wall over the overhang speeds up.
+    REQUIRE(speed_at(forward, 1.) > 61.f);
+}
+
+// Of two such cuts, one that slows the wall down must win over one that speeds it up, whichever way the wall is
+// printed: keeping the faster cut instead dropped the slowdown.
+TEST_CASE("A short wall keeps a slowdown beside a speed-up whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // As above, but a narrow pocket 0.15mm deep in the layer below ends just past the cut at about 0.6mm, which reads
+    // a 37.5% overhang and slows down, while the cut at about 0.66mm still reads a speed-up.
+    const Polygon outline{Point::new_scale(-5, 0), Point::new_scale(0.5, 0), Point::new_scale(0.5, 0.15),
+                          Point::new_scale(0.605, 0.15), Point::new_scale(0.605, 0), Point::new_scale(0.73, 0),
+                          Point::new_scale(0.73, 0.04), Point::new_scale(10, 0.04), Point::new_scale(10, 10),
+                          Point::new_scale(-5, 10)};
+    const std::vector<ProcessedPoint> forward  = straight_wall_speeds(outline, 0., 1.3);
+    const std::vector<ProcessedPoint> backward = straight_wall_speeds(outline, 1.3, 0.);
+
+    for (double x = 0.025; x < 1.3; x += 0.05) {
+        CAPTURE(x);
+        CHECK_THAT(speed_at(forward, x), Catch::Matchers::WithinAbs(speed_at(backward, x), 0.1));
+    }
+    // Each piece of the wall runs into the slowed cut at one of its ends, so none of it speeds up.
+    REQUIRE(speed_at(forward, 1.) < 59.f);
+}
+
+// Regression: of two such cuts that both slow the wall down, the first along the line was kept, so printed towards the
+// step the whole wall slowed down only as far as the cut nearer its supported end asks for.
+TEST_CASE("A short wall keeps the stronger of two close slowdowns whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // As above, but under the cuts the layer below has two pockets side by side: 0.15mm deep up to x = 0.63mm and
+    // 0.18mm deep from there to the step at x = 0.72mm. The cut at about 0.6mm reads 0.164mm out, a 41% overhang, near
+    // the deeper pocket's corner and slows to 43mm/s. The one at about 0.66mm reads 0.18mm, 45%, and slows to 32.5mm/s,
+    // which rounds to 32 or 33.
+    const Polygon outline{Point::new_scale(-5, 0), Point::new_scale(0.5, 0), Point::new_scale(0.5, 0.15),
+                          Point::new_scale(0.63, 0.15), Point::new_scale(0.63, 0.18), Point::new_scale(0.72, 0.18),
+                          Point::new_scale(0.72, 0.04), Point::new_scale(10, 0.04), Point::new_scale(10, 10),
+                          Point::new_scale(-5, 10)};
+    const std::vector<ProcessedPoint> forward  = straight_wall_speeds(outline, 0., 1.3);
+    const std::vector<ProcessedPoint> backward = straight_wall_speeds(outline, 1.3, 0.);
+
+    for (double x = 0.025; x < 1.3; x += 0.05) {
+        CAPTURE(x);
+        CHECK_THAT(speed_at(forward, x), Catch::Matchers::WithinAbs(speed_at(backward, x), 0.1));
+    }
+    // Each piece of the wall runs into the kept cut at one of its ends, and the slower cut is the one kept.
+    REQUIRE_THAT(speed_at(forward, 1.), Catch::Matchers::WithinAbs(32.5, 1.));
+}
+
+// Of two such cuts that both slow the wall down where only one turns the overhang fan on, that one is kept, even where
+// the other slows the wall down more, whichever way the wall is printed.
+TEST_CASE("A short wall keeps the overhang fan of two close cuts whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // As above, but a notch in the layer below from x = 0.61mm to the step at x = 0.72mm reaches 0.1mm past the wall's
+    // centreline. The cut at about 0.6mm reads 0.19mm out, a 47.5% overhang, near the slowest of the overhang speeds,
+    // and slows to 26mm/s. The one at about 0.66mm lies over the notch and reads 0.25mm, 62.5%: it prints at 30mm/s and
+    // turns the fan on, which here switches on from a 55% overhang.
+    const float   fan_overlap_threshold = 0.45f;
+    const Polygon outline{Point::new_scale(-5, 0), Point::new_scale(0.61, 0), Point::new_scale(0.61, 0.3),
+                          Point::new_scale(0.72, 0.3), Point::new_scale(0.72, 0.04), Point::new_scale(10, 0.04),
+                          Point::new_scale(10, 10), Point::new_scale(-5, 10)};
+    const std::vector<ProcessedPoint> forward  = straight_wall_speeds(outline, 0., 1.3, fan_overlap_threshold);
+    const std::vector<ProcessedPoint> backward = straight_wall_speeds(outline, 1.3, 0., fan_overlap_threshold);
+
+    for (double x = 0.025; x < 1.3; x += 0.05) {
+        CAPTURE(x);
+        CHECK_THAT(speed_at(forward, x), Catch::Matchers::WithinAbs(speed_at(backward, x), 0.1));
+        CHECK((segment_at(forward, x).overlap <= fan_overlap_threshold) ==
+              (segment_at(backward, x).overlap <= fan_overlap_threshold));
+    }
+    // The part of the wall over the notch and the step is cooled.
+    REQUIRE(segment_at(forward, 1.).overlap <= fan_overlap_threshold);
+}
+
+constexpr double wide_wall_width = 0.8;
+
+static float wide_wall_speed(float slowdown_from, float distance) { return distance < slowdown_from ? 70.f : 40.f; }
+
+// The readings of a 0.8mm wide wall along y = 0 from x = `from` to x = `to`, over a layer below with the outline
+// `lower_outline`, without speed-ups. Lines of 2mm and more are split there too, each cut 1.5 line widths plus its
+// end's reading from that end, so on a line this wide the two cuts of a line can fall close together. The wall prints
+// at 70mm/s, and at 40mm/s from `slowdown_from` out. The overhang fan switches on at `fan_overlap_threshold`, or
+// never if negative.
+static std::vector<ExtendedPoint<2>> wide_wall_points(const std::vector<Linef> &lower_outline, double from, double to,
+                                                      float slowdown_from, float fan_overlap_threshold = -1.f)
+{
+    const AABBTreeLines::LinesDistancer<Linef> prev_layer(lower_outline);
+    const Points                               wall{Point::new_scale(from, 0.), Point::new_scale(to, 0.)};
+    return estimate_points_properties<true, true, true, true>(
+        wall, prev_layer, float(wide_wall_width), -1.f, slowdown_from,
+        [slowdown_from](float distance) { return wide_wall_speed(slowdown_from, distance); }, fan_overlap_threshold);
+}
+
+// Regression: of two such cuts that both slow the wall down, the first along the line was kept without speed-ups as
+// well, so printed one way round the wall kept the cut that does not turn the overhang fan on.
+TEST_CASE("A wide wall keeps the overhang fan of two close cuts whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // The wall, 2.7mm long, runs 0.3mm inside the layer below: both ends read 0.1mm out and slow down. Its cuts fall
+    // 1.3mm from either end, at x = 1.3 and 1.4mm, closer together than a quarter of the line width. A notch in the
+    // layer below from x = 1.42mm reaches to 0.05mm short of the wall's centre line. The cut at 1.4mm reads 0.35mm out
+    // and turns the fan on, from 0.33mm; the cut at 1.3mm and the probe in the middle of the wall read less and print
+    // like the ends.
+    constexpr float          slowdown_from         = 0.05f;
+    constexpr float          fan_from              = 0.33f;
+    const float              fan_overlap_threshold = float(1. - fan_from / wide_wall_width);
+    const std::vector<Linef> lower_outline{
+        {{-1., -10.}, {4., -10.}},  {{4., -10.}, {4., 0.3}},     {{4., 0.3}, {1.6, 0.3}},   {{1.6, 0.3}, {1.6, 0.05}},
+        {{1.6, 0.05}, {1.42, 0.05}}, {{1.42, 0.05}, {1.42, 0.3}}, {{1.42, 0.3}, {-1., 0.3}}, {{-1., 0.3}, {-1., -10.}},
+    };
+    // Length printed with the fan on: segments with either end's reading at or past where the fan switches on.
+    const auto cooled = [&](const std::vector<ExtendedPoint<2>> &points) {
+        double length = 0.;
+        for (size_t i = 0; i + 1 < points.size(); ++i)
+            if (std::max(points[i].distance, points[i + 1].distance) >= fan_from)
+                length += (points[i + 1].position - points[i].position).norm();
+        return length;
+    };
+    const std::vector<ExtendedPoint<2>> forward  = wide_wall_points(lower_outline, 0., 2.7, slowdown_from,
+                                                                    fan_overlap_threshold);
+    const std::vector<ExtendedPoint<2>> backward = wide_wall_points(lower_outline, 2.7, 0., slowdown_from,
+                                                                    fan_overlap_threshold);
+
+    CHECK_THAT(cooled(forward), Catch::Matchers::WithinAbs(cooled(backward), 1e-6));
+    REQUIRE(cooled(forward) > 0.);
+}
+
+// Regression: of two such cuts where only one slows the wall down, the first along the line was kept too, so printed
+// from its slowed end the wall ran at full speed from the supported cut on.
+TEST_CASE("A wide wall keeps a slowdown beside a supported cut whichever way it is printed", "[ExtrusionProcessor][Regression]")
+{
+    // The wall, 2.8mm long, starts 0.1mm inside the layer below, reading 0.3mm out and slowing down, and ends 0.4mm
+    // inside it, supported. Its cuts fall at x = 1.5mm, 1.2mm on from the start's reading, and at 1.6mm, 1.2mm from the
+    // end. A notch in the layer below from x = 1.67mm reaches to 0.05mm short of the wall's centre line: the cut at
+    // 1.6mm reads 0.31mm out and slows down, from 0.27mm, while the cut at 1.5mm and the probe in the middle of the
+    // wall read less and print like the supported end.
+    constexpr float          slowdown_from = 0.27f;
+    const std::vector<Linef> lower_outline{
+        {{-1., -10.}, {4., -10.}},  {{4., -10.}, {4., 0.4}},     {{4., 0.4}, {1.9, 0.4}},  {{1.9, 0.4}, {1.9, 0.05}},
+        {{1.9, 0.05}, {1.67, 0.05}}, {{1.67, 0.05}, {1.67, 0.4}}, {{1.67, 0.4}, {0.3, 0.4}}, {{0.3, 0.4}, {0.3, 0.1}},
+        {{0.3, 0.1}, {-1., 0.1}},   {{-1., 0.1}, {-1., -10.}},
+    };
+    const std::function<float(float)> speed = [&](float distance) { return wide_wall_speed(slowdown_from, distance); };
+    const std::vector<ExtendedPoint<2>> forward  = wide_wall_points(lower_outline, 0., 2.8, slowdown_from);
+    const std::vector<ExtendedPoint<2>> backward = wide_wall_points(lower_outline, 2.8, 0., slowdown_from);
+
+    CHECK_THAT(slowed_length(forward, speed), Catch::Matchers::WithinAbs(slowed_length(backward, speed), 1e-6));
+    // The wall slows down at least up to the cut that reads the slowdown.
+    REQUIRE(slowed_length(forward, speed) > 1.6);
+}
+
+TEST_CASE("Only detected curled edges cancel an overhang speed-up", "[ExtrusionProcessor][Regression]")
+{
+    const bool curled = GENERATE(false, true);
+    const bool slowdown = GENERATE(false, true);
+    CAPTURE(curled, slowdown);
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *upper = object->add_layer(1, 0.2, 0.4, 0.3);
+    upper->lower_layer = lower;
+    lower->lslices = {ExPolygon(Polygon{Point::new_scale(0, 0), Point::new_scale(40, 0),
+        Point::new_scale(40, 10), Point::new_scale(0, 10)})};
+    if (curled)
+        lower->curled_lines = {CurledLine(Point::new_scale(1, 0.16), Point::new_scale(39, 0.16), 0.2f)};
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_new_layer(object, lower);
+    estimator.prepare_for_new_layer(object, upper);
+    ExtrusionPath path(erExternalPerimeter, 0.08, 0.4f, 0.2f);
+    path.polyline.points = {Point3::new_scale(1, 0.16, 0), Point3::new_scale(39, 0.16, 0)};
+    const auto points = estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 90, 0}),
+        ConfigOptionFloatsOrPercents({{60.f, false}, {120.f, false}, {60.f, false}}),
+        60.f, 60.f, slowdown, -1.f, 200.f);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(curled && slowdown ? 60.f : 120.f, 0.1));
+}
+
+// Orca: Overhang speed-ups are for walls. Bridges and overhang walls keep their own speed, also when it equals the
+// wall speed, so that the caller allows them speed-ups.
+TEST_CASE("Only outer and inner walls are sped up", "[ExtrusionProcessor][Regression]")
+{
+    const ExtrusionRole role = GENERATE(erExternalPerimeter, erPerimeter, erOverhangPerimeter, erBridgeInfill, erInternalBridgeInfill);
+    INFO("role: " << ExtrusionEntity::role_to_string(role));
+    SlabEstimator slab;
+    // 10% unsupported, where 120mm/s is requested over a 60mm/s path.
+    const auto points = slab.estimator.estimate_extrusion_quality(SlabEstimator::path(role, 0.1), ConfigOptionPercents({100, 90, 0}),
+        ConfigOptionFloatsOrPercents({{60.f, false}, {120.f, false}, {60.f, false}}), 60.f, 60.f, false, -1.f, 200.f);
+    const bool wall = role == erExternalPerimeter || role == erPerimeter;
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(wall ? 120.f : 60.f, 0.1));
+}
+
+// Orca: With the slowdown for curled perimeters, the 75–100% overhang speed reaches on to 100% unsupported. Above the
+// wall speed it speeds up the overhang before that, but a fully unsupported wall keeps its path speed.
+TEST_CASE("Fully unsupported walls are not sped up", "[ExtrusionProcessor][Regression]")
+{
+    const bool curled_slowdown = GENERATE(false, true);
+    const double unsupported = GENERATE(0.5, 3.);
+    CAPTURE(curled_slowdown, unsupported);
+    SlabEstimator slab;
+    // The sections _extrude_piece builds for a 60mm/s wall with 100mm/s targets from 25% on: at 100% the 25mm/s
+    // bridge speed, or the 87% target with the slowdown for curled perimeters.
+    const ConfigOptionFloatsOrPercents speeds({{60.f, false}, {100.f, false}, {100.f, false}, {100.f, false}, {100.f, false},
+                                               {curled_slowdown ? 100.f : 25.f, false}});
+    const auto points = slab.estimator.estimate_extrusion_quality(SlabEstimator::path(erExternalPerimeter, unsupported),
+        ConfigOptionPercents({90, 75, 50, 25, 13, 0}), speeds, 60.f, 60.f, curled_slowdown, -1.f, 200.f);
+    const float expected = unsupported < 1. ? 100.f : curled_slowdown ? 60.f : 25.f;
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(expected, 0.1));
+}
+
+// Orca: Without speed-ups, the slowdown for curled perimeters still rounds the speed down to the whole path speed,
+// so an overhang band whose target is above a fractional path speed prints as before speed-ups existed.
+TEST_CASE("The slowdown for curled perimeters rounds a path that cannot speed up as before", "[ExtrusionProcessor][Regression]")
+{
+    const bool curled_slowdown = GENERATE(false, true);
+    CAPTURE(curled_slowdown);
+    SlabEstimator slab;
+    // A 120mm/s wall slowed to 73.33mm/s on a slow-down layer, 30% unsupported, where the targets are 120mm/s.
+    constexpr float path_speed = 220.f / 3.f;
+    const auto points = slab.estimator.estimate_extrusion_quality(SlabEstimator::path(erExternalPerimeter, 0.3),
+        ConfigOptionPercents({90, 50, 0}), ConfigOptionFloatsOrPercents({{120.f, false}, {120.f, false}, {25.f, false}}), 120.f,
+        path_speed, curled_slowdown, -1.f, 0.f);
+    REQUIRE(points.size() >= 2);
+    for (size_t i = 0; i + 1 < points.size(); ++i)
+        CHECK_THAT(points[i].speed, Catch::Matchers::WithinAbs(curled_slowdown ? 73.f : path_speed, 0.01));
+}
+
+// Orca: The volumetric limit caps overhang speed-ups only. A wall already printing above it, as resonance avoidance
+// may raise one, keeps its speed wherever the overhang speeds do not slow it down.
+TEST_CASE("The volumetric limit of overhang speed-ups leaves the path speed alone", "[ExtrusionProcessor][Regression]")
+{
+    SlabEstimator slab;
+    // A 100mm/s wall raised to 120mm/s, past a 110mm/s volumetric limit, standing fully on the layer below.
+    const auto points = slab.estimator.estimate_extrusion_quality(SlabEstimator::path(erExternalPerimeter, 0.),
+        ConfigOptionPercents({90, 0}), ConfigOptionFloatsOrPercents({{100.f, false}, {25.f, false}}), 100.f, 120.f, false, -1.f, 110.f);
+    REQUIRE(points.size() >= 2);
+    for (const auto &point : points)
+        CHECK_THAT(point.speed, Catch::Matchers::WithinAbs(120.f, 0.1));
+}
+
+// A scarf seam prints at the scarf joint speed, and overhang speeds above it must not speed the seam up.
+TEST_CASE("Allowed overhang speed-ups leave scarf seams at the scarf joint speed", "[ExtrusionProcessor][Regression]")
+{
+    constexpr double scarf_joint_speed = 30.;
+    DynamicPrintConfig config = shallow_overhang_config("classic", 120.);
+    config.set_deserialize_strict({
+        {"seam_slope_type", "external"},
+        {"seam_slope_conditional", "0"},
+        {"seam_slope_entire_loop", "1"},
+        {"scarf_joint_speed", scarf_joint_speed},
+    });
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(0.05 * shallow_wall_width / shallow_layer_height)}, print, model, config, nullptr, false);
+    const std::string exported = gcode(print);
+    const std::vector<double> overhang_feed_rates  = shallow_face_feed_rates(exported, true);
+    const std::vector<double> supported_feed_rates = shallow_face_feed_rates(exported, false);
+    info_feed_rates("scarf overhang", overhang_feed_rates);
+    info_feed_rates("scarf supported face", supported_feed_rates);
+
+    REQUIRE_FALSE(overhang_feed_rates.empty());
+    REQUIRE_FALSE(supported_feed_rates.empty());
+    // The scarf runs around the entire loop, so the supported face shows that it applies.
+    for (double feed_rate : supported_feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(scarf_joint_speed, 0.1));
+    for (double feed_rate : overhang_feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(scarf_joint_speed, 0.1));
+}
+
+// Orca: A speed-up request beyond the volumetric flow limit prints at the limit, not the request.
+TEST_CASE("Overhang speed-up requests are capped to the volumetric flow limit", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    constexpr double ten_percent_top_offset = 0.1 * shallow_wall_width / shallow_layer_height;
+    const std::string gcode = shallow_overhang_gcode(wall_generator, 2000., ten_percent_top_offset);
+    const std::vector<double> overhang_feed_rates = shallow_face_feed_rates(gcode, true);
+    info_feed_rates("capped speed-up overhang", overhang_feed_rates);
+
+    REQUIRE_FALSE(overhang_feed_rates.empty());
+    // The fixture caps every extrusion at filament_max_volumetric_speed / mm3_per_mm; the nominal
+    // flow (width 0.23, height 0.02) puts that around 1107 mm/s, far below the request. Arachne
+    // varies the width slightly along the wall, so compare relatively.
+    const double mm3_per_mm = shallow_layer_height * (shallow_wall_width - shallow_layer_height * (1. - 0.25 * PI));
+    const double volumetric_cap = 5. / mm3_per_mm;
+    for (double feed_rate : overhang_feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinRel(volumetric_cap, 0.05));
+}
+
+TEST_CASE("Disabled mild overhang speed preserves the wall speed", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    INFO("wall generator: " << wall_generator);
+
+    const std::vector<double> feed_rates = shallow_face_feed_rates(shallow_overhang_gcode(wall_generator, 0.), true);
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        REQUIRE_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(shallow_outer_wall_speed, 0.1));
+}
+
+TEST_CASE("Mild overhang interpolation respects resonance-adjusted wall speeds", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    const bool curled = GENERATE(false, true);
+    const double reference_speed = GENERATE(80., 100.);
+    const char *mild_setting = GENERATE("0", "30", "30%");
+    CAPTURE(wall_generator, curled, reference_speed, mild_setting);
+
+    // Resonance avoidance lowers 80 to 70 and raises 100 to 120. A 5% overhang
+    // must interpolate from that adjusted speed, or preserve it when disabled.
+    const double actual_speed = reference_speed == 80. ? 70. : 120.;
+    const bool disabled = std::string(mild_setting) == "0";
+    const double target_speed = std::string(mild_setting) == "30%" ? reference_speed * 0.3 : 30.;
+    const double expected_speed = disabled ? actual_speed :
+        actual_speed + (target_speed - actual_speed) * shallow_ramp_fraction(wall_generator, 0.05);
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, 0.);
+    config.set_deserialize_strict({
+        {"outer_wall_speed", reference_speed},
+        {"overhang_0_4_speed", mild_setting},
+        {"resonance_avoidance", "1"},
+        {"min_resonance_avoidance_speed", "70"},
+        {"max_resonance_avoidance_speed", "120"},
+        {"small_perimeter_threshold", "0"},
+        {"enable_overhang_bridge_fan", "0"},
+        {"slowdown_for_curled_perimeters", curled ? "1" : "0"},
+    });
+    constexpr double five_percent_top_offset = 0.05 * shallow_wall_width / shallow_layer_height;
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(five_percent_top_offset)}, print, model, config, nullptr, false);
+    const std::string exported = gcode(print);
+    const auto overhang_speeds = shallow_face_feed_rates(exported, true);
+    const auto supported_speeds = shallow_face_feed_rates(exported, false);
+    REQUIRE_FALSE(overhang_speeds.empty());
+    REQUIRE_FALSE(supported_speeds.empty());
+    for (double feed_rate : overhang_speeds)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(expected_speed, shallow_speed_rounding));
+    for (double feed_rate : supported_speeds)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(actual_speed, 0.1));
+}
+
+// Orca: Resonance avoidance raises a 100mm/s wall to 120mm/s. That is not the wall speed, so an overhang speed above
+// both does not speed the wall up.
+TEST_CASE("Walls raised by resonance avoidance are not sped up", "[ExtrusionProcessor][Regression]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+    DynamicPrintConfig config = shallow_overhang_config(wall_generator, 150.);
+    config.set_deserialize_strict({
+        {"outer_wall_speed", "100"},
+        {"resonance_avoidance", "1"},
+        {"min_resonance_avoidance_speed", "70"},
+        {"max_resonance_avoidance_speed", "120"},
+        {"small_perimeter_threshold", "0"},
+    });
+    constexpr double five_percent_top_offset = 0.05 * shallow_wall_width / shallow_layer_height;
+    Print print;
+    Model model;
+    init_print({shallow_overhang_mesh(five_percent_top_offset)}, print, model, config, nullptr, false);
+    const std::vector<double> feed_rates = shallow_face_feed_rates(gcode(print), true);
+    info_feed_rates("overhang", feed_rates);
+    REQUIRE_FALSE(feed_rates.empty());
+    for (double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(120., 0.1));
 }
 
 // The slope's top edge falls mid layer, so the first layer above it still stands 0.179mm proud of the layer
@@ -573,19 +1623,22 @@ bool has_curled_lines(const PrintObject &object)
     return std::any_of(layers.begin(), layers.end(), [](const Layer *layer) { return !layer->curled_lines.empty(); });
 }
 
-// Estimates every wall of `layer` against whatever layer `estimator` was last prepared with before it.
-Walls estimate_walls(ExtrusionQualityEstimator &estimator, const PrintObject *object, const Layer &layer)
+// Estimates every wall of `layer` against the layer below the one `estimator` was last prepared for.
+Walls estimate_walls(ExtrusionQualityEstimator &estimator, const PrintObject *object, const Layer &layer, bool speedup = false)
 {
     const ConfigOptionPercents         overlaps({90, 75, 50, 25, 13, 0});
-    const ConfigOptionFloatsOrPercents speeds({FloatOrPercent{100, true}, FloatOrPercent{50, true}, FloatOrPercent{30, true},
+    ConfigOptionFloatsOrPercents speeds({FloatOrPercent{100, true}, FloatOrPercent{50, true}, FloatOrPercent{30, true},
                                                FloatOrPercent{20, true}, FloatOrPercent{10, true}, FloatOrPercent{5, true}});
+    if (speedup)
+        for (size_t i = 1; i + 1 < speeds.values.size(); ++i)
+            speeds.values[i] = FloatOrPercent{120, true};
     Walls walls;
     estimator.set_current_object(object);
     for (const LayerRegion *region : layer.regions())
         for_each_extrusion_path(region->perimeters, [&](const ExtrusionPath &path) {
             if (is_perimeter(path.role()))
                 walls.push_back(estimator.estimate_extrusion_quality(path, overlaps, speeds, caged_outer_wall_speed, caged_outer_wall_speed,
-                                                                     true, 0.5f));
+                                                                     true, 0.5f, speedup ? 2.f * caged_outer_wall_speed : 0.f));
         });
     return walls;
 }
@@ -638,42 +1691,61 @@ bool any_slowed(const Walls &walls)
 
 TEST_CASE("Overhang data computed ahead of the generator gives the same wall speeds", "[ExtrusionProcessor]")
 {
+    const bool speedup = GENERATE(false, true);
+    CAPTURE(speedup);
     const SlicedCage cage;
     REQUIRE(cage.layer->lower_layer != nullptr);
 
     ExtrusionQualityEstimator queried;
     queried.prepare_for_new_layer(cage.object, cage.layer->lower_layer);
     queried.prepare_for_new_layer(cage.object, cage.layer);
-    const Walls expected = estimate_walls(queried, cage.object, *cage.layer);
-    REQUIRE(any_slowed(expected));
+    const Walls expected = estimate_walls(queried, cage.object, *cage.layer, speedup);
+    if (speedup)
+        REQUIRE(std::any_of(expected.begin(), expected.end(), [](const std::vector<ProcessedPoint> &wall) {
+            return std::any_of(wall.begin(), wall.end(), [](const ProcessedPoint &point) { return point.speed > caged_outer_wall_speed; });
+        }));
+    else
+        REQUIRE(any_slowed(expected));
 
     ExtrusionQualityEstimator precomputed;
     precomputed.prepare_for_new_layer(cage.object, cage.layer->lower_layer);
     precomputed.set_precomputed_layers({precompute_overhang_layer(cage.object, *cage.layer)});
     precomputed.prepare_for_new_layer(cage.object, cage.layer);
-    check_identical(estimate_walls(precomputed, cage.object, *cage.layer), expected);
+    check_identical(estimate_walls(precomputed, cage.object, *cage.layer, speedup), expected);
 }
 
-TEST_CASE("Overhang distances measured against another layer than the previous one are not used", "[ExtrusionProcessor]")
+// process_layer() prepares the estimator only for the layers that need overhang detection, so the layer it was prepared
+// for before may be a lower one than the layer below, the same layer again, or none at all. Whether the distances are
+// queried or computed ahead, the walls must come out as if the estimator had been prepared for every layer.
+TEST_CASE("Walls are measured against the layer below them whichever layer was prepared before", "[ExtrusionProcessor][Regression]")
 {
+    // Nothing, the layer two below, or the same layer.
+    const int  prepared_before = GENERATE(0, 1, 2);
+    const bool precomputed     = GENERATE(false, true);
+    CAPTURE(prepared_before, precomputed);
     const SlicedCage cage;
-    const Layer     *two_below = cage.layer->lower_layer->lower_layer;
+    const Layer     *one_below = cage.layer->lower_layer;
+    REQUIRE(one_below != nullptr);
+    const Layer     *two_below = one_below->lower_layer;
     REQUIRE(two_below != nullptr);
 
-    ExtrusionQualityEstimator queried;
-    queried.prepare_for_new_layer(cage.object, two_below);
-    queried.prepare_for_new_layer(cage.object, cage.layer);
-    const Walls expected = estimate_walls(queried, cage.object, *cage.layer);
-    ExtrusionQualityEstimator one_below;
-    one_below.prepare_for_new_layer(cage.object, cage.layer->lower_layer);
-    one_below.prepare_for_new_layer(cage.object, cage.layer);
-    REQUIRE(any_difference(estimate_walls(one_below, cage.object, *cage.layer), expected));
+    ExtrusionQualityEstimator continuous;
+    continuous.prepare_for_new_layer(cage.object, one_below);
+    continuous.prepare_for_new_layer(cage.object, cage.layer);
+    const Walls expected = estimate_walls(continuous, cage.object, *cage.layer);
+    // Measured against the layer two below, the walls differ, so matching `expected` below is no coincidence.
+    ExtrusionQualityEstimator stale;
+    stale.prepare_for_new_layer(cage.object, one_below);
+    REQUIRE(any_difference(estimate_walls(stale, cage.object, *cage.layer), expected));
 
-    ExtrusionQualityEstimator precomputed;
-    precomputed.prepare_for_new_layer(cage.object, two_below);
-    precomputed.set_precomputed_layers({precompute_overhang_layer(cage.object, *cage.layer)});
-    precomputed.prepare_for_new_layer(cage.object, cage.layer);
-    check_identical(estimate_walls(precomputed, cage.object, *cage.layer), expected);
+    const Layer *const prepared_layers[] = {nullptr, two_below, cage.layer};
+    ExtrusionQualityEstimator estimator;
+    if (prepared_layers[prepared_before] != nullptr)
+        estimator.prepare_for_new_layer(cage.object, prepared_layers[prepared_before]);
+    if (precomputed)
+        estimator.set_precomputed_layers({precompute_overhang_layer(cage.object, *cage.layer)});
+    estimator.prepare_for_new_layer(cage.object, cage.layer);
+    check_identical(estimate_walls(estimator, cage.object, *cage.layer), expected);
 }
 
 TEST_CASE("Overhang data computed for another layer is not used", "[ExtrusionProcessor]")
@@ -687,9 +1759,9 @@ TEST_CASE("Overhang data computed for another layer is not used", "[ExtrusionPro
     queried.prepare_for_new_layer(cage.object, one_below);
     queried.prepare_for_new_layer(cage.object, cage.layer);
     const Walls expected = estimate_walls(queried, cage.object, *cage.layer);
+    // Measures the walls against the layer below one_below, the layer the data computed for one_below holds.
     ExtrusionQualityEstimator two_below;
-    two_below.prepare_for_new_layer(cage.object, one_below->lower_layer);
-    two_below.prepare_for_new_layer(cage.object, cage.layer);
+    two_below.prepare_for_new_layer(cage.object, one_below);
     REQUIRE(any_difference(estimate_walls(two_below, cage.object, *cage.layer), expected));
 
     ExtrusionQualityEstimator precomputed;
@@ -697,6 +1769,52 @@ TEST_CASE("Overhang data computed for another layer is not used", "[ExtrusionPro
     precomputed.prepare_for_new_layer(cage.object, one_below);
     precomputed.prepare_for_new_layer(cage.object, cage.layer);
     check_identical(estimate_walls(precomputed, cage.object, *cage.layer), expected);
+}
+
+// The curled edges that slow a wall down come from the layer below it too, not from a layer prepared before.
+TEST_CASE("Walls are slowed for the curled edges of the layer below them whichever layer was prepared before", "[ExtrusionProcessor][Regression]")
+{
+    // Nothing, a stale layer, or the stale layer and then the layer below.
+    const int prepared_before = GENERATE(0, 1, 2);
+    CAPTURE(prepared_before);
+    Print print;
+    Model model;
+    init_print({cube(20.)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *stale = object->add_layer(0, 0.2, 0.2, 0.1);
+    Layer *below = object->add_layer(1, 0.2, 0.4, 0.3);
+    Layer *layer = object->add_layer(2, 0.2, 0.6, 0.5);
+    below->lower_layer = stale;
+    layer->lower_layer = below;
+    // The 0.4mm wide wall runs 0.2mm inside the edge of the layer below, so it is fully supported, but along an edge
+    // that curled up 1mm. The stale layer ends 0.8mm short of the wall and has no curled edges: measured against it,
+    // the wall would be a full overhang.
+    below->lslices      = {ExPolygon(Polygon{Point::new_scale(0, 0), Point::new_scale(40, 0),
+                                             Point::new_scale(40, 10), Point::new_scale(0, 10)})};
+    below->curled_lines = {CurledLine(Point::new_scale(1, 0.2), Point::new_scale(39, 0.2), 1.f)};
+    stale->lslices      = {ExPolygon(Polygon{Point::new_scale(0, 1), Point::new_scale(40, 1),
+                                             Point::new_scale(40, 10), Point::new_scale(0, 10)})};
+    ExtrusionPath wall(erExternalPerimeter, 0.08, 0.4f, 0.2f);
+    wall.polyline.points = {Point3::new_scale(1, 0.2, 0), Point3::new_scale(39, 0.2, 0)};
+
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    if (prepared_before >= 1)
+        estimator.prepare_for_new_layer(object, stale);
+    if (prepared_before >= 2)
+        estimator.prepare_for_new_layer(object, below);
+    estimator.prepare_for_new_layer(object, layer);
+    // 100mm/s when fully supported, 20mm/s when a whole width out.
+    const std::vector<ProcessedPoint> points = estimator.estimate_extrusion_quality(wall,
+        ConfigOptionPercents({100, 0}),
+        ConfigOptionFloatsOrPercents({FloatOrPercent{100, false}, FloatOrPercent{20, false}}), 100.f, 100.f, true);
+
+    // A 1mm curl under a 0.2mm layer reads as half the width, 0.2mm, out: halfway between the two speeds.
+    REQUIRE_FALSE(points.empty());
+    for (const ProcessedPoint &point : points) {
+        CHECK_THAT(point.speed, Catch::Matchers::WithinAbs(60., 0.5));
+        CHECK_THAT(point.overlap, Catch::Matchers::WithinAbs(0.5, 1e-3));
+    }
 }
 
 TEST_CASE("Precomputed overhang data has the curled-line tree exactly when a region slows down for curled perimeters", "[ExtrusionProcessor]")
@@ -727,6 +1845,70 @@ TEST_CASE("Curled walls are estimated only when overhang speed and the slowdown 
     const SlicedCage cage(config);
 
     CHECK(has_curled_lines(*cage.object) == estimated);
+}
+
+TEST_CASE("Bridge infill keeps bridge speed with curled perimeter slowdown", "[ExtrusionProcessor][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"initial_layer_print_height", "0.2"},
+        {"layer_height", "0.2"},
+        {"enable_overhang_speed", "1"},
+        {"slowdown_for_curled_perimeters", "1"},
+        {"overhang_1_4_speed", "0"},
+        {"overhang_2_4_speed", "50"},
+        {"overhang_3_4_speed", "30"},
+        {"overhang_4_4_speed", "10"},
+        {"bridge_speed", "45"},
+        {"filament_max_volumetric_speed", "1000"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+    });
+
+    const std::vector<double> feed_rates = bridge_center_feed_rates(slice({TestMesh::bridge}, config));
+
+    REQUIRE_FALSE(feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(45.0, 0.5));
+}
+
+// Overhang speed-ups are for walls. Bridges and fully unsupported overhang walls keep the bridge speed, also with the
+// slowdown for curled perimeters, which extends the 75–100% overhang speed across the unsupported span.
+TEST_CASE("Allowed overhang speed-ups leave bridges at the bridge speed", "[ExtrusionProcessor][Regression]")
+{
+    const bool curled = GENERATE(false, true);
+    // At 60mm/s bridges print at the wall speed, so only their role keeps them from speeding up.
+    const double bridge_speed = GENERATE(25., 60.);
+    CAPTURE(curled, bridge_speed);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"initial_layer_print_height", "0.2"},
+        {"layer_height", "0.2"},
+        {"detect_overhang_wall", "1"},
+        {"enable_overhang_speed", "1"},
+        {"allow_overhang_speedup", "1"},
+        {"slowdown_for_curled_perimeters", curled},
+        {"outer_wall_speed", "60"},
+        {"inner_wall_speed", "60"},
+        {"overhang_1_4_speed", "100"},
+        {"overhang_2_4_speed", "100"},
+        {"overhang_3_4_speed", "100"},
+        {"overhang_4_4_speed", "100"},
+        {"bridge_speed", bridge_speed},
+        {"filament_max_volumetric_speed", "1000"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+    });
+
+    const std::string exported = slice({TestMesh::bridge}, config);
+    for (const char *feature : {"Bridge", "Overhang wall"}) {
+        const std::vector<double> feed_rates = feature_feed_rates(exported, feature);
+        INFO(feature);
+        info_feed_rates(feature, feed_rates);
+        REQUIRE_FALSE(feed_rates.empty());
+        for (const double feed_rate : feed_rates)
+            CHECK(feed_rate / MM_PER_MIN <= bridge_speed + 0.5);
+    }
 }
 
 TEST_CASE("Curled walls are estimated when overhang speed and the slowdown for curled perimeters are on in different objects", "[ExtrusionProcessor]")
@@ -778,6 +1960,192 @@ TEST_CASE("Caged external overhangs are slowed when printed by object or through
     info_feed_rates("caged slope", feed_rates);
     REQUIRE_FALSE(feed_rates.empty());
     REQUIRE(*std::max_element(feed_rates.begin(), feed_rates.end()) < caged_slow_speed * MM_PER_MIN);
+}
+
+namespace {
+
+// A 20 x 10 x 2mm wedge whose front face leans out by one layer height per layer (45 degrees), from y = 2 at the bed
+// to y = 0 at the top, while its back face at y = 12 stands vertical and fully supported.
+constexpr double wedge_height       = 2.;
+constexpr double wedge_base_front_y = 2.;
+constexpr double wedge_back_y       = 12.;
+
+TriangleMesh wedge_mesh()
+{
+    const float length = 20.f, top = float(wedge_height), front = float(wedge_base_front_y), back = float(wedge_back_y);
+    return TriangleMesh(
+        {
+            {0.f, front, 0.f}, {length, front, 0.f}, {length, back, 0.f}, {0.f, back, 0.f},
+            {0.f, 0.f, top},   {length, 0.f, top},   {length, back, top},   {0.f, back, top},
+        },
+        {
+            {0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+            {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
+            {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7},
+        });
+}
+
+// A height range modifier over these heights. Layers are sliced half a layer below their print_z, at 0.1, 0.3, 0.5 and
+// so on, so the bounds fall between slice planes: the layers printed at 0.6 and 0.8 take the range's settings.
+constexpr double wedge_range_min = 0.4;
+constexpr double wedge_range_max = 0.8;
+
+bool in_wedge_range(double print_z)
+{
+    const double slice_z = print_z - 0.5 * caged_layer_height;
+    return slice_z > wedge_range_min && slice_z < wedge_range_max;
+}
+
+// The wedge with overhang speed set to `object_speed`, and to `range_speed` by the height range modifier.
+std::string wedge_gcode(bool object_speed, bool range_speed)
+{
+    DynamicPrintConfig config = caged_overhang_config("classic");
+    config.set_deserialize_strict({
+        {"enable_overhang_speed", object_speed ? "1" : "0"},
+        // The overhang fan has every layer prepared for overhang detection, whether overhang speed is on or not.
+        {"enable_overhang_bridge_fan", "0"},
+    });
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{wedge_mesh()}, print, model, config, nullptr, false);
+    DynamicPrintConfig range_config;
+    // Every layer range must carry a layer_height (see layer_height_profile_from_ranges).
+    range_config.set_key_value("layer_height", new ConfigOptionFloat(caged_layer_height));
+    range_config.set_deserialize_strict("enable_overhang_speed", range_speed ? "1" : "0");
+    model.objects.front()->layer_config_ranges[{wedge_range_min, wedge_range_max}].assign_config(
+        std::move(range_config));
+    print.apply(model, config);
+    return gcode(print);
+}
+
+// Feed rates of the outer wall moves printed at print_z along the wedge's sloped front face, or along its back face.
+// The side walls run from one face to the other, so neither filter takes them.
+std::vector<double> wedge_wall_feed_rates(const std::string &gcode, double print_z, bool front)
+{
+    return outer_wall_feed_rates(gcode, [print_z, front](const GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const auto on_face = [front](double y) { return front ? y < wedge_base_front_y + 1. : y > wedge_back_y - 1.; };
+        return std::abs(line.new_Z(self) - print_z) < 0.5 * caged_layer_height && on_face(self.y()) &&
+            on_face(line.new_Y(self));
+    });
+}
+
+} // namespace
+
+// Regression: the estimator measured each layer against the layer it was prepared for before. process_layer() skips the
+// layers with overhang speed off, so the first layer above a range turning it off was measured against the layer below
+// the range, and the first layer of a range turning it on against no layer at all, which slowed even supported walls.
+TEST_CASE("Walls printed with overhang speed on match a print with it always on when a height range toggles it", "[ExtrusionProcessor][Regression]")
+{
+    const bool object_speed = GENERATE(true, false);
+    INFO("overhang speed " << (object_speed ? "on" : "off") << " for the object, " << (object_speed ? "off" : "on")
+                           << " for the range");
+    const std::string toggled   = wedge_gcode(object_speed, !object_speed);
+    const std::string always_on = wedge_gcode(true, true);
+
+    // The first layers printed with the other setting, at either end of the range.
+    for (const double print_z : {wedge_range_min + caged_layer_height, wedge_range_max + caged_layer_height}) {
+        INFO("back wall at z = " << print_z);
+        const std::vector<double> feed_rates = wedge_wall_feed_rates(toggled, print_z, false);
+        REQUIRE_FALSE(feed_rates.empty());
+        for (const double feed_rate : feed_rates)
+            CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinRel(caged_outer_wall_speed, 0.01));
+    }
+
+    // Every layer printed with overhang speed on, above the first, which is never slowed for overhangs.
+    const int layer_count = int(std::lround(wedge_height / caged_layer_height));
+    for (int layer = 2; layer <= layer_count; ++layer) {
+        const double print_z = layer * caged_layer_height;
+        if (in_wedge_range(print_z) == object_speed)
+            continue;
+        INFO("slope at z = " << print_z);
+        const std::vector<double> expected = wedge_wall_feed_rates(always_on, print_z, true);
+        REQUIRE_FALSE(expected.empty());
+        // The slope is slowed down, so matching speeds are not merely the wall speed.
+        REQUIRE(*std::max_element(expected.begin(), expected.end()) < caged_slow_speed * MM_PER_MIN);
+        const std::vector<double> actual = wedge_wall_feed_rates(toggled, print_z, true);
+        REQUIRE(actual.size() == expected.size());
+        for (size_t i = 0; i < actual.size(); ++i)
+            CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1.));
+    }
+}
+
+// Regression: process_layer() prepared the estimator only when overhang speed was on for the nozzle active before the
+// layer's tool changes. Here the second nozzle prints the walls and slows down for overhangs, the first prints the
+// infill and has overhang speed off. A layer starts with the nozzle that ended the layer below, so every other layer
+// starts with the first one and was not prepared: its walls were measured against an older layer, or against none.
+TEST_CASE("Walls printed by a nozzle with overhang speed on match a print with it on for every nozzle",
+          "[ExtrusionProcessor][Regression]")
+{
+    const auto two_nozzle_gcode = [](const char *overhang_speed) {
+        DynamicPrintConfig config = caged_overhang_config("classic", multifilament_config(2));
+        config.set_deserialize_strict({
+            {"nozzle_diameter", "0.4,0.4"},
+            {"printer_extruder_id", "1,2"},
+            {"printer_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+            {"extruder_printable_height", "0,0"},
+            {"filament_self_index", "1,2"},
+            {"single_extruder_multi_material", 0},
+            // Each filament on its own nozzle: left to the automatic grouping, both may share one.
+            {"filament_map_mode", "Manual"},
+            {"filament_map", "1,2"},
+            {"enable_prime_tower", 0},
+            // A process column per nozzle, or every nozzle reads the first overhang speed switch.
+            {"print_extruder_id", "1,2"},
+            {"print_extruder_variant", "Direct Drive Standard;Direct Drive Standard"},
+            {"enable_overhang_speed", overhang_speed},
+            // The overhang fan has every layer prepared for overhang detection, whether overhang speed is on or not.
+            {"enable_overhang_bridge_fan", "0"},
+            {"outer_wall_filament_id", 2},
+            {"inner_wall_filament_id", 2},
+            {"sparse_infill_filament_id", 1},
+            {"internal_solid_filament_id", 1},
+            {"top_surface_filament_id", 1},
+            {"bottom_surface_filament_id", 1},
+            {"skirt_loops", 0},
+            {"brim_type", "no_brim"},
+        });
+        size_flush_to_nozzles(config);
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{wedge_mesh()}, print, model, config, nullptr, false);
+        return gcode(print);
+    };
+    const std::string mixed     = two_nozzle_gcode("0,1");
+    const std::string always_on = two_nozzle_gcode("1,1");
+
+    // The regression shows only on the layers process_layer() starts with the first filament (T0), on the first
+    // nozzle. Make sure the checked layers include some: the tool order, not this test, decides which layers those are.
+    int layers_starting_with_first_nozzle = 0;
+    std::istringstream lines(mixed);
+    int tool = -1;
+    for (std::string line; std::getline(lines, line);) {
+        if (line.size() > 1 && line[0] == 'T' && std::isdigit(static_cast<unsigned char>(line[1])))
+            tool = std::stoi(line.substr(1));
+        else if (tool == 0 && line.compare(0, 3, ";Z:") == 0 && std::stod(line.substr(3)) > 1.5 * caged_layer_height)
+            ++layers_starting_with_first_nozzle;
+    }
+    REQUIRE(layers_starting_with_first_nozzle > 0);
+
+    // Every layer above the first, which is never slowed for overhangs.
+    const int layer_count = int(std::lround(wedge_height / caged_layer_height));
+    for (int layer = 2; layer <= layer_count; ++layer) {
+        const double print_z = layer * caged_layer_height;
+        INFO("z = " << print_z);
+        // The supported back wall keeps the wall speed, so the print with overhang speed on for every nozzle measures
+        // each layer against a layer below, not against none, which would slow both prints alike.
+        const std::vector<double> back_wall = wedge_wall_feed_rates(always_on, print_z, false);
+        REQUIRE_FALSE(back_wall.empty());
+        for (const double feed_rate : back_wall)
+            CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinRel(caged_outer_wall_speed, 0.01));
+        const std::vector<double> expected = wedge_wall_feed_rates(always_on, print_z, true);
+        REQUIRE_FALSE(expected.empty());
+        // The slope is slowed down, so matching speeds are not merely the wall speed.
+        REQUIRE(*std::max_element(expected.begin(), expected.end()) < caged_slow_speed * MM_PER_MIN);
+        const std::vector<double> actual = wedge_wall_feed_rates(mixed, print_z, true);
+        REQUIRE(actual.size() == expected.size());
+        for (size_t i = 0; i < actual.size(); ++i)
+            CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1.));
+    }
 }
 
 TEST_CASE("Benchmark caged overhang interior sampling", "[ExtrusionProcessor][!benchmark]"){

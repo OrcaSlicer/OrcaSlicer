@@ -7,7 +7,9 @@
 #include "libslic3r/Semver.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
+#include "libslic3r/Machine.hpp"
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <set>
@@ -126,6 +128,7 @@ struct PlateData
     bool            toolpath_outside {false};
     bool            is_label_object_enabled {false};
     int             timelapse_warning_code = 0; // 1<<0 sprial vase, 1<<1 by object
+    int             pause_count = 0; // pause tags in the sliced G-code (slice_info pause_count)
     std::vector<int>          filament_maps;   // 1 base
     using LayerFilaments = std::unordered_map<std::vector<unsigned int>, std::vector<std::pair<int, int>>, GCodeProcessorResult::FilamentSequenceHash>;
     LayerFilaments layer_filaments;
@@ -140,12 +143,8 @@ struct PlateData
     std::vector<MultiNozzleUtils::NozzleInfo> nozzles_info;
     std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> nozzle_group_result;
 
-    // Hexadecimal number,
-    // the 0th digit corresponds to extruder 1
-    // the 1th digit corresponds to extruder 2
-    // ...  and so on.
-    // 0 means can be print on this extruder, 1 means cannot
-    std::vector<int>          limit_filament_maps;
+    // Per filament, bit i is set when extruder i + 1 can't print it.
+    std::vector<uint64_t>     limit_filament_maps;
 
     std::vector<GCodeProcessorResult::SliceWarning> warnings;
 
@@ -168,6 +167,7 @@ inline constexpr const char *ORCA_PUBLISHED_TAG          = "orca_published";
 inline constexpr const char *ORCA_PUBLISHED_KEYS_TAG     = "orca_published_keys";
 inline constexpr const char *ORCA_PUBLISHED_MATERIAL_TAG = "orca_published_material_keys";
 inline constexpr const char *ORCA_PUBLISHED_CONFIG_TAG   = "orca_published_config";
+inline constexpr const char *ORCA_PUBLISHED_LAYOUT_TAG   = "orca_published_extruder_layout";
 
 // Published files are produced with "1". The importer and the GUI loader both gate on this
 // exact value, so a "0"/"false"/unknown value is rejected consistently.
@@ -233,6 +233,8 @@ struct StoreParams
     std::vector<PlateBBoxData*> id_bboxes;
     BBLProject* project = nullptr;
     BBLProfile* profile = nullptr;
+    // The printer the project is for: it decides how slice_info names the objects.
+    Machine machine = Machine::from_bambu_flag(true);
 
     StoreParams() {}
 };

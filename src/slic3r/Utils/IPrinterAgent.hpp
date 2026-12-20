@@ -10,6 +10,7 @@
 #define ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED -7010 // no translation exists for this command
 #define ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE -7020 // a translation exists; this printer lacks the capability
 #include <string>
+#include <string_view>
 #include <memory>
 #include <vector>
 #include <functional>
@@ -20,6 +21,46 @@
 namespace Slic3r {
 
 class ICloudServiceAgent;
+
+// Upload directories are relative to the printer's storage, not local filesystem paths.
+// Reject separators and characters that could escape the directory or a quoted G-code command.
+inline bool valid_upload_directory(std::string_view directory)
+{
+    if (directory.empty())
+        return true;
+    if (directory.find_first_of("\\:\"#;*<>?|") != std::string_view::npos)
+        return false;
+    for (unsigned char c : directory)
+        if (c < 32 || c == 127)
+            return false;
+    while (true) {
+        const auto slash = directory.find('/');
+        const auto part = directory.substr(0, slash);
+        if (part.empty() || part == "." || part == ".." || part.front() == ' ' || part.back() == ' ')
+            return false;
+        if (slash == std::string_view::npos)
+            return true;
+        directory.remove_prefix(slash + 1);
+    }
+}
+
+// Keep the remote directory out of the job name (and its filename sanitization).
+inline bool split_upload_path(std::string& name, std::string& directory, bool supported)
+{
+    directory.clear();
+    const auto slash = name.rfind('/');
+    if (slash == std::string::npos)
+        return true;
+    if (!supported || slash == 0 || !valid_upload_directory(std::string_view(name).substr(0, slash)))
+        return false;
+    const auto filename = name.substr(slash + 1);
+    if (filename.empty() || filename == "." || filename == ".." ||
+        filename.front() == ' ' || filename.back() == ' ')
+        return false;
+    directory = name.substr(0, slash);
+    name = filename;
+    return true;
+}
 
 /**
  * AgentInfo - Metadata structure for printer agent information.
@@ -375,6 +416,10 @@ public:
      */
     virtual int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) = 0;
 
+    // Opt in to a user-selected, storage-relative directory in PrintParams::ftp_folder.
+    // An empty directory means the storage root. Existing agents keep their previous behavior.
+    virtual bool supports_upload_directories() const { return false; }
+
     /**
      * Start a LAN-only print.
      */
@@ -447,6 +492,22 @@ public:
     virtual FilamentSyncMode get_filament_sync_mode() const { return FilamentSyncMode::none; }
 
     /**
+     * Whether a LAN send must prove the access code with a dummy upload before the real one.
+     * Bambu printers only answer over FTP and need the probe; agents that upload over HTTP
+     * validate the credentials on the real transfer, so the probe would just leave a stray
+     * "verify_job" file on the printer.
+     */
+    virtual bool requires_upload_check() const { return true; }
+
+    /**
+     * Whether a send dialog must ask the printer for status before waiting for it.
+     * Pull-mode printers publish nothing until asked, and MachineObject::is_info_ready()
+     * counts those pushes, so a dialog that waits first times out on a healthy printer.
+     * Only integrations known to behave that way opt in.
+     */
+    virtual bool needs_status_pull_before_ready() const { return false; }
+
+    /**
      * Get the camera stream mode for this agent. This value can be deterministic and derived at
      * runtime if the printer supports multiple camera stream modes. E.g. LAN => HTTP/HTTPS/RTSP, Cloud => WebRTC.
      *
@@ -476,6 +537,14 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get the web interface URL of the printer with the given device id, for opening its own page.
+     *
+     * Returns a URL for the given printer, or an empty string when no web interface is available.
+     * The default returns an empty string.
+     */
+    virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r

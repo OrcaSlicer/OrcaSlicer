@@ -2,17 +2,31 @@
 #include "GUI_Utils.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "MsgDialog.hpp"
+#include "format.hpp"
+#include "libslic3r/Config.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include <algorithm>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/filesystem.hpp>
+#include <boost/filesystem/operations.hpp>
 #include <boost/lexical_cast.hpp>
 #include <boost/format.hpp>
+#include <boost/log/trivial.hpp>
+#include <stdlib.h>
 #include "libslic3r/Utils.hpp"
+#if defined(__linux__)
+#include <linux/limits.h>
+#endif
+#include <cstdlib>
+#include <libslic3r/UpdateChannel.hpp>
 #include <string>
 #include <functional>
 #include <wx/event.h>
 #include <wx/settings.h>
 #include <wx/panel.h>
+#include <wx/stdpaths.h>
 #include <wx/string.h>
 #include <wx/gdicmn.h>
 #include <boost/optional/optional.hpp>
@@ -28,6 +42,17 @@
 #include <deque>
 #include <fstream>
 
+#if defined(__linux__) || defined(__APPLE__)
+#include <limits.h>
+#include <unistd.h>
+#endif
+
+#ifdef __APPLE__
+#include <cstdint>
+#include <mach-o/dyld.h>
+#include <sys/statvfs.h>
+#endif
+
 #ifdef _WIN32
     #include <Windows.h>
     #include "libslic3r/AppConfig.hpp"
@@ -36,6 +61,12 @@
 
 #ifdef __WXGTK__
 #include <gtk/gtk.h>
+#include <pango/pangocairo.h>
+#include <pango/pango-context.h>
+#include <pango/pango-font.h>
+#include <pango/pango-language.h>
+#include <pango/pango-types.h>
+#include <map>
 #endif 
 
 #include <wx/toplevel.h>
@@ -46,8 +77,6 @@
 #include <wx/fontutil.h>
 #include <wx/display.h>
 #include <wx/utils.h>
-
-#include "libslic3r/Config.hpp"
 
 namespace Slic3r {
 namespace GUI {
@@ -228,6 +257,276 @@ void open_ms_store_product_page()
     family_name.resize(length > 0 ? length - 1 : 0); // drop the terminating null
     wxLaunchDefaultBrowser(wxString(L"ms-windows-store://pdp/?PFN=") + family_name.c_str());
 #endif
+}
+
+bool is_running_in_appimage()
+{
+#ifdef __linux__
+    // The AppImage runtime exports APPIMAGE and APPDIR to every child, so a program started
+    // from a terminal inside an AppImage inherits them. Only an executable under the mounted
+    // AppDir is the AppImage itself.
+    const char* appimage = std::getenv("APPIMAGE");
+    const char* appdir   = std::getenv("APPDIR");
+    if (appimage == nullptr || appimage[0] == '\0' || appdir == nullptr || appdir[0] == '\0')
+        return false;
+    char resolved[PATH_MAX];
+    if (::realpath(appdir, resolved) == nullptr)
+        return false;
+    const std::string prefix = std::string(resolved) + "/";
+    return app_exe_path().compare(0, prefix.size(), prefix) == 0;
+#else
+    return false;
+#endif
+}
+
+namespace {
+
+// True when the executable sits in a CMake build tree rather than in an installation.
+// Updating one would replace the tree being worked on instead of a copy the user installed.
+// Linux is left out: there only an AppImage or a Flatpak can update itself at all, and a
+// Linux build tree already resolves to InstallFlavour::Other.
+#if defined(_WIN32) || defined(__APPLE__)
+bool inside_build_tree(const std::string& exe_path)
+{
+    boost::filesystem::path dir = boost::filesystem::path(exe_path).parent_path();
+    if (dir.empty())
+        return false;
+
+    // Walk to the volume root: a macOS tree puts the bundle at
+    // build/<arch>/src/<config>/OrcaSlicer.app/Contents/MacOS, so a fixed depth misses it.
+    boost::system::error_code ec;
+    for (;;) {
+        if (boost::filesystem::exists(dir / "CMakeCache.txt", ec))
+            return true;
+        const boost::filesystem::path parent = dir.parent_path();
+        if (parent == dir)
+            return false;
+        dir = parent;
+    }
+}
+#endif
+
+#ifdef __APPLE__
+// A bundle on a read-only volume (a mounted disk image or an App Translocation copy) cannot be replaced.
+bool on_read_only_volume(const std::string& path)
+{
+    struct statvfs fs;
+    return ::statvfs(path.c_str(), &fs) == 0 && (fs.f_flag & ST_RDONLY) != 0;
+}
+#endif
+
+} // namespace
+
+std::string app_exe_path()
+{
+#ifdef _WIN32
+    std::wstring buffer(MAX_PATH, L'\0');
+    for (;;) {
+        const DWORD length = ::GetModuleFileNameW(nullptr, buffer.data(), static_cast<DWORD>(buffer.size()));
+        if (length == 0)
+            return {};
+        if (length < buffer.size()) {
+            buffer.resize(length);
+            break;
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+    return wxString(buffer.c_str()).ToUTF8().data();
+#elif defined __APPLE__
+    char     buffer[PATH_MAX];
+    uint32_t size = sizeof(buffer);
+    if (_NSGetExecutablePath(buffer, &size) != 0)
+        return {};
+    char resolved[PATH_MAX];
+    if (::realpath(buffer, resolved) != nullptr)
+        return resolved;
+    return buffer;
+#elif defined __linux__
+    char    buffer[PATH_MAX];
+    ssize_t length = ::readlink("/proc/self/exe", buffer, sizeof(buffer) - 1);
+    if (length <= 0)
+        return {};
+    buffer[length] = '\0';
+    char resolved[PATH_MAX];
+    if (::realpath(buffer, resolved) != nullptr)
+        return resolved;
+    return buffer;
+#else
+    return {};
+#endif
+}
+
+Slic3r::InstallFlavour current_install_flavour()
+{
+#ifdef _WIN32
+    if (is_running_in_msix())
+        return Slic3r::InstallFlavour::Msix;
+    // A build tree is neither installer nor portable install, even though it lacks uninstall.exe.
+    if (inside_build_tree(app_exe_path()))
+        return Slic3r::InstallFlavour::Other;
+    // The NSIS installer puts uninstall.exe beside the executable; the portable build does not.
+    const std::string exe_dir = boost::filesystem::path(app_exe_path()).parent_path().string();
+    if (!exe_dir.empty()) {
+        const std::wstring uninstall = wxString::FromUTF8((exe_dir + "/uninstall.exe").c_str()).ToStdWstring();
+        if (::GetFileAttributesW(uninstall.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return Slic3r::InstallFlavour::WindowsInstaller;
+    }
+    return Slic3r::InstallFlavour::WindowsPortable;
+#elif defined __APPLE__
+    if (app_exe_path().find(".app/Contents/MacOS/") != std::string::npos) {
+        if (inside_build_tree(app_exe_path()) || on_read_only_volume(app_install_root()))
+            return Slic3r::InstallFlavour::Other;
+        return Slic3r::InstallFlavour::MacOSBundle;
+    }
+    return Slic3r::InstallFlavour::Other;
+#elif defined __linux__
+    if (is_running_in_appimage())
+        return Slic3r::InstallFlavour::LinuxAppImage;
+    if (is_running_in_flatpak())
+        return Slic3r::InstallFlavour::Flatpak;
+    return Slic3r::InstallFlavour::Other;
+#else
+    return Slic3r::InstallFlavour::Other;
+#endif
+}
+
+std::string app_install_root()
+{
+    const std::string exe = app_exe_path();
+#if defined __APPLE__
+    const std::string suffix = ".app/Contents/MacOS/";
+    const auto        bundle = exe.find(suffix);
+    if (bundle != std::string::npos)
+        return exe.substr(0, bundle + 4); // include the ".app" extension
+#endif
+    return boost::filesystem::path(exe).parent_path().string();
+}
+
+std::string update_cache_dir()
+{
+    // The cache holds a few hundred megabytes of download and nothing the user would miss,
+    // so it belongs in the OS cache directory rather than in the data directory.
+    const wxString          base = wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Cache);
+    boost::filesystem::path dir(base.ToUTF8().data());
+    dir /= "OrcaSlicer";
+    dir /= "updater";
+    return dir.string();
+}
+
+namespace {
+
+// True when this unresolved value is worth warning about. printer_agent also stores ids of
+// built-in agents (Orca, Bambu Lab, Qidi, ...): those are not plugin capabilities, so the resolver
+// cannot map them and they need no manifest reference. Only a plugin-provided agent that is
+// unavailable is reportable.
+bool is_reportable_unresolved_plugin(const UnresolvedPluginCapability& item)
+{
+    if (item.opt_key != "printer_agent")
+        return true;
+    const PrinterAgentInfo* agent = NetworkAgentFactory::get_printer_agent_info(item.capability_name);
+    return agent == nullptr || agent->is_plugin();
+}
+
+} // namespace
+
+bool has_unresolved_plugin_capabilities(const ConfigBase& config)
+{
+    for (const UnresolvedPluginCapability& item : config.unresolved_plugin_capabilities())
+        if (is_reportable_unresolved_plugin(item))
+            return true;
+    return false;
+}
+
+namespace {
+
+// Appends one row per unresolved plugin-backed value. `preset_name` is empty for a single-preset
+// or project warning and set when several presets are reported together. Returns true if any row
+// was appended, so a batch whose entries are all built-in printer agents stays silent.
+bool append_unresolved_plugin_rows(const ConfigBase& config, const wxString& preset_name, wxString& rows)
+{
+    const std::vector<UnresolvedPluginCapability> unresolved = config.unresolved_plugin_capabilities();
+    if (unresolved.empty())
+        return false;
+
+    const ConfigDef* def      = config.def();
+    bool             appended = false;
+    for (const UnresolvedPluginCapability& item : unresolved) {
+        if (!is_reportable_unresolved_plugin(item))
+            continue;
+
+        const ConfigOptionDef* opt_def = def != nullptr ? def->get(item.opt_key) : nullptr;
+        wxString label = opt_def != nullptr && !opt_def->label.empty() ? _L(opt_def->label) : from_u8(item.opt_key);
+        wxString value = from_u8(item.capability_name);
+        // The message is rendered as a Label, where '&' introduces a mnemonic. Escape both the
+        // translated label and the stored value.
+        label.Replace("&", "&&");
+        value.Replace("&", "&&");
+        if (!rows.IsEmpty())
+            rows += "\n";
+        if (preset_name.IsEmpty()) {
+            // TRN %1% is a setting's label and %2% the plugin capability name stored in that setting.
+            rows += format_wxstr(_L("• %1%: %2%"), label, value);
+        } else {
+            wxString escaped_name = preset_name;
+            escaped_name.Replace("&", "&&");
+            // TRN %1% is a preset name, %2% a setting's label and %3% the plugin capability name.
+            rows += format_wxstr(_L("• %1% — %2%: %3%"), escaped_name, label, value);
+        }
+
+        BOOST_LOG_TRIVIAL(warning) << "Unresolved plugin capability on save: " << item.opt_key
+                                   << " = " << item.capability_name;
+        appended = true;
+    }
+    return appended;
+}
+
+} // namespace
+
+bool confirm_save_with_unresolved_plugins(wxWindow* parent, const ConfigBase& config, SaveSubject subject)
+{
+    wxString rows;
+    if (!append_unresolved_plugin_rows(config, wxString(), rows))
+        return true;
+
+    // TRN %1% is the list of affected settings built above, one "label: value" per line.
+    const wxString message =
+        subject == SaveSubject::Preset
+            ? format_wxstr(_L("The following settings refer to plugins Orca Slicer can't identify on this computer:\n\n%1%\n\n"
+                              "If you save anyway, the preset won't keep the plugin references for these settings. On another computer, "
+                              "Orca Slicer won't know which plugins to offer, and the settings may not work there."),
+                           rows)
+            : format_wxstr(_L("The following settings refer to plugins Orca Slicer can't identify on this computer:\n\n%1%\n\n"
+                              "If you save anyway, the project won't keep the plugin references for these settings. On another computer, "
+                              "Orca Slicer won't know which plugins to offer, and the settings may not work there."),
+                           rows);
+
+    MessageDialog dlg(parent, message, _L("Plugin Not Identified"), wxOK | wxCANCEL | wxICON_WARNING);
+    dlg.SetButtonLabel(wxID_OK, _L("Save anyway"));
+    dlg.SetButtonLabel(wxID_CANCEL, _L("Cancel"), true); // the safe choice gets the focus
+    return dlg.ShowModal() == wxID_OK;
+}
+
+bool confirm_save_presets_with_unresolved_plugins(wxWindow* parent, const std::vector<SaveConfigToCheck>& configs)
+{
+    wxString rows;
+    bool     any = false;
+    for (const SaveConfigToCheck& entry : configs)
+        if (entry.config != nullptr && append_unresolved_plugin_rows(*entry.config, entry.name, rows))
+            any = true;
+    if (!any)
+        return true;
+
+    // TRN %1% is the list of affected presets and settings built above, one "preset — setting: value" per line.
+    const wxString message = format_wxstr(
+        _L("The presets being saved refer to plugins Orca Slicer can't identify on this computer:\n\n%1%\n\n"
+           "If you save anyway, the presets won't keep the plugin references for these settings. On another computer, "
+           "Orca Slicer won't know which plugins to offer, and the settings may not work there."),
+        rows);
+
+    MessageDialog dlg(parent, message, _L("Plugin Not Identified"), wxOK | wxCANCEL | wxICON_WARNING);
+    dlg.SetButtonLabel(wxID_OK, _L("Save anyway"));
+    dlg.SetButtonLabel(wxID_CANCEL, _L("Cancel"), true); // the safe choice gets the focus
+    return dlg.ShowModal() == wxID_OK;
 }
 
 // If called with nullptr, a DPI for the primary monitor is returned.
@@ -550,7 +849,9 @@ std::deque<wxDialog*> dialogStack;
 
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size)
 {
-    const auto display_size = wxDisplay(window.GetParent()).GetClientArea();
+    // Before it is shown the window has no place of its own, so its parent's display stands for it.
+    wxWindow* const anchor       = window.IsShown() || !window.GetParent() ? &window : window.GetParent();
+    const auto      display_size = wxDisplay(anchor).GetClientArea();
     if (desired_size.GetWidth() > display_size.GetWidth()) {
         desired_size.SetWidth(display_size.GetWidth() * 4 / 5);
     }
@@ -559,6 +860,23 @@ void fit_in_display(wxTopLevelWindow& window, wxSize desired_size)
     }
 
     window.SetSize(desired_size);
+}
+
+void clamp_to_work_area(wxTopLevelWindow& window)
+{
+    // CentreOnParent picks the display from the parent, so the clamp has to use the same one.
+    wxWindow* const anchor    = window.GetParent() ? window.GetParent() : &window;
+    const wxRect    work_area = wxDisplay(anchor).GetClientArea();
+    const wxSize    size      = window.GetSize();
+    const wxPoint   pos       = window.GetScreenPosition();
+
+    wxPoint clamped = pos;
+    // std::max runs last, so a window bigger than the work area keeps its top left corner, and its title bar, on screen.
+    clamped.x = std::max(work_area.x, std::min(clamped.x, work_area.x + work_area.width - size.x));
+    clamped.y = std::max(work_area.y, std::min(clamped.y, work_area.y + work_area.height - size.y));
+
+    if (clamped != pos)
+        window.Move(clamped);
 }
 
 #ifdef __WXGTK__
@@ -664,6 +982,34 @@ void RemoveInputBorder(wxWindow* win)
         "class \"GtkEntry\" style \"no-padding-entry\""
     );
 #endif
+}
+
+int GetInputTextHeight(wxWindow* win)
+{
+    const int char_height = win->GetCharHeight();
+    GtkWidget* widget = win->GetHandle();
+    PangoContext* ctx = widget ? gtk_widget_get_pango_context(widget) : nullptr;
+    if (!ctx)
+        return char_height;
+
+    // ORCA: GetCharHeight() only measures "H" in the primary font. Text in the UI language may fall back to taller
+    // fonts (e.g. Thai tone marks), which the language metrics include. Pango shapes a sample text of the language
+    // to compute them, so cache them per font, language and resolution.
+    const wxFont font = win->GetFont();
+    PangoFontDescription* desc = font.GetNativeFontInfo()->description;
+    const std::string lang = into_u8(wxGetApp().current_language_code());
+    char* desc_str = pango_font_description_to_string(desc);
+    const std::string key = std::string(desc_str) + '|' + lang + '|' + std::to_string(pango_cairo_context_get_resolution(ctx));
+    g_free(desc_str);
+
+    static std::map<std::string, int> line_heights;
+    auto it = line_heights.find(key);
+    if (it == line_heights.end()) {
+        PangoFontMetrics* metrics = pango_context_get_metrics(ctx, desc, lang.empty() ? nullptr : pango_language_from_string(lang.c_str()));
+        it = line_heights.emplace(key, PANGO_PIXELS_CEIL(pango_font_metrics_get_ascent(metrics) + pango_font_metrics_get_descent(metrics))).first;
+        pango_font_metrics_unref(metrics);
+    }
+    return std::max(char_height, it->second);
 }
 
 void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& troughColor)

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <thread>
 #include <unordered_map>
 #include <utility>
@@ -81,28 +82,28 @@ struct ProfileUpsert {
     std::string id;
     std::string name;
     nlohmann::json content;
-    long long updated_time;
-    long long created_time;
+    long long updated_time = 0;
+    long long created_time = 0;
 };
 
 struct SyncPullResponse {
-    long long next_cursor;
+    long long next_cursor = 0;
     std::vector<ProfileUpsert> upserts;
     std::vector<std::string> deletes;
 };
 
 struct SyncPushResult {
-    bool success;
-    int http_code;
-    int conflict_code;
-    long long new_updated_time;
+    bool success = false;
+    int http_code = 0;
+    int conflict_code = 0;
+    long long new_updated_time = 0;
     ProfileUpsert server_version;
-    bool server_deleted;
+    bool server_deleted = false;
     std::string error_message;
 };
 
 struct SyncState {
-    long long last_sync_timestamp;
+    long long last_sync_timestamp = 0;
 };
 
 #endif // ORCA_SYNC_STRUCTS_DEFINED
@@ -253,6 +254,12 @@ public:
     int get_setting_list(std::string bundle_version, ProgressFn pro_fn = nullptr, WasCancelledFn cancel_fn = nullptr) override;
     int get_setting_list2(std::string bundle_version, CheckFn chk_fn, ProgressFn pro_fn = nullptr, WasCancelledFn cancel_fn = nullptr) override;
     int delete_setting(std::string setting_id) override;
+    // delete_setting() sent only with `user_id`'s token. A token refresh can load another account's
+    // session (another instance may have signed in as someone else), so the account is checked whenever
+    // the token is read, including for the retry after a 401. When the session belongs to another
+    // account nothing is sent, and the delete counts as failed, to be tried again. An empty user_id sends
+    // with the current session, as delete_setting() does.
+    int delete_setting_as(const std::string& user_id, const std::string& setting_id);
 
     // ========================================================================
     // ICloudServiceAgent Interface Implementation - Cloud User Services
@@ -329,6 +336,43 @@ public:
     bool unsubscribe_bundle(const std::string& bundle_id);
     std::string get_bundle_url(const std::string& bundle_id) const;
     int get_subscribed_bundles(std::vector<std::pair<std::string, std::string>>* bundles,std::vector<std::string>& notfound, std::vector<std::string>& unauthorized);
+    // When the preset sync loop polls for the subscribed bundles. It polls on its first pass (no attempt yet), which
+    // covers startup, sign-in and Sync Presets. After that it polls when asked (window focus, leaving the cloud pane,
+    // an unsubscribe), at most once a minute, and every 30 minutes for every signed-in user, bundles or not, so a
+    // subscription made elsewhere still arrives. Plain value state, so the timing is testable without a thread.
+    struct SubscriptionFetchSchedule
+    {
+        // Shortest gap between two requested polls, so a burst of triggers costs one.
+        static constexpr std::chrono::seconds MIN_REQUEST_INTERVAL{60};
+        // Gap at which the loop polls without a request. It bounds the wait before the next attempt, so a failing
+        // server is not retried on every tick; it says nothing about when a poll last succeeded.
+        static constexpr std::chrono::seconds FALLBACK_INTERVAL{30 * 60};
+
+        // A request not served yet. Requests collapse into this flag, and one made during a poll is kept for the next.
+        bool requested{false};
+        // When a poll was last attempted; empty until the first. A pass that cannot poll (signed out, no preset
+        // bundle) leaves it untouched, so the request stays due for the first pass that can serve it.
+        std::optional<std::chrono::steady_clock::time_point> last_attempt;
+
+        // Merges a request; the sync loop calls this when its request flag was set.
+        void request() { requested = true; }
+
+        bool due(std::chrono::steady_clock::time_point now) const
+        {
+            if (!last_attempt)
+                return true;
+            const auto since_last_attempt = now - *last_attempt;
+            return requested ? since_last_attempt >= MIN_REQUEST_INTERVAL : since_last_attempt >= FALLBACK_INTERVAL;
+        }
+
+        // Records an attempt as it starts, after the signed-in and preset-bundle checks. It clears the request it
+        // serves and starts the throttle, so a failed poll waits for the next slot rather than every tick.
+        void note_attempt(std::chrono::steady_clock::time_point now)
+        {
+            last_attempt = now;
+            requested     = false;
+        }
+    };
     int get_shared_bundle(const std::string& bundle_id, std::map<std::string, std::map<std::string, std::string>>* presets, BundleMetadata* bundle_metadata);
 
     // ========================================================================
@@ -391,6 +435,7 @@ private:
         bool         success{false};
         unsigned int status{0};
         std::string  body;
+        std::string  etag;
     };
 
     // Applies the "retry once on 401" policy for the data HTTP methods.
@@ -402,10 +447,14 @@ private:
                               const std::string& reason);
 
     // HTTP request helpers
-    int http_get(const std::string& path, std::string* response_body, unsigned int* http_code);
+    // A non-empty `if_none_match` makes the request conditional, so the server may answer 304 with no
+    // body. `etag`, when given, receives the answer's ETag, or an empty string if it has none.
+    int http_get(const std::string& path, std::string* response_body, unsigned int* http_code,
+                 const std::string& if_none_match = {}, std::string* etag = nullptr);
     int http_post(const std::string& path, const std::string& body, std::string* response_body, unsigned int* http_code);
     int http_put(const std::string& path, const std::string& body, std::string* response_body, unsigned int* http_code);
-    int http_delete(const std::string& path, std::string* response_body, unsigned int* http_code);
+    // A non-empty `required_user_id` sends the request only while the session belongs to that account.
+    int http_delete(const std::string& path, std::string* response_body, unsigned int* http_code, const std::string& required_user_id = {});
     std::map<std::string, std::string> data_headers();
     RefreshResult attempt_refresh_after_unauthorized(const std::string& reason);
 
@@ -457,6 +506,16 @@ private:
     OnLoginCompleteHandler on_login_complete_handler;
     SessionInfo session;
     mutable std::mutex session_mutex;
+
+    // The last subscription list the server sent, kept so a poll can revalidate it and reuse it on a
+    // 304. It belongs to the account that received it and is dropped at sign-out.
+    struct SubscriptionsCache {
+        std::string user_id;
+        std::string etag;
+        std::string body;
+    };
+    SubscriptionsCache subscriptions_cache;
+    std::mutex subscriptions_cache_mutex;
 
     // Refresh diagnostics (see docs/analysis/refresh_token_already_used.md). Epoch seconds so the
     // refresh-failure log can report token staleness without holding a lock or logging any token.

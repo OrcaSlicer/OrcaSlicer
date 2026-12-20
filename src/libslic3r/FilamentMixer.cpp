@@ -537,6 +537,26 @@ std::vector<unsigned int> expand_mixed_filaments(
     return result;
 }
 
+std::vector<int> expand_mixed_filament_ids(const std::vector<int> &filament_ids, const ConfigBase &config)
+{
+    static const std::vector<unsigned char> no_mixed;
+    static const std::vector<std::string>   no_comps;
+    const auto *is_mixed = config.option<ConfigOptionBools>("filament_is_mixed");
+    const auto *comps    = config.option<ConfigOptionStrings>("filament_mixed_components");
+    std::vector<unsigned int> ids_0based;
+    for (const int id : filament_ids)
+        if (id >= 1)
+            ids_0based.push_back(static_cast<unsigned int>(id - 1));
+    ids_0based = expand_mixed_filaments(ids_0based, is_mixed != nullptr ? is_mixed->values : no_mixed,
+                                        comps != nullptr ? comps->values : no_comps);
+
+    std::vector<int> result;
+    result.reserve(ids_0based.size());
+    for (const unsigned int id : ids_0based)
+        result.push_back(static_cast<int>(id) + 1);
+    return result;
+}
+
 void remap_mixed_components_on_delete(
     const std::vector<unsigned char> &is_mixed,
     std::vector<std::string>         &comp_strs,
@@ -559,6 +579,28 @@ void remap_mixed_components_on_delete(
         }
         comp_strs[i] = ss.str();
     }
+}
+
+std::vector<size_t> check_mixed_filament_diameter_consistency(
+    const std::vector<unsigned char> &is_mixed,
+    const std::vector<std::string>   &comp_strs,
+    const std::vector<std::string>   &filament_diameters)
+{
+    std::vector<size_t> result;
+    for (size_t i = 0; i < is_mixed.size(); ++i) {
+        if (!is_mixed[i] || i >= comp_strs.size() || comp_strs[i].empty())
+            continue;
+        const auto components = parse_mixed_components(comp_strs[i]);
+        if (components.size() < 2)
+            continue;
+        std::set<std::string> diameters;
+        for (unsigned int component : components)
+            if (component >= 1 && size_t(component - 1) < filament_diameters.size())
+                diameters.insert(filament_diameters[component - 1]);
+        if (diameters.size() > 1)
+            result.push_back(i);
+    }
+    return result;
 }
 
 std::vector<size_t> check_mixed_filament_type_consistency(

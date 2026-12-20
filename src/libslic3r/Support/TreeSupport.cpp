@@ -152,10 +152,6 @@ enum TreeSupportStage {
     STAGE_DRAW_CIRCLES,
     STAGE_GENERATE_TOOLPATHS,
     STAGE_MinimumSpanningTree,
-    STAGE_GET_AVOIDANCE,
-    STAGE_projection_onto_ex,
-    STAGE_get_collision,
-    STAGE_intersection_ln,
     STAGE_total,
     NUM_STAGES
 };
@@ -213,11 +209,7 @@ public:
             << "; STAGE_DROP_DOWN_NODES: " << stage_durations[STAGE_DROP_DOWN_NODES]
             << "; STAGE_DRAW_CIRCLES: " << stage_durations[STAGE_DRAW_CIRCLES]
             << "; STAGE_GENERATE_TOOLPATHS: " << stage_durations[STAGE_GENERATE_TOOLPATHS]
-            << "; STAGE_MinimumSpanningTree: " << stage_durations[STAGE_MinimumSpanningTree]
-            << "; STAGE_GET_AVOIDANCE: " << stage_durations[STAGE_GET_AVOIDANCE]
-            << "; STAGE_projection_onto_ex: " << stage_durations[STAGE_projection_onto_ex]
-            << "; STAGE_get_collision: " << stage_durations[STAGE_get_collision]
-            << "; STAGE_intersection_ln: " << stage_durations[STAGE_intersection_ln];
+            << "; STAGE_MinimumSpanningTree: " << stage_durations[STAGE_MinimumSpanningTree];
 
         return ss.str();
     }
@@ -790,7 +782,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
 
     // for small overhang removal
     struct OverhangCluster {
-        std::map<int, const ExPolygon*> layer_overhangs;
+        std::map<int, ExPolygons> layer_overhangs;
         ExPolygons merged_poly;
         BoundingBox merged_bbox;
         int min_layer = 1e7;
@@ -803,7 +795,11 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             push_back(expoly, layer_nr);
         }
         void push_back(const ExPolygon* expoly, int layer_nr) {
-            layer_overhangs.emplace(layer_nr, expoly);
+            auto it = layer_overhangs.find(layer_nr);
+            if (it == layer_overhangs.end())
+                layer_overhangs.emplace(layer_nr, ExPolygons{*expoly});
+            else
+                layer_overhangs[layer_nr].emplace_back(*expoly);
             auto dilate1 = offset_ex(*expoly, offset);
             if (!dilate1.empty())
                 merged_poly = union_ex(merged_poly, dilate1);
@@ -818,14 +814,14 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
             if (layer_nr < 1) return false;
             auto it = layer_overhangs.find(layer_nr - 1);
             if (it == layer_overhangs.end()) return false;
-            const ExPolygon* overhang = it->second;
+            const ExPolygons &overhangs = it->second;
 
             this->offset = offset;
             auto dilate1 = offset_ex(region, offset);
             BoundingBox bbox = get_extents(dilate1);
             if (!merged_bbox.overlap(bbox))
                 return false;
-            return overlaps({ *overhang }, dilate1);
+            return overlaps(overhangs, dilate1);
         }
         // it's basically the combination of push_back and intersects, but saves an offset_ex
         bool push_back_if_intersects(const ExPolygon& region, int layer_nr, coordf_t offset) {
@@ -836,7 +832,7 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 if (layer_nr < 1) break;
                 auto it = layer_overhangs.find(layer_nr - 1);
                 if (it == layer_overhangs.end()) break;
-                const ExPolygon* overhang = it->second;
+                const ExPolygons &overhangs = it->second;
 
                 this->offset = offset;
                 dilate1 = offset_ex(region, offset);
@@ -844,10 +840,14 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
                 bbox = get_extents(dilate1);
                 if (!merged_bbox.overlap(bbox))
                     break;
-                is_intersect = overlaps({ *overhang }, dilate1);
+                is_intersect = overlaps(overhangs, dilate1);
             } while (0);
             if (is_intersect) {
-                layer_overhangs.emplace(layer_nr, &region);
+                auto it = layer_overhangs.find(layer_nr);
+                if (it == layer_overhangs.end())
+                    layer_overhangs.emplace(layer_nr, ExPolygons{region});
+                else
+                    layer_overhangs[layer_nr].emplace_back(region);
                 merged_poly = union_ex(merged_poly, dilate1);
                 min_layer = std::min(min_layer, layer_nr);
                 max_layer = std::max(max_layer, layer_nr);
@@ -1217,9 +1217,9 @@ void TreeSupport::detect_overhangs(bool check_support_necessity/* = false*/)
         if (cluster.is_small_overhang) continue;
         // collect overhangs that's not small overhangs
         for (auto it = cluster.layer_overhangs.begin(); it != cluster.layer_overhangs.end(); it++) {
-            int  layer_nr   = it->first;
-            auto p_overhang = it->second;
-            m_object->get_layer(layer_nr)->loverhangs.emplace_back(*p_overhang);
+            Layer *layer = m_object->get_layer(it->first);
+            for (const ExPolygon &overhang : it->second)
+                layer->loverhangs.emplace_back(overhang);
         }
     }
 
@@ -1337,7 +1337,8 @@ void TreeSupport::create_tree_support_layers()
     if (m_raft_layers > 0) { //create raft layers
         coordf_t raft_print_z = 0.f;
         coordf_t raft_slice_z = 0.f;
-        {
+        // A one layer raft is only its interface layer.
+        if (m_slicing_params.base_raft_layers > 0) {
             // Do not add the raft contact layer, 1st layer should use first_print_layer_height
             coordf_t height = m_slicing_params.first_print_layer_height;
             raft_print_z += height;
@@ -1533,7 +1534,7 @@ void TreeSupport::generate_toolpaths()
 {
     const PrintObjectConfig &object_config = m_object->config();
     coordf_t support_extrusion_width = m_support_params.support_extrusion_width;
-    coordf_t nozzle_diameter = nozzle_diameter_for_filament(*m_print_config, object_config.support_filament, m_object->print()->is_BBL_printer());
+    coordf_t nozzle_diameter = nozzle_diameter_for_filament(*m_print_config, object_config.support_filament, m_object->print()->filament_map_assigns_tools());
     coordf_t layer_height = object_config.layer_height.value;
     const size_t wall_count = object_config.tree_support_wall_count.value;
 
@@ -1556,10 +1557,12 @@ void TreeSupport::generate_toolpaths()
 
     // calculate fill areas for raft layers
     ExPolygons raft_areas;
+    ExPolygons object_first_layer;
     if (m_object->layer_count() > 0) {
         const Layer *layer = m_object->layers().front();
         for (const ExPolygon &expoly : layer->lslices) {
             raft_areas.push_back(expoly);
+            object_first_layer.push_back(expoly);
         }
     }
 
@@ -1573,13 +1576,13 @@ void TreeSupport::generate_toolpaths()
             raft_areas.push_back(expoly);
     }
 
+    // Orca: these styles size every raft layer by the first layer expansion, see ConfigManipulation.
     raft_areas = offset_ex(raft_areas, scale_(object_config.raft_first_layer_expansion));
 
     size_t layer_nr = 0;
     for (; layer_nr < m_slicing_params.base_raft_layers; layer_nr++) {
         SupportLayer *ts_layer = m_object->get_support_layer(layer_nr);
-        coordf_t expand_offset = (layer_nr == 0 ? m_object_config->raft_first_layer_expansion.value : 0.);
-        auto raft_areas1 = offset_ex(raft_areas, scale_(expand_offset));
+        ExPolygons    raft_areas1 = raft_areas;
 
         Flow support_flow = Flow(support_extrusion_width, ts_layer->height, nozzle_diameter);
         Fill* filler_raft = Fill::new_from_type(ipRectilinear);
@@ -1616,6 +1619,8 @@ void TreeSupport::generate_toolpaths()
     ExPolygons raft_interface_areas = diff_ex(raft_areas, raft_base_areas);
 
 
+    BoundingBox bbox_object(Point(-scale_(1.), -scale_(1.0)), Point(scale_(1.), scale_(1.)));
+
     // raft interfaces
     for (layer_nr = m_slicing_params.base_raft_layers;
          layer_nr < m_slicing_params.base_raft_layers + m_slicing_params.interface_raft_layers;
@@ -1628,8 +1633,11 @@ void TreeSupport::generate_toolpaths()
         filler_interface->angle = M_PI_2;  // interface should be perpendicular to base
         filler_interface->spacing = support_flow.spacing();
 
+        const bool top_raft_interface =
+            layer_nr + 1 == m_slicing_params.base_raft_layers + m_slicing_params.interface_raft_layers;
         FillParams fill_params;
-        fill_params.density = interface_density;
+        // ORCA: ironing runs over the top raft interface only, so fill just that layer solid like the organic raft contact does.
+        fill_params.density = (m_support_params.ironing && top_raft_interface) ? m_support_params.raft_interface_density : interface_density;
         fill_params.dont_adjust = true;
 
         fill_expolygons_generate_paths(ts_layer->support_fills.entities, raft_interface_areas,
@@ -1638,6 +1646,14 @@ void TreeSupport::generate_toolpaths()
         fill_params.density = object_config.raft_first_layer_density * 0.01;
         fill_expolygons_generate_paths(ts_layer->support_fills.entities, raft_base_areas,
             filler_interface, fill_params, erSupportMaterial, support_flow);
+
+        // Iron the raft top under the object, the surface the object sits on, like the organic support does.
+        if (m_support_params.ironing && top_raft_interface)
+            generate_support_ironing(ts_layer->support_fills.entities,
+                offset_ex(intersection_ex(raft_interface_areas, offset_ex(object_first_layer, scale_(object_config.raft_first_layer_expansion))),
+                          -0.5 * support_flow.scaled_spacing(), jtSquare),
+                m_support_params, bbox_object, ts_layer->id(), ts_layer->print_z,
+                m_support_params.support_interface_angle(ts_layer->interface_id()));
     }
 
     // layers between raft and object
@@ -1654,7 +1670,6 @@ void TreeSupport::generate_toolpaths()
     if (m_object->support_layer_count() <= m_raft_layers)
         return;
 
-    BoundingBox bbox_object(Point(-scale_(1.), -scale_(1.0)), Point(scale_(1.), scale_(1.)));
     // ORCA: base angle used for explicit interlaced interface orientation.
     const float base_support_angle = Geometry::deg2rad(object_config.support_angle.value);
 
@@ -1690,6 +1705,31 @@ void TreeSupport::generate_toolpaths()
                 filler_interface->set_bounding_box(bbox_object);
                 filler_Roof1stLayer->set_bounding_box(bbox_object);
 
+                // ORCA: Like the organic pass in SupportCommon.cpp, iron only the top contact surface: the
+                // roof area that no support layer directly above already covers.
+                ExPolygons support_above;
+                if (m_support_params.ironing && layer_id + 1 < m_object->support_layer_count()) {
+                    const SupportLayer *upper_layer = m_object->get_support_layer(layer_id + 1);
+                    if (upper_layer->bottom_z() <= ts_layer->print_z + EPSILON)
+                        for (const auto &upper_group : upper_layer->area_groups)
+                            support_above.push_back(*upper_group.area);
+                }
+                // Roofs printed as base material do not touch the model, so they are not ironed.
+                auto iron_uncovered_roof = [&](const SupportLayer::AreaGroup &area_group) {
+                    if (!m_support_params.ironing || area_group.interface_as_base)
+                        return;
+                    ExPolygons polys_to_iron = offset_ex(*area_group.area, -0.5 * interface_flow.scaled_spacing(), jtSquare);
+                    if (!support_above.empty())
+                        polys_to_iron = diff_ex(polys_to_iron, support_above);
+                    if (polys_to_iron.empty())
+                        return;
+                    generate_support_ironing(ts_layer->support_fills.entities, std::move(polys_to_iron), m_support_params,
+                        bbox_object, ts_layer->id(), ts_layer->print_z, m_support_params.support_interface_angle(area_group.interface_id));
+                };
+
+                // Ironing needs a solid surface under it, so the roof is filled solid when it is on.
+                const coordf_t roof_density = m_support_params.ironing ? m_support_params.top_interface_density : interface_density;
+
                 for (auto& area_group : ts_layer->area_groups) {
                     ExPolygon& poly = *area_group.area;
                     ExPolygons polys;
@@ -1722,7 +1762,7 @@ void TreeSupport::generate_toolpaths()
                         // roof_1st_layer
                         // ORCA: Roof1stLayer may be printed with base material when it acts as a contact layer.
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density = interface_density;
+                        fill_params.density = roof_density;
                         // Note: spacing means the separation between two lines as if they are tightly extruded
                         filler_Roof1stLayer->spacing = interface_flow.spacing();
                         filler_Roof1stLayer->angle = m_support_params.support_interface_angle(area_group.interface_id);
@@ -1734,12 +1774,14 @@ void TreeSupport::generate_toolpaths()
                         // generate a perimeter first to support interface better
                         ExtrusionEntityCollection* temp_support_fills = new ExtrusionEntityCollection();
                         make_perimeter_and_infill(temp_support_fills->entities, poly, 1, interface_base_flow, interface_role,
-                            filler_Roof1stLayer.get(), interface_density, false);
+                            filler_Roof1stLayer.get(), roof_density, false);
                         temp_support_fills->no_sort = true; // make sure loops are first
                         if (!temp_support_fills->entities.empty())
                             ts_layer->support_fills.entities.push_back(temp_support_fills);
                         else
                             delete temp_support_fills;
+
+                        iron_uncovered_roof(area_group);
                     } else if (area_group.type == SupportLayer::FloorType) {
                         // floor_areas
                         bool interface_as_base = area_group.interface_as_base;
@@ -1759,7 +1801,7 @@ void TreeSupport::generate_toolpaths()
                     } else if (area_group.type == SupportLayer::RoofType) {
                         // roof_areas
                         bool interface_as_base = area_group.interface_as_base;
-                        fill_params.density       = interface_density;
+                        fill_params.density       = roof_density;
                         filler_interface->spacing = interface_flow.spacing();
 
                         fill_params.dont_sort = (m_object_config->support_interface_pattern == smipGrid ||
@@ -1772,6 +1814,7 @@ void TreeSupport::generate_toolpaths()
                         ExtrusionRole interface_role = interface_as_base ? erSupportMaterial : erSupportMaterialInterface;
                         fill_expolygons_generate_paths(ts_layer->support_fills.entities, polys, filler_interface.get(), fill_params, interface_role,
                                                        interface_base_flow);
+                        iron_uncovered_roof(area_group);
                     }
                     else {
                         // base_areas
@@ -1807,7 +1850,8 @@ void TreeSupport::generate_toolpaths()
                                 // allow infill-only mode if support is thick enough (so min_wall_count is 0);
                                 // otherwise must draw 1 wall
                                 // Don't need extra walls if we have infill. Extra walls may overlap with the infills.
-                                size_t min_wall_count = offset(poly, -scale_(support_spacing * 1.5)).empty() ? 1 : 0;
+                                // The shrink test can only add the one wall, so it is skipped when walls are configured.
+                                size_t min_wall_count = wall_count == 0 && offset(poly, -scale_(support_spacing * 1.5)).empty() ? 1 : 0;
                                 make_perimeter_and_infill(base_dst, poly, std::max(min_wall_count, wall_count), flow,
                                     erSupportMaterial, filler_support.get(), support_density, false);
                             }
@@ -2195,6 +2239,23 @@ void TreeSupport::draw_circles()
         return;
     BOOST_LOG_TRIVIAL(info) << "draw_circles for object: " << m_object->model_object()->name;
 
+    // Top and bottom surfaces of each object layer, for the bottom contact searches below. Several
+    // components and support layers read the same object layer, so they are collected once here.
+    std::vector<Polygons>    contact_surfaces;
+    std::vector<BoundingBox> contact_surfaces_bbox;
+    if (!on_buildplate_only && (bottom_gap_height > EPSILON || bottom_interface_layers > 0)) {
+        contact_surfaces.resize(m_object->layer_count());
+        contact_surfaces_bbox.resize(m_object->layer_count());
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, m_object->layer_count()), [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t idx = range.begin(); idx < range.end(); ++idx) {
+                const Layer &layer = *m_object->get_layer(int(idx));
+                contact_surfaces[idx] = collect_region_slices_by_type(layer, stTop);
+                polygons_append(contact_surfaces[idx], collect_region_slices_by_type(layer, stBottom));
+                contact_surfaces_bbox[idx] = get_extents(contact_surfaces[idx]);
+            }
+        });
+    }
+
     tbb::parallel_for(tbb::blocked_range<size_t>(0, m_ts_data->layer_heights.size()),
         [&](const tbb::blocked_range<size_t>& range)
         {
@@ -2259,6 +2320,19 @@ void TreeSupport::draw_circles()
                 //Draw the support areas and add the roofs appropriately to the support roof instead of normal areas.
                 ts_layer->lslices.reserve(curr_layer_nodes.size());
                 ExPolygons area_poly;  // the polygon node area which will be printed as normal support
+                // Every node sampled from an overhang carries a copy of it, so a roof list would get the same
+                // overhang once per node. Merge each overhang into each list only once.
+                std::vector<std::pair<const ExPolygons*, const ExPolygon*>> merged_overhangs;
+                auto append_overhang_once = [&merged_overhangs, this](ExPolygons &dst, const ExPolygon &overhang) {
+                    for (const auto &[list, merged] : merged_overhangs)
+                        if (list == &dst && *merged == overhang)
+                            return;
+                    merged_overhangs.emplace_back(&dst, &overhang);
+                    if (overhang.contour.size() > 100 || overhang.holes.size() > 1)
+                        dst.emplace_back(overhang);
+                    else
+                        append(dst, offset_ex({ overhang }, scale_(m_ts_data->m_xy_distance)));
+                };
                 for (const SupportNode* p_node : curr_layer_nodes)
                 {
                     if (print->canceled())
@@ -2266,6 +2340,7 @@ void TreeSupport::draw_circles()
 
                     const SupportNode& node = *p_node;
                     ExPolygons area;
+                    bool merge_overhang = false;
                     // Generate directly from overhang polygon if one of the following is true:
                     // 1) node is a normal part of hybrid support
                     // 2) node is virtual
@@ -2314,40 +2389,39 @@ void TreeSupport::draw_circles()
 
                         // merge overhang to get a smoother interface surface
                         // Do not merge when buildplate_only is on, because some underneath nodes may have been deleted.
-                        if (top_interface_layers > 0 && node.support_roof_layers_below > 0 && !on_buildplate_only && !node.is_sharp_tail) {
-                            ExPolygons overhang_expanded;
-                            if (node.overhang.contour.size() > 100 || node.overhang.holes.size()>1)
-                                overhang_expanded.emplace_back(node.overhang);
-                            else {
-                                overhang_expanded = offset_ex({ node.overhang }, scale_(m_ts_data->m_xy_distance));
-                            }
-                            append(area, overhang_expanded);
-                        }
+                        merge_overhang = top_interface_layers > 0 && node.support_roof_layers_below > 0 && !on_buildplate_only && !node.is_sharp_tail;
                     }
 
                     // Use the Pythagorean theorem to compare movement magnitude (dx² + dy²) without a square root.
-                    if (node.is_processed && node.movement.cast<double>().squaredNorm() > max_move_sq)
+                    if (node.is_processed && node.movement.cast<double>().squaredNorm() > max_move_sq) {
                         append(extra_wall_areas, area);
+                        if (merge_overhang)
+                            append_overhang_once(extra_wall_areas, node.overhang);
+                    }
 
+                    ExPolygons *dst;
                     if (obj_layer_nr>0 && node.distance_to_top < 0)
-                        append(roof_gap_areas, area);
+                        dst = &roof_gap_areas;
                     else if (obj_layer_nr > 0 && node.support_roof_layers_below == 1 &&
                              node.is_sharp_tail == false)
                     {
-                        append(roof_1st_layer, area);
+                        dst = &roof_1st_layer;
                         max_layers_above_roof1 = std::max(max_layers_above_roof1, node.dist_mm_to_top);
                     }
                     else if (obj_layer_nr > 0 && node.support_roof_layers_below > 1 &&
                              node.is_sharp_tail == false)
                     {
-                        append(node.support_roof_layers_below <= top_base_interface_layers ? roof_base_areas : roof_areas, area);
+                        dst = node.support_roof_layers_below <= top_base_interface_layers ? &roof_base_areas : &roof_areas;
                         max_layers_above_roof = std::max(max_layers_above_roof, node.dist_mm_to_top);
                     }
                     else
                     {
-                        append(base_areas, area);
+                        dst = &base_areas;
                         max_layers_above_base = std::max(max_layers_above_base, node.dist_mm_to_top);
                     }
+                    append(*dst, std::move(area));
+                    if (merge_overhang)
+                        append_overhang_once(*dst, node.overhang);
 
                 }
 
@@ -2371,7 +2445,8 @@ void TreeSupport::draw_circles()
                 roof_1st_layer = intersection_ex(roof_1st_layer, m_machine_border);
 
                 ExPolygons roofs; append(roofs, roof_1st_layer); append(roofs, roof_areas);append(roofs, roof_gap_areas);
-                base_areas = diff_ex(base_areas, ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs, get_extents(base_areas)));
+                const BoundingBox base_bbox = get_extents(base_areas);
+                base_areas = diff_ex(union_overlapping_ex(std::move(base_areas)), ClipperUtils::clip_clipper_polygons_with_subject_bbox(roofs, base_bbox));
                 base_areas = intersection_ex(base_areas, m_machine_border);
 
                 // Belt floor: clip tree support polygons by the belt surface plane.
@@ -2405,114 +2480,107 @@ void TreeSupport::draw_circles()
                 }
                 // ORCA:
                 // Bottom interface / bottom gap must be anchored to the *true* support-to-model contact surface.
-                // Do NOT window the contact search by gap or interface height.
-                // First find the real contact below, then enforce:
+                // Do NOT window the contact search by a layer count.
+                // First find the real contacts below, then enforce:
                 //   - an empty gap below (contact_z + gap)
                 //   - exactly N interface layers above that
-                if (!base_areas.empty() && !m_object_config->support_on_build_plate_only.value &&
-                    (bottom_gap_height > EPSILON || bottom_interface_layers > 0))
+                // A contact lower than the gap and the interface layers below this layer changes neither,
+                // so the search ends there.
+                if (!base_areas.empty() && !contact_surfaces.empty())
                 {
                     const coordf_t interface_height =
                         bottom_interface_layers > 0 ? coordf_t(bottom_interface_layers) * m_slicing_params.layer_height : 0.0;
 
                     const coordf_t layer_top_z = ts_layer->print_z;
                     const coordf_t layer_bottom_z = ts_layer->bottom_z();
+                    const coordf_t lowest_contact_z = layer_bottom_z - bottom_gap_height - interface_height - EPSILON;
                     ExPolygons new_base_areas;
                     ExPolygons new_floor_areas;
                     struct ContactBand {
-                        coordf_t z = 0.0;
-                        Polygons surfaces;
+                        coordf_t        z;
+                        const Polygons *surfaces;
+                        bool            is_gap;
                     };
                     for (const ExPolygon& comp : base_areas) {
                         ExPolygons comp_poly { comp };
-                        bool found_contact = false;
                         std::vector<ContactBand> bands;
 
-                        // Search downward for object layers whose TOP/BOTTOM surfaces intersect this component.
+                        // Find contacts against the original component before trimming it in ascending Z order.
+                        const BoundingBox comp_bbox = get_extents(comp);
                         for (size_t idx = obj_layer_nr + 1; idx-- > 0;) {
-                            const Layer* below_layer = m_object->get_layer(idx);
-                            Polygons top_surfaces = collect_region_slices_by_type(*below_layer, stTop);
-                            Polygons bottom_surfaces = collect_region_slices_by_type(*below_layer, stBottom);
-                            Polygons surf_union = top_surfaces;
-                            polygons_append(surf_union, bottom_surfaces);
-                            if (surf_union.empty())
+                            const coordf_t contact_z = m_object->get_layer(int(idx))->print_z;
+                            if (contact_z < lowest_contact_z)
+                                break;
+                            if (layer_top_z < contact_z - EPSILON)
                                 continue;
 
-                            ExPolygons inter = intersection_ex(comp_poly, surf_union);
-                            if (!inter.empty()) {
-                                bands.push_back(ContactBand{ below_layer->print_z, std::move(surf_union) });
-                                found_contact = true;
-                            }
+                            const coordf_t band_iface_start = contact_z + bottom_gap_height;
+                            const bool in_gap = bottom_gap_height > EPSILON && layer_bottom_z < band_iface_start - EPSILON;
+                            const bool in_interface = bottom_interface_layers > 0 &&
+                                layer_bottom_z >= band_iface_start - EPSILON &&
+                                layer_bottom_z < band_iface_start + interface_height - EPSILON;
+                            if (!in_gap && !in_interface)
+                                continue;
+
+                            const Polygons &surf_union = contact_surfaces[idx];
+                            if (surf_union.empty() || !contact_surfaces_bbox[idx].overlap(comp_bbox))
+                                continue;
+
+                            // Only the surfaces inside the component's bounding box can intersect it.
+                            ExPolygons inter = intersection_ex(comp_poly,
+                                ClipperUtils::clip_clipper_polygons_with_subject_bbox(surf_union, comp_bbox.inflated(SCALED_EPSILON)));
+                            if (!inter.empty())
+                                bands.push_back(ContactBand{ contact_z, &surf_union, in_gap });
                         }
 
-                        if (found_contact) {
-                            std::sort(bands.begin(), bands.end(), [](const ContactBand &a, const ContactBand &b) {
-                                return a.z < b.z;
-                            });
-                        }
-
-                        if (!found_contact) {
+                        if (bands.empty()) {
                             append(new_base_areas, comp_poly);
                             continue;
                         }
 
+                        std::sort(bands.begin(), bands.end(), [](const ContactBand &a, const ContactBand &b) {
+                            return a.z < b.z;
+                        });
+
                         bool interface_id_set = false;
-                        bool any_gap_cleared = false;
-
                         for (const ContactBand &band : bands) {
-                            const coordf_t band_gap_top = band.z + bottom_gap_height;
-                            const coordf_t band_iface_start = band_gap_top;
-                            const bool band_applies = layer_top_z >= band.z - EPSILON;
-                            if (!band_applies)
+                            if (band.is_gap) {
+                                // Remove only the part overlapping the contact surface.
+                                comp_poly = diff_ex(comp_poly, *band.surfaces);
                                 continue;
-
-
-                            // Inside the gap: remove only the part overlapping the contact surface, keep the rest.
-                            if (bottom_gap_height > EPSILON && layer_bottom_z < band_gap_top - EPSILON) {
-                                any_gap_cleared = true;
-                                comp_poly = diff_ex(comp_poly, band.surfaces);
                             }
 
-                            // Overlaps interface band
-                            if (bottom_interface_layers > 0 &&
-                                layer_bottom_z >= band_iface_start - EPSILON &&
-                                layer_bottom_z < band_iface_start + interface_height - EPSILON) {
-                                if (!interface_id_set) {
-                                    size_t first_interface_layer = layer_nr;
-                                    while (first_interface_layer > 0) {
-                                        if (m_ts_data->layer_heights[first_interface_layer - 1].print_z <= band_iface_start + EPSILON)
-                                            break;
-                                        --first_interface_layer;
-                                    }
-                                    // ORCA: Use support-layer index for base-interface selection (robust with independent heights).
-                                    if (m_support_params.num_bottom_base_interface_layers > 0) {
-                                        const int bottom_interface_idx =
-                                            std::max(0, int(layer_nr) - int(first_interface_layer));
-                                        const int bottom_base_start_idx =
-                                            std::max(0, int(bottom_interface_layers) - int(m_support_params.num_bottom_base_interface_layers));
-                                        floor_interface_as_base = bottom_interface_idx >= bottom_base_start_idx;
-                                    }
-                                    interface_id_set = true;
+                            const coordf_t band_iface_start = band.z + bottom_gap_height;
+                            if (!interface_id_set) {
+                                size_t first_interface_layer = layer_nr;
+                                while (first_interface_layer > 0) {
+                                    if (m_ts_data->layer_heights[first_interface_layer - 1].print_z <= band_iface_start + EPSILON)
+                                        break;
+                                    --first_interface_layer;
                                 }
-
-                                ExPolygons band_ex = union_ex(band.surfaces);
-                                if (!band_ex.empty()) {
-                                    const coordf_t margin = scale_(m_support_params.support_extrusion_width);
-                                    ExPolygons comp_margin = offset_ex(comp_poly, margin);
-                                    ExPolygons band_clipped = intersection_ex(band_ex, comp_margin);
-                                    band_ex = std::move(band_clipped);
+                                // ORCA: Use support-layer index for base-interface selection (robust with independent heights).
+                                if (m_support_params.num_bottom_base_interface_layers > 0) {
+                                    const int bottom_interface_idx =
+                                        std::max(0, int(layer_nr) - int(first_interface_layer));
+                                    const int bottom_base_start_idx =
+                                        std::max(0, int(bottom_interface_layers) - int(m_support_params.num_bottom_base_interface_layers));
+                                    floor_interface_as_base = bottom_interface_idx >= bottom_base_start_idx;
                                 }
-                                ExPolygons comp_interface = band_ex.empty() ? ExPolygons {} : intersection_ex(comp_poly, band_ex);
-                                if (!comp_interface.empty()) {
-                                    append(new_floor_areas, comp_interface);
-                                    comp_poly = diff_ex(comp_poly, offset_ex(comp_interface, 10));
-                                }
+                                interface_id_set = true;
                             }
 
-                        }
-
-                        if (any_gap_cleared && comp_poly.empty()) {
-                            continue;
+                            ExPolygons band_ex = union_ex(*band.surfaces);
+                            if (!band_ex.empty()) {
+                                const coordf_t margin = scale_(m_support_params.support_extrusion_width);
+                                ExPolygons comp_margin = offset_ex(comp_poly, margin);
+                                ExPolygons band_clipped = intersection_ex(band_ex, comp_margin);
+                                band_ex = std::move(band_clipped);
+                            }
+                            ExPolygons comp_interface = band_ex.empty() ? ExPolygons {} : intersection_ex(comp_poly, band_ex);
+                            if (!comp_interface.empty()) {
+                                append(new_floor_areas, comp_interface);
+                                comp_poly = diff_ex(comp_poly, offset_ex(comp_interface, 10));
+                            }
                         }
 
                         if (!comp_poly.empty())
@@ -2547,7 +2615,7 @@ void TreeSupport::draw_circles()
                         } else
                             expanded_base_areas.emplace_back(expoly);
                     }
-                    ts_layer->base_areas = std::move(expanded_base_areas);
+                    ts_layer->base_areas = intersection_ex(expanded_base_areas, m_machine_border);
                 }
 
                 // Orca: Final tree base polygons may be too close above model surfaces.
@@ -2965,12 +3033,10 @@ void TreeSupport::drop_nodes()
                     return true;
             }
             else {
-                profiler.tic();
                 Line ln(b, a);
                 Lines pls_intersect = intersection_ln(ln, layer_contours);
                 mst_line_x_layer_contour_cache.insert({ {a, b}, !pls_intersect.empty() });
                 mst_line_x_layer_contour_cache.insert({ ln, !pls_intersect.empty() });
-                profiler.stage_add(STAGE_intersection_ln);
                 if (!pls_intersect.empty())
                     return true;
             }
@@ -3357,7 +3423,7 @@ void TreeSupport::drop_nodes()
                     return; // from parallel_for_each lambda
                 }
                 const ExPolygons& next_collision = get_collision(0, obj_layer_nr_next);
-                const bool   to_buildplate  = !is_inside_ex(m_ts_data->m_layer_outlines[obj_layer_nr_next], next_layer_vertex);
+                const bool to_buildplate = !is_inside_ex(next_collision, next_layer_vertex);
                 // don't increase radius if next node will collide partially with the object (STUDIO-7883)
                 to_outside             = projection_onto(next_collision, next_layer_vertex);
                 direction_to_outer     = to_outside - node.position;
@@ -3399,6 +3465,13 @@ void TreeSupport::drop_nodes()
                 if (pass2_out.invalidate)
                     nodes_vec[node_idx].second->valid = false;
             }
+        }
+
+        // Layer 0 is never dropped from, so its nodes are not checked at the top of the loop.
+        if (layer_nr_next == 0 && support_on_buildplate_only) {
+            for (SupportNode *node : contact_nodes[layer_nr_next])
+                if (!node->to_buildplate)
+                    unsupported_branch_leaves.push_front({ layer_nr_next, node });
         }
 
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG
@@ -3731,8 +3804,6 @@ void TreeSupport::generate_contact_points()
         }
     }
 
-    int      nonempty_layers = 0;
-    tbb::concurrent_vector<Slic3r::Vec3f> all_nodes;
     tbb::parallel_for(tbb::blocked_range<size_t>(1, m_object->layers().size()), [&](const tbb::blocked_range<size_t>& range) {
         for (size_t layer_nr = range.begin(); layer_nr < range.end(); layer_nr++) {
             if (m_object->print()->canceled())
@@ -3864,8 +3935,6 @@ void TreeSupport::generate_contact_points()
                 if (node)
                     node->skin_direction = pt_and_normal.second;
             }
-            if (!curr_nodes.empty()) nonempty_layers++;
-            for (auto node : curr_nodes) { all_nodes.emplace_back(node->position(0), node->position(1), scale_(node->print_z)); }
 #ifdef SUPPORT_TREE_DEBUG_TO_SVG
             if (!curr_nodes.empty())
             draw_contours_and_nodes_to_svg(debug_out_path("init_contact_points_%.2f.svg", bottom_z), layer->loverhangs,layer->lslices_extrudable, m_ts_data->m_layer_outlines_below[layer_nr],
@@ -3876,7 +3945,13 @@ void TreeSupport::generate_contact_points()
 
 
 
-    int nNodes = all_nodes.size();
+    // Counted and summed in layer order after the parallel loop, so the result does not depend on thread scheduling.
+    int nNodes = 0;
+    int nonempty_layers = 0;
+    for (const std::vector<SupportNode*> &nodes : contact_nodes) {
+        nNodes += int(nodes.size());
+        nonempty_layers += !nodes.empty();
+    }
     avg_node_per_layer = nodes_angle = 0;
     if (nNodes > 0) {
         avg_node_per_layer = nNodes / nonempty_layers;
@@ -3884,14 +3959,15 @@ void TreeSupport::generate_contact_points()
         // line: y=kx+b, where
         //       k=tan(nodes_angle)=(n\sum{xy}-\sum{x}\sum{y})/(n\sum{x^2}-\sum{x}^2)
         float mx = 0, my = 0, mxy = 0, mx2 = 0;
-        for (auto &pt : all_nodes) {
-            float x = unscale_(pt(0));
-            float y = unscale_(pt(1));
-            mx += x;
-            my += y;
-            mxy += x * y;
-            mx2 += x * x;
-        }
+        for (const std::vector<SupportNode*> &nodes : contact_nodes)
+            for (const SupportNode *node : nodes) {
+                float x = unscale_(node->position(0));
+                float y = unscale_(node->position(1));
+                mx += x;
+                my += y;
+                mxy += x * y;
+                mx2 += x * x;
+            }
         nodes_angle = atan2(nNodes * mxy - mx * my, nNodes * mx2 - SQ(mx));
 
         BOOST_LOG_TRIVIAL(info) << "avg_node_per_layer=" << avg_node_per_layer << ", nodes_angle=" << nodes_angle;
@@ -3945,24 +4021,20 @@ TreeSupportData::TreeSupportData(const PrintObject &object, coordf_t xy_distance
 
 const ExPolygons& TreeSupportData::get_collision(coordf_t radius, size_t layer_nr) const
 {
-    profiler.tic();
     radius = ceil_radius(radius);
     RadiusLayerPair key{radius, layer_nr};
     const auto it = m_collision_cache.find(key);
     const ExPolygons& collision = it != m_collision_cache.end() ? it->second : calculate_collision(key);
-    profiler.stage_add(STAGE_get_collision);
     return collision;
 }
 
 const ExPolygons& TreeSupportData::get_avoidance(coordf_t radius, size_t layer_nr, int recursions) const
 {
-    profiler.tic();
     radius = ceil_radius(radius);
     RadiusLayerPair key{radius, layer_nr, recursions };
     const auto it = m_avoidance_cache.find(key);
     const ExPolygons& avoidance = it != m_avoidance_cache.end() ? it->second : calculate_avoidance(key);
 
-    profiler.stage_add(STAGE_GET_AVOIDANCE);
     return avoidance;
 }
 

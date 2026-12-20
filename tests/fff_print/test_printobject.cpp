@@ -4,10 +4,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_message.hpp>
 #include "libslic3r/libslic3r.h"
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/ClipperUtils.hpp"
@@ -19,6 +22,7 @@
 #include <cstddef>
 #include <iterator>
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Geometry.hpp"
@@ -34,14 +38,78 @@
 #include <map>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/SurfaceCollection.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
+
+TEST_CASE("First-layer bounding box covers all instances of a print object", "[PrintObject][Regression]")
+{
+    const bool brim = GENERATE(false, true);
+    INFO("brim: " << brim);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               0.2 },
+        { "initial_layer_print_height", 0.2 },
+        { "print_sequence",             "by layer" },
+        { "brim_type",                  brim ? "outer_only" : "no_brim" },
+        { "brim_width",                 5 },
+        { "skirt_loops",                0 },
+        { "belt_printer",               false },
+    });
+
+    Print print;
+    Model model;
+    init_print({cube(20)}, print, model, config);
+    ModelObject *object = model.objects.front();
+    object->instances.front()->set_offset(Vec3d(100., 100., 0.));
+    object->ensure_on_bed();
+    print.apply(model, config);
+    print.process();
+    REQUIRE(print.objects().size() == 1);
+    REQUIRE(print.objects().front()->instances().size() == 1);
+    REQUIRE(print.objects().front()->has_brim() == brim);
+    if (brim)
+        REQUIRE(print.objects().front()->firstLayerObjectBrimBoundingBox.defined);
+
+    float single_area = 0.f, single_height = 0.f;
+    std::string single_name;
+    const BoundingBox single_bbox = print.get_object(0)->get_first_layer_bbox(single_area, single_height, single_name);
+    REQUIRE(single_bbox.defined);
+    REQUIRE(single_area > 0.f);
+
+    // Keep the original instance away from all four extrema of the final bounding box.
+    const Vec3d origin = object->instances.front()->get_offset();
+    for (const Vec3d &offset : {Vec3d(-45., 0., 0.), Vec3d(45., 50., 0.), Vec3d(0., -50., 0.)})
+        object->add_instance(*object->instances.front())->set_offset(origin + offset);
+    print.apply(model, config);
+    print.process();
+
+    REQUIRE(print.objects().size() == 1);
+    PrintObject *print_object = print.get_object(0);
+    REQUIRE(print_object->instances().size() == 4);
+    if (brim)
+        REQUIRE(print_object->firstLayerObjectBrimBoundingBox.defined);
+    float area = 0.f, height = 0.f;
+    std::string name;
+    const BoundingBox bbox = print_object->get_first_layer_bbox(area, height, name);
+    REQUIRE(bbox.defined);
+
+    // The copies extend the single-instance bounds by their known XY offsets.
+    CHECK(std::abs(bbox.min.x() - single_bbox.min.x() + scaled(45.)) <= scaled(0.01));
+    CHECK(std::abs(bbox.max.x() - single_bbox.max.x() - scaled(45.)) <= scaled(0.01));
+    CHECK(std::abs(bbox.min.y() - single_bbox.min.y() + scaled(50.)) <= scaled(0.01));
+    CHECK(std::abs(bbox.max.y() - single_bbox.max.y() - scaled(50.)) <= scaled(0.01));
+    CHECK_THAT(area, Catch::Matchers::WithinRel(single_area, 1e-6f));
+    CHECK_THAT(height, Catch::Matchers::WithinAbs(single_height, 1e-6));
+    CHECK(name == single_name);
+}
 
 SCENARIO("Object layer heights", "[PrintObject]") {
     GIVEN("A 20mm cube") {
@@ -141,6 +209,28 @@ SCENARIO("Perimeter generation", "[PrintObject]") {
     }
 }
 
+TEST_CASE("Fuzzy skin parameters out of range keep painted fuzzy skin off", "[PrintObject][Regression]")
+{
+    // Older projects could hold a point distance of 0, which never advances along a wall.
+    const std::string fuzzy_skin = GENERATE(as<std::string>{}, "none", "disabled_fuzzy");
+    CAPTURE(fuzzy_skin);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "fuzzy_skin", fuzzy_skin }, { "fuzzy_skin_point_distance", 0 } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    ModelVolume *volume = model.objects.front()->volumes.front();
+    TriangleSelector selector(volume->mesh());
+    for (int facet = 0; facet < int(volume->mesh().facets_count()); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType::FUZZY_SKIN);
+    REQUIRE(volume->fuzzy_skin_facets.set(selector));
+    // Applied only: slicing such a region would never finish.
+    print.apply(model, config);
+    const PrintObject &object = *print.objects().front();
+    for (size_t region = 0; region < object.num_printing_regions(); ++region)
+        CHECK(object.printing_region(region).config().fuzzy_skin.value != FuzzySkinType::All);
+}
+
 TEST_CASE("Initial layer height is honored", "[PrintObject]")
 {
     const std::string gcode = Slic3r::Test::slice({cube(20)}, {
@@ -159,6 +249,24 @@ TEST_CASE("Initial layer height is honored", "[PrintObject]")
     REQUIRE(layer_zs.size() > 1);
     REQUIRE_THAT(*layer_zs.begin(),            Catch::Matchers::WithinAbs(0.3, 1e-4));
     REQUIRE_THAT(*std::next(layer_zs.begin()), Catch::Matchers::WithinAbs(0.5, 1e-4));
+}
+
+TEST_CASE("An object too thin for any layer fails with a slicing error", "[PrintObject][Regression]")
+{
+    const int  raft_layers      = GENERATE(0, 2);
+    const bool precise_z_height = GENERATE(false, true);
+    DYNAMIC_SECTION("raft_layers " << raft_layers << ", precise_z_height " << precise_z_height) {
+        Slic3r::Print print;
+        Slic3r::Model model;
+        Slic3r::Test::init_print({make_cube(20, 20, 0.002)}, print, model, {
+            { "layer_height",               0.2 },
+            { "initial_layer_print_height", 0.2 },
+            { "min_layer_height",           0.07 },
+            { "raft_layers",                raft_layers },
+            { "precise_z_height",           precise_z_height }
+        });
+        REQUIRE_THROWS_WITH(print.process(), Catch::Matchers::ContainsSubstring("No layers were detected"));
+    }
 }
 
 static TriangleMesh internal_bridge_step()
@@ -226,6 +334,29 @@ TEST_CASE("Internal bridge angles follow the lower infill layer and model rotati
     REQUIRE(bridges > 0);
 }
 
+TEST_CASE("Internal bridge angles follow a ranged rotation template of the infill below", "[PrintObject][InternalBridge][RotateTemplate]")
+{
+    auto config = internal_bridge_config("hilbertcurve", 1);
+    // A range uses the template parser, which a plain list skips, and the infill direction of 30 must not apply.
+    config.set_deserialize_strict({{"sparse_infill_rotate_template", "+90/10"}, {"infill_direction", 30}});
+    Print print;
+    init_and_process_print({internal_bridge_step()}, print, config);
+    const PrintObject &object = *print.objects().front();
+    size_t bridges = 0;
+    for (size_t i = 1; i < object.layer_count(); ++i) {
+        // "+90/10" puts layer i - 1 at 9 * i degrees, and the bridge crosses it.
+        const double expected = 9. * double(i) + 90.;
+        for (const LayerRegion *region : object.get_layer(i)->regions())
+            for (const Surface *surface : region->fill_surfaces.filter_by_type(stInternalBridge)) {
+                const double bridge_angle = Geometry::rad2deg(surface->bridge_angle);
+                CAPTURE(i, bridge_angle, expected);
+                CHECK_THAT(std::remainder(bridge_angle - expected, 180.), Catch::Matchers::WithinAbs(0., 0.001));
+                ++bridges;
+            }
+    }
+    REQUIRE(bridges > 0);
+}
+
 TEST_CASE("Turning infill does not replace the anchors of another region", "[PrintObject][InternalBridge][Regression]")
 {
     // Orca: Keep the right-hand region fixed while changing the left-hand pattern in the
@@ -264,6 +395,45 @@ TEST_CASE("Turning infill does not replace the anchors of another region", "[Pri
         total_area += area(expected);
     }
     REQUIRE(total_area > 0.);
+}
+
+TEST_CASE("Internal bridges stay out of the area of another filament", "[PrintObject][InternalBridge][Regression]")
+{
+    auto config = multifilament_config(2, {{"enable_prime_tower", false},
+                                           {"sparse_infill_pattern", "rectilinear"},
+                                           {"sparse_infill_density", "15%"},
+                                           {"internal_bridge_angle", 0},
+                                           {"top_shell_layers", 3},
+                                           {"bottom_shell_layers", 2},
+                                           {"top_shell_thickness", 0},
+                                           {"bottom_shell_thickness", 0},
+                                           {"layer_height", 0.2},
+                                           {"initial_layer_print_height", 0.2}});
+    Print print;
+    Model model;
+    init_print({internal_bridge_step()}, print, model, config, nullptr, false);
+    // The infill of the right half prints in filament 2, so the shoulder's bridges meet at x = 15.
+    // Both halves keep the walls of filament 1, so no wall separates their fill areas.
+    TriangleMesh right_half = make_cube(16, 26, 6);
+    right_half.translate(15, -1, -1);
+    ModelVolume *right = model.objects.front()->add_volume(std::move(right_half), ModelVolumeType::PARAMETER_MODIFIER, false);
+    right->config.set_key_value("internal_solid_filament_id", new ConfigOptionInt(2));
+    right->config.set_key_value("sparse_infill_filament_id", new ConfigOptionInt(2));
+    print.apply(model, config);
+    print.process();
+    double bridge_area = 0.;
+    double other_filament_area = 0.;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions()) {
+            const Polygons bridges = to_polygons(region->fill_surfaces.filter_by_type(stInternalBridge));
+            bridge_area += area(bridges);
+            for (const LayerRegion *other : layer->regions())
+                if (other->region().extruder(frSolidInfill) != region->region().extruder(frSolidInfill))
+                    other_filament_area += area(intersection(bridges, to_polygons(other->fill_expolygons)));
+        }
+    const double square_mm = scaled<double>(1.) * scaled<double>(1.);
+    REQUIRE(bridge_area > square_mm);
+    CHECK(other_filament_area < square_mm * 1e-6);
 }
 
 TEST_CASE("Rounded internal bridges end on printed support", "[PrintObject][InternalBridge][Regression]")
@@ -321,6 +491,71 @@ TEST_CASE("Rounded internal bridges end on printed support", "[PrintObject][Inte
             }
     }
     REQUIRE(checked > 0);
+}
+
+TEST_CASE("The extra bridge layer under a stepped pyramid keeps the solid infill along the edge of the bridge", "[PrintObject][InternalBridge][Regression]")
+{
+    // Orca: A 30 x 30 x 2 mm block stepping up 0.2 mm every 1.2 mm on all four sides, like a shallow chamfer or dome, ends
+    // its top shell over the sparse infill one step further in on every layer and bridges it there. The extra bridge layer
+    // over each of those bridges used to drop the ring of solid infill, under two lines wide, between it and the edge of
+    // the top shell, leaving holes about 0.5 mm wide all round. The settings that matter are those of the Bambu Lab P1S
+    // 0.20mm Standard process.
+    auto config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"wall_generator", "classic"},
+                                   {"wall_loops", 2},
+                                   {"top_shell_layers", 5},
+                                   {"top_shell_thickness", 1.0},
+                                   {"bottom_shell_layers", 3},
+                                   {"bottom_shell_thickness", 0},
+                                   {"sparse_infill_density", "15%"},
+                                   {"sparse_infill_pattern", "grid"},
+                                   {"line_width", 0.42},
+                                   {"outer_wall_line_width", 0.42},
+                                   {"inner_wall_line_width", 0.45},
+                                   {"sparse_infill_line_width", 0.45},
+                                   {"internal_solid_infill_line_width", 0.42},
+                                   {"top_surface_line_width", 0.42},
+                                   {"ensure_vertical_shell_thickness", "ensure_all"},
+                                   {"enable_extra_bridge_layer", "apply_to_all"}});
+    // Ten steps of one 0.2 mm layer each on top of the block's ten layers, the last one 30 - 2 * 10 * 1.2 = 6 mm wide.
+    const size_t steps = 10;
+    Print print;
+    Model model;
+    init_print({make_cube(30., 30., 2.)}, print, model, config, nullptr, false);
+    for (size_t i = 1; i <= steps; ++i) {
+        TriangleMesh step = make_cube(30. - 2.4 * i, 30. - 2.4 * i, 0.2);
+        step.translate(float(1.2 * i), float(1.2 * i), float(1.8 + 0.2 * i));
+        model.objects.front()->add_volume(std::move(step), ModelVolumeType::MODEL_PART, false);
+    }
+    print.apply(model, config);
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.layer_count() == 10 + steps);
+
+    // The holes left by the extra bridge layer run along the edge of the bridge below for many millimetres. Parts of a
+    // region's infill area that belong to no fill surface and are at least 0.2 mm wide must not be that long; compact
+    // pieces at the corners of the top shell or at the ends of the sparse infill are left to the shrink and expand.
+    size_t      bridged_layers = 0;
+    std::string holes;
+    for (const Layer *layer : object.layers()) {
+        bool bridged = false;
+        for (const LayerRegion *region : layer->regions()) {
+            for (const Surface &surface : region->fill_surfaces.surfaces)
+                bridged |= surface.surface_type == stInternalBridge;
+            for (const ExPolygon &hole : opening_ex(diff_ex(region->fill_expolygons, to_polygons(region->fill_surfaces.surfaces)), float(scaled(0.1)))) {
+                const Point size = get_extents(hole).size();
+                if (std::max(size.x(), size.y()) > scaled(2.))
+                    holes += "z " + std::to_string(layer->print_z) + ": " + std::to_string(unscaled(size.x())) + " x " +
+                             std::to_string(unscaled(size.y())) + " mm; ";
+            }
+        }
+        bridged_layers += bridged;
+    }
+    REQUIRE(bridged_layers > 0);
+    INFO(holes);
+    CHECK(holes.empty());
 }
 
 TEST_CASE("Enabling separated infill recomputes body origins", "[PrintObject][InternalBridge][Regression]")
@@ -443,11 +678,20 @@ TEST_CASE("Surface centering survives changes to separated infill settings", "[P
     print.process();
     const auto resliced = surface_fills(print);
 
-    Print fresh_print;
-    Model fresh_model;
-    init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
-    fresh_print.process();
-    const auto fresh = surface_fills(fresh_print);
+    // The fresh slice depends only on the final settings, which several combinations share,
+    // so slice each set once. The resliced paths must match it exactly, so slicing is deterministic.
+    using FreshKey = std::tuple<std::string, std::string, bool, std::string, std::string>;
+    static std::map<FreshKey, decltype(surface_fills(print))> fresh_slices;
+    const FreshKey fresh_key{pattern, final_center, separated, top_order, density};
+    auto fresh_it = fresh_slices.find(fresh_key);
+    if (fresh_it == fresh_slices.end()) {
+        Print fresh_print;
+        Model fresh_model;
+        init_print({mesh}, fresh_print, fresh_model, config, nullptr, false);
+        fresh_print.process();
+        fresh_it = fresh_slices.emplace(fresh_key, surface_fills(fresh_print)).first;
+    }
+    const auto &fresh = fresh_it->second;
     REQUIRE_FALSE(fresh.empty());
     REQUIRE(resliced.size() == fresh.size());
     std::set<ExtrusionRole> roles;
@@ -720,4 +964,157 @@ TEST_CASE("Z contouring follows the surface of each instance as it is turned", "
         CHECK(matched > 100);
         CHECK(lifted > 0);
     }
+}
+
+static double sliced_area_mm2(const PrintObject &object)
+{
+    double total = 0.;
+    for (const Layer *layer : object.layers()) {
+        Polygons polygons;
+        for (const LayerRegion *region : layer->regions())
+            polygons_append(polygons, to_polygons(region->slices.surfaces));
+        for (const ExPolygon &expolygon : union_ex(polygons))
+            total += expolygon.area() * SCALING_FACTOR * SCALING_FACTOR;
+    }
+    return total;
+}
+
+struct FuzzySkinSlice
+{
+    double area_mm2 { 0. };
+    size_t printing_regions { 0 };
+    bool   warned_about_compensation { false };
+};
+
+static FuzzySkinSlice fuzzy_skin_slice(const PrintObject &object)
+{
+    FuzzySkinSlice result;
+    result.area_mm2         = sliced_area_mm2(object);
+    result.printing_regions = object.num_printing_regions();
+    for (const PrintStateBase::Warning &warning : object.step_state_with_warnings(posSlice).warnings)
+        if (warning.message.find("fuzzy skin painted") != std::string::npos)
+            result.warned_about_compensation = true;
+    return result;
+}
+
+static FuzzySkinSlice slice_cube_with_hole(bool paint_fuzzy_skin, const char *fuzzy_skin, double xy_hole_compensation)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "fuzzy_skin",                 fuzzy_skin },
+        { "xy_hole_compensation",       xy_hole_compensation },
+    });
+
+    Print print;
+    Model model;
+    init_print({ Test::mesh(Test::TestMesh::cube_with_hole) }, print, model, config);
+
+    if (paint_fuzzy_skin) {
+        ModelVolume &volume = *model.objects.front()->volumes.front();
+        TriangleSelector selector(volume.mesh());
+        for (int facet = 0; facet < int(volume.mesh().facets_count()); ++ facet)
+            selector.set_facet(facet, EnforcerBlockerType::FUZZY_SKIN);
+        REQUIRE(volume.fuzzy_skin_facets.set(selector));
+        print.apply(model, config);
+    }
+
+    print.process();
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.is_fuzzy_skin_painted() == paint_fuzzy_skin);
+    return fuzzy_skin_slice(object);
+}
+
+static FuzzySkinSlice slice_two_parts_one_painted(double xy_hole_compensation)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height",               "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "fuzzy_skin",                 "none" },
+        { "xy_hole_compensation",       xy_hole_compensation },
+    });
+
+    Print  print;
+    Model  model;
+    // Both volumes have to be on the object before the first apply, or the second one never slices.
+    ModelObject &model_object = *model.add_object();
+    model_object.name         = "two_parts.stl";
+
+    TriangleMesh        holed      = Test::mesh(Test::TestMesh::cube_with_hole);
+    const BoundingBoxf3 holed_part = holed.bounding_box();
+    model_object.add_volume(std::move(holed));
+
+    // Separate the two parts so the paint on one covers none of the other.
+    TriangleMesh beside = Test::cube(5.);
+    beside.translate(float(holed_part.max.x() + 2.), float(holed_part.min.y()), float(holed_part.min.z()));
+    ModelVolume &painted = *model_object.add_volume(std::move(beside));
+
+    DynamicPrintConfig disabled_fuzzy_skin;
+    disabled_fuzzy_skin.set_deserialize_strict("fuzzy_skin", "disabled_fuzzy");
+    painted.config.apply(disabled_fuzzy_skin);
+
+    TriangleSelector selector(painted.mesh());
+    for (int facet = 0; facet < int(painted.mesh().facets_count()); ++ facet)
+        selector.set_facet(facet, EnforcerBlockerType::FUZZY_SKIN);
+    REQUIRE(painted.fuzzy_skin_facets.set(selector));
+
+    model_object.add_instance();
+    model_object.ensure_on_bed();
+    print.apply(model, config);
+    print.set_status_silent();
+
+    print.process();
+    REQUIRE(print.objects().size() == 1);
+    const PrintObject &object = *print.objects().front();
+    REQUIRE(object.is_fuzzy_skin_painted());
+    return fuzzy_skin_slice(object);
+}
+
+TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][FuzzySkin][Regression]")
+{
+    // Enough to change the 10x10mm hole's area by far more than the margins checked below.
+    const double hole_compensation = 0.3;
+    // "none" is Painted only, where painting is the only source of fuzzy skin, and "all" is
+    // Contour and hole, which is what painting forces a region to.
+    const char *painted_only     = "none";
+    const char *contour_and_hole = "all";
+
+    // Painting applies, so the compensation is dropped.
+    const FuzzySkinSlice painted_uncompensated = slice_cube_with_hole(true, painted_only, 0.);
+    const FuzzySkinSlice painted_compensated   = slice_cube_with_hole(true, painted_only, hole_compensation);
+    CHECK(painted_compensated.printing_regions == 2);
+    CHECK_THAT(painted_compensated.area_mm2, Catch::Matchers::WithinRel(painted_uncompensated.area_mm2, 1e-9));
+    CHECK(painted_compensated.warned_about_compensation);
+
+    // An unpainted object still gets the compensation, which widens the hole.
+    const FuzzySkinSlice plain_uncompensated = slice_cube_with_hole(false, painted_only, 0.);
+    const FuzzySkinSlice plain_compensated   = slice_cube_with_hole(false, painted_only, hole_compensation);
+    CHECK(plain_compensated.printing_regions == 1);
+    CHECK(plain_compensated.area_mm2 < plain_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(plain_compensated.warned_about_compensation);
+
+    // Fuzzy skin set to Disabled prints no fuzzy skin, so the compensation still applies.
+    const FuzzySkinSlice disabled_uncompensated = slice_cube_with_hole(true, "disabled_fuzzy", 0.);
+    const FuzzySkinSlice disabled_compensated   = slice_cube_with_hole(true, "disabled_fuzzy", hole_compensation);
+    CHECK(disabled_compensated.printing_regions == 1);
+    CHECK(disabled_compensated.area_mm2 < disabled_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(disabled_compensated.warned_about_compensation);
+
+    // A parent already set to what painting forces splits nothing off, so the compensation still applies.
+    const FuzzySkinSlice all_uncompensated = slice_cube_with_hole(true, contour_and_hole, 0.);
+    const FuzzySkinSlice all_compensated   = slice_cube_with_hole(true, contour_and_hole, hole_compensation);
+    CHECK(all_compensated.printing_regions == 1);
+    CHECK(all_compensated.area_mm2 < all_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(all_compensated.warned_about_compensation);
+
+    // The unpainted part's painting region differs from its parent although nothing is painted on
+    // it, so the compensation still applies.
+    const FuzzySkinSlice two_parts_uncompensated = slice_two_parts_one_painted(0.);
+    const FuzzySkinSlice two_parts_compensated   = slice_two_parts_one_painted(hole_compensation);
+    CHECK(two_parts_uncompensated.area_mm2 > plain_uncompensated.area_mm2);
+    CHECK(two_parts_compensated.area_mm2 < two_parts_uncompensated.area_mm2 - 1.);
+    CHECK_FALSE(two_parts_compensated.warned_about_compensation);
 }

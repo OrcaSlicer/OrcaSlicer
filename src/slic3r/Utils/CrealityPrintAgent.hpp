@@ -2,6 +2,7 @@
 #define __CREALITY_PRINT_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "bambu_networking.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
 #include <string>
@@ -31,8 +32,8 @@ public:
         int         box_id  = 0;   // CFS unit index (0 for first box, 1 for chained second box)
         int         slot_id = 0;   // Slot index within the box (0..3)
         std::string color_hex;     // "#RRGGBB"
-        std::string filament_type; // "PLA", "ABS", "PETG", ...
-        std::string brand_name;    // "Hyper PLA", ...
+        std::string filament_type; // "PLA", "ABS", "PETG", ... or "" if the printer cannot name the spool
+        std::string brand_name;    // "Hyper PLA", ... or ""
         std::string vendor;        // "Creality", "eSUN", or "" if unknown
     };
 
@@ -41,8 +42,29 @@ public:
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
+    // Creality's upload protocol does not support Moonraker's directory field on all models.
+    bool supports_upload_directories() const override { return false; }
 
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+
+    // K2 firmware uploads to /upload/<file> and does not implement Moonraker's
+    // /server/files/directory, so its free space is unknown rather than absent.
+    bool queries_free_space() const override { return false; }
+    // The K2 validates the access code on the real /upload transfer; the Moonraker-style
+    // probe would only leave a stray "verify_job" file on the printer.
+    bool requires_upload_check() const override { return false; }
+    // Readiness is driven by the AMS payload this agent only produces on request.
+    bool needs_status_pull_before_ready() const override { return true; }
+    bool upload_gcode(const std::string& local_path,
+                      const std::string& filename,
+                      const std::string& directory,
+                      const std::string& base_url,
+                      const std::string& api_key,
+                      OnUpdateStatusFn update_fn,
+                      WasCancelledFn cancel_fn) override;
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not
+    // Moonraker's /printer/gcode/script (which answers 501).
+    bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.

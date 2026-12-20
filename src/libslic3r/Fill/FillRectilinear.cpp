@@ -36,6 +36,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/PortableRandom.hpp"
 #include "FillRectilinear.hpp"
 
 // #define SLIC3R_DEBUG
@@ -1069,6 +1070,7 @@ static void connect_segment_intersections_by_contours(
 	const ExPolygonWithOffset &poly_with_offset, std::vector<SegmentedIntersectionLine> &segs,
 	const FillParams &params, const coord_t link_max_length)
 {
+    const bool full_bridge = params.full_infill() && params.extrusion_role == erBridgeInfill;
     for (size_t i_vline = 0; i_vline < segs.size(); ++ i_vline) {
 	    SegmentedIntersectionLine       &il      = segs[i_vline];
 	    const SegmentedIntersectionLine *il_prev = i_vline > 0 ? &segs[i_vline - 1] : nullptr;
@@ -1197,17 +1199,22 @@ static void connect_segment_intersections_by_contours(
 					itsct.prev_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
 				if (itsct.next_on_contour_quality == SegmentIntersection::LinkQuality::Valid)
 					itsct.next_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
-			} else if (link_max_length > 0) {
+			} else {
+				// Orca: a long link along the outer side of a bridge would print its last line twice.
+				const coord_t side_max_length = full_bridge && poly_with_offset.is_contour_ccw(itsct.iContour) ?
+					scaled<coord_t>(3. * params.flow.spacing()) : link_max_length;
+				const coord_t prev_max_length = same_prev ? side_max_length : link_max_length;
+				const coord_t next_max_length = same_next ? side_max_length : link_max_length;
             	// Measure length of the links.
-				if (itsct.prev_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
+				if (prev_max_length > 0 && itsct.prev_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
             	    (same_prev ? 
             		 	measure_perimeter_segment_on_vertical_line_length(poly_with_offset, segs, i_vline, iprev, i_intersection, forward) :
-            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline - 1, iprev, i_intersection)) > link_max_length)
+            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline - 1, iprev, i_intersection)) > prev_max_length)
 	    			itsct.prev_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
-				if (itsct.next_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
+				if (next_max_length > 0 && itsct.next_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
             		(same_next ?
             			measure_perimeter_segment_on_vertical_line_length(poly_with_offset, segs, i_vline, i_intersection, inext, forward) :
-            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline, i_intersection, inext)) > link_max_length)
+            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline, i_intersection, inext)) > next_max_length)
 	    			itsct.next_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
             }
 	    }
@@ -2436,7 +2443,7 @@ static std::vector<MonotonicRegionLink> chain_monotonic_regions(
             // Pick randomly the first from the queue at random orientation.
             //FIXME picking the 1st monotonic region should likely be done based on accumulated pheromone level as well,
             // but the inefficiency caused by the random pick of the 1st monotonic region is likely insignificant.
-            int first_idx = std::uniform_int_distribution<>(0, int(queue.size()) - 1)(rng);
+            int first_idx = int(portable::random_below(rng, queue.size()));
             path.emplace_back(MonotonicRegionLink{ queue[first_idx], rng() > rng.max() / 2 });
             *(queue.begin() + first_idx) = std::move(queue.back());
             queue.pop_back();
@@ -2750,6 +2757,72 @@ static void polylines_from_paths(const std::vector<MonotonicRegionLink> &path, c
     }
 }
 
+// Produce the lines from left to right in a single sweep across the holes, each vertical line in the direction opposite to the one before.
+static void polylines_from_global_sweep(const ExPolygonWithOffset &poly_with_offset, const std::vector<SegmentedIntersectionLine> &segs, Polylines &polylines_out)
+{
+    auto outer_point = [](const SegmentedIntersectionLine &vline, int inner) {
+        return Point(vline.pos, vline.intersections[vline.intersections[inner].is_low() ? inner - 1 : inner + 1].pos());
+    };
+    bool going_up = true;
+    // Where the previous vertical line ended, -1 if it has no lines.
+    int  prev_end = -1;
+    for (int i_vline = 0; i_vline < int(segs.size()); ++ i_vline) {
+        const SegmentedIntersectionLine &vline = segs[i_vline];
+        // First and last inner intersections of the lines, in the order they are printed.
+        std::vector<std::pair<int, int>> lines;
+        for (int low = 0, i = 0; i < int(vline.intersections.size()); ++ i)
+            if (vline.intersections[i].type == SegmentIntersection::OUTER_HIGH) {
+                // Like the monotonic regions, skip what does not reach into the inner contour.
+                if (i - low > 1 && vline.intersections[i].pos() - vline.intersections[low].pos() > SCALED_EPSILON)
+                    lines.emplace_back(low + 1, i - 1);
+                low = i + 1;
+            }
+        if (! going_up) {
+            std::reverse(lines.begin(), lines.end());
+            for (auto &line : lines)
+                std::swap(line.first, line.second);
+        }
+        for (const auto &[start, end] : lines) {
+            const SegmentIntersection *prev = prev_end == -1 ? nullptr : &segs[i_vline - 1].intersections[prev_end];
+            if (prev != nullptr && prev->right_horizontal() == start && prev->next_on_contour_quality == SegmentIntersection::LinkQuality::Valid) {
+                // Turn along the contour.
+                Polyline &polyline = polylines_out.back();
+                polyline.points.back() = Point(segs[i_vline - 1].pos, prev->pos());
+                emit_perimeter_prev_next_segment(poly_with_offset, segs, i_vline - 1, prev->iContour, prev_end, start, polyline, true);
+                polyline.points.emplace_back(outer_point(vline, end));
+            } else
+                polylines_out.emplace_back(outer_point(vline, start), outer_point(vline, end));
+            prev_end = -1;
+        }
+        prev_end = lines.empty() ? -1 : lines.back().second;
+        if (! lines.empty())
+            going_up = ! going_up;
+    }
+}
+
+// Orca: left and right side of a bridge printed along Y. The short parts where it widens over its supports do not count.
+static std::pair<coord_t, coord_t> bridge_sides(const Polygon &contour)
+{
+    // Position and length along Y of the edges of each side, the outermost first.
+    std::multimap<coord_t, double> left, right;
+    for (const Line &line : contour.lines()) {
+        const double  length = double(line.b.y() - line.a.y());
+        const coord_t x      = line.midpoint().x();
+        if (length < 0.)
+            left.emplace(x, - length);
+        else if (length > 0.)
+            right.emplace(- x, length);
+    }
+    auto side = [](const std::multimap<coord_t, double> &edges) {
+        double outside = 0.25 * std::accumulate(edges.begin(), edges.end(), 0., [](double sum, const auto &edge) { return sum + edge.second; });
+        for (const auto &[x, length] : edges)
+            if ((outside -= length) <= 0.)
+                return x;
+        return coord_t(0);
+    };
+    return { side(left), - side(right) };
+}
+
 bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillParams &params, float angleBase, float pattern_shift, Polylines &polylines_out)
 {
     // At the end, only the new polylines will be rotated back.
@@ -2766,7 +2839,26 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
         rotate_vector.first += float(M_PI/2.);
     rotate_vector.first += angleBase;
 
-    assert(params.density > 0.0001f && params.density <= 1.f);
+    const bool fit_bridge = params.full_infill() && params.extrusion_role == erBridgeInfill;
+    coord_t    bridge_min = 0, bridge_width = 0;
+    if (fit_bridge) {
+        Polygon contour = surface->expolygon.contour;
+        contour.rotate(- rotate_vector.first);
+        const auto [left, right] = bridge_sides(contour);
+        // Orca: the sides are not perfectly straight, so keep the outer lines just inside them.
+        bridge_min   = left + scaled<coord_t>(RESOLUTION);
+        bridge_width = right - left - 2 * scaled<coord_t>(RESOLUTION);
+        // Orca: add the line that does not fit and narrow them all to keep the density, by 20% at most and not below the layer height.
+        const double width       = unscale<double>(bridge_width);
+        const double n_intervals = std::ceil((width - this->spacing) * params.density / this->spacing - EPSILON);
+        const double new_spacing = width / (1. + n_intervals / params.density);
+        const double line_width  = params.flow.width();
+        const double max_change  = params.flow.bridge() ? line_width : line_width - params.flow.height();
+        if (n_intervals > 0. && new_spacing < this->spacing && new_spacing > this->spacing - std::min(0.2 * line_width, max_change))
+            this->spacing = new_spacing;
+    }
+
+    assert(params.density > 0.0001f && (params.density <= 1.f || is_bridge(params.extrusion_role)));
     coord_t line_spacing = coord_t(scale_(this->spacing) / params.density);
 
     // On the polygons of poly_with_offset, the infill lines will be connected.
@@ -2794,8 +2886,21 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     // define flow spacing according to requested density
     if (params.full_infill() && !params.dont_adjust) {
+        const coord_t original_line_spacing = line_spacing;
         line_spacing = this->_adjust_solid_spacing(bounding_box_src.size().x(), line_spacing);
-        this->spacing = unscale<double>(line_spacing);
+        // Preserve the original flow spacing at 100% density if no adjustment is needed.
+        if (params.density != 1.f || line_spacing != original_line_spacing)
+            this->spacing = unscale<double>(line_spacing);
+    } else if (fit_bridge) {
+        // Orca: space the lines evenly between both sides of the bridge, the outer ones next to the walls.
+        const coord_t spacing     = scaled<coord_t>(this->spacing);
+        const coord_t n_intervals = std::max<coord_t>(0, coord_t(std::floor(double(bridge_width - spacing) / double(line_spacing) + EPSILON)));
+        const coord_t slack       = (bridge_width - spacing - n_intervals * line_spacing) / (n_intervals + 1);
+        line_spacing += std::max<coord_t>(0, slack);
+        coord_t first = bridge_min + (spacing + slack) / 2;
+        // Orca: and go on with them where the bridge is wider.
+        first -= line_spacing * std::max<coord_t>(0, (first - bounding_box.min.x()) / line_spacing);
+        bounding_box.min.x() = first - (line_spacing + coord_t(SCALED_EPSILON)) / 2;
     } else {
         // extend bounding box so that our pattern will be aligned with other layers
         // Transform the reference point to the rotated coordinate system.
@@ -2860,7 +2965,9 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     //FIXME this is a hack to get the monotonic infill rolling. We likely want a smarter switch, likely based on user decison.
     bool monotonic_infill = params.monotonic; // || params.density > 0.99;
-    if (monotonic_infill) {
+    if (params.global_fill) {
+        polylines_from_global_sweep(poly_with_offset, segs, polylines_out);
+    } else if (monotonic_infill) {
         // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
         // This situation is not handled correctly by generate_montonous_regions().
         // Insert phony OUTER_HIGH / OUTER_LOW pairs at the position where the contour is pinched.
@@ -2964,41 +3071,37 @@ void make_fill_lines(const ExPolygonWithOffset &poly_with_offset, Point refpt, d
         }
 }
 
-     // Remove lines that are too close to each other.
-static inline void remove_overlapped(Polylines& polylines, coord_t line_width){
-    const coord_t tolerance = coord_t(0.75 * line_width);
-    Polylines cleaned;
-    cleaned.reserve(polylines.size());
-
-    auto midpoint = [](const Polyline& line) -> Point {
-        const Point& p1 = line.first_point();
-        const Point& p2 = line.last_point();
-        return Point((p1.x() + p2.x()) / 2, (p1.y() + p2.y()) / 2);
-    };
-
-    for (const Polyline& line : polylines) {
-        Point mp1 = midpoint(line);
-        bool overlapped = false;
-
-        for (const Polyline& existing : cleaned) {
-            Point mp2 = midpoint(existing);
-
-            // Early skip: if they're far apart on one axis, skip
-            if (std::abs(mp1.y() - mp2.y()) > tolerance &&
-                std::abs(mp1.x() - mp2.x()) > tolerance)
-                continue;
-
-            if (mp1.distance_to(mp2) < tolerance) {
-                overlapped = true;
-                break;
-            }
-        }
-
-        if (!overlapped)
-            cleaned.push_back(line);
+// Shifts for make_fill_lines() of the lines of multiline walls of one direction, centered on the given shifts and repeating
+// every period. Walls that overlap print as one wall, of as many lines spacing apart as fill it, centered on it: dropping
+// single lines of one would leave gaps, and keeping them all would overlap the lines.
+static std::vector<coord_t> multiline_wall_shifts(const std::vector<coord_t> &centers, int lines, coord_t spacing, coord_t period)
+{
+    std::vector<std::pair<double, double>> walls;
+    for (const coord_t center : centers) {
+        const double c = double((center % period + period) % period);
+        walls.emplace_back(c - 0.5 * lines * spacing, c + 0.5 * lines * spacing);
+    }
+    std::sort(walls.begin(), walls.end());
+    std::vector<std::pair<double, double>> merged;
+    for (const auto &wall : walls)
+        if (! merged.empty() && wall.first < merged.back().second)
+            merged.back().second = std::max(merged.back().second, wall.second);
+        else
+            merged.push_back(wall);
+    // The last wall may overlap the first one of the next period. The walls together are at most a period wide.
+    if (merged.size() > 1 && merged.back().second > merged.front().first + period) {
+        merged.front().first  = merged.back().first - period;
+        merged.front().second = std::max(merged.front().second, merged.back().second - period);
+        merged.pop_back();
     }
 
-    polylines = std::move(cleaned);
+    std::vector<coord_t> shifts;
+    for (const auto &[low, high] : merged) {
+        const int n = std::max(1, int(std::lround((high - low) / spacing)));
+        for (int i = 0; i < n; ++ i)
+            shifts.push_back(coord_t(std::lround(0.5 * (low + high) + (i - 0.5 * (n - 1)) * spacing)));
+    }
+    return shifts;
 }
 
 bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillParams params, const std::initializer_list<SweepParams> &sweep_params, Polylines &polylines_out)
@@ -3008,37 +3111,42 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
     params.density /= double(sweep_params.size());
     assert(params.density > 0.0001f && params.density <= 1.f);
 
-    ExPolygonWithOffset poly_with_offset_base(surface->expolygon, 0, float(scale_(this->overlap + 0.5 * params.multiline * this->spacing)));//increase offset to crop infill lines when using multiline infill
+    // Contracted by half a line width, so the lines stop at the inner edge of the perimeter.
+    ExPolygonWithOffset poly_with_offset_base(surface->expolygon, 0, float(scale_(this->overlap - 0.5 * this->spacing)));
     if (poly_with_offset_base.n_contours == 0)
         // Not a single infill line fits.
         return true;
 
     Polylines fill_lines;
-    coord_t line_width   = coord_t(scale_(this->spacing));
-    coord_t line_spacing = coord_t(scale_(this->spacing) * params.multiline / params.density);
+    const coord_t line_width   = coord_t(scale_(this->spacing));
+    const coord_t line_spacing = coord_t(scale_(this->spacing) * params.multiline / params.density);
     std::pair<float, Point> rotate_vector = this->_infill_direction(surface);
-    for (const SweepParams &sweep : sweep_params) {
+    // Only the walls of the lateral patterns overlap: their two families run in one direction and slide over each other with z.
+    const bool merge_walls = params.multiline > 1 && (params.pattern == ipLateralLattice || params.pattern == ipLateralHoneycomb);
+    for (auto sweep = sweep_params.begin(); sweep != sweep_params.end(); ++ sweep) {
+        const auto same_direction = [sweep](const SweepParams &other) { return other.angle_base == sweep->angle_base; };
+        // The lines of one direction never cross, so the lines of a multiline wall are parallel copies of its centerline,
+        // spacing apart, each clipped to the region on its own. The walls of the lateral patterns are laid out together for
+        // each direction, so that the ones that overlap print as one. The patterns whose lines cross take other paths, see
+        // docs/HLSD/multiline-infill.md.
+        if (merge_walls && std::any_of(sweep_params.begin(), sweep, same_direction))
+            continue;
+        std::vector<coord_t> shifts;
+        if (merge_walls) {
+            for (auto other = sweep; other != sweep_params.end(); ++ other)
+                if (same_direction(*other))
+                    shifts.push_back(coord_t(scale_(other->pattern_shift)));
+            shifts = multiline_wall_shifts(shifts, params.multiline, line_width, line_spacing);
+        } else
+            for (int i = 0; i < params.multiline; ++ i)
+                shifts.push_back(coord_t(scale_(sweep->pattern_shift)) + coord_t(std::lround((i - 0.5 * (params.multiline - 1)) * line_width)));
         // Rotate polygons so that we can work with vertical lines here
-        float angle = rotate_vector.first + sweep.angle_base;
-
-        make_fill_lines(ExPolygonWithOffset(poly_with_offset_base, -angle), rotate_vector.second.rotated(-angle), angle,
-                        line_width + coord_t(SCALED_EPSILON), line_spacing, coord_t(scale_(sweep.pattern_shift)), fill_lines);
+        const float               angle = rotate_vector.first + sweep->angle_base;
+        const ExPolygonWithOffset poly_with_offset(poly_with_offset_base, -angle);
+        for (const coord_t shift : shifts)
+            make_fill_lines(poly_with_offset, rotate_vector.second.rotated(-angle), angle, line_width + coord_t(SCALED_EPSILON), line_spacing,
+                            shift, fill_lines);
     }
-        
-    // Apply multiline offset if needed
-    multiline_fill(fill_lines, params, spacing);
- 
-    // Contract surface polygon by half line width to avoid excesive overlap with perimeter
-    const ExPolygons contracted = offset_ex(surface->expolygon, -float(scale_(0.5 * this->spacing)));
-
-    // if contraction results in empty ExPolygons, use original surface
-    const ExPolygons& intersection_surface = contracted.empty() ? ExPolygons{surface->expolygon} : contracted;
-
-    // Intersect polylines with perimeter
-    fill_lines = intersection_pl(std::move(fill_lines), intersection_surface);
-
-    if ((params.pattern == ipLateralLattice || params.pattern == ipLateralHoneycomb) && params.multiline > 1)
-        remove_overlapped(fill_lines, line_width);
 
     if (!fill_lines.empty()) {
         if (params.dont_connect()) {
@@ -3046,7 +3154,7 @@ bool FillRectilinear::fill_surface_by_multilines(const Surface *surface, FillPar
                 fill_lines = chain_polylines(std::move(fill_lines));
             append(polylines_out, std::move(fill_lines));
         } else
-            connect_infill(std::move(fill_lines), to_polygons(intersection_surface), get_extents(surface->expolygon.contour), polylines_out,
+            connect_infill(std::move(fill_lines), poly_with_offset_base.polygons_outer, get_extents(surface->expolygon.contour), polylines_out,
                            this->spacing, params);
     }
 
@@ -3097,13 +3205,22 @@ static std::vector<Vec2d> cubic_upper_level(double tau, double h, double period,
     return pts;
 }
 
+// How far the lines of one direction of Quarter Cubic lie to either side of their center at this z.
+static coord_t quarter_cubic_shift(double z, double pattern_z_shift, coord_t period, coord_t min_shift)
+{
+    coord_t shift = coord_t(boost::math::float_constants::one_div_root_two * (scale_(z) + pattern_z_shift * period * 2)) % period;
+    shift = std::min(shift, period - shift); // symmetry due to the fact that we are applying the shift in both directions
+    shift = std::min(shift, period / 2 - min_shift); // don't put lines too close to each other
+    return std::max(shift, min_shift);               // don't put lines too close to each other
+}
+
 bool FillRectilinear::fill_surface_trapezoidal(
     const Surface*                            surface,
     FillParams                                params,
     Polylines&                                polylines_out,
-    int                                       Pattern_type) // 0=grid, 1=triangular, 2=stars, 3=cubic
+    int                                       Pattern_type) // 0=grid, 1=triangular, 2=stars, 3=cubic, 4=quarter cubic
 {
-    assert(params.multiline > 1);
+    assert(params.non_crossing());
 
     Polylines polylines;
 
@@ -3119,6 +3236,10 @@ bool FillRectilinear::fill_surface_trapezoidal(
         // Grid pattern parameters
         period     = coord_t((2.0 * d1 / params.density) * std::sqrt(2.0));
         base_angle = rotate_vector.first + M_PI_4; // 45
+    } else if (Pattern_type == 4) {
+        // Quarter Cubic pattern parameters: the period of its lines, in the frame 45 degrees from them.
+        period     = coord_t(double(d1) / params.density) * 4;
+        base_angle = rotate_vector.first + M_PI_4; // 45
     } else {
         // Triangular-family pattern parameters (triangles / stars)
         period     = coord_t((2.0 * d1 / params.density) * std::sqrt(3.0));
@@ -3133,7 +3254,7 @@ bool FillRectilinear::fill_surface_trapezoidal(
 
     const size_t infill_layer_id = (surface->thickness_layers > 0) ? this->layer_id / surface->thickness_layers : this->layer_id;
     // The triangular family turns by 120 degrees every layer, about the origin of the frame it is built in.
-    const size_t layer_mod = infill_layer_id % 3;
+    const size_t layer_mod = Pattern_type == 4 ? 0 : infill_layer_id % 3;
     const double angle     = layer_mod * 2.0 * M_PI / 3.0;
 
     // Only build the rows over the surface, seen in the frame they are built in.
@@ -3149,7 +3270,7 @@ bool FillRectilinear::fill_surface_trapezoidal(
     switch (Pattern_type) {
     case 0: // Grid / Trapezoidal
     {
-        // Generate a non-crossing trapezoidal pattern to avoid overextrusion at intersections when `multiline > 1`.
+        // Generate a non-crossing trapezoidal pattern to avoid overextrusion at intersections.
         /*
          *         P2--P3
          *        /      \
@@ -3410,6 +3531,72 @@ bool FillRectilinear::fill_surface_trapezoidal(
         break;
     }
 
+    case 4: // Quarter Cubic
+    {
+        // Staircases on the lines of the single-line pattern. See docs/HLSD/multiline-infill.md.
+        const double cos45 = std::sqrt(0.5);
+        const double a     = quarter_cubic_shift(this->z, 0., period, d1 / 2);
+        const double b     = quarter_cubic_shift(this->z, 0.5, period, d1 / 2);
+        const double p     = period;
+
+        // How far the crossings on one line of a pair move up and those on the other down, where the lines are too close for two cuts.
+        auto push = [&](double shift) { return 0.5 * (std::max(0., d1 - 2. * shift * cos45) - std::max(0., d1 - (p - 2. * shift) * cos45)); };
+        const double push_a = push(a);
+        const double push_b = push(b);
+
+        // The valley and peak bends of one period of a staircase. Odd lines of v are at +b, even ones at -b, a period every two.
+        auto staircase = [&](int first_v_line) {
+            std::vector<Vec2d> level;
+            auto bend = [&](int u_side, int v_line, bool peak) {
+                const int    v_side = v_line % 2 ? 1 : -1;
+                const double u      = u_side * a;
+                const double v      = v_side * b + (v_line / 2) * p;
+                const double moved  = v_side * push_b - u_side * push_a;
+                const double half   = 0.5 * d1 + (peak ? -moved : moved);
+                const double x      = cos45 * (u + v);
+                const double y      = cos45 * (v - u) + moved + (peak ? -0.5 : 0.5) * d1;
+                level.emplace_back(x - half, y);
+                level.emplace_back(x + half, y);
+            };
+            bend(-1, first_v_line, false);
+            bend(-1, first_v_line + 1, true);
+            bend(1, first_v_line + 1, false);
+            bend(1, first_v_line + 2, true);
+            return level;
+        };
+        const std::array<std::vector<Vec2d>, 2> levels{ staircase(0), staircase(1) };
+
+        // Odd layers mirror the rows across the diagonal of this frame, which keeps the lines in place.
+        const bool transposed = infill_layer_id % 2 == 1;
+        if (transposed)
+            cover = BoundingBox(Point(cover.min.y(), cover.min.x()), Point(cover.max.y(), cover.max.x()));
+
+        // A period along u moves a staircase onto the next one, along both u and v onto itself.
+        const double  row_step = cos45 * p;
+        const int64_t n_min    = int64_t(std::floor((-row_step - cover.max.y()) / row_step));
+        const int64_t n_max    = int64_t(std::ceil((2. * row_step - cover.min.y()) / row_step));
+        polylines.reserve(size_t(n_max - n_min + 1) * levels.size());
+        for (int64_t n = n_min; n <= n_max; ++n) {
+            const Vec2d   offset(double(n) * row_step, -double(n) * row_step);
+            const int64_t j_min = int64_t(std::floor((cover.min.x() - offset.x()) / (2. * row_step))) - 1;
+            const int64_t j_max = int64_t(std::ceil((cover.max.x() - offset.x()) / (2. * row_step))) + 1;
+            for (const std::vector<Vec2d> &level : levels) {
+                Polyline row;
+                row.points.reserve(size_t(j_max - j_min + 1) * level.size());
+                for (int64_t j = j_min; j <= j_max; ++j)
+                    for (const Vec2d &bend_point : level) {
+                        const Vec2d q = offset + bend_point + Vec2d(2. * double(j) * row_step, 0.);
+                        const Point pt(coord_t(std::round(transposed ? q.y() : q.x())), coord_t(std::round(transposed ? q.x() : q.y())));
+                        // On a short segment, the two bends meet.
+                        if (row.points.empty() || (pt - row.points.back()).cwiseAbs().maxCoeff() > coord_t(SCALED_EPSILON))
+                            row.points.emplace_back(pt);
+                    }
+                polylines.emplace_back(std::move(row));
+            }
+        }
+        break;
+    }
+
     default:
         // Handle unknown pattern type
         break;
@@ -3437,7 +3624,7 @@ bool FillRectilinear::fill_surface_trapezoidal(
     multiline_fill(polylines, params, spacing);
 
     // Start each outline on the cap at the first end of its path, outside the surface, so clipping splits it only there.
-    const Vec2d row_dir = Pattern_type != 0 ? Vec2d(std::cos(angle), std::sin(angle)) : infill_layer_id % 2 ? Vec2d::UnitY() : Vec2d::UnitX();
+    const Vec2d row_dir = Pattern_type != 0 && Pattern_type != 4 ? Vec2d(std::cos(angle), std::sin(angle)) : infill_layer_id % 2 ? Vec2d::UnitY() : Vec2d::UnitX();
     for (Polyline &pl : polylines)
         if (pl.size() > 3 && pl.first_point() == pl.last_point()) {
             pl.points.pop_back();
@@ -3526,7 +3713,7 @@ Polylines FillGrid::fill_surface(const Surface *surface, const FillParams &param
 {
     Polylines polylines_out;
 
-    if (params.multiline > 1) {
+    if (params.non_crossing()) {
         // Experimental trapezoidal grid
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 0))
@@ -3566,7 +3753,7 @@ Polylines FillLateralLattice::fill_surface(const Surface *surface, const FillPar
 
 Polylines FillTriangles::fill_surface(const Surface *surface, const FillParams &params){
     Polylines polylines_out;
-        if (params.multiline > 1) {
+        if (params.non_crossing()) {
         // Experimental trapezoidal grid
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 1))
@@ -3586,7 +3773,7 @@ Polylines FillTriangles::fill_surface(const Surface *surface, const FillParams &
 Polylines FillStars::fill_surface(const Surface *surface, const FillParams &params)
 {
     Polylines polylines_out;
-    if (params.multiline > 1) {
+    if (params.non_crossing()) {
         if (!this->fill_surface_trapezoidal(
                  surface, params, polylines_out, 2))
             BOOST_LOG_TRIVIAL(error) << "FillStars::fill_surface_trapezoidal() failed.";
@@ -3603,7 +3790,7 @@ Polylines FillStars::fill_surface(const Surface *surface, const FillParams &para
 Polylines FillCubic::fill_surface(const Surface *surface, const FillParams &params)
 {
     Polylines polylines_out;
-    if (params.multiline > 1) {
+    if (params.non_crossing()) {
         if (!this->fill_surface_trapezoidal(surface, params, polylines_out, 3))
             BOOST_LOG_TRIVIAL(error) << "FillCubic::fill_surface_trapezoidal() failed.";
         return polylines_out;
@@ -3619,27 +3806,21 @@ Polylines FillCubic::fill_surface(const Surface *surface, const FillParams &para
 
 Polylines FillQuarterCubic::fill_surface(const Surface* surface, const FillParams& params)
 {
-    using namespace boost::math::float_constants;
     Polylines polylines_out;
+    if (params.non_crossing()) {
+        if (!this->fill_surface_trapezoidal(surface, params, polylines_out, 4))
+            BOOST_LOG_TRIVIAL(error) << "FillQuarterCubic::fill_surface_trapezoidal() failed.";
+        return polylines_out;
+    }
 
     coord_t line_width = coord_t(scale_(this->spacing)) * params.multiline;
     coord_t period = coord_t(scale_(this->spacing) *params.multiline / params.density) * 4;
 
     // First half tetrahedral fill
-    double  pattern_z_shift = 0.0;
-    coord_t shift = coord_t(one_div_root_two * (scale_(z) + pattern_z_shift * period * 2)) % period;
-    shift = std::min(shift, period - shift); // symmetry due to the fact that we are applying the shift in both directions
-    shift = std::min(shift, period / 2 - line_width / 2); // don't put lines too close to each other
-    shift = std::max(shift, line_width / 2);              // don't put lines too close to each other
-    float dx1 = unscale_(shift);
+    float dx1 = unscale_(quarter_cubic_shift(z, 0.0, period, line_width / 2));
 
     // Second half tetrahedral fill
-    pattern_z_shift = 0.5;
-    shift = coord_t(one_div_root_two * (scale_(z) + pattern_z_shift * period * 2)) % period;
-    shift = std::min(shift, period - shift); // symmetry due to the fact that we are applying the shift in both directions
-    shift = std::min(shift, period / 2 - line_width / 2); // don't put lines too close to each other
-    shift = std::max(shift, line_width / 2);              // don't put lines too close to each other
-    float dx2 = unscale_(shift);
+    float dx2 = unscale_(quarter_cubic_shift(z, 0.5, period, line_width / 2));
     if (!this->fill_surface_by_multilines(
             surface, params, 
             {{0.f, dx1}, {0.f, -dx1}, {float(M_PI / 2.), dx2}, {float(M_PI / 2.), -dx2}},

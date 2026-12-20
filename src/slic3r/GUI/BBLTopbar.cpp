@@ -24,6 +24,7 @@
 #include "wxExtensions.hpp"
 #include "Plater.hpp"
 #include "MainFrame.hpp"
+#include "SyntheticInput.hpp"
 #ifdef SLIC3R_CAD
 #include "CAD/DesignPanel.hpp"
 #endif
@@ -63,7 +64,7 @@ CenteredTitle::CenteredTitle(wxWindow* parent)
     Create(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_NONE);
     Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
         wxBufferedPaintDC dc(this);
-        dc.SetBackground(wxBrush(wxColour(38, 46, 48)));
+        dc.SetBackground(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
         dc.Clear();
 
         dc.SetTextForeground(*wxWHITE);
@@ -119,13 +120,9 @@ public:
 
 void BBLTopbarArt::DrawBackground(wxDC& dc, wxWindow* wnd, const wxRect& rect)
 {
-    dc.SetBrush(wxBrush(wxColour(38, 46, 48)));
-    wxRect clipRect = rect;
-    clipRect.y -= 8;
-    clipRect.height += 8;
-    dc.SetClippingRegion(clipRect);
+    dc.SetPen(*wxTRANSPARENT_PEN);
+    dc.SetBrush(wxBrush(StateColor::darkModeColorFor(wxColour("#3B4446"))));
     dc.DrawRectangle(rect);
-    dc.DestroyClippingRegion();
 }
 
 void BBLTopbarArt::DrawButton(wxDC& dc, wxWindow* wnd, const wxAuiToolBarItem& item, const wxRect& rect)
@@ -652,7 +649,7 @@ void BBLTopbar::OnFileToolItem(wxAuiToolBarEvent& evt)
 
     if (!m_skip_popup_file_menu) {
         auto rec = this->GetToolRect(ID_TOP_FILE_MENU);
-        GetParent()->PopupMenu(m_file_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
+        popup_menu(*GetParent(), *m_file_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
     }
     else {
         m_skip_popup_file_menu = false;
@@ -670,7 +667,7 @@ void BBLTopbar::OnDropdownToolItem(wxAuiToolBarEvent& evt)
 
     if (!m_skip_popup_dropdown_menu) {
         auto rec = this->GetToolRect(ID_TOP_DROPDOWN_MENU);
-        GetParent()->PopupMenu(&m_top_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
+        popup_menu(*GetParent(), m_top_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
     }
     else {
         m_skip_popup_dropdown_menu = false;
@@ -688,7 +685,7 @@ void BBLTopbar::OnCalibToolItem(wxAuiToolBarEvent &evt)
 
     if (!m_skip_popup_calib_menu) {
         auto rec = this->GetToolRect(ID_CALIB);
-        GetParent()->PopupMenu(&m_calib_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
+        popup_menu(*GetParent(), m_calib_menu, wxPoint(rec.GetLeft(), this->GetSize().GetHeight() - 2));
     } else {
         m_skip_popup_calib_menu = false;
     }
@@ -787,6 +784,13 @@ void BBLTopbar::OnMenuClose(wxMenuEvent& event)
     else if (item == m_dropdown_menu_item) {
         m_skip_popup_dropdown_menu = true;
     }
+}
+
+void BBLTopbar::sys_color_changed()
+{
+    wxSysColourChangedEvent evt;
+    evt.SetEventObject(this);
+    ProcessWindowEvent(evt);
 }
 
 wxAuiToolBarItem* BBLTopbar::FindToolByCurrentPosition()

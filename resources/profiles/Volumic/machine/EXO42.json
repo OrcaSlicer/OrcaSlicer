@@ -1,10 +1,10 @@
 {
 	"type": "machine_model",
 	"name": "EXO42",
-	"model_id": "V420",
+	"model_id": "volumic-exo42",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",
-	"bed_model": "EXO42_bed.STL",
+	"bed_model": "EXO42_bed.stl",
 	"default_materials": "Volumic UNIVERSAL Ultra"
 }

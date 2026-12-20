@@ -66,6 +66,7 @@ Fill* Fill::new_from_type(const InfillPattern type)
 {
     switch (type) {
     case ipConcentric:          return new FillConcentric();
+    case ipContourConcentric:   return new FillContourConcentric();
     case ipSpiralInset:    return new FillSpiralInset();
     case ipHoneycomb:           return new FillHoneycomb();
     case ipLateralHoneycomb:         return new FillLateralHoneycomb();
@@ -178,6 +179,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         // pattern generator)
         double flow_mm3_per_mm = params.flow.mm3_per_mm();
         double flow_width = params.flow.width();
+        float  flow_height = params.flow.height();
         if (params.using_internal_flow) {
             // if we used the internal flow we're not doing a solid infill
             // so we can safely ignore the slight variation that might have
@@ -187,6 +189,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
             Flow new_flow = params.flow.with_spacing(this->spacing);
             flow_mm3_per_mm = new_flow.mm3_per_mm();
             flow_width = new_flow.width();
+            flow_height = new_flow.height();
         }
         // Save into layer.
         ExtrusionEntityCollection* eec = nullptr;
@@ -199,7 +202,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
         // Orca: a forced surface fill order must survive the G-code path planner, which would
         // otherwise re-chain and possibly reverse the paths. The same applies to the flow rate
         // calibration's special toolpath order.
-        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default;
+        const bool keep_fill_order = params.fill_order != SurfaceFillOrder::Default || params.global_fill;
         if (is_flow_calib || keep_fill_order) {
             eec->no_sort = true;
         }
@@ -216,7 +219,7 @@ void Fill::fill_surface_extrusion(const Surface* surface, const FillParams& para
             extrusion_entities_append_paths(
                 eec->entities, std::move(polylines),
                 params.extrusion_role,
-                flow_mm3_per_mm, float(flow_width), params.flow.height());
+                flow_mm3_per_mm, float(flow_width), flow_height);
         }
         if (!params.can_reverse || is_flow_calib || keep_fill_order) {
             for (size_t i = idx; i < eec->entities.size(); i++)
@@ -252,6 +255,36 @@ static void insert_gap_fill(const ThickPolylines &gaps, const Flow &flow, Extrus
         return sum;
     };
 
+    // The last extrusion of the fill that borders each gap: the gap fill goes after it.
+    std::vector<size_t> after(gaps.size(), npos);
+    {
+        Lines               lines;
+        std::vector<size_t> owner;
+        for (size_t i = 0; i < entities.size(); ++ i)
+            for (const Polyline &pl : entities[i]->as_polylines())
+                for (const Line &line : pl.lines()) {
+                    lines.push_back(line);
+                    owner.push_back(i);
+                }
+        const AABBTreeLines::LinesDistancer<Line> distancer(std::move(lines));
+        const double spacing = flow.scaled_spacing();
+        for (size_t gap = 0; gap < gaps.size(); ++ gap) {
+            const ThickPolyline &pl = gaps[gap];
+            if (pl.width.empty())
+                continue;
+            const double radius = 0.5 * *std::max_element(pl.width.begin(), pl.width.end()) + spacing;
+            for (size_t j = 0; j + 1 < pl.points.size(); ++ j) {
+                const Vec2d  a     = pl.points[j].cast<double>();
+                const Vec2d  b     = pl.points[j + 1].cast<double>();
+                const size_t steps = std::max<size_t>(1, size_t(std::ceil((b - a).norm() / (0.5 * spacing))));
+                for (size_t k = 0; k <= steps; ++ k)
+                    for (size_t line : distancer.all_lines_in_radius(Point((a + double(k) / double(steps) * (b - a)).cast<coord_t>()), radius))
+                        if (after[gap] == npos || owner[line] > after[gap])
+                            after[gap] = owner[line];
+            }
+        }
+    }
+
     std::vector<Item> items, appended;
     items.reserve(entities.size() + gaps.size());
     for (const ExtrusionEntity *ee : entities)
@@ -262,7 +295,12 @@ static void insert_gap_fill(const ThickPolylines &gaps, const Flow &flow, Extrus
         double best      = std::numeric_limits<double>::max();
         size_t best_slot = 0;
         Item   best_item{};
+        size_t extrusions_before = 0;
         for (size_t slot = 0; slot <= items.size(); ++ slot) {
+            if (slot > 0 && items[slot - 1].gap == npos)
+                ++ extrusions_before;
+            if (after[gap] != npos && extrusions_before <= after[gap])
+                continue;
             const Point *prev = slot > 0 ? &items[slot - 1].out : nullptr;
             const Point *next = slot < items.size() ? &items[slot].in : nullptr;
             auto consider = [&](const Point &in, const Point &out, bool reversed) {
@@ -642,10 +680,16 @@ static inline double take_ccw_limited(Polyline &pl, const Points &contour, const
 static void take(Polyline &pl1, const Polyline &pl2, const Points &contour, size_t idx_start, size_t idx_end, bool clockwise)
 {
 #ifndef NDEBUG
-	assert(idx_start != idx_end);
     assert(pl1.size() >= 2);
     assert(pl2.size() >= 2);
 #endif /* NDEBUG */
+
+    // Both ends snapped to one contour point (a gyroid crest on the border): join them instead of looping the contour.
+    if (idx_start == idx_end) {
+        assert(pl1.points.back() == contour[idx_start] && pl2.points.front() == contour[idx_start]);
+        pl1.points.insert(pl1.points.end(), pl2.points.begin() + 1, pl2.points.end());
+        return;
+    }
 
 	{
 		// Reserve memory at pl1 for the connecting contour and pl2.
@@ -3115,6 +3159,12 @@ void join_close_ends(Polylines &polylines, double max_gap, bool can_reverse)
         if (! done[i] && partner[2 * i + 1] == npos)
             walk(2 * i + 1);
     polylines = std::move(out);
+}
+
+void join_cut_outlines(Polylines &polylines, const FillParams &params)
+{
+    if (params.multiline > 1)
+        join_close_ends(polylines, SCALED_EPSILON, true);
 }
 
 } // namespace Slic3r
