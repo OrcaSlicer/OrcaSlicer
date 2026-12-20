@@ -101,11 +101,9 @@ public:
 	void append_widget(const widget_t widget) {
 		m_extra_widgets.push_back(widget);
     }
-    Line(wxString label, wxString tooltip, bool is_separator = false)
-        : label(_(label)), label_tooltip(_(tooltip)), m_is_separator(is_separator) {}
 	// `label` and `tooltip` are the untranslated English msgids; they are translated for display.
-	// Line(wxString label, wxString tooltip) :
-	// 	label(_(label)), label_en(label), label_tooltip(_(tooltip)) {}
+    Line(wxString label, wxString tooltip, bool is_separator = false) :
+		label(_(label)), label_en(label), label_tooltip(_(tooltip)), m_is_separator(is_separator) {}
 	Line() : m_is_separator(true) {}
 
     // `new_label` is the untranslated English msgid (an L("...") string), like the ctor's label:
