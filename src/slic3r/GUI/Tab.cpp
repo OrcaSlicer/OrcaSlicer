@@ -3603,6 +3603,8 @@ void TabPrint::build()
 
         optgroup = page->new_optgroup(L("Overhangs"), L"param_overhang");
         optgroup->append_single_option_line("detect_overhang_wall", "quality_settings_overhangs#detect-overhang-wall");
+        optgroup->append_single_option_line("smooth_speed_discontinuity_area", "quality_settings_overhangs");
+        optgroup->append_single_option_line("smooth_coefficient", "quality_settings_overhangs");
         optgroup->append_single_option_line("unsupported_wall_last", "quality_settings_overhangs#unsupported-wall-last");
         optgroup->append_single_option_line("make_overhang_printable", "quality_settings_overhangs#make-overhang-printable");
         optgroup->append_single_option_line("make_overhang_printable_angle", "quality_settings_overhangs#maximum-angle");
@@ -3744,6 +3746,7 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("overhang_2_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_3_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_4_4_speed", 0));
+        line.append_option(optgroup->get_option("overhang_totally_speed", 0));
         optgroup->append_line(line);
         optgroup->append_separator();
         line = { L("Bridge"), L("Set speed for external and internal bridges") };

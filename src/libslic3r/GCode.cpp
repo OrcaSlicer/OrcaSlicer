@@ -3,6 +3,7 @@
 #include "BoundingBox.hpp"
 #include "Circle.hpp"
 #include "Config.hpp"
+#include "BambuFilamentIds.hpp"
 #include "GCode/GCodeProcessor.hpp"
 #include "Flow.hpp"
 #include "GCode/ThumbnailData.hpp"
@@ -49,9 +50,6 @@
 #include "GCode/OrderingStrategies.hpp"
 #include "Print.hpp"
 #include "Utils.hpp"
-#include <boost/nowide/fstream.hpp>
-#include <nlohmann/json.hpp>
-#include <unordered_map>
 #include "ClipperUtils.hpp"
 #include "LocalesUtils.hpp"
 #include "libslic3r/format.hpp"
@@ -243,38 +241,6 @@ static int hotend_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtil
 
 // Logical nozzle id for the *_nozzle_id placeholders. Null-safe: falls back to the
 // extruder id (single-nozzle equivalent) so existing printers are unaffected and we never crash.
-// Orca mints its own filament ids ("OFoiVqVM") and keeps Bambu's catalog ids ("GFA00") in
-// resources/printers/bambu_filament_ids.json. The network boundary translates them (BBLPrinterAgent); G-code
-// read by the printer firmware, such as "M1002 set_next_filament_id", needs Bambu's as well. An id without a
-// map row, or any id when the map cannot be read, is returned as it is.
-static std::vector<std::string> bambu_catalog_filament_ids(const std::vector<std::string> &orca_filament_ids)
-{
-    static const std::unordered_map<std::string, std::string> to_bambu = [] {
-        std::unordered_map<std::string, std::string> map;
-        const std::string path = resources_dir() + "/printers/bambu_filament_ids.json";
-        try {
-            boost::nowide::ifstream file(path);
-            if (file.is_open()) {
-                nlohmann::json doc;
-                file >> doc;
-                for (const auto &[orca_filament_id, row] : doc.at("filaments").items())
-                    map.emplace(orca_filament_id, row.at("bambu_id").get<std::string>());
-            }
-        } catch (const std::exception &e) {
-            BOOST_LOG_TRIVIAL(error) << "Bambu filament id map unreadable, ids pass through untranslated: " << e.what();
-            map.clear();
-        }
-        return map;
-    }();
-    std::vector<std::string> ids;
-    ids.reserve(orca_filament_ids.size());
-    for (const std::string &id : orca_filament_ids) {
-        const auto it = to_bambu.find(id);
-        ids.emplace_back(it == to_bambu.end() ? id : it->second);
-    }
-    return ids;
-}
-
 static int nozzle_id_for_gcode_placeholder(const std::shared_ptr<MultiNozzleUtils::LayeredNozzleGroupResult> &group_result,
                                            int filament_id, int extruder_id, int layer_id = -1)
 {
@@ -3888,10 +3854,15 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("retraction_distances_when_ec", new ConfigOptionFloatsNullable(m_config.retraction_distances_when_ec));
     this->placeholder_parser().set("long_retractions_when_ec",new ConfigOptionBoolsNullable(m_config.long_retractions_when_ec));
 
-    // Bambu's catalog ids of the filaments, for G-code the printer firmware reads ("filament_ids" holds Orca's).
-    if (is_bbl_printers)
-        if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids"))
-            this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(bambu_catalog_filament_ids(filament_ids->values)));
+    // Bambu's catalog ids of the filaments ("filament_ids" holds Orca's), for G-code the printer firmware reads,
+    // such as "M1002 set_next_filament_id". Only read where a profile's G-code names it.
+    if (const auto *filament_ids = print.full_print_config().option<ConfigOptionStrings>("filament_ids")) {
+        std::vector<std::string> bambu_ids;
+        bambu_ids.reserve(filament_ids->values.size());
+        for (const std::string &id : filament_ids->values)
+            bambu_ids.emplace_back(bambu_filament_id(id));
+        this->placeholder_parser().set("bambu_filament_ids", new ConfigOptionStrings(std::move(bambu_ids)));
+    }
 
     this->placeholder_parser().set("max_additional_fan", max_additional_fan);
     this->placeholder_parser().set("first_x_layer_fan_speed", new ConfigOptionFloats(m_config.first_x_layer_fan_speed));
@@ -8747,13 +8718,13 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
-// Rack printers: GCode::smooth_speed_discontinuity_area() of Bambu Studio 2.9.2 (set_speed_transition() and
-// split_and_mapping_speed(), preset "smooth_speed_discontinuity_area" on with "smooth_coefficient" 4 on the P3C).
+// GCode::smooth_speed_discontinuity_area() of Bambu Studio 2.9.2 (set_speed_transition() and
+// split_and_mapping_speed()), on with "smooth_speed_discontinuity_area".
 // A wall that meets an overhang wall slower by more than 10 mm/s does not change speed at once: it is cut into
 // steps of 0.4 mm, and the step that ends d mm from the slow wall prints no faster than
 // coefficient * (sqrt(slow speed / coefficient) + d)^2. A wall slowed at both ends ramps over half its length each.
 // Segment i runs from points[i] to points[i + 1] at points[i].speed. Returns whether a speed was changed.
-static bool rack_smooth_speed_transition(std::vector<ProcessedPoint> &points, const double prev_speed, const double next_speed,
+static bool smooth_speed_transition(std::vector<ProcessedPoint> &points, const double prev_speed, const double next_speed,
                                          const double coefficient)
 {
     static constexpr double speed_step  = 10.;
@@ -9023,16 +8994,17 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
                                    paths.front().role() == erOverhangPerimeter && is_outer_wall(loop_ref);
 
     if (!enable_seam_slope) {
-        // Rack printers smooth the speed of a wall next to an overhang wall as Bambu Studio 2.9.2, see
-        // rack_smooth_speed_transition(). The speed of the overhang wall is the one _extrude() gives it.
-        const bool rack_smooth_speed = m_config.handle_hotend_as_extruder.value && ! m_config.spiral_mode && speed == -1 &&
-                                       NOZZLE_CONFIG(enable_overhang_speed);
-        auto rack_overhang_wall_speed = [this](const ExtrusionPath &overhang) {
+        // smooth_speed_discontinuity_area smooths the speed of a wall next to an overhang wall as Bambu Studio 2.9.2,
+        // see smooth_speed_transition(). The speed of the overhang wall is the one _extrude() gives it.
+        const bool smooth_speed = m_config.smooth_speed_discontinuity_area.value && m_config.smooth_coefficient.value > 0. &&
+                                  m_config.detect_overhang_wall.value && ! m_config.spiral_mode && speed == -1 &&
+                                  NOZZLE_CONFIG(enable_overhang_speed);
+        auto overhang_wall_speed = [this](const ExtrusionPath &overhang) {
             double wall_speed = 0.;
             if (overhang.polyline.size() >= 2 &&
                 (overhang.polyline.last_point() - overhang.polyline.first_point()).cast<double>().norm() < overhang.polyline.length()) {
-                const double totally_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
-                if (totally_speed >= 0.5)
+                const double totally_speed = NOZZLE_CONFIG(overhang_totally_speed);
+                if (totally_speed > 0.)
                     wall_speed = totally_speed;
             }
             if (wall_speed == 0.)
@@ -9043,16 +9015,16 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
             return wall_speed;
         };
         for (const ExtrusionPath& path : paths) {
-            m_rack_smooth_prev_speed = m_rack_smooth_next_speed = 0.;
-            if (rack_smooth_speed && (path.role() == erPerimeter || path.role() == erExternalPerimeter)) {
+            m_smooth_prev_speed = m_smooth_next_speed = 0.;
+            if (smooth_speed && (path.role() == erPerimeter || path.role() == erExternalPerimeter)) {
                 const size_t path_idx = &path - paths.data();
                 if (path_idx > 0 && paths[path_idx - 1].role() == erOverhangPerimeter)
-                    m_rack_smooth_prev_speed = rack_overhang_wall_speed(paths[path_idx - 1]);
+                    m_smooth_prev_speed = overhang_wall_speed(paths[path_idx - 1]);
                 if (path_idx + 1 < paths.size() && paths[path_idx + 1].role() == erOverhangPerimeter)
-                    m_rack_smooth_next_speed = rack_overhang_wall_speed(paths[path_idx + 1]);
+                    m_smooth_next_speed = overhang_wall_speed(paths[path_idx + 1]);
             }
             gcode += this->_extrude(path, description, speed_for_path(path));
-            m_rack_smooth_prev_speed = m_rack_smooth_next_speed = 0.;
+            m_smooth_prev_speed = m_smooth_next_speed = 0.;
             // Orca: Adaptive PA - dont adapt PA after the first multipath extrusion is completed
             // as we have already set the PA value to the average flow over the totality of the path
             // in the first extrude move
@@ -9346,11 +9318,7 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
                 // A loop shorter than the seam gap prints nothing and leaves the flag alone. m_config still
                 // holds the wall's own region and the calibration overrides.
                 if (gcode.size() != size_before)
-                    // Rack printers follow Bambu Studio 2.9.2, which knows no such rule: a travel shorter than
-                    // retraction_minimum_travel never retracts, also off an outer wall. In its two-wall "spiral vase"
-                    // of the multi-diameter mode that is every layer change: 6 retractions on a 20 mm cube, not 105.
-                    m_retract_after_last_path = m_config.retract_after_outer_wall.value && ! m_config.handle_hotend_as_extruder.value &&
-                                                is_outer_wall(*ee);
+                    m_retract_after_last_path = m_config.retract_after_outer_wall.value && is_outer_wall(*ee);
                 if (wipe_support)
                     wipe_support->append(*ee);
             }
@@ -9973,19 +9941,17 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
-    // Rack printers follow Bambu Studio 2.9.2 (overhang_totally_speed): a fully overhanging wall that is not a
-    // straight bridge is printed at the slowest overhang speed instead of the bridge speed. Bambu Studio's
-    // P3C presets carry the same value for overhang_totally_speed and overhang_4_4_speed.
-    bool rack_overhang_totally_speed = false;
+    // overhang_totally_speed, as Bambu Studio 2.9.2: a fully overhanging wall that is not a straight bridge is
+    // printed at this speed instead of the bridge speed. 0 keeps the bridge speed.
+    bool use_overhang_totally_speed = false;
     // set speed
     if (speed == -1) {
-        if (path.role() == erOverhangPerimeter && m_config.handle_hotend_as_extruder.value && NOZZLE_CONFIG(enable_overhang_speed) &&
-            path.polyline.size() >= 2 &&
+        if (path.role() == erOverhangPerimeter && NOZZLE_CONFIG(enable_overhang_speed) && path.polyline.size() >= 2 &&
             (path.polyline.last_point() - path.polyline.first_point()).cast<double>().norm() < path.polyline.length()) {
-            const double totally_speed = NOZZLE_CONFIG(overhang_4_4_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
-            if (totally_speed >= 0.5) {
+            const double totally_speed = NOZZLE_CONFIG(overhang_totally_speed);
+            if (totally_speed > 0.) {
                 speed = totally_speed;
-                rack_overhang_totally_speed = true;
+                use_overhang_totally_speed = true;
             }
         }
     }
@@ -10238,7 +10204,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             // Rack printers, as Bambu Studio 2.9.2 (GCode::get_path_speed()): a bridge is laid at the bridge speed
             // along its whole length, also the lines of it that run next to the wall of the layer below.
             const bool rack_bridge_speed = m_config.handle_hotend_as_extruder.value && path.role() == erBridgeInfill;
-            if (!NOZZLE_CONFIG(enable_overhang_speed) || rack_overhang_totally_speed || rack_bridge_speed)
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || use_overhang_totally_speed || rack_bridge_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
@@ -10256,15 +10222,15 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             }
     }
 
-    // Rack printers: the speed transition of Bambu Studio 2.9.2 next to an overhang wall, smooth_coefficient 4 of
-    // its P3C presets times filament_velocity_adaptation_factor 1 of its filaments.
-    if ((m_rack_smooth_prev_speed > 0. || m_rack_smooth_next_speed > 0.) && sloped == nullptr && ! path_on_first_layer &&
+    // The speed transition of Bambu Studio 2.9.2 next to an overhang wall. Studio multiplies smooth_coefficient by the
+    // filament's filament_velocity_adaptation_factor, which is 1 for every filament it ships.
+    if ((m_smooth_prev_speed > 0. || m_smooth_next_speed > 0.) && sloped == nullptr && ! path_on_first_layer &&
         ! path.z_contoured && path.polyline.size() >= 2) {
         std::vector<ProcessedPoint> smooth_points = new_points;
         if (smooth_points.empty())
             for (const auto &point : path.polyline.points)
                 smooth_points.push_back({point, float(speed), 1.f});
-        if (rack_smooth_speed_transition(smooth_points, m_rack_smooth_prev_speed, m_rack_smooth_next_speed, 4.)) {
+        if (smooth_speed_transition(smooth_points, m_smooth_prev_speed, m_smooth_next_speed, m_config.smooth_coefficient.value)) {
             new_points                   = std::move(smooth_points);
             requires_segmented_extrusion = true;
         }
@@ -11028,7 +10994,7 @@ std::string GCode::travel_to(const Point& point, ExtrusionRole role, std::string
 
         // Rack printers, as Bambu Studio: a short travel to an outer wall has its own acceleration.
         const double rack_short_travel_acceleration = m_config.handle_hotend_as_extruder.value ?
-            m_config.travel_short_distance_acceleration.get_at(m_writer.filament()->extruder_id()) : 0.;
+            NOZZLE_CONFIG(travel_short_distance_acceleration) : 0.;
         if (NOZZLE_CONFIG(default_acceleration) > 0) {
             if (rack_short_travel_acceleration > 0 && is_short_travel && (role == erExternalPerimeter || role == erOverhangPerimeter)) {
                 acceleration_to_set = (unsigned int) floor(rack_short_travel_acceleration + 0.5);
