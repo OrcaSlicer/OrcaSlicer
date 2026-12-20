@@ -2390,7 +2390,7 @@ void Sidebar::priv::update_extruder_separator_icon(bool show, bool ready)
 }
 
 // The hotends installed in a printer's rack, as per-slot rack keys. Each hotend sits at the address
-// the printer reports (on the H3C 0 for the toolhead, 1..8 for the docks), as in Bambu Studio.
+// the printer reports (on the H3C its dock number minus one, also while it is on the toolhead), as in Bambu Studio.
 // Printers that report no address keep the rack nozzle id, and the toolhead's hotend takes the first
 // vacant position. Slots the printer reports no size for count as empty. Empty when the printer has
 // no rack.

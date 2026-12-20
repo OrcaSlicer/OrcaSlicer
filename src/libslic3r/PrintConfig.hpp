@@ -1076,7 +1076,9 @@ public:
     // extruder variant, which picks the filament's variant of the same variant string.
     bool has_multi_variant_filament() const;
     // Counts the config slots of a printer: one per (extruder x nozzle volume type) as described by
-    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched.
+    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched. A Hybrid
+    // extruder the stats give no types takes those of its default_nozzle_volume_type, and a Hybrid one-tool
+    // rack takes those of the nozzles the topology lists as installed.
     // Fills nozzle_volume_types with each extruder's volume types in ascending enum order.
     int get_extruder_nozzle_volume_count(int extruder_count, std::vector<std::vector<NozzleVolumeType>>& nozzle_volume_types) const;
     int get_index_for_extruder(int extruder_or_filament_id, std::string id_name, ExtruderType extruder_type, NozzleVolumeType nozzle_volume_type, std::string variant_name, unsigned int stride = 1) const;

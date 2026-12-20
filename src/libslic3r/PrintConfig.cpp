@@ -7980,13 +7980,11 @@ void PrintConfigDef::init_fff_params()
 
     def = this->add("lane_feeds", coString);
     def->label = L("Toolhead each lane feeds");
-    def->tooltip = L("For a multi-toolhead printer where a filament switcher (MMU, AFC) feeds a toolhead from more than one lane. "
-                     "List the toolhead each lane feeds, in tool number order, separated by commas. "
+    def->tooltip = L("For a printer where a toolhead is fed from more than one lane, by a filament switcher (MMU, AFC) or by a nozzle rack's own feeder. "
+                     "List the toolhead each lane feeds, in lane order, separated by commas. "
                      "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
                      "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
                      "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
-                     "Filament 1 prints from lane 1, filament 2 from lane 2 and so on, each on the toolhead its lane feeds. "
-                     "Flushing volumes are then used when a toolhead changes filament. "
                      "Leave empty when every toolhead has one lane.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionString(""));

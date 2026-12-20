@@ -2,6 +2,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -267,16 +268,18 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
                                           ams_nozzle_idx->values.front() :
                                           -1;
 
-        // extruder_ams_count lists each tool's AMS units as lanes#units.
+        // extruder_ams_count lists each tool's AMS units as lanes#units, and a count above the filament limit is read as
+        // the limit.
+        const int                             max_count = int(MAXIMUM_EXTRUDER_NUMBER);
         const std::vector<std::map<int, int>> ams_units = get_extruder_ams_count(config.extruder_ams_count.values);
         for (size_t i = 0; i < tool_count && i < ams_units.size(); ++i)
             for (const auto &[lanes, units] : ams_units[i])
-                for (int u = 0; lanes > 0 && u < units; ++u) {
+                for (int u = 0; lanes > 0 && u < std::min(units, max_count); ++u) {
                     MachineTopology::MaterialUnit unit;
-                    unit.lane_count = lanes;
+                    unit.lane_count = std::min(lanes, max_count);
                     unit.feeds      = {int(i)};
                     if (ams_nozzle >= 0 && ams_nozzle < positions)
-                        unit.lane_nozzles.assign(size_t(lanes), ams_nozzle);
+                        unit.lane_nozzles.assign(size_t(unit.lane_count), ams_nozzle);
                     t.material_units.push_back(std::move(unit));
                 }
 

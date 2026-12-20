@@ -8,6 +8,7 @@
 #include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/libslic3r.h"
 
 #include <cstddef>
 #include <initializer_list>
@@ -833,6 +834,25 @@ TEST_CASE("The extruder_ams_count units take their hotend from ams_nozzle_idx wh
 
     REQUIRE(t.material_units.size() == 2);
     CHECK(t.material_units[1].lane_nozzles == std::vector<int>{2, 2, 2, 2});
+}
+
+TEST_CASE("An extruder_ams_count above the filament limit is read as the limit", "[MachineTopology]")
+{
+    // extruder_ams_count, then the lanes of each of its units and the number of them.
+    const auto [text, lanes, units] = GENERATE(table<const char *, size_t, size_t>({
+        {"100000#1", MAXIMUM_EXTRUDER_NUMBER, 1},
+        {"4#100000", 4, MAXIMUM_EXTRUDER_NUMBER},
+    }));
+    CAPTURE(text);
+    DynamicPrintConfig full = h3c_config();
+    full.set_deserialize_strict("extruder_ams_count", text);
+    PrintConfig config;
+    config.apply(full, true);
+    const MachineTopology t = describe_topology(config, full);
+
+    REQUIRE(t.material_units.size() == 1 + units);
+    CHECK(size_t(t.material_units.back().lane_count) == lanes);
+    CHECK(t.material_units.back().lane_nozzles.size() == lanes);
 }
 
 TEST_CASE("A rack that shares one path has no lane for each nozzle", "[MachineTopology]")

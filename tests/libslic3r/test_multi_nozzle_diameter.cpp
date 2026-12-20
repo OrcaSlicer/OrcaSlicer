@@ -235,7 +235,7 @@ TEST_CASE("A synced rack reports the filament sizes no installed hotend has", "[
 TEST_CASE("A topology's nozzle list keeps empty docks and takes the tool as the extruder", "[MultiNozzle]")
 {
     PrintConfig config = h3c_config();
-    // Dock 4 is empty.
+    // Slot 4 is empty.
     config.set_deserialize_strict("extruder_nozzle_count", "8");
     config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,High Flow,Standard,High Flow,Standard,Standard,TPU285,Standard");
     config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.6,0.4,0.6,0.4,0.4,0.4,0.2");
@@ -294,10 +294,10 @@ TEST_CASE("A synced rack puts each hotend at the address the printer reports", "
     using Hotend = MultiNozzleUtils::ReportedRackHotend;
 
     SECTION("an H3C with two empty docks keeps every hotend at its address") {
-        // As an H3C reports it: the toolhead's hotend at address 0, the docks at 1..8. Docks 2 and 5 are empty.
+        // An H3C with the hotend of address 0 on the toolhead and none at addresses 2 and 5.
         std::vector<Hotend> hotends;
-        for (int dock : {1, 3, 4, 6, 7, 8})
-            hotends.push_back({false, dock, dock});
+        for (int addr : {1, 3, 4, 6, 7, 8})
+            hotends.push_back({false, addr, addr});
         hotends.push_back({true, 0, 0});
         const std::vector<int> placed = MultiNozzleUtils::place_rack_hotends(hotends, 9);
         CHECK(placed == std::vector<int>{6, 0, -1, 1, 2, -1, 3, 4, 5});
@@ -327,8 +327,8 @@ TEST_CASE("A hotend pulled from its dock is left out of the synced rack", "[Mult
 {
     using Hotend = MultiNozzleUtils::ReportedRackHotend;
 
-    // An H3C's nozzle report with the 0.2 hotend (id 24, dock 8) pulled out: it is still listed, with
-    // status 1 like the TPU hotend in dock 7, but its bit in "exist" is clear.
+    // An H3C's nozzle report with the 0.2 hotend (id 24, dock 9) pulled out: it is still listed, with
+    // status 1 like the TPU hotend in dock 8, but its bit in "exist" is clear.
     const nlohmann::json report = nlohmann::json::parse(R"({"exist":1099528339456,"hc":511,"info":[
         {"id":16,"addr_id":0,"diameter":0.4,"type":"HS01","stat":160},
         {"id":17,"addr_id":1,"diameter":0.6,"type":"HH01","stat":160},
