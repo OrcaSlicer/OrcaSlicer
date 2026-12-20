@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Elegoo Centauri 2",
-	"model_id": "Elegoo-C2",
+	"model_id": "elegoo-elegoo-centauri-2",
 	"nozzle_diameter": "0.4;0.2;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Elegoo",

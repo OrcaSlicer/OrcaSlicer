@@ -18,6 +18,7 @@
 
 #include "RecenterDialog.hpp"
 #include "CalibUtils.hpp"
+#include <algorithm>
 #include <boost/algorithm/string/replace.hpp>
 #include <cstddef>
 #include <ctime>
@@ -1125,6 +1126,7 @@ void PrintingTaskPanel::reset_printing_value()
 {
     this->set_thumbnail_img(m_thumbnail_placeholder.bmp(), m_thumbnail_placeholder.name());
     this->set_plate_index(-1);
+    update_end_time(NA_STR);
 }
 
 void PrintingTaskPanel::enable_partskip_button(MachineObject* obj, bool enable)
@@ -1237,7 +1239,17 @@ void PrintingTaskPanel::update_left_time(wxString time)
     m_staticText_progress_left->SetLabelText(time);
 }
 
-void PrintingTaskPanel::update_left_time(int mc_left_time)
+void PrintingTaskPanel::update_end_time(const wxString& text)
+{
+    // The text changes length ("14:30", "14:30 +1", "Almost complete"), so only touch the label when it
+    // really changed and let its parent re-layout to make room for it.
+    if (m_staticText_progress_end->GetLabelText() != text) {
+        m_staticText_progress_end->SetLabelText(text);
+        m_staticText_progress_end->GetParent()->Layout();
+    }
+}
+
+void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_finished)
 {
     // update gcode progress
     std::string left_time;
@@ -1257,16 +1269,20 @@ void PrintingTaskPanel::update_left_time(int mc_left_time)
     std::string end_time;
     wxString    end_time_text = NA_STR;
     try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time);
+        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
     } catch (...) {
         ;
     }
-    if (!end_time.empty())
+    if (is_printing_finished)
+        end_time_text = _L("Finished");
+    else if (mc_left_time <= 0)
+        end_time_text = _L("Almost complete");
+    else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);
     else
         end_time_text = NA_STR;
 
-    m_staticText_progress_end->SetLabelText(end_time_text);
+    update_end_time(end_time_text);
 
 }
 
@@ -1467,6 +1483,13 @@ StatusBasePanel::StatusBasePanel(wxWindow *parent, wxWindowID id, const wxPoint 
 
 StatusBasePanel::~StatusBasePanel()
 {
+    // First: destroying this window sends it a last wxEVT_SHOW, which must not reach the custom camera view deleted below.
+    Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_device_page)
+        m_device_page->Unbind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (m_top_window)
+        m_top_window->Unbind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+
     delete m_media_play_ctrl;
 
     if (m_custom_camera_view) {
@@ -1631,6 +1654,14 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
     if (const std::string url = CameraPopup::custom_source_url(); !url.empty())
         apply_custom_camera_source(url);
 
+    // As MediaPlayCtrl does for the printer's own stream: hiding this panel or the Device tab unloads the custom page.
+    Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    if (wxWindow* parent = GetParent(); parent != nullptr && (m_device_page = parent->GetParent()) != nullptr)
+        m_device_page->Bind(wxEVT_SHOW, &StatusBasePanel::on_custom_camera_show_hide, this);
+    // Minimizing the window hides no window, so IsShownOnScreen() stays true and only wxEVT_ICONIZE reports it.
+    if ((m_top_window = dynamic_cast<wxTopLevelWindow*>(wxGetTopLevelParent(this))) != nullptr)
+        m_top_window->Bind(wxEVT_ICONIZE, &StatusBasePanel::on_custom_camera_iconize, this);
+
     return sizer;
 }
 
@@ -1649,6 +1680,7 @@ void StatusBasePanel::sync_custom_camera_source(const std::string& url)
 {
     if (!url.empty() != m_custom_camera_applied)
         apply_custom_camera_source(url);
+    refresh_custom_camera_load();
 }
 
 // The custom page is only loaded while it is on screen, so a hidden view pulls no stream.
@@ -1657,11 +1689,44 @@ void StatusBasePanel::show_custom_camera(const std::string& url)
     const bool show = !url.empty();
     if (show)
         m_media_play_ctrl->StopPlayback();
-    m_custom_camera_view->LoadURL(url.empty() ? wxString("about:blank") : wxString::FromUTF8(url));
+    m_custom_camera_live = show && custom_camera_on_screen();
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (m_custom_camera_live ? "page loaded" : show ? "page not loaded while hidden" : "turned off");
+    m_custom_camera_view->LoadURL(m_custom_camera_live ? wxString::FromUTF8(url) : wxString("about:blank"));
     m_custom_camera_view->Show(show);
     m_media_ctrl->Show(!show);
     m_media_play_ctrl->Show(!show);
     Layout();
+}
+
+// Loads the custom page when this panel comes on screen and unloads it when the panel leaves: another tab, another
+// page of the Device tab, or a minimized window.
+void StatusBasePanel::refresh_custom_camera_load()
+{
+    if (!m_custom_camera_applied || !m_custom_camera_view->IsShown())
+        return;
+    const bool live = custom_camera_on_screen();
+    if (live == m_custom_camera_live)
+        return;
+    m_custom_camera_live = live;
+    BOOST_LOG_TRIVIAL(info) << "custom camera: " << (live ? "page loaded, panel on screen" : "page unloaded, panel hidden or window minimized");
+    m_custom_camera_view->LoadURL(live ? wxString::FromUTF8(CameraPopup::custom_source_url()) : wxString("about:blank"));
+}
+
+void StatusBasePanel::on_custom_camera_show_hide(wxShowEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+void StatusBasePanel::on_custom_camera_iconize(wxIconizeEvent& event)
+{
+    event.Skip();
+    refresh_custom_camera_load();
+}
+
+bool StatusBasePanel::custom_camera_on_screen() const
+{
+    return IsShownOnScreen() && !(m_top_window != nullptr && m_top_window->IsIconized());
 }
 
 void StatusBasePanel::on_camera_switch_toggled(wxMouseEvent& event)
@@ -3293,7 +3358,8 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support current temp for chamber
-    if (obj->get_printer_series() == PrinterSeries::SERIES_X1)
+    DevConfig* config = obj->GetConfig();
+    if (obj->get_printer_series() == PrinterSeries::SERIES_X1 || config->SupportChamberTempDisplayExplicit())
     {
         m_tempCtrl_chamber->SetCurrTemp(obj->chamber_temp);
     }
@@ -3303,7 +3369,6 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
     }
 
     // support edit chamber temp
-    DevConfig* config = obj->GetConfig();
     if (config->SupportChamberEdit())
     {
         m_tempCtrl_chamber->SetReadOnly(false);
@@ -3549,12 +3614,13 @@ void StatusPanel::update_ams(MachineObject *obj)
     }
 
     std::vector<AMSinfo> ext_info;
-    ext_info.clear();
-    for (auto slot : obj->vt_slot) {
-        AMSinfo info;
-        info.parse_ext_info(obj, slot);
-        if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
-        ext_info.push_back(info);
+    if (obj->GetConfig()->SupportExternalSpool()) {
+        for (auto slot : obj->vt_slot) {
+            AMSinfo info;
+            info.parse_ext_info(obj, slot);
+            if (ams_mode == AMSModel::AMS_LITE) info.ext_type = AMSModelOriginType::LITE_EXT;
+            ext_info.push_back(info);
+        }
     }
 
     // must select a current can
@@ -3638,20 +3704,28 @@ void StatusPanel::update_ams(MachineObject *obj)
                 int         tray_id_int = atoi(tray_id.c_str());
                 // new protocol
                 if (ams_id_int < 128) {
-                    if (ams_it->second->IsAmsLiteMixed()) {
-                        // Mixed AMS-Lite (A2L / N9) RFID-reading bits occupy positions 24..27.
-                        if ((obj->tray_reading_bits & (1 << (AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int))) != 0) {
+                    if (ams_it->second->IsRackAms()) {
+                        // Rack AMS (H3C): reading bit 28+slot / 37+slot, as Bambu Studio DevAms::GetTrayId.
+                        const int bit = ams_it->second->GetTrayId(tray_id_int);
+                        if (bit >= 0 && bit < 64 && (obj->tray_reading_bits & (1LL << bit)) != 0) {
                             m_ams_control->PlayRridLoading(ams_id, tray_id);
                         } else {
                             m_ams_control->StopRridLoading(ams_id, tray_id);
                         }
-                    } else if ((obj->tray_reading_bits & (1 << (ams_id_int * 4 + tray_id_int))) != 0) {
+                    } else if (ams_it->second->IsAmsLiteMixed()) {
+                        // Mixed AMS-Lite (A2L / N9) RFID-reading bits occupy positions 24..27.
+                        if ((obj->tray_reading_bits & (1LL << (AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int))) != 0) {
+                            m_ams_control->PlayRridLoading(ams_id, tray_id);
+                        } else {
+                            m_ams_control->StopRridLoading(ams_id, tray_id);
+                        }
+                    } else if ((obj->tray_reading_bits & (1LL << (ams_id_int * 4 + tray_id_int))) != 0) {
                         m_ams_control->PlayRridLoading(ams_id, tray_id);
                     } else {
                         m_ams_control->StopRridLoading(ams_id, tray_id);
                     }
                 } else {
-                    int check_flag = (1 << (16 + ams_id_int - 128));
+                    long long check_flag = (1LL << (16 + ams_id_int - 128));
                     if ((obj->tray_reading_bits & check_flag) != 0) {
                         m_ams_control->PlayRridLoading(ams_id, tray_id);
                     } else {
@@ -3928,6 +4002,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             m_project_task_panel->update_stage_value_with_machine(prepare_text, 0, obj);
             m_project_task_panel->update_progress_percent(NA_STR, wxEmptyString);
             m_project_task_panel->update_left_time(NA_STR);
+            m_project_task_panel->update_end_time(NA_STR);
             m_project_task_panel->update_layers_num(true, wxString::Format(_L("Layer: %s"), NA_STR));
             m_project_task_panel->update_subtask_name(wxString::Format("%s", GUI::from_u8(obj->subtask_name)));
 
@@ -3947,7 +4022,7 @@ void StatusPanel::update_subtask(MachineObject *obj)
             }
             m_project_task_panel->enable_partskip_button(obj, true);
             // update printing stage
-            m_project_task_panel->update_left_time(obj->mc_left_time);
+            m_project_task_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 m_project_task_panel->update_stage_value_with_machine(obj->get_curr_stage(), obj->subtask_->task_progress, obj);
                 m_project_task_panel->update_progress_percent(wxString::Format("%d", obj->subtask_->task_progress), "%");
@@ -4476,15 +4551,9 @@ void StatusPanel::on_ams_load_curr()
         if (curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) == 0 ||
             curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) == 0)
         {
-            int vt_slot_idx = 0;
-            if (curr_ams_id.compare(std::to_string(VIRTUAL_TRAY_DEPUTY_ID)) == 0)
-            {
-                vt_slot_idx = 1;
-            }
-
             int old_temp = -1;
             int new_temp = -1;
-            DevAmsTray* curr_tray = &obj->vt_slot[vt_slot_idx];
+            DevAmsTray* curr_tray = obj->get_vt_slot(curr_ams_id); // by id: deputy may be absent
 
             if (!curr_tray) return;
 
@@ -4772,7 +4841,9 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
 
         m_filament_setting_dlg->ams_id = ams_id;
         m_filament_setting_dlg->slot_id  = slot_id;
-        int nozzle_index = ams_id == VIRTUAL_TRAY_MAIN_ID ? 0 : 1;
+        // look the virtual slot up by id (main, deputy or an extra virtual slot); fall back to main
+        const DevAmsTray* vt_tray_ptr = obj->get_vt_slot(std::to_string(ams_id));
+        const DevAmsTray& vt_tray     = vt_tray_ptr ? *vt_tray_ptr : obj->vt_slot[0];
 
         try {
             std::string sn_number;
@@ -4781,16 +4852,16 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
             std::string temp_min;
             wxString k_val;
             wxString n_val;
-            k_val                                   = wxString::Format("%.3f", obj->vt_slot[nozzle_index].k);
-            n_val                                   = wxString::Format("%.3f", obj->vt_slot[nozzle_index].n);
-            wxColor color                           = DevAmsTray::decode_color(obj->vt_slot[nozzle_index].color);
-            m_filament_setting_dlg->ams_filament_id = obj->vt_slot[nozzle_index].setting_id;
+            k_val                                   = wxString::Format("%.3f", vt_tray.k);
+            n_val                                   = wxString::Format("%.3f", vt_tray.n);
+            wxColor color                           = DevAmsTray::decode_color(vt_tray.color);
+            m_filament_setting_dlg->ams_filament_id = vt_tray.setting_id;
 
             std::vector<wxColour> cols;
-            for (auto col : obj->vt_slot[nozzle_index].cols) {
+            for (auto col : vt_tray.cols) {
                 cols.push_back(DevAmsTray::decode_color(col));
             }
-            m_filament_setting_dlg->set_ctype(obj->vt_slot[nozzle_index].ctype);
+            m_filament_setting_dlg->set_ctype(vt_tray.ctype);
 
             if (m_filament_setting_dlg->ams_filament_id.empty()) {
                 m_filament_setting_dlg->set_empty_color(color);
@@ -4800,12 +4871,12 @@ void StatusPanel::on_ext_spool_edit(wxCommandEvent &event)
                 m_filament_setting_dlg->set_colors(cols);
             }
 
-            m_filament_setting_dlg->m_is_third = !DevFilaSystem::IsBBL_Filament(obj->vt_slot[nozzle_index].tag_uid);
+            m_filament_setting_dlg->m_is_third = !DevFilaSystem::IsBBL_Filament(vt_tray.tag_uid);
             if (!m_filament_setting_dlg->m_is_third) {
-                sn_number = obj->vt_slot[nozzle_index].uuid;
-                filament  = obj->vt_slot[nozzle_index].sub_brands;
-                temp_max  = obj->vt_slot[nozzle_index].nozzle_temp_max;
-                temp_min  = obj->vt_slot[nozzle_index].nozzle_temp_min;
+                sn_number = vt_tray.uuid;
+                filament  = vt_tray.sub_brands;
+                temp_max  = vt_tray.nozzle_temp_max;
+                temp_min  = vt_tray.nozzle_temp_min;
             }
 
             m_filament_setting_dlg->Move(wxPoint(current_position_x,current_position_y));
@@ -4987,11 +5058,14 @@ void StatusPanel::on_switch_speed(wxCommandEvent &event)
 #endif
     popUp->SetBackgroundColour(StateColor::darkModeColorFor(0xeeeeee));
     StepCtrl *step = new StepCtrl(popUp, wxID_ANY);
+    step->SetBackgroundColor(StateColor::darkModeColorFor(0xFFFFFF));
+    step->SetBorderWidth(2);
+    step->SetBorderColor(StateColor::darkModeColorFor(wxColour("#009688")));
     wxSizer *sizer = new wxBoxSizer(wxHORIZONTAL);
     sizer->Add(step, 1, wxEXPAND, 0);
     popUp->SetSizer(sizer);
     auto em = em_unit(this);
-    popUp->SetSize(em * 36, em * 8);
+    popUp->SetSize(em * 36, em * 10);
     step->SetHint(_L("This only takes effect during printing"));
     step->AppendItem(_L("Silent"), "");
     step->AppendItem(_L_CONTEXT("Standard", "Mode"), "");

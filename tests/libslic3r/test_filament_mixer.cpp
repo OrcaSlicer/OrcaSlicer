@@ -168,6 +168,25 @@ TEST_CASE("check_mixed_filament_type_consistency flags mismatched component type
     REQUIRE(bad == std::vector<size_t>{2});
 }
 
+TEST_CASE("check_mixed_filament_diameter_consistency flags components given different nozzle sizes", "[FilamentMixer]")
+{
+    const std::vector<unsigned char> is_mixed  = {0, 0, 1};
+    const std::vector<std::string>   comp_strs = {"", "", "1,2"};
+
+    SECTION("Components that share a size") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"0.6", "0.6", ""}).empty());
+    }
+    SECTION("Components of different sizes") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"0.6", "0.4", ""}) == std::vector<size_t>{2});
+    }
+    SECTION("An unsized component beside a sized one") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"0.6", "", ""}) == std::vector<size_t>{2});
+    }
+    SECTION("No component sized") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"", "", ""}).empty());
+    }
+}
+
 TEST_CASE("a support-flagged component reads as its own filament type for the consistency check", "[FilamentMixer]")
 {
     // The sidebar derives each component's type through DynamicPrintConfig::get_filament_type,
