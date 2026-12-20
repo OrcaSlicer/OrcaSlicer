@@ -259,6 +259,12 @@ public:
 protected:
     void create_selection_panel(wxWindow* parent);
     void create_filament_list_panel(wxWindow* parent);
+    // One slot row (radio button, check box, filament combo box) added to a slot list. The calibration templates
+    // have 4 objects per extruder: rows 0-3 use model_index_base + row, later rows take a free object when the
+    // calibration starts (get_index_by_tray_id).
+    FilamentComboBox* add_filament_combobox_row(wxWindow* row_parent, wxSizer* rows_sizer, FilamentComboBoxList& list, int model_index_base);
+    // Adds rows until the list holds slot_count, for a unit that reports more slots than the list has.
+    void ensure_filament_combobox_rows(wxWindow* row_parent, wxSizer* rows_sizer, FilamentComboBoxList& list, int model_index_base, int slot_count);
     wxBoxSizer* create_ams_items_sizer(MachineObject* obj, wxPanel* ams_preview_panel, std::vector<AMSPreview*> &ams_preview_list, std::vector<AMSinfo> &ams_info, int nozzle_id);
 
     void init_selection_values();
@@ -364,6 +370,7 @@ protected:
 
     ScalableButton*      m_ams_sync_button;
     FilamentComboBoxList m_filament_comboBox_list;
+    wxFlexGridSizer*     m_filament_fgSizer{nullptr};
 
 
     std::vector<AMSPreview*> m_ams_preview_list;
