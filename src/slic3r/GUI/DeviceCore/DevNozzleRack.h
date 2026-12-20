@@ -48,7 +48,7 @@ public:
         RACK_POS_END,
     };
 
-    // H3C_DATA_LAYER: rack type from holder.info2 bits 1-4 (Bambu Studio DevNozzleRack.h)
+    // Rack type from holder.info2 bits 1-4 (Bambu Studio DevNozzleRack.h)
     enum RackType : int
     {
         RackType_Unknown = -1,
@@ -83,7 +83,6 @@ public:
     RackStatus  GetStatus() const { return m_status; }
     RackCaliStatus GetCaliStatus() const { return m_cali_status;}
 
-    // H3C_DATA_LAYER
     RackType GetRackType() const { return m_rack_type; }
     int      GetTotalRackNozzleCount() const; // 6 for A/B rack, one per external spool for a direct-connected rack
 
@@ -144,7 +143,7 @@ private:
     RackPos m_position = RACK_POS_UNKNOWN;
     RackStatus m_status = RACK_STATUS_UNKNOWN;
     RackCaliStatus m_cali_status = Rack_CALI_UNKNOWN;
-    RackType m_rack_type = RackType_Unknown; // H3C_DATA_LAYER
+    RackType m_rack_type = RackType_Unknown;
 
     std::map<int, DevNozzle> m_rack_nozzles; // Map of nozzle ID to DevNozzle objects
     std::map<int, DevFirmwareVersionInfo> m_rack_nozzles_firmware;
