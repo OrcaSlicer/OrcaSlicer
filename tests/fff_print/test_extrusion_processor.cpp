@@ -156,44 +156,6 @@ std::vector<double> outer_wall_feed_rates(const std::string& gcode, KeepLine kee
     return feed_rates;
 }
 
-std::vector<double> bridge_center_feed_rates(const std::string& gcode)
-{
-    struct BridgeMove { double start_x, end_x, speed; };
-    std::vector<BridgeMove> bridge_moves;
-    bool bridge = false;
-    GCodeReader parser;
-    parser.parse_buffer(gcode, [&bridge_moves, &bridge](GCodeReader& self, const GCodeReader::GCodeLine& line) {
-        const std::string_view comment = line.comment();
-        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
-            bridge = comment.find("Bridge") != std::string_view::npos && comment.find("Internal Bridge") == std::string_view::npos;
-
-        const double start_x = self.x();
-        const double end_x   = line.new_X(self);
-        if (bridge && line.extruding(self) && std::abs(line.new_Z(self) - 5.2) < 0.01 &&
-            std::abs(end_x - start_x) > 1.0)
-            bridge_moves.push_back({start_x, end_x, line.new_F(self) / MM_PER_MIN});
-    });
-
-    if (bridge_moves.empty())
-        return {};
-
-    double min_x = std::numeric_limits<double>::max();
-    double max_x = std::numeric_limits<double>::lowest();
-    for (const BridgeMove& move : bridge_moves) {
-        min_x = std::min({min_x, move.start_x, move.end_x});
-        max_x = std::max({max_x, move.start_x, move.end_x});
-    }
-
-    const double center_margin = 0.25 * (max_x - min_x);
-    std::vector<double> feed_rates;
-    for (const BridgeMove& move : bridge_moves) {
-        const double mid_x = 0.5 * (move.start_x + move.end_x);
-        if (mid_x > min_x + center_margin && mid_x < max_x - center_margin)
-            feed_rates.push_back(move.speed);
-    }
-    return feed_rates;
-}
-
 // Feed rates in mm/min of every extrusion printed as `feature`, matched by the whole feature name so that
 // "Bridge" leaves out "Internal Bridge".
 std::vector<double> feature_feed_rates(const std::string& gcode, std::string_view feature)
@@ -4047,17 +4009,21 @@ TEST_CASE("Curled walls are estimated only when overhang speed and the slowdown 
     CHECK(has_curled_lines(*cage.object) == estimated);
 }
 
-TEST_CASE("Bridge infill keeps bridge speed with curled perimeter slowdown", "[ExtrusionProcessor][Regression]")
+// A bridge line is not an overhang, so the overhang speeds leave it alone, also where it passes beside an edge of the
+// layer below. They are all slower than the bridge here, so that any reading of such an edge shows.
+TEST_CASE("Bridge infill prints at the bridge speed along its whole length", "[ExtrusionProcessor][Regression]")
 {
+    const bool curled = GENERATE(false, true);
+    CAPTURE(curled);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         {"initial_layer_print_height", "0.2"},
         {"layer_height", "0.2"},
         {"enable_overhang_speed", "1"},
-        {"slowdown_for_curled_perimeters", "1"},
-        {"overhang_1_4_speed", "0"},
-        {"overhang_2_4_speed", "50"},
-        {"overhang_3_4_speed", "30"},
+        {"slowdown_for_curled_perimeters", curled},
+        {"overhang_1_4_speed", "30"},
+        {"overhang_2_4_speed", "20"},
+        {"overhang_3_4_speed", "15"},
         {"overhang_4_4_speed", "10"},
         {"bridge_speed", "45"},
         {"filament_max_volumetric_speed", "1000"},
@@ -4065,11 +4031,25 @@ TEST_CASE("Bridge infill keeps bridge speed with curled perimeter slowdown", "[E
         {"slow_down_layers", "0"},
     });
 
-    const std::vector<double> feed_rates = bridge_center_feed_rates(slice({TestMesh::bridge}, config));
+    // A slab on two blocks, with a round post under the middle of it. The lines that graze the post are partly supported
+    // there, between ends that rest on the blocks.
+    TriangleMesh mesh = make_cube(30., 20., 1.);
+    mesh.translate(0.f, 0.f, 4.f);
+    for (const float x : {0.f, 24.f}) {
+        TriangleMesh block = make_cube(6., 20., 4.);
+        block.translate(x, 0.f, 0.f);
+        mesh.merge(block);
+    }
+    TriangleMesh post = make_cylinder(3., 4.);
+    post.translate(15.f, 10.f, 0.f);
+    mesh.merge(post);
 
+    const std::vector<double> feed_rates = feature_feed_rates(slice({mesh}, config), "Bridge");
+
+    info_feed_rates("Bridge", feed_rates);
     REQUIRE_FALSE(feed_rates.empty());
     for (const double feed_rate : feed_rates)
-        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(45.0, 0.5));
+        CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(45.0, 0.5));
 }
 
 // Overhang speed-ups are for walls. Bridges and fully unsupported overhang walls keep the bridge speed, also with the
