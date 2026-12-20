@@ -24,7 +24,7 @@ class PresetCollection;
 // For non-CFS K-series boards or when the WS query fails, falls back to the base
 // MoonrakerPrinterAgent behaviour.
 
-class CrealityPrintAgent final : public MoonrakerPrinterAgent
+class CrealityPrintAgent : public MoonrakerPrinterAgent
 {
 public:
     struct CFSSlot

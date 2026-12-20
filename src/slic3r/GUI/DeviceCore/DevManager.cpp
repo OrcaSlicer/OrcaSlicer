@@ -567,10 +567,10 @@ namespace Slic3r
         // so leave their existing model unchanged when none is provided.
         if (!machine.printer_type.empty())
             obj->printer_type = _parse_printer_type(machine.printer_type);
-        if (!machine.model_code.empty())
-            obj->model_code = machine.model_code;
         else if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
             obj->printer_type = _parse_printer_type("C11");
+        if (!machine.model_code.empty())
+            obj->model_code = machine.model_code;
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
         obj->bind_sec_link = "secure";

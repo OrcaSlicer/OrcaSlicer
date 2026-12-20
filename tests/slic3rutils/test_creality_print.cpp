@@ -41,6 +41,8 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "slic3r/Utils/CrealityPrint.hpp"
+#include "slic3r/Utils/CrealityPrintAgent.hpp"
+#include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "test_utils.hpp"
@@ -696,6 +698,44 @@ TEST_CASE("Starting a print asks once for a file list in a format this host does
     CHECK(upload_and_print(*host, error));
     CHECK(error.empty());
     CHECK(file_list_queries(printer) == 1);
+}
+
+class UploadAgent : public CrealityPrintAgent
+{
+public:
+    using CrealityPrintAgent::CrealityPrintAgent;
+    using MoonrakerPrinterAgent::device_info;
+};
+
+TEST_CASE("The agent uploads to the printer's bare address, not the base URL, as a Bearer token",
+          "[CrealityPrint][CrealityPrintAgent]")
+{
+    // The base URL names Moonraker's port; an endpoint there would answer, so a URL with nothing
+    // listening proves upload_gcode builds its host from the device IP instead.
+    FakeCrealityPrinter printer(Behavior::Answers, "F012");
+    UploadAgent         agent("");
+    agent.device_info.dev_id     = "192.0.2.10";
+    agent.device_info.dev_ip     = "127.0.0.1:" + printer.port();
+    agent.device_info.api_key    = "secret-key";
+    agent.device_info.base_url   = "http://127.0.0.1:1";
+    agent.device_info.model_code = "F012";
+
+    const ScopedTemporaryFile source(".gcode");
+    std::ofstream(source.string()) << "G28\n";
+    CHECK(agent.upload_gcode(source.path().string(), "part.gcode", "", agent.device_info.base_url, "secret-key",
+                             [](int, int, const std::string&) {}, []() { return false; }));
+
+    const std::vector<HttpRequest> history = printer.http_history();
+    INFO("HTTP requests: " << [&] {
+        std::string listed;
+        for (const HttpRequest& request : history) listed += request.target + " ";
+        return listed;
+    }());
+    const auto info = std::find_if(history.begin(), history.end(), [](const HttpRequest& request) { return request.target == "/info"; });
+    REQUIRE(info != history.end());
+    const auto upload = std::find_if(history.begin(), history.end(), [](const HttpRequest& request) { return request.target == "/upload/part.gcode"; });
+    REQUIRE(upload != history.end());
+    CHECK(upload->authorization == "Bearer secret-key");
 }
 
 TEST_CASE("An upload goes to /upload/<name> on the print host and carries the access code as a Bearer token",
