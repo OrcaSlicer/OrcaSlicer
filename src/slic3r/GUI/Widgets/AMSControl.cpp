@@ -796,6 +796,7 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         single_info.clear();
     }
 
+    // Add the external spools only if the printer provides them.
     std::string preferred_ext_id;
     if (m_ext_info.size() > 1) {
         // Extra external spool holders (e.g. H3C virtual slots 247..255): list every external slot,

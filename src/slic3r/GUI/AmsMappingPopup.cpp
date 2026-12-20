@@ -2050,13 +2050,18 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
         SetMinSize(wxSize(FromDIP(74), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(74), FromDIP(82)));
     }
-    else
+    else if (slots_num == 4)
     {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
-        // Each tray occupies 48 DIP plus a 6 DIP spacer. Keep the four-slot artwork at its native width.
-        const int width = slots_num == 4 ? 230 : slots_num * 54 + 20;
-        SetMinSize(wxSize(FromDIP(width), FromDIP(82)));
-        SetMaxSize(wxSize(FromDIP(width), FromDIP(82)));
+        SetMinSize(wxSize(FromDIP(230), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(230), FromDIP(82)));
+    }
+    else
+    {
+        // other slot counts (e.g. 9-slot AMS-3H, extra external spools): width follows the slot count, as in Bambu Studio
+        ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
+        SetMinSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
     }
 }
 

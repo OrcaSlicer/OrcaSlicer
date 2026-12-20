@@ -709,7 +709,7 @@ TEST_CASE("H3C AMS 3H status preserves all nine tray presence bits", "[H3C][Devi
     CHECK(unit->GetTray("2")->is_exists);
     CHECK(unit->GetTray("8")->is_exists);
     CHECK_FALSE(unit->GetTray("0")->is_exists);
-    CHECK(unit->GetTrayBitIndex(8) == (second_unit ? 45 : 36));
+    CHECK(unit->GetTrayId(8) == (second_unit ? 45 : 36));
     object.vt_slot.emplace_back("248");
     CHECK(object.contains_tray("248", "0"));
     CHECK(object.get_tray("248", "0").id == "248");
