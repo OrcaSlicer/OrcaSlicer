@@ -228,6 +228,9 @@ public:
     // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
 
+    // the rack's own AMS: a rack AMS whose "info" reports extruder 0xE with no filament switch installed
+    bool  IsRackConnected() const { return m_rack_connected; }
+
     // slots
     int   GetSlotCount() const;
     // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
@@ -273,6 +276,28 @@ public:
 
     bool AmsIsDrying();
 
+    // per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
+    struct DevAmsZone
+    {
+        int zone_id = -1;
+        std::set<int> zone_slots;
+        float current_temperature = INVALID_AMS_TEMPERATURE;
+        int humidity_level = -1;   // 0-5, larger means drier
+        int humidity_percent = -1; // 0-100, -1 invalid
+        int left_dry_time = 0;     // minutes
+        std::optional<DryStatus> dry_status;
+        std::optional<DrySubStatus> dry_sub_status;
+        std::optional<DryFanStatus> dry_fan1_status;
+        std::optional<DryFanStatus> dry_fan2_status;
+        std::optional<std::vector<CannotDryReason>> dry_cannot_reasons;
+        std::optional<DrySettings> dry_settings;
+        std::string info;
+        bool SupportDrying() const { return zone_slots.size() == 2; } // Studio: a dryer zone holds two slots
+    };
+    const std::map<int, DevAmsZone>& GetZones() const { return m_zones; }
+    const DevAmsZone* FindZoneBySlot(int slot_id) const;
+    const DevAmsZone* FindEnvZone() const; // the first non-drying zone (the ambient sensor)
+
 private:
     AmsType       m_ams_type = AmsType::AMS;
     std::string   m_ams_id;
@@ -285,6 +310,7 @@ private:
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
     bool          m_exist = false;
+    bool          m_rack_connected = false; // see IsRackConnected()
 
     // slots and trays
     std::map<std::string, DevAmsTray*> m_trays;//id -> DevAmsTray*
@@ -302,6 +328,8 @@ private:
     std::optional<DryFanStatus> m_dry_fan2_status;
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
+
+    std::map<int, DevAmsZone> m_zones;
 };
 
 /**
