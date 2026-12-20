@@ -647,17 +647,17 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
 
                             if (type_id < 4)
                             {
-                            else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
-                            {
-                                // Rack AMS: AMS-3H exist flag at bit 13, AMS-3P at bit 14 (Bambu Studio DevAms::IsExist).
-                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, type_id == DevAms::ZMULTI_A ? 13 : 14);
-                            }
                                 curr_ams->m_exist = (obj->ams_exist_bits & (1LL << ams_id_int)) != 0 ? true : false;
                             }
                             else if (type_id == DevAms::AMS_LITE_MIXED)
                             {
                                 // Mixed AMS-Lite (A2L / N9) exist flag lives at bit 12.
                                 curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, 12);
+                            }
+                            else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
+                            {
+                                // Rack AMS: AMS-3H exist flag at bit 13, AMS-3P at bit 14 (Bambu Studio DevAms::IsExist).
+                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, type_id == DevAms::ZMULTI_A ? 13 : 14);
                             }
                             else
                             {
