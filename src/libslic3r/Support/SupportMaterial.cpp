@@ -45,9 +45,6 @@
 #include <utility>
 #include <tuple>
 #include <cstring>
-#if defined(__ARM_NEON) || defined(__aarch64__)
-#include <arm_neon.h>
-#endif
 
 #include "SupportGridInternal.hpp"
 
@@ -1241,37 +1238,6 @@ namespace SupportGridInternal {
         const unsigned char *src = trimming.data();
         unsigned char       *hbuf = horiz.data();
         unsigned char       *dst = dilated.data();
-#if defined(__ARM_NEON) || defined(__aarch64__)
-        const uint8x16_t v_one = vdupq_n_u8(1);
-        for (int r = 0; r < H; ++ r) {
-            const unsigned char *row = src + r * W;
-            unsigned char       *hrow = hbuf + r * W;
-            int c = 1;
-            for (; c + 16 <= W - 1; c += 16) {
-                uint8x16_t a = vminq_u8(vld1q_u8(row + c - 1), v_one);
-                uint8x16_t b = vminq_u8(vld1q_u8(row + c    ), v_one);
-                uint8x16_t d = vminq_u8(vld1q_u8(row + c + 1), v_one);
-                vst1q_u8(hrow + c, vandq_u8(vandq_u8(a, b), d));
-            }
-            for (; c + 1 < W; ++ c)
-                hrow[c] = (row[c - 1] != 0 && row[c] != 0 && row[c + 1] != 0) ? 1 : 0;
-        }
-        for (int r = 1; r + 1 < H; ++ r) {
-            const unsigned char *hm = hbuf + (r - 1) * W;
-            const unsigned char *hc = hbuf + r * W;
-            const unsigned char *hp = hbuf + (r + 1) * W;
-            unsigned char       *drow = dst + r * W;
-            int c = 1;
-            for (; c + 16 <= W - 1; c += 16) {
-                uint8x16_t a = vld1q_u8(hm + c);
-                uint8x16_t b = vld1q_u8(hc + c);
-                uint8x16_t d = vld1q_u8(hp + c);
-                vst1q_u8(drow + c, vandq_u8(vandq_u8(a, b), d));
-            }
-            for (; c + 1 < W; ++ c)
-                drow[c] = hm[c] & hc[c] & hp[c];
-        }
-#else
         for (int r = 0; r < H; ++ r) {
             const unsigned char *row = src + r * W;
             unsigned char       *hrow = hbuf + r * W;
@@ -1286,7 +1252,6 @@ namespace SupportGridInternal {
             for (int c = 1; c + 1 < W; ++ c)
                 drow[c] = hm[c] & hc[c] & hp[c];
         }
-#endif
         return dilated;
     }
 
