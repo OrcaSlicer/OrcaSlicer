@@ -11007,7 +11007,8 @@ void GLCanvas3D::_render_plate_switcher()
     const unsigned version = plater->plate_toolbar_image_version();
     if (m_plate_switcher_version != version || m_plate_switcher_items.size() != size_t(plate_count)) {
         // Only the current plate is edited here; the others are redrawn when their thumbnails go invalid.
-        for (int i = 0; i < plate_count && !plater->is_gcode_3mf(); ++i)
+        // Not while a project loads: the scene is incomplete, and load_project() invalidates them all at its end.
+        for (int i = 0; i < plate_count && !plater->is_gcode_3mf() && !plater->is_loading_project(); ++i)
             plater->update_plate_thumbnails(i, i == plate_list.get_curr_plate_index());
         m_plate_switcher_items.clear();
         for (int i = 0; i < plate_count; ++i) {
