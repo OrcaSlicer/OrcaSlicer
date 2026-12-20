@@ -1529,7 +1529,7 @@ TEST_CASE("the preferences table names each key once, with a kind and a tab", "[
     CHECK(env_map->fallback == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
     const std::pair<std::string, std::string> disabled{SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED, "Disabled"};
     CHECK(env_map->choices.front() == disabled);
-    const std::pair<std::string, std::string> shipped{"envmap1.jpg", "envmap1"};
+    const std::pair<std::string, std::string> shipped{"Studio A Light.jpg", "Studio A Light"};
     CHECK(std::count(env_map->choices.begin(), env_map->choices.end(), shipped) == 1);
     // The checking function refuses the Python scripts' setting as a key the table lacks.
     const std::optional<Refusal> python_refused = check_preferences(preferences(), {{"python_scripts_unrestricted", true}});

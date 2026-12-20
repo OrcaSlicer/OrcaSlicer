@@ -16,8 +16,9 @@ enabled there, and never under the studio lighting of the Design tab.
 The whole feature has one global preference, `SETTING_OPENGL_REALISTIC_ENV_MAP` (`opengl_realistic_env_map`), in
 the application configuration's `app` section. Its value is either `"disable"` (`SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED`,
 the default when nothing is stored) or the file name of an environment map. In Preferences > Graphics > Realistic
-View it is the single “Environment map” drop-down: “Disabled” first, then the maps. The row is disabled while
-Phong shading is off, since the shader cannot show the map without it. A change is applied at once to the current
+View it is the single “Environment map” drop-down: “Disabled” first, then the maps. Each map's entry in the list
+shows its image, so the maps can be told apart before one is chosen; the closed control shows the name only.
+The row is disabled while Phong shading is off, since the shader cannot show the map without it. A change is applied at once to the current
 canvas through `Ops::apply_preference()`; the key is also in `Ops::canvas_preferences()`, so a write through
 `set_preferences()` redraws the view too.
 
@@ -26,9 +27,18 @@ extension in any case, directly in two folders: first the maps shipped in `resou
 user's own in `data_dir()/env_maps`, each sorted by file name. The user's folder exists because the resources are
 read-only in an AppImage, a Flatpak or a signed macOS bundle, and an update replaces them. The app creates it empty
 at startup; a failure to is only logged, as nothing else needs the folder. A user's map with the file name of a
-shipped one takes its place in the list. Each map is stored by file name and shown without its extension. The list
-is built with the preference table once per run, so an image added to the folder appears after the app restarts.
-No other extensions are offered.
+shipped one takes its place in the list. Each map is stored by file name and shown without its extension, so a
+shipped map's file is named as the list shows it: Studio A, B and C, each in a Light and a Dark version. A Light
+studio has a bright floor and a Dark one a dark floor, which the surfaces facing down reflect.
+The list is built with the preference table once per run, so an image added to the folder appears after the app
+restarts. No other extensions are offered.
+
+The list's images are made by `PreferencesDialog::update_env_map_thumbnails()`: each file is decoded with
+`wxImage`, its alpha dropped as the shader drops it, and scaled to 40 DIP high and twice that wide, the shape of an
+equirectangular map, with a gray frame that sets it off a light and a dark list alike. The dialog is built anew
+each time it opens, so the scaled images are kept for the rest of the run, by file and pixel size. They are made
+again at the new size when the dialog's DPI changes. A file `wxImage` cannot read has no image in the list, and no
+error is shown for it there.
 
 A stored file name that is no longer in the folder resolves to the first map, as the Preferences drop-down also
 shows (it selects the entry after “Disabled”). If there are no maps at all, the stored file cannot be loaded

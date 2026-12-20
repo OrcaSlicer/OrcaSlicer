@@ -168,6 +168,8 @@ public:
     void preference_changed(const std::string &key);
     // Enables the environment map choice as Phong shading is on.
     void update_env_map_rows();
+    // Shows each environment map's image in its entry of the drop-down list, at the dialog's scale.
+    void update_env_map_thumbnails();
     void create_sync_page();
     wxBoxSizer* create_debug_page();
 
