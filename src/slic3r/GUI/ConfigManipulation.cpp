@@ -837,7 +837,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     // The custom point options are only relevant when seam position is "Center/custom point".
     bool is_custom_seam = have_perimeters && config->opt_enum<SeamPosition>("seam_position") == spCustom;
-    for (auto el : { "seam_position_x", "seam_position_y", "seam_position_ref", "seam_position_align" })
+    for (auto el : { "seam_position_x", "seam_position_y", "seam_position_side", "seam_position_align" })
         toggle_line(el, is_custom_seam);
 
     bool have_infill = config->option<ConfigOptionPercent>("sparse_infill_density")->value > 0;

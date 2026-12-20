@@ -2366,7 +2366,7 @@ void SeamPlacer::init(const Print &print, std::function<void(void)> throw_if_can
     // For "Center/custom point", the custom point is relative to the object center, which is the
     // PrintObject frame the seam candidate positions are gathered in.
     Vec2f custom_point { float(po->config().seam_position_x.value), float(po->config().seam_position_y.value) };
-    bool  custom_farthest = po->config().seam_position_ref.value == ssFarthest;
+    bool  custom_farthest = po->config().seam_position_side.value == ssFarthest;
     bool  custom_align    = po->config().seam_position_align.value;
     SeamComparator comparator { configured_seam_preference, custom_point, custom_farthest };
 

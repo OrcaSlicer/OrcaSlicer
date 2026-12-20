@@ -1445,7 +1445,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<SeamPosition>,  seam_position))
     ((ConfigOptionFloat,               seam_position_x))
     ((ConfigOptionFloat,               seam_position_y))
-    ((ConfigOptionEnum<SeamSide>, seam_position_ref))
+    ((ConfigOptionEnum<SeamSide>, seam_position_side))
     ((ConfigOptionBool,                seam_position_align))
     ((ConfigOptionBool,                staggered_inner_seams))
     ((ConfigOptionFloat,               slice_closing_radius))

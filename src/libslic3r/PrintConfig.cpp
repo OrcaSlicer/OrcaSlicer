@@ -7512,7 +7512,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionFloat(0));
 
-    def = this->add("seam_position_ref", coEnum);
+    def = this->add("seam_position_side", coEnum);
     def->label = L("Seam side");
     def->category = L("Quality");
     def->tooltip = L("Place the seam at the wall point closest to or farthest from the custom point.");

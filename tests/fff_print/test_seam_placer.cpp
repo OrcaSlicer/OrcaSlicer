@@ -1239,10 +1239,10 @@ TEST_CASE("Center/custom point seam options round-trip through the config", "[Se
     REQUIRE_THAT(config.opt_float("seam_position_x"), Catch::Matchers::WithinAbs(40.0, 1e-9));
     REQUIRE_THAT(config.opt_float("seam_position_y"), Catch::Matchers::WithinAbs(-15.0, 1e-9));
 
-    REQUIRE(config.opt_enum<SeamSide>("seam_position_ref") == ssClosest);
-    config.set_deserialize_strict({ { "seam_position_ref", "farthest" } });
-    REQUIRE(config.opt_enum<SeamSide>("seam_position_ref") == ssFarthest);
-    REQUIRE(config.opt_serialize("seam_position_ref") == "farthest");
+    REQUIRE(config.opt_enum<SeamSide>("seam_position_side") == ssClosest);
+    config.set_deserialize_strict({ { "seam_position_side", "farthest" } });
+    REQUIRE(config.opt_enum<SeamSide>("seam_position_side") == ssFarthest);
+    REQUIRE(config.opt_serialize("seam_position_side") == "farthest");
 
     REQUIRE(config.opt_bool("seam_position_align") == true);
 
@@ -1251,7 +1251,7 @@ TEST_CASE("Center/custom point seam options round-trip through the config", "[Se
     REQUIRE(std::find(opts.begin(), opts.end(), "seam_position")       != opts.end());
     REQUIRE(std::find(opts.begin(), opts.end(), "seam_position_x")     != opts.end());
     REQUIRE(std::find(opts.begin(), opts.end(), "seam_position_y")     != opts.end());
-    REQUIRE(std::find(opts.begin(), opts.end(), "seam_position_ref")   != opts.end());
+    REQUIRE(std::find(opts.begin(), opts.end(), "seam_position_side")  != opts.end());
     REQUIRE(std::find(opts.begin(), opts.end(), "seam_position_align") != opts.end());
 }
 
@@ -1268,7 +1268,7 @@ Vec2d outer_wall_seam_mean(const std::string &target_x, const std::string &targe
         { "seam_position",      "custom"   },
         { "seam_position_x",    target_x   },
         { "seam_position_y",    target_y   },
-        { "seam_position_ref",  reference  },
+        { "seam_position_side", reference  },
         { "wall_loops",         "2"        },
         { "layer_height",       "0.3"      },
         { "initial_layer_print_height", "0.3" },
@@ -1329,6 +1329,42 @@ TEST_CASE("Center/custom point seam follows the custom point", "[SeamPlacer][Cus
     const Vec2d seam_x_plus_far = outer_wall_seam_mean("40", "0", n_far, "farthest");
     REQUIRE(n_far > 5);
     REQUIRE(seam_x_plus.x() - seam_x_plus_far.x() > 8.0);
+}
+
+TEST_CASE("Center/custom point option changes invalidate only G-code export", "[SeamPlacer][CustomPoint][Print]")
+{
+    const auto [key, value] = GENERATE(table<std::string, std::string>({
+        { "seam_position_x",     "40"       },
+        { "seam_position_y",     "-15"      },
+        { "seam_position_side",  "farthest" },
+        { "seam_position_align", "0"        },
+    }));
+    CAPTURE(key);
+    PipelineFixture fixture;
+    fixture.config.set_deserialize_strict({
+        { "seam_position",       "custom"  },
+        { "seam_position_x",     "0"       },
+        { "seam_position_y",     "0"       },
+        { "seam_position_side",  "closest" },
+        { "seam_position_align", "1"       },
+    });
+    fixture.print.apply(fixture.model, fixture.config);
+    // A full export marks every step done, so an invalidated step is visible afterwards.
+    Test::gcode(fixture.print);
+    REQUIRE(fixture.print.objects().size() == 1);
+    const PrintObject *object = fixture.print.objects().front();
+    REQUIRE(fixture.print.is_step_done(psGCodeExport));
+    REQUIRE(object->is_step_done(posSlice));
+    REQUIRE(object->is_step_done(posPerimeters));
+
+    fixture.config.set_deserialize_strict({ { key, value } });
+    fixture.print.apply(fixture.model, fixture.config);
+
+    REQUIRE(fixture.print.objects().size() == 1);
+    REQUIRE(fixture.print.objects().front() == object);
+    CHECK_FALSE(fixture.print.is_step_done(psGCodeExport));
+    CHECK(object->is_step_done(posSlice));
+    CHECK(object->is_step_done(posPerimeters));
 }
 
 TEST_CASE("Precise Seam volume changes invalidate only G-code export", "[SeamPlacer][PreciseSeam][Print]")

@@ -1255,7 +1255,7 @@ static std::vector<std::string> s_Preset_print_options{
     "seam_position",
     "seam_position_x",
     "seam_position_y",
-    "seam_position_ref",
+    "seam_position_side",
     "seam_position_align",
     "staggered_inner_seams",
     "wall_sequence",
