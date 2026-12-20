@@ -1526,8 +1526,9 @@ void ObjectList::paste_volumes_into_list(int obj_idx, const ModelVolumePtrs& vol
     if (volumes.empty())
         return;
 
+    // Not the painted modifiers pasted with their parts: selecting one selects the whole instance in the scene.
     wxDataViewItemArray items = reorder_volumes_and_get_selection(obj_idx, [volumes](const ModelVolume* volume) {
-        return std::find(volumes.begin(), volumes.end(), volume) != volumes.end(); });
+        return !volume->is_painted_modifier() && std::find(volumes.begin(), volumes.end(), volume) != volumes.end(); });
     if (items.size() > 1) {
         m_selection_mode = smVolume;
         m_last_selected_item = wxDataViewItem(nullptr);
@@ -5940,10 +5941,7 @@ bool ObjectList::has_selected_painted_modifier() const
 {
     wxDataViewItemArray sels;
     GetSelections(sels);
-    for (const wxDataViewItem &item : sels)
-        if (is_painted_modifier_item(item))
-            return true;
-    return false;
+    return std::any_of(sels.begin(), sels.end(), [this](const wxDataViewItem &item) { return is_painted_modifier_item(item); });
 }
 
 ModelVolume *ObjectList::add_painted_modifier(int obj_idx, const ModelVolume &host, const TriangleSelector *paint)

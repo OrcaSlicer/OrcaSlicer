@@ -2174,26 +2174,23 @@ void Selection::copy_to_clipboard()
         }
 
         // Copy the ModelVolumes only for the selected GLVolumes of the 1st selected instance.
-        std::set<int> selected_volume_idxs;
+        std::set<const ModelVolume*> selected_volumes;
         for (unsigned int i : m_list) {
             const GLVolume* volume = (*m_volumes)[i];
             if (volume->object_idx() == object.first && volume->instance_idx() == *object.second.begin()) {
                 int volume_idx = volume->volume_idx();
                 if (0 <= volume_idx && volume_idx < (int)src_object->volumes.size())
-                    selected_volume_idxs.insert(volume_idx);
+                    selected_volumes.insert(src_object->volumes[volume_idx]);
                 else
                     assert(false);
             }
         }
-        const auto is_selected = [src_object, &selected_volume_idxs](const ModelVolume *v) {
-            const auto it = std::find(src_object->volumes.begin(), src_object->volumes.end(), v);
-            return it != src_object->volumes.end() && selected_volume_idxs.count(int(it - src_object->volumes.begin())) > 0;
-        };
 
         // In the object list order. A painted modifier has no GLVolume: copy it with the part it is painted on.
         std::map<ObjectID, ObjectID> new_volume_ids;
         for (const ModelVolume* src_volume : src_object->volumes) {
-            if (!is_selected(src_volume) && !(src_volume->is_painted_modifier() && is_selected(src_object->painted_modifier_host(*src_volume))))
+            if (selected_volumes.count(src_volume) == 0 &&
+                !(src_volume->is_painted_modifier() && selected_volumes.count(src_object->painted_modifier_host(*src_volume)) > 0))
                 continue;
             ModelVolume* dst_volume = dst_object->add_volume(*src_volume);
             dst_volume->set_new_unique_id();
