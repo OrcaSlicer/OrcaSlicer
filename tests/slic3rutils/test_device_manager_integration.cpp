@@ -210,14 +210,17 @@ struct ScopedPrinterModelRegistry
     ScopedPrinterModelRegistry& operator=(const ScopedPrinterModelRegistry&) = delete;
 };
 
+// `model` is the list's dev_model_name; a null one leaves the field out.
 std::string machine_list_response(const std::string& provider, const std::string& agent_id,
-                                  std::uint64_t generation, const std::string& name)
+                                  std::uint64_t generation, const std::string& name, const json& model = nullptr)
 {
     json machine;
     machine["dev_id"]      = "integration-device";
     machine["dev_name"]    = name;
     machine["dev_online"]  = true;
     machine["task_status"] = "idle";
+    if (!model.is_null())
+        machine["dev_model_name"] = model;
 
     json response;
     response["provider"]   = provider;
@@ -678,6 +681,69 @@ TEST_CASE("A model that is no longer advertised is no longer reported", "[Device
     REQUIRE(manager.insert_local_device(machine, "lan", "free", "", "access-code") == object);
     CHECK_FALSE(object->has_advertised_printer_model());
     CHECK(object->reported_printer_model.empty());
+}
+
+TEST_CASE("An OrcaCloud printer's model follows the latest list", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"vendor-known-model", {"vendor-known-model", "Known Model"}}});
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    const auto list_model = [&](const json& model) {
+        manager.parse_user_print_info(machine_list_response(ORCA_CLOUD_PROVIDER, "integration-agent",
+                                                            network.get_user_machine_list_generation(), "Cloud printer", model));
+    };
+
+    list_model("vendor-known-model");
+    const auto machines = manager.get_user_machinelist();
+    REQUIRE(machines.count("integration-device") == 1);
+    const MachineObject* object = machines.at("integration-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_type == "vendor-known-model");
+    CHECK(object->has_advertised_printer_model());
+    CHECK(object->reported_printer_model == "vendor-known-model");
+
+    SECTION("an id no installed profile has is reported but unknown")
+    {
+        list_model("other-vendor-model");
+        CHECK(object->printer_type.empty());
+        CHECK_FALSE(object->has_advertised_printer_model());
+        CHECK(object->reported_printer_model == "other-vendor-model");
+    }
+
+    SECTION("no id leaves no model")
+    {
+        const json no_model = GENERATE(json(nullptr), json(""));
+        CAPTURE(no_model);
+        list_model(no_model);
+        CHECK(object->printer_type.empty());
+        CHECK_FALSE(object->has_advertised_printer_model());
+        CHECK(object->reported_printer_model.empty());
+    }
+}
+
+TEST_CASE("A Bambu cloud list without a model keeps the one the printer reported", "[DeviceManager][integration]")
+{
+    const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent network(nullptr, agent);
+    DeviceManager manager(&network, false, &app_config.config);
+    const auto list_model = [&](const json& model) {
+        manager.parse_user_print_info(machine_list_response(BBL_CLOUD_PROVIDER, BBL_PRINTER_AGENT_ID,
+                                                            network.get_user_machine_list_generation(), "Bambu printer", model));
+    };
+
+    list_model("C11");
+    list_model(nullptr);
+    const auto machines = manager.get_user_machinelist();
+    REQUIRE(machines.count("integration-device") == 1);
+    const MachineObject* object = machines.at("integration-device");
+    REQUIRE(object != nullptr);
+    CHECK(object->printer_type == "C11");
+    CHECK(object->has_advertised_printer_model());
+    CHECK(object->reported_printer_model == "C11");
 }
 
 TEST_CASE("An installed vendor model name resolves to its canonical id", "[DeviceManager][integration]")

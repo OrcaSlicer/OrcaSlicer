@@ -3490,8 +3490,9 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
             note_printer_capabilities(printer);
             device["dev_id"]   = printer.value("id", "");
             device["dev_name"] = printer.value("name", "");
-            if (printer.contains("model") && printer["model"].is_string())
-                device["dev_model_name"] = printer["model"].get<std::string>();
+            // The device list calls this field a name, but it holds the model id.
+            if (const auto it = printer.find("model_id"); it != printer.end() && it->is_string())
+                device["dev_model_name"] = *it;
 
             // Presence is the live relay field; the checkpoint below is up to 15 minutes old and its
             // connection.state is the job-level state, not whether the printer is reachable.

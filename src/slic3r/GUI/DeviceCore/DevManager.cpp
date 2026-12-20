@@ -1337,21 +1337,27 @@ namespace Slic3r
                         obj->set_dev_name(elem["dev_name"].get<std::string>());
                     if (!elem["dev_online"].is_null())
                         obj->m_is_online = elem["dev_online"].get<bool>();
-                    if (elem.contains("dev_model_name") && !elem["dev_model_name"].is_null()) {
-                        std::string printer_type = elem["dev_model_name"].get<std::string>();
-                        if (!printer_type.empty()) {
-                            for (const auto &pair : device_subseries) {
-                                auto it = std::find(pair.second.begin(), pair.second.end(), printer_type);
-                                if (it != pair.second.end()) {
-                                    printer_type = pair.first;
-                                    break;
-                                }
+                    std::string printer_type;
+                    if (elem.contains("dev_model_name") && !elem["dev_model_name"].is_null())
+                        printer_type = elem["dev_model_name"].get<std::string>();
+                    if (!printer_type.empty()) {
+                        for (const auto &pair : device_subseries) {
+                            auto it = std::find(pair.second.begin(), pair.second.end(), printer_type);
+                            if (it != pair.second.end()) {
+                                printer_type = pair.first;
+                                break;
                             }
-                            const std::string resolved_model = DevPrinterConfigUtil::resolve_printer_model_id(printer_type);
-                            obj->printer_type             = resolved_model;
-                            obj->printer_model_advertised = !resolved_model.empty();
-                            obj->reported_printer_model   = printer_type;
                         }
+                        const std::string resolved_model = DevPrinterConfigUtil::resolve_printer_model_id(printer_type);
+                        obj->printer_type             = resolved_model;
+                        obj->printer_model_advertised = !resolved_model.empty();
+                        obj->reported_printer_model   = printer_type;
+                    } else if (provider == ORCA_CLOUD_PROVIDER) {
+                        // OrcaCloud lists the model its owner set, so a printer listed without one has none.
+                        // In another cloud's list a missing model says nothing about the printer.
+                        obj->printer_type.clear();
+                        obj->printer_model_advertised = false;
+                        obj->reported_printer_model.clear();
                     }
                     if (!elem["task_status"].is_null())
                         obj->iot_print_status = elem["task_status"].get<std::string>();
