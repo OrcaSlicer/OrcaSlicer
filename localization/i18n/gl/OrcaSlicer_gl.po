@@ -20254,7 +20254,7 @@ msgstr "Sen refrixeración nas primeiras"
 
 # AI Translated
 msgid "Turn off all cooling fans for the first few layers. This can be used to improve build plate adhesion."
-msgstr "Apaga todos os ventiladores de refrixeración nas primeiras capas. Pode usarse para mellorar a adherencia á placa de impresión."
+msgstr "Apaga todos os ventiladores de refrixeración nas primeiras capas. Pode usarse para mellorar a adherencia á cama."
 
 # AI Translated
 msgid "Don't support bridges"
@@ -21501,7 +21501,7 @@ msgid ""
 "Aligns infill, bridge, ironing, and top/bottom surface directions to follow the model's orientation on the build plate.\n"
 "When enabled, these directions rotate together with the model so the printed features keep their intended orientation relative to the part, preserving optimal strength and surface characteristics regardless of how the model is placed."
 msgstr ""
-"Aliña as direccións do recheo, das pontes, do alisado e das superficies superior/inferior para que sigan a orientación do modelo na placa de impresión.\n"
+"Aliña as direccións do recheo, das pontes, do alisado e das superficies superior/inferior para que sigan a orientación do modelo na cama.\n"
 "Se se activa, estas direccións xiran xunto co modelo, de modo que os elementos impresos manteñen a orientación prevista respecto da peza, conservando a resistencia e as características de superficie óptimas independentemente de como se coloque o modelo."
 
 # AI Translated
@@ -21729,7 +21729,7 @@ msgstr "Aceleración do recheo sólido interno. Se o valor se expresa como porce
 
 # AI Translated
 msgid "This is the printing acceleration for the first layer. Using limited acceleration can improve build plate adhesion."
-msgstr "Esta é a aceleración de impresión da primeira capa. Usar unha aceleración limitada pode mellorar a adherencia á placa de impresión."
+msgstr "Esta é a aceleración de impresión da primeira capa. Usar unha aceleración limitada pode mellorar a adherencia á cama."
 
 # AI Translated
 msgid "Enable accel_to_decel"
@@ -21798,7 +21798,7 @@ msgstr "Altura da primeira capa"
 
 # AI Translated
 msgid "Height of the first layer. Making the first layer height thicker can improve build plate adhesion."
-msgstr "Altura da primeira capa. Facer máis grosa a primeira capa pode mellorar a adherencia á placa de impresión."
+msgstr "Altura da primeira capa. Facer máis grosa a primeira capa pode mellorar a adherencia á cama."
 
 # AI Translated
 msgid "This is the speed for the walls and brim of the first layer."
@@ -28433,7 +28433,7 @@ msgstr ""
 "\n"
 "Normalmente a calibración non é necesaria. Cando inicia unha impresión dunha soa cor/material coa opción \"calibración da dinámica de fluxo\" marcada no menú de inicio da impresión, a impresora seguirá o método antigo e calibrará o filamento antes da impresión; cando inicia unha impresión de varias cores/materiais, a impresora usará o parámetro de compensación predeterminado para o filamento en cada cambio de filamento, o que dará un bo resultado na maioría dos casos.\n"
 "\n"
-"Teña en conta que hai algúns casos que poden facer que os resultados da calibración non sexan fiables, como unha adherencia insuficiente na placa de impresión. Pódese mellorar a adherencia lavando a placa de impresión ou aplicando cola. Para obter máis información sobre este tema, consulte a nosa wiki.\n"
+"Teña en conta que hai algúns casos que poden facer que os resultados da calibración non sexan fiables, como unha adherencia insuficiente na cama. Pódese mellorar a adherencia lavando a placa de impresión ou aplicando cola. Para obter máis información sobre este tema, consulte a nosa wiki.\n"
 "\n"
 "Nas nosas probas, os resultados da calibración teñen unha variación de arredor do 10 por cento, o que pode facer que o resultado non sexa exactamente igual en cada calibración. Seguimos investigando a causa para introducir melloras en novas actualizacións."
 
