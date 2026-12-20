@@ -163,8 +163,13 @@ MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds)
 
 bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *reported)
 {
-    return reported == nullptr && (config.lane_feeds.value.find(':') != std::string::npos ||
-                                   (config.nozzle_diameter.values.size() > 1 && !config.single_extruder_multi_material.value));
+    if (reported != nullptr)
+        return false;
+    const size_t tool_count = config.nozzle_diameter.values.size();
+    for (size_t i = 0; i < tool_count; ++i)
+        if (nozzle_positions(config, i) > 1)
+            return true;
+    return tool_count > 1 && !config.single_extruder_multi_material.value;
 }
 
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported)

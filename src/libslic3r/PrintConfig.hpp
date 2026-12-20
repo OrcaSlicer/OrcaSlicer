@@ -3012,11 +3012,13 @@ struct LaneFeed
     int position = 0;
 };
 // The lanes of a lane_feeds text, each entry a toolhead as in "1,1,2,3,4" or a toolhead and a position on it as in
-// "1:3", given the position count of each toolhead; empty when the text is blank or an entry names no toolhead or
-// position of the printer.
+// "1:3", given the position count of each toolhead; empty when the text is blank, has more than MAXIMUM_EXTRUDER_NUMBER
+// entries, or an entry names no toolhead of the printer, no position of the toolhead, or a position on a toolhead that
+// holds one nozzle.
 std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead);
 // The toolhead (1-based) of each lane of a list of plain entries, so "1,1,2,3,4" is {1,1,2,3,4}; empty when the text
-// is blank, an entry is not an integer in 1..toolhead_count, or an entry names a position.
+// is blank, has more than MAXIMUM_EXTRUDER_NUMBER entries, an entry is not an integer in 1..toolhead_count, or an entry
+// names a position.
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 
 } // namespace Slic3r

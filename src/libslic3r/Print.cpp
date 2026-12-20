@@ -2247,10 +2247,12 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
             tool_positions.push_back(tool.nozzle_positions);
         if (parse_lane_feed_list(lane_feeds_text, tool_positions).empty()) {
             StringObjectException err;
-            // TRN %1% is the number of toolheads. 1:2 is an example of a toolhead and a position on it, not a placeholder.
+            // TRN %1% is the number of toolheads and %2% is the largest number of entries. 1:2 is an example of a toolhead
+            // and a position on it, not a placeholder.
             err.string  = Slic3r::format(L("\"Toolhead each lane feeds\" must be a comma-separated list with one entry per lane. "
-                                           "Each entry is a toolhead number from 1 to %1%, or a toolhead number and a position on that toolhead, such as 1:2."),
-                                         nozzles);
+                                           "Each entry is a toolhead number from 1 to %1%. An entry for a toolhead that holds several nozzles can add a colon "
+                                           "and a position on that toolhead, such as 1:2. The number of entries cannot be more than %2%."),
+                                         nozzles, MAXIMUM_EXTRUDER_NUMBER);
             err.opt_key = "lane_feeds";
             return err;
         }

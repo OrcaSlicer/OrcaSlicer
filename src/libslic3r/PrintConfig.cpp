@@ -239,10 +239,14 @@ static std::vector<LaneFeed> parse_lane_feed_entries(const std::string &text, in
         if (colon != std::string::npos) {
             if (positions_of_toolhead == nullptr)
                 return {};
-            lane.position = lane_feeds_number(entry.substr(colon + 1));
-            if (lane.position < 1 || lane.position > (*positions_of_toolhead)[size_t(lane.toolhead - 1)])
+            const int positions = (*positions_of_toolhead)[size_t(lane.toolhead - 1)];
+            lane.position       = lane_feeds_number(entry.substr(colon + 1));
+            // A position on a toolhead that holds one nozzle voids the list, so each wiring is written one way.
+            if (positions < 2 || lane.position < 1 || lane.position > positions)
                 return {};
         }
+        if (lanes.size() == MAXIMUM_EXTRUDER_NUMBER)
+            return {};
         lanes.push_back(lane);
         entry_begin = entry_end + 1;
     }

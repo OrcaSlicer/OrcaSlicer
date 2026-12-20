@@ -122,8 +122,8 @@ PrintConfig h2d_config()
 // Four toolheads with no AMS, as the Snapmaker U1.
 PrintConfig u1_config() { return printer_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}); }
 
-// The U1 with lanes 1 and 2 on its first toolhead and lanes 3 to 5 on the others; a list of plain entries applies only
-// without single extruder multi-material, which is on by default.
+// The U1 with lanes 1 and 2 on its first toolhead and lanes 3 to 5 on the others; a printer with no rack reads the list
+// only without single extruder multi-material, which is on by default.
 PrintConfig u1_lane_feeds_config()
 {
     PrintConfig config = u1_config();
@@ -643,7 +643,7 @@ TEST_CASE("A rack's lane_feeds gives a lane for each dock", "[MachineTopology]")
 
 TEST_CASE("A blank or malformed lane_feeds gives no unit", "[MachineTopology]")
 {
-    const char *text = GENERATE("", "   ", "1:10", "1:0", "2:1", "1:1,1:10", "1:1,x", "1,1");
+    const char *text = GENERATE("", "   ", "1:10", "1:0", "2:1", "1:1,1:10", "1:1,x");
     DynamicPrintConfig config = h3c_config();
     config.set_deserialize_strict("lane_feeds", text);
     const MachineTopology t = describe(config);
@@ -665,15 +665,17 @@ TEST_CASE("lane_feeds gives its unit with or without handle_hotend_as_extruder",
     CHECK(t.material_units[0].lane_count == 9);
 }
 
-TEST_CASE("Single extruder multi-material turns off a list of plain entries and not one that names a position", "[MachineTopology]")
+TEST_CASE("lane_feeds is read on a rack, and on two or more toolheads without single extruder multi-material", "[MachineTopology]")
 {
     // The nozzle diameters, the positions of the tools, single extruder multi-material, lane_feeds, and whether a unit results.
     const auto [diameters, positions, semm, text, has_unit] = GENERATE(table<const char *, const char *, const char *, const char *, bool>({
-        {"0.4", "1", "0", "1,1", false},                       // one toolhead needs no list of plain entries
-        {"0.4,0.4,0.4,0.4", "1", "1", "1,1,2,3,4", false},     // single extruder multi-material
-        {"0.4,0.4,0.4,0.4", "1", "0", "1,1,2,3,4", true},
-        {"0.4", "9", "1", H3C_LANE_FEEDS, true},                // a position applies either way
-        {"0.4", "9", "0", H3C_LANE_FEEDS, true},
+        {"0.4", "1", "0", "1,1", false},                       // one toolhead with one nozzle
+        {"0.4,0.4,0.4,0.4", "1", "1", "1,1,2,3,4", false},     // four toolheads under single extruder multi-material
+        {"0.4,0.4,0.4,0.4", "1", "0", "1,1,2,3,4", true},      // four toolheads
+        {"0.4", "9", "1", H3C_LANE_FEEDS, true},                // a rack under single extruder multi-material
+        {"0.4", "9", "0", H3C_LANE_FEEDS, true},                // a rack
+        {"0.4", "9", "0", "1,1,1", true},                       // a rack with a list of plain entries
+        {"0.4,0.4", "1,6", "1", "1,2", true},                   // a rack on one of two toolheads, under single extruder multi-material
     }));
     CAPTURE(diameters, semm, text);
     const MachineTopology t = describe(printer_config({{"nozzle_diameter", diameters},
@@ -682,6 +684,19 @@ TEST_CASE("Single extruder multi-material turns off a list of plain entries and 
                                                        {"lane_feeds", text}}));
 
     CHECK(t.material_units.empty() == !has_unit);
+}
+
+TEST_CASE("A list of plain entries on a one-toolhead rack gives lanes that name no nozzle", "[MachineTopology]")
+{
+    DynamicPrintConfig config = h3c_config();
+    config.set_deserialize_strict("lane_feeds", "1,1,1");
+    const MachineTopology t = describe(config);
+
+    REQUIRE(t.material_units.size() == 1);
+    CHECK(t.material_units[0].lane_feeds == std::vector<int>(3, 0));
+    CHECK(t.material_units[0].lane_nozzles.empty());
+    CHECK(t.own_lanes(0) == 3);
+    CHECK_FALSE(t.feeds_each_nozzle(0));
 }
 
 TEST_CASE("A mixed list gives -1 where no position is named", "[MachineTopology]")
@@ -702,11 +717,10 @@ TEST_CASE("A toolhead's lanes add capacity unless they name two or more of its n
 {
     // lane_feeds, then the lanes that count for the first and the second toolhead.
     const auto [text, first, second] = GENERATE(table<const char *, int, int>({
-        {"1:1,1:1,2:2,2:2", 2, 2},
-        {"1:1,1:1,2:1,2:1", 2, 2},
+        {"1,1,2:2,2:2", 2, 2},
         {"1,1,2:1", 2, 1},
         {"1,2:3,2:1", 1, 0},
-        {"1:1,2:1,2:2,2", 1, 1},
+        {"1,2:1,2:2,2", 1, 1},
     }));
     CAPTURE(text);
     const MachineTopology t = describe(two_tool_rack_config(text));
@@ -717,11 +731,15 @@ TEST_CASE("A toolhead's lanes add capacity unless they name two or more of its n
     CHECK(t.lanes_reaching(1) == second);
 }
 
-TEST_CASE("A position past the toolhead's positions voids the list", "[MachineTopology]")
+TEST_CASE("A position past the toolhead's positions, or on a toolhead that holds one nozzle, voids the list", "[MachineTopology]")
 {
-    const char *text = GENERATE("2:7", "1:2", "3:1");
+    const char *text = GENERATE("2:7", "1:2", "3:1", "1:1", "1:1,2:1");
     CAPTURE(text);
     CHECK(describe(two_tool_rack_config(text)).material_units.empty());
+
+    PrintConfig u1 = u1_lane_feeds_config();
+    u1.set_deserialize_strict("lane_feeds", "1:1,1:1,2:1,3:1,4:1");
+    CHECK(describe(u1).material_units.empty());
 
     const MachineTopology t = describe(two_tool_rack_config("2:6"));
     REQUIRE(t.material_units.size() == 1);

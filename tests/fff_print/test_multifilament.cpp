@@ -2952,8 +2952,15 @@ TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[Mu
     };
 
     SECTION("a malformed list on two tools is reported") {
-        // 1:2 names position 2 of a toolhead that has one position.
-        const char *text = GENERATE("1,x", "1,3", "0,1", "1,,2", "1:2");
+        const char *text = GENERATE("1,x", "1,3", "0,1", "1,,2");
+        CAPTURE(text);
+        const StringObjectException err = validate_error(2, false, "1,1", text);
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a position on a toolhead that holds one nozzle is reported") {
+        const char *text = GENERATE("1:2", "1:1,2:1", "1,2:1");
         CAPTURE(text);
         const StringObjectException err = validate_error(2, false, "1,1", text);
         CHECK_FALSE(err.string.empty());
@@ -2961,18 +2968,9 @@ TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[Mu
     }
 
     SECTION("a list the topology reads is not an error") {
-        const char *text = GENERATE("1,2", "1:1,2:1", "1,2:1");
-        CAPTURE(text);
-        const StringObjectException err = validate_error(2, false, "1,1", text);
+        const StringObjectException err = validate_error(2, false, "1,1", "1,2");
         INFO(err.string);
         CHECK(err.string.empty());
-    }
-
-    SECTION("a list that names a position is read under single extruder multi-material too") {
-        const StringObjectException err = validate_error(2, true, "1,1", "1:1,2:x");
-        CHECK_FALSE(err.string.empty());
-        CHECK(err.opt_key == "lane_feeds");
-        CHECK(validate_error(2, true, "1,1", "1:1,2:1").string.empty());
     }
 
     SECTION("a rack takes positions up to its nozzle count") {
@@ -2990,11 +2988,11 @@ TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[Mu
 
     SECTION("a list that applies to no printer is not read") {
         const auto [tools, semm, max_nozzles, text] = GENERATE(table<size_t, bool, const char *, const char *>({
-            {2, true, "1,1", "1,x"},   // single extruder multi-material
-            {2, true, "1,6", "1,3"},   // single extruder multi-material with a rack
-            {1, false, "1", "x"},      // one tool and no rack
-            {1, false, "9", "1,x"},    // one tool with a rack, and no position
-            {2, false, "1,1", "   "},  // blank
+            {2, true, "1,1", "1,x"},      // single extruder multi-material
+            {2, true, "1,1", "1:1,2:x"},  // single extruder multi-material, with a position
+            {1, false, "1", "x"},         // one tool and no rack
+            {1, false, "1", "1:x"},       // one tool and no rack, with a position
+            {2, false, "1,1", "   "},     // blank
         }));
         CAPTURE(tools, semm, max_nozzles, text);
         const StringObjectException err = validate_error(tools, semm, max_nozzles, text);
@@ -3005,8 +3003,11 @@ TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[Mu
     SECTION("validate reads a list when the topology does") {
         // A list that parses, the same list with a bad entry, and whether the printer reads lane_feeds.
         const auto [tools, semm, max_nozzles, good, bad, read] = GENERATE(table<size_t, bool, const char *, const char *, const char *, bool>({
-            {2, true, "1,6", "1,2", "1,3", false},
+            {2, true, "1,6", "1,2", "1,3", true},
             {1, false, "9", "1:1", "1:x", true},
+            {1, false, "9", "1,1", "1,x", true},
+            {2, true, "1,1", "1,2", "1,3", false},
+            {1, false, "1", "1", "x", false},
         }));
         CAPTURE(tools, semm, max_nozzles);
         DynamicPrintConfig config = slot_tool_warning_config(tools, /*filaments=*/tools, semm);
