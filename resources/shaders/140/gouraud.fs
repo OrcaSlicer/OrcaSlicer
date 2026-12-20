@@ -48,11 +48,6 @@ uniform float flat_face_normal_z;
 uniform bool translucent_filament;
 uniform bool translucent_gloss;
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
-
 uniform PrintVolumeDetection print_volume;
 // BBS H2D/H2C per-extruder printable height (3DScene.cpp): .x = flag (>=1 active), .y/.z = the two
 // extruders' Z limits. Inert unless the CPU sets .x >= 1.0 (multi-extruder printers only), so the
@@ -183,11 +178,6 @@ void main()
     }
     float shade = shadow_shade();
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        out_color = vec4((0.45 * texture(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + 0.8 * color.rgb * intensity.x) * shade, color.a);
-    else
-#endif
     if (translucent_filament)
         out_color = translucent_filament_color(color.rgb * intensity.x * shade, color.a,
                                                translucent_gloss ? vec3(intensity.y * shade) : ZERO, abs(normalize(eye_normal).z));
