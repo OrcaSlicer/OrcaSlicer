@@ -412,7 +412,7 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
         // display widths, but convert the whole move's percentages with its commanded width.
         if (result.has_overhang_metadata && !curr.internal_only && curr_type == EMoveType::Extrude) {
             for (size_t i = line_start; i < ret.vertices.size(); ++i)
-                ret.vertices[i].overhang_width = curr.width;
+                ret.vertices[i].overhang_width = curr.overhang_width > 0.f ? curr.overhang_width : curr.width;
             line_start = ret.vertices.size();
         }
     });

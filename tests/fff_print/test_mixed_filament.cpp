@@ -21,7 +21,10 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
@@ -135,6 +138,37 @@ TEST_CASE("Sub-layer splitting emits the scaled sub-heights into G-code", "[Mixe
     INFO("gcode bytes=" << gc.size());
     CHECK(gc.find(";HEIGHT:0.12") != std::string::npos);
     CHECK(gc.find(";HEIGHT:0.08") != std::string::npos);
+}
+
+TEST_CASE("Repeated mixed infill rests on the first component", "[MixedFilament][Overhang][Regression]")
+{
+    DynamicPrintConfig config = mixed_config(true);
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"},
+        {"gcode_overhangs", "1"}, {"sparse_infill_pattern", "rectilinear"}, {"sparse_infill_density", "15%"},
+        {"bottom_shell_layers", "1"}, {"top_shell_layers", "0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(12., 12., 2.)}, print, model, config);
+    print.process();
+    ScopedTemporaryFile file(".gcode");
+    GCodeProcessorResult result;
+    print.export_gcode(file.string(), &result);
+    bool first_over_gap = false;
+    bool repeated = false;
+    for (const auto &move : result.moves) {
+        if (move.type != EMoveType::Extrude || move.extrusion_role != erInternalInfill || move.internal_only)
+            continue;
+        if (move.height > 0.1f)
+            first_over_gap |= move.overhang_percentage > 50.f;
+        else {
+            repeated = true;
+            CHECK(move.overhang_percentage == 0.f);
+            CHECK(move.overhang_profile_id == 0);
+            CHECK(move.overhang_z_distance == 0.f);
+        }
+    }
+    CHECK(first_over_gap);
+    CHECK(repeated);
 }
 
 TEST_CASE("Whole-layer mixing emits only the nominal layer height", "[MixedFilament]")

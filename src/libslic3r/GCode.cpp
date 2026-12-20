@@ -8300,6 +8300,9 @@ LayerResult GCode::process_layer(
                         continue;
                     m_sub_layer_flow_ratio = entry.sub_h / lh;
                     m_sub_layer_height     = entry.sub_h;
+                    // A mixed slot repeats its infill at each sub-Z. Use the actual region heights:
+                    // a gradient may collapse to one full-height pass or skip a component.
+                    m_repeated_sub_layer = entry.sub_z - entry.sub_h > print_z - lh + EPSILON;
                     m_nominal_z            = entry.sub_z;
                     // Use the same lazy-Z mechanism as change_layer(): set the flag so travel_to
                     // fires even when m_last_pos coincides with the first extrusion point,
@@ -8372,6 +8375,7 @@ LayerResult GCode::process_layer(
 
             m_sub_layer_flow_ratio = 0.0;
             m_sub_layer_height     = 0.0;
+            m_repeated_sub_layer   = false;
         }
         // Flush any pending object end label before leaving the sublayer block, otherwise the
         // wipe tower's add_object_end_labels may consume it into a local temp string and the
@@ -10155,7 +10159,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         while (overhang_support_layer != nullptr && overhang_support_layer->print_z > m_layer->print_z - path.height + EPSILON)
             overhang_support_layer = overhang_support_layer->lower_layer;
     // A combined bead reaching below the first object layer rests on the raft, like the layer over it.
-    const bool can_estimate_metadata = !path_on_first_layer && !object_layer_over_raft() &&
+    // On subsequent mixed passes the same infill already lies directly underneath.
+    // Walls still describe the slope between the model's slice contours.
+    const bool repeated_infill = infill_material_reference && m_repeated_sub_layer;
+    const bool can_estimate_metadata = !repeated_infill && !path_on_first_layer && !object_layer_over_raft() &&
         (is_perimeter(path.role()) || (infill_material_reference && overhang_support_layer != nullptr));
     ExtrusionQualityEstimator &metadata_estimator = infill_material_reference ?
         m_infill_overhang_estimator : m_wall_overhang_estimator;
@@ -10268,7 +10275,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // spacing per object so adaptive layers, differing object profiles and shifted slicing planes retain
     // the correct angular denominator. Zero marks a missing reference and enables the legacy fallback.
     if (emit_overhangs) {
-        const float z_distance = m_layer != nullptr && overhang_support_layer != nullptr ?
+        const float z_distance = !repeated_infill && m_layer != nullptr && overhang_support_layer != nullptr ?
             static_cast<float>(std::max(0.0, m_layer->slice_z - overhang_support_layer->slice_z)) : 0.0f;
         if (std::abs(z_distance - m_last_overhang_z_distance) > EPSILON) {
             sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Z_Distance, m_writer.is_bbl_printers()).c_str(), z_distance);

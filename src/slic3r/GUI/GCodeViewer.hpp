@@ -584,6 +584,7 @@ public:
     // Orca: The view types the legend's menu offers, in order, without the first layer inspection entry. The Overhang
     // view needs G-code with overhang metadata.
     static std::vector<libvgcode::EViewType> view_type_menu(bool has_overhang_metadata);
+    static std::vector<libvgcode::EViewType> range_view_types(bool has_overhang_metadata);
     // Orca: The view type the preview shows when `type` is asked for: Line Type for the Overhang view of G-code without
     // overhang metadata, otherwise `type`.
     static libvgcode::EViewType available_view_type(libvgcode::EViewType type, bool has_overhang_metadata);

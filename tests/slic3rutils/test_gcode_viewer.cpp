@@ -320,6 +320,36 @@ std::string perimeter_start()
 
 } // namespace
 
+TEST_CASE("Overhang angles use WIDTH before the display cap", "[GCodeViewer][Overhang][Regression]")
+{
+    using Tag = Slic3r::GCodeProcessor::ETags;
+    using Catch::Matchers::WithinAbs;
+    Slic3r::GCodeProcessor processor;
+    const auto &result = processed(processor, perimeter_start() + tag_line(Tag::Width, "2.4") +
+        tag_line(Tag::Height, "0.4") + tag_line(Tag::Overhang_Z_Distance, "0.4") +
+        tag_line(Tag::Overhang, "25") + "G1 X10 E1 F600\n");
+    const auto vertices = preview_vertices(result);
+    REQUIRE_FALSE(vertices.empty());
+    const auto &last = vertices.back();
+    REQUIRE(last.is_extrusion());
+    CHECK_THAT(last.width, WithinAbs(2., 1e-5));
+    CHECK_THAT(last.overhang_width, WithinAbs(2.4, 1e-5));
+    CHECK_THAT(last.overhang_degree(), WithinAbs(56.30993, 1e-4));
+}
+
+TEST_CASE("Plate statistics expose the overhang range only with metadata", "[Mcp][GCodeViewer][Overhang][Regression]")
+{
+    using libvgcode::EViewType;
+    using Slic3r::GUI::GCodeViewer;
+    for (bool metadata : {false, true}) {
+        const auto types = GCodeViewer::range_view_types(metadata);
+        CHECK(std::count(types.begin(), types.end(), EViewType::Overhang) == (metadata ? 1 : 0));
+        CHECK(std::count(types.begin(), types.end(), EViewType::LayerTimeLinear) == 1);
+        CHECK(std::count(types.begin(), types.end(), EViewType::LayerTimeLogarithmic) == 0);
+        CHECK(std::count(types.begin(), types.end(), EViewType::FeatureType) == 0);
+    }
+}
+
 TEST_CASE("Overhang angles keep the commanded width through acceleration", "[GCodeViewer][Overhang][Regression]")
 {
     using Slic3r::GCodeProcessor;

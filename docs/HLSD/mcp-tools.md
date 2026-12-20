@@ -1014,7 +1014,8 @@ set as it is):
   before a slice, while the Preview still holds another plate's, and in a call whose `tab` or `canvas` opens the
   Preview before it holds them, as it loads them only after the call. Every legend key and the time mode are
   checked before anything changes, and a row the print lacks is ignored, so a caller can hide everything but one
-  feature by naming rows from the whole list.
+  feature by naming rows from the whole list. For files with overhang metadata, `plate_slice_stats` includes
+  `view.ranges.overhang` in the selected units, [0, 90] for degrees or [0, 100] for percent.
 - **Scripts.** `script_run` returns at most 256 KiB of output. A `result` that is not JSON makes code sent as text
   `raised`; in a file run, where a standalone script may well have a variable of that name, it is no result, and the
   output says so. `SystemExit` with code 0 or None finishes the run. `timeout_s` and `job_cancel` don't interrupt a

@@ -280,6 +280,8 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             float overhang_z_distance{ 0.0f };
             // One-based index; actual-speed vertices retain the source line's profile when copied.
             unsigned int overhang_profile_id{ 0 };
+            // WIDTH before the renderer's width cap. Zero falls back to the computed extrusion width.
+            float overhang_width{ 0.0f };
 
             float volumetric_rate() const { return feedrate * mm3_per_mm; }
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }

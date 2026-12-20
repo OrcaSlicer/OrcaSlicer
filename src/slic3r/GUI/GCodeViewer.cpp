@@ -1384,6 +1384,18 @@ std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_
     return items;
 }
 
+// Numeric legend ranges in plate_slice_stats. Both layer time scales share one range.
+std::vector<libvgcode::EViewType> GCodeViewer::range_view_types(bool has_overhang_metadata)
+{
+    using libvgcode::EViewType;
+    auto types = view_type_menu(has_overhang_metadata);
+    types.erase(std::remove_if(types.begin(), types.end(), [](EViewType type) {
+        return type == EViewType::Summary || type == EViewType::FeatureType || type == EViewType::ColorPrint ||
+               type == EViewType::LayerTimeLogarithmic;
+    }), types.end());
+    return types;
+}
+
 libvgcode::EViewType GCodeViewer::available_view_type(libvgcode::EViewType type, bool has_overhang_metadata)
 {
     return type == libvgcode::EViewType::Overhang && !has_overhang_metadata ? libvgcode::EViewType::FeatureType : type;

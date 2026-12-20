@@ -39,6 +39,8 @@ All values are percentages of the bead width, measured in XY against the layer b
 - Gap fill, infill, solid infill and bridges: the share of the bead's cross-section (the segment one width long across
   the path) that has no material printed on the layer below under it, up to 100 %. The material is the footprint of the
   lower layer's walls and fills, with round caps at path ends. Combined infill is measured against the layer under its bottom.
+  When a mixed slot repeats the same infill at multiple heights, only its first component is measured against
+  the layer below. Later components rest on the preceding pass and read zero. Walls retain the model slope.
   For fitted paths the footprint follows the fitted arcs when the printer supports arc moves, subdividing
   them to a chord deviation of 0.025 % of the bead width. A machine that requires linear moves uses the
   original polyline. The footprint is built before path-specific speed and fan changes, so it can still
@@ -86,8 +88,8 @@ one of its machine. The inline markers below are spelled alike in both but for s
   does not name its move, though: a marked move moved after another move's profile reads that profile.
 
 Uniform data writes only the scalar tag. The pressure equalizer and the fan mover keep the marker on every piece of a
-move they split, and the processor extends the profile over the collinear pieces. The spiral vase changes lines in
-place and keeps their comments.
+move they split, and the processor extends the profile over the collinear pieces. In a spiral height range the connector
+inserted before a profiled extrusion carries no marker. The profile follows the connector and stays with its move.
 
 ## Processor and preview
 
@@ -114,5 +116,5 @@ interpolated from the preceding move. N/A lines are grey. The position marker an
   same gap reads the share of its cross-section with no material below: 100 % only where the whole section misses the
   material, 50 % for a bead running along the middle of a gap half its width. The two definitions differ there.
 - A fitted arc shows the largest value of each planner chord it is drawn with.
-- Every move of every G-code in the preview is 12 bytes larger in the processor result and 8 bytes larger in
+- Every move of every G-code in the preview is 16 bytes larger in the processor result and 8 bytes larger in
   `libvgcode::PathVertex`, with or without metadata. The metadata makes the G-code larger and slicing slower.
