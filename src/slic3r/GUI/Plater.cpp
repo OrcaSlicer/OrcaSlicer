@@ -6289,7 +6289,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
     }
 
     auto get_ams_name = [](int ams_id, int slot_id)->std::string {
-        if (ams_id >= 0 && ams_id < 26) {
+        if (ams_id >= 0 && ams_id < 64) { // includes rack AMS ids (0x10..), as Bambu Studio
             char slot_name = slot_id + '1';
             return std::string(1, 'A' + ams_id) + std::string(1, slot_name);
         } else if (ams_id >= 128 && ams_id < 153) {
@@ -17108,6 +17108,10 @@ void Plater::load_project(wxString const& filename2,
 
     auto       has_modify = is_flush_config_modified();
     sidebar().set_flushing_volume_warning(has_modify);
+
+    // Frames drawn mid-load can leave valid but blank plate thumbnails; redraw them all now the scene is complete.
+    invalid_all_plate_thumbnails();
+    p->view3D->set_as_dirty();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
 }
