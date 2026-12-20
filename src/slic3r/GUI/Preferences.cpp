@@ -2142,7 +2142,7 @@ void PreferencesDialog::create_items()
     /////////////////////////////////////
     g_sizer = add_tab(PreferencesTab::Control, _L("Control"));
 
-    //// CONTROL > Camera
+    //// CONTROL > Camera, Infill rotation template
     add_preference_rows(g_sizer, "control");
 
     //// CONTROL > Keyboard
@@ -2152,12 +2152,6 @@ void PreferencesDialog::create_items()
         wxGetApp().keyboard_shortcuts(ShortcutContext::Global, this);
     });
     g_sizer->Add(item_shortcuts);
-
-    auto item_decimal_separator_corrector = create_item_checkbox(_L("Decimal separator corrector"), _L("Enable decimal separator corrector. Replaces the comma with a mandatory period in number separators. It is used in the infill rotation template to ensure correct input before making a destructive change. To reduce input errors, it is recommended to use a comma + space as a number separator in the list. "), "decimal_separator_corrector");
-    g_sizer->Add(item_decimal_separator_corrector);
-
-    auto item_keyboard_layout_corrector = create_item_checkbox(_L("Keyboard layout corrector"), _L("Enable the keyboard layout corrector. It is used in the infill rotation template to ensure correct input before making a destructive change. This is not required for users who use a keyboard with a Latin layout."), "keyboard_layout_corrector");
-    g_sizer->Add(item_keyboard_layout_corrector);
 
     end_tab();
 
