@@ -17037,11 +17037,9 @@ void Plater::load_project(wxString const& filename2,
     auto       has_modify = is_flush_config_modified();
     sidebar().set_flushing_volume_warning(has_modify);
 
-    // Opening a project renders frames while the scene is still loading: a thumbnail drawn
-    // before the scene holds a plate's objects is valid but blank. Invalidate every plate
-    // here, once the project has loaded, so the next frame redraws them all against the
-    // finished scene.
+    // Frames drawn mid-load can leave valid but blank plate thumbnails; redraw them all now the scene is complete.
     invalid_all_plate_thumbnails();
+    p->view3D->set_as_dirty();
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << " load project done";
 }
