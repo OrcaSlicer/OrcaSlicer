@@ -4052,6 +4052,71 @@ TEST_CASE("Bridge infill prints at the bridge speed along its whole length", "[E
         CHECK_THAT(feed_rate / MM_PER_MIN, Catch::Matchers::WithinAbs(45.0, 0.5));
 }
 
+// Nor is an internal bridge. Its lines lie inside the outline of the layer below, so only the curled edges of that layer
+// could slow them down, or turn on the overhang fan, which overrides the fan of internal bridges.
+TEST_CASE("Internal bridges print at their own speed and fan along their whole length", "[ExtrusionProcessor][Regression]")
+{
+    const bool curled = GENERATE(false, true);
+    CAPTURE(curled);
+    constexpr double bridge_speed              = 40.;
+    constexpr double internal_bridge_percent   = 150.;
+    constexpr double internal_bridge_fan_speed = 50.; // Neither the overhang fan nor the fan of the layer
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"initial_layer_print_height", "0.2"},
+        {"layer_height", "0.2"},
+        {"wall_loops", "1"},
+        {"sparse_infill_density", "15%"},
+        {"top_shell_layers", "3"},
+        {"top_shell_thickness", "0"},
+        {"bottom_shell_layers", "2"},
+        {"bottom_shell_thickness", "0"},
+        {"enable_overhang_speed", "1"},
+        {"slowdown_for_curled_perimeters", curled},
+        {"overhang_1_4_speed", "30"},
+        {"overhang_2_4_speed", "20"},
+        {"overhang_3_4_speed", "15"},
+        {"overhang_4_4_speed", "10"},
+        {"bridge_speed", bridge_speed},
+        {"internal_bridge_speed", std::to_string(internal_bridge_percent) + "%"},
+        {"enable_overhang_bridge_fan", "1"},
+        {"overhang_fan_threshold", "10%"},
+        {"overhang_fan_speed", "100"},
+        {"internal_bridge_fan_speed", internal_bridge_fan_speed},
+        {"fan_min_speed", "20"},
+        {"fan_max_speed", "20"},
+        {"close_fan_the_first_x_layers", "1"},
+        {"full_fan_speed_layer", "0"},
+        {"filament_max_volumetric_speed", "1000"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+    });
+
+    // A box that widens towards its top. Its overhanging walls curl up beside the internal bridges that carry the top
+    // shell over the sparse infill.
+    TriangleMesh mesh = make_cube(10., 10., 0.01);
+    mesh.translate(7.f, 7.f, 0.f);
+    TriangleMesh top = make_cube(24., 24., 0.01);
+    top.translate(0.f, 0.f, 4.99f);
+    mesh.merge(top);
+
+    Print print;
+    Model model;
+    init_print({mesh.convex_hull_3d()}, print, model, config);
+    GCodeProcessorResult result;
+    gcode(print, &result);
+    REQUIRE(has_curled_lines(*print.objects().front()) == curled);
+
+    size_t moves = 0;
+    for (const GCodeProcessorResult::MoveVertex &move : result.moves)
+        if (move.type == EMoveType::Extrude && move.extrusion_role == erInternalBridgeInfill) {
+            ++moves;
+            CHECK_THAT(move.feedrate, Catch::Matchers::WithinAbs(bridge_speed * internal_bridge_percent / 100., 0.5));
+            CHECK_THAT(move.fan_speed, Catch::Matchers::WithinAbs(internal_bridge_fan_speed, 0.5));
+        }
+    REQUIRE(moves > 0);
+}
+
 // Overhang speed-ups are for walls. Bridges and fully unsupported overhang walls keep the bridge speed, also with the
 // slowdown for curled perimeters, which extends the 75–100% overhang speed across the unsupported span.
 TEST_CASE("Allowed overhang speed-ups leave bridges at the bridge speed", "[ExtrusionProcessor][Regression]")
