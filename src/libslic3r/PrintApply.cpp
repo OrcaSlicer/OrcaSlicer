@@ -9,6 +9,7 @@
 #include "Print.hpp"
 #include "BeltTransform.hpp"
 #include "FilamentMixer.hpp"
+#include "MachineTopology.hpp"
 #include "Slicing.hpp"
 #include "libslic3r.h"
 #include "PrintConfig.hpp"
@@ -18,7 +19,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <boost/log/trivial.hpp>
+#include <boost/format.hpp>
 #include <cassert>
 #include <cfloat>
 #include <utility>
@@ -1315,6 +1318,11 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
     for (const ModelObject *model_object : m_model.objects) {
         if (std::none_of(model_object->instances.begin(), model_object->instances.end(), [](const ModelInstance *mi) { return mi->is_printable(); }))
             continue;
+        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
+        if (PrintObject::has_support_material(object_config))
+            append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
+        if (append_painted_everywhere_extruders(object_config, *model_object, extruders))
+            continue;
         std::vector<const ModelVolume*> modifiers;
         std::copy_if(model_object->volumes.begin(), model_object->volumes.end(), std::back_inserter(modifiers), [](const ModelVolume *mv) { return mv->is_region_modifier(); });
         for (const ModelVolume *part : model_object->volumes) {
@@ -1330,9 +1338,6 @@ void Print::update_shrinkage_compensation(size_t num_extruders, std::vector<int>
             }
         }
         append_model_object_extruders(*model_object, extruders);
-        const PrintObjectConfig object_config = PrintObject::object_config_from_model_object(m_default_object_config, *model_object, num_extruders, variant_index);
-        if (PrintObject::has_support_material(object_config))
-            append_support_extruders(object_config, (unsigned int)num_extruders, extruders);
     }
     this->append_tool_change_extruders(extruders);
     // A mixed slot prints with its physical components.
@@ -1384,7 +1389,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Orca: used_filaments and objects() still describe the previous model. The check after the
     // region update normalizes this copy again by the current ones.
     DynamicPrintConfig unnormalized_config = new_full_config;
-    t_config_option_keys changed_keys = new_full_config.normalize_fdm_2(objects().size(), used_filaments.size());
+    t_config_option_keys changed_keys = new_full_config.normalize_fdm_2(num_object_instances(), used_filaments.size());
     if (changed_keys.size() > 0) {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", got changed_keys, size=%1%")%changed_keys.size();
         for (int i = 0; i < changed_keys.size(); i++)
@@ -1427,6 +1432,30 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ", has_scarf_joint_seam:" << has_scarf_joint_seam;
     }
 
+    // A plate's filament maps can be longer than the filament list after a printer switch removes filaments.
+    if (const auto* diameter_opt = new_full_config.option<ConfigOptionFloats>("filament_diameter"); diameter_opt && !diameter_opt->values.empty())
+        for (const char* key : {"filament_map", "filament_volume_map", "filament_nozzle_map"})
+            if (auto* map_opt = new_full_config.option<ConfigOptionInts>(key); map_opt && map_opt->values.size() > diameter_opt->values.size())
+                map_opt->values.resize(diameter_opt->values.size());
+
+    // A value outside [1, nozzle count] means nozzle 1. Normalize it here so the slicing engine
+    // (Extruder::extruder_id(), the machine envelope, the variant expansion and the snapshot below)
+    // only sees in-range values. This works on this print's copy of the config; readers of the
+    // plate/project config are not changed.
+    if (auto* filament_map_opt = new_full_config.option<ConfigOptionInts>("filament_map")) {
+        const auto* nozzle_diameter_opt = new_full_config.option<ConfigOptionFloats>("nozzle_diameter");
+        const int   nozzle_count        = nozzle_diameter_opt ? std::max(1, static_cast<int>(nozzle_diameter_opt->values.size())) : 1;
+        bool        out_of_range        = false;
+        for (int& nozzle : filament_map_opt->values)
+            if (nozzle < 1 || nozzle > nozzle_count) {
+                nozzle       = 1;
+                out_of_range = true;
+            }
+        if (out_of_range)
+            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": filament_map names a nozzle outside 1.." << nozzle_count
+                                     << ", using nozzle 1 for those filaments";
+    }
+
     //apply extruder related values
     std::vector<int> print_variant_index;
     std::vector<std::vector<NozzleVolumeType>> nozzle_volume_types;
@@ -1435,6 +1464,17 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Filled only when the filament arrays are rebuilt from a persisted selector result below;
     // print_config_diffs then keys the retract overrides per expanded slot.
     std::vector<int> dynamic_slot_indices;
+
+    // The expansion below reads these through get_at(), so none may be empty.
+    new_full_config.size_empty_expansion_inputs();
+
+    // The readers cut one filaments x filaments block per nozzle out of the flush matrix without checking its shape.
+    if (const t_config_option_keys repaired = new_full_config.size_flush_volumes_matrix(); !repaired.empty()) {
+        std::string keys;
+        for (const std::string &key : repaired)
+            keys += (keys.empty() ? "" : ", ") + key;
+        BOOST_LOG_TRIVIAL(warning) << "The flush volumes did not match the printer's nozzles and the project's filaments; resized: " << keys;
+    }
 
     different_extruder = new_full_config.support_different_extruders(extruder_count);
     extruder_volume_type_count = new_full_config.get_extruder_nozzle_volume_count(extruder_count, nozzle_volume_types);
@@ -1511,6 +1551,9 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
                 ori_pem->values = pem->values;
         }
     }
+
+    // Orca: variant expansion has run, so all per-N counts are final - enforce here.
+    new_full_config.enforce_cardinality();
 
     auto opt_filament_map = new_full_config.option<ConfigOptionInts>("filament_map");
     std::vector<int> filament_maps = opt_filament_map ? opt_filament_map->values : std::vector<int>();
@@ -1659,19 +1702,30 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
 
-    // The device-owned AMS inventory only feeds filament grouping, so a changed payload invalidates
-    // the grouping steps.
+    // The device-owned AMS inventory, filament switcher state and reported capabilities feed filament
+    // grouping, so a change to any of them invalidates the grouping steps.
+    bool device_state_changed = std::find(full_config_diff.begin(), full_config_diff.end(), "has_filament_switcher") != full_config_diff.end();
     if (m_extruder_filament_info_pending) {
-        if (FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info)) {
-            // Both steps are attempted on purpose, and the status escalates only when one was actually
-            // taken back, so a print that is already invalid stays UNCHANGED.
-            const bool wipe_tower_invalidated = this->invalidate_step(psWipeTower);
-            const bool skirt_brim_invalidated = this->invalidate_step(psSkirtBrim);
-            if (wipe_tower_invalidated || skirt_brim_invalidated)
-                update_apply_status(true);
-        }
+        device_state_changed |= FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info);
         m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
         m_extruder_filament_info_pending = false;
+    }
+    if (m_reported_capabilities_pending) {
+        if (!(m_reported_capabilities == m_pending_reported_capabilities)) {
+            device_state_changed = true;
+            m_reported_capabilities = std::move(m_pending_reported_capabilities);
+            m_reports_capabilities  = m_reported_capabilities.has_value();
+            m_takes_filament_mapping = m_reported_capabilities && m_reported_capabilities->takes_filament_mapping;
+        }
+        m_reported_capabilities_pending = false;
+    }
+    if (device_state_changed) {
+        // Both steps are attempted on purpose, and the status escalates only when one was actually
+        // taken back, so a print that is already invalid stays UNCHANGED.
+        const bool wipe_tower_invalidated = this->invalidate_step(psWipeTower);
+        const bool skirt_brim_invalidated = this->invalidate_step(psSkirtBrim);
+        if (wipe_tower_invalidated || skirt_brim_invalidated)
+            update_apply_status(true);
     }
 
     // The following call may stop the background processing.
@@ -1724,6 +1778,23 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         m_config.apply_only(new_full_config, print_diff, true);
         m_config.apply(filament_overrides);
     }
+
+    // Slicing reads the hardware from the topology, so it is built from the config apply has just installed. A slice
+    // that nothing here invalidated may still be reading the old one, so a changed topology is swapped in whole.
+    // The GUI sets has_filament_switcher in the project config, which the static PrintConfig lacks.
+    const auto *switcher = m_full_print_config.option<ConfigOptionBool>("has_filament_switcher");
+    auto topology = std::make_shared<const MachineTopology>(
+        describe_topology(m_config, switcher != nullptr && switcher->value, m_reported_capabilities ? &*m_reported_capabilities : nullptr));
+    if (!(*topology == *this->topology()))
+        std::atomic_store(&m_topology, std::shared_ptr<const MachineTopology>(std::move(topology)));
+
+    // Whether filament_map assigns the tools decides which nozzle prints a filament, so an object that has started
+    // slicing is sliced again when that answer changes.
+    if (this->filament_map_assigns_tools() != m_map_assigns_tools_sliced.load())
+        for (PrintObject *object : m_objects)
+            // Reads the step states unguarded, since apply() holds the state mutex.
+            if (object->is_step_started_unguarded(posSlice) || object->is_step_done_unguarded(posSlice))
+                update_apply_status(object->invalidate_all_steps());
 
     ModelObjectStatusDB model_object_status_db;
 
@@ -2245,7 +2316,7 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
     //BBS: check the config again
     int new_used_filaments = this->extruders(true).size();
-    t_config_option_keys new_changed_keys = unnormalized_config.normalize_fdm_2(objects().size(), new_used_filaments);
+    t_config_option_keys new_changed_keys = unnormalized_config.normalize_fdm_2(num_object_instances(), new_used_filaments);
     // Compare both passes with what was applied above, so a key disabled there can be enabled again.
     append(new_changed_keys, changed_keys);
     new_changed_keys.erase(std::remove_if(new_changed_keys.begin(), new_changed_keys.end(), [&](const std::string &key) {

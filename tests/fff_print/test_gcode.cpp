@@ -7,9 +7,13 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/calib.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Preset.hpp"
@@ -23,14 +27,22 @@
 #include "libslic3r/libslic3r.h"
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstddef>
 #include <fstream>
+#include <initializer_list>
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <ios>
 #include <regex>
 #include <set>
 #include <map>
+#include <math.h>
 #include <sstream>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
@@ -80,6 +92,33 @@ TEST_CASE("Kobra 2 layer-change templates do not emit numeric commands", "[GCode
     });
 }
 
+TEST_CASE("ORCA_SOURCE_DATE_EPOCH makes custom G-code print the same time and random numbers on every export", "[GCode]")
+{
+    const ScopedEnvVar epoch("ORCA_SOURCE_DATE_EPOCH", "1000000000"); // 2001-09-09 01:46:40 UTC
+    const auto config = Test::multifilament_config(1, {
+        {"layer_height", "0.2"},
+        {"first_layer_height", "0.2"},
+        {"layer_change_gcode", "; clock [timestamp] roll {random(0, 1000000)}"},
+    });
+    const auto clock_lines = [&config]() {
+        std::vector<std::string> lines;
+        // A 2 mm cube at 0.2 mm layers changes layer several times, so random() is drawn several times.
+        std::istringstream gcode(Test::slice({Test::cube(2.)}, config));
+        for (std::string line; std::getline(gcode, line);)
+            if (line.rfind("; clock ", 0) == 0)
+                lines.push_back(line);
+        return lines;
+    };
+
+    const std::vector<std::string> first = clock_lines();
+    REQUIRE(first.size() > 1);
+    for (const std::string &line : first)
+        CHECK(line.rfind("; clock 20010909-014640 roll ", 0) == 0);
+    // The sequence still advances from layer to layer. Only its starting point is fixed.
+    CHECK(std::set<std::string>(first.begin(), first.end()).size() > 1);
+    CHECK(clock_lines() == first);
+}
+
 TEST_CASE("Klipper object labels name each copy without the characters Klipper cannot parse", "[GCode]")
 {
     const auto [name, label] = GENERATE(table<std::string, std::string>({
@@ -103,6 +142,108 @@ TEST_CASE("Klipper object labels name each copy without the characters Klipper c
         CHECK(gcode.find("EXCLUDE_OBJECT_DEFINE NAME=" + instance_label + " ") != std::string::npos);
         CHECK(gcode.find("EXCLUDE_OBJECT_START NAME=" + instance_label + "\n") != std::string::npos);
     }
+}
+
+TEST_CASE("The pressure advance pattern defines its objects with the flavor's own command", "[GCode]")
+{
+    const std::string flavor  = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    Print print;
+    Model model;
+    const BoundingBoxf bed{config.option<ConfigOptionPoints>("printable_area")->values};
+    Test::init_print(std::vector<TriangleMesh>{Test::cube(20.)}, print, model, config, nullptr, false, 2);
+    arrange_objects(model, BoundingBox{Point::new_scale(bed.min.x(), bed.min.y()), Point::new_scale(bed.max.x(), bed.max.y())},
+                    ArrangeParams{scaled(min_object_distance(config))});
+    print.apply(model, config);
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Pattern;
+    print.set_calib_params(params);
+
+    const std::string gcode = Test::gcode(print);
+    const size_t      end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    const std::string executable_block = gcode.substr(0, end);
+
+    size_t             klipper_defines = 0, named_objects = 0;
+    std::string        longest_m486;
+    std::istringstream lines(executable_block);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind("EXCLUDE_OBJECT_DEFINE", 0) == 0)
+            ++klipper_defines;
+        else if (line.rfind("M486", 0) == 0) {
+            // The start and stop markers write only M486 S.
+            if (line.find(" A") != std::string::npos)
+                ++named_objects;
+            if (line.size() > longest_m486.size())
+                longest_m486 = line;
+        }
+    }
+
+    struct Label
+    {
+        std::string name, id;
+    };
+    std::vector<Label> labels;
+    for (const PrintObject *object : print.objects())
+        for (const PrintInstance &inst : object->instances())
+            labels.push_back({get_instance_name(object, inst.id), std::to_string(inst.unique_id)});
+    REQUIRE(labels.size() == 2);
+
+    CAPTURE(flavor);
+    if (flavor == "klipper") {
+        CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE NAME=Orca-PA-Calibration-Test ") != std::string::npos);
+        CHECK(klipper_defines == 1);
+        for (const Label &label : labels) {
+            CAPTURE(label.name);
+            CHECK(executable_block.find("EXCLUDE_OBJECT_START NAME=" + label.name + "\n") != std::string::npos);
+            CHECK(executable_block.find("EXCLUDE_OBJECT_END NAME=" + label.name + "\n") != std::string::npos);
+        }
+        CHECK(executable_block.find("M486") == std::string::npos);
+    } else {
+        CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
+        for (const Label &label : labels) {
+            const std::string define = flavor == "reprapfirmware" ? "M486 S" + label.id + " A\"" + label.name + "\""
+                                                                  : "M486 S" + label.id + "\nM486 A" + label.name;
+            CAPTURE(define);
+            CHECK(executable_block.find(define) != std::string::npos);
+            CHECK(executable_block.find(define + "\nM486 S-1") != std::string::npos);
+        }
+        CHECK(named_objects == labels.size());
+        constexpr size_t buddy_max_cmd_size = 96;
+        CAPTURE(longest_m486);
+        CHECK_FALSE(longest_m486.empty());
+        // The buffer holds the command and its terminator.
+        CHECK(longest_m486.size() < buddy_max_cmd_size);
+    }
+}
+
+TEST_CASE("The pressure advance line test labels no objects on any flavor", "[GCode]")
+{
+    const std::string  flavor = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    Print print;
+    Model model;
+    Test::init_print(std::vector<TriangleMesh>{Test::cube(20.)}, print, model, config);
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Line;
+    print.set_calib_params(params);
+
+    GCodeProcessorResult result;
+    const std::string    gcode = Test::gcode(print, &result);
+    const size_t         end   = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    const std::string executable_block = gcode.substr(0, end);
+
+    // Both absences below would also hold with labeling switched off, or with nothing on the plate.
+    REQUIRE(result.label_object_enabled);
+    REQUIRE_FALSE(print.objects().empty());
+
+    CAPTURE(flavor);
+    // The line test prints its own pattern instead of the objects, so none of them start or stop.
+    CHECK(executable_block.find("EXCLUDE_OBJECT") == std::string::npos);
+    CHECK(executable_block.find("M486") == std::string::npos);
 }
 
 // The outline written to EXCLUDE_OBJECT_DEFINE is simplified with exclude_object_tolerance. A larger value must
@@ -163,6 +304,233 @@ TEST_CASE("The filament flow ratio scales the extruded length once", "[GCode]")
     const double full = extruded_length(1.);
     REQUIRE(full > 0.);
     CHECK_THAT(extruded_length(0.9) / full, Catch::Matchers::WithinRel(0.9, 1e-3));
+}
+
+// The filament option is hidden when the printer lacks chamber control, but it keeps its stored value,
+// so the printer option has to gate the chamber commands on its own.
+TEST_CASE("Chamber temperature commands are written only when the printer supports chamber control", "[GCode]")
+{
+    const bool printer_supports = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "support_chamber_temp_control", printer_supports ? "1" : "0" },
+                                    { "activate_chamber_temp_control", "1" },
+                                    { "chamber_temperature", "50" },
+                                    { "machine_start_gcode", "" },
+                                    { "machine_end_gcode", "" } });
+    const std::string gcode = Test::slice({ Test::cube(20) }, config);
+
+    DYNAMIC_SECTION("printer supports chamber control: " << printer_supports) {
+        CHECK((gcode.find("M191 S50") != std::string::npos) == printer_supports);
+        CHECK((gcode.find("M141 S0") != std::string::npos) == printer_supports);
+    }
+}
+
+TEST_CASE("Retract after outer wall retracts on a travel shorter than the threshold", "[GCode]")
+{
+    const bool enabled = GENERATE(false, true);
+    CAPTURE(enabled);
+    // Inner-outer-inner order puts a short travel between the outer wall and the next inner wall;
+    // the 5 mm threshold alone would skip its retraction.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "3" },
+        { "wall_sequence", "inner-outer-inner wall" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "0%" },
+        { "retraction_length", "0.8" },
+        { "retraction_minimum_travel", "5" },
+        { "retract_when_changing_layer", "0" },
+        { "wipe", "0" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "retract_after_outer_wall", enabled ? "1" : "0" },
+    });
+    const std::string output = Test::slice({ make_cube(10., 10., 1.) }, config);
+
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    ExtrusionRole role = erNone;
+    ExtrusionRole last_extruded = erNone;
+    double retraction = 0.;
+    size_t exits = 0;
+    size_t entries = 0;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            if (last_extruded == erExternalPerimeter && role != erExternalPerimeter) {
+                REQUIRE(role == erPerimeter);
+                ++exits;
+                CHECK_THAT(retraction, Catch::Matchers::WithinAbs(enabled ? 0.8 : 0., 0.00005));
+            } else if (last_extruded == erPerimeter && role == erExternalPerimeter) {
+                // The short travel from an inner wall to the outer wall keeps the threshold.
+                ++entries;
+                CHECK_THAT(retraction, Catch::Matchers::WithinAbs(0., 0.00005));
+            }
+            last_extruded = role;
+            retraction = 0.;
+        } else if (line.retracting(self)) {
+            retraction -= line.dist_E(self);
+        }
+    });
+    // The 1 mm cube has five 0.2 mm layers, each printing an inner wall, the outer wall and another inner wall.
+    REQUIRE(exits == 5);
+    REQUIRE(entries == 5);
+}
+
+TEST_CASE("Retract after outer wall retracts on a layer change that follows the outer wall", "[GCode]")
+{
+    const bool enabled = GENERATE(false, true);
+    CAPTURE(enabled);
+    // Inner/outer order ends every layer with the outer wall. Without a retraction on layer change, only
+    // this option retracts on the short travel to the next layer; the 5 mm threshold alone would skip it.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "wall_sequence", "inner wall/outer wall" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "0%" },
+        { "skirt_loops", "0" },
+        { "brim_type", "no_brim" },
+        { "retraction_length", "0.8" },
+        { "retraction_minimum_travel", "5" },
+        { "retract_when_changing_layer", "0" },
+        { "wipe", "0" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "retract_after_outer_wall", enabled ? "1" : "0" },
+    });
+    const std::string output = Test::slice({ make_cube(10., 10., 1.) }, config);
+
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    ExtrusionRole role = erNone;
+    ExtrusionRole last_extruded = erNone;
+    double last_z = 0.;
+    double retraction = 0.;
+    double travel = 0.;
+    size_t layer_changes = 0;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            // The first extrusion on a new layer closes the travel that left the layer below.
+            if (last_extruded != erNone && self.z() - last_z > EPSILON) {
+                ++layer_changes;
+                REQUIRE(last_extruded == erExternalPerimeter);
+                REQUIRE(role == erPerimeter);
+                REQUIRE(travel < 5.);
+                CHECK_THAT(retraction, Catch::Matchers::WithinAbs(enabled ? 0.8 : 0., 0.00005));
+            }
+            last_extruded = role;
+            last_z = self.z();
+            retraction = 0.;
+            travel = 0.;
+        } else {
+            if (line.retracting(self))
+                retraction -= line.dist_E(self);
+            travel += line.dist_XY(self);
+        }
+    });
+    // The 1 mm cube has five 0.2 mm layers, so four layer changes.
+    REQUIRE(layer_changes == 4);
+}
+
+TEST_CASE("Retract after outer wall tells walls apart by wall index on a full overhang", "[GCode]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+    // A 10 mm plate on a 2 mm pillar: the plate's first layer prints all three walls in mid air, so every
+    // path there has the overhang role. Only the outer wall may skip the 5 mm threshold.
+    TriangleMesh mesh = make_cube(2., 2., 1.);
+    TriangleMesh plate = make_cube(10., 10., 0.4);
+    plate.translate(-4.f, -4.f, 1.f);
+    mesh.merge(plate);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "gcode_flavor", "marlin2" },
+        { "wall_generator", wall_generator },
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "3" },
+        { "wall_sequence", "inner-outer-inner wall" },
+        { "detect_overhang_wall", "1" },
+        { "extra_perimeters_on_overhangs", "0" },
+        { "top_shell_layers", "0" },
+        { "bottom_shell_layers", "0" },
+        { "sparse_infill_density", "0%" },
+        { "retraction_length", "0.8" },
+        { "retraction_minimum_travel", "5" },
+        { "retract_when_changing_layer", "0" },
+        { "wipe", "0" },
+        { "z_hop", "0" },
+        { "gcode_comments", "1" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+        { "retract_after_outer_wall", "1" },
+    });
+    const std::string output = Test::slice({ mesh }, config);
+
+    // Walls on the plate's first layer (1.0 to 1.2 mm) in print order, with what follows each of them.
+    struct Wall { double length = 0.; ExtrusionRole role = erNone; double retraction = 0.; double travel = 0.; };
+    std::vector<Wall> walls;
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    ExtrusionRole role = erNone;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (std::abs(self.z() - 1.2) > 0.001)
+            return;
+        if (line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            // Other extrusions on the layer, if any appear, are not walls.
+            if (!is_perimeter(role))
+                return;
+            // A travel separates one wall from the next.
+            if (walls.empty() || walls.back().travel > EPSILON)
+                walls.emplace_back();
+            walls.back().length += line.dist_XY(self);
+            walls.back().role = role;
+        } else if (!walls.empty()) {
+            if (line.retracting(self))
+                walls.back().retraction -= line.dist_E(self);
+            walls.back().travel += line.dist_XY(self);
+        }
+    });
+
+    REQUIRE(walls.size() == 3);
+    // The outer wall is the longest loop, printed between the two inner walls.
+    const auto outer = std::max_element(walls.begin(), walls.end(),
+                                        [](const Wall &a, const Wall &b) { return a.length < b.length; });
+    REQUIRE(outer == walls.begin() + 1);
+    for (const Wall &wall : walls)
+        REQUIRE(wall.role == erOverhangPerimeter);
+    for (size_t i = 0; i + 1 < walls.size(); ++i) {
+        CAPTURE(i);
+        REQUIRE(walls[i].travel < 5.);
+        CHECK_THAT(walls[i].retraction, Catch::Matchers::WithinAbs(i == 1 ? 0.8 : 0., 0.00005));
+    }
+}
+
+TEST_CASE("Retract after outer wall is on by default", "[GCode]")
+{
+    const DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    CHECK(config.opt_bool("retract_after_outer_wall"));
 }
 
 // Firmwares read the compatibility header lines (Anycubic's GoKlipper heats the bed with
@@ -314,7 +682,7 @@ TEST_CASE("Object label comments number each object and copy with or without exc
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", exclude_object}, {"gcode_label_objects", "1"}});
     Print print;
-    print.is_BBL_printer() = bbl;
+    print.set_machine(Machine::from_bambu_flag(bbl));
     Model model;
     Test::init_print(std::vector<TriangleMesh>{Test::cube(20.), Test::cube(20.)}, print, model, config, nullptr, false, 2);
     arrange_objects(model, BoundingBox{Point::new_scale(0., 0.), Point::new_scale(500., 500.)},
@@ -431,8 +799,12 @@ TEST_CASE("Exported moves use the decimal places selected by the G-code precisio
 TEST_CASE("An exported G-code's settings load back as the settings it was sliced with", "[GCode]")
 {
     // Two filaments, so the config block carries the flush matrix already multiplied by flush_multiplier.
+    const double file_multiplier = GENERATE(0.5, 0.);
+    // The config block leaves prime_volume_mode out, so the receiver's choice has to survive the load.
+    const PrimeVolumeMode mode = GENERATE(PrimeVolumeMode::pvmDefault, PrimeVolumeMode::pvmFast);
+    CAPTURE(file_multiplier, int(mode));
     const DynamicPrintConfig config = Test::multifilament_config(2, {
-        { "flush_multiplier", "0.5" },
+        { "flush_multiplier", std::to_string(file_multiplier) },
         { "printable_area", "0x0,250x0,250x210,0x210" },
         { "printable_height", "180" },
     });
@@ -447,21 +819,73 @@ TEST_CASE("An exported G-code's settings load back as the settings it was sliced
     }
 
     PresetBundle bundle;
-    // The config block leaves prime_volume_mode out, so the receiver's choice has to survive the load.
-    bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value = PrimeVolumeMode::pvmFast;
+    bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value = mode;
+    const std::vector<double> fast_multiplier = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier_fast")->values;
     ConfigSubstitutions substitutions;
     bundle.load_config_model(file.string(), bundle.config_from_gcode(file.string(), ForwardCompatibilitySubstitutionRule::Enable, substitutions));
 
     const DynamicPrintConfig &printer = bundle.printers.get_edited_preset().config;
     CHECK(printer.opt_serialize("printable_area") == config.opt_serialize("printable_area"));
     CHECK_THAT(printer.opt_float("printable_height"), Catch::Matchers::WithinAbs(180., 1e-6));
-    // The purge between the two filaments is what the slice used: 280 at a 0.5 multiplier.
-    const std::vector<double> &matrix     = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    // The multipliers stay with the project after the file is closed and scale every table the app recalculates,
+    // so they are the file's own and, for Fast mode, which the block leaves out, the receiver's.
     const std::vector<double> &multiplier = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
-    REQUIRE(matrix.size() == 4);
+    const std::vector<double> &fast_after = bundle.project_config.option<ConfigOptionFloats>("flush_multiplier_fast")->values;
     REQUIRE(multiplier.size() == 1);
-    CHECK_THAT(matrix[1] * multiplier[0], Catch::Matchers::WithinAbs(140., 1e-6));
-    CHECK(bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value == PrimeVolumeMode::pvmFast);
+    REQUIRE(fast_multiplier.size() == 1);
+    REQUIRE(fast_after.size() == 1);
+    CHECK_THAT(multiplier[0], Catch::Matchers::WithinAbs(file_multiplier, 1e-9));
+    CHECK_THAT(fast_after[0], Catch::Matchers::WithinAbs(fast_multiplier[0], 1e-9));
+    // The purge between the two filaments is what the slice used: 280 at the file's multiplier.
+    const std::vector<double> &matrix = bundle.project_config.option<ConfigOptionFloats>("flush_volumes_matrix")->values;
+    REQUIRE(matrix.size() == 4);
+    const double slicing_multiplier = mode == PrimeVolumeMode::pvmFast ? fast_after[0] : multiplier[0];
+    CHECK_THAT(matrix[1] * slicing_multiplier, Catch::Matchers::WithinAbs(280. * file_multiplier, 1e-6));
+    CHECK(bundle.project_config.option<ConfigOptionEnum<PrimeVolumeMode>>("prime_volume_mode")->value == mode);
+}
+
+TEST_CASE("A printer with no asset packs writes no plugin keys to the config block", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(1);
+    // Both keys are present with their default empty list, as on a printer preset that uses no pack.
+    REQUIRE(config.option<ConfigOptionStrings>("printer_asset_plugins", true)->values.empty());
+    REQUIRE(config.option<ConfigOptionStrings>("printer_plugins", true)->values.empty());
+
+    const std::string gcode = Test::slice({Test::cube(20.)}, config);
+    REQUIRE(gcode.find("; CONFIG_BLOCK_START") != std::string::npos);
+    CHECK(gcode.find("; printer_asset_plugins =") == std::string::npos);
+    CHECK(gcode.find("; printer_plugins =") == std::string::npos);
+}
+
+TEST_CASE("A printer's asset packs and plugin manifest survive the config block round trip", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(1);
+    config.option<ConfigOptionStrings>("printer_asset_plugins", true)->values = {"PEI Plate"};
+    config.option<ConfigOptionStrings>("printer_plugins", true)->values =
+        {"PackA;11111111-2222-3333-4444-555555555555;PEI Plate"};
+
+    const std::string gcode = Test::slice({Test::cube(20.)}, config);
+    // The selectable bed files refer to the pack by id, so the pack names have to travel with them.
+    CHECK(gcode.find("; printer_asset_plugins = " + config.opt_serialize("printer_asset_plugins")) != std::string::npos);
+    CHECK(gcode.find("; printer_plugins = " + config.opt_serialize("printer_plugins")) != std::string::npos);
+
+    ScopedTemporaryFile file(".gcode");
+    {
+        std::ofstream os(file.string(), std::ios::binary);
+        os << gcode;
+        REQUIRE(os.good());
+    }
+
+    PresetBundle bundle;
+    ConfigSubstitutions substitutions;
+    bundle.load_config_model(file.string(), bundle.config_from_gcode(file.string(), ForwardCompatibilitySubstitutionRule::Enable, substitutions));
+
+    const DynamicPrintConfig &printer = bundle.printers.get_edited_preset().config;
+    REQUIRE(printer.option<ConfigOptionStrings>("printer_asset_plugins") != nullptr);
+    CHECK(printer.option<ConfigOptionStrings>("printer_asset_plugins")->values == std::vector<std::string>{"PEI Plate"});
+    REQUIRE(printer.option<ConfigOptionStrings>("printer_plugins") != nullptr);
+    CHECK(printer.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"PackA;11111111-2222-3333-4444-555555555555;PEI Plate"});
 }
 
 TEST_CASE("Z hop follows the lift settings of the filament printing", "[GCode]")
@@ -520,6 +944,51 @@ TEST_CASE("Z hop follows the lift settings of the filament printing", "[GCode]")
         CHECK(first > 1. - EPSILON);
     else
         CHECK(last < 0.2 + EPSILON);
+}
+
+// With lifts enforced on top surfaces only, nothing lifts before a top surface is printed. The
+// role of the last fill decides it, and the first travel of the print comes before any fill, so
+// that role must start empty rather than hold whatever was in memory. On glibc the test fills new
+// memory with the byte of a top solid infill role, so a missing initial value always shows.
+TEST_CASE("A lift enforced on top surfaces only never lifts before the first top surface", "[GCode]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(1, {
+        {"filament_retract_lift_enforce", "Top Only"},
+        {"z_hop", "0.6"},
+        {"retraction_length", "1"},
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+    });
+#if defined(__GLIBC__)
+    mallopt(M_PERTURB, int(erTopSolidInfill) ^ 0xff);
+#endif
+    Print print;
+    Model model;
+    // Two objects, so the first layer travels between them with a retraction.
+    Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config);
+    const std::string gcode = Test::gcode(print);
+#if defined(__GLIBC__)
+    mallopt(M_PERTURB, 0);
+#endif
+
+    double             layer_z = 0.;
+    size_t             first_layer_lifts = 0;
+    std::istringstream lines(gcode);
+    std::string        line;
+    const std::regex   z_word(R"(\bZ([-0-9.]+))");
+    while (std::getline(lines, line)) {
+        if (line.rfind(";Z:", 0) == 0) {
+            layer_z = std::stod(line.substr(3));
+            continue;
+        }
+        if (layer_z <= 0. || layer_z > 0.2 + EPSILON || (line.rfind("G1 ", 0) != 0 && line.rfind("G0 ", 0) != 0))
+            continue;
+        const std::string move = line.substr(0, line.find(';'));
+        std::smatch       match;
+        first_layer_lifts += std::regex_search(move, match, z_word) && std::stod(match[1]) > layer_z + 0.3;
+    }
+    CHECK(layer_z > 0.2); // the print has more than the first layer
+    CHECK(first_layer_lifts == 0);
 }
 
 // A temperature tower re-targets the hotend at every layer. On a multi-tool printer that
@@ -583,4 +1052,471 @@ TEST_CASE("The temperature tower steps the temperature of the tool printing it",
         CHECK(temperatures == std::set<int>{190, 195, 200, 205, 210, 215, 220, 225, 230});
         CHECK(tools == std::set<std::string>{multi_tool ? "1" : "none"});
     }
+}
+
+namespace {
+
+constexpr double filament_diameter = 1.75;
+constexpr double max_volumetric_speed = 20.;
+constexpr double layer_height = 0.2;
+
+// A 20mm cube sliced at 0.2mm layers with volumetric speeds `enabled` and `extra` applied last.
+std::string volumetric_speed_gcode(bool enabled, std::initializer_list<ConfigBase::SetDeserializeItem> extra)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"enable_volumetric_speeds", enabled ? "1" : "0"},
+        {"filament_diameter", filament_diameter},
+        {"filament_max_volumetric_speed", max_volumetric_speed},
+        {"layer_height", layer_height},
+        {"initial_layer_print_height", layer_height},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+        {"enable_arc_fitting", "0"},
+    });
+    config.set_deserialize_strict(extra);
+    return Test::slice({Test::cube(20.)}, config);
+}
+
+// For each extrusion move longer than 1mm of `role` above the first layer: its feed rate (mm/s) and extruded flow (mm³/s).
+std::vector<std::pair<double, double>> role_speeds_and_flows(const std::string &gcode, std::string_view role)
+{
+    const double filament_area = 0.25 * M_PI * filament_diameter * filament_diameter;
+    std::vector<std::pair<double, double>> moves;
+    bool in_role = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("TYPE:") != std::string_view::npos)
+            in_role = comment.substr(comment.find("TYPE:") + 5) == role;
+        if (in_role && line.extruding(self) && line.dist_XY(self) > 1. && line.new_Z(self) > 1.5 * layer_height) {
+            const double speed = line.new_F(self) / Test::MM_PER_MIN;
+            moves.emplace_back(speed, line.dist_E(self) * filament_area / line.dist_XY(self) * speed);
+        }
+    });
+    return moves;
+}
+
+} // namespace
+
+TEST_CASE("Volumetric speeds print each feature at its configured flow", "[GCode]")
+{
+    const auto [key, role] = GENERATE(table<std::string, std::string>({
+        {"outer_wall_volumetric_flow", "Outer wall"},
+        {"inner_wall_volumetric_flow", "Inner wall"},
+        {"sparse_infill_volumetric_flow", "Sparse infill"},
+        {"internal_solid_infill_volumetric_flow", "Internal solid infill"},
+        {"top_surface_volumetric_flow", "Top surface"},
+    }));
+    INFO(key);
+    const double flow = 6.;
+    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(true, {{key, flow}}), role);
+
+    REQUIRE_FALSE(moves.empty());
+    for (const auto &[speed, extruded_flow] : moves)
+        CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(flow, 0.01));
+}
+
+TEST_CASE("A volumetric speed in percent is a share of the filament's max volumetric speed, which caps it", "[GCode]")
+{
+    const auto [value, expected_flow] = GENERATE(table<std::string, double>({
+        {"50%", 0.5 * max_volumetric_speed},
+        {"300%", max_volumetric_speed},
+        {"40", max_volumetric_speed},
+    }));
+    INFO(value);
+    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(true, {{"outer_wall_volumetric_flow", value}}), "Outer wall");
+
+    REQUIRE_FALSE(moves.empty());
+    for (const auto &[speed, extruded_flow] : moves)
+        CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(expected_flow, 0.01));
+}
+
+TEST_CASE("Volumetric speeds are ignored while disabled", "[GCode]")
+{
+    const double outer_wall_speed = 50.;
+    const auto moves = role_speeds_and_flows(
+        volumetric_speed_gcode(false, {{"outer_wall_speed", outer_wall_speed}, {"outer_wall_volumetric_flow", "2"}}), "Outer wall");
+
+    REQUIRE_FALSE(moves.empty());
+    for (const auto &[speed, extruded_flow] : moves)
+        CHECK_THAT(speed, Catch::Matchers::WithinRel(outer_wall_speed, 0.001));
+}
+
+TEST_CASE("The max external volumetric speed limits outer walls but not inner walls", "[GCode]")
+{
+    // At 200mm/s both walls would extrude well above the external limit and below the filament limit.
+    const double max_external = 5.;
+    const std::string gcode = volumetric_speed_gcode(false, {{"filament_max_external_volumetric_speed", max_external},
+                                                             {"outer_wall_speed", 200.},
+                                                             {"inner_wall_speed", 200.}});
+    const auto outer_wall = role_speeds_and_flows(gcode, "Outer wall");
+    const auto inner_wall = role_speeds_and_flows(gcode, "Inner wall");
+
+    REQUIRE_FALSE(outer_wall.empty());
+    REQUIRE_FALSE(inner_wall.empty());
+    for (const auto &[speed, extruded_flow] : outer_wall)
+        CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(max_external, 0.01));
+    for (const auto &[speed, extruded_flow] : inner_wall)
+        CHECK(extruded_flow > 2. * max_external);
+}
+
+TEST_CASE("The max external volumetric speed limits top surfaces only when they are not ironed", "[GCode]")
+{
+    const auto [ironing_type, limited] = GENERATE(table<std::string, bool>({
+        {"no ironing", true},
+        {"top", false},
+    }));
+    INFO(ironing_type);
+    const double max_external = 5.;
+    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(false, {{"filament_max_external_volumetric_speed", max_external},
+                                                                            {"top_surface_speed", 200.},
+                                                                            {"ironing_type", ironing_type}}),
+                                             "Top surface");
+
+    REQUIRE_FALSE(moves.empty());
+    for (const auto &[speed, extruded_flow] : moves) {
+        if (limited)
+            CHECK_THAT(extruded_flow, Catch::Matchers::WithinRel(max_external, 0.01));
+        else
+            CHECK(extruded_flow > 2. * max_external);
+    }
+}
+
+// Resonance avoidance moves an outer wall in the upper half of its band up to the band's top. When the
+// volumetric limit keeps the wall below that top, the boost would exceed the limit, so the wall drops to
+// the band's bottom instead.
+TEST_CASE("Resonance avoidance keeps outer walls within their volumetric speed limit", "[GCode]")
+{
+    static constexpr double min_avoided = 40., max_avoided = 90.;
+    const auto [limit_key, limit, outer_wall_speed, expected_speed] = GENERATE(table<std::string, double, double, double>({
+        // 6 mm3/s caps a 0.2 mm wall at about 75-80 mm/s, in the upper half of the band.
+        {"filament_max_external_volumetric_speed", 6., 200., min_avoided},
+        {"filament_max_volumetric_speed", 6., 200., min_avoided},
+        // 10 mm3/s allows the top of the band, so a 75 mm/s wall is still boosted to it.
+        {"filament_max_external_volumetric_speed", 10., 75., max_avoided},
+    }));
+    INFO(limit_key << " = " << limit << ", outer wall " << outer_wall_speed << " mm/s");
+    const auto moves = role_speeds_and_flows(volumetric_speed_gcode(false, {{limit_key, limit},
+                                                                            {"outer_wall_speed", outer_wall_speed},
+                                                                            {"resonance_avoidance", "1"},
+                                                                            {"min_resonance_avoidance_speed", min_avoided},
+                                                                            {"max_resonance_avoidance_speed", max_avoided}}),
+                                             "Outer wall");
+
+    REQUIRE_FALSE(moves.empty());
+    for (const auto &[speed, extruded_flow] : moves) {
+        CHECK(extruded_flow <= limit * 1.01);
+        CHECK_THAT(speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
+    }
+}
+
+TEST_CASE("The layer count leaves out layers that print nothing", "[GCode][Regression]")
+{
+    const std::string sequence = GENERATE(as<std::string>{}, "by layer", "by object");
+    CAPTURE(sequence);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"print_sequence", sequence},
+                                   {"layer_height", 0.2},
+                                   {"initial_layer_print_height", 0.2},
+                                   {"wall_generator", "classic"},
+                                   {"detect_thin_wall", false},
+                                   {"extruder_clearance_radius", 20},
+                                   {"machine_start_gcode", ";TOTAL_LAYERS=[total_layer_count]\n"}});
+    Print print;
+    Model model;
+    // The top layer of each 10 mm cone slices to a circle 0.2 mm wide, too narrow for a wall, so it prints nothing.
+    Slic3r::Test::init_print({make_cone(10., 10.), make_cone(10., 10.)}, print, model, config, nullptr, false);
+    model.objects[0]->instances.front()->set_offset(Vec3d(60., 100., 0.));
+    model.objects[1]->instances.front()->set_offset(Vec3d(140., 100., 0.));
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    long layer_changes = 0;
+    long placeholder   = -1;
+    long trailer       = -1;
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        if (line.rfind(";LAYER_CHANGE", 0) == 0)
+            ++layer_changes;
+        else if (line.rfind(";TOTAL_LAYERS=", 0) == 0)
+            placeholder = std::stol(line.substr(14));
+        else if (line.rfind("; total layers count = ", 0) == 0)
+            trailer = std::stol(line.substr(23));
+    }
+    const long object_layers = long(print.objects().front()->layer_count()) * (sequence == "by object" ? 2 : 1);
+    REQUIRE(layer_changes > 0);
+    REQUIRE(layer_changes < object_layers);
+    CHECK(placeholder == layer_changes);
+    CHECK(trailer == layer_changes);
+}
+
+TEST_CASE("Layer changes leave no fan speed marker in the G-code", "[GCode][Regression]")
+{
+    // Nothing reads the marker that Bambu Studio's cooling buffer took out again.
+    const std::string gcode = Test::slice({ Test::cube(5) }, DynamicPrintConfig::full_print_config());
+    CHECK(gcode.find("_SET_FAN_SPEED_CHANGING_LAYER") == std::string::npos);
+}
+
+TEST_CASE("A filament change lifts the way the Z hop type says", "[GCode][Regression]")
+{
+    // Without a prime tower GCode::set_extruder() changes the filament, here between two objects printed one by one.
+    const std::string z_hop_type = GENERATE(as<std::string>{}, "Normal Lift", "Slope Lift", "Spiral Lift");
+    CAPTURE(z_hop_type);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "z_hop_types",        z_hop_type },
+        { "z_hop",              0.4 },
+        { "gcode_comments",     1 },
+        // Around the objects, which are not arranged, so a spiral lift fits.
+        { "printable_area",     "-100x-100,100x-100,100x100,-100x100" },
+        { "enable_prime_tower", 0 },
+        { "print_sequence",     "by object" },
+        { "skirt_loops",        0 },
+        { "brim_type",          "no_brim" },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(20), Test::cube(20) }, config,
+        { {}, { { "outer_wall_filament_id", "2" }, { "inner_wall_filament_id", "2" } } });
+    // The G-code writer comments every spiral lift it writes.
+    const bool spiral = gcode.find("spiral lift Z") != std::string::npos;
+    CHECK(spiral == (z_hop_type == "Spiral Lift"));
+}
+
+TEST_CASE("The travel to the next object keeps the height a filament change lifted to", "[GCode][Regression]")
+{
+    const int    cube_size         = 20;
+    const double z_hop             = 0.4;
+    const int    change_gcode_lift = GENERATE(3, 0);
+    CAPTURE(change_gcode_lift);
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        { "z_hop",                 z_hop },
+        { "enable_prime_tower",    0 },
+        { "print_sequence",        "by object" },
+        { "skirt_loops",           0 },
+        { "brim_type",             "no_brim" },
+        { "change_filament_gcode", "G1 Z{max_layer_z + " + std::to_string(change_gcode_lift) + "} ; filament change lift" },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(cube_size), Test::cube(cube_size) }, config,
+        { {}, { { "extruder", "2" } } });
+
+    // Track the Z written between the last filament change and the first XY move after it.
+    double z_before_travel = -1.;
+    bool   travelled       = true;
+    GCodeReader reader;
+    reader.parse_buffer(gcode, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd_is("G1"))
+            return;
+        if (line.comment().find("filament change lift") != std::string_view::npos) {
+            z_before_travel = -1.;
+            travelled       = false;
+        } else if (!travelled) {
+            if (line.has_x() || line.has_y())
+                travelled = true;
+            else if (line.has_z())
+                z_before_travel = line.z();
+        }
+    });
+    REQUIRE(travelled);
+    CHECK(z_before_travel >= cube_size + std::max<double>(change_gcode_lift, z_hop) - EPSILON);
+}
+
+TEST_CASE("A timelapse frame on a bed slinger lifts straight up with slope lift", "[GCode][Regression]")
+{
+    // A bed slinger with Timelapse G-code takes a frame every layer, after a lift with no travel.
+    const std::string gcode = Test::slice({ Test::cube(20) }, {
+        { "z_hop_types",       "Slope Lift" },
+        { "z_hop",             0.4 },
+        { "gcode_comments",    1 },
+        { "printer_structure", "i3" },
+        { "time_lapse_gcode",  ";timelapse frame" },
+        // Around the object, which is not arranged, so a spiral lift fits.
+        { "printable_area",    "-100x-100,100x-100,100x100,-100x100" },
+    });
+    REQUIRE(gcode.find(";timelapse frame") != std::string::npos);
+    CHECK(gcode.find("spiral lift Z") == std::string::npos);
+}
+
+TEST_CASE("First-layer bounds are retained from G-code generation and cover printed features", "[GCode][Regression]")
+{
+    const std::string feature = GENERATE(as<std::string>{}, "model", "skirt", "brim", "support", "tower",
+                                        "PA line", "PA pattern");
+    CAPTURE(feature);
+    const bool tower = feature == "tower";
+    DynamicPrintConfig config = Test::multifilament_config(tower ? 2 : 1, {
+        { "printable_area", "-100x-100,100x-100,100x100,-100x100" },
+        { "initial_layer_print_height", 0.2 },
+        { "layer_height", 0.2 },
+        { "skirt_loops", feature == "skirt" ? 1 : 0 },
+        // Print::has_skirt() checks height, even when there are no loops.
+        { "skirt_height", feature == "skirt" ? 1 : 0 },
+        { "skirt_distance", feature == "skirt" ? 5 : 0 },
+        { "brim_type", feature == "brim" ? "outer_only" : "no_brim" },
+        { "brim_width", feature == "brim" ? 5 : 0 },
+        { "enable_support", feature == "support" },
+        { "support_type", "normal(auto)" },
+        { "enable_prime_tower", tower },
+        { "machine_start_gcode",
+          ";FLMIN:{first_layer_print_min[0]},{first_layer_print_min[1]}\n"
+          ";FLMAX:{first_layer_print_max[0]},{first_layer_print_max[1]}\n" },
+    });
+    if (tower)
+        config.set_deserialize_strict({
+            { "sparse_infill_filament_id", 1 },
+            { "internal_solid_filament_id", 1 },
+            { "top_surface_filament_id", 1 },
+            { "bottom_surface_filament_id", 1 },
+            { "outer_wall_filament_id", 2 },
+            { "inner_wall_filament_id", 2 },
+            { "wipe_tower_x", 50 },
+            { "wipe_tower_y", 50 },
+        });
+
+    TriangleMesh mesh = make_cube(10, 10, 10);
+    if (feature == "support") {
+        // A 30 mm cap on a 10 mm stem requires supports outside the first-layer object.
+        mesh.translate(10, 10, 0);
+        TriangleMesh cap = make_cube(30, 30, 2);
+        cap.translate(0, 0, 10);
+        mesh.merge(cap);
+    }
+    Print print;
+    Model model;
+    Test::init_print({mesh}, print, model, config);
+    if (tower)
+        print.apply(model, config); // See test_wipe_tower.cpp: keep the tower after filament assignment.
+    if (feature == "PA line" || feature == "PA pattern") {
+        Calib_Params params;
+        params.mode = feature == "PA line" ? CalibMode::Calib_PA_Line : CalibMode::Calib_PA_Pattern;
+        params.start = 0.;
+        params.end = 0.02;
+        params.step = 0.002;
+        params.print_numbers = false;
+        print.set_calib_params(params);
+    }
+
+    GCodeProcessorResult result;
+    const std::string gcode = Test::gcode(print, &result);
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    const BoundingBoxf& bbox = *result.first_layer_print_bbox;
+    const auto check_marker = [&gcode](const std::string& tag, const Vec2d& expected) {
+        const auto pos = gcode.find(tag);
+        REQUIRE(pos != std::string::npos);
+        std::istringstream line(gcode.substr(pos + tag.size()));
+        double x = 0., y = 0.;
+        char comma = 0;
+        REQUIRE(bool(line >> x >> comma >> y));
+        REQUIRE(comma == ',');
+        CHECK_THAT(x, Catch::Matchers::WithinAbs(expected.x(), 1e-3));
+        CHECK_THAT(y, Catch::Matchers::WithinAbs(expected.y(), 1e-3));
+    };
+    check_marker(";FLMIN:", bbox.min);
+    check_marker(";FLMAX:", bbox.max);
+
+    if (feature == "PA pattern") {
+        // The existing calibration placeholders inset the configured bed by 25 mm.
+        CHECK_THAT(bbox.min.x(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.min.y(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.max.x(), Catch::Matchers::WithinAbs(75., 1e-3));
+        CHECK_THAT(bbox.max.y(), Catch::Matchers::WithinAbs(75., 1e-3));
+    } else if (feature == "PA line") {
+        CHECK_THAT(bbox.min.y(), Catch::Matchers::WithinAbs(-75., 1e-3));
+        CHECK_THAT(bbox.max.y(), Catch::Matchers::WithinAbs(75., 1e-3));
+        CHECK(bbox.size().x() > 10.);
+    } else {
+        // Check the actual first-layer extrusion endpoints, not the hull used to compute bbox.
+        // Require the requested feature to be present so an empty feature cannot pass.
+        bool found = false;
+        for (const auto& move : result.moves) {
+            if (move.type != EMoveType::Extrude || move.layer_id != 0)
+                continue;
+            const auto role = move.extrusion_role;
+            const bool matches = feature == "model" ? role == erExternalPerimeter :
+                                 feature == "skirt" ? role == erSkirt :
+                                 feature == "brim" ? role == erBrim :
+                                 feature == "support" ? is_support(role) : role == erWipeTower;
+            if (!matches)
+                continue;
+            found = true;
+            CHECK(move.position.x() >= bbox.min.x() - 0.05);
+            CHECK(move.position.y() >= bbox.min.y() - 0.05);
+            CHECK(move.position.x() <= bbox.max.x() + 0.05);
+            CHECK(move.position.y() <= bbox.max.y() + 0.05);
+        }
+        REQUIRE(found);
+        if (feature == "model")
+            CHECK_THAT(bbox.size().x(), Catch::Matchers::WithinAbs(10., 0.05));
+        else
+            CHECK(bbox.size().x() > 10.);
+    }
+}
+
+TEST_CASE("First-layer bounds survive replay and assignment but not reset", "[GCode][Regression]")
+{
+    Print print;
+    Model model;
+    Test::init_print({Test::cube(10)}, print, model, {
+        { "skirt_loops", 0 }, { "brim_type", "no_brim" },
+    });
+    ScopedTemporaryFile temp(".gcode");
+    print.process();
+    GCodeProcessorResult result;
+    print.export_gcode(temp.string(), &result);
+    REQUIRE(result.first_layer_print_bbox.has_value());
+    const BoundingBoxf expected = *result.first_layer_print_bbox;
+    print.export_gcode_from_previous_file(temp.string(), &result);
+
+    GCodeProcessorResult copy;
+    copy = result;
+    GCodeProcessorResult moved;
+    moved = std::move(copy);
+    REQUIRE(moved.first_layer_print_bbox.has_value());
+    CHECK_THAT(moved.first_layer_print_bbox->min.x(), Catch::Matchers::WithinAbs(expected.min.x(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->min.y(), Catch::Matchers::WithinAbs(expected.min.y(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->max.x(), Catch::Matchers::WithinAbs(expected.max.x(), 1e-9));
+    CHECK_THAT(moved.first_layer_print_bbox->max.y(), Catch::Matchers::WithinAbs(expected.max.y(), 1e-9));
+    moved.reset();
+    CHECK_FALSE(moved.first_layer_print_bbox.has_value());
+}
+
+// The small support perimeter settings change the speed of supports, which belong to the object, so an object's own
+// values apply to its supports.
+TEST_CASE("An object's small support perimeter settings set the speed of its supports", "[GCode]")
+{
+    // A raft under a 20 mm cube is all support. The print leaves small support perimeters off. The object counts every
+    // support extrusion as small, since 2π × 1000 mm is far longer than any of them, and prints it at 7 mm/s instead of
+    // the 40 mm/s support speed. Cooling, the volumetric limit, volumetric speeds and support ironing would change the
+    // speed or the extrusions on their own, so they are off.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "raft_layers",                       3 },
+        { "layer_height",                      0.2 },
+        { "initial_layer_print_height",        0.2 },
+        { "support_speed",                     "40" },
+        { "support_interface_speed",           "40" },
+        { "small_support_perimeter_threshold", "0" },
+        { "small_support_perimeter_speed",     "20" },
+        { "slow_down_for_layer_cooling",       "0" },
+        { "slow_down_layers",                  0 },
+        { "filament_max_volumetric_speed",     "100" },
+        { "enable_volumetric_speeds",          0 },
+        { "support_ironing",                   0 },
+        { "skirt_loops",                       0 },
+    });
+    const std::string gcode = Test::slice_with_object_overrides({ Test::cube(20) }, config,
+        { { { "small_support_perimeter_threshold", "1000" }, { "small_support_perimeter_speed", "7" } } });
+
+    // The first layer prints at the first layer speeds, so the support extrusions above it are the ones to check.
+    std::vector<double> feed_rates;
+    bool support = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            support = comment.find("Support") != std::string_view::npos;
+        if (support && line.extruding(self) && line.dist_XY(self) > 0. && self.z() > 0.21)
+            feed_rates.push_back(line.new_F(self));
+    });
+
+    REQUIRE(! feed_rates.empty());
+    for (const double feed_rate : feed_rates)
+        CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }

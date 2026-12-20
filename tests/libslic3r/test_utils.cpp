@@ -22,13 +22,15 @@
 #include <fstream>
 #include <ios>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <thread>
 #include <system_error>
 #include <utility>
 
 #ifndef _WIN32
-#include <unistd.h>     // getuid
+#include <fcntl.h>      // open
+#include <unistd.h>     // getuid, close
 #endif
 
 using namespace Slic3r;
@@ -581,6 +583,82 @@ TEST_CASE("xdg_config_dir follows XDG_CONFIG_HOME and falls back to ~/.config", 
         CHECK(Slic3r::xdg_config_dir("OrcaSlicer") == "/tmp/home-test/.config/OrcaSlicer");
     }
 }
+
+TEST_CASE("is_running_in_flatpak ignores an inherited FLATPAK_ID", "[utils]") {
+    if (boost::filesystem::exists("/.flatpak-info"))
+        SKIP("running inside a Flatpak sandbox");
+    ScopedEnvVar id("FLATPAK_ID", "com.orcaslicer.OrcaSlicer");
+    CHECK_FALSE(Slic3r::is_running_in_flatpak());
+}
+
+namespace {
+// An XDG_RUNTIME_DIR holding a wayland-0 entry, with WAYLAND_SOCKET unset.
+struct WaylandRuntimeDir
+{
+    ScopedTemporaryDir dir;
+    ScopedEnvVar       runtime_dir{"XDG_RUNTIME_DIR", dir.string()};
+    ScopedEnvVar       socket_fd{"WAYLAND_SOCKET", std::nullopt};
+    WaylandRuntimeDir() { std::ofstream((dir.path() / "wayland-0").string()).close(); }
+};
+} // namespace
+
+TEST_CASE("wayland_socket_available falls back to wayland-0 when WAYLAND_DISPLAY is unset", "[utils]") {
+    WaylandRuntimeDir runtime;
+    ScopedEnvVar      display("WAYLAND_DISPLAY", std::nullopt);
+    CHECK(Slic3r::wayland_socket_available());
+}
+
+TEST_CASE("wayland_socket_available looks up WAYLAND_DISPLAY under XDG_RUNTIME_DIR", "[utils]") {
+    WaylandRuntimeDir runtime;
+    {
+        ScopedEnvVar display("WAYLAND_DISPLAY", "wayland-0");
+        CHECK(Slic3r::wayland_socket_available());
+    }
+    {
+        ScopedEnvVar display("WAYLAND_DISPLAY", "wayland-1");
+        CHECK_FALSE(Slic3r::wayland_socket_available());
+    }
+}
+
+TEST_CASE("wayland_socket_available finds no socket for an empty WAYLAND_DISPLAY", "[utils]") {
+    WaylandRuntimeDir runtime;
+    ScopedEnvVar      display("WAYLAND_DISPLAY", "");
+    CHECK_FALSE(Slic3r::wayland_socket_available());
+}
+
+TEST_CASE("wayland_socket_available takes an absolute WAYLAND_DISPLAY without XDG_RUNTIME_DIR", "[utils]") {
+    WaylandRuntimeDir runtime;
+    ScopedEnvVar      display("WAYLAND_DISPLAY", (runtime.dir.path() / "wayland-0").string());
+    ScopedEnvVar      no_runtime_dir("XDG_RUNTIME_DIR", std::nullopt);
+    CHECK(Slic3r::wayland_socket_available());
+}
+
+TEST_CASE("wayland_socket_available needs an absolute XDG_RUNTIME_DIR for a relative name", "[utils]") {
+    WaylandRuntimeDir runtime;
+    ScopedEnvVar      display("WAYLAND_DISPLAY", "wayland-0");
+    ScopedEnvVar      relative_runtime_dir("XDG_RUNTIME_DIR", "run/user");
+    CHECK_FALSE(Slic3r::wayland_socket_available());
+}
+
+TEST_CASE("wayland_socket_available uses WAYLAND_SOCKET instead of the socket file when it is set", "[utils]") {
+    WaylandRuntimeDir runtime;
+    ScopedEnvVar      display("WAYLAND_DISPLAY", "wayland-0");
+    {
+        ScopedEnvVar socket_fd("WAYLAND_SOCKET", "not-a-number");
+        CHECK_FALSE(Slic3r::wayland_socket_available());
+    }
+    const int fd = ::open((runtime.dir.path() / "wayland-0").string().c_str(), O_RDONLY);
+    REQUIRE(fd != -1);
+    {
+        ScopedEnvVar socket_fd("WAYLAND_SOCKET", std::to_string(fd));
+        CHECK(Slic3r::wayland_socket_available());
+    }
+    ::close(fd);
+    {
+        ScopedEnvVar socket_fd("WAYLAND_SOCKET", std::to_string(fd));
+        CHECK_FALSE(Slic3r::wayland_socket_available());
+    }
+}
 #endif
 
 #ifdef __linux__
@@ -590,3 +668,39 @@ TEST_CASE("default_data_dir is the XDG config dir without a portable data_dir fo
     CHECK(Slic3r::default_data_dir() == "/tmp/xdg-test/" SLIC3R_APP_KEY);
 }
 #endif
+
+namespace {
+struct ScopedLoggingLevel
+{
+    const unsigned int level = get_logging_level();
+    ~ScopedLoggingLevel()
+    {
+        set_command_line_logging_level(std::nullopt);
+        set_logging_level(level);
+    }
+};
+} // namespace
+
+TEST_CASE("the command line log level outranks the fallback a caller passes", "[Utils]") {
+    ScopedLoggingLevel restore;
+
+    SECTION("no --debug given, so each caller keeps its own default") {
+        CHECK(command_line_logging_level(3) == 3);
+        CHECK(command_line_logging_level(0) == 0);
+    }
+    SECTION("--debug given, so the fallback is ignored and the level applied") {
+        // 5 is above the level set_logging_level() clamps pre-release builds to, so it comes back unchanged.
+        set_command_line_logging_level(5);
+        CHECK(command_line_logging_level(3) == 5);
+        CHECK(get_logging_level() == 5);
+    }
+    SECTION("--debug 0 is a level that was asked for, not an absent flag") {
+        set_command_line_logging_level(0);
+        CHECK(command_line_logging_level(3) == 0);
+    }
+    SECTION("an empty level forgets what the command line asked for") {
+        set_command_line_logging_level(5);
+        set_command_line_logging_level(std::nullopt);
+        CHECK(command_line_logging_level(3) == 3);
+    }
+}

@@ -203,6 +203,8 @@ public:
 
     std::string get_dev_ip() const { return dev_ip; }
     void set_dev_ip(std::string ip) { dev_ip = ip;  }
+    // The address of the printer's web interface, for when the printer preset has no print host.
+    std::string get_web_ui_host() const;
 
     std::string get_dev_id() const { return dev_id; }
     void set_dev_id(std::string val) { dev_id = val; }
@@ -801,6 +803,9 @@ public:
     int command_set_nozzle_new(int nozzle_id, int temp);
     int command_refresh_nozzle();
     int command_set_chamber(int temp);
+    // Whether the job may be resumed only at the printer, as certain processing tasks (such as laser) are:
+    // check_resume_condition()'s rule, which it tells the person in a dialog.
+    bool resume_only_at_printer() const;
     int check_resume_condition();
     // ams controls
     //int command_ams_switch(int tray_index, int old_temp = 210, int new_temp = 210);

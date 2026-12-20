@@ -84,6 +84,9 @@ namespace Slic3r
             std::vector<std::string> filament_ids;
             std::vector<std::set<int>> unprintable_filaments;
             std::map<int, std::set<NozzleVolumeType>> unprintable_volumes;
+            // Multi nozzle diameter mode: per-filament chosen nozzle diameter ("" = any), from
+            // filament_diameter_map. A filament may only land on a nozzle of that diameter.
+            std::vector<std::string> selected_nozzle_diameters;
         } model_info;
 
         struct GroupInfo {
@@ -116,6 +119,10 @@ namespace Slic3r
             std::map<int, std::vector<int>> extruder_nozzle_list;
             std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
             std::unordered_map<int, int> nozzle_status;
+            // Hotend rack printers: how many filaments each nozzle (by group_id) can hold; the AMS-fed hotend
+            // holds the AMS trays, every other hotend one filament. Empty for other printers, which keep the
+            // per-extruder max_group_size. Ported from BambuStudio.
+            std::vector<int> per_nozzle_capacity;
         } nozzle_info;
     };
 
@@ -159,6 +166,10 @@ namespace Slic3r
         int max_restarts = 30;
     };
 
+    // The k-medoids budget every FilamentGroup starts with, which only a G-code comparison changes, and only while no
+    // slice is running.
+    ClusteringBudget& default_clustering_budget();
+
     class FilamentGroup
     {
         using MemoryedGroup = FilamentGroupUtils::MemoryedGroup;
@@ -186,7 +197,9 @@ namespace Slic3r
         // The cost of one typical filament change, on the evaluate_score scale; sizes the candidate pool
         double calc_one_change_budget(const std::vector<unsigned int>& used_filaments) const;
 
-        std::map<int, int> rebuild_unprintables(const std::vector<unsigned int>& used_filaments, const std::map<int,int>& extruder_unprintables);
+        // Adds the extruders whose nozzles a filament's volume limits rule out, and drops the limits of a filament
+        // they leave no extruder.
+        std::unordered_map<int, std::vector<int>> rebuild_unprintables(const std::vector<unsigned int>& used_filaments, const std::unordered_map<int, std::vector<int>>& extruder_unprintables);
         std::unordered_map<int, std::vector<int>> rebuild_nozzle_unprintables(const std::vector<unsigned int>& used_filaments, const std::unordered_map<int, std::vector<int>>& extruder_unprintables, const std::vector<int>& filament_volume_map);
 
         std::unordered_map<int, std::vector<int>> try_merge_filaments();
@@ -197,7 +210,7 @@ namespace Slic3r
         FilamentGroupContext ctx;
         MemoryedGroupHeap m_memoryed_heap;
         std::vector<std::vector<int>> m_memoryed_groups;
-        ClusteringBudget m_clustering_budget;
+        ClusteringBudget m_clustering_budget = default_clustering_budget();
     public:
         std::optional<std::function<bool(int, std::vector<int>&)>> get_custom_seq;
     };

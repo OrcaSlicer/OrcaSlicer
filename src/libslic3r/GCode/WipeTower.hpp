@@ -178,6 +178,11 @@ public:
 		// Orca: set by WipeTower2 (non-BBL tower) to force a travel to the tower even when the
 		// previous position is unknown; read by WipeTowerIntegration::append_tcr2 (GCode.cpp).
 		bool force_travel = false;
+		// Orca: cleared by WipeTower2 when the outgoing tool extrudes nothing on the tower before the change.
+		bool unretract_on_arrival = true;
+		// Orca: set by WipeTower2 when its travel between the tool change and the layer finish needs a
+		// retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in the placeholders around it.
+		bool crossing_needs_retraction = false;
 	};
 
     struct box_coordinates
@@ -230,7 +235,7 @@ public:
 	// width		-- width of wipe tower in mm ( default 60 mm - leave as it is )
 	// wipe_area	-- space available for one toolchange in mm
 	// BBS: add partplate logic
-	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, size_t initial_tool, const float wipe_tower_height, const std::vector<unsigned int>& slice_used_filaments);
+	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, size_t initial_tool, const float wipe_tower_height, const std::vector<unsigned int>& slice_used_filaments, bool bbl_tags);
 
 
 	// Set the extruder properties.
@@ -304,6 +309,9 @@ public:
 
 		// Calculate extrusion flow from desired line width, nozzle diameter, filament diameter and layer_height:
 		m_extrusion_flow = extrusion_flow(layer_height);
+        // Orca: with volumetric speeds, the first layer speed is its flow divided by the line cross section.
+        if (m_first_layer_volumetric_flow > 0.f)
+            m_first_layer_speed = m_first_layer_volumetric_flow / (m_extrusion_flow * filament_area());
         // Advance m_layer_info iterator, making sure we got it right
 		while (!m_plan.empty() && m_layer_info->z < print_z - WT_EPSILON && m_layer_info+1 != m_plan.end())
 			++m_layer_info;
@@ -509,6 +517,8 @@ private:
     int    m_old_temperature    = -1;   // To keep track of what was the last temp that we set (so we don't issue the command when not neccessary)
     float  m_travel_speed       = 0.f;
     float  m_first_layer_speed  = 0.f;
+    // Volumetric flow (mm³/s) set_layer() derives m_first_layer_speed from, 0 without volumetric speeds.
+    float  m_first_layer_volumetric_flow = 0.f;
     size_t m_first_layer_idx    = size_t(-1);
     Vec2f            m_origin;
     std::vector<int>    m_last_layer_id;
@@ -549,6 +559,8 @@ private:
     bool                      m_accel_to_decel_enable;
     float                     m_accel_to_decel_factor;
     bool                      m_enable_arc_fitting = true;
+    // Which family's reserved G-code tags the tower writes.
+    bool                      m_bbl_tags = false;
     std::vector<double>       m_hotend_heating_rate;
     std::vector<double>       m_hotend_cooling_rate;
     Polygons                  m_shared_print_bed;
