@@ -30,7 +30,7 @@ namespace Slic3r
     // Previous definitions
    class MachineObject;
    class DevNozzleRack;
-using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
+using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
 
    struct DevNozzle
    {
@@ -96,7 +96,7 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
 
        void SetOnRack(bool on_rack) { m_on_rack = on_rack; }
 
-       // H3C_DATA_LAYER: direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
+       // direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
        enum class NozzleTempStatus : int { Idle = 0, Heating = 1, Keeping = 2, Cooling = 3 };
        std::optional<int> GetAddrId() const { return m_addr_id; }
        bool IsToolConnected() const { return m_hc_state; }
@@ -126,7 +126,6 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
        std::weak_ptr<DevNozzleRack> m_nozzle_rack; // weak pointer to the nozzle rack
        int m_nozzle_print_time{0};
 
-       // H3C_DATA_LAYER
        std::optional<int> m_addr_id;            // rack address 0..8 (H3C), also set on the mounted nozzle
        bool m_hc_state = true;                  // "hc" bit per addr: tool connected
        int  m_current_temp = -1;                // "temp" bits 0-15
@@ -184,7 +183,7 @@ using DevAmsSlotId = std::pair<int, int>; // H3C_DATA_LAYER (same as DevDefs.h)
        bool  HasUnknownNozzles() const;   // any extruder or rack nozzle of unknown state
 
        /* reading */
-        // H3C_DATA_LAYER: lookups for the direct-connected rack (H3C)
+        // lookups for the direct-connected rack (H3C)
         std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
         std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead

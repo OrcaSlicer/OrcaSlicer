@@ -1,6 +1,6 @@
 #include "DevNozzleRack.h"
 #include "DevUtil.h"
-#include "DevFilaSystem.h" // H3C_DATA_LAYER
+#include "DevFilaSystem.h"
 
 #include <cstdint>
 #include <wx/event.h>

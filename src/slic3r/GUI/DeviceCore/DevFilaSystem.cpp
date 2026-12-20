@@ -16,6 +16,7 @@
 #include <unordered_map>
 #include <vector>
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include <set>
 #include <utility>
 #include "DevFilaSystem.h"
@@ -557,6 +558,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     /*ams info*/
                     std::set<int> binded_extruder_set;
                     std::optional<DevFilaSwitch::SwitchPos> binded_switcher_pos;
+                    bool rack_connected = false; // a rack AMS reporting extruder 0xE without a filament switch: the rack's own AMS
                     if (it->contains("info")) {
                         const std::string& info = (*it)["info"].get<std::string>();
                         type_id = DevUtil::get_flag_bits(info, 0, 4);
@@ -580,6 +582,15 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         } else if (extuder_id == 0xE && (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
                             // Rack AMS (H3C AMS-3H / AMS-3P) reports extruder 0xE; Bambu Studio binds it to the
                             // main extruder, so it is kept instead of being dropped as uninitialized below.
+                            binded_extruder_set = { MAIN_EXTRUDER_ID };
+                            extuder_id = MAIN_EXTRUDER_ID;
+                            rack_connected = true;
+                        } else if (extuder_id == 0xE && obj->GetNozzleSystem() && obj->GetNozzleSystem()->GetNozzleRack() &&
+                                   obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) {
+                            // Any other unit reporting extruder 0xE on a printer with a direct-connected rack (an
+                            // AMS 2 Pro or AMS HT) is bound to the main extruder too, as in Bambu Studio. It isn't
+                            // the rack's own AMS: Studio feeds hotends from it through each hotend's bind_ams list
+                            // (DevAmsTray::get_nozzle_addr_id()), not by slot index, so it isn't rack-connected.
                             binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
                         } else if (extuder_id != 0xE) {
@@ -636,6 +647,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     // the track position stays empty.
                     curr_ams->m_binded_extruder_set = binded_extruder_set;
                     curr_ams->m_binded_switcher_pos = binded_switcher_pos;
+                    curr_ams->m_rack_connected = rack_connected;
 
 
                     /*set ams exist flag*/
@@ -739,7 +751,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         }
                     }
 
-                    // H3C_DATA_LAYER: zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
+                    // zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
                     curr_ams->m_zones.clear();
                     if (it->contains("zone_info") && (*it)["zone_info"].is_array()) {
                         for (const auto& j_zone : (*it)["zone_info"]) {
@@ -1167,7 +1179,6 @@ void DevFilaSystemParser::ParseAgentFilament(const json& data, MachineObject* ob
     }
 }
 
-// H3C_DATA_LAYER
 const DevAms::DevAmsZone* DevAms::FindZoneBySlot(int slot_id) const
 {
     for (const auto& [id, zone] : m_zones) {

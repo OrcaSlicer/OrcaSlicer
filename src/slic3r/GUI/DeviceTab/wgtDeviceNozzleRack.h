@@ -25,7 +25,7 @@
 #include <memory>
 #include <wx/string.h>
 #include <wx/sizer.h>
-#include <functional> // H3C_P5
+#include <functional>
 
 // Previous definitions
 class Button;
@@ -36,7 +36,7 @@ namespace Slic3r
 {
     struct DevNozzle;
     class DevNozzleRack;
-    class MachineObject; // H3C_FILA
+    class MachineObject;
 namespace GUI
 {
     class wgtDeviceNozzleRackArea;
@@ -45,8 +45,8 @@ namespace GUI
     class wgtDeviceNozzleRackPos;
     class wgtDeviceNozzleRackTitle;
     class wgtDeviceNozzleRackUpgradeDlg;
-    class wgtDeviceNozzleRackDirect; // H3C_NATIVE
-    class wgtDeviceH3CFilament; // H3C_FILA
+    class wgtDeviceNozzleRackDirect;
+    class wgtDeviceRackFilament;
 }
 };
 
@@ -78,8 +78,8 @@ private:
     // GUI
     wgtDeviceNozzleRackToolHead* m_toolhead_panel{ nullptr };
     wgtDeviceNozzleRackArea* m_rack_area{ nullptr };
-    wxPanel* m_separator{ nullptr };                    // H3C_NATIVE
-    wgtDeviceNozzleRackDirect* m_direct_panel{ nullptr }; // H3C_NATIVE
+    wxPanel* m_separator{ nullptr };
+    wgtDeviceNozzleRackDirect* m_direct_panel{ nullptr };
 };
 
 
@@ -266,7 +266,7 @@ private:
     Label* m_nozzle_label_2{ nullptr };
 };
 
-// H3C_NATIVE: Hotends view for a direct-connected rack (H3C, 9 positions). Ported from
+// Hotends view for a direct-connected rack (H3C, 9 positions). Ported from
 // Bambu Studio's Device page (PageHotend / ResolverSlotState) and drawn with wx primitives.
 class wgtDeviceNozzleRackDirect : public wxPanel
 {
@@ -305,31 +305,31 @@ private:
     void OnBtnReadAll(wxCommandEvent& evt);
     void Render(wxDC& dc);
     void DrawCard(wxDC& dc, const wxRect& rc, int pos, const CardInfo& c);
-    void OnBtnRackMove(int action);               // H3C_P5C: 1 lift, 2 lower, 0 centre (Studio's action ids)
-    void UpdateRackButtons(const std::shared_ptr<DevNozzleRack>& rack); // H3C_P5C
+    void OnBtnRackMove(int action);               // 1 lift, 2 lower, 0 centre (Studio's action ids)
+    void UpdateRackButtons(const std::shared_ptr<DevNozzleRack>& rack);
 
 private:
     std::weak_ptr<DevNozzleRack> m_rack;
     std::vector<CardInfo>        m_cards;
     std::vector<wxRect>          m_menu_rects; // the "..." area of each card, opens Hotends Info
     Button*                      m_btn_read_all{ nullptr };
-    Button*                      m_btn_rack_lift{ nullptr };   // H3C_P5C
+    Button*                      m_btn_rack_lift{ nullptr };
     Button*                      m_btn_rack_center{ nullptr };
     Button*                      m_btn_rack_lower{ nullptr };
 };
 
-// H3C_FILA: Filament view for a direct-connected rack (H3C). Ported from Bambu Studio's Device
+// Filament view for a direct-connected rack (H3C). Ported from Bambu Studio's Device
 // page Filament tab: positions in two tiers, Ext tags on virtual trays, dryer box and humidity
 // chips, feed lines into the hotends. Drawn with wx primitives; read-only (controls come later).
-class wgtDeviceH3CFilament : public wxPanel
+class wgtDeviceRackFilament : public wxPanel
 {
 public:
-    explicit wgtDeviceH3CFilament(wxWindow* parent);
+    explicit wgtDeviceRackFilament(wxWindow* parent);
 
 public:
     void UpdateByObj(MachineObject* obj);
     void Rescale();
-    // H3C_P5: the clicked position is the target of Load / Unload
+    // the clicked position is the target of Load / Unload
     bool GetSelection(std::string& ams_id, std::string& slot_id) const;
     void SetSelectionChanged(std::function<void()> fn) { m_on_selection = std::move(fn); }
 
@@ -347,7 +347,7 @@ private:
         wxString name;
         wxString diameter;
         wxString flow;
-        std::string ams_id;  // H3C_P5: bound slot, as the AMS load/unload flow names it
+        std::string ams_id;  // bound slot, as the AMS load/unload flow names it
         std::string slot_id;
     };
     struct DryerInfo
@@ -359,9 +359,10 @@ private:
 
     void OnPaint(wxPaintEvent& evt);
     void Render(wxDC& dc);
-    void DrawHumidityChip(wxDC& dc, int x, int y, int humidity, const wxString& second_line, const wxColour& second_clr, bool one_line = false); // H3C_P5D one_line
-    void OnLeftDown(wxMouseEvent& evt);           // H3C_P5
-    int  HitTestCard(const wxPoint& pt) const;     // H3C_P5: position index under pt, -1 none
+    void DrawHumidityChip(wxDC& dc, int x, int y, int humidity, const wxString& second_line, const wxColour& second_clr, bool one_line = false);
+    void OnLeftDown(wxMouseEvent& evt);
+    int  HitTestCard(const wxPoint& pt) const;     // position index under pt, -1 none
+    void CardGeometry(int count, int& pitch, int& card_w, int& x0) const; // card spacing for count positions
 
 private:
     std::vector<PosInfo>   m_pos;
@@ -369,8 +370,8 @@ private:
     int                    m_env_humidity = -1;
     int                    m_env_temp     = -1000; // -1000 means unknown
     std::string            m_signature;            // repaint only when what we draw changes
-    int                    m_selected = -1;        // H3C_P5: picked position, -1 none
-    std::function<void()>  m_on_selection;         // H3C_P5
+    int                    m_selected = -1;        // picked position, -1 none
+    std::function<void()>  m_on_selection;
 };
 
 };// end of namespace Slic3r::GUI
