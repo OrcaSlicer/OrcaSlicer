@@ -337,14 +337,13 @@ TEST_CASE("an action that collects a value takes exactly that argument", "[Mcp][
 TEST_CASE("Go to tab takes the Device tab as device and any other page by its id", "[Mcp][SpeedDial]")
 {
     // The main window's pages as the Speed Dial's tab picker lists them, a plugin's among them.
-    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "monitor_web", "multi_device", "project",
+    const std::vector<std::string> pages{"home", "design", "prepare", "preview", "monitor", "multi_device", "project",
                                          "calibration", "a_plugin_page"};
     CHECK(view_tab_page("device", pages) == std::optional<std::string>("monitor"));
     CHECK(view_tab_page("preview", pages) == std::optional<std::string>("preview"));
     // The Device tab's page is reached by its word alone.
     CHECK_FALSE(view_tab_page("monitor", pages).has_value());
     // A page no word names, by its id.
-    CHECK(view_tab_page("monitor_web", pages) == std::optional<std::string>("monitor_web"));
     CHECK(view_tab_page("a_plugin_page", pages) == std::optional<std::string>("a_plugin_page"));
     // An id no page has, and a word whose page the window does not show.
     CHECK_FALSE(view_tab_page("no_such_page", pages).has_value());
@@ -1241,7 +1240,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         if (!c.listed)
             expected.push_back(c.key);
     CHECK(names == expected);
-    REQUIRE(names.size() == 92);
+    REQUIRE(names.size() == 106);
     CHECK(std::set<std::string>(names.begin(), names.begin() + 4) ==
           std::set<std::string>{"window_save_screenshot", "script_toggle_panel", "settings_toggle_developer_mode", "view_toggle_activity_panel"});
     // Each Design command under its heading, heading by heading in the order tool_list's description indexes them.
@@ -1265,7 +1264,7 @@ TEST_CASE("tool_list gives the menu items then the Design commands by heading, i
         INFO(c->key);
         CHECK(item.at("does") == (c->description.size() <= 300 ? c->description : first_sentence(c->description)));
     }
-    CHECK(unlisted_commands(catalog, "design").at("items").size() == 88);
+    CHECK(unlisted_commands(catalog, "design").at("items").size() == 102);
     // The groups the refusal names: every place's and Design.
     try {
         unlisted_commands(catalog, "commands");

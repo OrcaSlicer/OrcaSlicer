@@ -63,11 +63,13 @@
 #include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <limits>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -334,6 +336,8 @@ const ViewSwitch kViewSwitches[] = {
          if (wxGetApp().show_3d_navigator() != on)
              wxGetApp().toggle_show_3d_navigator();
      }},
+    {"idex_toolhead", [](Plater&) { return wxGetApp().app_config->get("show_imex_toolhead_boxes") != "false"; },
+     [](Plater&, bool on) { wxGetApp().app_config->set("show_imex_toolhead_boxes", on ? "true" : "false"); }},
 };
 
 // The section view of Prepare and the Preview, whose 3D views share it: on, as a right click on its toolbar button turns
@@ -365,9 +369,14 @@ std::optional<Ops::Refusal> show_tab(MainFrame& frame, const std::string& tab)
     return std::nullopt;
 }
 
-// The Preview tab, which a preview field given without tab or canvas, and a pick of Go to layer, show. UI thread.
-void show_preview(Plater& plater, MainFrame& frame)
+// The Preview tab, which a preview field given without tab or canvas, and a pick of Go to layer, show. With keep_shown,
+// a Preview already shown is left as it is. UI thread.
+void show_preview(Plater& plater, MainFrame& frame, bool keep_shown = false)
 {
+    // Showing it again reloads it, which puts the moves slider back at the top layer's last move.
+    if (keep_shown && plater.is_preview_shown() && frame.m_tabpanel != nullptr &&
+        frame.m_tabpanel->GetSelectedPageName() == wxString(TAB_ID_PREVIEW))
+        return;
     plater.select_view_3D("Preview", false);
     frame.select_tab(wxString(TAB_ID_PREVIEW));
 }
@@ -432,13 +441,17 @@ json camera_state(Camera& camera, double canvas_scale)
 
 json view_state(Plater& plater)
 {
-    GLCanvas3D* preview = plater.get_preview_canvas3D();
+    GLCanvas3D*   preview = plater.get_preview_canvas3D();
+    GCodeViewer*  viewer  = preview != nullptr ? &preview->get_gcode_viewer() : nullptr;
     json        state{{"sidebar_collapsed", plater.is_sidebar_collapsed()},
                       {"sidebar_width", plater.sidebar_width()},
                       {"legend_collapsed", preview != nullptr && preview->get_gcode_viewer().is_legend_folded()},
                       {"gcode_window", wxGetApp().show_gcode_window()},
                       {"projection", plater.get_camera().get_type_as_string()},
-                      {"section", {{"on", section_view_on(plater)}}}};
+                      {"section", {{"on", section_view_on(plater)}}},
+                      {"one_layer", viewer != nullptr && viewer->get_layers_slider()->is_one_layer()},
+                      // Only a belt printer's G-code has the switch.
+                      {"belt_raw_gcode", viewer != nullptr && viewer->is_belt_view() ? json(!viewer->is_belt_show_designed()) : json()}};
     for (const ViewSwitch& view_switch : kViewSwitches)
         state[view_switch.name] = view_switch.shown(plater);
     return state;
@@ -798,8 +811,7 @@ void register_view_tools(CommandCatalog& catalog)
         "four switches; with a camera field, `camera_state` as `app_state.camera` gives it, and adjusted: [\"zoom\"] when "
         "the zoom was held to its limits. A Speed Dial view action runs the same code, so its camera actions turn the "
         "Design tab's camera too.",
-        object_schema({{"tab", prop("string", "Main window tab: " + tab_words + ", or another page's id (`monitor_web`, the "
-                                              "web Device page where the app shows one, or a plugin's page).")},
+        object_schema({{"tab", prop("string", "Main window tab: " + tab_words + ", or another page's id (a plugin's page).")},
                        {"canvas", enum_prop({"3d", "preview", "assemble"}, "3D view: Prepare's, the preview, or the assemble view "
                                                                            "(own gizmos; needs an object; leave it with 3d, as its "
                                                                            "Return button does).")},
@@ -857,6 +869,15 @@ void register_view_tools(CommandCatalog& catalog)
                                           {"description", "The sidebar's width in pixels, or \"default\". A sidebar floating in its "
                                                           "own window is sized with `window_set`."}}},
                        {"legend_collapsed", prop("boolean", "Preview: fold the legend to its title row (true) or unfold it (false).")},
+                       {"one_layer", prop("boolean", "Preview: one layer mode, which shows the top layer of the range alone (the One "
+                                                     "layer mode button). Before the layers.")},
+                       {"moves", {{"type", "integer"}, {"minimum", 0},
+                                  {"description", "Preview: the moves slider, the last move of the top layer drawn, as the slider's "
+                                                  "label shows it (0 is the layer's first move; `app_state.preview.moves` gives "
+                                                  "[this, count]). In a call of its own among the Preview fields: a change of the "
+                                                  "layers puts it back at the layer's last move."}}},
+                       {"belt_raw_gcode", prop("boolean", "Preview of a belt printer's G-code: the raw machine-frame G-code (true) or the "
+                                                          "designed, upright view (false), as the Preview menu's Show raw G-code.")},
                        {"gcode_window", prop("boolean", "Preview: the G-code window (View > Show G-code Window).")},
                        {"labels", prop("boolean", "Prepare: object labels (View > Show Labels).")},
                        {"overhangs", prop("boolean", "Prepare: the overhang highlight (View > Show Overhang).")},
@@ -865,11 +886,14 @@ void register_view_tools(CommandCatalog& catalog)
                        {"gridlines", prop("boolean", "The plate's gridlines (View > Show Gridlines).")},
                        {"axes", prop("boolean", "The axes on the bed of Prepare and the Preview (the 3D view's own menu); the Design "
                                                 "view's are `world_axes`.")},
-                       {"navigator", prop("boolean", "The 3D navigator of Prepare and the Preview (View > Show 3D Navigator).")}}),
+                       {"navigator", prop("boolean", "The 3D navigator of Prepare and the Preview (View > Show 3D Navigator).")},
+                       {"idex_toolhead", prop("boolean", "An IDEX or IQEX printer's Preview: the toolhead boxes around each active nozzle "
+                                                         "(View > Show IDEX/IQEX Toolhead, the Preview menu's Toolhead).")}}),
         [](const json& args, ToolContext& ctx) {
             const bool preview_args = args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") ||
                                       args.contains("layer_percent") || args.contains("view_type") || args.contains("legend") ||
-                                      args.contains("time_mode") || args.contains("legend_collapsed") || args.contains("gcode_window");
+                                      args.contains("time_mode") || args.contains("legend_collapsed") || args.contains("gcode_window") ||
+                                      args.contains("one_layer") || args.contains("moves") || args.contains("belt_raw_gcode");
             const bool design_tab = arg_string(args, "tab") == "design";
             if (design_tab && (args.contains("canvas") || preview_args))
                 throw ToolFailure("canvas and the Preview fields show Prepare or Preview; give them without tab design");
@@ -998,7 +1022,7 @@ void register_view_tools(CommandCatalog& catalog)
                     done["canvas"] = view;
                 }
                 if (preview_args && !args.contains("tab") && !args.contains("canvas"))
-                    show_preview(plater, *frame);
+                    show_preview(plater, *frame, args.contains("moves"));
                 if (preview_args) {
                     GLCanvas3D* canvas = plater.get_preview_canvas3D();
                     if (canvas == nullptr)
@@ -1008,33 +1032,35 @@ void register_view_tools(CommandCatalog& catalog)
                         throw ToolFailure("Give layer_z or layer/layer_range, not both");
                     if (args.contains("layer_percent") && (args.contains("layer") || args.contains("layer_range") || args.contains("layer_z")))
                         throw ToolFailure("Give layer_percent alone, without layer, layer_range or layer_z");
-                    if ((args.contains("legend") || args.contains("time_mode")) && !viewer.has_data())
-                        throw ToolFailure("legend and time_mode need the Preview's toolpaths; slice first");
+                    // One layer mode turns off without toolpaths too, so that a mode left on from an earlier slice can be reset.
+                    const bool one_layer_on = args.contains("one_layer") && args["one_layer"].get<bool>();
+                    if ((args.contains("legend") || args.contains("time_mode") || one_layer_on || args.contains("moves")) &&
+                        !viewer.has_data())
+                        throw ToolFailure("legend, time_mode, one_layer true and moves need the Preview's toolpaths; slice first");
+                    // The viewer keeps the last plate's toolpaths while an unsliced plate is selected.
+                    if (one_layer_on || args.contains("moves"))
+                        if (const Ops::Outcome<int> count = Ops::layer_count(); !count)
+                            throw refused(count.refusal());
+                    // Keeps a refused moves from leaving the other fields applied.
+                    if (args.contains("moves"))
+                        for (const char* changes : {"layer", "layer_range", "layer_z", "layer_percent", "one_layer", "view_type",
+                                                    "legend", "time_mode", "belt_raw_gcode"})
+                            if (args.contains(changes))
+                                throw ToolFailure(std::string("Give moves in a call without ") + changes +
+                                                  ": it counts the moves the Preview shows, so set that first");
+                    if (args.contains("belt_raw_gcode") && !viewer.is_belt_view())
+                        throw ToolFailure("belt_raw_gcode is for a belt printer's G-code, and the Preview shows none");
                     const std::function<json()> show_legend = args.contains("legend") ? legend_change(viewer, args["legend"]) : nullptr;
                     const bool silent = arg_string(args, "time_mode") == "silent";
                     if (silent && !viewer.can_switch_time_mode())
                         throw ToolFailure("This print has no separate silent-mode estimate");
-                    // In this order, as a person would: picking Line Type shows every feature type again.
-                    if (args.contains("view_type")) {
-                        libvgcode::EViewType type;
-                        if (!GCodeViewer::view_type_from_config_name(arg_string(args, "view_type"), type))
-                            throw ToolFailure("Unknown view_type");
-                        // Without toolpaths there is no legend to pick from; the type then applies to the next ones.
-                        if (viewer.has_data())
-                            viewer.pick_view_type(type);
-                        else
-                            viewer.select_view_type(type);
-                        done["view_type"] = arg_string(args, "view_type");
-                    }
-                    if (show_legend)
-                        done["legend"] = show_legend();
-                    if (args.contains("time_mode")) {
-                        const libvgcode::ETimeMode mode = silent ? libvgcode::ETimeMode::Stealth : libvgcode::ETimeMode::Normal;
-                        if (viewer.get_viewer().get_time_mode() != mode)
-                            viewer.set_time_mode(mode);
-                        done["time_mode"] = arg_string(args, "time_mode");
-                    }
-                    if (args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") || args.contains("layer_percent")) {
+                    libvgcode::EViewType type{};
+                    if (args.contains("view_type") && !GCodeViewer::view_type_from_config_name(arg_string(args, "view_type"), type))
+                        throw ToolFailure("Unknown view_type");
+                    const bool show_layers = args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") ||
+                                             args.contains("layer_percent");
+                    Ops::ShowLayerRangeArgs range;
+                    if (show_layers) {
                         const Ops::Outcome<int> count = Ops::layer_count();
                         if (!count)
                             throw refused(count.refusal());
@@ -1042,7 +1068,6 @@ void register_view_tools(CommandCatalog& catalog)
                         const int max    = count.value() - 1;
                         // Every layer up to the one asked for, unless a range says where to start. The
                         // operation brings the numbers into the plate's layers.
-                        Ops::ShowLayerRangeArgs range;
                         range.first = 1;
                         range.last  = max + 1;
                         if (args.contains("layer"))
@@ -1063,6 +1088,33 @@ void register_view_tools(CommandCatalog& catalog)
                                                   json(rounded(layers->GetMaxValueD(), 1000.)).dump() + " mm)");
                             range.last = tick + 1;
                         }
+                    }
+                    // Every check but moves' range comes before this point; one layer mode changes first, as a person
+                    // turns it on and then picks a layer.
+                    if (args.contains("one_layer")) {
+                        IMSlider* layers = viewer.get_layers_slider();
+                        if (layers->is_one_layer() != args["one_layer"].get<bool>() && !layers->switch_one_layer_mode())
+                            throw ToolFailure("One layer mode does not switch while the layers slider's custom G-code window is open");
+                        done["one_layer"] = layers->is_one_layer();
+                    }
+                    // In this order, as a person would: picking Line Type shows every feature type again.
+                    if (args.contains("view_type")) {
+                        // Without toolpaths there is no legend to pick from; the type then applies to the next ones.
+                        if (viewer.has_data())
+                            viewer.pick_view_type(type);
+                        else
+                            viewer.select_view_type(type);
+                        done["view_type"] = arg_string(args, "view_type");
+                    }
+                    if (show_legend)
+                        done["legend"] = show_legend();
+                    if (args.contains("time_mode")) {
+                        const libvgcode::ETimeMode mode = silent ? libvgcode::ETimeMode::Stealth : libvgcode::ETimeMode::Normal;
+                        if (viewer.get_viewer().get_time_mode() != mode)
+                            viewer.set_time_mode(mode);
+                        done["time_mode"] = arg_string(args, "time_mode");
+                    }
+                    if (show_layers) {
                         const Ops::Outcome<Ops::ShownLayers> shown = args.contains("layer_percent") ?
                                                                          show_layer_percent(args["layer_percent"].get<double>()) :
                                                                          Ops::show_layer_range(range);
@@ -1072,8 +1124,27 @@ void register_view_tools(CommandCatalog& catalog)
                         done["layers"] = {shown.value().asked_first, shown.value().asked_last, shown.value().count};
                         done["z"]      = {rounded(shown.value().z_first, 1000.), rounded(shown.value().z_last, 1000.)};
                     }
-                    // After the layers, which can still refuse the call, and after view_type, whose pick unfolds the
-                    // legend.
+                    if (args.contains("moves")) {
+                        // Applies a layer change not drawn yet, so the moves slider's range is the top layer's.
+                        canvas->apply_gcode_sliders();
+                        IMSlider* moves = viewer.get_moves_slider();
+                        const std::uint64_t to = args["moves"].get<std::uint64_t>();
+                        if (to > std::uint64_t(moves->GetMaxValue()))
+                            throw ToolFailure("moves " + std::to_string(to) + " is past the top layer's last move, " +
+                                              std::to_string(moves->GetMaxValue()));
+                        moves->SetHigherValue(int(to));
+                        moves->set_as_dirty();
+                        canvas->apply_gcode_sliders();
+                        done["moves"] = {moves->GetHigherValue(), moves->GetMaxValue() + 1};
+                    }
+                    if (args.contains("belt_raw_gcode")) {
+                        if (viewer.is_belt_show_designed() == args["belt_raw_gcode"].get<bool>()) {
+                            viewer.toggle_belt_show_designed();
+                            plater.refresh_belt_view();
+                        }
+                        done["belt_raw_gcode"] = !viewer.is_belt_show_designed();
+                    }
+                    // After moves, which can still refuse the call, and after view_type, whose pick unfolds the legend.
                     if (args.contains("legend_collapsed")) {
                         viewer.fold_legend(args["legend_collapsed"].get<bool>());
                         done["legend_collapsed"] = viewer.is_legend_folded();
@@ -1310,8 +1381,10 @@ void register_view_tools(CommandCatalog& catalog)
         "window_list", L("List the windows"),
         "List OrcaSlicer's open windows: the main window, then the windows that don't block the app (Plugins, an "
         "object's settings, a dock panel floating on its own), then the modal dialogs in the order they opened, the "
-        "topmost last. A window's ref goes to `window_screenshot` as target to capture that window, to `widget_list` as target to "
-        "list it alone, and to `keyboard_press` as target; its title is the within of locators for its widgets.\n"
+        "topmost last. Under X11 the window manager shows a window a moment after it opens, and the reply waits up to "
+        "2 s for every open window that isn't minimized to be on screen. A window's ref goes to `window_screenshot` as "
+        "target to capture that window, to `widget_list` as target to list it alone, and to `keyboard_press` as target; "
+        "its title is the within of locators for its widgets.\n"
         "Reply: each window's title, kind (main, window, dialog, or panel: a dock panel floating on its own), modal, "
         "ref, web (it shows a web page), x and y on screen (not on Wayland, which doesn't say), width and height, state "
         "(normal, maximized or minimized) and resizable (it has a resize border); `window_set` changes them.\n"
@@ -1322,6 +1395,12 @@ void register_view_tools(CommandCatalog& catalog)
                        {"offset", {{"type", "integer"}, {"minimum", 0}}}}),
         [](const json& args, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
+            // A window closed before the window manager maps it stays shown to wxGTK while off screen, so the reply
+            // waits for the map. A person's pick runs on the UI thread, which the wait would hold.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!ctx.person() && !ctx.run_ui([] { return json(shown_windows_on_screen()); }).get<bool>() &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
             return ToolResult::ok(page(ctx.run_ui([&] { return runtime.inspector().windows(); }), args));
         }));
 

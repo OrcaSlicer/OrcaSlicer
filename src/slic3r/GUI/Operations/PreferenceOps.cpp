@@ -6,6 +6,7 @@
 #include "slic3r/GUI/GCodeViewer.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include "slic3r/GUI/GUI_Init.hpp"
 #include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -21,6 +22,7 @@
 #include "libslic3r/Format/DRC.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 #include "libslic3r/Utils.hpp"
 
 #include <boost/lexical_cast.hpp>
@@ -119,13 +121,13 @@ private:
     std::string              m_tab, m_section;
 };
 
+#ifdef SLIC3R_CAD
 bool cad_feature_on() { return wxGetApp().is_enable_cad_feature(); }
-
-#ifdef _WIN32
-// The Microsoft Store package declares its file associations in its manifest, so the dialog shows a link to Windows'
-// settings in place of the checkboxes.
-bool not_in_store_package() { return !is_running_in_msix(); }
 #endif
+
+// A Store package cannot be updated from here and declares its file associations in its manifest. The channel setting
+// is hidden too, because the Store ships only stable releases.
+bool not_in_store_package() { return !is_running_in_msix(); }
 
 std::vector<Preference> build_table()
 {
@@ -141,11 +143,6 @@ std::vector<Preference> build_table()
     // The dialog's labels add the units to the translated names.
     t.choice("use_inches", L("Units"), {{"0", "Metric (mm, g)"}, {"1", "Imperial (in, oz)"}}).own_row = true;
     t.choice("default_page", L("Default page"), {{"0", L("Home")}, {"1", L("Prepare")}}, {L("Set the page opened on startup.")});
-#ifdef _WIN32
-    Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
-    dark_mode.fallback    = "0"; // stored as 1 or 0
-    dark_mode.own_row     = true;
-#endif
     t.checkbox("single_instance", L("Allow only one OrcaSlicer instance"),
 #if __APPLE__
                {L("On OSX there is always only one instance of app running by default. However it is allowed to run multiple instances "
@@ -154,10 +151,7 @@ std::vector<Preference> build_table()
                {L("If this is enabled, when starting OrcaSlicer and another instance of the same OrcaSlicer is already running, that "
                   "instance will be reactivated instead.")});
 #endif
-    t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
 #ifdef __linux__
-    t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
-    table.back().restart_needed = true;
     t.checkbox("prefer_discrete_gpu",
                // TRN "GPU" is the graphics card; the option only matters on computers that have two of them.
                L("Render on the discrete GPU"),
@@ -169,6 +163,36 @@ std::vector<Preference> build_table()
         .note = L("(Requires restart)");
     table.back().restart_needed = true;
 #endif
+
+    t.checkbox("use_12h_time_format", L("Use 12-hour time format"),
+               {L("Show clock times (estimated finish time, recent project dates) in 12-hour format with AM/PM instead of "
+                  "24-hour format.")});
+
+    t.section(kGeneral, L("Appearance"));
+#ifdef _WIN32
+    Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
+    dark_mode.fallback    = "0"; // stored as 1 or 0
+    dark_mode.own_row     = true;
+#endif
+    t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
+#ifdef __linux__
+    t.checkbox("window_buttons_on_left", L("Use window buttons on left side")).note = L("(Requires restart)");
+    table.back().restart_needed = true;
+#endif
+    // ORCA: the values are the names in UI_COLOR_SET_NAMES of GUI_Colors.cpp
+    t.choice("ui_color_set", L("Color set"),
+        {{"default", L("Default")},
+         {"deutan",  L("Colorblind friendly (Green-weak)")},
+         {"protan",  L("Colorblind friendly (Red-weak)")},
+         {"tritan",  L("Colorblind friendly (Blue-weak)")}},
+        {L("Colors of the color scales of the sliced preview (speed, flow, layer time, etc.), the axes, the two-color "
+           "pairs of the measure, assembly and cut tools, and the brushes and overhang highlight of the painting tools "
+           "(supports, seam, fuzzy skin, etc.).\n"
+           "The colorblind friendly sets keep these colors easier to tell apart:\n"
+           "Green-weak: deuteranopia and deuteranomaly\n"
+           "Red-weak: protanopia and protanomaly\n"
+           "Blue-weak: tritanopia and tritanomaly")}
+    );
 
     //// GENERAL > Features
     t.section(kGeneral, L("Features"));
@@ -365,7 +389,8 @@ std::vector<Preference> build_table()
     //// BEHAVIOUR > Preset
     t.section(kBehaviour, L("Preset"));
     t.checkbox("remember_printer_config", L("Remember printer configuration"),
-               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically.")});
+               {L("If enabled, Orca will remember and switch filament/process configuration for each printer automatically. "
+                  "A saved project, or one that uses a filament other than the first, keeps its filaments.")});
     t.choice("group_filament_presets", L("Group user filament presets"),
              {{"0", L("All")}, {"1", L("None")}, {"2", L("By type")}, {"3", L("By vendor")}},
              {L("Group user filament presets based on selection")});
@@ -528,7 +553,14 @@ std::vector<Preference> build_table()
 
     //// ONLINE > Update & sync
     t.section(kOnline, L("Update & sync"));
-    t.checkbox("check_stable_update_only", L("Check for stable updates only"));
+    // Ordered by risk: Stable, Pre-Release. The stored value is the key, never the index.
+    Preference& update_channel = t.choice("update_channel", L("Update channel"),
+                                          {{"stable", L("Stable")}, {"prerelease", L("Pre-Release")}},
+                                          {L("Choose which releases Orca Slicer offers as updates.")});
+    update_channel.shown       = not_in_store_package;
+    // TRN %1% is the key of a setting of the Preferences dialog; the sentence says why a script may not change it.
+    update_channel.refused = L(
+        "%1%: changing the update channel checks for updates; an update already downloaded is ignored and removed later.");
     t.checkbox("sync_user_preset", L("Auto sync user presets (Printer/Filament/Process)"));
     t.choice("sync_ams_filament_mode", L("Filament sync mode"), {{"0", L("Filament & Color")}, {"1", L("Color only")}},
              {L("Choose whether sync updates both filament preset and color, or only color.")});
@@ -743,6 +775,13 @@ json preference_value(const Preference& p, const std::string& stored)
     return stored;
 }
 
+bool same_preference_text(const std::string& key, const std::string& a, const std::string& b)
+{
+    if (key == "update_channel")
+        return update_channel_from_key(a) == update_channel_from_key(b);
+    return a == b;
+}
+
 std::optional<Refusal> check_preferences(const std::vector<Preference>& table, const std::map<std::string, json>& values)
 {
     for (const auto& [key, value] : values) {
@@ -780,11 +819,20 @@ Outcome<PreferenceChanges> set_preferences(const std::map<std::string, json>& va
         const std::string after = preference_text(p, value);
         std::string       before;
         const bool        stored = config.get("app", key, before);
-        if (stored && preference_value(p, before) == preference_value(p, after)) {
+        // Compare by effect for a choice, as the dialog's combobox does: "" and "stable"
+        // name the same channel, and storing one over the other is not a change.
+        const bool effectively_same = p.kind == PreferenceKind::Choice
+                                          ? same_preference_text(key, before, after)
+                                          : preference_value(p, before) == preference_value(p, after);
+        if (stored && effectively_same) {
             changes.unchanged.push_back(key);
             continue;
         }
         config.set(key, after);
+        // The skip names a version of the channel the caller left; the dialog clears it
+        // where the net change is known, and this is the same decision for a scripted change.
+        if (key == "update_channel" && update_channel_from_key(before) != update_channel_from_key(after))
+            config.set("skip_version", "");
         changes.changed.push_back({key, stored ? before : p.fallback, after, stored});
     }
     if (changes.changed.empty())
@@ -816,9 +864,25 @@ void apply_preference(const std::string& key)
     } else if (key == "stealth_mode") {
         if (config.get_stealth_mode())
             app.on_stealth_mode_enter();
+    } else if (key == "use_12h_time_format") {
+        if (WebViewPanel* home = WebViewPanel::if_built())
+            home->SendRecentList(-1);
     } else if (key == "hide_login_side_panel") {
         if (WebViewPanel* home = WebViewPanel::if_built())
             home->SendCloudProvidersInfo();
+    } else if (key == "ui_color_set") {
+        // ORCA: apply the color set immediately
+        set_ui_color_set(config.get(key));
+        if (GLCanvas3D* canvas = preview_canvas()) {
+            canvas->get_gcode_viewer().update_ranges_colors();
+            redraw_preview(*canvas);
+        }
+        if (Plater* plater = wxGetApp().plater()) {
+            if (GLCanvas3D* canvas = plater->get_view3D_canvas3D()) {
+                canvas->set_as_dirty();
+                canvas->request_extra_frame();
+            }
+        }
     } else if (key == "preview_translucent_filaments") {
         // ORCA: apply the filament translucency change immediately to the currently loaded preview
         if (GLCanvas3D* canvas = preview_canvas()) {

@@ -15,9 +15,11 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Polyline.hpp"
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/Model.hpp"
@@ -326,6 +328,58 @@ TEST_CASE("Top support interfaces keep clearance when clamped to the first layer
     REQUIRE(intersection(footprint, to_polygons(object.layers()[1]->lslices)).empty());
 }
 
+TEST_CASE("A grid support column keeps its fill lines below a distant lower support", "[SupportMaterial][Regression]")
+{
+    // Two roofs on poles, 56 mm apart along Y: a low one and a high one. Below the low roof the support of a layer
+    // spans both, above it only the column under the high roof. The grid cells of the column must not move with
+    // the extents of the layer's support: its edge cells end 5 units past a fill line, and a cell that moved
+    // further than that loses the line.
+    TriangleMesh model     = make_cube(4, 4, 6);
+    TriangleMesh low_roof  = make_cube(16, 10, 1);  low_roof.translate(4, 0, 5);
+    TriangleMesh high_pole = make_cube(4, 4, 30);   high_pole.translate(0, 62, 0);
+    TriangleMesh high_roof = make_cube(16, 16, 1);  high_roof.translate(4, 56, 29);
+    for (const TriangleMesh *part : { &low_roof, &high_pole, &high_roof })
+        model.merge(*part);
+
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "enable_support",                1 },
+        { "support_type",                  "normal(auto)" },
+        { "support_style",                 "grid" },
+        { "layer_height",                  0.16 },
+        { "support_line_width",            0.44 },
+        { "support_base_pattern_spacing",  2.5 },
+        { "independent_support_layer_height", false },
+    });
+    Print print;
+    Test::init_and_process_print({ model }, print, config);
+    const PrintObject &object = *print.objects().front();
+
+    const coord_t column_y_min = get_extents(object.layers().back()->lslices).min.y() - scaled<coord_t>(8.);
+    // Lowest fill line of the column under the high roof, per support layer.
+    auto lowest_column_line = [&object, column_y_min](double z_min, double z_max) {
+        std::set<coord_t> lowest;
+        for (const SupportLayer *layer : object.support_layers())
+            if (layer->print_z > z_min && layer->print_z < z_max) {
+                Points points;
+                layer->support_fills.collect_points(points);
+                coord_t y = std::numeric_limits<coord_t>::max();
+                for (const Point &pt : points)
+                    if (pt.y() > column_y_min)
+                        y = std::min(y, pt.y());
+                lowest.insert(y);
+            }
+        return lowest;
+    };
+    const std::set<coord_t> beside_low_support = lowest_column_line(1., 4.);
+    const std::set<coord_t> above_low_support  = lowest_column_line(8., 25.);
+    REQUIRE(beside_low_support.size() == 1);
+    REQUIRE(above_low_support.size() == 1);
+    REQUIRE(*above_low_support.begin() != std::numeric_limits<coord_t>::max());
+    // Up to 2 units for rounding. Before the fix the cells were 8 units apart.
+    CHECK(std::abs(*beside_low_support.begin() - *above_low_support.begin()) <= 2);
+}
+
 TEST_CASE("Three raft layers are created", "[SupportMaterial]")
 {
 	Slic3r::Print print;
@@ -464,6 +518,215 @@ TEST_CASE("Support G-code emission survives a second slice in the same process",
 
     const std::string second = slice({ TestMesh::overhang }, { { "enable_support", 1 } });
     REQUIRE(! layers_with_role(second, "support").empty());
+}
+
+// True when any support extrusion anywhere in the object is an ironing pass.
+static bool has_support_ironing(const Print &print)
+{
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        for (const ExtrusionEntity *entity : layer->support_fills.flatten().entities)
+            if (entity->role() == erIroning)
+                return true;
+    return false;
+}
+
+static bool support_layer_has_role(const SupportLayer &layer, ExtrusionRole role)
+{
+    for (const ExtrusionEntity *entity : layer.support_fills.flatten().entities)
+        if (entity->role() == role)
+            return true;
+    return false;
+}
+
+// print_z of every support layer that carries an extrusion of the given role.
+static std::vector<double> support_layers_with_role(const Print &print, ExtrusionRole role)
+{
+    std::vector<double> zs;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        if (support_layer_has_role(*layer, role))
+            zs.push_back(layer->print_z);
+    return zs;
+}
+
+TEST_CASE("Support interface ironing irons the top interface layer of normal tree styles", "[SupportMaterial]")
+{
+    const std::string style = GENERATE("tree_slim", "tree_strong", "tree_hybrid");
+    const int top_layers = GENERATE(1, 2, 3);
+    CAPTURE(style, top_layers);
+
+    Slic3r::Print print;
+    Slic3r::Test::init_and_process_print({ TestMesh::overhang }, print, {
+        { "enable_support",               1 },
+        { "support_type",                 "tree(auto)" },
+        { "support_style",                style },
+        { "support_interface_top_layers", top_layers },
+        { "support_ironing",              1 }
+    });
+
+    REQUIRE(has_support_ironing(print));
+    // The ironed surface is the one that touches the model, so only the topmost interface layer is ironed.
+    const std::vector<double> interface_zs = support_layers_with_role(print, erSupportMaterialInterface);
+    REQUIRE(! interface_zs.empty());
+    const double top_interface_z = *std::max_element(interface_zs.begin(), interface_zs.end());
+    for (const double ironed_z : support_layers_with_role(print, erIroning)) {
+        CAPTURE(ironed_z, top_interface_z);
+        REQUIRE_THAT(ironed_z, Catch::Matchers::WithinAbs(top_interface_z, 1e-6));
+    }
+}
+
+TEST_CASE("Support interface ironing irons the raft top of normal tree styles", "[SupportMaterial]")
+{
+    const std::string style = GENERATE("tree_slim", "tree_strong", "tree_hybrid");
+    const size_t raft_layers = 3;
+    const int raft_expansion = 2;
+    CAPTURE(style);
+
+    Slic3r::Print print;
+    Slic3r::Test::init_and_process_print({ TestMesh::overhang }, print, {
+        { "enable_support",               1 },
+        { "support_type",                 "tree(auto)" },
+        { "support_style",                style },
+        { "support_interface_top_layers", 2 },
+        { "raft_layers",                  int(raft_layers) },
+        { "raft_first_layer_expansion",   raft_expansion },
+        { "support_ironing",              1 }
+    });
+
+    // Only the raft layer the object sits on is ironed, like the organic support does.
+    const auto layers = print.objects().front()->support_layers();
+    REQUIRE(layers.size() > raft_layers);
+    for (size_t i = 0; i < raft_layers; ++i) {
+        CAPTURE(i);
+        if (i + 1 == raft_layers)
+            REQUIRE(support_layer_has_role(*layers[i], erIroning));
+        else
+            REQUIRE_FALSE(support_layer_has_role(*layers[i], erIroning));
+    }
+
+    // The ironing stays under the object and its raft expansion, not over the rest of the raft interface.
+    BoundingBox allowed = get_extents(print.objects().front()->layers().front()->lslices);
+    allowed.offset(scale_(raft_expansion) + SCALED_EPSILON);
+    for (const ExtrusionEntity *entity : layers[raft_layers - 1]->support_fills.flatten().entities) {
+        if (entity->role() != erIroning)
+            continue;
+        const BoundingBox ironed = entity->as_polyline().bounding_box();
+        REQUIRE(allowed.contains(ironed.min));
+        REQUIRE(allowed.contains(ironed.max));
+    }
+}
+
+// Total length of the support interface extrusions of the object.
+static double support_interface_length(const Print &print)
+{
+    double length = 0.;
+    for (const SupportLayer *layer : print.objects().front()->support_layers())
+        for (const ExtrusionEntity *entity : layer->support_fills.flatten().entities)
+            if (entity->role() == erSupportMaterialInterface)
+                length += entity->length();
+    return length;
+}
+
+TEST_CASE("Support interface ironing fills the roof solid even with a wide interface spacing", "[SupportMaterial]")
+{
+    const std::string style = GENERATE("tree_slim", "tree_strong", "tree_hybrid");
+    CAPTURE(style);
+
+    auto interface_length = [&](int ironing) {
+        Slic3r::Print print;
+        Slic3r::Test::init_and_process_print({ TestMesh::overhang }, print, {
+            { "enable_support",               1 },
+            { "support_type",                 "tree(auto)" },
+            { "support_style",                style },
+            { "support_interface_top_layers", 2 },
+            { "support_interface_spacing",    2 },
+            { "support_ironing",              ironing }
+        });
+        return support_interface_length(print);
+    };
+
+    // Ironing turns the spaced out roof into a solid one, which needs far more extrusion.
+    REQUIRE(interface_length(1) > 1.5 * interface_length(0));
+}
+
+// Total length of the support interface extrusions in the raft layers.
+static double raft_interface_length(const Print &print, size_t raft_layers)
+{
+    double length = 0.;
+    const auto &layers = print.objects().front()->support_layers();
+    for (size_t i = 0; i < raft_layers && i < layers.size(); ++i)
+        for (const ExtrusionEntity *entity : layers[i]->support_fills.flatten().entities)
+            if (entity->role() == erSupportMaterialInterface)
+                length += entity->length();
+    return length;
+}
+
+TEST_CASE("Support interface ironing fills the raft top solid even with a wide interface spacing", "[SupportMaterial]")
+{
+    const std::string style = GENERATE("tree_slim", "tree_strong", "tree_hybrid");
+    const size_t raft_layers = 3;
+    CAPTURE(style);
+
+    auto interface_length = [&](int ironing) {
+        Slic3r::Print print;
+        Slic3r::Test::init_and_process_print({ TestMesh::overhang }, print, {
+            { "enable_support",               1 },
+            { "support_type",                 "tree(auto)" },
+            { "support_style",                style },
+            { "support_interface_top_layers", 2 },
+            { "support_interface_spacing",    2 },
+            { "raft_layers",                  int(raft_layers) },
+            { "support_ironing",              ironing }
+        });
+        return raft_interface_length(print, raft_layers);
+    };
+
+    // The raft interface under the ironing is solid when ironing is on, so it needs far more extrusion.
+    REQUIRE(interface_length(1) > 1.5 * interface_length(0));
+}
+
+TEST_CASE("Support interface ironing off produces no ironing for normal tree styles", "[SupportMaterial]")
+{
+    const std::string style = GENERATE("tree_slim", "tree_strong", "tree_hybrid");
+    CAPTURE(style);
+
+    Slic3r::Print print;
+    Slic3r::Test::init_and_process_print({ TestMesh::overhang }, print, {
+        { "enable_support",               1 },
+        { "support_type",                 "tree(auto)" },
+        { "support_style",                style },
+        { "support_interface_top_layers", 2 },
+        { "support_ironing",              0 }
+    });
+
+    REQUIRE_FALSE(has_support_ironing(print));
+}
+
+// Regression guard: Organic already ironed its roof before this change; must keep doing so.
+TEST_CASE("Support interface ironing still irons the roof of organic tree support", "[SupportMaterial][Regression]")
+{
+    Slic3r::Print print;
+    Slic3r::Test::init_and_process_print({ TestMesh::overhang }, print, {
+        { "enable_support",               1 },
+        { "support_type",                 "tree(auto)" },
+        { "support_style",                "organic" },
+        { "support_interface_top_layers", 2 },
+        { "support_ironing",              1 }
+    });
+
+    REQUIRE(has_support_ironing(print));
+}
+
+TEST_CASE("Support interface ironing reaches the g-code for tree slim support", "[SupportMaterial]")
+{
+    const std::string gcode = Slic3r::Test::slice({ TestMesh::overhang }, {
+        { "enable_support",               1 },
+        { "support_type",                 "tree(auto)" },
+        { "support_style",                "tree_slim" },
+        { "support_interface_top_layers", 2 },
+        { "support_ironing",              1 }
+    });
+
+    REQUIRE(! Slic3r::Test::layers_with_role(gcode, "support ironing").empty());
 }
 
 TEST_CASE("Build-plate-only support excludes a support enforcer on the model", "[SupportMaterial][Regression]")
