@@ -50,6 +50,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/PrintBase.hpp"
 
+#include "libslic3r/ChromaStack.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/CutUtils.hpp"
 #include "libslic3r/FlushVolCalc.hpp"
@@ -492,6 +493,14 @@ public:
     void calib_temp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     void calib_max_vol_speed(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     void calib_retraction(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
+    // The transmission distance wedge: a staircase of the filament under test over a contrasting base,
+    // printed at the height its steps step by. `substrate` and `test` are 0-based filament indices.
+    void calib_transmission_distance(const ChromaWedge& wedge, int substrate, int test);
+    // ChromaStack palette test prints, each in a new project. The chart of every height of `stack`, printed
+    // with the stack's own swaps (chroma_palette_chart_mesh()), and the chart of every pair of `filaments`,
+    // one part per filament (chroma_combo_chart_mesh()).
+    void calib_chroma_palette(const ChromaStack& stack);
+    void calib_chroma_combinations(const std::vector<ChromaFilament>& filaments, const ChromaComboChart& chart);
     void calib_VFA(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     void calib_input_shaping_freq(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);
     void calib_input_shaping_damp(const Calib_Params& params, Ops::Prompts prompts = Ops::Prompts::Ask);

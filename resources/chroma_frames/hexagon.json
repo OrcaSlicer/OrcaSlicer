@@ -1,0 +1,19 @@
+{
+  "chroma_frame": 1,
+  "name": "Hexagon",
+  "category": "shapes",
+  "width_mm": 9.0,
+  "rise_mm": 3.0,
+  "profile_scaling": "stretch",
+  "design": {
+    "outline": "hexagon",
+    "corner": 0.03,
+    "aspect": 1.0,
+    "section": "step",
+    "curve": 0.0,
+    "count": 1,
+    "flip": false,
+    "lip": 0.0,
+    "inner_step": 0.0
+  }
+}

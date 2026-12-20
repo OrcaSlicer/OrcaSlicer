@@ -342,14 +342,17 @@ def refs_after_change(client, t):
         t.check("the same ref picks the font again", again.get("selected") == pick, again)
 
     # A ref to the second layer's row, clicked once the first layer is gone and the row is "Layer 1"
-    # (the third layer, the open one, has no row). Opening the gizmo makes the first layer, slot 0, which the
-    # import textures; each layer added takes the first free slot, so the two added are 1 and 2, slot 2 open.
-    # The layers are listed by slot, so the Remove of index 0 is slot 0's.
+    # (the third layer, the open one, has no row). The mode picker's Displacement card makes the first layer,
+    # slot 0, which the import textures; each layer added takes the first free slot, so the two added are 1 and 2, slot 2 open.
+    # The layers are listed by slot, so the Remove of index 0 is slot 0's. Add layer opens a menu of the kinds of layer,
+    # and each one added here is a relief layer.
     client.call("object_select", objects=[0])
     client.call("widget_click", target={"gizmo": "Texture Displacement"})
+    client.call("widget_click", target={"imgui_name": "mode_relief"})
     client.call("gizmo_pick_file", action="texture_import", path=HEIGHTMAP)
-    client.call("widget_click", target={"imgui_name": "add_layer"})
-    client.call("widget_click", target={"imgui_name": "add_layer"})
+    for _ in range(2):
+        client.call("widget_click", target={"imgui_name": "add_layer"})
+        client.call("widget_click", target={"imgui": "Relief layer"})
     row = snapshot_ref(client, r'\[(g\d+)\][^\n]*name=Layer 2 (?!image)')
     t.check("the snapshot lists the second layer's row", row is not None, "no Layer 2 row")
     if row:

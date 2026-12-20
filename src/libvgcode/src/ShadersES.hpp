@@ -17,6 +17,11 @@ static const char* Segments_Vertex_Shader_ES =
 "#define FIX_TWISTING\n"
 "uniform vec3 light_top_dir;\n"
 "uniform float gloss_strength;\n"
+// ORCA: 0 shades an extrusion as the ridge it is, 1 lights the upper half of it as if it were level, the
+// way the ChromaStack view draws the top of a print: a surface rather than a field of ridges, whose
+// facets would stripe and darken the colour it is there to show. The underside, and so the walls, keep
+// their shape.
+"uniform float flat_tops;\n"
 "const float light_top_diffuse = 0.6 * 0.8;\n"
 // ORCA: the specular was 0.6 * 0.125, too faint to give the filament any sheen.
 "const float light_top_specular = 0.6 * 0.25;\n"
@@ -215,7 +220,10 @@ static const char* Segments_Vertex_Shader_ES =
 "    }\n"
 "  }\n"
 "  vec3 eye_position = (view_matrix * vec4(pos, 1.0)).xyz;\n"
-"  vec3 eye_normal = (view_matrix * vec4(normalize(pos - endpoint_pos), 0.0)).xyz;\n"
+"  vec3 world_normal = normalize(pos - endpoint_pos);\n"
+"  if (flat_tops > 0.0 && world_normal.z > -0.01)\n"
+"    world_normal = normalize(mix(world_normal, UP, flat_tops));\n"
+"  vec3 eye_normal = (view_matrix * vec4(world_normal, 0.0)).xyz;\n"
 "  vec3 color_base = decode_color(texelFetch(color_tex, tex_coord(color_tex, id), 0).rgb, id, int(texelFetch(position_tex, tex_coord(position_tex, id), 0).w));\n"
 "  color = color_base * (ambient + emission);\n"
 "  color_direct = color_base * ((alpha < 1.0 || gloss_strength > 0.0) ? diffuse_lighting(eye_normal) : direct_lighting(eye_position, eye_normal));\n"

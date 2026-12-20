@@ -234,6 +234,22 @@ public:
     //
     void set_color_print_colors(const PaletteWithAlpha& colors);
     //
+    // ORCA: Set the ChromaStack pictures EViewType::ChromaStack colours, replacing any set before.
+    // Everything outside them is drawn as EViewType::ColorPrint draws it.
+    //
+    void set_chroma_regions(const std::vector<ChromaRegion>& regions);
+    //
+    // ORCA: the outermost printed layer the toolpaths reach in each cell of ChromaRegion `region`'s grid:
+    // the highest one, or the lowest one (1-based, 0 for a cell nothing is printed in) for a region seen
+    // from below. Empty for a region without a grid or before any toolpaths are loaded.
+    //
+    std::vector<uint16_t> get_chroma_extent(size_t region);
+    //
+    // ORCA: set the surface colours of ChromaRegion `region`, see ChromaRegion::field_layers.
+    // Both are per cell of its grid; anything of another size clears them.
+    //
+    void set_chroma_field(size_t region, std::vector<uint16_t> layers, Palette colors);
+    //
     // Get the color range for the given view type.
     // Valid view types are:
     // EViewType::Height

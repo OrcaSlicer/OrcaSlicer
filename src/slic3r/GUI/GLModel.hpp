@@ -173,6 +173,11 @@ namespace GUI {
         void init_from(Geometry&& data);
         void init_from(const TriangleMesh& mesh);
         void init_from(const indexed_triangle_set& its);
+        // What init_from(its) uploads, built without a GL context, so a worker thread can prepare a big
+        // mesh and leave only the upload to the main thread. `smooth_normals` is the Phong preference,
+        // which only the main thread may read: see smooth_normals_enabled().
+        static Geometry geometry_from(const indexed_triangle_set& its, bool smooth_normals);
+        static bool     smooth_normals_enabled();
         void init_from(const Polygons& polygons, float z);
         bool init_from_file(const std::string& filename);
 

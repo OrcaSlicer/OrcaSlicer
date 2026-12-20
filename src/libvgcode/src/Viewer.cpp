@@ -239,6 +239,22 @@ void Viewer::set_tool_colors(const PaletteWithAlpha& colors)
     m_impl->set_tool_colors(colors);
 }
 
+// ORCA
+void Viewer::set_chroma_regions(const std::vector<ChromaRegion>& regions)
+{
+    m_impl->set_chroma_regions(regions);
+}
+
+std::vector<uint16_t> Viewer::get_chroma_extent(size_t region)
+{
+    return m_impl->get_chroma_extent(region);
+}
+
+void Viewer::set_chroma_field(size_t region, std::vector<uint16_t> layers, Palette colors)
+{
+    m_impl->set_chroma_field(region, std::move(layers), std::move(colors));
+}
+
 size_t Viewer::get_color_print_colors_count() const
 {
     return m_impl->get_color_print_colors_count();

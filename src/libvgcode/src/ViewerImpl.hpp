@@ -216,6 +216,10 @@ public:
     size_t get_color_print_colors_count() const { return m_color_print_colors.size(); }
     const PaletteWithAlpha& get_color_print_colors() const { return m_color_print_colors; }
     void set_color_print_colors(const PaletteWithAlpha& colors);
+    // ORCA
+    void set_chroma_regions(const std::vector<ChromaRegion>& regions);
+    std::vector<uint16_t> get_chroma_extent(size_t region);
+    void set_chroma_field(size_t region, std::vector<uint16_t> layers, Palette colors);
 
     const Color& get_extrusion_role_color(EGCodeExtrusionRole role) const;
     void set_extrusion_role_color(EGCodeExtrusionRole role, const Color& color);
@@ -382,6 +386,21 @@ private:
     };
     PaletteWithAlpha m_tool_colors;
     PaletteWithAlpha m_color_print_colors;
+    // ORCA: what EViewType::ChromaStack colours, see ChromaRegion
+    std::vector<ChromaRegion> m_chroma_regions;
+    // ORCA: per vertex, the ChromaRegion it is coloured by (-1 for none) and the printed layer it is in,
+    // so recolouring the picture as the layer slider moves tests no outline. Built on first use after
+    // the toolpaths or the regions change, together with each region's extent, see get_chroma_extent().
+    struct ChromaVertex
+    {
+        int16_t region{ -1 };
+        uint16_t layer{ 0 };
+    };
+    std::vector<ChromaVertex> m_chroma_vertices;
+    std::vector<std::vector<uint16_t>> m_chroma_extents;
+    bool m_chroma_vertices_valid{ false };
+    void update_chroma_vertices();
+    int m_uni_segments_flat_tops_id{ -1 };
     //
     // OpenGL shaders ids
     //
@@ -691,6 +710,10 @@ private:
     void update_color_ranges();
     void update_heights_widths();
     uint8_t get_vertex_alpha(const PathVertex& v) const;
+    // ORCA: the colour a ChromaStack picture gives the vertex, or nullptr outside every picture
+    const Color* get_chroma_color(const PathVertex& v) const;
+    // ORCA: which region's outline holds the vertex and the printed layer it is in, region -1 for none
+    ChromaVertex find_chroma_vertex(const PathVertex& v) const;
     // ORCA: translucent draws the segments whose color is translucent, otherwise the opaque ones, or all of them for the shadow casters.
     void render_segments(const Mat4x4& view_matrix, const Mat4x4& projection_matrix, const Vec3& camera_position, bool translucent = false);
     void render_options(const Mat4x4& view_matrix, const Mat4x4& projection_matrix);

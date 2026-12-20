@@ -8,9 +8,12 @@
 #include <cstdint>
 #include <cstddef>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 #include <utility>
+
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
+#include <tbb/parallel_sort.h>
 
 namespace Slic3r {
 namespace TextureBake {
@@ -82,18 +85,16 @@ TriSoup resolve_t_junctions(const TriSoup &geometry, const RepairOptions &opts,
     // Snapped, not just welded: keeping unrounded coordinates lets a thin triangle pass the
     // degeneracy test here and then collapse to collinear once the file is written, punching the very
     // hole this pass prevents. Snapping makes the check see what will be written.
-    QuantizedPointMap  vmap(Q, std::min(n_tri * 3, size_t(1) << 22));
-    std::vector<Vec3d> vert;
-    std::vector<int>   vid(n_tri * 3);
-    for (size_t i = 0; i < n_tri * 3; ++i) {
-        const Vec3f &p  = geometry.pos[i];
-        const int    id = vmap.get_or_set(p, int(vert.size()));
-        if (vmap.inserted())
-            vert.emplace_back(double(grid_round(double(p.x()) * Q)) / Q,
-                              double(grid_round(double(p.y()) * Q)) / Q,
-                              double(grid_round(double(p.z()) * Q)) / Q);
-        vid[i] = id;
-    }
+    const WeldResult          welded = weld_vertices(geometry.pos, Q);
+    const ScratchVector<int> &vid    = welded.vertex_id;
+    std::vector<Vec3d>        vert(size_t(welded.unique_count));
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, vert.size()), [&](const tbb::blocked_range<size_t> &r) {
+        for (size_t v = r.begin(); v < r.end(); ++v) {
+            const Vec3f &p = geometry.pos[size_t(welded.first[v])];
+            vert[v]        = Vec3d(double(grid_round(double(p.x()) * Q)) / Q, double(grid_round(double(p.y()) * Q)) / Q,
+                                   double(grid_round(double(p.z()) * Q)) / Q);
+        }
+    });
 
     // Dropped: faces whose corners welded together, and needles - distinct but collinear on this
     // grid. A needle reads as watertight yet is deleted downstream, and dropping it leaves exactly
@@ -105,43 +106,77 @@ TriSoup resolve_t_junctions(const TriSoup &geometry, const RepairOptions &opts,
     faces.reserve(n_tri);
     if (track_color)
         colors.reserve(n_tri);
-    for (size_t t = 0; t < n_tri; ++t) {
-        const int a = vid[t * 3], b = vid[t * 3 + 1], c = vid[t * 3 + 2];
-        if (a == b || b == c || a == c)
-            continue;
-        const Vec3d u = vert[size_t(b)] - vert[size_t(a)];
-        const Vec3d w = vert[size_t(c)] - vert[size_t(a)];
-        if (u.cross(w).squaredNorm() < DEGENERATE_AREA_SQ)
-            continue;
-        faces.push_back({ a, b, c });
-        if (track_color)
-            colors.push_back(t < face_color->size() ? (*face_color)[t] : -1);
+    {
+        ScratchVector<uint8_t> keep(n_tri);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, n_tri), [&](const tbb::blocked_range<size_t> &r) {
+            for (size_t t = r.begin(); t < r.end(); ++t) {
+                const int a = vid[t * 3], b = vid[t * 3 + 1], c = vid[t * 3 + 2];
+                keep[t]     = a != b && b != c && a != c &&
+                          (vert[size_t(b)] - vert[size_t(a)]).cross(vert[size_t(c)] - vert[size_t(a)]).squaredNorm() >=
+                              DEGENERATE_AREA_SQ;
+            }
+        });
+        for (size_t t = 0; t < n_tri; ++t) {
+            if (!keep[t])
+                continue;
+            faces.push_back({ vid[t * 3], vid[t * 3 + 1], vid[t * 3 + 2] });
+            if (track_color)
+                colors.push_back(t < face_color->size() ? (*face_color)[t] : -1);
+        }
     }
 
     for (int iter = 0; iter < opts.max_iters; ++iter) {
-        std::unordered_map<uint64_t, int> e_count;
-        for (const auto &f : faces)
-            for (int e = 0; e < 3; ++e)
-                ++e_count[edge_key(f[size_t(e)], f[size_t((e + 1) % 3)])];
+        // How many faces share each face's edges, by sorting the edges rather than hashing them.
+        struct Slot
+        {
+            uint64_t key;
+            uint32_t slot;
+            bool     operator<(const Slot &o) const { return key != o.key ? key < o.key : slot < o.slot; }
+        };
+        const size_t        slots = faces.size() * 3;
+        ScratchVector<Slot> sorted(slots);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, faces.size()), [&](const tbb::blocked_range<size_t> &r) {
+            for (size_t fi = r.begin(); fi < r.end(); ++fi)
+                for (int e = 0; e < 3; ++e)
+                    sorted[fi * 3 + size_t(e)] = { edge_key(faces[fi][size_t(e)], faces[fi][size_t((e + 1) % 3)]),
+                                                   uint32_t(fi * 3 + size_t(e)) };
+        });
+        tbb::parallel_sort(sorted.begin(), sorted.end());
 
-        std::unordered_set<int> bverts;
-        for (const auto &[key, c] : e_count) {
-            if (c != 1)
-                continue;
-            bverts.insert(int(uint32_t(key >> 32)));
-            bverts.insert(int(uint32_t(key & 0xFFFFFFFFu)));
+        // The boundary edges, an edge only one face has: their faces' slots, and their ends low to high.
+        ScratchVector<uint8_t> boundary_slot = scratch_filled<uint8_t>(slots, 0);
+        std::vector<int>       bv;
+        std::vector<uint32_t>  boundary_faces;
+        for (size_t i = 0; i < slots;) {
+            size_t j = i + 1;
+            while (j < slots && sorted[j].key == sorted[i].key)
+                ++j;
+            if (j - i == 1) {
+                boundary_slot[sorted[i].slot] = 1;
+                boundary_faces.push_back(sorted[i].slot / 3);
+                bv.push_back(int(uint32_t(sorted[i].key >> 32)));
+                bv.push_back(int(uint32_t(sorted[i].key & 0xFFFFFFFFu)));
+            }
+            i = j;
         }
-        if (bverts.empty())
+        if (bv.empty())
             break;
-        const std::vector<int> bv(bverts.begin(), bverts.end());
+        std::sort(bv.begin(), bv.end());
+        bv.erase(std::unique(bv.begin(), bv.end()), bv.end());
+        std::sort(boundary_faces.begin(), boundary_faces.end());
+        boundary_faces.erase(std::unique(boundary_faces.begin(), boundary_faces.end()), boundary_faces.end());
 
-        struct Split { int a, b; std::vector<int> mids; };
-        std::unordered_map<size_t, Split> splits;
-        for (size_t fi = 0; fi < faces.size(); ++fi) {
-            const auto &f = faces[fi];
+        // Only a face with a boundary edge can carry an unresolved T-junction; each is looked at on
+        // its own, in parallel.
+        struct Split { int a = -1, b = -1; std::vector<int> mids; };
+        std::vector<Split> found_split(boundary_faces.size());
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, boundary_faces.size()), [&](const tbb::blocked_range<size_t> &r) {
+          for (size_t k = r.begin(); k < r.end(); ++k) {
+            const size_t fi = boundary_faces[k];
+            const auto  &f  = faces[fi];
             for (int e = 0; e < 3; ++e) {
                 const int a = f[size_t(e)], b = f[size_t((e + 1) % 3)];
-                if (e_count[edge_key(a, b)] != 1)
+                if (!boundary_slot[fi * 3 + size_t(e)])
                     continue; // only a boundary edge carries an unresolved T-junction
                 const Vec3d  A     = vert[size_t(a)];
                 const Vec3d  ev    = vert[size_t(b)] - A;
@@ -160,16 +195,21 @@ TriSoup resolve_t_junctions(const TriSoup &geometry, const RepairOptions &opts,
                         found.emplace_back(tp, c);
                 }
                 if (!found.empty()) {
-                    std::sort(found.begin(), found.end(),
-                              [](const auto &x, const auto &y) { return x.first < y.first; });
-                    Split sp{ a, b, {} };
+                    std::sort(found.begin(), found.end());
+                    Split &sp = found_split[k];
+                    sp.a      = a;
+                    sp.b      = b;
                     for (const auto &m : found)
                         sp.mids.push_back(m.second);
-                    splits.emplace(fi, std::move(sp));
                     break; // one site per face per pass; iteration handles cascades
                 }
             }
-        }
+          }
+        });
+        std::unordered_map<size_t, const Split *> splits;
+        for (size_t k = 0; k < boundary_faces.size(); ++k)
+            if (found_split[k].a >= 0)
+                splits.emplace(boundary_faces[k], &found_split[k]);
         if (splits.empty())
             break;
 
@@ -187,7 +227,7 @@ TriSoup resolve_t_junctions(const TriSoup &geometry, const RepairOptions &opts,
                 continue;
             }
             const auto &f  = faces[fi];
-            const auto &sp = it->second;
+            const auto &sp = *it->second;
             const int   apex = (f[0] != sp.a && f[0] != sp.b) ? f[0]
                                : (f[1] != sp.a && f[1] != sp.b) ? f[1]
                                                                 : f[2];
@@ -222,18 +262,21 @@ TriSoup resolve_t_junctions(const TriSoup &geometry, const RepairOptions &opts,
         *face_color = std::move(colors);
 
     TriSoup out;
-    out.pos.reserve(faces.size() * 3);
-    out.nrm.reserve(faces.size() * 3);
-    for (const auto &f : faces) {
-        const Vec3f a = vert[size_t(f[0])].cast<float>();
-        const Vec3f b = vert[size_t(f[1])].cast<float>();
-        const Vec3f c = vert[size_t(f[2])].cast<float>();
-        Vec3f       nrm = (b - a).cross(c - a);
-        const float len = nrm.norm();
-        nrm = (len > 0.f) ? Vec3f(nrm / len) : Vec3f(0.f, 0.f, 1.f);
-        out.pos.insert(out.pos.end(), { a, b, c });
-        out.nrm.insert(out.nrm.end(), { nrm, nrm, nrm });
-    }
+    out.pos.resize(faces.size() * 3);
+    out.nrm.resize(faces.size() * 3);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, faces.size()), [&](const tbb::blocked_range<size_t> &r) {
+        for (size_t fi = r.begin(); fi < r.end(); ++fi) {
+            const auto &f   = faces[fi];
+            const Vec3f a   = vert[size_t(f[0])].cast<float>();
+            const Vec3f b   = vert[size_t(f[1])].cast<float>();
+            const Vec3f c   = vert[size_t(f[2])].cast<float>();
+            Vec3f       nrm = (b - a).cross(c - a);
+            const float len = nrm.norm();
+            nrm             = (len > 0.f) ? Vec3f(nrm / len) : Vec3f(0.f, 0.f, 1.f);
+            out.pos[fi * 3] = a; out.pos[fi * 3 + 1] = b; out.pos[fi * 3 + 2] = c;
+            out.nrm[fi * 3] = out.nrm[fi * 3 + 1] = out.nrm[fi * 3 + 2] = nrm;
+        }
+    });
     return out;
 }
 

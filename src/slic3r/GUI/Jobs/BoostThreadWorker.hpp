@@ -53,13 +53,16 @@ class BoostThreadWorker : public Worker, private Job::Ctl
 
     struct EmptyMessage {};
 
+    // A job cancel_all() took out of the queue before it ran, to be told so on the main thread.
+    struct DroppedJob { std::shared_ptr<Job> job; };
+
     class WorkerMessage
     {
     public:
-        enum MsgType { Empty, Status, Finalize, MainThreadCall };
+        enum MsgType { Empty, Status, Finalize, MainThreadCall, Dropped };
 
     private:
-        boost::variant<EmptyMessage, StatusInfo, JobEntry, MainThreadCallData> m_data;
+        boost::variant<EmptyMessage, StatusInfo, JobEntry, MainThreadCallData, DroppedJob> m_data;
 
     public:
         WorkerMessage() = default;
@@ -68,6 +71,7 @@ class BoostThreadWorker : public Worker, private Job::Ctl
         {}
         WorkerMessage(JobEntry &&entry) : m_data{std::move(entry)} {}
         WorkerMessage(MainThreadCallData fn) : m_data{std::move(fn)} {}
+        WorkerMessage(DroppedJob dropped) : m_data{std::move(dropped)} {}
 
         int get_type () const { return m_data.which(); }
 
@@ -135,7 +139,7 @@ public:
     }
 
     void cancel() override { m_canceled.store(true); }
-    void cancel_all() override { m_input_queue.clear(); cancel(); }
+    void cancel_all() override;
 
     ProgressIndicator * get_pri() { return m_progress.get(); }
     const ProgressIndicator * get_pri() const  { return m_progress.get(); }

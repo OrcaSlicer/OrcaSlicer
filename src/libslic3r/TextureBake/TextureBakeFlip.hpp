@@ -50,7 +50,9 @@ struct FlipResult
 
 // `face_parent_id` may be empty; when given it is carried through unchanged (a flip never crosses a
 // parent boundary). `locked` flags triangles that must not change (per triangle, may be empty).
-FlipResult flip_edges_to_height(const TriSoup &geometry, const std::vector<int> &face_parent_id,
+// The soup and the parent map are taken by value and rewritten in place, since a refined soup runs to
+// gigabytes: a caller done with its own passes them with std::move.
+FlipResult flip_edges_to_height(TriSoup soup, std::vector<int> face_parent_id,
                                 const HeightSampleFn &sample, const FlipSettings &settings,
                                 const std::vector<uint8_t> &locked);
 
