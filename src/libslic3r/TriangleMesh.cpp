@@ -1632,12 +1632,14 @@ std::vector<Vec3f> its_face_normals(const indexed_triangle_set &its)
 }
 
 // Turns each face whose tilt against a much thicker face may be only the rounding of its vertices to the direction of that
-// face, keeping its length. It spreads from the thicker face across shared edges, the largest faces first.
+// face, keeping its length. It spreads from the thicker face across shared edges, the thickest faces first.
 static void align_thin_faces(const indexed_triangle_set &its, const VertexFaceIndex &vertex_faces, double max_degrees, double rounding,
                              std::vector<Vec3d> &area_normals)
 {
     // Faces of similar thickness are left alone, so a finely tessellated curve keeps its shape.
     constexpr double min_thickness_ratio = 10.;
+    // Coordinates are floats, so an offset of exactly one rounding step can read slightly longer.
+    const double     max_offset          = 1.1 * rounding;
     const size_t     num_faces           = its.indices.size();
     // The height over the longest side, 0 for the faces to leave out: degenerate, or with NaN or infinite coordinates.
     std::vector<double> thickness(num_faces, 0.);
@@ -1672,14 +1674,15 @@ static void align_thin_faces(const indexed_triangle_set &its, const VertexFaceIn
     std::vector<char> next_to_thin(num_faces, 0);
     tbb::parallel_for(tbb::blocked_range<size_t>(0, num_faces), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t f = range.begin(); f < range.end(); ++f)
-            for_each_neighbor(f, [&, f](size_t g) { next_to_thin[f] |= char(much_thinner(g, f)); });
+            if (thickness[f] > 0.) // A face that repeats the apex of a fan would scan the whole fan.
+                for_each_neighbor(f, [&, f](size_t g) { next_to_thin[f] |= char(much_thinner(g, f)); });
     });
     std::vector<size_t> sources;
     for (size_t f = 0; f < num_faces; ++f)
         if (next_to_thin[f])
             sources.push_back(f);
-    std::stable_sort(sources.begin(), sources.end(),
-                     [&area_normals](size_t l, size_t r) { return area_normals[l].squaredNorm() > area_normals[r].squaredNorm(); });
+    // A face is aligned only to a thicker one, so by its turn as a source it has been aligned if it ever will be.
+    std::stable_sort(sources.begin(), sources.end(), [&thickness](size_t l, size_t r) { return thickness[l] > thickness[r]; });
 
     std::vector<char>   settled(num_faces, 0);
     std::vector<size_t> pending;
@@ -1698,7 +1701,7 @@ static void align_thin_faces(const indexed_triangle_set &its, const VertexFaceIn
                     return;
                 const stl_triangle_vertex_indices &face = its.indices[g];
                 for (int i = 0; i < 3; ++i)
-                    if (std::abs((its.vertices[face[i]].cast<double>() - origin).dot(unit)) > rounding)
+                    if (std::abs((its.vertices[face[i]].cast<double>() - origin).dot(unit)) > max_offset)
                         return;
                 // Rounding moves a vertex by up to 0.87 of the step, so the two ends of the thickness by less than twice it.
                 const double max_tilt    = std::min(max_degrees * PI / 180., 2. * rounding / thickness[g]);

@@ -605,6 +605,26 @@ TEST_CASE("Smooth corner normals of a flat face joined by slivers ignore the rou
     CHECK(max_degrees_from(plane, its_smooth_corner_normals(its, 5., 0.001)) < 0.05);
 }
 
+TEST_CASE("Smooth corner normals ignore a vertex exactly one rounding step off a flat face", "[its]")
+{
+    // In floats, one step of 0.001 mm is slightly longer than 0.001.
+    const float                z = GENERATE(0.f, 100.f);
+    const indexed_triangle_set its({{0, 1, 2}, {0, 3, 1}}, {{0.f, 0.f, z}, {20.f, 0.f, z}, {10.f, 20.f, z}, {10.f, -0.05f, z + 0.001f}});
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5.)) > 1.);
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5., 0.001)) < 0.05);
+}
+
+TEST_CASE("Smooth corner normals take the direction of a thick face over that of a longer sliver with more area", "[its]")
+{
+    // The first face is flat and 0.6 mm thick. The second one, 0.02 mm thick and 50 mm long, has more area and is tilted
+    // 0.5 degrees by its last vertex. The third one, 10 times thinner, continues the second one.
+    const Vec3f                b(1.f, 0.f, 0.f);
+    const Vec3f                c(50.f, 1.f, 0.009f);
+    const indexed_triangle_set its({{0, 2, 1}, {0, 1, 3}, {0, 3, 4}}, {{0.f, 0.f, 0.f}, b, {0.5f, -0.6f, 0.f}, c, 0.5f * c - 0.095f * b});
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5.)) > 0.3);
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5., 0.01)) < 0.05);
+}
+
 TEST_CASE("Ignoring the rounding of the coordinates keeps the smooth corner normals of real shapes", "[its]")
 {
     // The last one is a plate with a 0.05 mm wide chamfer at 4 degrees, which drops 3.5 times the rounding.
@@ -638,6 +658,17 @@ TEST_CASE("Smoothing a large tilted flat fan far from the origin costs a small m
     its_transform(its, Geometry::translation_transform({150., 150., 100.}) * Geometry::rotation_transform({0.5, 0.3, 0.}));
     const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001));
     // Comparing every pair of faces around the apex takes thousands of times longer.
+    CHECK(ratio < 100.);
+}
+
+TEST_CASE("Smoothing a fan with thousands of faces that repeat its apex costs a small multiple of its face normals", "[its]")
+{
+    const int            segments = 30000;
+    indexed_triangle_set its      = fan_with_degenerate_face(segments, 10., Vec3d::Zero(), 0.);
+    for (int i = 1; i <= segments; ++i)
+        its.indices.emplace_back(0, 0, i);
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001));
+    // Looking for the neighbors of those faces around the apex takes hundreds of times longer.
     CHECK(ratio < 100.);
 }
 

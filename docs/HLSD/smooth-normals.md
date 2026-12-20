@@ -50,11 +50,13 @@ A face takes the direction of another one, the source, if all of these hold:
 |---|---|
 | It shares an edge with the source, or with a face that already took the source's direction | Surfaces that only happen to lie in the same plane |
 | It is at least 10 times thinner than the source (thickness is the height over the longest side) | Finely tessellated curves, whose faces have similar thickness |
-| Its three vertices are within the rounding step of the source's plane | Narrow chamfers and steps that leave the plane |
+| Its three vertices are within the rounding step of the source's plane, plus a margin for float precision | Narrow chamfers and steps that leave the plane |
 | Its tilt is no more than the rounding explains at its thickness, and within the smoothing threshold | Folded faces and real edges |
 
-The face keeps its area as its weight. Sources are handled from the largest to the smallest and a face is aligned only
-once, so the result does not depend on the order of the faces, except between sources of exactly the same area.
+The face keeps its area as its weight. Sources are handled from the thickest to the thinnest, as rounding tilts a thick
+face less. A face is aligned only to a thicker one, so when its turn as a source comes, its own direction is final. Each
+face is aligned once, so the result does not depend on the order of the faces, except between sources of exactly the
+same thickness.
 
 The GUI passes 0.001 mm. The default, 0, skips the step and gives the plain corner normals.
 
@@ -75,5 +77,6 @@ edge are looked up at the end of the edge with fewer faces, so the hub of a fan 
 ## Tests
 
 `tests/libslic3r/test_indexed_triangle_set.cpp`, tag `[its]`: the corner normals against `igl::per_corner_normals`, a
-tilted and rounded plate joined by slivers, spheres, a torus and a narrow chamfer that must not change, and the time a
-fan takes against a regular mesh.
+tilted and rounded plate joined by slivers, a vertex exactly one rounding step off a plane, a long sliver between a
+thick face and a thinner one, spheres, a torus and a narrow chamfer that must not change, and the time fans take
+against computing their face normals.
