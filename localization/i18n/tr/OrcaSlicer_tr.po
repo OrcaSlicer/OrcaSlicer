@@ -39467,3 +39467,74 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG içe aktarma başarısız oldu: içe aktarılan SVG verileri ayrıştırılamadı."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Çıkıntı meta verileri"
+
+# AI Translated
+msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
+msgstr "Ön izlemede Çıkıntı görünümünün gösterilebilmesi için çıkıntı verilerini G-code içine yazın. Yazıcı komutları değişmez ancak dilimleme daha uzun sürer ve G-code dosyası iki katından daha büyük olabilir."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Çıkıntı: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Çıkıntı: %.1f °"
+
+# AI Translated
+# Needs human review: Rewrote a person's translation: This new detail label uses the glossary term for singular Overhang followed by a formatted value; match the punctuation and wording of the adjacent new numeric Overhang labels.
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Çıkıntı: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Çıkıntı (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Çıkıntı (°)"
+
+# AI Translated
+# Needs human review: The glossary has competing renderings for the wipe tower; used the catalog's existing Wipe tower label.
+msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
+msgstr "Destek, etek, kenar, silme kulesi ve ütüleme için çıkıntı verisi yoktur."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Yüzde olarak göster"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Logaritmik ölçekte göster"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Açık: her çizginin genişliğinin altında malzeme bulunmayan kısmının oranı. Bir çizgi genişliğinden daha fazla taşan duvarlarda tam oran gösterilir.\n"
+"Kapalı: bir açı. Dış duvarlar yüzeylerinin açısını, iç duvarlar kendi dış kenarlarının açısını gösterir. Boşluk doldurma, dolgu ve köprüler, tamamen desteksiz kaldıklarında 90° değerine sıçrayan eşdeğer bir açı gösterir."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Renkleri küçük değerler arasında yayarak hafif çıkıntıları belirginleştirir, dik çıkıntılar ise son renkleri paylaşır."

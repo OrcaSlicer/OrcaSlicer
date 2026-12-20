@@ -38590,3 +38590,72 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "échec de l’import SVG : impossible d’analyser les données SVG importées."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Métadonnées de surplomb"
+
+# AI Translated
+msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
+msgstr "Écrit les données de surplomb dans le G-code pour que l’aperçu puisse afficher la vue Surplomb. Les commandes de l’imprimante restent inchangées, mais la découpe prend plus de temps et la taille du G-code peut plus que doubler."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Surplomb : %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Surplomb : %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Surplomb : %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Surplomb (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Surplomb (°)"
+
+# AI Translated
+msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
+msgstr "Les supports, la jupe, la bordure, la tour d’amorçage et le lissage ne disposent pas de données de surplomb."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Afficher en pourcentage"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Afficher sur une échelle logarithmique"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Activé : la proportion de la largeur de chaque ligne qui ne repose sur aucun matériau. Les parois qui dépassent de plus d’une largeur entière affichent la proportion maximale.\n"
+"Désactivé : un angle. Les parois extérieures affichent l’angle de leur face, les parois intérieures celui de leur propre bord extérieur. Le remplissage des espaces, le remplissage et les ponts affichent un angle équivalent, qui passe à 90° dès qu’ils ne reposent plus sur aucun matériau."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Répartit les couleurs sur les petites valeurs pour faire ressortir les faibles surplombs, tandis que les surplombs prononcés se partagent les dernières couleurs."
