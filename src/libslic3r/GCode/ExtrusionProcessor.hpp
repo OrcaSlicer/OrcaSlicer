@@ -579,8 +579,7 @@ class ExtrusionQualityEstimator
         return tree ? *tree : empty;
     }
 
-    // The lower layer's outline, built on first use when prepare_for_lower_layer() was not handed one: a layer with
-    // nothing to measure never needs it. prepare_for_new_layer() always builds it.
+    // Return the lower outline, building it lazily if needed.
     const Boundaries &lower_outline()
     {
         auto &tree = prev_layer_boundaries[current_object];
@@ -607,9 +606,7 @@ class ExtrusionQualityEstimator
         Vec3d position;
     };
 
-    // Orca: Resolve corner ties in favor of a contour segment parallel to the extrusion. Pure nearest
-    // distance may associate a horizontal move with an adjacent vertical edge and report that edge's
-    // layer-to-layer displacement instead of the displacement of the wall being printed.
+    // Project onto the contour, favoring segments parallel to the extrusion at corners.
     BoundaryProjection boundary_projection_at(const AABBTreeLines::LinesDistancer<Linef3> &boundaries,
                                                const Vec3d &position, float width,
                                                const Vec2d &path_direction)
@@ -645,9 +642,7 @@ class ExtrusionQualityEstimator
         return {signed_distance, line_id, boundary_position};
     }
 
-    // Orca: Whether the layer below has an edge under the wall whose contour point is `position` on current line
-    // `line_id`: the wall's inward normal must meet the lower contour before leaving the current layer's material,
-    // within the metadata cap. Contours run counterclockwise and holes clockwise, so the material is on the left.
+    // Whether the wall's inward normal meets its lower edge before leaving the current material.
     bool has_own_lower_edge(size_t line_id, const Vec3d &position, float width)
     {
         const Vec3d direction = current_boundaries().get_line(line_id).unit_vector();
@@ -661,35 +656,20 @@ class ExtrusionQualityEstimator
         return current.empty() || (current.front().first - reach.a).squaredNorm() >= (lower.front().first - reach.a).squaredNorm();
     }
 
-    // Orca: The share of the bead's cross-section at `position` that has no material below it: of the segment one
-    // width long across `path_direction`, the part outside the lower outline. Only the outline's lines within half a
-    // width can cross the segment, and the pieces between the crossings alternate sides. One point-in-outline test
-    // tells the side of the longest piece at its middle, away from the crossings and from the ends, which often lie on
-    // the edges of a lower bead. A line that runs along the segment, up to rounding, crosses it anywhere along it as
-    // rounding says, and a corner or an edge along the segment can lie under that middle: the whole segment is then
-    // measured again a hair behind along the path, its crossings and its side both. Both lines of a corner on the
-    // segment take the same side of it, so the corner moves their crossings only within rounding and matters only under
-    // that middle, more than a hair from the segment's ends; past them it crosses nothing on it. An edge along the
-    // segment's line that reaches no more than a hair onto the segment cuts off no more than that hair either. So a
-    // corner the segment passes through is one crossing, a corner that only touches it two or none, and an edge along
-    // more than a hair of it lies ahead of it.
+    // Percentage of the bead's cross-section at position with no printed material below it.
     float unsupported_cross_section_percentage(const Vec3d &position, float width, const Vec2d &path_direction)
     {
         const Boundaries &lower = lower_outline();
         const Vec2d along = path_direction.normalized();
         const Vec2d across(-along.y(), along.x());
-        // Also holds the lines that cross the segment moved a hair behind.
         const std::vector<size_t> near_lines = lower.all_lines_in_radius(position, 0.5 * width + EPSILON);
-        // A line running along the segment, or ending on it while the middle lies on the outline, up to rounding, sends
-        // the whole segment a hair behind. The sides are distances from the segment's line.
+        // Tolerance for endpoints on the cross-section.
         constexpr double on_outline = 1e-9;
-        // Off the outline's nanometre grid, so that the segment moved off an edge along it lands on no other.
+        // Shift off the outline's nanometre grid.
         constexpr double hair = 1e-7;
-        // A line along the segment can cross it only where they overlap, so an overlap within a hair of either end cuts
-        // off no more than a hair, and the segment keeps its reading. The band also covers the rounding of the float
-        // width, which moves the segment's ends picometres off a lower edge that ends where they should.
+        // Ignore edge overlap within rounding tolerance of the section's ends.
         const double end_band = hair / width;
-        // The segment's ends and the parameters of its crossings, from 0 to 1.
+        // Crossings and endpoints, parameterized from 0 to 1.
         std::vector<double> cuts;
         size_t longest = 0;
         Vec3d middle;
@@ -705,9 +685,6 @@ class ExtrusionQualityEstimator
                 const bool a_on_line = std::abs(side_a) < on_outline;
                 const bool b_on_line = std::abs(side_b) < on_outline;
                 if (a_on_line || b_on_line) {
-                    // Where the ends on the line lie along the segment, from 0 to 1: one end counts where it lies on
-                    // the segment, a line along the segment where it overlaps it, in both cases beyond the band at the
-                    // segment's ends.
                     const double t_a        = (line.a.head<2>() - start).dot(across) / width;
                     const double t_b        = (line.b.head<2>() - start).dot(across) / width;
                     const double first      = a_on_line ? t_a : t_b;
@@ -733,10 +710,7 @@ class ExtrusionQualityEstimator
                     longest = i;
             const Vec2d point = start + across * (0.5 * (cuts[longest] + cuts[longest + 1]) * width);
             middle = Vec3d(point.x(), point.y(), 0.);
-            // The crossings and the middle lie on the line measured, so its sides agree. Only a line along the segment
-            // can leave a crossing to rounding, and only it or an end on the segment can put the middle on the outline.
-            // A hair behind, the segment is taken as it is: off the nanometre grid, an end lies on it only by chance,
-            // as on any section off the axes.
+            // Resolve ambiguous crossings or a midpoint on the boundary by shifting the whole section.
             const auto middle_on_outline = [&]() {
                 return std::any_of(near_lines.begin(), near_lines.end(), [&](size_t id) {
                     return line_alg::distance_to_squared(lower.get_line(id), middle) < on_outline * on_outline;
@@ -753,22 +727,13 @@ class ExtrusionQualityEstimator
         return float(100. * unsupported_share);
     }
 
-    // Orca: Measure displacement from the current contour instead of assuming every path center is
-    // exactly half a width inside it. Arachne width and placement changes otherwise make identical
-    // consecutive contours look unsupported; fitted arcs need the same correction for their curves.
-    // A wall reports how far its bead's outer edge reaches past the lower contour, up to the metadata cap: for the
-    // external wall that is the contour offset, which the angle preview converts. Bridges and infill are measured up
-    // to a full bead, which already means bridging.
+    // Unsupported bead width as a percentage, corrected for wall placement relative to its own contour.
     float overhang_percentage_at(Vec3d position, float width, const Vec2d &path_direction,
                                  bool associate_current_contour)
     {
         constexpr double max_widths = 0.01 * MAX_OVERHANG_PERCENTAGE;
-        // Slice boundaries lie in XY. Z-contoured paths carry an extrusion-height offset which
-        // must not become part of the horizontal unsupported-width measurement.
+        // Measure in XY even on Z-contoured paths.
         position.z() = 0.0;
-        // Orca: Bridges may run through a current-layer solid region whose outer contour says nothing
-        // about support below the bridge. They and infill read the unsupported part of their own cross-section, which
-        // the material below can leave on both sides.
         if (!associate_current_contour && path_direction.squaredNorm() > 0.)
             return unsupported_cross_section_percentage(position, width, path_direction);
         const auto [previous_distance, previous_line_id, previous_position] =
@@ -779,40 +744,31 @@ class ExtrusionQualityEstimator
         const BoundaryProjection current = boundary_projection_at(
             current_boundaries(), position, width, path_direction);
         constexpr size_t no_line = size_t(-1);
-        // Orca: An opposite-facing lower boundary belongs to the other side of a thin wall or a
-        // nearby hole, not the current wall's support contour. Its unsupported area must survive
-        // even if the current outer boundary itself is unchanged between layers.
+        // Opposite-facing lower edges belong to the far side of a hole or thin wall.
         if (current.line_id != no_line && previous_line_id != no_line) {
             const Linef3 &current_line = current_boundaries().get_line(current.line_id);
             const Linef3 &previous_line = lower_outline().get_line(previous_line_id);
             if ((current_line.b - current_line.a).dot(previous_line.b - previous_line.a) < 0.0) {
-                // Orca: Retain placement correction against the nearest current boundary so an
-                // identical thin contour still reads zero, but do not cap by outer-wall displacement.
+                // Keep placement correction without the contour displacement cap.
                 const double current_distance = current_boundaries().distance_from_lines<true>(position);
                 const double inset_error = std::isfinite(current_distance) ?
                     std::max(0.0, current_distance + 0.5 * width) : 0.0;
-                // From a full bead on, the distance to the far side of a hole or thin wall is no slope of this wall.
                 const double widths = (previous_distance + 0.5 * width - inset_error) / width;
                 return widths >= 1.0 ? MAX_OVERHANG_PERCENTAGE : float(100.0 * std::max(0.0, widths));
             }
         }
-        // Orca: Correct only a path center closer than half a width to its own contour. Deeper inner
-        // walls need no correction, and a missing current contour retains the conservative estimate.
+        // Correct paths closer than half a bead to the current contour.
         const double current_inset_error = std::isfinite(current.signed_distance) ?
             std::max(0.0, current.signed_distance + 0.5 * width) : 0.0;
         double unsupported_width = previous_distance + 0.5 * width - current_inset_error;
-        // Orca: Near an outer contour, cap the unsupported width by the displacement of the associated
-        // current boundary point. This rejects a perpendicular neighboring edge as the lower layer's
-        // nearest support at a corner. Deeper paths, including bridge interiors, keep the area-based
-        // distance because their support cannot be inferred from the outer contour displacement.
+        // Near the outer contour, cap by the associated contour's displacement.
         if (current.line_id != no_line && std::isfinite(current.signed_distance) &&
             current.signed_distance >= -0.55 * width) {
             const BoundaryProjection previous = boundary_projection_at(
                 lower_outline(), current.position, width, path_direction);
             if (std::isfinite(previous.signed_distance))
                 unsupported_width = std::min(unsupported_width, std::max(0.0, previous.signed_distance));
-            // Orca: A fully unsupported wall slopes only from a lower edge of its own. Without one, as at the side of
-            // a shelf or on an island across a gap from the body, it reads horizontal.
+            // Without a lower edge of its own, a fully unsupported wall reads horizontal.
             if (unsupported_width >= width && !has_own_lower_edge(current.line_id, current.position, width))
                 return MAX_OVERHANG_PERCENTAGE;
         }
@@ -848,9 +804,7 @@ public:
         }
     }
 
-    // Orca: Overhang metadata measures a wall against the layer directly below it like prepare_for_new_layer(), but for
-    // every layer and without the curled-edge trees. `lower_boundaries` and `boundaries` may hand over the outlines of
-    // that layer and of `layer` computed ahead.
+    // Prepare preview-only outlines for the layer, reusing precomputed ones when available.
     void prepare_for_lower_layer(const PrintObject *object, const Layer *layer,
                                  std::shared_ptr<const Boundaries> lower_boundaries = nullptr,
                                  std::shared_ptr<const Boundaries> boundaries = nullptr)
@@ -869,8 +823,7 @@ public:
         return precomputed != nullptr && precomputed->layer == layer ? precomputed : nullptr;
     }
 
-    // Preview-only material reference, kept apart from the speed/fan contour trees: measures the infill of `object`
-    // against the printed footprint of `support_layer`. Each footprint is built once until forget_infill_footprints().
+    // Measure infill against the cached printed footprint of its support layer.
     void prepare_for_infill_layer(const PrintObject *object, const Layer *support_layer,
                                   std::shared_ptr<const Boundaries> footprint = nullptr)
     {
@@ -880,19 +833,15 @@ public:
         else if (!cached)
             cached = infill_support_footprint(support_layer);
         prev_layer_boundaries[object] = cached;
-        // A footprint, not a layer's outline. The tree is always set here; without a source, lower_outline() could
-        // never replace it by the layer's outline if it were reset.
+        // Keep no layer source: lazy rebuilding would substitute the slice outline.
         prev_layer_sources[object] = nullptr;
     }
 
-    // Measures the current object's infill against `support_layer`, as prepare_for_infill_layer() does.
     void select_infill_support(const Layer *support_layer) { prepare_for_infill_layer(current_object, support_layer); }
 
-    // Drops the footprints of the previous printed layer.
     void forget_infill_footprints() { infill_footprints.clear(); }
 
-    // Sample equal-length cells independently instead of attributing their maximum to the whole G1.
-    // These percentages describe preview spans; the original extrusion remains one printer move.
+    // Sample equal-length preview cells without splitting the printer move.
     std::vector<float> estimate_overhang_line_percentages(const Vec3d &start, const Vec3d &end, float width,
                                                           size_t intervals, bool associate_current_contour = false)
     {
@@ -906,9 +855,7 @@ public:
         return percentages;
     }
 
-    // Orca: Sample the fitted circle itself, not its source chords. Samples include both endpoints
-    // and are uniformly spaced in arc progress, so they can be mapped onto any preview tessellation.
-    // The caller bounds the interval count; sampling must never modify the fitted printer move.
+    // Sample the fitted arc uniformly, including both endpoints, without changing its geometry.
     std::vector<float> estimate_overhang_arc_percentages(const ArcSegment &arc, float width, size_t intervals,
                                                          bool associate_current_contour = true)
     {
@@ -917,13 +864,10 @@ public:
         std::vector<float> percentages(intervals + 1);
         const Vec2d center = unscaled(arc.center);
         const double radius = arc.radius * SCALING_FACTOR;
-        // The salvage branch of ArcSegment::try_create_arc flips the direction and corrects the length but keeps
-        // angle_radians of the rejected direction, so take the sweep of the emitted G2/G3 from those two.
+        // Derive the sweep from length: arc salvage can leave angle_radians stale.
         const double sweep = (arc.direction == ArcDirection::Arc_Dir_CW ? -1.0 : 1.0) * arc.length / arc.radius;
         // The direction of travel, which an infill sample on an edge of the material below looks behind along.
         const double turn = sweep < 0. ? -1. : 1.;
-        // Orca: The shared current-contour baseline also cancels the apparent protrusion caused by
-        // replacing the current layer's polygonal chords with the fitted curve.
         for (size_t i = 0; i <= intervals; ++i) {
             const double angle = arc.polar_start_theta + sweep * (double(i) / intervals);
             const Vec3d position(center.x() + radius * std::cos(angle), center.y() + radius * std::sin(angle), 0.0);

@@ -583,7 +583,6 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         if (properties_shown) {
             float label_w = 0.0f;
             float value_w = 0.0f;
-            // Orca: Reserve rows for both representations of the overhang metadata.
             properties_rows.reserve(16);
             auto add_row = [&properties_rows, &label_w, &value_w](std::string label, std::string value) {
                  label_w = std::max(label_w, ImGui::CalcTextSize(label.c_str()).x);
@@ -2130,7 +2129,6 @@ void GCodeViewer::reset()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": current result id %1% ")%m_last_result_id;
     m_last_result_id = -1;
     m_belt_layer_zs.clear();
-    // Orca: Clear references and metadata belonging to the discarded processor result.
     m_gcode_result = nullptr;
     m_has_overhang_metadata = false;
     //BBS: add only gcode mode
@@ -3847,7 +3845,6 @@ void GCodeViewer::render_toolpaths()
 
             add_range_property_row("height range", m_viewer.get_color_range(libvgcode::EViewType::Height).get_range());
             add_range_property_row("width range", m_viewer.get_color_range(libvgcode::EViewType::Width).get_range());
-            // Orca: Identify the currently selected overhang range in developer diagnostics.
             add_range_property_row(m_viewer.is_overhang_percentage() ? "overhang percentage range" : "overhang degree range",
                 m_viewer.get_color_range(libvgcode::EViewType::Overhang).get_range());
             add_range_property_row("speed range", m_viewer.get_color_range(libvgcode::EViewType::Speed).get_range());
@@ -5438,7 +5435,6 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
     case libvgcode::EViewType::Height:         { imgui.title(_u8L("Layer height (mm)")); break; }
     case libvgcode::EViewType::Width:          { imgui.title(_u8L("Line width (mm)")); break; }
-    // Orca: Show the units of the selected overhang color scale in the legend title.
     case libvgcode::EViewType::Overhang: { imgui.title(m_viewer.is_overhang_percentage() ? _u8L("Overhang (%)") : _u8L("Overhang (°)")); break; }
     case libvgcode::EViewType::Speed:
     {

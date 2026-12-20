@@ -24,6 +24,8 @@ All values are percentages of the bead width, measured in XY against the layer b
 - Inner, outer and overhang walls: how far the bead's outer edge reaches past the lower layer's slice outline
   (`lslices`), less the part of the bead past its own layer's outline; before these corrections it is 100 minus the
   overlap the speed estimator uses. A wall may read past 100 %, up to `MAX_OVERHANG_PERCENTAGE` (1000 %, ten widths).
+  At corners, projection favors contour segments aligned with the extrusion. Using the current contour as a baseline
+  compensates for variable-width wall placement and the difference between fitted arcs and polygonal slice outlines.
   - A wall within about half a width of its own layer's outline reads at most how far that outline moved from the
     layer below, so a wall over an identical outline reads 0 %. If it still reads a full width or more, it reads the
     cap unless the layer below has an edge of its own under the wall: one the wall's inward normal meets within ten
@@ -35,6 +37,14 @@ All values are percentages of the bead width, measured in XY against the layer b
 - Gap fill, infill, solid infill and bridges: the share of the bead's cross-section (the segment one width long across
   the path) that has no material printed on the layer below under it, up to 100 %. The material is the footprint of the
   lower layer's walls and fills. Combined infill is measured against the layer under its bottom.
+  The cross-section is partitioned at intersections with the material footprint. The midpoint of the longest
+  interval determines its support state, and support alternates across crossings in both directions.
+  Contour corners use a consistent half-open crossing rule: a corner crossed by the section counts once,
+  while a tangent corner counts twice or not at all. If an edge coincides with the section beyond the
+  rounding tolerance at its ends, or a contour endpoint lies on the section and the chosen midpoint is on the
+  outline, the whole section is sampled a small distance behind along the path. Its crossings and the
+  containment test are recomputed together to avoid mixing two sides of the boundary. The shift is off
+  the outline's nanometre grid, and the end tolerance also accounts for rounding of the floating-point bead width.
 - Supports, skirt, brim, wipe tower, ironing and custom extrusions are not measured: they read N/A
   (`GCodeProcessor::NO_OVERHANG_PERCENTAGE`, -1). `GCodeProcessor::measures_overhang()` is the one predicate for the
   measured roles.

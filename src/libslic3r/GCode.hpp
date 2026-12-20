@@ -260,7 +260,6 @@ public:
         m_last_extrusion_role(erNone),
         m_last_notgapfill_extrusion_role(erNone),
         m_last_width(0.0f),
-        // Orca: Cache the last emitted percentage to avoid duplicate overhang tags.
         m_last_overhang_percentage(0.0f),
 #if ENABLE_GCODE_VIEWER_DATA_CHECKING
         m_last_mm3_per_mm(0.0),

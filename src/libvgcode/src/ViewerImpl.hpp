@@ -105,10 +105,8 @@ public:
     EViewType get_view_type() const { return m_settings.view_type; }
     void set_view_type(EViewType type);
 
-    // Orca: Share the active overhang units with legend and marker rendering.
     bool is_overhang_percentage() const { return m_settings.overhang_percentage; }
     void set_overhang_percentage(bool value);
-    // Orca: The logarithmic toggle is shared by both overhang unit modes.
     bool is_overhang_logarithmic() const { return m_settings.overhang_logarithmic; }
     void set_overhang_logarithmic(bool value);
 

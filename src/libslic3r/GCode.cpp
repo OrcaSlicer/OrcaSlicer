@@ -3480,7 +3480,6 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     m_last_layer_z = 0.f;
     m_max_layer_z  = 0.f;
     m_last_width = 0.f;
-    // Orca: Reset the cached overhang tag so each export starts with deterministic metadata state.
     m_last_overhang_percentage = 0.f;
     // Orca: Each export must establish its own reference-plane spacing, including zero on the first layer.
     m_last_overhang_z_distance = -1.0f;

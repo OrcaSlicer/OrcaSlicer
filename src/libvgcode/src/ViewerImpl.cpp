@@ -2080,7 +2080,6 @@ void ViewerImpl::set_color_range_palette(EViewType type, const Palette& palette)
     {
     case EViewType::Height:                   { m_height_range.set_palette(palette);          break; }
     case EViewType::Width:                    { m_width_range.set_palette(palette);           break; }
-    // Orca: Keep the unified view's palette consistent when switching units.
     case EViewType::Overhang:
     {
         m_overhang_percentage_range.set_palette(palette);
@@ -2134,7 +2133,6 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_valid_lines_bitset.size_in_bytes_cpu();
     ret += m_height_range.size_in_bytes_cpu();
     ret += m_width_range.size_in_bytes_cpu();
-    // Orca: Include both dedicated overhang ranges in viewer memory accounting.
     ret += m_overhang_percentage_range.size_in_bytes_cpu();
     ret += m_overhang_degree_range.size_in_bytes_cpu();
     ret += m_speed_range.size_in_bytes_cpu();

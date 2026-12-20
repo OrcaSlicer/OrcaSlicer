@@ -5754,7 +5754,6 @@ void PrintConfigDef::init_fff_params()
     def->mode = comExpert;
     def->set_default_value(new ConfigOptionFloat(0.1));
 
-    // Orca: Make overhang metadata opt-in because its per-segment tags can enlarge G-code files.
     def = this->add("gcode_overhangs", coBool);
     def->label = L("Overhang metadata");
     def->tooltip = L("Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large.");

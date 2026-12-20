@@ -180,13 +180,9 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
     "@TOTAL_WIPE_TOWER_COST@",
     "@TOTAL_WIPE_TOWER_FILAMENT@",
     " OUTER_OVERHANG_WALL",
-    // Orca: Keep the metadata tag compatible with non-Bambu G-code formatting.
     "OVERHANG:",
-    // Orca: Use the corresponding compact tag for non-Bambu G-code.
     "OVERHANG_Z_DISTANCE:",
-    // Orca: Compact spelling for non-Bambu output.
     "OVERHANG_ARC:",
-    // Orca: Compact inline marker for non-Bambu output.
     "OVERHANG_ARC_APPLY",
     "OVERHANG_LINE:",
     "OVERHANG_LINE_APPLY"
@@ -2755,7 +2751,6 @@ void GCodeProcessorResult::reset() {
     object_masses.clear();
     body_masses.clear();
     support_masses.clear();
-    // Orca: A reset result must not advertise metadata inherited from a previously parsed G-code.
     has_overhang_metadata = false;
     clear_and_shrink(lines_ends);
     printable_area = Pointfs();
@@ -3859,9 +3854,7 @@ void GCodeProcessor::reset()
     m_pressure_advance = 0.0f;
     // Orca: Imported G-code without overhang tags is treated as fully supported.
     m_overhang_percentage = 0.0f;
-    // Orca: Legacy files and reused processors start without a slice-plane spacing override.
     m_overhang_z_distance = 0.0f;
-    // Orca: A reused parser must not apply an unfinished profile from another file.
     m_overhang_profile.clear();
     m_overhang_profile_samples = 0;
     m_open_overhang_line_profile = 0;
@@ -4746,7 +4739,6 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
                 return;
             }
             m_overhang_percentage = std::clamp(percentage, 0.0f, MAX_OVERHANG_PERCENTAGE);
-            // Orca: Only a successfully parsed tag enables the corresponding preview mode.
             m_result.has_overhang_metadata = true;
             return;
         }
