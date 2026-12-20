@@ -226,9 +226,13 @@ bool GLShaderProgram::finish_init()
         if (params == GL_FALSE) {
             // Compilation failed.
             glsafe(::glGetShaderiv(id, GL_INFO_LOG_LENGTH, &params));
-            std::vector<char> msg(params);
-            glsafe(::glGetShaderInfoLog(id, params, &params, msg.data()));
-            BOOST_LOG_TRIVIAL(error) << "Unable to compile " << shader_type_as_string(type) << " shader of shader program '" << m_name << "':\n" << msg.data();
+            if (params > 0) {
+                std::vector<char> msg(params);
+                glsafe(::glGetShaderInfoLog(id, params, &params, msg.data()));
+                BOOST_LOG_TRIVIAL(error) << "Unable to compile " << shader_type_as_string(type) << " shader of shader program '" << m_name << "':\n" << msg.data();
+            } else {
+                BOOST_LOG_TRIVIAL(error) << "Unable to compile " << shader_type_as_string(type) << " shader of shader program '" << m_name << "' (no info log)";
+            }
             compiled = false;
             break;
         }
@@ -240,9 +244,13 @@ bool GLShaderProgram::finish_init()
         if (params == GL_FALSE) {
             // Linking failed.
             glsafe(::glGetProgramiv(m_id, GL_INFO_LOG_LENGTH, &params));
-            std::vector<char> msg(params);
-            glsafe(::glGetProgramInfoLog(m_id, params, &params, msg.data()));
-            BOOST_LOG_TRIVIAL(error) << "Unable to link shader program '" << m_name << "':\n" << msg.data();
+            if (params > 0) {
+                std::vector<char> msg(params);
+                glsafe(::glGetProgramInfoLog(m_id, params, &params, msg.data()));
+                BOOST_LOG_TRIVIAL(error) << "Unable to link shader program '" << m_name << "':\n" << msg.data();
+            } else {
+                BOOST_LOG_TRIVIAL(error) << "Unable to link shader program '" << m_name << "' (no info log)";
+            }
         }
     }
 

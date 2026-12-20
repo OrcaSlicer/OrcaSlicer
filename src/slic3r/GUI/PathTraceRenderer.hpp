@@ -8,9 +8,12 @@
 #include <cstdint>
 #include <functional>
 #include <future>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <numeric>
+#include <optional>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -34,6 +37,7 @@ class ImGuiWrapper;
 class PartPlate;
 class PartPlateList;
 class Size;
+enum class NotificationType;
 struct Camera;
 
 // Draws a canvas by GPU path tracing, see docs/HLSD/path-tracer.md. Everything of the path tracer lives
@@ -130,24 +134,19 @@ private:
     unsigned int m_gpu_instance_buffer{0};
     unsigned int m_gpu_tlas_buffer{0};
     unsigned int m_gpu_display_image{0};
-    std::unique_ptr<GLShaderProgram> m_filament_layers_shader;
-    bool m_filament_layers_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_opaque_shader;
-    bool m_opaque_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_opaque_filament_layers_shader;
-    bool m_opaque_filament_layers_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_layer_cache_read_shader;
-    bool m_layer_cache_read_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_opaque_layer_cache_read_shader;
-    bool m_opaque_layer_cache_read_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_layer_cache_filter_shader;
-    bool m_layer_cache_filter_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_interactive_layer_walk_shader;
-    bool m_interactive_layer_walk_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_interactive_layer_read_shader;
-    bool m_interactive_layer_read_shader_failed{false};
-    std::unique_ptr<GLShaderProgram> m_opaque_interactive_layer_read_shader;
-    bool m_opaque_interactive_layer_read_shader_failed{false};
+    struct LazyShader {
+        std::unique_ptr<GLShaderProgram> program;
+        bool failed{false};
+    };
+    LazyShader m_filament_layers_shader;
+    LazyShader m_opaque_shader;
+    LazyShader m_opaque_filament_layers_shader;
+    LazyShader m_layer_cache_read_shader;
+    LazyShader m_opaque_layer_cache_read_shader;
+    LazyShader m_layer_cache_filter_shader;
+    LazyShader m_interactive_layer_walk_shader;
+    LazyShader m_interactive_layer_read_shader;
+    LazyShader m_opaque_interactive_layer_read_shader;
     bool m_layer_cache_filtered{false};
     // Path tracing is the shading model of this canvas, which waits for the path tracer's shaders to be
     // built, see poll_shaders().
@@ -364,6 +363,12 @@ private:
     // Resolves the accumulation of the last pass into the interactive or the full resolution display
     // images, through the denoiser.
     void resolve_image(GLShaderProgram& shader, bool interactive, uint32_t width, uint32_t height, uint32_t samples, int input_set = 0);
+    std::array<LazyShader*, 9> all_lazy_shaders();
+    std::array<const LazyShader*, 9> all_lazy_shaders() const;
+    GLShaderProgram* poll_lazy_shader(LazyShader& slot, const char* name, const char* filename,
+                                      std::initializer_list<std::string_view> defines,
+                                      bool schedule_frame = true,
+                                      std::optional<NotificationType> building_notification = std::nullopt);
     // The path tracing program that walks the layers of opaque filaments, built when first needed;
     // nullptr if it failed to build.
     GLShaderProgram* filament_layers_shader();

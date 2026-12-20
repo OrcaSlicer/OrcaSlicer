@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 using namespace Slic3r;
@@ -126,6 +127,17 @@ TEST_CASE("Path tracer encodes unit vectors in 32 bits", "[PathTracer]")
     REQUIRE_THAT(decoded.x(), Catch::Matchers::WithinAbs(unit.x(), 1e-3));
     REQUIRE_THAT(decoded.y(), Catch::Matchers::WithinAbs(unit.y(), 1e-3));
     REQUIRE_THAT(decoded.z(), Catch::Matchers::WithinAbs(unit.z(), 1e-3));
+}
+
+TEST_CASE("Path tracer falls back to +Z when encoding degenerate unit vectors", "[PathTracer]")
+{
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const Vec3f bad = GENERATE_COPY(Vec3f{0.0f, 0.0f, 0.0f}, Vec3f{nan, 0.0f, 1.0f});
+    const Vec3f decoded = unpack_unit_vector_oct(pack_unit_vector_oct(bad));
+    REQUIRE(decoded.allFinite());
+    REQUIRE_THAT(decoded.x(), Catch::Matchers::WithinAbs(0.0, 1e-3));
+    REQUIRE_THAT(decoded.y(), Catch::Matchers::WithinAbs(0.0, 1e-3));
+    REQUIRE_THAT(decoded.z(), Catch::Matchers::WithinAbs(1.0, 1e-3));
 }
 
 TEST_CASE("Path tracer packs shading normals only on request", "[PathTracer]")

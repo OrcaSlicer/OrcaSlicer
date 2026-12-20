@@ -26,7 +26,6 @@
 #include <memory>
 #include <chrono>
 #include <cstdint>
-#include <atomic>
 #include <optional>
 
 #include "GLToolbar.hpp"

@@ -3648,7 +3648,7 @@ void GLCanvas3D::_render_scene(const Camera& camera, const Size& cnv_size)
             if (has_overlays || has_outline || has_sinking_contours || has_wireframe || has_gizmo) {
                 // The print, whose parts of a translucent filament the transparent pass draws.
                 const auto render_print = [this]() {
-                    _render_objects(GLVolumeCollection::ERenderType::Opaque, false);
+                    _render_objects(GLVolumeCollection::ERenderType::Opaque, false, EObjectsSubset::Print);
                     _render_objects(GLVolumeCollection::ERenderType::Transparent, false, EObjectsSubset::Print);
                 };
                 glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
@@ -9883,8 +9883,6 @@ void GLCanvas3D::_render_fps_overlay(int fps) const
     ImGui::SetNextWindowPos(pos, ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.35f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * get_scale());
-    // The path traced Preview has a debug switch in the overlay; otherwise it takes no input.
-    const bool overlay_input = show_fps && m_canvas_type == ECanvasType::CanvasPreview && m_path_tracer->is_enabled();
     imgui.begin(
         std::string("###fps_overlay"),
         ImGuiWindowFlags_AlwaysAutoResize |
@@ -9893,7 +9891,7 @@ void GLCanvas3D::_render_fps_overlay(int fps) const
         ImGuiWindowFlags_NoTitleBar |
         ImGuiWindowFlags_NoMove |
         ImGuiWindowFlags_NoSavedSettings |
-        (overlay_input ? ImGuiWindowFlags_None : ImGuiWindowFlags_NoInputs));
+        ImGuiWindowFlags_NoInputs);
     if (show_fps) {
         imgui.text(std::string("FPS: ") + std::to_string(fps));
         ImGui::SameLine();

@@ -27,6 +27,7 @@
 #include <memory>
 #include <new>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -142,6 +143,7 @@ void render_pathtrace_fullscreen_texture(GLModel& quad, unsigned int tex_id, flo
     // The vertical flip turns the quad's back to the viewer.
     const GLboolean cull_face = ::glIsEnabled(GL_CULL_FACE);
     glsafe(::glDisable(GL_CULL_FACE));
+    glsafe(::glActiveTexture(GL_TEXTURE0));
     glsafe(::glBindTexture(GL_TEXTURE_2D, (GLuint)tex_id));
     shader->start_using();
     shader->set_uniform("view_model_matrix", stretch);
@@ -723,15 +725,37 @@ bool PathTraceRenderer::is_available()
 
 void PathTraceRenderer::poll_shaders()
 {
+    auto poll_building_filament_layers = [this](PathTraceRenderer& renderer) {
+        if (renderer.m_filament_layers_shader.program != nullptr && renderer.m_filament_layers_shader.program->is_building()) {
+            if (!renderer.m_filament_layers_shader.program->poll_build()) {
+                m_canvas.schedule_extra_frame(100);
+            } else {
+                close_shader_notification(NotificationType::PathTraceFilamentLayersBuilding);
+                if (renderer.m_filament_layers_shader.program->get_id() == 0) {
+                    renderer.m_filament_layers_shader.program.reset();
+                    renderer.m_filament_layers_shader.failed = true;
+                }
+            }
+        }
+    };
     if (!is_chosen()) {
         if (m_waiting_for_shaders)
             close_shader_notification(NotificationType::PathTraceBuilding);
+        if (m_filament_layers_shader.program != nullptr && m_filament_layers_shader.program->is_building())
+            close_shader_notification(NotificationType::PathTraceFilamentLayersBuilding);
         m_waiting_for_shaders = false;
         return;
     }
     for (GLShaderProgram* shader : pathtrace_shaders()) {
         if (shader != nullptr)
             shader->poll_build();
+    }
+    poll_building_filament_layers(*this);
+    if (SharedImagePool* pool = find_shared_pool(m_shared_pool_key != nullptr ? m_shared_pool_key : static_cast<const void*>(m_canvas.m_context))) {
+        for (PathTraceRenderer* other : pool->renderers) {
+            if (other != nullptr && other != this)
+                poll_building_filament_layers(*other);
+        }
     }
     if (!pathtrace_shaders_built() && is_available()) {
         if (!m_waiting_for_shaders) {
@@ -805,6 +829,72 @@ void PathTraceRenderer::stop_worker()
         m_bvh_future.wait();
 }
 
+std::array<PathTraceRenderer::LazyShader*, 9> PathTraceRenderer::all_lazy_shaders()
+{
+    return {
+        &m_filament_layers_shader,
+        &m_opaque_shader,
+        &m_opaque_filament_layers_shader,
+        &m_layer_cache_read_shader,
+        &m_opaque_layer_cache_read_shader,
+        &m_layer_cache_filter_shader,
+        &m_interactive_layer_walk_shader,
+        &m_interactive_layer_read_shader,
+        &m_opaque_interactive_layer_read_shader
+    };
+}
+
+std::array<const PathTraceRenderer::LazyShader*, 9> PathTraceRenderer::all_lazy_shaders() const
+{
+    return {
+        &m_filament_layers_shader,
+        &m_opaque_shader,
+        &m_opaque_filament_layers_shader,
+        &m_layer_cache_read_shader,
+        &m_opaque_layer_cache_read_shader,
+        &m_layer_cache_filter_shader,
+        &m_interactive_layer_walk_shader,
+        &m_interactive_layer_read_shader,
+        &m_opaque_interactive_layer_read_shader
+    };
+}
+
+GLShaderProgram* PathTraceRenderer::poll_lazy_shader(LazyShader& slot, const char* name, const char* filename,
+                                                     std::initializer_list<std::string_view> defines,
+                                                     bool schedule_frame,
+                                                     std::optional<NotificationType> building_notification)
+{
+    if (slot.program == nullptr && !slot.failed) {
+        GLShaderProgram::ShaderFilenames filenames{};
+        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = filename;
+        auto shader = std::make_unique<GLShaderProgram>();
+        if (shader->start_init_from_files(name, filenames, defines)) {
+            slot.program = std::move(shader);
+            // Only a build that takes a while is worth a notification.
+            if (building_notification.has_value()) {
+                if (NotificationManager* notifications = wxGetApp().plater() != nullptr ? wxGetApp().plater()->get_notification_manager() : nullptr)
+                    notifications->push_delayed_notification(*building_notification, [] { return true; }, 500, 0);
+            }
+        } else {
+            slot.failed = true;
+        }
+    }
+    if (slot.program != nullptr && slot.program->is_building()) {
+        if (!slot.program->poll_build()) {
+            if (schedule_frame)
+                m_canvas.schedule_extra_frame(100);
+            return nullptr;
+        }
+        if (building_notification.has_value())
+            close_shader_notification(*building_notification);
+        if (slot.program->get_id() == 0) {
+            slot.program.reset();
+            slot.failed = true;
+        }
+    }
+    return slot.program.get();
+}
+
 // Out of line, as the destructor: the program of the filament layer walk is an incomplete type in the header.
 PathTraceRenderer::PathTraceRenderer(GLCanvas3D& canvas) : m_canvas(canvas) {}
 
@@ -813,15 +903,8 @@ PathTraceRenderer::~PathTraceRenderer()
     unregister_renderer_from_pool(m_shared_pool_key, this);
     // Without a current OpenGL context release_gl_resources() was not called, and the program is left to
     // the context, as the other GL objects are.
-    (void) m_filament_layers_shader.release();
-    (void) m_opaque_shader.release();
-    (void) m_opaque_filament_layers_shader.release();
-    (void) m_layer_cache_read_shader.release();
-    (void) m_opaque_layer_cache_read_shader.release();
-    (void) m_layer_cache_filter_shader.release();
-    (void) m_interactive_layer_walk_shader.release();
-    (void) m_interactive_layer_read_shader.release();
-    (void) m_opaque_interactive_layer_read_shader.release();
+    for (LazyShader* slot : all_lazy_shaders())
+        (void) slot->program.release();
 }
 
 // The program is built the first time the preference asks for it, which takes the driver seconds where it
@@ -829,175 +912,56 @@ PathTraceRenderer::~PathTraceRenderer()
 // until it is done, and a notification says so, instead of the view hanging.
 GLShaderProgram* PathTraceRenderer::filament_layers_shader()
 {
-    if (m_filament_layers_shader == nullptr && !m_filament_layers_shader_failed) {
-        GLShaderProgram::ShaderFilenames filenames{};
-        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
-        auto shader = std::make_unique<GLShaderProgram>();
-        if (shader->start_init_from_files("pathtrace_compute_filament_layers", filenames, { std::string_view("PT_PREVIEW"), std::string_view("FILAMENT_LAYERS") })) {
-            m_filament_layers_shader = std::move(shader);
-            // Only a build that takes a while is worth a notification.
-            if (NotificationManager* notifications = wxGetApp().plater() != nullptr ? wxGetApp().plater()->get_notification_manager() : nullptr)
-                notifications->push_delayed_notification(NotificationType::PathTraceFilamentLayersBuilding, [] { return true; }, 500, 0);
-        } else {
-            m_filament_layers_shader_failed = true;
-        }
-    }
-    if (m_filament_layers_shader != nullptr && m_filament_layers_shader->is_building()) {
-        if (!m_filament_layers_shader->poll_build()) {
-            m_canvas.schedule_extra_frame(100);
-            return nullptr;
-        }
-        close_shader_notification(NotificationType::PathTraceFilamentLayersBuilding);
-        if (m_filament_layers_shader->get_id() == 0) {
-            m_filament_layers_shader.reset();
-            m_filament_layers_shader_failed = true;
-        }
-    }
-    return m_filament_layers_shader.get();
+    return poll_lazy_shader(m_filament_layers_shader, "pathtrace_compute_filament_layers", "430/pathtrace.comp",
+                            { std::string_view("PT_PREVIEW"), std::string_view("FILAMENT_LAYERS") },
+                            true, NotificationType::PathTraceFilamentLayersBuilding);
 }
 
 GLShaderProgram* PathTraceRenderer::opaque_shader(bool is_preview, bool filament_layers)
 {
-    auto& slot = filament_layers ? m_opaque_filament_layers_shader : m_opaque_shader;
-    auto& failed = filament_layers ? m_opaque_filament_layers_shader_failed : m_opaque_shader_failed;
-    if (slot == nullptr && !failed) {
-        GLShaderProgram::ShaderFilenames filenames{};
-        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
-        auto shader = std::make_unique<GLShaderProgram>();
-        const std::string_view mode_def = is_preview ? std::string_view("PT_PREVIEW") : std::string_view("PT_PREPARE");
-        const bool started = filament_layers
-            ? shader->start_init_from_files("pathtrace_compute_preview_layers_opaque", filenames, { mode_def, std::string_view("FILAMENT_LAYERS"), std::string_view("PT_OPAQUE_ONLY") })
-            : shader->start_init_from_files(is_preview ? "pathtrace_compute_preview_opaque" : "pathtrace_compute_prepare_opaque", filenames, { mode_def, std::string_view("PT_OPAQUE_ONLY") });
-        if (started) {
-            slot = std::move(shader);
-        } else {
-            failed = true;
-        }
+    LazyShader& slot = filament_layers ? m_opaque_filament_layers_shader : m_opaque_shader;
+    const std::string_view mode_def = is_preview ? std::string_view("PT_PREVIEW") : std::string_view("PT_PREPARE");
+    if (filament_layers) {
+        return poll_lazy_shader(slot, "pathtrace_compute_preview_layers_opaque", "430/pathtrace.comp",
+                                { mode_def, std::string_view("FILAMENT_LAYERS"), std::string_view("PT_OPAQUE_ONLY") });
     }
-    if (slot != nullptr && slot->is_building()) {
-        if (!slot->poll_build()) {
-            m_canvas.schedule_extra_frame(100);
-            return nullptr;
-        }
-        if (slot->get_id() == 0) {
-            slot.reset();
-            failed = true;
-        }
-    }
-    return slot.get();
+    return poll_lazy_shader(slot, is_preview ? "pathtrace_compute_preview_opaque" : "pathtrace_compute_prepare_opaque", "430/pathtrace.comp",
+                            { mode_def, std::string_view("PT_OPAQUE_ONLY") });
 }
 
 GLShaderProgram* PathTraceRenderer::layer_cache_read_shader(bool opaque_only)
 {
-    auto& slot = opaque_only ? m_opaque_layer_cache_read_shader : m_layer_cache_read_shader;
-    auto& failed = opaque_only ? m_opaque_layer_cache_read_shader_failed : m_layer_cache_read_shader_failed;
-    if (slot == nullptr && !failed) {
-        GLShaderProgram::ShaderFilenames filenames{};
-        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
-        auto shader = std::make_unique<GLShaderProgram>();
-        const bool started = opaque_only
-            ? shader->start_init_from_files("pathtrace_compute_preview_layer_cache_opaque", filenames, { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"), std::string_view("PT_OPAQUE_ONLY") })
-            : shader->start_init_from_files("pathtrace_compute_preview_layer_cache", filenames, { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ") });
-        if (started) {
-            slot = std::move(shader);
-        } else {
-            failed = true;
-        }
+    LazyShader& slot = opaque_only ? m_opaque_layer_cache_read_shader : m_layer_cache_read_shader;
+    if (opaque_only) {
+        return poll_lazy_shader(slot, "pathtrace_compute_preview_layer_cache_opaque", "430/pathtrace.comp",
+                                { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"), std::string_view("PT_OPAQUE_ONLY") });
     }
-    if (slot != nullptr && slot->is_building()) {
-        if (!slot->poll_build()) {
-            m_canvas.schedule_extra_frame(100);
-            return nullptr;
-        }
-        if (slot->get_id() == 0) {
-            slot.reset();
-            failed = true;
-        }
-    }
-    return slot.get();
+    return poll_lazy_shader(slot, "pathtrace_compute_preview_layer_cache", "430/pathtrace.comp",
+                            { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ") });
 }
 
 GLShaderProgram* PathTraceRenderer::layer_cache_filter_shader()
 {
-    if (m_layer_cache_filter_shader == nullptr && !m_layer_cache_filter_shader_failed) {
-        GLShaderProgram::ShaderFilenames filenames{};
-        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace_layer_filter.comp";
-        auto shader = std::make_unique<GLShaderProgram>();
-        if (shader->start_init_from_files("pathtrace_layer_filter", filenames)) {
-            m_layer_cache_filter_shader = std::move(shader);
-        } else {
-            m_layer_cache_filter_shader_failed = true;
-        }
-    }
-    if (m_layer_cache_filter_shader != nullptr && m_layer_cache_filter_shader->is_building()) {
-        if (!m_layer_cache_filter_shader->poll_build())
-            return nullptr;
-        if (m_layer_cache_filter_shader->get_id() == 0) {
-            m_layer_cache_filter_shader.reset();
-            m_layer_cache_filter_shader_failed = true;
-        }
-    }
-    return m_layer_cache_filter_shader.get();
+    return poll_lazy_shader(m_layer_cache_filter_shader, "pathtrace_layer_filter", "430/pathtrace_layer_filter.comp", {}, false);
 }
 
 GLShaderProgram* PathTraceRenderer::interactive_layer_walk_shader()
 {
-    if (m_interactive_layer_walk_shader == nullptr && !m_interactive_layer_walk_shader_failed) {
-        GLShaderProgram::ShaderFilenames filenames{};
-        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
-        auto shader = std::make_unique<GLShaderProgram>();
-        if (shader->start_init_from_files("pathtrace_compute_preview_interactive_layer_walk", filenames,
-                                            { std::string_view("PT_PREVIEW"), std::string_view("PT_INTERACTIVE_LAYER_WALK") })) {
-            m_interactive_layer_walk_shader = std::move(shader);
-        } else {
-            m_interactive_layer_walk_shader_failed = true;
-        }
-    }
-    if (m_interactive_layer_walk_shader != nullptr && m_interactive_layer_walk_shader->is_building()) {
-        if (!m_interactive_layer_walk_shader->poll_build()) {
-            m_canvas.schedule_extra_frame(100);
-            return nullptr;
-        }
-        if (m_interactive_layer_walk_shader->get_id() == 0) {
-            m_interactive_layer_walk_shader.reset();
-            m_interactive_layer_walk_shader_failed = true;
-        }
-    }
-    return m_interactive_layer_walk_shader.get();
+    return poll_lazy_shader(m_interactive_layer_walk_shader, "pathtrace_compute_preview_interactive_layer_walk", "430/pathtrace.comp",
+                            { std::string_view("PT_PREVIEW"), std::string_view("PT_INTERACTIVE_LAYER_WALK") });
 }
 
 GLShaderProgram* PathTraceRenderer::interactive_layer_read_shader(bool opaque_only)
 {
-    auto& slot = opaque_only ? m_opaque_interactive_layer_read_shader : m_interactive_layer_read_shader;
-    auto& failed = opaque_only ? m_opaque_interactive_layer_read_shader_failed : m_interactive_layer_read_shader_failed;
-    if (slot == nullptr && !failed) {
-        GLShaderProgram::ShaderFilenames filenames{};
-        filenames[static_cast<size_t>(GLShaderProgram::EShaderType::Compute)] = "430/pathtrace.comp";
-        auto shader = std::make_unique<GLShaderProgram>();
-        const bool started = opaque_only
-            ? shader->start_init_from_files("pathtrace_compute_preview_interactive_layer_read_opaque", filenames,
-                                              { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"),
-                                                std::string_view("PT_INTERACTIVE_LAYER_REPROJ"), std::string_view("PT_OPAQUE_ONLY") })
-            : shader->start_init_from_files("pathtrace_compute_preview_interactive_layer_read", filenames,
-                                              { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"),
-                                                std::string_view("PT_INTERACTIVE_LAYER_REPROJ") });
-        if (started) {
-            slot = std::move(shader);
-        } else {
-            failed = true;
-        }
+    LazyShader& slot = opaque_only ? m_opaque_interactive_layer_read_shader : m_interactive_layer_read_shader;
+    if (opaque_only) {
+        return poll_lazy_shader(slot, "pathtrace_compute_preview_interactive_layer_read_opaque", "430/pathtrace.comp",
+                                { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"),
+                                  std::string_view("PT_INTERACTIVE_LAYER_REPROJ"), std::string_view("PT_OPAQUE_ONLY") });
     }
-    if (slot != nullptr && slot->is_building()) {
-        if (!slot->poll_build()) {
-            m_canvas.schedule_extra_frame(100);
-            return nullptr;
-        }
-        if (slot->get_id() == 0) {
-            slot.reset();
-            failed = true;
-        }
-    }
-    return slot.get();
+    return poll_lazy_shader(slot, "pathtrace_compute_preview_interactive_layer_read", "430/pathtrace.comp",
+                            { std::string_view("PT_PREVIEW"), std::string_view("PT_LAYER_CACHE_READ"),
+                              std::string_view("PT_INTERACTIVE_LAYER_REPROJ") });
 }
 
 void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t height)
@@ -1040,39 +1004,27 @@ void PathTraceRenderer::filter_layer_albedo_cache(uint32_t width, uint32_t heigh
 
 bool PathTraceRenderer::has_gpu_resources() const
 {
-    return m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
-           m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 || m_gpu_normal_buffer != 0 ||
-           m_gpu_instance_buffer != 0 || m_gpu_tlas_buffer != 0 ||
-           m_gpu_display_image != 0 || m_gpu_trans_display_image != 0 ||
-           m_gpu_timer_queries[0] != 0 || m_filament_layers_shader != nullptr ||
-           m_opaque_shader != nullptr || m_opaque_filament_layers_shader != nullptr ||
-           m_layer_cache_read_shader != nullptr || m_opaque_layer_cache_read_shader != nullptr ||
-           m_layer_cache_filter_shader != nullptr || m_interactive_layer_walk_shader != nullptr ||
-           m_interactive_layer_read_shader != nullptr || m_opaque_interactive_layer_read_shader != nullptr;
+    if (m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
+        m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 || m_gpu_normal_buffer != 0 ||
+        m_gpu_instance_buffer != 0 || m_gpu_tlas_buffer != 0 ||
+        m_gpu_display_image != 0 || m_gpu_trans_display_image != 0 ||
+        m_gpu_timer_queries[0] != 0)
+        return true;
+    for (const LazyShader* slot : all_lazy_shaders()) {
+        if (slot->program != nullptr)
+            return true;
+    }
+    return false;
 }
 
 void PathTraceRenderer::release_gl_resources()
 {
-    if (m_filament_layers_shader != nullptr && m_filament_layers_shader->is_building())
+    if (m_filament_layers_shader.program != nullptr && m_filament_layers_shader.program->is_building())
         close_shader_notification(NotificationType::PathTraceFilamentLayersBuilding);
-    m_filament_layers_shader.reset();
-    m_filament_layers_shader_failed = false;
-    m_opaque_shader.reset();
-    m_opaque_shader_failed = false;
-    m_opaque_filament_layers_shader.reset();
-    m_opaque_filament_layers_shader_failed = false;
-    m_layer_cache_read_shader.reset();
-    m_layer_cache_read_shader_failed = false;
-    m_opaque_layer_cache_read_shader.reset();
-    m_opaque_layer_cache_read_shader_failed = false;
-    m_layer_cache_filter_shader.reset();
-    m_layer_cache_filter_shader_failed = false;
-    m_interactive_layer_walk_shader.reset();
-    m_interactive_layer_walk_shader_failed = false;
-    m_interactive_layer_read_shader.reset();
-    m_interactive_layer_read_shader_failed = false;
-    m_opaque_interactive_layer_read_shader.reset();
-    m_opaque_interactive_layer_read_shader_failed = false;
+    for (LazyShader* slot : all_lazy_shaders()) {
+        slot->program.reset();
+        slot->failed = false;
+    }
     m_layer_cache_filtered = false;
     if (m_gpu_node_buffer != 0 || m_gpu_triangle_buffer != 0 ||
         m_gpu_shading_buffer != 0 || m_gpu_material_buffer != 0 || m_gpu_km_buffer != 0 ||
@@ -1278,11 +1230,6 @@ void PathTraceRenderer::render_fps_overlay(ImGuiWrapper& imgui) const
 
 namespace {
 
-float overlay_opacity(const libvgcode::PathVertex& v)
-{
-    return 2.0f + (v.is_option() ? 0.1f : v.is_wipe() ? 0.05f : 0.0f);
-}
-
 struct ExpandedPreview
 {
     std::vector<PathTraceBead> preview_beads;
@@ -1330,6 +1277,7 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                                    float seg_max_len) -> bool {
         const auto& prev_v = vertices[prev.vertex_id];
         if (prev_v.extruder_id != next.extruder_id ||
+            prev_v.layer_id != next.layer_id ||
             prev.role != next.role ||
             std::abs(prev.width - next.width) >= 1e-3f ||
             std::abs(prev.height - next.height) >= 1e-3f ||
@@ -1509,7 +1457,7 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
             tag_z.push_back(tz);
             height.push_back(h);
             role.push_back(0.35f);
-            opacity.push_back(overlay_opacity(v));
+            opacity.push_back(preview_overlay_opacity(v));
         }
     };
 
@@ -2662,58 +2610,42 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
         return builder.add({0.0f, 0.0f, 0.0f, 0.35f});
     };
 
-    if (m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview) {
-        for (size_t i = 0; i < m_gpu_scene.triangles.size(); ++i) {
-            const size_t v_id = m_gpu_tri_vertex_id[i];
-            if (v_id == SIZE_MAX) {
-                new_indices[i] = preserve_slot(i);
-                continue;
-            }
-            const libvgcode::PathVertex& v = m_canvas.m_gcode_viewer.get_gcode_vertex_at(v_id);
-            const libvgcode::Color c = m_canvas.m_gcode_viewer.get_gcode_vertex_color(v);
-            if (v.is_option() || v.is_travel() || v.is_wipe()) {
-                const Vec4f lin = to_linear_albedo(float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f, 1.0f);
-                new_indices[i] = builder.add({lin.x(), lin.y(), lin.z(), pack_shading_meta(0.35f, 0, true)});
-                const float overlay_opacity = preview_overlay_opacity(v);
-                if (m_gpu_scene.triangles[i].c[3] != overlay_opacity) {
-                    m_gpu_scene.triangles[i].c[3] = overlay_opacity;
-                    any_opacity_changed = true;
-                }
-                continue;
-            }
-            const uint8_t a = m_canvas.m_gcode_viewer.get_gcode_vertex_alpha(v);
-            const float opacity = float(a) / 255.0f;
-            if (opacity >= 0.005f && opacity < 0.96f)
-                has_translucent = true;
-            const Vec3f albedo_rgb = {float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f};
-            const Vec4f lin_albedo = to_linear_albedo(albedo_rgb.x(), albedo_rgb.y(), albedo_rgb.z(), opacity);
-            const float roughness = 0.35f;
-            const size_t ext_idx = (v.extruder_id > 0) ? size_t(v.extruder_id - 1) : 0;
-            const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, lin_albedo.w(), Vec3f{lin_albedo.x(), lin_albedo.y(), lin_albedo.z()});
-            new_indices[i] = builder.add({lin_albedo.x(), lin_albedo.y(), lin_albedo.z(), pack_shading_meta(roughness, sss_mode, false)});
-            if (std::abs(m_gpu_scene.triangles[i].c[3] - lin_albedo.w()) > 1e-4f) {
-                m_gpu_scene.triangles[i].c[3] = lin_albedo.w();
-                any_opacity_changed = true;
-            }
+    if (m_canvas.m_canvas_type != GLCanvas3D::ECanvasType::CanvasPreview) {
+        m_preview_color_signature = preview_color_signature;
+        return;
+    }
+
+    for (size_t i = 0; i < m_gpu_scene.triangles.size(); ++i) {
+        const size_t v_id = m_gpu_tri_vertex_id[i];
+        if (v_id == SIZE_MAX) {
+            new_indices[i] = preserve_slot(i);
+            continue;
         }
-    } else {
-        for (size_t i = 0; i < m_gpu_scene.triangles.size(); ++i) {
-            const size_t ext_id = m_gpu_tri_vertex_id[i];
-            if (ext_id == 0 || ext_id == SIZE_MAX) {
-                new_indices[i] = preserve_slot(i);
-                continue;
-            }
-            const Vec4f lin_albedo = resolve_extruder_albedo(int(ext_id), nullptr, extruder_colors);
-            if (lin_albedo.w() >= 0.005f && lin_albedo.w() < 0.96f)
-                has_translucent = true;
-            const float roughness = 0.35f;
-            const size_t ext_idx = (ext_id > 0) ? (ext_id - 1) : 0;
-            const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, lin_albedo.w(), Vec3f{lin_albedo.x(), lin_albedo.y(), lin_albedo.z()});
-            new_indices[i] = builder.add({lin_albedo.x(), lin_albedo.y(), lin_albedo.z(), pack_shading_meta(roughness, sss_mode, false)});
-            if (std::abs(m_gpu_scene.triangles[i].c[3] - lin_albedo.w()) > 1e-4f) {
-                m_gpu_scene.triangles[i].c[3] = lin_albedo.w();
+        const libvgcode::PathVertex& v = m_canvas.m_gcode_viewer.get_gcode_vertex_at(v_id);
+        const libvgcode::Color c = m_canvas.m_gcode_viewer.get_gcode_vertex_color(v);
+        if (v.is_option() || v.is_travel() || v.is_wipe()) {
+            const Vec4f lin = to_linear_albedo(float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f, 1.0f);
+            new_indices[i] = builder.add({lin.x(), lin.y(), lin.z(), pack_shading_meta(0.35f, 0, true)});
+            const float overlay_opacity = preview_overlay_opacity(v);
+            if (m_gpu_scene.triangles[i].c[3] != overlay_opacity) {
+                m_gpu_scene.triangles[i].c[3] = overlay_opacity;
                 any_opacity_changed = true;
             }
+            continue;
+        }
+        const uint8_t a = m_canvas.m_gcode_viewer.get_gcode_vertex_alpha(v);
+        const float opacity = float(a) / 255.0f;
+        if (opacity >= 0.005f && opacity < 0.96f)
+            has_translucent = true;
+        const Vec3f albedo_rgb = {float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f};
+        const Vec4f lin_albedo = to_linear_albedo(albedo_rgb.x(), albedo_rgb.y(), albedo_rgb.z(), opacity);
+        const float roughness = 0.35f;
+        const size_t ext_idx = (v.extruder_id > 0) ? size_t(v.extruder_id - 1) : 0;
+        const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, lin_albedo.w(), Vec3f{lin_albedo.x(), lin_albedo.y(), lin_albedo.z()});
+        new_indices[i] = builder.add({lin_albedo.x(), lin_albedo.y(), lin_albedo.z(), pack_shading_meta(roughness, sss_mode, false)});
+        if (std::abs(m_gpu_scene.triangles[i].c[3] - lin_albedo.w()) > 1e-4f) {
+            m_gpu_scene.triangles[i].c[3] = lin_albedo.w();
+            any_opacity_changed = true;
         }
     }
     m_scene_has_translucent = has_translucent;
@@ -2887,12 +2819,14 @@ bool PathTraceRenderer::acquire_shared_images(uint32_t full_width, uint32_t full
             pool->owner = nullptr;
             m_history.valid = false;
             m_gpu_interactive_size = {0, 0};
+            m_layer_cache_filtered = false;
             m_gpu_samples = m_gpu_display_size[0] > 0 ? 1u : 0u;
             m_tile_cursor = 0;
             m_last_resolved_samples = 0;
         }
         if (need_layer_alloc) {
             pool->layer_cache_size = {target_full_w, target_full_h};
+            m_layer_cache_filtered = false;
             m_history.valid = false;
         }
         if (need_interactive) {
@@ -3329,9 +3263,12 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     const auto colors_by_filament = [](libvgcode::EViewType type) {
         return type == libvgcode::EViewType::Summary || type == libvgcode::EViewType::ColorPrint || type == libvgcode::EViewType::Tool;
     };
-    const bool filament_layers = m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview && wxGetApp().app_config != nullptr &&
-                                 wxGetApp().app_config->get_bool(SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS) &&
-                                 colors_by_filament(m_canvas.m_gcode_viewer.get_view_type()) && filament_layers_shader() != nullptr;
+    const bool filament_layers_wanted = m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview && wxGetApp().app_config != nullptr &&
+                                        wxGetApp().app_config->get_bool(SETTING_OPENGL_PATHTRACE_FILAMENT_LAYERS) &&
+                                        colors_by_filament(m_canvas.m_gcode_viewer.get_view_type());
+    if (!filament_layers_wanted && m_filament_layers_shader.program != nullptr && m_filament_layers_shader.program->is_building())
+        close_shader_notification(NotificationType::PathTraceFilamentLayersBuilding);
+    const bool filament_layers = filament_layers_wanted && filament_layers_shader() != nullptr;
     combine(size_t(filament_layers));
     combine(preview_z_max);
     combine(preview_move_min);
@@ -3427,40 +3364,18 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     m_max_samples = quality.cfg_max_samples;
     m_is_interactive = interactive;
 
-    // All baseline variants are built, see is_selected(). Use PT_OPAQUE_ONLY once compiled when
-    // no translucent material is present, without delaying frames while it compiles.
+    // All baseline variants are built, see is_selected().
     const bool is_preview = (m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview);
-    // In progressive FILAMENT_LAYERS passes past layer_cache_samples, switch to the lean cache-reader
-    // shader (no Kubelka-Munk walk code in the kernel) once compiled, falling back to mode 2 in the
-    // FILAMENT_LAYERS shader while compiling.
-    const bool use_layer_cache_phase2 = filament_layers && !interactive && quality.layer_cache_samples > 0 &&
-                                        m_gpu_samples > uint32_t(quality.layer_cache_samples);
-    if (filament_layers) {
-        (void) layer_cache_read_shader(!m_scene_has_translucent);
-        (void) layer_cache_filter_shader();
-        (void) interactive_layer_walk_shader();
-        (void) interactive_layer_read_shader(!m_scene_has_translucent);
-    }
-    GLShaderProgram* compute_shader = nullptr;
-    bool using_lean_layer_cache_shader = false;
-    if (use_layer_cache_phase2) {
-        compute_shader = layer_cache_read_shader(!m_scene_has_translucent);
-        if (compute_shader == nullptr && !m_scene_has_translucent)
-            compute_shader = layer_cache_read_shader(false);
-        using_lean_layer_cache_shader = (compute_shader != nullptr);
-    }
-    if (compute_shader == nullptr && !m_scene_has_translucent)
-        compute_shader = opaque_shader(is_preview, filament_layers);
-    if (compute_shader == nullptr)
-        compute_shader = filament_layers ? filament_layers_shader() : wxGetApp().get_shader(is_preview ? "pathtrace_compute_preview" : "pathtrace_compute_prepare");
     GLShaderProgram* denoise_shader = wxGetApp().get_shader("pathtrace_denoise");
+    if (denoise_shader == nullptr)
+        return false;
 
     if (m_shared_pool_key == nullptr && m_canvas.m_context != nullptr)
         m_shared_pool_key = m_canvas.m_context;
     SharedImagePool* pool = register_renderer_in_pool(m_shared_pool_key, this);
 
     if (step_only) {
-        if (pool == nullptr || pool->owner != this || compute_shader == nullptr || denoise_shader == nullptr ||
+        if (pool == nullptr || pool->owner != this ||
             m_gpu_scene_signature != m_geom_signature || m_transform_signature != transform_signature || m_gpu_instances.empty())
             return false;
     }
@@ -3511,6 +3426,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     if (pool == nullptr || pool->owner != this) {
         m_history.valid = false;
         m_gpu_interactive_size = {0, 0};
+        m_layer_cache_filtered = false;
         if (m_gpu_display_size[0] == 0) {
             // The shared interactive image belongs to another tab now and this canvas has no
             // resolved display image yet, so force a fresh interactive pass even while interactive
@@ -3524,10 +3440,6 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             m_last_resolved_samples = 0;
         }
     }
-
-    // Nothing on screen yet after a reset: start with the cheap interactive pass, never with a
-    // full resolution frame in a single dispatch.
-    const bool interactive_pass = interactive || m_gpu_samples == 0;
 
     if (!interactive && m_gpu_samples >= 1 && ImGui::IsAnyItemActive()) {
         m_canvas.schedule_extra_frame(16);
@@ -3555,6 +3467,37 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             return false;
         pool = find_shared_pool(m_shared_pool_key);
         if (pool == nullptr)
+            return false;
+
+        // Evaluate after pool ownership checks and acquire_shared_images() so resets to
+        // m_gpu_samples are reflected in interactive_pass and shader specialization.
+        // Nothing on screen yet after a reset: start with the cheap interactive pass, never with a
+        // full resolution frame in a single dispatch.
+        const bool interactive_pass = interactive || m_gpu_samples == 0;
+        // In progressive FILAMENT_LAYERS passes past layer_cache_samples, switch to the lean cache-reader
+        // shader (no Kubelka-Munk walk code in the kernel) once compiled, falling back to mode 2 in the
+        // FILAMENT_LAYERS shader while compiling.
+        const bool use_layer_cache_phase2 = filament_layers && !interactive_pass && quality.layer_cache_samples > 0 &&
+                                            m_gpu_samples > uint32_t(quality.layer_cache_samples);
+        if (filament_layers) {
+            (void) layer_cache_read_shader(!m_scene_has_translucent);
+            (void) layer_cache_filter_shader();
+            (void) interactive_layer_walk_shader();
+            (void) interactive_layer_read_shader(!m_scene_has_translucent);
+        }
+        GLShaderProgram* compute_shader = nullptr;
+        bool using_lean_layer_cache_shader = false;
+        if (use_layer_cache_phase2) {
+            compute_shader = layer_cache_read_shader(!m_scene_has_translucent);
+            if (compute_shader == nullptr && !m_scene_has_translucent)
+                compute_shader = layer_cache_read_shader(false);
+            using_lean_layer_cache_shader = (compute_shader != nullptr);
+        }
+        if (compute_shader == nullptr && !m_scene_has_translucent)
+            compute_shader = opaque_shader(is_preview, filament_layers);
+        if (compute_shader == nullptr)
+            compute_shader = filament_layers ? filament_layers_shader() : wxGetApp().get_shader(is_preview ? "pathtrace_compute_preview" : "pathtrace_compute_prepare");
+        if (compute_shader == nullptr)
             return false;
 
         PathTraceCamera camera;
@@ -3637,6 +3580,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             m_gpu_samples = 1;
             m_tile_cursor = 0;
             m_last_resolved_samples = 0;
+            m_layer_cache_filtered = false;
         }
 
         const uint32_t render_width = interactive_pass ? interactive_width : progressive_extent(full_width, m_progressive_scale);

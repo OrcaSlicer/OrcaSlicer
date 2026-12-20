@@ -638,7 +638,7 @@ constexpr float SMOOTHING_CREASE_COS = 0.8660254f; // cos(30 deg)
 uint32_t pack_unit_vector_oct(const Vec3f& n)
 {
     const float l1 = std::abs(n.x()) + std::abs(n.y()) + std::abs(n.z());
-    if (l1 <= 0.0f)
+    if (!(l1 > 0.0f))
         return pack_unit_vector_oct(Vec3f::UnitZ());
     float x = n.x() / l1;
     float y = n.y() / l1;

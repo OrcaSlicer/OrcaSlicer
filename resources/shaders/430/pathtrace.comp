@@ -1252,8 +1252,12 @@ void traverse_scene(int mode, Ray ray, inout Hit hit)
     uint next_instance = single ? g_only_instance : 0u;
     uint end_instance = single ? g_only_instance + 1u : uint(instance_count);
     int stack_size = 0; // in s_tlas_stack
-    BvhNode node = tlas_nodes[0];
-    bool walking = use_tlas && box_entry(node.bounds_min.xyz, node.bounds_max.xyz, inv_dir, origin_inv, ray_epsilon, hit.distance + g_hit_slack) >= 0.0;
+    BvhNode node;
+    bool walking = false;
+    if (use_tlas) {
+        node = tlas_nodes[0];
+        walking = box_entry(node.bounds_min.xyz, node.bounds_max.xyz, inv_dir, origin_inv, ray_epsilon, hit.distance + g_hit_slack) >= 0.0;
+    }
     while (true) {
         uint inst_idx = 0u;
         if (!use_tlas) {
@@ -1730,6 +1734,9 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     vec3 layers_reflect = vec3(0.0);
     vec3 layers_through = vec3(1.0);
     int layers_count = 0;
+#ifdef FILAMENT_LAYERS
+    int layers_steps = 0;
+#endif
     Ray layers_ray = ray;
     // Cosine of the walk with the surface: Kubelka-Munk layers count their thickness along the normal.
     float layers_cos = 1.0;
@@ -1807,6 +1814,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             hit.opacity >= OPAQUE_OPACITY && !shading_is_marker(read_shading_vec4(hit.tri_index))) {
             layers_started = true;
             layers_marching = true;
+            layers_steps = 0;
             layers_ray = r;
             r.direction = cosine_sample_hemisphere(-hit.normal, sample_2d(vertex_dimension(step, D_LAYERS)));
             r.origin = hit.position + r.direction * BEAD_TIE;
@@ -1815,7 +1823,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             continue;
         }
         if (layers_marching) {
-            bool stop = !has_hit;
+            bool stop = !has_hit || ++layers_steps >= 64;
             float advance = 0.0;
             // Air behind the last layer sends back what the surface there reflects inside. The light
             // going on through it is scattered, and lost in the dark of the part: what lies across the
@@ -2308,7 +2316,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     probe_diffuse = c_diffuse;
                     probe_rest = c_specular;
                 }
-            } else if (!key_up && quality_preset > 0) {
+            } else if (!key_up) {
                 // Thin wall lit from behind: light diffusing through to this side.
                 next_probe = PROBE_BACKLIGHT;
                 probe_ray.origin = offset_ray(hit.position, -ng);
