@@ -3198,6 +3198,21 @@ void ImGuiWrapper::pop_radio_style()
     ImGui::PopStyleVar(1);
 }
 
+void ImGuiWrapper::push_multi_switch_style(float scale)
+{
+    ImGui::PushStyleColor(ImGuiCol_FrameBg      , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
+    ImGui::PushStyleColor(ImGuiCol_Button       , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
+    ImGui::PushStyleColor(ImGuiCol_Text         , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f)       : ImVec4(0.f, 0.f, 0.f, .55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
+}
+
+void ImGuiWrapper::pop_multi_switch_style()
+{
+    ImGui::PopStyleVar(1);
+    ImGui::PopStyleColor(4);
+}
+
 void ImGuiWrapper::init_font(bool compress)
 {
     destroy_font();

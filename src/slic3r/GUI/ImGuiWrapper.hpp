@@ -516,6 +516,8 @@ public:
     static void pop_combo_style();
     static void push_radio_style(const float scale);
     static void pop_radio_style();
+    static void push_multi_switch_style(const float scale);
+    static void pop_multi_switch_style();
 
     //BBS
     static int TOOLBAR_WINDOW_FLAGS;
