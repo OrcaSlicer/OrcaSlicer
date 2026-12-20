@@ -68,14 +68,6 @@ struct PathVertex
     //
     EMoveType type{ EMoveType::Noop };
     //
-    // Segment gcode line id
-    //
-    uint32_t gcode_id{ 0 };
-    //
-    // Segment layer id
-    //
-    uint32_t layer_id{ 0 };
-    //
     // Segment extruder id
     //
     uint8_t extruder_id{ 0 };
@@ -83,6 +75,14 @@ struct PathVertex
     // Segment color id
     //
     uint8_t color_id{ 0 };
+    //
+    // Segment gcode line id
+    //
+    uint32_t gcode_id{ 0 };
+    //
+    // Segment layer id
+    //
+    uint32_t layer_id{ 0 };
     //
     // Segment estimated times
     //
@@ -111,6 +111,8 @@ struct PathVertex
     float overhang_percentage{ 0.0f };
     // Orca: Actual separation of the compared slice planes; old G-code leaves this at zero.
     float overhang_z_distance{ 0.0f };
+    // Width of the source extrusion, before the speed planner interpolates widths for display.
+    float overhang_width{ 0.0f };
 
     // Orca: The G-code caps wall offsets at ten line widths, which already reads as horizontal.
     static constexpr float MAX_OVERHANG_PERCENTAGE{ 1000.0f };
@@ -134,11 +136,12 @@ struct PathVertex
         if (percentage >= saturation)
             return 90.0f;
         const float z_distance = overhang_z_distance > 0.0f ? overhang_z_distance : height;
-        if (percentage <= 0.0f || width <= 0.0f || z_distance <= 0.0f)
+        const float bead_width = overhang_width > 0.0f ? overhang_width : width;
+        if (percentage <= 0.0f || bead_width <= 0.0f || z_distance <= 0.0f)
             return 0.0f;
 
         constexpr float radians_to_degrees = 57.29577951308232f;
-        return std::atan(0.01f * percentage * width / z_distance) * radians_to_degrees;
+        return std::atan(0.01f * percentage * bead_width / z_distance) * radians_to_degrees;
     }
 
     // Orca: What the Overhang view grades the line by, its share in percent or its angle in degrees. A line that was

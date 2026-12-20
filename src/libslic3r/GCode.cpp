@@ -39,6 +39,7 @@
 #include "EdgeGrid.hpp"
 #include "BeltTransform.hpp"
 #include "Geometry.hpp"
+#include "Geometry/ArcWelder.hpp"
 #include "Geometry/ConvexHull.hpp"
 #include "GCode/PrintExtents.hpp"
 #include "GCode/Thumbnails.hpp"
@@ -58,6 +59,7 @@
 #include <Shiny/ShinyMacros.h>
 #include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <boost/algorithm/string/predicate.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/path.hpp>
@@ -5182,8 +5184,58 @@ static bool prepares_overhang_estimator(const Layer &layer, bool overhang_fan)
     });
 }
 
+// Orca: Overhang metadata measures infill against the material actually printed below it. Slice outlines include the
+// empty space inside sparse infill, so use the widths of the layer's extrusion paths instead.
+std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(const Layer *layer, bool allow_arcs)
+{
+    Polygons covered;
+    const auto add_path = [&covered, allow_arcs](const ExtrusionPath &path) {
+        if (path.is_force_no_extrusion() || path.mm3_per_mm <= 0.0 || path.width <= EPSILON)
+            return;
+        const Polyline3 &polyline = path.polyline;
+        if (!allow_arcs || path.z_contoured || polyline.fitting_result.empty()) {
+            path.polygons_covered_by_width(covered, 0.f);
+            return;
+        }
+
+        // The chords kept for wiping can lie well inside the printed arc. Keep the error below
+        // half a rounding unit of the percentage tag, and offset the entire path for continuous joins.
+        Polyline centerline;
+        size_t next = 0;
+        for (const PathFittingData &segment : polyline.fitting_result) {
+            if (segment.path_type != EMovePathType::Arc_move_cw && segment.path_type != EMovePathType::Arc_move_ccw)
+                continue;
+            const ArcSegment &arc = segment.arc_data;
+            if (!arc.is_valid() || arc.length <= 0. || arc.radius <= 0. || segment.end_point_index >= polyline.points.size() ||
+                segment.start_point_index >= segment.end_point_index)
+                continue;
+            while (next <= segment.start_point_index)
+                centerline.points.push_back(polyline.points[next++].to_point());
+            const double sweep = std::min(arc.length / arc.radius, 2. * PI);
+            const size_t steps = Geometry::ArcWelder::arc_discretization_steps(
+                double(arc.radius), sweep, scale_(0.00025 * path.width));
+            const double step = (arc.direction == ArcDirection::Arc_Dir_CW ? -sweep : sweep) / steps;
+            for (size_t i = 1; i < steps; ++i) {
+                const double angle = arc.polar_start_theta + step * i;
+                centerline.points.emplace_back(arc.center.x() + arc.radius * std::cos(angle),
+                                               arc.center.y() + arc.radius * std::sin(angle));
+            }
+            next = segment.end_point_index;
+        }
+        while (next < polyline.points.size())
+            centerline.points.push_back(polyline.points[next++].to_point());
+        polygons_append(covered, offset(centerline, float(scale_(path.width / 2))));
+    };
+    if (layer != nullptr)
+        for (const LayerRegion *region : layer->regions()) {
+            for_each_extrusion_path(region->perimeters, add_path);
+            for_each_extrusion_path(region->fills, add_path);
+        }
+    return std::make_shared<const AABBTreeLines::LinesDistancer<Linef3>>(to_unscaled_linesf3(union_ex(covered)));
+}
+
 std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vector<GCode::LayerToPrint> &layers, bool overhang_fan,
-                                                                 bool metadata)
+                                                                 bool metadata, bool allow_arcs)
 {
     std::vector<PrecomputedOverhangLayer> out;
     for (const GCode::LayerToPrint &layer : layers) {
@@ -5198,7 +5250,7 @@ std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vect
         const bool curled_lines = std::any_of(regions.begin(), regions.end(), [](const LayerRegion *region) {
             return any_enabled(region->region().config().slowdown_for_curled_perimeters);
         });
-        out.push_back(precompute_overhang_layer(layer.original_object, *layer.object_layer, curled_lines, metadata, speed_data));
+        out.push_back(precompute_overhang_layer(layer.original_object, *layer.object_layer, curled_lines, metadata, speed_data, allow_arcs));
     }
     return out;
 }
@@ -5206,7 +5258,7 @@ std::vector<PrecomputedOverhangLayer> precompute_overhang_layers(const std::vect
 // Hands out the index of each layer to process_layers(), then computes the layers' overhang data in parallel.
 template<typename LayersAt>
 static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bool nop_layer, bool overhang_fan,
-                                      bool metadata, LayersAt layers_at)
+                                      bool metadata, bool allow_arcs, LayersAt layers_at)
 {
     return tbb::make_filter<void, PrecomputedLayer>(slic3r_tbb_filtermode::serial_in_order,
                [&next_index, layer_count, nop_layer](tbb::flow_control &fc) -> PrecomputedLayer {
@@ -5220,9 +5272,9 @@ static auto precomputed_layers_source(size_t &next_index, size_t layer_count, bo
                    return {};
                }) &
            tbb::make_filter<PrecomputedLayer, PrecomputedLayer>(slic3r_tbb_filtermode::parallel,
-               [layers_at, overhang_fan, metadata](PrecomputedLayer layer) -> PrecomputedLayer {
+               [layers_at, overhang_fan, metadata, allow_arcs](PrecomputedLayer layer) -> PrecomputedLayer {
                    if (layer.index != size_t(-1))
-                       layer.overhang_layers = precompute_overhang_layers(layers_at(layer.index), overhang_fan, metadata);
+                       layer.overhang_layers = precompute_overhang_layers(layers_at(layer.index), overhang_fan, metadata, allow_arcs);
                    return layer;
                });
 }
@@ -5246,7 +5298,7 @@ void GCode::process_layers(
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
-        overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs,
+        overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs, !should_disable_arc_fitting(),
         [&layers_to_print](size_t index) -> const std::vector<LayerToPrint> & { return layers_to_print[index].second; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &print_object_instances_ordering, &layers_to_print](PrecomputedLayer precomputed) -> LayerResult {
@@ -5351,7 +5403,7 @@ void GCode::process_layers(
     // The pipeline is variable: The vase mode filter is optional.
     size_t layer_to_print_idx = 0;
     const auto source = precomputed_layers_source(layer_to_print_idx, layers_to_print.size(), m_pressure_equalizer != nullptr,
-        overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs,
+        overhang_fan_enabled(print.config(), m_enable_cooling_markers), print.config().gcode_overhangs, !should_disable_arc_fitting(),
         [&layers_to_print](size_t index) { return std::vector<LayerToPrint>{layers_to_print[index]}; });
     const auto generator = tbb::make_filter<PrecomputedLayer, LayerResult>(slic3r_tbb_filtermode::serial_in_order,
         [this, &print, &tool_ordering, &layers_to_print, single_object_idx, prime_extruder](PrecomputedLayer precomputed) -> LayerResult {
@@ -7159,7 +7211,7 @@ LayerResult GCode::process_layer(
                 precomputed != nullptr ? precomputed->lower_boundaries : nullptr,
                 precomputed != nullptr ? precomputed->boundaries : nullptr);
             m_infill_overhang_estimator.prepare_for_infill_layer(layer_to_print.original_object, layer_to_print.object_layer->lower_layer,
-                precomputed != nullptr ? precomputed->lower_infill_footprint : nullptr);
+                precomputed != nullptr ? precomputed->lower_infill_footprint : nullptr, !should_disable_arc_fitting());
         }
     }
 
@@ -10101,7 +10153,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     ExtrusionQualityEstimator &metadata_estimator = infill_material_reference ?
         m_infill_overhang_estimator : m_wall_overhang_estimator;
     if (emit_overhangs && can_estimate_metadata && infill_material_reference)
-        m_infill_overhang_estimator.select_infill_support(overhang_support_layer);
+        m_infill_overhang_estimator.select_infill_support(overhang_support_layer, !should_disable_arc_fitting());
 
     double F = speed * 60;  // convert mm/sec to mm/min
     

@@ -492,28 +492,13 @@ struct PrecomputedOverhangLayer
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     boundaries;
 };
 
-// Orca: Overhang metadata measures infill against the material actually printed below it. Slice outlines include the
-// empty space inside sparse infill, so use the widths of the layer's extrusion paths instead.
-inline std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(const Layer *layer)
-{
-    Polygons covered;
-    const auto add_path = [&covered](const ExtrusionPath &path) {
-        if (!path.is_force_no_extrusion() && path.mm3_per_mm > 0.0 && path.width > EPSILON)
-            path.polygons_covered_by_width(covered, 0.f);
-    };
-    if (layer != nullptr)
-        for (const LayerRegion *region : layer->regions()) {
-            for_each_extrusion_path(region->perimeters, add_path);
-            for_each_extrusion_path(region->fills, add_path);
-        }
-    return std::make_shared<const AABBTreeLines::LinesDistancer<Linef3>>(to_unscaled_linesf3(union_ex(covered)));
-}
+std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(const Layer *layer, bool allow_arcs);
 
 // `layer` must have a layer below it. `speed_data` computes what the speed and fan estimate needs: the distances, and
 // the curled-edge tree unless `curled_lines` says no region of `layer` slows down for curled perimeters. `metadata`
 // computes what overhang metadata needs: the layer's own outline and the printed footprint below it.
 inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *object, const Layer &layer, bool curled_lines = true,
-                                                          bool metadata = false, bool speed_data = true)
+                                                          bool metadata = false, bool speed_data = true, bool allow_arcs = true)
 {
     using Boundaries = AABBTreeLines::LinesDistancer<Linef3>;
     PrecomputedOverhangLayer out{object, &layer,
@@ -522,7 +507,7 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                                      std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
                                      nullptr,
                                  {},
-                                 metadata ? infill_support_footprint(layer.lower_layer) : nullptr,
+                                 metadata ? infill_support_footprint(layer.lower_layer, allow_arcs) : nullptr,
                                  metadata ? std::make_shared<const Boundaries>(to_unscaled_linesf3(layer.lslices)) : nullptr};
     if (!speed_data)
         return out;
@@ -825,19 +810,22 @@ public:
 
     // Measure infill against the cached printed footprint of its support layer.
     void prepare_for_infill_layer(const PrintObject *object, const Layer *support_layer,
-                                  std::shared_ptr<const Boundaries> footprint = nullptr)
+                                  std::shared_ptr<const Boundaries> footprint = nullptr, bool allow_arcs = true)
     {
         std::shared_ptr<const Boundaries> &cached = infill_footprints[support_layer];
         if (footprint)
             cached = std::move(footprint);
         else if (!cached)
-            cached = infill_support_footprint(support_layer);
+            cached = infill_support_footprint(support_layer, allow_arcs);
         prev_layer_boundaries[object] = cached;
         // Keep no layer source: lazy rebuilding would substitute the slice outline.
         prev_layer_sources[object] = nullptr;
     }
 
-    void select_infill_support(const Layer *support_layer) { prepare_for_infill_layer(current_object, support_layer); }
+    void select_infill_support(const Layer *support_layer, bool allow_arcs)
+    {
+        prepare_for_infill_layer(current_object, support_layer, nullptr, allow_arcs);
+    }
 
     void forget_infill_footprints() { infill_footprints.clear(); }
 

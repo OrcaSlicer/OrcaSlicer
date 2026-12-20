@@ -7,6 +7,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/benchmark/catch_benchmark.hpp>
 #include "libslic3r/AABBTreeLines.hpp"
+#include "libslic3r/ArcFitter.hpp"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Circle.hpp"
 #include "libslic3r/libslic3r.h"
@@ -865,6 +866,48 @@ TEST_CASE("Printed material distinguishes supported lines from sparse infill gap
     estimator.prepare_for_infill_layer(object, lower);
     CHECK_THAT(line_overhang_maximum(estimator, unscaled(path.polyline.points.front()),
         unscaled(path.polyline.points.back()), width, false), Catch::Matchers::WithinAbs(expected, 0.1));
+}
+
+TEST_CASE("Concentric infill follows the fitted arc of the layer below", "[ExtrusionProcessor][Overhang][ArcFitting][Regression]")
+{
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    print.process();
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->get_layer(0);
+    for (LayerRegion *region : lower->regions()) {
+        region->perimeters.clear();
+        region->fills.clear();
+    }
+    // A fitted quarter circle retains straight chords for wiping. The printed bead follows the circle.
+    constexpr float width = 0.4f;
+    ExtrusionPath material(erSolidInfill, width * 0.2, width, 0.2f);
+    ArcSegment arc(Point::new_scale(0, 0), scale_(10.0), Point::new_scale(10, 0),
+                   Point::new_scale(0, 10), ArcDirection::Arc_Dir_CCW);
+    for (int i = 0; i <= 16; ++i) {
+        const double angle = PI * i / 32.0;
+        material.polyline.points.push_back(Point3::new_scale(10 * std::cos(angle), 10 * std::sin(angle), 0));
+    }
+    material.polyline.fitting_result.push_back({0, 16, EMovePathType::Arc_move_ccw, arc});
+    lower->get_region(0)->fills.append(material);
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_infill_layer(object, lower);
+    const auto samples = estimator.estimate_overhang_arc_percentages(arc, width, 32, false);
+    REQUIRE(samples.size() == 33);
+    // Ignore the two flat ends of the footprint.
+    for (size_t i = 1; i + 1 < samples.size(); ++i)
+        CHECK_THAT(samples[i], Catch::Matchers::WithinAbs(0.0f, 0.05f));
+
+    // A machine without G2/G3 prints the chords. At their midpoints the circular path reaches
+    // past the chord by the sagitta (the two paths have parallel tangents there).
+    estimator.forget_infill_footprints();
+    estimator.prepare_for_infill_layer(object, lower, nullptr, false);
+    const auto linear = estimator.estimate_overhang_arc_percentages(arc, width, 32, false);
+    REQUIRE(linear.size() == samples.size());
+    const double sagitta = 10.0 * (1.0 - std::cos(PI / 64.0));
+    CHECK_THAT(linear[1], Catch::Matchers::WithinAbs(100.0 * sagitta / width, 0.05));
 }
 
 TEST_CASE("Infill arc metadata samples local coverage", "[ExtrusionProcessor][Overhang][ArcFitting][Regression]")

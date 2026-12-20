@@ -37,6 +37,10 @@ All values are percentages of the bead width, measured in XY against the layer b
 - Gap fill, infill, solid infill and bridges: the share of the bead's cross-section (the segment one width long across
   the path) that has no material printed on the layer below under it, up to 100 %. The material is the footprint of the
   lower layer's walls and fills. Combined infill is measured against the layer under its bottom.
+  For fitted paths the footprint follows the fitted arcs when the printer supports arc moves, subdividing
+  them to a chord deviation of 0.025 % of the bead width. A machine that requires linear moves uses the
+  original polyline. The footprint is built before path-specific speed and fan changes, so it can still
+  approximate a fitted path that those changes later split into linear moves.
   The cross-section is partitioned at intersections with the material footprint. The midpoint of the longest
   interval determines its support state, and support alternates across crossings in both directions.
   Contour corners use a consistent half-open crossing rule: a corner crossed by the section counts once,
@@ -93,7 +97,8 @@ to a stored extrusion. Each `MoveVertex` carries `overhang_percentage`, `overhan
 
 The preview (`libvgcode::EViewType::Overhang`) is offered only for G-code with metadata. It shows either the share in
 percent (0 to 100 %) or an angle, `atan(0.01 * percentage * width / z_distance)`, on a linear or logarithmic scale.
-N/A lines are grey. The position marker and the properties table read a line's largest value.
+The angle uses the commanded width even at intermediate speed vertices, whose display width may be
+interpolated from the preceding move. N/A lines are grey. The position marker and the properties table read a line's largest value.
 
 ## Limitations
 

@@ -320,6 +320,27 @@ std::string perimeter_start()
 
 } // namespace
 
+TEST_CASE("Overhang angles keep the commanded width through acceleration", "[GCodeViewer][Overhang][Regression]")
+{
+    using Slic3r::GCodeProcessor;
+    GCodeProcessor processor;
+    const auto &result = processed(processor, perimeter_start() +
+        tag_line(GCodeProcessor::ETags::Width, "0.6") + "G1 X10 E1 F600\n" +
+        tag_line(GCodeProcessor::ETags::Width, "0.4") + tag_line(GCodeProcessor::ETags::Overhang, "50") +
+        tag_line(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2") + "G1 X110 E10 F6000\n");
+    REQUIRE(std::any_of(result.moves.begin(), result.moves.end(), [](const auto &move) {
+        return move.internal_only && move.overhang_percentage > 0.0f;
+    }));
+    size_t measured = 0;
+    for (const auto &vertex : preview_vertices(result)) {
+        if (!vertex.is_extrusion() || vertex.overhang_percentage <= 0.0f)
+            continue;
+        ++measured;
+        CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(45.0f, 1e-3f));
+    }
+    CHECK(measured > 1);
+}
+
 // libvgcode starts a path, with a phantom vertex in front of it, where a value the preview colours by changes. With
 // overhang metadata a new width, height or percentage starts one, as the angle reads them. G-code without it keeps the
 // paths it had, where a width change alone starts none.
