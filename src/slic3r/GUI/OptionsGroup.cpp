@@ -191,6 +191,14 @@ void OptionsGroup::remove_option_if(std::function<bool(std::string const&)> cons
         opts.erase(std::remove_if(opts.begin(), opts.end(), [&comp](Option& o) { return comp(o.opt.opt_key); }), opts.end());
         l.undo_to_sys = true;
     }
+    int it = m_options_mode.size() - 1; // ORCA PPS: add check for separators
+    for (int i = m_lines.size() - 1; i >= 0; --i) {
+        if (!m_lines[i].is_separator()) {
+            if (m_lines[i].get_options().empty())
+                m_options_mode.erase(m_options_mode.begin() + it);
+            it--;
+        }
+    } 
     // m_options_mode has one entry per line that draws a grid row, not per element of m_lines: a
     // full_width widget line (and a separator) has none. Rebuild it, and the option map, in the
     // order the lines were appended, so removing options cannot leave a pruned key behind in either.
@@ -372,6 +380,16 @@ Line* OptionsGroup::get_line(const std::string& opt_key)
 }
 
 void OptionsGroup::append_separator() { m_lines.emplace_back(Line()); }
+
+// ORCA: Implementation for labeled separators
+void OptionsGroup::append_separator(const wxString& label, const wxString& tooltip)
+{
+    Line line(label, tooltip, true);
+    line.toggle_visible = true;
+    line.get_options();
+    append_line(line);
+}
+
 
 void OptionsGroup::activate_line(Line& line)
 {

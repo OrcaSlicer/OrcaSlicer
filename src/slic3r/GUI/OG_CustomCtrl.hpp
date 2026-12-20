@@ -104,6 +104,7 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         ~CtrlLine() { ctrl = nullptr; }
 
         int     get_max_win_width();
+        int     get_max_opt_pos();
         void    correct_items_positions();
         void    msw_rescale();
         void    update_visibility(ConfigOptionMode mode);
@@ -115,7 +116,7 @@ class OG_CustomCtrl :public wxPanel, public CustomHitTargets
         // on a multi-option line, the line less (m_v_gap - m_v_gap2) on a single-option one.
         wxCoord split_row() const { return split_row_height > 0 ? split_row_height : height - ctrl->m_v_gap + ctrl->m_v_gap2; }
 
-        void render_separator(wxDC& dc, wxCoord v_pos);
+        void render_separator(wxDC& dc, wxCoord h_pos, wxCoord v_pos);
 
         void    render(wxDC& dc, wxCoord h_pos, wxCoord v_pos);
         wxCoord draw_text      (wxDC& dc, wxPoint pos, const wxString& text, const wxColour* color, int width, bool is_url = false, bool is_main = false);
