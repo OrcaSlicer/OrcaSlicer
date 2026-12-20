@@ -5,9 +5,9 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <functional>
 #include <iterator>
 #include <map>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -18,37 +18,41 @@ bool MachineTopology::has_nozzle_rack() const
     return std::any_of(tools.begin(), tools.end(), [](const Tool &tool) { return tool.nozzle_positions > 1; });
 }
 
-// Whether the unit gives its lanes more than one nozzle between them, so each lane holds the filament of its nozzle.
-static bool has_nozzle_per_lane(const MachineTopology::MaterialUnit &unit)
+// The unit's lanes on the tool that add to its capacity, which leaves out the lanes that name a nozzle when they name
+// two or more between them, since each of those holds the filament of its own nozzle.
+static int capacity_lanes(const MachineTopology::MaterialUnit &unit, int tool)
 {
-    return std::adjacent_find(unit.lane_nozzles.begin(), unit.lane_nozzles.end(), std::not_equal_to<int>()) != unit.lane_nozzles.end();
+    const bool by_lane = !unit.lane_feeds.empty();
+    int        named   = 0;
+    int        first   = -1;
+    bool       several = false;
+    for (size_t lane = 0; lane < unit.lane_nozzles.size(); ++lane) {
+        const int nozzle = unit.lane_nozzles[lane];
+        if (nozzle < 0 || (by_lane && (lane >= unit.lane_feeds.size() || unit.lane_feeds[lane] != tool)))
+            continue;
+        several |= named > 0 && nozzle != first;
+        if (named++ == 0)
+            first = nozzle;
+    }
+    const int lanes = by_lane ? int(std::count(unit.lane_feeds.begin(), unit.lane_feeds.end(), tool)) : unit.lane_count;
+    return several ? lanes - named : lanes;
 }
 
 int MachineTopology::own_lanes(int tool) const
 {
     int lanes = 0;
-    for (const MaterialUnit &unit : material_units) {
-        if (has_nozzle_per_lane(unit))
-            continue;
-        if (!unit.lane_feeds.empty())
-            lanes += int(std::count(unit.lane_feeds.begin(), unit.lane_feeds.end(), tool));
-        else if (unit.feeds.size() == 1 && unit.feeds.front() == tool)
-            lanes += unit.lane_count;
-    }
+    for (const MaterialUnit &unit : material_units)
+        if (!unit.lane_feeds.empty() || (unit.feeds.size() == 1 && unit.feeds.front() == tool))
+            lanes += capacity_lanes(unit, tool);
     return lanes;
 }
 
 int MachineTopology::lanes_reaching(int tool) const
 {
     int lanes = 0;
-    for (const MaterialUnit &unit : material_units) {
-        if (has_nozzle_per_lane(unit))
-            continue;
-        if (!unit.lane_feeds.empty())
-            lanes += int(std::count(unit.lane_feeds.begin(), unit.lane_feeds.end(), tool));
-        else if (std::find(unit.feeds.begin(), unit.feeds.end(), tool) != unit.feeds.end())
-            lanes += unit.lane_count;
-    }
+    for (const MaterialUnit &unit : material_units)
+        if (!unit.lane_feeds.empty() || std::find(unit.feeds.begin(), unit.feeds.end(), tool) != unit.feeds.end())
+            lanes += capacity_lanes(unit, tool);
     return lanes;
 }
 
@@ -101,8 +105,11 @@ static std::vector<std::vector<MachineTopology::Nozzle>> nozzles_from_slot_keys(
         return none();
 
     int total = 0;
-    for (int count : counts)
-        total += std::max(0, count);
+    for (size_t e = 0; e < counts.size(); ++e) {
+        if (counts[e] > tools[e].nozzle_positions)
+            return none();
+        total += std::max(0, counts[e]);
+    }
     if (total <= 0 || int(vtypes.size()) != total)
         return none();
 
@@ -153,6 +160,12 @@ MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds)
     return unit;
 }
 
+bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *reported)
+{
+    return reported == nullptr && (config.lane_feeds.value.find(':') != std::string::npos ||
+                                   (config.nozzle_diameter.values.size() > 1 && !config.single_extruder_multi_material.value));
+}
+
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported)
 {
     MachineTopology t;
@@ -196,11 +209,11 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
             continue;
         }
 
-        // A tool uses the profile's flow types by position when they differ, as on the H3C's rack of eight Standard
-        // hotends and a TPU285 one, unless it has a concrete type with counts.
+        // A one-toolhead printer uses the profile's flow types by position when they differ, as on the H3C's rack of
+        // eight Standard hotends and a TPU285 one, unless the toolhead has a concrete type with counts.
         const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(full_config, int(i));
         const bool has_counts = i < stats.size() && !stats[i].empty();
-        if (!slots.empty() && int(slots.size()) == t.tools[i].nozzle_positions &&
+        if (tool_count == 1 && !slots.empty() && int(slots.size()) == t.tools[i].nozzle_positions &&
             std::any_of(slots.begin(), slots.end(), [&slots](NozzleVolumeType type) { return type != slots.front(); }) &&
             (tool_flow == nvtHybrid || !has_counts)) {
             for (NozzleVolumeType type : slots)
@@ -230,9 +243,9 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
         std::vector<int> tool_positions;
         for (const MachineTopology::Tool &tool : t.tools)
             tool_positions.push_back(tool.nozzle_positions);
-        const std::vector<LaneFeed> lanes          = parse_lane_feed_list(config.lane_feeds.value, tool_positions);
-        const bool                  names_position = std::any_of(lanes.begin(), lanes.end(), [](const LaneFeed &lane) { return lane.position != 0; });
-        if (!lanes.empty() && (names_position || (tool_count > 1 && !config.single_extruder_multi_material.value))) {
+        const std::vector<LaneFeed> lanes = reads_lane_feeds(config, reported) ? parse_lane_feed_list(config.lane_feeds.value, tool_positions) :
+                                                                                 std::vector<LaneFeed>();
+        if (!lanes.empty()) {
             std::vector<int> lane_feeds;
             std::vector<int> lane_nozzles;
             for (const LaneFeed &lane : lanes) {
@@ -240,7 +253,7 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
                 lane_nozzles.push_back(lane.position - 1);
             }
             MachineTopology::MaterialUnit unit = lane_fed_unit(std::move(lane_feeds));
-            if (names_position)
+            if (std::any_of(lane_nozzles.begin(), lane_nozzles.end(), [](int nozzle) { return nozzle >= 0; }))
                 unit.lane_nozzles = std::move(lane_nozzles);
             t.material_units.push_back(std::move(unit));
         }
@@ -249,7 +262,10 @@ MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &f
         const size_t first_ams_unit = t.material_units.size();
         const bool   one_tool_rack  = is_single_ext_multi_nozzle(config);
         const int    positions      = one_tool_rack ? t.tools.front().nozzle_positions : 1;
-        const int    ams_nozzle     = one_tool_rack ? get_effective_ams_nozzle_idx(full_config) : -1;
+        const auto  *ams_nozzle_idx = full_config.option<ConfigOptionInts>("ams_nozzle_idx");
+        const int    ams_nozzle     = one_tool_rack && ams_nozzle_idx != nullptr && !ams_nozzle_idx->values.empty() ?
+                                          ams_nozzle_idx->values.front() :
+                                          -1;
 
         // extruder_ams_count lists each tool's AMS units as lanes#units.
         const std::vector<std::map<int, int>> ams_units = get_extruder_ams_count(config.extruder_ams_count.values);

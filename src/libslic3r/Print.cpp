@@ -2239,24 +2239,20 @@ StringObjectException Print::validate(std::vector<StringObjectException> *warnin
         return { L("No extrusions under current settings.") };
 
     // A lane_feeds list that does not parse gives the topology no unit, so it is an error.
-    const std::shared_ptr<const MachineTopology> topology = this->topology();
     const std::string &lane_feeds_text = m_config.lane_feeds.value;
-    const bool         lane_feeds_read = topology->has_nozzle_rack() || (nozzles > 1 && !m_config.single_extruder_multi_material.value) ||
-                                         lane_feeds_text.find(':') != std::string::npos;
-    if (lane_feeds_read) {
-        if (lane_feeds_text.find_first_not_of(" \t\r\n") != std::string::npos) {
-            std::vector<int> tool_positions;
-            for (const MachineTopology::Tool &tool : topology->tools)
-                tool_positions.push_back(tool.nozzle_positions);
-            if (parse_lane_feed_list(lane_feeds_text, tool_positions).empty()) {
-                StringObjectException err;
-                // TRN %1% is the number of toolheads. 1:2 is an example of a toolhead and a position on it, not a placeholder.
-                err.string  = Slic3r::format(L("\"Toolhead each lane feeds\" must be a comma-separated list with one entry per lane. "
-                                               "Each entry is a toolhead number from 1 to %1%, or a toolhead number and a position on that toolhead, such as 1:2."),
-                                             nozzles);
-                err.opt_key = "lane_feeds";
-                return err;
-            }
+    if (reads_lane_feeds(m_config, m_reported_capabilities ? &*m_reported_capabilities : nullptr) &&
+        lane_feeds_text.find_first_not_of(" \t\r\n") != std::string::npos) {
+        std::vector<int> tool_positions;
+        for (const MachineTopology::Tool &tool : this->topology()->tools)
+            tool_positions.push_back(tool.nozzle_positions);
+        if (parse_lane_feed_list(lane_feeds_text, tool_positions).empty()) {
+            StringObjectException err;
+            // TRN %1% is the number of toolheads. 1:2 is an example of a toolhead and a position on it, not a placeholder.
+            err.string  = Slic3r::format(L("\"Toolhead each lane feeds\" must be a comma-separated list with one entry per lane. "
+                                           "Each entry is a toolhead number from 1 to %1%, or a toolhead number and a position on that toolhead, such as 1:2."),
+                                         nozzles);
+            err.opt_key = "lane_feeds";
+            return err;
         }
     }
 

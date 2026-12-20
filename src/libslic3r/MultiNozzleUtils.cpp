@@ -103,16 +103,26 @@ std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> nozzle_gr
 
 std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology)
 {
-    std::vector<NozzleInfo> list;
-    list.reserve(topology.nozzles.size());
-    for (const MachineTopology::Nozzle &nozzle : topology.nozzles) {
-        NozzleInfo info;
-        info.diameter    = format_diameter_to_str(nozzle.diameter);
-        info.volume_type = nozzle.flow_type;
-        info.extruder_id = nozzle.tool;
-        info.group_id    = int(list.size());
-        info.installed   = nozzle.installed;
-        list.emplace_back(std::move(info));
+    const std::vector<MachineTopology::Nozzle> &nozzles = topology.nozzles;
+    std::vector<NozzleInfo>                     list;
+    list.reserve(nozzles.size());
+    for (size_t first = 0; first < nozzles.size();) {
+        // A tool's entries end at its last installed nozzle, or at its first nozzle when none is installed.
+        size_t next = first;
+        size_t last = first;
+        for (; next < nozzles.size() && nozzles[next].tool == nozzles[first].tool; ++next)
+            if (nozzles[next].installed)
+                last = next;
+        for (size_t n = first; n <= last; ++n) {
+            NozzleInfo info;
+            info.diameter    = format_diameter_to_str(nozzles[n].diameter);
+            info.volume_type = nozzles[n].flow_type;
+            info.extruder_id = nozzles[n].tool;
+            info.group_id    = int(list.size());
+            info.installed   = nozzles[n].installed;
+            list.emplace_back(std::move(info));
+        }
+        first = next;
     }
     return list;
 }

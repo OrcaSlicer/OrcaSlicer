@@ -66,9 +66,10 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
-    // The lanes that feed the tool alone.
+    // The lanes that feed the tool alone and add to its capacity, which leaves out the lanes that name two or more of
+    // its nozzles between them.
     int own_lanes(int tool) const;
-    // The lanes that can feed the tool, its own and those of units behind a switch that reaches it.
+    // The same for the lanes that can feed the tool, its own and those of units behind a switch that reaches it.
     int lanes_reaching(int tool) const;
     // The lanes that feed the nozzle at addr_id on the tool, and no other nozzle.
     int lanes_feeding(int tool, int addr_id) const;
@@ -102,11 +103,16 @@ struct ReportedCapabilities
 // a negative entry, which marks a lane with no known tool.
 MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds);
 
+// Whether the topology reads lane_feeds, which it does with no report when the list names a position or the printer has
+// two or more toolheads and no single extruder multi-material.
+bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *reported);
+
 // Describes the printer that config configures. full_config is the print's full config, which holds the keys the static
 // PrintConfig lacks (has_filament_switcher, default_nozzle_volume_type, ams_nozzle_idx). The nozzles of a tool come from
-// reported, the project's per-slot rack keys, the profile's per-slot defaults, extruder_nozzle_stats or the tool's own
-// settings, the first that answers for it. The units come from reported when there is a report; otherwise from
-// lane_feeds as one unit, and then from extruder_ams_count.
+// reported, the project's per-slot rack keys, the profile's per-slot defaults (on one toolhead that is Hybrid or has no
+// counts), extruder_nozzle_stats or the tool's own settings, the first that answers for it. The units come from
+// reported when there is a report; otherwise from lane_feeds as one unit where reads_lane_feeds() holds, and then from
+// extruder_ams_count.
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported = nullptr);
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user

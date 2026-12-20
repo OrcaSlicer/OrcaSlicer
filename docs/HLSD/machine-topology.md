@@ -27,7 +27,7 @@ vendor formats and printer agents convert into and out of one description.
 | `tools` | `capabilities.topology.tools[]` (T0..Tn) | extruder, toolhead. Not the `T<n>` of G-code, which is a filament index in Orca. |
 | `Tool::nozzle_positions` | what the tool can hold | nozzle rack size |
 | `nozzles` | listed one by one in live status (`device.nozzle`, `hnow`), not in the topology | nozzle, hotend |
-| `Nozzle::addr_id` | | nozzle position, dock; Bambu's `addr_id`, so dock N in the UI is `addr_id` N-1 |
+| `Nozzle::addr_id` | | nozzle position, dock; Bambu's `addr_id`, so dock N in the UI and position N in `lane_feeds` are `addr_id` N-1, and a hotend keeps it while it is on the toolhead |
 | `Nozzle::installed` | | whether the position holds a hotend |
 | `material_units`, `lane_count` | `material_units[]`, `lane_count` | AMS unit, Box Turtle, and their slots or lanes |
 | the external spool of each tool | `vir_slot`, `ams_id` 255 minus the tool | external spool. On a tool whose nozzles have their own lanes, the nozzle at `addr_id` N has external slot 255 minus N. |
@@ -67,8 +67,8 @@ Five questions are answered from these parts:
 | Tool count | `nozzle_diameter` (one entry per tool) |
 | `tools[].bowden` | `extruder_type` |
 | `tools[].nozzle_positions` | `extruder_max_nozzle_count`. A missing entry, nil, or a value below 1 counts as one. |
-| `nozzles` | Each tool takes the first source that answers for it: the report; the project's per-slot rack keys (`extruder_nozzle_count`, `_volume_type`, `_diameter`, `_slot`) when `handle_hotend_as_extruder` is set and the lists agree and fit the tool's positions; the profile's `default_nozzle_volume_type` when it differs by position; `extruder_nozzle_stats` when the tool has counts; the tool's own `nozzle_diameter` and `nozzle_volume_type` at every position. |
-| `material_units` | The agent's report when there is one. Otherwise the printer setting `lane_feeds`, as one unit with `lane_feeds`, first in the list: `1,1,2,3,4` is `{lane_count 5, feeds {0,1,2,3}, lane_feeds {0,0,1,2,3}}`. It has one entry per lane, each a toolhead (1-based) or `toolhead:position` (both 1-based), and `1:1,1:2,1:3` is `{lane_count 3, feeds {0}, lane_feeds {0,0,0}, lane_nozzles {0,1,2}}`. Position P is `addr_id` P - 1 in `lane_nozzles`, which holds -1 for an entry without a position and stays empty when no entry has one. Single extruder multi-material turns off a list of plain entries, which also needs two or more tools; a list that names a position applies either way. An entry that is not a toolhead of the printer, or not a position the toolhead has, voids the whole list. Then `extruder_ams_count`, as `lanes#units` per tool, each unit feeding its tool; the project setting `has_filament_switcher` puts each of these units behind the switch on two or more tools. On a one-tool rack with `handle_hotend_as_extruder`, these units feed the hotend `ams_nozzle_idx` names when that index is one of the tool's positions; otherwise they name no nozzle, which reads as reaching every nozzle of the tool. |
+| `nozzles` | Each tool takes the first source that answers for it: the report; the project's per-slot rack keys (`extruder_nozzle_count`, `_volume_type`, `_diameter`, `_slot`) when `handle_hotend_as_extruder` is set and the lists agree and fit the tool's positions; the profile's `default_nozzle_volume_type` when it differs by position, on a printer with one toolhead that is Hybrid or has no counts; `extruder_nozzle_stats` when the tool has counts; the tool's own `nozzle_diameter` and `nozzle_volume_type` at every position. |
+| `material_units` | The agent's report when there is one. Otherwise the printer setting `lane_feeds`, as one unit with `lane_feeds`, first in the list: `1,1,2,3,4` is `{lane_count 5, feeds {0,1,2,3}, lane_feeds {0,0,1,2,3}}`. It has one entry per lane, each a toolhead (1-based) or `toolhead:position` (both 1-based), and `1:1,1:2,1:3` is `{lane_count 3, feeds {0}, lane_feeds {0,0,0}, lane_nozzles {0,1,2}}`. Position P is `addr_id` P - 1 in `lane_nozzles`, so position 1 is `addr_id` 0; `lane_nozzles` holds -1 for an entry without a position and stays empty when no entry has one. `reads_lane_feeds()` says whether the list is read: a list that names a position always is, and a list of plain entries needs two or more tools and no single extruder multi-material. An entry that is not a toolhead of the printer, or not a position the toolhead has, voids the whole list, and `Print::validate()` stops on a list that is read and void. Then `extruder_ams_count`, as `lanes#units` per tool, each unit feeding its tool; the project setting `has_filament_switcher` puts each of these units behind the switch on two or more tools. On a one-tool rack with `handle_hotend_as_extruder`, these units feed the hotend `ams_nozzle_idx` names when that index is one of the tool's positions; otherwise they name no nozzle, which reads as reaching every nozzle of the tool. The index is taken as set, so it applies to every unit `extruder_ams_count` lists. |
 | `master_tool` | `master_extruder_id` (1-based in the setting) |
 
 The per-slot keys are project settings that Bambu Studio also reads. The rack sync writes them, and so does `PresetBundle::update_multi_nozzle_rack()` in mixed nozzle size mode with no sync (it builds a rack for the filaments' sizes, with no slot ids); both need `handle_hotend_as_extruder`. A position they do not name
@@ -120,10 +120,9 @@ into a capacity are grouping policy and live in `FilamentGroupUtils`:
 - `reported_tool_capacities()`, for a printer that reports its capabilities: the lanes that reach the tool plus its
   external spool, which OPCP lists on every tool.
 
-Neither rule counts the lanes of a unit that gives its lanes more than one nozzle between them, such as the unit a rack's
-`lane_feeds` describes: each of those lanes holds the filament of its nozzle, which `lanes_feeding()` answers for. A unit
-whose entries name different nozzles, and leave some lanes without a position, counts none of its lanes, those without a
-position included.
+Neither rule counts a toolhead's lanes that name two or more of its nozzles between them, such as the lanes of an H3C's
+`lane_feeds`: each of those lanes holds the filament of its own nozzle, which `lanes_feeding()` answers for. A lane that
+names no nozzle always counts, and so do a toolhead's lanes that all name the same nozzle.
 
 ## Flushing per toolhead
 
@@ -179,7 +178,14 @@ The topology holds what the printer is, not what a print does with it or how lon
 - The H2C's rack inventory (`extruder_nozzle_stats`) has counts per flow type and no positions. Its nozzles all have the
   tool's diameter and take their order as `addr_id`.
 - Without a report or per-slot keys, every nozzle on a tool gets the tool's diameter and flow type, apart from the
-  profile's per-position flow types. Only a one-tool rack with `handle_hotend_as_extruder` takes a diameter per nozzle.
+  profile's per-position flow types. The per-slot keys give a diameter per nozzle on any printer with
+  `handle_hotend_as_extruder` whose keys fit it.
+- A toolhead with a concrete flow type whose counts list other types has no nozzle, and the grouping stops with an
+  error.
+- On a one-toolhead Hybrid rack whose profile sets a flow type per position, the counts set in the nozzle count dialog
+  are not read.
+- The grouping's nozzle list (`build_nozzle_list()`) ends at each toolhead's last installed hotend, so empty positions
+  after it are in the topology and not in the list.
 - Nozzle Manual and by-object build their own nozzle list from the counts key and one diameter, sorted by flow type, so
   on a rack with positions their nozzle ids are not positions. The rack sync writes no counts on a one-tool rack, so on
   an H3C they see the seeded counts.

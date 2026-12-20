@@ -2933,17 +2933,20 @@ TEST_CASE("A change of lane_feeds changes the topology and slices the grouping a
     CHECK(print.topology()->own_lanes(0) == 2);
     CHECK(print.topology()->own_lanes(1) == 0);
     CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK(print.objects().front()->is_step_done(posSlice));
 }
 
 TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[MultiFilament]")
 {
     // Validates a printer of the given tool count whose extruder_max_nozzle_count is max_nozzles.
-    const auto validate_error = [](size_t tools, bool semm, const char *max_nozzles, const char *lane_feeds) {
+    const auto validate_error = [](size_t tools, bool semm, const char *max_nozzles, const char *lane_feeds, bool reports = false) {
         DynamicPrintConfig config = slot_tool_warning_config(tools, /*filaments=*/tools, semm);
         config.set_deserialize_strict("extruder_max_nozzle_count", max_nozzles);
         config.set_deserialize_strict("lane_feeds", lane_feeds);
         Print print;
         Model model;
+        if (reports)
+            print.set_reported_capabilities(ReportedCapabilities{});
         init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
         return print.validate();
     };
@@ -2986,13 +2989,38 @@ TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[Mu
     }
 
     SECTION("a list that applies to no printer is not read") {
-        const auto [tools, semm, text] = GENERATE(table<size_t, bool, const char *>({
-            {2, true, "1,x"},   // single extruder multi-material
-            {1, false, "x"},    // one tool and no rack
-            {2, false, "   "},  // blank
+        const auto [tools, semm, max_nozzles, text] = GENERATE(table<size_t, bool, const char *, const char *>({
+            {2, true, "1,1", "1,x"},   // single extruder multi-material
+            {2, true, "1,6", "1,3"},   // single extruder multi-material with a rack
+            {1, false, "1", "x"},      // one tool and no rack
+            {1, false, "9", "1,x"},    // one tool with a rack, and no position
+            {2, false, "1,1", "   "},  // blank
         }));
-        CAPTURE(tools, semm, text);
-        const StringObjectException err = validate_error(tools, semm, tools == 2 ? "1,1" : "1", text);
+        CAPTURE(tools, semm, max_nozzles, text);
+        const StringObjectException err = validate_error(tools, semm, max_nozzles, text);
+        INFO(err.string);
+        CHECK(err.string.empty());
+    }
+
+    SECTION("validate reads a list when the topology does") {
+        // A list that parses, the same list with a bad entry, and whether the printer reads lane_feeds.
+        const auto [tools, semm, max_nozzles, good, bad, read] = GENERATE(table<size_t, bool, const char *, const char *, const char *, bool>({
+            {2, true, "1,6", "1,2", "1,3", false},
+            {1, false, "9", "1:1", "1:x", true},
+        }));
+        CAPTURE(tools, semm, max_nozzles);
+        DynamicPrintConfig config = slot_tool_warning_config(tools, /*filaments=*/tools, semm);
+        config.set_deserialize_strict("extruder_max_nozzle_count", max_nozzles);
+        config.set_deserialize_strict("lane_feeds", good);
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+        CHECK(print.topology()->material_units.empty() == !read);
+        CHECK(validate_error(tools, semm, max_nozzles, bad).string.empty() == !read);
+    }
+
+    SECTION("a list is not read when the printer reports its units") {
+        const StringObjectException err = validate_error(2, false, "1,1", "1,x", /*reports=*/true);
         INFO(err.string);
         CHECK(err.string.empty());
     }

@@ -94,8 +94,8 @@ namespace Slic3r
 
        void SetOnRack(bool on_rack) { m_on_rack = on_rack; }
 
-       // The address the printer reports for this hotend ("addr_id"): on the H3C 0 for the hotend on the
-       // toolhead and 1..8 for the docks of the rack.
+       // The address the printer reports for this hotend ("addr_id"), which is its dock number minus one, also while
+       // the hotend is on the toolhead.
        std::optional<int> GetAddrId() const { return m_addr_id; }
        void SetStatus(int stat) { m_stat = stat; }
 
