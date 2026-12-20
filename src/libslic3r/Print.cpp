@@ -6492,6 +6492,7 @@ const std::string PrintStatistics::TotalFilamentUsedWipeTowerValueMask = "; tota
 #define JSON_EXTRUSION_ROLE                    "role"
 #define JSON_EXTRUSION_NO_EXTRUSION            "no_extrusion"
 #define JSON_EXTRUSION_LOOP_ROLE               "loop_role"
+#define JSON_EXTRUSION_MATCHED_FILAMENT        "matched_filament"
 
 
 static void to_json(json& j, const Points& p_s) {
@@ -6632,6 +6633,8 @@ static bool convert_extrusion_to_json(json& entity_json, json& entity_paths_json
     else {
         //recursive collections
         entity_json[JSON_EXTRUSION_NO_SORT] = collection->no_sort;
+        if (const auto *matched = dynamic_cast<const MatchedSupport*>(collection))
+            entity_json[JSON_EXTRUSION_MATCHED_FILAMENT] = matched->filament;
         for (const ExtrusionEntity* recursive_extrusion_entity : collection->entities) {
             json recursive_entity_json, recursive_entity_paths_json = json::array();
             bool ret = convert_extrusion_to_json(recursive_entity_json, recursive_entity_paths_json, recursive_extrusion_entity);
@@ -6908,7 +6911,8 @@ static bool convert_extrusion_from_json(const json& entity_json, ExtrusionEntity
         entity_collection.entities.push_back(loop);
     }
     else if (path_type == JSON_EXTRUSION_TYPE_COLLECTION) {
-        ExtrusionEntityCollection* collection = new ExtrusionEntityCollection();
+        ExtrusionEntityCollection* collection = entity_json.contains(JSON_EXTRUSION_MATCHED_FILAMENT) ?
+            new MatchedSupport(entity_json[JSON_EXTRUSION_MATCHED_FILAMENT].get<unsigned int>()) : new ExtrusionEntityCollection();
         if (!collection) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << boost::format(": oom when new ExtrusionEntityCollection");
             return false;

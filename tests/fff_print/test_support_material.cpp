@@ -17,6 +17,7 @@
 #include "libslic3r/Layer.hpp"
 #include "libslic3r/Polyline.hpp"
 
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -25,6 +26,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/PrintConfig.hpp"
+#include <limits>
 #include <map>
 #include <math.h>
 #include <mutex>
@@ -1111,6 +1113,146 @@ TEST_CASE("Bottom interface spacing controls bottom interface density for every 
             { "support_interface_bottom_layers", 6 }, { "support_bottom_interface_spacing", spacing } }));
     };
     REQUIRE(len(type, style, 0.0) > len(type, style, 4.0) * 1.5);
+}
+
+// The capital of support_capital() as an object of four parts: the base and the stem print with filament 3,
+// and the cap is split at its middle into a half that prints with filament 1, at low X, and a half that
+// prints with filament 2. The support below the cap carries one filament on each side and stands on a third.
+static void init_three_filament_capital(Print &print, Model &model, DynamicPrintConfig config)
+{
+    // The extrusions are told apart by their comments, also after the parts are applied.
+    config.set_key_value("gcode_comments", new ConfigOptionBool(true));
+    init_print({ make_cube(40, 40, 2) }, print, model, config, nullptr, false);
+    ModelObject *object = model.objects.front();
+    object->volumes.front()->config.set("extruder", 3);
+    auto add_part = [object](TriangleMesh mesh, float x, float y, float z, int filament) {
+        mesh.translate(x, y, z);
+        object->add_volume(std::move(mesh))->config.set("extruder", filament);
+    };
+    add_part(make_cube(8, 8, 10), 16, 16, 2, 3);
+    add_part(make_cube(20, 40, 2), 0, 0, 12, 1);
+    add_part(make_cube(20, 40, 2), 20, 0, 12, 2);
+    print.apply(model, config);
+}
+
+// Where a 0-based tool prints support: the X extent of its extrusions and the layers that carry them.
+struct SupportByTool
+{
+    double           min_x = std::numeric_limits<double>::max();
+    double           max_x = std::numeric_limits<double>::lowest();
+    std::set<double> layers;
+};
+
+// The support interface extrusions, or with `base` the support base extrusions, by the tool that prints them.
+static std::map<int, SupportByTool> support_by_tool(const std::string &gcode, bool base)
+{
+    std::map<int, SupportByTool> tools;
+    int tool = 0;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&tools, &tool, base](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view cmd = line.cmd();
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit(static_cast<unsigned char>(cmd[1])))
+            tool = std::stoi(std::string(cmd.substr(1)));
+        else if (line.extruding(self) && line.comment().find("support material") != std::string_view::npos &&
+                 (line.comment().find("interface") == std::string_view::npos) == base) {
+            SupportByTool &support = tools[tool];
+            for (const double x : { double(self.x()), double(line.new_X(self)) }) {
+                support.min_x = std::min(support.min_x, x);
+                support.max_x = std::max(support.max_x, x);
+            }
+            support.layers.insert(self.z());
+        }
+    });
+    return tools;
+}
+
+// Four filaments, of which the fourth prints the support and its interface, so that whatever another
+// tool prints of the support is matched to the model.
+static DynamicPrintConfig matched_support_config(const char *type, const char *style, int top_layers, int bottom_layers, bool match)
+{
+    return multifilament_config(4, {
+        { "enable_support", 1 }, { "layer_height", 0.2 }, { "support_on_build_plate_only", 0 },
+        { "support_type", type }, { "support_style", style },
+        { "support_interface_top_layers", top_layers }, { "support_interface_bottom_layers", bottom_layers },
+        { "support_filament", 4 }, { "support_interface_filament", 4 }, { "support_match_model_filament", match },
+    });
+}
+
+// Filament 1 has the low X half of the cap and filament 2 the other one. A piece of a support line shorter
+// than the line is wide stays with its neighbor, hence the tolerance at the border.
+static void check_split_between_cap_filaments(const std::map<int, SupportByTool> &tools)
+{
+    REQUIRE(tools.count(0) == 1);
+    REQUIRE(tools.count(1) == 1);
+    CHECK(tools.at(0).max_x <= tools.at(1).min_x + 1.);
+    CHECK(tools.at(0).min_x <  tools.at(1).min_x - 10.);
+    CHECK(tools.at(0).max_x <  tools.at(1).max_x - 10.);
+}
+
+TEST_CASE("A support interface matched to the model prints below each filament with that filament", "[SupportMaterial]")
+{
+    auto [type, style] = GENERATE(table<const char *, const char *>({
+        { "normal(auto)", "default" }, { "tree(auto)", "tree_hybrid" }, { "tree(auto)", "organic" },
+    }));
+    CAPTURE(style);
+    Print print;
+    Model model;
+    init_three_filament_capital(print, model, matched_support_config(type, style, 2, 0, true));
+    const auto interface_tools = support_by_tool(gcode(print), false);
+
+    // The interface is split between the two filaments of the cap, and none is left to the interface filament.
+    REQUIRE(interface_tools.size() == 2);
+    check_split_between_cap_filaments(interface_tools);
+}
+
+TEST_CASE("A bottom support interface matched to the model prints with the filament it stands on", "[SupportMaterial]")
+{
+    Print print;
+    Model model;
+    init_three_filament_capital(print, model, matched_support_config("normal(auto)", "default", 0, 3, true));
+    const auto interface_tools = support_by_tool(gcode(print), false);
+    // The base prints with filament 3.
+    REQUIRE(interface_tools.size() == 1);
+    CHECK(interface_tools.count(2) == 1);
+}
+
+TEST_CASE("Support without an interface matched to the model prints its layer next to the model with the model filament", "[SupportMaterial]")
+{
+    auto [type, style] = GENERATE(table<const char *, const char *>({
+        { "normal(auto)", "default" }, { "tree(auto)", "tree_hybrid" }, { "tree(auto)", "organic" },
+    }));
+    CAPTURE(style);
+    Print print;
+    Model model;
+    init_three_filament_capital(print, model, matched_support_config(type, style, 0, 0, true));
+    const auto base = support_by_tool(gcode(print), true);
+
+    // Below the cap, the two filaments of the cap share the top layer of the support.
+    check_split_between_cap_filaments(base);
+    CHECK(base.at(0).layers.size() == 1);
+    CHECK(base.at(1).layers == base.at(0).layers);
+    // The support stands on the base with the filament of the base. Organic supports stand on the model with
+    // no gap, so that they are matched one layer further than the others.
+    REQUIRE(base.count(2) == 1);
+    CHECK(base.at(2).layers.size() == (std::string_view(style) == "organic" ? 2 : 1));
+    CHECK(*base.at(2).layers.rbegin() < *base.at(0).layers.begin());
+    // The rest stays with the support filament.
+    REQUIRE(base.count(3) == 1);
+    CHECK(base.at(3).layers.size() > 10);
+}
+
+TEST_CASE("Support prints with the support filaments unless it is matched to the model", "[SupportMaterial]")
+{
+    Print print;
+    Model model;
+    init_three_filament_capital(print, model, matched_support_config("normal(auto)", "default", 2, 3, false));
+    const std::string g = gcode(print);
+    for (const bool base : { false, true }) {
+        const auto tools = support_by_tool(g, base);
+        CAPTURE(base);
+        REQUIRE(tools.size() == 1);
+        CHECK(tools.count(3) == 1);
+    }
 }
 
 // Interface and base flows are identical in width and rate unless a separate support-interface

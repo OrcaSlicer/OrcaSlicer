@@ -8,12 +8,14 @@
 #include "BoundingBox.hpp"
 #include "Flow.hpp"
 #include "SurfaceCollection.hpp"
+#include "ExtrusionEntity.hpp"
 #include "ExtrusionEntityCollection.hpp"
 #include <vector>
 #include <cstddef>
 #include <algorithm>
 #include <string>
 #include <functional>
+#include <utility>
 #include "ExPolygon.hpp"
 
 namespace Slic3r { class ExtrusionLoop; }
@@ -308,6 +310,19 @@ enum SupportInnerType {
     stInnerTree
 };
 
+// Support extrusions that print with the filament of the model surface they touch instead of the
+// support filaments (support_match_model_filament). A child of SupportLayer::support_fills.
+class MatchedSupport : public ExtrusionEntityCollection
+{
+public:
+    explicit MatchedSupport(unsigned int filament) : filament(filament) {}
+    ExtrusionEntity* clone() const override { return new MatchedSupport(*this); }
+    ExtrusionEntity* clone_move() override { return new MatchedSupport(std::move(*this)); }
+
+    // Zero based.
+    unsigned int filament;
+};
+
 class SupportLayer : public Layer
 {
 public:
@@ -316,6 +331,18 @@ public:
     ExPolygons                  support_islands;
     // Extrusion paths for the support base and for the support interface and contacts.
     ExtrusionEntityCollection   support_fills;
+    // The role of what the support and support interface filaments print of support_fills,
+    // which leaves out its MatchedSupport children.
+    ExtrusionRole               support_fills_role() const
+    {
+        ExtrusionRole out = erNone;
+        for (const ExtrusionEntity *ee : support_fills.entities)
+            if (dynamic_cast<const MatchedSupport*>(ee) == nullptr) {
+                const ExtrusionRole er = ee->role();
+                out = (out == erNone || out == er) ? er : erMixed;
+            }
+        return out;
+    }
     SupportInnerType            support_type = stInnerNormal;
 
     // for tree supports

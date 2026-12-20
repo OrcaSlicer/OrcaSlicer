@@ -6560,11 +6560,12 @@ void GCode::compute_farthest_point(const std::vector<LayerToPrint> &layers, int 
 
             if (ltp.support_layer) {
                 for (const ExtrusionEntity *entity : ltp.support_layer->support_fills.entities) {
+                    const auto *matched = dynamic_cast<const MatchedSupport *>(entity);
                     for_each_path(entity, [&](const ExtrusionPath &path) {
                         if (!is_candidate_support_role(path.role())) return;
                         auto support_filament = support_filaments.find({ ltp.support_layer, path.role() });
-                        if (support_filament == support_filaments.end()) return;
-                        int eid = (int)get_extruder_id(support_filament->second);
+                        if (matched == nullptr && support_filament == support_filaments.end()) return;
+                        int eid = (int)get_extruder_id(matched != nullptr ? matched->filament : support_filament->second);
                         collect_from_path(max_dist_sq_fallback, farthest_point_fallback, farthest_extruder_fallback,
                                           path, shift, eid);
                     }, for_each_path);
@@ -7153,8 +7154,16 @@ LayerResult GCode::process_layer(
         if (layer_to_print.support_layer != nullptr) {
             const SupportLayer &support_layer = *layer_to_print.support_layer;
             const PrintObject& object = *layer_to_print.original_object;
-            if (! support_layer.support_fills.entities.empty()) {
-                ExtrusionRole   role               = support_layer.support_fills.role();
+            // Orca: support matched to the model prints with the filament of the model.
+            bool                has_matched_support = false;
+            for (const ExtrusionEntity *ee : support_layer.support_fills.entities)
+                if (const auto *matched = dynamic_cast<const MatchedSupport*>(ee)) {
+                    object_by_extruder(by_extruder, matched->filament, &layer_to_print - layers.data(), layers.size()).matched_support = matched;
+                    has_matched_support = true;
+                }
+            // What is left for the support and support interface filaments, if anything.
+            const ExtrusionRole role = support_layer.support_fills_role();
+            if (! support_layer.support_fills.entities.empty() && ! (has_matched_support && role == erNone)) {
                 bool            has_support        = role == erMixed || role == erSupportMaterial || role == erSupportTransition;
                 bool            has_interface      = role == erMixed || role == erSupportMaterialInterface;
                 // Extruder ID of the support base. -1 if "don't care".
@@ -7456,7 +7465,7 @@ LayerResult GCode::process_layer(
                 return Point(q(pt.x()), q(pt.y()));
             };
             for (ObjectByExtruder &object_by_extruder : objects_by_extruder) {
-                if (object_by_extruder.islands.empty() && (object_by_extruder.support == nullptr || object_by_extruder.support->empty())) continue;
+                if (object_by_extruder.islands.empty() && ! object_by_extruder.has_support()) continue;
 
                 const size_t       layer_id     = &object_by_extruder - objects_by_extruder.data();
                 const PrintObject *print_object = layers[layer_id].original_object;
@@ -7831,7 +7840,8 @@ LayerResult GCode::process_layer(
                 m_last_obj_copy = this_object_copy;
                 this->set_origin(unscale(offset));
                 this->on_set_origin(&instance_to_print.print_object, offset);
-                if (visit.first_visit && instance_to_print.object_by_extruder.support != nullptr) {
+                if (visit.first_visit && (instance_to_print.object_by_extruder.support != nullptr ||
+                                          instance_to_print.object_by_extruder.matched_support != nullptr)) {
                     m_layer = layers[instance_to_print.layer_id].support_layer;
                     m_object_layer_over_raft = false;
 
@@ -7852,7 +7862,7 @@ LayerResult GCode::process_layer(
 
                     ExtrusionRole support_extrusion_role = instance_to_print.object_by_extruder.support_extrusion_role;
                     bool is_overridden = support_extrusion_role == erSupportMaterialInterface ? support_intf_overridden : support_overridden;
-                    if (is_overridden == (print_wipe_extrusions != 0)) {
+                    if (instance_to_print.object_by_extruder.support != nullptr && is_overridden == (print_wipe_extrusions != 0)) {
                         gcode += this->extrude_support(
                             // support_extrusion_role is erSupportMaterial, erSupportTransition, erSupportMaterialInterface or erMixed for all extrusion paths.
                             *instance_to_print.object_by_extruder.support, support_extrusion_role);
@@ -7862,6 +7872,9 @@ LayerResult GCode::process_layer(
                             gcode += this->extrude_support(*instance_to_print.object_by_extruder.support, erIroning);
                         }
                     }
+                    // Orca: support matched to the model is no flushing target, it prints once the wiping extrusions are done.
+                    if (print_wipe_extrusions == 0)
+                        gcode += this->extrude_matched_support(instance_to_print.object_by_extruder);
 
                     m_layer = layer_to_print.layer();
                     m_object_layer_over_raft = object_layer_over_raft;
@@ -9256,6 +9269,9 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
         std::vector<const ExtrusionEntity*> extrusions;
         extrusions.reserve(support_fills.entities.size());
         for (const ExtrusionEntity* ee : support_fills.entities) {
+            // Orca: support matched to the model prints with the filament of the model, see extrude_matched_support().
+            if (dynamic_cast<const MatchedSupport*>(ee) != nullptr)
+                continue;
             const auto role = ee->role();
             if ((role == support_extrusion_role) || (support_extrusion_role == erMixed && role != erIroning)) {
                 extrusions.emplace_back(ee);
@@ -9299,6 +9315,17 @@ std::string GCode::extrude_support(const ExtrusionEntityCollection &support_fill
                 throw Slic3r::InvalidArgument("Unknown extrusion type");
             }
         }
+    }
+    return gcode;
+}
+
+std::string GCode::extrude_matched_support(const ObjectByExtruder &object_by_extruder)
+{
+    std::string gcode;
+    if (const MatchedSupport *matched = object_by_extruder.matched_support) {
+        gcode += this->extrude_support(*matched, erMixed);
+        // Make sure ironing is the last.
+        gcode += this->extrude_support(*matched, erIroning);
     }
     return gcode;
 }
