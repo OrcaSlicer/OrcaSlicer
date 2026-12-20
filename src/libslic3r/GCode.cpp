@@ -5193,8 +5193,15 @@ std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_foot
         if (path.is_force_no_extrusion() || path.mm3_per_mm <= 0.0 || path.width <= EPSILON)
             return;
         const Polyline3 &polyline = path.polyline;
+        // A bead extends past its centerline endpoints. Butt caps leave artificial gaps at seams.
+        const auto add_bead = [&](Polyline line) {
+            Polylines lines;
+            lines.emplace_back(std::move(line));
+            polygons_append(covered, offset(lines, float(scale_(path.width / 2)), DefaultLineJoinType,
+                                            DefaultLineMiterLimit, etOpenRound, scale_(0.00025 * path.width)));
+        };
         if (!allow_arcs || path.z_contoured || polyline.fitting_result.empty()) {
-            path.polygons_covered_by_width(covered, 0.f);
+            add_bead(polyline.to_polyline());
             return;
         }
 
@@ -5224,7 +5231,7 @@ std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_foot
         }
         while (next < polyline.points.size())
             centerline.points.push_back(polyline.points[next++].to_point());
-        polygons_append(covered, offset(centerline, float(scale_(path.width / 2))));
+        add_bead(std::move(centerline));
     };
     if (layer != nullptr)
         for (const LayerRegion *region : layer->regions()) {
@@ -10311,6 +10318,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
         return true;
     };
+    const bool perimeter = is_perimeter(path.role());
+    const double cell_length = metadata_estimator.overhang_sample_spacing(path.width, perimeter);
+    const double outer_wall_tolerance = is_external_perimeter(path.role()) ? m_config.resolution.value + 0.0025 : 0.;
     auto append_line_overhang = [&](const Vec3d &start, const Vec3d &end) {
         if (!emit_overhangs)
             return false;
@@ -10318,13 +10328,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             append_overhang_percentage(0.0f);
             return false;
         }
-        // A quarter-bead spacing localizes an unsupported infill tip without splitting the printer move. Walls keep
-        // bead-wide cells, so the face meeting them at a corner cannot reach into their first and last cell.
-        const double cell_length = is_perimeter(path.role()) ? std::max(0.1, double(path.width)) : std::max(0.05, 0.25 * path.width);
         const size_t intervals = size_t(std::clamp(std::ceil((end - start).head<2>().norm() / cell_length), 1.0,
             double(GCodeProcessor::MAX_OVERHANG_PROFILE_SAMPLES)));
         auto profile = metadata_estimator.estimate_overhang_line_percentages(start, end, path.width, intervals,
-            is_perimeter(path.role()));
+            perimeter, outer_wall_tolerance);
         return append_overhang_profile(profile, GCodeProcessor::ETags::Overhang_Line);
     };
     // The space before the marker ends the last parameter for tools that rewrite one, such as the spiral vase.
@@ -10629,10 +10636,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         if (emit_overhangs) {
                             std::vector<float> profile;
                             if (can_estimate_metadata) {
-                                const size_t intervals = size_t(std::clamp(std::ceil(arc_length / std::max(0.1, double(path.width))),
+                                const size_t intervals = size_t(std::clamp(std::ceil(arc_length / cell_length),
                                     1.0, double(GCodeProcessor::MAX_OVERHANG_PROFILE_SAMPLES - 1)));
                                 profile = metadata_estimator.estimate_overhang_arc_percentages(
-                                    arc, path.width, intervals, is_perimeter(path.role()));
+                                    arc, path.width, intervals, perimeter, outer_wall_tolerance);
                             }
                             has_overhang_arc_profile = append_overhang_profile(profile, GCodeProcessor::ETags::Overhang_Arc);
                         }

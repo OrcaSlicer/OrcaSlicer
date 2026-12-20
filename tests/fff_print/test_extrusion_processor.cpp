@@ -684,7 +684,7 @@ std::vector<std::string> printer_commands(const std::string &gcode)
 std::vector<float> line_overhang_profile(ExtrusionQualityEstimator &estimator, const Vec3d &start, const Vec3d &end,
                                          float width, bool wall)
 {
-    const double cell_length = wall ? std::max(0.1, double(width)) : std::max(0.05, 0.25 * width);
+    const double cell_length = ExtrusionQualityEstimator::overhang_sample_spacing(width, wall);
     const size_t intervals = std::max<size_t>(1, size_t(std::ceil((end - start).head<2>().norm() / cell_length)));
     return estimator.estimate_overhang_line_percentages(start, end, width, intervals, wall);
 }
@@ -813,6 +813,17 @@ TEST_CASE("Fitted arc correction preserves small real overhangs and supported in
         100.0 * std::clamp((arc_radius - lower_apothem + 0.5 * width) / width, 0.0, 10.0) :
         100.0 * std::clamp(shift * std::cos(PI / facets) / width, 0.0, 10.0);
     CHECK_THAT(samples[1], Catch::Matchers::WithinAbs(expected, 1e-3));
+
+    // A simplified outer chord can be inset by more than the displacement between thin layers.
+    if (!inner_wall && shift == 0.001) {
+        const Vec3d normal(std::cos(PI / facets), std::sin(PI / facets), 0.);
+        const Vec3d tangent(-normal.y(), normal.x(), 0.);
+        const Vec3d mid = normal * (radius * std::cos(PI / facets) - width / 2 - 0.011);
+        const auto chord = estimator.estimate_overhang_line_percentages(mid - tangent * 0.1, mid + tangent * 0.1,
+                                                                        width, 1, true, 0.0145);
+        REQUIRE(chord.size() == 1);
+        CHECK_THAT(chord.front(), Catch::Matchers::WithinAbs(expected, 1e-3));
+    }
 }
 
 TEST_CASE("Printed material distinguishes supported lines from sparse infill gaps inside a solid outline",
@@ -844,6 +855,14 @@ TEST_CASE("Printed material distinguishes supported lines from sparse infill gap
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
     estimator.prepare_for_infill_layer(object, lower);
+    // The round cap extends half a width beyond the end, but does not fill the whole bounding square.
+    const auto at_tip = [&](double x) {
+        return estimator.estimate_overhang_line_percentages(Vec3d(x - 0.01, 0, 0), Vec3d(x + 0.01, 0, 0),
+                                                           0.2f, 1).front();
+    };
+    CHECK_THAT(at_tip(2.1), Catch::Matchers::WithinAbs(0., 0.1));
+    CHECK_THAT(at_tip(2.19), Catch::Matchers::WithinAbs(100. * (1. - std::sqrt(0.04 - 0.19 * 0.19) / 0.1), 0.5));
+    CHECK_THAT(at_tip(2.21), Catch::Matchers::WithinAbs(100., 0.1));
     const float percentage = line_overhang_maximum(estimator, unscaled(path.polyline.points.front()),
         unscaled(path.polyline.points.back()), width, false);
     const double expected = std::min(100.0, 100.0 * shift / width);
@@ -896,9 +915,9 @@ TEST_CASE("Concentric infill follows the fitted arc of the layer below", "[Extru
     estimator.prepare_for_infill_layer(object, lower);
     const auto samples = estimator.estimate_overhang_arc_percentages(arc, width, 32, false);
     REQUIRE(samples.size() == 33);
-    // Ignore the two flat ends of the footprint.
-    for (size_t i = 1; i + 1 < samples.size(); ++i)
-        CHECK_THAT(samples[i], Catch::Matchers::WithinAbs(0.0f, 0.05f));
+    // Round caps support both ends of a coincident fitted path.
+    for (float sample : samples)
+        CHECK_THAT(sample, Catch::Matchers::WithinAbs(0.0f, 0.05f));
 
     // A machine without G2/G3 prints the chords. At their midpoints the circular path reaches
     // past the chord by the sagitta (the two paths have parallel tangents there).
@@ -2141,6 +2160,34 @@ TEST_CASE("Overhang metadata preserves printer commands across height modifier t
 
 // Orca: A sheared cylinder has fitted circular walls with support changing along each layer.
 // Verify the real exporter, timing and reopened preview without changing a single printer command.
+TEST_CASE("Infill arc sampling resolves sub-bead gaps", "[ExtrusionProcessor][Overhang][ArcFitting][Regression]")
+{
+    Print print;
+    Model model;
+    init_print({cube(1.0)}, print, model);
+    PrintObject *object = print.get_object(0);
+    Layer *lower = object->add_layer(0, 0.02, 0.02, 0.01);
+    const auto strip = [](double bottom, double top) {
+        return ExPolygon(Polygon{Point::new_scale(-1, bottom), Point::new_scale(1, bottom),
+                                 Point::new_scale(1, top), Point::new_scale(-1, top)});
+    };
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_infill_layer(object, lower, std::make_shared<const AABBTreeLines::LinesDistancer<Linef3>>(
+        to_unscaled_linesf3(ExPolygons{strip(-1., 0.05), strip(0.16, 1.)})));
+    // A bead-wide step jumps across the gap between the first two samples.
+    constexpr float width = 0.220191f;
+    ArcSegment arc(Point::new_scale(0, 0), scale_(0.8), Point::new_scale(0.8, 0),
+                   Point::new_scale(0, 0.8), ArcDirection::Arc_Dir_CCW);
+    const double spacing = estimator.overhang_sample_spacing(width, false);
+    const size_t intervals = size_t(std::ceil(arc.length * SCALING_FACTOR / spacing));
+    const auto samples = estimator.estimate_overhang_arc_percentages(arc, width, intervals, false);
+    REQUIRE(samples.size() == 24);
+    CHECK_THAT(samples.front(), Catch::Matchers::WithinAbs(0., 0.01));
+    CHECK_THAT(samples[2], Catch::Matchers::WithinAbs(100., 0.01));
+    CHECK_THAT(samples.back(), Catch::Matchers::WithinAbs(0., 0.01));
+}
+
 TEST_CASE("Fitted arc overhang profiles round trip without changing printer commands", "[ExtrusionProcessor][Overhang][ArcFitting][Regression]")
 {
     // Orca: The file is read back in the tag dialect it was written in, Bambu's or the others'.

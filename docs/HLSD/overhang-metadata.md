@@ -26,6 +26,8 @@ All values are percentages of the bead width, measured in XY against the layer b
   overlap the speed estimator uses. A wall may read past 100 %, up to `MAX_OVERHANG_PERCENTAGE` (1000 %, ten widths).
   At corners, projection favors contour segments aligned with the extrusion. Using the current contour as a baseline
   compensates for variable-width wall placement and the difference between fitted arcs and polygonal slice outlines.
+  - Outer walls use the contour displacement directly when their inset is within half a width plus the configured
+    resolution and 0.0025 mm of slice simplification. This preserves small shifts even on inward chord deviations.
   - A wall within about half a width of its own layer's outline reads at most how far that outline moved from the
     layer below, so a wall over an identical outline reads 0 %. If it still reads a full width or more, it reads the
     cap unless the layer below has an edge of its own under the wall: one the wall's inward normal meets within ten
@@ -36,7 +38,7 @@ All values are percentages of the bead width, measured in XY against the layer b
     above applies: the wall reads how far it reaches past that edge, and the cap from a full width on.
 - Gap fill, infill, solid infill and bridges: the share of the bead's cross-section (the segment one width long across
   the path) that has no material printed on the layer below under it, up to 100 %. The material is the footprint of the
-  lower layer's walls and fills. Combined infill is measured against the layer under its bottom.
+  lower layer's walls and fills, with round caps at path ends. Combined infill is measured against the layer under its bottom.
   For fitted paths the footprint follows the fitted arcs when the printer supports arc moves, subdividing
   them to a chord deviation of 0.025 % of the bead width. A machine that requires linear moves uses the
   original polyline. The footprint is built before path-specific speed and fan changes, so it can still
@@ -56,8 +58,8 @@ All values are percentages of the bead width, measured in XY against the layer b
 
 A long move carries a local profile: equal cells along a line or samples along a fitted arc, so a line that bridges
 only in its middle is coloured only there. A cell is at most a quarter bead or 0.05 mm long, whichever is more, for
-gap fill, infill and bridges, and at most a bead or 0.1 mm, whichever is more, for walls. Arc samples are at most a
-bead or 0.1 mm apart, whichever is more, for every role.
+gap fill, infill and bridges, and at most a bead or 0.1 mm, whichever is more, for walls. The same spacing applies
+to fitted arcs, subject to the profile sample limit.
 
 ## G-code tags
 
@@ -108,8 +110,6 @@ interpolated from the preceding move. N/A lines are grey. The position marker an
 - The angle saturates in a step: a line measured up to a full bead (gap fill, infill, bridges) reads 90° once fully
   unsupported, a wall at the cap. Walls past 100 % all read 100 % in percent.
 - The logarithmic scale spreads small values over most colours, so steep angles share the last ones.
-- The material footprint infill is measured against ends flat at each lower bead's end, half a width short of the
-  bead's round end.
 - A wall over a gap in the lower outline ramps to 100 % within a width of each edge of the gap, while infill over the
   same gap reads the share of its cross-section with no material below: 100 % only where the whole section misses the
   material, 50 % for a bead running along the middle of a gap half its width. The two definitions differ there.

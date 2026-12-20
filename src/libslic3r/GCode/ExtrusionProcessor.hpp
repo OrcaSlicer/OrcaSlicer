@@ -714,7 +714,7 @@ class ExtrusionQualityEstimator
 
     // Unsupported bead width as a percentage, corrected for wall placement relative to its own contour.
     float overhang_percentage_at(Vec3d position, float width, const Vec2d &path_direction,
-                                 bool associate_current_contour)
+                                 bool associate_current_contour, double outer_wall_tolerance)
     {
         constexpr double max_widths = 0.01 * MAX_OVERHANG_PERCENTAGE;
         // Measure in XY even on Z-contoured paths.
@@ -746,13 +746,16 @@ class ExtrusionQualityEstimator
         const double current_inset_error = std::isfinite(current.signed_distance) ?
             std::max(0.0, current.signed_distance + 0.5 * width) : 0.0;
         double unsupported_width = previous_distance + 0.5 * width - current_inset_error;
-        // Near the outer contour, cap by the associated contour's displacement.
+        // An outer wall chord can sit too far inside the slice by the simplification tolerance.
+        // Measure the contour displacement directly there, but keep the depth of recessed walls.
+        const bool follow_contour = outer_wall_tolerance > 0. &&
+            current.signed_distance >= -0.5 * width - outer_wall_tolerance;
         if (current.line_id != no_line && std::isfinite(current.signed_distance) &&
-            current.signed_distance >= -0.55 * width) {
+            (follow_contour || current.signed_distance >= -0.55 * width)) {
             const BoundaryProjection previous = boundary_projection_at(
                 lower_outline(), current.position, width, path_direction);
             if (std::isfinite(previous.signed_distance))
-                unsupported_width = std::min(unsupported_width, std::max(0.0, previous.signed_distance));
+                unsupported_width = follow_contour ? previous.signed_distance : std::min(unsupported_width, previous.signed_distance);
             // Without a lower edge of its own, a fully unsupported wall reads horizontal.
             if (unsupported_width >= width && !has_own_lower_edge(current.line_id, current.position, width))
                 return MAX_OVERHANG_PERCENTAGE;
@@ -829,9 +832,16 @@ public:
 
     void forget_infill_footprints() { infill_footprints.clear(); }
 
+    // Keep infill sampling fine enough to resolve short gaps on both lines and fitted arcs.
+    static double overhang_sample_spacing(float width, bool perimeter)
+    {
+        return perimeter ? std::max(0.1, double(width)) : std::max(0.05, 0.25 * width);
+    }
+
     // Sample equal-length preview cells without splitting the printer move.
     std::vector<float> estimate_overhang_line_percentages(const Vec3d &start, const Vec3d &end, float width,
-                                                          size_t intervals, bool associate_current_contour = false)
+                                                          size_t intervals, bool associate_current_contour = false,
+                                                          double outer_wall_tolerance = 0.)
     {
         if (width <= EPSILON || intervals == 0)
             return {};
@@ -839,13 +849,13 @@ public:
         const Vec2d direction = (end - start).head<2>();
         for (size_t i = 0; i < intervals; ++i)
             percentages[i] = overhang_percentage_at(start + (end - start) * ((double(i) + 0.5) / intervals),
-                width, direction, associate_current_contour);
+                width, direction, associate_current_contour, outer_wall_tolerance);
         return percentages;
     }
 
     // Sample the fitted arc uniformly, including both endpoints, without changing its geometry.
     std::vector<float> estimate_overhang_arc_percentages(const ArcSegment &arc, float width, size_t intervals,
-                                                         bool associate_current_contour = true)
+                                                         bool associate_current_contour = true, double outer_wall_tolerance = 0.)
     {
         if (!arc.is_valid() || width <= EPSILON || intervals == 0)
             return {};
@@ -860,7 +870,7 @@ public:
             const double angle = arc.polar_start_theta + sweep * (double(i) / intervals);
             const Vec3d position(center.x() + radius * std::cos(angle), center.y() + radius * std::sin(angle), 0.0);
             const Vec2d tangent = turn * Vec2d(-std::sin(angle), std::cos(angle));
-            percentages[i] = overhang_percentage_at(position, width, tangent, associate_current_contour);
+            percentages[i] = overhang_percentage_at(position, width, tangent, associate_current_contour, outer_wall_tolerance);
         }
         return percentages;
     }
