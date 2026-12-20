@@ -3448,8 +3448,8 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Strength");
     def->tooltip = L("Line pattern of the external cantilever bridges where lines from support to support would end in the air: ledges "
                      "held from one side, caps on posts held in the middle, and bridges with holes that nothing holds.\n"
-                     "By default, it is the same as the external bridge pattern. Auto is Wave, or the external bridge pattern with supports "
-                     "enabled. The other patterns are those of the external bridge pattern.");
+                     "By default, it is the same as the external bridge pattern. Auto uses Wave without supports and the external bridge "
+                     "pattern with supports enabled. Wave always uses Wave. The other patterns are those of the external bridge pattern.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
     def->enum_values = def_bridge_pattern->enum_values;
     def->enum_labels = def_bridge_pattern->enum_labels;
