@@ -14,6 +14,7 @@
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "Operations/PreferenceOps.hpp"
+#include "format.hpp"
 #include <wx/dataobj.h>
 #include <wx/gdicmn.h>
 #include <wx/brush.h>
@@ -1308,6 +1309,42 @@ wxBoxSizer* PreferencesDialog::create_item_downloads(wxString title, wxString to
     return m_sizer;
 }
 
+#ifdef _WIN32
+void PreferencesDialog::show_ui_scale_note()
+{
+    if (m_ui_scale_note == nullptr)
+        return;
+    const int unused = ui_scale_fixed() ? 0 : ui_scale_unused_steps(this);
+    // The setting closest to the chosen one that the display takes, as the dropdown shows it: -2, Default, +2.
+    const int      limit       = Ops::ui_scale_adjust(*app_config) - unused;
+    const wxString limit_label = limit == 0 ? _L("Default") : wxString::Format(limit > 0 ? "+%d" : "%d", limit);
+    wxString       note;
+    if (ui_scale_fixed()) {
+        // --ui-scale passes its percentage on in ORCASLICER_UI_SCALE (OrcaSlicer_app_msvc.cpp); the patched wxWidgets
+        // ignores a value it does not accept, so a fixed scale means the value here took effect.
+        wxString percent;
+        wxGetEnv(wxS("ORCASLICER_UI_SCALE"), &percent);
+        // TRN Preferences, under Interface zoom level. %1% is the launch option OrcaSlicer was started with, such as
+        // --ui-scale 100; it sets the size until OrcaSlicer closes, and the dropdown shows the saved setting.
+        note = format_wxstr(_L("Overridden by launch option %1%."), "--ui-scale " + percent.Strip(wxString::both));
+    }
+    else if (unused < 0)
+        // TRN Preferences, under Interface zoom level. %1% is a setting of the dropdown: -3 to -1 or Default. Settings below it
+        // have the same effect on the display OrcaSlicer is on, and another display may take more.
+        note = format_wxstr(_L("The lowest setting this display can use is currently %1%."), limit_label);
+    else if (unused > 0)
+        // TRN Preferences, under Interface zoom level. %1% is a setting of the dropdown: Default or +1 to +3. Settings above it
+        // have the same effect on the display OrcaSlicer is on, and another display may take more.
+        note = format_wxstr(_L("The highest setting this display can use is currently %1%."), limit_label);
+    m_ui_scale_note->SetLabel(note);
+    // The whole row, its margin too, so the grid leaves no gap for it while there is no note. Selecting a tab shows all
+    // of its rows, so it calls this again; on another tab the row stays hidden with the rest.
+    if (wxSizer* row = m_ui_scale_note->GetContainingSizer())
+        row->ShowItems(!note.empty() && m_pref_tabs->GetSelection() == m_ui_scale_note_tab);
+    m_parent->Layout();
+}
+#endif
+
 void PreferencesDialog::show_download_path()
 {
     if (m_download_path_text == nullptr)
@@ -1933,6 +1970,9 @@ void PreferencesDialog::create()
             m_pref_tabs->SetItemBold(i, i == selection);
             f_sizers[i]->Show(i == selection);
         }
+#ifdef _WIN32
+        show_ui_scale_note();
+#endif
         Layout();
         Thaw();
     });
@@ -2313,6 +2353,18 @@ void PreferencesDialog::add_rows_after(wxFlexGridSizer* g_sizer, const Ops::Pref
             _L("Choose which toolbar icons are shown and in what order."), [this]() { show_toolbar_customize_dialog(this); });
         g_sizer->Add(item_customize_toolbar);
     }
+#ifdef _WIN32
+    else if (p.key == "ui_scale_adjust") {
+        m_ui_scale_note = new ::Label(m_parent, ::Label::Body_13, wxEmptyString);
+        m_ui_scale_note->SetForegroundColour(wxColour("#6B6B6B"));
+        auto item_ui_scale_note = new wxBoxSizer(wxHORIZONTAL);
+        item_ui_scale_note->AddSpacer(FromDIP(DESIGN_LEFT_MARGIN));
+        item_ui_scale_note->Add(m_ui_scale_note, 0, wxBOTTOM, FromDIP(4));
+        g_sizer->Add(item_ui_scale_note);
+        m_ui_scale_note_tab = int(f_sizers.size()) - 1;
+        show_ui_scale_note();
+    }
+#endif
 #ifdef SLIC3R_CAD
     else if (p.key == "enable_cad_feature") {
         // The checkbox is the saved preference; --cad turns the feature on for this run without changing it.

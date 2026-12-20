@@ -57,6 +57,7 @@
     #include <Windows.h>
     #include "libslic3r/AppConfig.hpp"
     #include <wx/msw/registry.h>
+    #include <wx/msw/private.h>
 #endif // _WIN32
 
 #ifdef __WXGTK__
@@ -531,6 +532,35 @@ bool confirm_save_presets_with_unresolved_plugins(wxWindow* parent, const std::v
 
 // If called with nullptr, a DPI for the primary monitor is returned.
 int get_dpi_for_window(const wxWindow *window)
+{
+#ifdef _WIN32
+    // The interface zoom level preference and --ui-scale move the DPI the UI is drawn at (wxMSWAdjustDPI()).
+    return wxMSWAdjustDPI(get_system_dpi_for_window(window));
+#else
+    return get_system_dpi_for_window(window);
+#endif
+}
+
+#ifdef _WIN32
+void set_ui_scale_adjust(int steps)
+{
+    wxMSWSetDPIAdjustment(steps);
+}
+
+bool ui_scale_fixed()
+{
+    return wxMSWIsUIScaleFixed();
+}
+
+int ui_scale_unused_steps(const wxWindow* window)
+{
+    int unused = 0;
+    wxMSWAdjustDPI(get_system_dpi_for_window(window), &unused);
+    return unused;
+}
+#endif
+
+int get_system_dpi_for_window(const wxWindow *window)
 {
 #ifdef _WIN32
     enum MONITOR_DPI_TYPE_ {

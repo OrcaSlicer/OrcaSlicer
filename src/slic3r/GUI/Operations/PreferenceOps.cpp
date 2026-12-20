@@ -173,6 +173,11 @@ std::vector<Preference> build_table()
     Preference& dark_mode = t.checkbox("dark_color_mode", L("Enable dark Mode"));
     dark_mode.fallback    = "0"; // stored as 1 or 0
     dark_mode.own_row     = true;
+    // Steps from the display's own scale (set_ui_scale_adjust()); the dialog notes where the display cannot take them.
+    t.choice("ui_scale_adjust", L("Interface zoom level"),
+             {{"-3", "-3"}, {"-2", "-2"}, {"-1", "-1"}, {"0", L("Default")}, {"1", "+1"}, {"2", "+2"}, {"3", "+3"}},
+             {L("Makes OrcaSlicer's text and controls larger or smaller. 0 is the normal size for this display.")})
+        .fallback = "0";
 #endif
     t.checkbox("show_splash_screen", L("Show splash screen"), {L("Show the splash screen during startup.")});
 #ifdef __linux__
@@ -964,6 +969,14 @@ void apply_preference(const std::string& key)
         for (wxWindow* window : wxTopLevelWindows)
             if (auto* dialog = dynamic_cast<PreferencesDialog*>(window))
                 dialog->show_download_path();
+#ifdef _WIN32
+    } else if (key == "ui_scale_adjust") {
+        // The open windows take the new size at once; the open Preferences dialog's note follows the display.
+        set_ui_scale_adjust(ui_scale_adjust(config));
+        for (wxWindow* window : wxTopLevelWindows)
+            if (auto* dialog = dynamic_cast<PreferencesDialog*>(window))
+                dialog->show_ui_scale_note();
+#endif
     } else if (key == "dark_color_mode") {
         app.Update_dark_mode_flag();
 #ifdef _MSW_DARK_MODE
@@ -984,6 +997,17 @@ const std::vector<std::string>& canvas_preferences()
         SETTING_OPENGL_OUTLINE_COLOR,       SETTING_OPENGL_SELECTION_OUTLINE_COLOR};
     return keys;
 }
+
+#ifdef _WIN32
+int ui_scale_adjust(const AppConfig& config)
+{
+    const std::string stored = config.get("ui_scale_adjust");
+    for (int steps = -3; steps <= 3; ++steps)
+        if (stored == std::to_string(steps))
+            return steps;
+    return 0;
+}
+#endif
 
 bool mcp_switch_shown()
 {
