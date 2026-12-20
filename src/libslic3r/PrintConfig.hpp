@@ -1622,7 +1622,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 top_surface_global_fill))
     ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
-    ((ConfigOptionEnum<InfillPattern>,  one_sided_bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
     ((ConfigOptionBool,                 bridge_global_fill))
     ((ConfigOptionBool,                 thick_wave_bridges))

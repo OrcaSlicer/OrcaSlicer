@@ -141,7 +141,7 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"make_overhang_printable", "", 11},
        {"bridge_density", "", 1},
        {"bridge_pattern", "", 1},
-       {"one_sided_bridge_pattern", "", 1},
+       {"cantilever_bridge_pattern", "", 1},
        {"bridge_fill_order", "", 1},
        {"bridge_global_fill", "", 1},
        {"thick_wave_bridges", "", 1},

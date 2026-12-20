@@ -1514,7 +1514,7 @@ static std::vector<std::string> s_Preset_print_options{
     "bridge_density",
     "internal_bridge_density",
     "bridge_pattern",
-    "one_sided_bridge_pattern", "thick_wave_bridges",
+    "cantilever_bridge_pattern", "thick_wave_bridges",
     "bridge_fill_order",
     "bridge_global_fill",
     "precise_outer_wall",

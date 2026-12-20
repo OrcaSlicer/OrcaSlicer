@@ -985,15 +985,15 @@ static InfillPattern bridge_pattern(const ExPolygon &bridge, const LayerRegion &
     const PrintRegionConfig &config    = layerm.region().config();
     const bool          automatic = config.bridge_pattern == ipAuto;
     const InfillPattern held      = automatic ? ipRectilinear : config.bridge_pattern.value;
-    InfillPattern       one_sided = automatic ? ipAuto : config.one_sided_bridge_pattern.value;
-    if (one_sided == ipAuto)
-        one_sided = layer.object()->config().enable_support ? held : ipWave;
-    else if (one_sided == ipSame)
-        one_sided = held;
-    if ((held == one_sided && ! is_wave_pattern(held)) || layer.lower_layer == nullptr)
+    InfillPattern       cantilever = automatic ? ipAuto : config.cantilever_bridge_pattern.value;
+    if (cantilever == ipAuto)
+        cantilever = layer.object()->config().enable_support ? held : ipWave;
+    else if (cantilever == ipSame)
+        cantilever = held;
+    if ((held == cantilever && ! is_wave_pattern(held)) || layer.lower_layer == nullptr)
         return held;
     switch (bridge_hold(bridge, layer.lower_layer->lslices, float(config.wall_loops * layerm.flow(frPerimeter).scaled_width()))) {
-    case BridgeHold::OneSide:   return one_sided;
+    case BridgeHold::OneSide:   return cantilever;
     case BridgeHold::BothSides: return held;
     // Waves are too thick for a bridge that lies on another one.
     default:                    return is_wave_pattern(held) ? ipRectilinear : held;

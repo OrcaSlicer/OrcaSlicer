@@ -1618,7 +1618,7 @@ bool PrintObject::invalidate_state_by_config_options(
             // Orca: with supports, Auto picks no waves for the bridges.
             for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
                 const PrintRegionConfig &config = this->printing_region(region_id).config();
-                if (config.bridge_pattern == ipAuto || config.one_sided_bridge_pattern == ipAuto)
+                if (config.bridge_pattern == ipAuto || config.cantilever_bridge_pattern == ipAuto)
                     steps.emplace_back(posInfill);
             }
             if (m_config.support_top_z_distance == 0.) {
@@ -1748,7 +1748,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_global_fill"
             || opt_key == "internal_solid_infill_pattern"
             || opt_key == "bridge_pattern"
-            || opt_key == "one_sided_bridge_pattern"
+            || opt_key == "cantilever_bridge_pattern"
             || opt_key == "bridge_fill_order"
             || opt_key == "bridge_global_fill"
             || opt_key == "thick_wave_bridges"

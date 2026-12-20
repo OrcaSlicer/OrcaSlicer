@@ -191,7 +191,7 @@ DynamicPrintConfig cantilever(Print &print, Model &model, const DynamicPrintConf
 DynamicPrintConfig bridge_fill_config(const char *pattern, const char *order = "default", bool global_fill = false)
 {
     DynamicPrintConfig config;
-    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "one_sided_bridge_pattern", pattern },
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "cantilever_bridge_pattern", pattern },
                                     { "bridge_fill_order", order }, { "bridge_global_fill", global_fill } });
     return config;
 }
@@ -743,7 +743,7 @@ TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridg
 
 TEST_CASE("The bridge pattern depends on whether a bridge is held from both sides", "[Bridge]")
 {
-    const auto [shape, pattern, one_sided, supports, waves] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
+    const auto [shape, pattern, cantilever, supports, waves] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
         { "frame",             "auto",        "rectilinear", false, false },
         { "cantilever",        "auto",        "rectilinear", false, true },
         // A hole in the middle, whose walls hang in the air.
@@ -759,10 +759,10 @@ TEST_CASE("The bridge pattern depends on whether a bridge is held from both side
         { "cantilever",        "rectilinear", "same",        false, false },
         { "cantilever",        "wave",        "same",        false, true },
     }));
-    CAPTURE(shape, pattern, one_sided, supports);
+    CAPTURE(shape, pattern, cantilever, supports);
 
     DynamicPrintConfig config;
-    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "one_sided_bridge_pattern", one_sided }, { "enable_support", supports } });
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "cantilever_bridge_pattern", cantilever }, { "enable_support", supports } });
     Print print;
     Model model;
     if (std::string(shape) == "cantilever")
@@ -1034,7 +1034,7 @@ TEST_CASE("Bridges start from walls thinner than those of their layer", "[Bridge
     CHECK(unscale<double>(get_extents(first->polyline.to_polyline()).max.x() - support.max.x()) < 1.);
 }
 
-TEST_CASE("One-way Rectilinear starts a one-sided bridge where it is held", "[Bridge]")
+TEST_CASE("One-way Rectilinear starts a cantilever bridge where it is held", "[Bridge]")
 {
     const float deck_position = GENERATE(0.f, -20.f);
     CAPTURE(deck_position);

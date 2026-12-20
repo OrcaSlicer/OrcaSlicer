@@ -3442,11 +3442,12 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
 
-    def = this->add("one_sided_bridge_pattern", coEnum);
-    def->label = L("One-sided bridge pattern");
+    def = this->add("cantilever_bridge_pattern", coEnum);
+    def->aliases = { "one_sided_bridge_pattern" };
+    def->label = L("Cantilever bridge pattern");
     def->category = L("Strength");
-    def->tooltip = L("Line pattern of the external bridges where lines from support to support would end in the air: those held from one "
-                     "side only, such as a ledge, those held in the middle, such as a cap on a post, and those with a hole that nothing holds.\n"
+    def->tooltip = L("Line pattern of the external cantilever bridges where lines from support to support would end in the air: ledges "
+                     "held from one side, caps on posts held in the middle, and bridges with holes that nothing holds.\n"
                      "By default, it is the same as the external bridge pattern. Auto is Wave, or the external bridge pattern with supports "
                      "enabled. The other patterns are those of the external bridge pattern.");
     def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
@@ -13958,8 +13959,8 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     if (! print_config_def.get("bridge_pattern")->has_enum_value(cfg.bridge_pattern.serialize())) {
         error_message.emplace("bridge_pattern", _u8L("invalid value ") + cfg.bridge_pattern.serialize());
     }
-    if (! print_config_def.get("one_sided_bridge_pattern")->has_enum_value(cfg.one_sided_bridge_pattern.serialize())) {
-        error_message.emplace("one_sided_bridge_pattern", _u8L("invalid value ") + cfg.one_sided_bridge_pattern.serialize());
+    if (! print_config_def.get("cantilever_bridge_pattern")->has_enum_value(cfg.cantilever_bridge_pattern.serialize())) {
+        error_message.emplace("cantilever_bridge_pattern", _u8L("invalid value ") + cfg.cantilever_bridge_pattern.serialize());
     }
 
     // --soild-fill-pattern
