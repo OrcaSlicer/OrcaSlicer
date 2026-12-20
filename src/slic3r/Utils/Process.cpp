@@ -1,7 +1,9 @@
 #include "Process.hpp"
 
 #include <cstdlib>
+#include <exception>
 #include <libslic3r/AppConfig.hpp>
+#include <libslic3r/Utils.hpp>
 
 #include "../GUI/GUI.hpp"
 // for file_wildcards()
@@ -40,7 +42,8 @@ enum class NewSlicerInstanceType {
 
 // Start a new Slicer process instance either in a Slicer mode or in a G-code mode.
 // Optionally load a 3MF, STL or a G-code on start.
-static void start_new_slicer_or_gcodeviewer(const NewSlicerInstanceType instance_type, const std::vector<wxString> paths_to_open, bool single_instance)
+static bool start_new_slicer_or_gcodeviewer(NewSlicerInstanceType instance_type, const std::vector<wxString>& paths_to_open,
+                                           bool single_instance, bool use_current_data_dir = false)
 {
 #ifdef _WIN32
 	wxString path;
@@ -50,6 +53,11 @@ static void start_new_slicer_or_gcodeviewer(const NewSlicerInstanceType instance
 	std::vector<const wchar_t*> args;
 	args.reserve(4);
 	args.emplace_back(path.wc_str());
+	const wxString profile = use_current_data_dir ? from_u8(data_dir()) : wxString{};
+	if (use_current_data_dir) {
+		args.emplace_back(L"--datadir");
+		args.emplace_back(profile.wc_str());
+	}
 	if (!paths_to_open.empty()) {
 		for (const auto& file : paths_to_open)
 			args.emplace_back(file);
@@ -60,8 +68,10 @@ static void start_new_slicer_or_gcodeviewer(const NewSlicerInstanceType instance
 	BOOST_LOG_TRIVIAL(info) << "Trying to spawn a new slicer \"" << into_u8(path) << "\"";
 	// Don't call with wxEXEC_HIDE_CONSOLE, OrcaSlicer in GUI mode would just show the splash screen. It would not open the main window though, it would
 	// just hang in the background.
-	if (wxExecute(const_cast<wchar_t**>(args.data()), wxEXEC_ASYNC) <= 0)
+	const bool started = wxExecute(const_cast<wchar_t**>(args.data()), wxEXEC_ASYNC) > 0;
+	if (!started)
 		BOOST_LOG_TRIVIAL(error) << "Failed to spawn a new slicer \"" << into_u8(path);
+	return started;
 #else 
 	// Own executable path.
 	boost::filesystem::path bin_path = into_path(wxStandardPaths::Get().GetExecutablePath());
@@ -74,19 +84,27 @@ static void start_new_slicer_or_gcodeviewer(const NewSlicerInstanceType instance
 		BOOST_LOG_TRIVIAL(info) << "Trying to spawn a new slicer \"" << bin_path.string() << "\"";
 		try {
             std::vector<std::string> args = { "-n", "-a", bundle_path.string()};
-            if (!paths_to_open.empty()) {
+            if (!use_current_data_dir) {
                 for (const auto& file : paths_to_open)
                     args.emplace_back(into_u8(file));
             }
             args.emplace_back("--args");
+            if (use_current_data_dir) {
+                args.emplace_back("--datadir");
+                args.emplace_back(data_dir());
+                for (const auto& link : paths_to_open)
+                    args.emplace_back(into_u8(link));
+            }
 			if (instance_type == NewSlicerInstanceType::GCodeViewer)
 				args.emplace_back("--gcodeviewer");
 			if (instance_type == NewSlicerInstanceType::Slicer && single_instance)
 				args.emplace_back("--single-instance");
 			boost::process::spawn(bin_path, args);
+			return true;
 		}
 		catch (const std::exception& ex) {
 			BOOST_LOG_TRIVIAL(error) << "Failed to spawn a new slicer \"" << bin_path.string() << "\": " << ex.what();
+			return false;
 		}
 	}
 #else // Linux or Unix
@@ -112,19 +130,25 @@ static void start_new_slicer_or_gcodeviewer(const NewSlicerInstanceType instance
 			my_path = (bin_path.parent_path() / ((instance_type == NewSlicerInstanceType::Slicer) ? "orca-slicer" : "bambu-gcodeviewer")).string();
 			args.emplace_back(my_path.c_str());
 		}
-		std::string to_open;
-		if (!paths_to_open.empty()) {
-			for (const auto& file : paths_to_open) {
-				to_open = into_u8(file);
-				args.emplace_back(to_open.c_str());
-			}
+		const std::string profile = use_current_data_dir ? data_dir() : std::string{};
+		if (use_current_data_dir) {
+			args.emplace_back("--datadir");
+			args.emplace_back(profile.c_str());
+		}
+		std::vector<std::string> paths;
+		paths.reserve(paths_to_open.size());
+		for (const auto& file : paths_to_open) {
+			paths.emplace_back(into_u8(file));
+			args.emplace_back(paths.back().c_str());
 		}
 		if (instance_type == NewSlicerInstanceType::Slicer && single_instance)
 			args.emplace_back("--single-instance");
 		args.emplace_back(nullptr);
 		BOOST_LOG_TRIVIAL(info) << "Trying to spawn a new slicer \"" << args[0] << "\"";
-		if (wxExecute(const_cast<char**>(args.data()), wxEXEC_ASYNC | wxEXEC_MAKE_GROUP_LEADER) <= 0)
+		const bool started = wxExecute(const_cast<char**>(args.data()), wxEXEC_ASYNC | wxEXEC_MAKE_GROUP_LEADER) > 0;
+		if (!started)
 			BOOST_LOG_TRIVIAL(error) << "Failed to spawn a new slicer \"" << args[0];
+		return started;
 	}
 #endif // Linux or Unix
 #endif // Win32
@@ -144,6 +168,12 @@ void start_new_slicer(const wxString *path_to_open, bool single_instance)
 void start_new_slicer(const std::vector<wxString>& files, bool single_instance)
 {
 	start_new_slicer_or_gcodeviewer(NewSlicerInstanceType::Slicer, files, single_instance);
+}
+
+bool start_new_slicer_for_plugin_link(const wxString& link)
+{
+    return start_new_slicer_or_gcodeviewer(NewSlicerInstanceType::Slicer, std::vector<wxString>{link},
+                                           /* single_instance */ false, /* use_current_data_dir */ true);
 }
 
 void start_new_gcodeviewer(const wxString *path_to_open)

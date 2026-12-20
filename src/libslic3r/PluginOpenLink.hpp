@@ -10,9 +10,11 @@ struct PluginOpenLink
 {
     std::string_view package;
     std::string_view request;
+    bool             new_window = false;
 };
 
 inline constexpr std::string_view plugin_open_link_prefix = "orcaslicer://open-plugin/";
+inline constexpr std::string_view plugin_open_new_window_suffix = "&window=new";
 
 inline std::optional<PluginOpenLink> parse_plugin_open_link(std::string_view url)
 {
@@ -24,7 +26,12 @@ inline std::optional<PluginOpenLink> parse_plugin_open_link(std::string_view url
     if (split == std::string_view::npos)
         return std::nullopt;
 
-    const PluginOpenLink link{url.substr(0, split), url.substr(split + separator.size())};
+    const bool new_window = url.size() >= plugin_open_new_window_suffix.size() &&
+        url.substr(url.size() - plugin_open_new_window_suffix.size()) == plugin_open_new_window_suffix;
+    if (new_window)
+        url.remove_suffix(plugin_open_new_window_suffix.size());
+
+    const PluginOpenLink link{url.substr(0, split), url.substr(split + separator.size()), new_window};
     const auto alnum = [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
     };
