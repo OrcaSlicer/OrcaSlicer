@@ -743,7 +743,7 @@ TEST_CASE("Every line of a wave lies beside what was printed before it", "[Bridg
 
 TEST_CASE("The bridge pattern depends on whether a bridge is held from both sides", "[Bridge]")
 {
-    const auto [shape, pattern, cantilever, supports, waves] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
+    const auto [shape, pattern, cantilever_pattern, supports, waves] = GENERATE(table<const char *, const char *, const char *, bool, bool>({
         { "frame",             "auto",        "rectilinear", false, false },
         { "cantilever",        "auto",        "rectilinear", false, true },
         // A hole in the middle, whose walls hang in the air.
@@ -759,10 +759,10 @@ TEST_CASE("The bridge pattern depends on whether a bridge is held from both side
         { "cantilever",        "rectilinear", "same",        false, false },
         { "cantilever",        "wave",        "same",        false, true },
     }));
-    CAPTURE(shape, pattern, cantilever, supports);
+    CAPTURE(shape, pattern, cantilever_pattern, supports);
 
     DynamicPrintConfig config;
-    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "cantilever_bridge_pattern", cantilever }, { "enable_support", supports } });
+    config.set_deserialize_strict({ { "bridge_pattern", pattern }, { "cantilever_bridge_pattern", cantilever_pattern }, { "enable_support", supports } });
     Print print;
     Model model;
     if (std::string(shape) == "cantilever")
