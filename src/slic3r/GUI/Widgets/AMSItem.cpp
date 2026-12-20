@@ -487,7 +487,7 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
     wxSize    size = GetSize();
     wxPaintDC dc(this);
 
-    auto colour = StateColor::darkModeColorFor(AMS_CONTROL_GRAY700);
+    auto colour = StateColor::darkModeColorFor(wxColour("#363636")); // ORCA
     if (!wxWindow::IsEnabled()) { colour = StateColor::darkModeColorFor(AMS_CONTROL_GRAY500); }
 
     auto pot = wxPoint((size.x - m_bitmap_selected.GetBmpSize().x) / 2, (size.y - m_bitmap_selected.GetBmpSize().y) / 2);
@@ -3188,7 +3188,7 @@ void AmsItem::create(wxWindow *parent)
 {
     Freeze();
     if (is_rack_ams_model(m_ams_model)) {
-        // Rack AMS (H3C AMS-3H / AMS-B): all slots in two staggered rows (see rack_ams_slot_rows).
+        // Rack AMS (H3C AMS-3H / AMS-3P): all slots in two staggered rows (see rack_ams_slot_rows).
         // canindex and the RFID refresh index are the slot id, so selection and load/unload keep using it.
         sizer_item = new wxBoxSizer(wxVERTICAL);
         sizer_can  = new wxBoxSizer(wxVERTICAL);

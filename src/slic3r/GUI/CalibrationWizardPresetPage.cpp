@@ -70,8 +70,6 @@ namespace Slic3r { namespace GUI {
 static int PA_LINE = 0;
 static int PA_PATTERN = 1;
 
-// rack AMS (ZMULTI_A/B) units have 9 slots: the slot lists hold that many and hide what a unit lacks
-#define CALI_MAX_SLOT_NUM 9
 // the auto PA templates have 4 objects per extruder; slots past them take a free one (get_index_by_tray_id)
 #define CALI_TEMPLATE_SLOT_NUM 4
 
@@ -987,43 +985,65 @@ void CalibrationPresetPage::create_filament_list_panel(wxWindow* parent)
     m_multi_ams_panel = new wxPanel(parent);
     panel_sizer->Add(m_multi_ams_panel);
 
-    auto filament_fgSizer = new wxFlexGridSizer(0, 2, FromDIP(10), CALIBRATION_FGSIZER_HGAP);
-    for (int i = 0; i < CALI_MAX_SLOT_NUM; i++) {
-        auto filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
-        wxRadioButton* radio_btn = new wxRadioButton(m_filament_list_panel, wxID_ANY, "");
-        CheckBox* check_box = new CheckBox(m_filament_list_panel);
-        check_box->SetBackgroundColour(*wxWHITE);
-        FilamentComboBox* fcb = new FilamentComboBox(m_filament_list_panel, i < CALI_TEMPLATE_SLOT_NUM ? i : -1);
-        fcb->SetRadioBox(radio_btn);
-        fcb->SetCheckBox(check_box);
-        fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
-        filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
-        filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
-        filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
-        filament_fgSizer->Add(filament_comboBox_sizer, 0);
-
-        fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
-
-        radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent& evt) {
-            wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-            event.SetEventObject(this);
-            wxPostEvent(this, event);
-            });
-        check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& evt) {
-            wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-            event.SetEventObject(this);
-            wxPostEvent(this, event);
-            evt.Skip();
-            });
-        m_filament_comboBox_list.push_back(fcb);
-
+    // the slot rows start at 4; a unit with more slots adds rows when it is selected (ensure_filament_combobox_rows)
+    m_filament_fgSizer = new wxFlexGridSizer(0, 2, FromDIP(10), CALIBRATION_FGSIZER_HGAP);
+    for (int i = 0; i < CALI_TEMPLATE_SLOT_NUM; i++) {
+        FilamentComboBox* fcb = add_filament_combobox_row(m_filament_list_panel, m_filament_fgSizer, m_filament_comboBox_list, 0);
         if (i == 0)
-            radio_btn->SetValue(true);
+            fcb->GetRadioBox()->SetValue(true);
     }
-    panel_sizer->Add(filament_fgSizer, 0);
+    panel_sizer->Add(m_filament_fgSizer, 0);
 
     parent->SetSizer(panel_sizer);
     panel_sizer->Fit(parent);
+}
+
+FilamentComboBox* CalibrationPresetPage::add_filament_combobox_row(wxWindow* row_parent, wxSizer* rows_sizer, FilamentComboBoxList& list, int model_index_base)
+{
+    const int      row                     = (int) list.size();
+    auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
+    wxRadioButton* radio_btn               = new wxRadioButton(row_parent, wxID_ANY, "");
+    CheckBox*      check_box               = new CheckBox(row_parent);
+    check_box->SetBackgroundColour(*wxWHITE);
+    FilamentComboBox* fcb = new FilamentComboBox(row_parent, row < CALI_TEMPLATE_SLOT_NUM ? model_index_base + row : -1);
+    fcb->SetRadioBox(radio_btn);
+    fcb->SetCheckBox(check_box);
+    fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
+    filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
+    filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
+    filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
+    rows_sizer->Add(filament_comboBox_sizer, 0);
+
+    fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
+
+    radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent& evt) {
+        wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
+        event.SetEventObject(this);
+        wxPostEvent(this, event);
+        });
+    check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent& evt) {
+        wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
+        event.SetEventObject(this);
+        wxPostEvent(this, event);
+        evt.Skip();
+        });
+    list.push_back(fcb);
+    return fcb;
+}
+
+void CalibrationPresetPage::ensure_filament_combobox_rows(wxWindow* row_parent, wxSizer* rows_sizer, FilamentComboBoxList& list, int model_index_base, int slot_count)
+{
+    if (!row_parent || !rows_sizer || (int) list.size() >= slot_count)
+        return;
+
+    while ((int) list.size() < slot_count) {
+        FilamentComboBox* fcb = add_filament_combobox_row(row_parent, rows_sizer, list, model_index_base);
+        fcb->update_from_preset();
+        fcb->set_select_mode(m_cali_filament_mode);
+    }
+    wxGetApp().UpdateDarkUIWin(row_parent);
+    if (row_parent->GetSizer())
+        row_parent->GetSizer()->Fit(row_parent);
 }
 
 float CalibrationPresetPage::get_nozzle_diameter(int extruder_id) const
@@ -1199,37 +1219,10 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
         // 2. AMS item
         m_main_ams_items_sizer = new wxBoxSizer(wxVERTICAL);
-        for (int i = 0; i < CALI_MAX_SLOT_NUM; i++) { // 4 slots, 9 for a rack AMS
-            auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
-            wxRadioButton *radio_btn               = new wxRadioButton(m_multi_exutrder_filament_list_panel, wxID_ANY, "");
-            CheckBox *     check_box               = new CheckBox(m_multi_exutrder_filament_list_panel);
-            check_box->SetBackgroundColour(*wxWHITE);
-            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i < CALI_TEMPLATE_SLOT_NUM ? i + 4 : -1);
-            fcb->SetRadioBox(radio_btn);
-            fcb->SetCheckBox(check_box);
-            fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
-            filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
-            filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
-            filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
-            m_main_ams_items_sizer->Add(filament_comboBox_sizer, 0);
-
-            fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
-            m_main_filament_comboBox_list.emplace_back(fcb);
-
-            radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-            });
-            check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-                evt.Skip();
-            });
-
+        for (int i = 0; i < CALI_TEMPLATE_SLOT_NUM; i++) {
+            FilamentComboBox *fcb = add_filament_combobox_row(m_multi_exutrder_filament_list_panel, m_main_ams_items_sizer, m_main_filament_comboBox_list, CALI_TEMPLATE_SLOT_NUM);
             if (i == 0)
-                radio_btn->SetValue(true);
+                fcb->GetRadioBox()->SetValue(true);
         }
 
         m_main_sizer->Add(m_main_ams_items_sizer, 1, wxEXPAND | wxALL, 10);
@@ -1243,34 +1236,8 @@ void CalibrationPresetPage::create_multi_extruder_filament_list_panel(wxWindow *
 
         // 2. AMS item
         m_deputy_ams_items_sizer = new wxBoxSizer(wxVERTICAL);
-        for (int i = 0; i < CALI_MAX_SLOT_NUM; ++i) {  // 4 slots, 9 for a rack AMS
-            auto           filament_comboBox_sizer = new wxBoxSizer(wxHORIZONTAL);
-            wxRadioButton *radio_btn               = new wxRadioButton(m_multi_exutrder_filament_list_panel, wxID_ANY, "");
-            CheckBox *     check_box               = new CheckBox(m_multi_exutrder_filament_list_panel);
-            check_box->SetBackgroundColour(*wxWHITE);
-            FilamentComboBox *fcb = new FilamentComboBox(m_multi_exutrder_filament_list_panel, i < CALI_TEMPLATE_SLOT_NUM ? i : -1);
-            fcb->SetRadioBox(radio_btn);
-            fcb->SetCheckBox(check_box);
-            fcb->set_select_mode(CalibrationFilamentMode::CALI_MODEL_SINGLE);
-            filament_comboBox_sizer->Add(radio_btn, 0, wxALIGN_CENTER);
-            filament_comboBox_sizer->Add(check_box, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
-            filament_comboBox_sizer->Add(fcb, 0, wxALIGN_CENTER);
-            m_deputy_ams_items_sizer->Add(filament_comboBox_sizer, 0);
-
-            fcb->Bind(EVT_CALI_TRAY_CHANGED, &CalibrationPresetPage::on_select_tray, this);
-            m_deputy_filament_comboBox_list.emplace_back(fcb);
-
-            radio_btn->Bind(wxEVT_RADIOBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-            });
-            check_box->Bind(wxEVT_TOGGLEBUTTON, [this](wxCommandEvent &evt) {
-                wxCommandEvent event(EVT_CALI_TRAY_CHANGED);
-                event.SetEventObject(this);
-                wxPostEvent(this, event);
-                evt.Skip();
-            });
+        for (int i = 0; i < CALI_TEMPLATE_SLOT_NUM; ++i) {
+            add_filament_combobox_row(m_multi_exutrder_filament_list_panel, m_deputy_ams_items_sizer, m_deputy_filament_comboBox_list, 0);
         }
 
         m_deputy_sizer->Add(m_deputy_ams_items_sizer, 1, wxEXPAND | wxALL, 10);
@@ -2759,7 +2726,7 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
     // main/deputy or an extra virtual slot (e.g. H3C 247..253)
     const bool is_vt_id = curr_obj ? curr_obj->is_vt_slot_id(ams_id) : devPrinterUtil::IsVirtualSlot(ams_id);
 
-    // slot count from the unit, as Bambu Studio update_slots_panel (9 for a rack AMS)
+    // slot count from the unit, as Bambu Studio update_slots_panel
     int item_size = 4;
     if (auto ams_item = (curr_obj && !is_vt_id) ? curr_obj->GetFilaSystem()->GetAmsById(ams_id) : nullptr) {
         item_size = ams_item->GetSlotCount();
@@ -2771,6 +2738,12 @@ void CalibrationPresetPage::update_multi_extruder_filament_combobox(const std::s
     if (ams_id_int >= 128 && ams_id_int < 153) {  // N3S
         item_size = 1;
     }
+
+    // one row per slot the unit reports
+    if (nozzle_id == 0)
+        ensure_filament_combobox_rows(m_multi_exutrder_filament_list_panel, m_main_ams_items_sizer, m_main_filament_comboBox_list, CALI_TEMPLATE_SLOT_NUM, item_size);
+    else
+        ensure_filament_combobox_rows(m_multi_exutrder_filament_list_panel, m_deputy_ams_items_sizer, m_deputy_filament_comboBox_list, 0, item_size);
 
     const int slot_num = (int) (nozzle_id == 0 ? m_main_filament_comboBox_list.size() : m_deputy_filament_comboBox_list.size());
     for (int i = 0; i < slot_num; i++) {
@@ -2855,7 +2828,7 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
     // main/deputy or an extra virtual slot (e.g. H3C 247..253)
     const bool is_vt_id = curr_obj ? curr_obj->is_vt_slot_id(ams_id) : devPrinterUtil::IsVirtualSlot(ams_id);
 
-    // slot count from the unit, as Bambu Studio update_slots_panel (9 for a rack AMS)
+    // slot count from the unit, as Bambu Studio update_slots_panel
     int item_size = 4;
     if (auto ams_item = (curr_obj && !is_vt_id) ? curr_obj->GetFilaSystem()->GetAmsById(ams_id) : nullptr) {
         item_size = ams_item->GetSlotCount();
@@ -2867,6 +2840,9 @@ void CalibrationPresetPage::update_filament_combobox(std::string ams_id)
     if (ams_id_int >= 128 && ams_id_int < 153) { // N3S
         item_size = 1;
     }
+
+    // one row per slot the unit reports
+    ensure_filament_combobox_rows(m_filament_list_panel, m_filament_fgSizer, m_filament_comboBox_list, 0, item_size);
 
     for (int i = 0; i < (int) m_filament_comboBox_list.size(); i++) {
         if (i < item_size)

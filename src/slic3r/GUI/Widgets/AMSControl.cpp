@@ -210,7 +210,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     if (wxGetApp().app_config->get("language") == "pt_BR") m_button_extruder_feed->SetLabel("Load");
 
     m_button_extruder_back = new Button(m_panel_option_right, _L("Unload"));
-    m_button_auto_refill->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    m_button_extruder_back->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
     m_button_extruder_back->EnableTooltipEvenDisabled();
 
     if (wxGetApp().app_config->get("language") == "de_DE") m_button_extruder_back->SetFont(Label::Body_9);
@@ -227,7 +227,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
 
     //m_sizer_option_right->Add(0, 0, 1, wxEXPAND, 0);
     m_sizer_option_right->Add(m_button_extruder_back, 0, wxLEFT, FromDIP(0));
-    m_sizer_option_right->Add(m_button_extruder_feed, 0, wxLEFT, FromDIP(20));
+    m_sizer_option_right->Add(m_button_extruder_feed, 0, wxLEFT, FromDIP(10));
 
     m_panel_option_left->Layout();
     m_panel_option_right->Layout();
@@ -796,36 +796,34 @@ void AMSControl::CreateAmsSingleNozzle(const std::string &series_name, const std
         single_info.clear();
     }
 
+    // Add the external spools only if the printer provides them.
     std::string preferred_ext_id;
-    // Add external spools only if the printer provides one.
-    if (!m_ext_info.empty()) {
-        if (m_ext_info.size() > 1) {
-            // Extra external spool holders (e.g. H3C virtual slots 247..255): list every external slot,
-            // two per page on the right panel, as Bambu Studio's CreateAmsSingleNozzle does.
-            for (const auto &info : m_ext_info) {
-                single_info.push_back(info);
-                m_item_ids[MAIN_EXTRUDER_ID].push_back(info.ams_id);
-                if (preferred_ext_id.empty() && !info.cans.empty() && !info.cans[0].material_name.empty()) {
-                    preferred_ext_id = info.ams_id; // first loaded external slot
-                }
-                if (single_info.size() == MAX_AMS_NUM_IN_PANEL) {
-                    pair_id.push_back(std::make_pair(single_info[0].ams_id, single_info[1].ams_id));
-                    AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
-                    AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
-                    single_info.clear();
-                }
+    if (m_ext_info.size() > 1) {
+        // Extra external spool holders (e.g. H3C virtual slots 247..255): list every external slot,
+        // two per page on the right panel, as Bambu Studio's CreateAmsSingleNozzle does.
+        for (const auto &info : m_ext_info) {
+            single_info.push_back(info);
+            m_item_ids[MAIN_EXTRUDER_ID].push_back(info.ams_id);
+            if (preferred_ext_id.empty() && !info.cans.empty() && !info.cans[0].material_name.empty()) {
+                preferred_ext_id = info.ams_id; // first loaded external slot
             }
-            if (single_info.size() > 0) {
+            if (single_info.size() == MAX_AMS_NUM_IN_PANEL) {
+                pair_id.push_back(std::make_pair(single_info[0].ams_id, single_info[1].ams_id));
                 AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
                 AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
                 single_info.clear();
             }
         }
-        else {
-            single_info.push_back(m_ext_info[0]);
-            m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
+        if (single_info.size() > 0) {
             AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
+            AddAmsPreview(single_info, AMSPanelPos::RIGHT_PANEL);
+            single_info.clear();
         }
+    }
+    else if (!m_ext_info.empty()) {
+        single_info.push_back(m_ext_info[0]);
+        m_item_ids[MAIN_EXTRUDER_ID].push_back(single_info[0].ams_id);
+        AddAms(single_info, series_name, printer_type, AMSPanelPos::RIGHT_PANEL);
     }
     auto left_init_mode = findFirstMode(AMSPanelPos::LEFT_PANEL);
     auto right_init_mode = findFirstMode(AMSPanelPos::RIGHT_PANEL);
@@ -1259,7 +1257,7 @@ void AMSControl::createAmsPanel(wxSimplebook *parent, int &idx, std::vector<AMSi
             else{
                 auto ext_image = new AMSExtImage(book_panel, pos, m_total_ext_count, false);
                 book_sizer->Add(ams1, 0, wxLEFT, FromDIP(30));
-                book_sizer->Add(ext_image, 0, wxEXPAND | wxLEFT, FromDIP(30));
+                book_sizer->Add(ext_image, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(30));
                 ext_image->setTotalExtNum(series_name, printer_type, total_ext_num);
                 m_ext_image_list[infos[0].ams_id] = ext_image;
             }

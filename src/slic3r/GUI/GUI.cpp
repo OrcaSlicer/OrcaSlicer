@@ -35,6 +35,7 @@
 
 #include <wx/filename.h>
 #include <wx/filesys.h>
+#include <wx/weakref.h>
 
 #if __APPLE__
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -297,8 +298,12 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 
 void show_error(wxWindow* parent, const wxString& message, bool has_code_excerpts)
 {
-    wxGetApp().CallAfter([=] {
-        ErrorDialog msg(parent, message, has_code_excerpts);
+    wxWeakRef<wxWindow> weak_parent(parent);
+    const bool has_parent = parent != nullptr;
+    wxGetApp().CallAfter([weak_parent, has_parent, message, has_code_excerpts] {
+        if (has_parent && !weak_parent)
+            return;
+        ErrorDialog msg(weak_parent.get(), message, has_code_excerpts);
         msg.ShowModal();
     });
 }
@@ -362,6 +367,7 @@ static void add_config_substitutions(const ConfigSubstitutions& conf_substitutio
 			bool is_infill = def->opt_key == "top_surface_pattern"	   ||
 							 def->opt_key == "bottom_surface_pattern" ||
 							 def->opt_key == "internal_solid_infill_pattern" ||
+							 def->opt_key == "bridge_pattern" ||
 							 def->opt_key == "support_base_pattern" ||
 							 def->opt_key == "support_interface_pattern" ||
 							 def->opt_key == "ironing_pattern" ||

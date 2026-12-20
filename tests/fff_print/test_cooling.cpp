@@ -57,7 +57,7 @@ TEST_CASE("Cooling consumes the support interface fan markers while the fan is h
         { "cooling",                             true },
         { "close_fan_the_first_x_layers",        5 },
     });
-    REQUIRE(gcode.find(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role) + ExtrusionEntity::role_to_string(erSupportMaterialInterface)) !=
+    REQUIRE(gcode.find(GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false) + ExtrusionEntity::role_to_string(erSupportMaterialInterface)) !=
             std::string::npos);
     CHECK(gcode.find(";_SUPP_INTERFACE_FAN") == std::string::npos);
 }

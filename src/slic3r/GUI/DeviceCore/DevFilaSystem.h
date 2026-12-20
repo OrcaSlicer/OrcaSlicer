@@ -225,8 +225,11 @@ public:
     // AMS-Lite-mixed for N9 (A2L)
     bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
 
-    // rack AMS (H3C AMS-3H / AMS-B)
+    // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
+
+    // the rack's own AMS: a rack AMS whose "info" reports extruder 0xE with no filament switch installed
+    bool  IsRackConnected() const { return m_rack_connected; }
 
     // slots
     int   GetSlotCount() const;
@@ -273,7 +276,7 @@ public:
 
     bool AmsIsDrying();
 
-    // H3C_DATA_LAYER: per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
+    // per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
     struct DevAmsZone
     {
         int zone_id = -1;
@@ -307,6 +310,7 @@ private:
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
     bool          m_exist = false;
+    bool          m_rack_connected = false; // see IsRackConnected()
 
     // slots and trays
     std::map<std::string, DevAmsTray*> m_trays;//id -> DevAmsTray*
@@ -325,7 +329,7 @@ private:
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
 
-    std::map<int, DevAmsZone> m_zones; // H3C_DATA_LAYER
+    std::map<int, DevAmsZone> m_zones;
 };
 
 /**
