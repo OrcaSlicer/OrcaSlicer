@@ -360,8 +360,10 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
     assert(params.use_arachne);
     assert(this->print_config != nullptr && this->print_object_config != nullptr);
 
-    // Only a solid surface is worth the variable width walls; a sparse one falls back to plain loops.
-    if (params.density <= 0.9999f || params.dont_adjust) {
+    // Only a solid surface is worth the variable width walls; a sparse one falls back to plain loops. A bridge gets them at
+    // any density, as gaps between its loops would be holes in it.
+    const bool bridge = is_bridge(params.extrusion_role);
+    if (!bridge && (params.density <= 0.9999f || params.dont_adjust)) {
         Polylines polylines;
         this->_fill_surface_single(params, thickness_layers, direction, expolygon, polylines);
         append(thick_polylines_out, to_thick_polylines(std::move(polylines), scaled<coord_t>(this->spacing)));
@@ -370,7 +372,8 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
 
     // no rotation is supported for this infill pattern
     coord_t min_spacing = scaled<coord_t>(this->spacing);
-    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height);
+    const double density = bridge ? params.density : 1.;
+    std::vector<Arachne::VariableWidthLines> walls_by_inset = concentric_walls(expolygon, min_spacing, *this->print_config, params.layer_height, density);
 
     // Open walls are the thin features Arachne fits between the closed ones. They cannot join a
     // spiral, so they go out as they are; leaving them behind is what would put the gaps back.
@@ -424,7 +427,7 @@ void FillSpiralInset::_fill_surface_single(const FillParams& params,
             descend(int(i));
 
     ThickPolylines spirals =
-        generate_spiral_insets<Arachne::ExtrusionLine, ThickPolyline>(params, ordered, outlines, min_spacing, expolygon);
+        generate_spiral_insets<Arachne::ExtrusionLine, ThickPolyline>(params, ordered, outlines, coord_t(min_spacing / density), expolygon);
     if (spirals.empty()) {
         append(thick_polylines_out, std::move(open_walls));
         return;
