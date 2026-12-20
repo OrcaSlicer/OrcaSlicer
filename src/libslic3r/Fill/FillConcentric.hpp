@@ -56,8 +56,9 @@ private:
 // Orca: the outline concentric loops step in from, squared and without notches, and their spacing fitted to it (docs/HLSD/concentric-fill.md).
 ExPolygons concentric_outline(const ExPolygons &surface, coord_t width);
 coord_t    concentric_spacing(const ExPolygons &outline, coord_t spacing);
-// Orca: the loops of a solid surface by inset, Arachne's where no others fit it better.
-std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height);
+// Orca: the loops of a solid surface by inset, Arachne's where no others fit it better. The density sets how far apart they
+// are, not how wide.
+std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height, double density = 1.);
 
 } // namespace Slic3r
 
