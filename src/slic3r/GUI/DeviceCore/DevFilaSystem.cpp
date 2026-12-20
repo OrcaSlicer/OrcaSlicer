@@ -147,7 +147,7 @@ DevAms::DevAms(const std::string& ams_id, int nozzle_id, int type)
     m_ams_id = ams_id;
     m_ext_id = nozzle_id;
     m_ams_type = (AmsType)type;
-    assert(EXT_SPOOL < type && m_ams_type <= DevAmsType::ZMULTI_B);
+    assert(EXT_SPOOL < type && m_ams_type <= ZMULTI_B);
 }
 
 DevAms::~DevAms()
@@ -169,13 +169,11 @@ static std::unordered_map<int, wxString> s_ams_display_formats = {
     {DevAms::N3F,      "AMS 2 PRO-%d"},
     {DevAms::N3S,      "AMS HT-%d"},
     {DevAms::ZMULTI_A, "AMS-3H"},
-    {DevAms::ZMULTI_B, "AMS-B"}
+    {DevAms::ZMULTI_B, "AMS-3P"}
 };
 
 wxString DevAms::GetDisplayName() const
 {
-    if (m_ams_type == DevAmsType::ZMULTI_A || m_ams_type == DevAmsType::ZMULTI_B)
-        return wxString::Format("AMS 3H-%d", m_ams_type == DevAmsType::ZMULTI_A ? 1 : 2);
     if (!m_display_name.empty())
     {
         return wxString::FromUTF8(m_display_name);
@@ -212,30 +210,13 @@ wxString DevAms::GetDisplayName() const
     }
 
     if (!ams_display_format.Contains("%")) {
-        return ams_display_format; // e.g. "AMS-3H" / "AMS-B" carry no index
+        return ams_display_format; // e.g. "AMS-3H" / "AMS-3P" carry no index
     }
     return wxString::Format(ams_display_format, loc);
 }
 
-// Firmware tray-presence bits differ from legacy AMS command addresses.
-int DevAms::GetTrayBitIndex(int slot_id) const
-{
-    if (slot_id < 0 || slot_id >= GetSlotCount())
-        return -1;
-    const int ams_id = std::stoi(m_ams_id);
-    switch (m_ams_type) {
-    case DevAmsType::ZMULTI_A: return 28 + slot_id;
-    case DevAmsType::ZMULTI_B: return 37 + slot_id;
-    case N3S: return 16 + ams_id - 128;
-    case AMS_LITE_MIXED: return 24 + slot_id;
-    default: return ams_id * 4 + slot_id;
-    }
-}
-
 int DevAms::GetSlotCount() const
 {
-    if (m_ams_type == DevAmsType::ZMULTI_A || m_ams_type == DevAmsType::ZMULTI_B)
-        return 9;
     // GetAmsType() maps AMS_LITE_MIXED -> AMS_LITE, so N9 reports 4 slots like AMS-Lite.
     auto ams_type = GetAmsType();
     if (ams_type == AMS || ams_type == AMS_LITE || ams_type == N3F)
@@ -254,6 +235,43 @@ int DevAms::GetSlotCount() const
     }
 
     return 1;
+}
+
+int DevAms::GetTrayId(int slot_id) const
+{
+    int ams_id = 0;
+    try
+    {
+        ams_id = std::stoi(m_ams_id);
+    }
+    catch (const std::exception& e)
+    {
+        BOOST_LOG_TRIVIAL(error) << "invalid ams_id " << m_ams_id << ", error: " << e.what();
+        return -1;
+    }
+
+    if (m_ams_type == AMS || m_ams_type == AMS_LITE || m_ams_type == N3F)
+    {
+        return ams_id * 4 + slot_id;
+    }
+    else if (m_ams_type == N3S)
+    {
+        return 16 + (ams_id - 128) + slot_id;
+    }
+    else if (m_ams_type == AMS_LITE_MIXED)
+    {
+        return AMS_LITE_MIXED_TRAY_INDEX_OFFSET + slot_id;
+    }
+    else if (m_ams_type == ZMULTI_A)
+    {
+        return 28 + slot_id;
+    }
+    else if (m_ams_type == ZMULTI_B)
+    {
+        return 37 + slot_id;
+    }
+
+    return -1;
 }
 
 DevAmsTray* DevAms::GetTray(const std::string& tray_id) const
@@ -393,8 +411,10 @@ std::map<int, DevAmsSlotId> DevFilaSystem::GetTrayIndexMap()
                         tray_index = ams_id_int;
                     } else if(ams_item->GetAmsType() == DevAms::AMS_LITE && ams_item->IsAmsLiteMixed()) {
                         tray_index = 24 + slot_id_int;
-                    } else if (ams_item->GetAmsType() == DevAmsType::ZMULTI_A || ams_item->GetAmsType() == DevAmsType::ZMULTI_B) {
-                        tray_index = ams_item->GetTrayBitIndex(slot_id_int);
+                    } else if (ams_item->GetAmsType() == DevAms::ZMULTI_A) {
+                        tray_index = 28 + slot_id_int;
+                    } else if (ams_item->GetAmsType() == DevAms::ZMULTI_B) {
+                        tray_index = 37 + slot_id_int;
                     } else {
                         tray_index = (ams_id_int * 4 + slot_id_int);
                     }
@@ -558,7 +578,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             // while switch-aware code reads the binding set instead.
                             extuder_id = MAIN_EXTRUDER_ID;
                         } else if (extuder_id == 0xE && (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
-                            // Rack AMS (H3C AMS-3H / AMS-B) reports extruder 0xE; Bambu Studio binds it to the
+                            // Rack AMS (H3C AMS-3H / AMS-3P) reports extruder 0xE; Bambu Studio binds it to the
                             // main extruder, so it is kept instead of being dropped as uninitialized below.
                             binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
@@ -625,11 +645,13 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                         {
                             int ams_id_int = atoi(ams_id.c_str());
 
-                            if (type_id == DevAmsType::ZMULTI_A || type_id == DevAmsType::ZMULTI_B) {
-                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, type_id == DevAmsType::ZMULTI_A ? 13 : 14);
-                            }
-                            else if (type_id < 4)
+                            if (type_id < 4)
                             {
+                            else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
+                            {
+                                // Rack AMS: AMS-3H exist flag at bit 13, AMS-3P at bit 14 (Bambu Studio DevAms::IsExist).
+                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, type_id == DevAms::ZMULTI_A ? 13 : 14);
+                            }
                                 curr_ams->m_exist = (obj->ams_exist_bits & (1LL << ams_id_int)) != 0 ? true : false;
                             }
                             else if (type_id == DevAms::AMS_LITE_MIXED)
@@ -915,8 +937,25 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                                     ams_id_int = atoi(ams_id.c_str());
                                     tray_id_int = atoi(curr_tray->id.c_str());
 
-                                    curr_tray->is_exists = DevUtil::get_flag_bits(
-                                        obj->tray_exist_bits, curr_ams->GetTrayBitIndex(tray_id_int));
+                                    if (type_id < 4)
+                                    {
+                                        curr_tray->is_exists = (obj->tray_exist_bits & (1LL << (ams_id_int * 4 + tray_id_int))) != 0 ? true : false;
+                                    }
+                                    else if (type_id == DevAms::AMS_LITE_MIXED)
+                                    {
+                                        // Mixed AMS-Lite (A2L / N9) trays occupy tray-exist bits 24..27.
+                                        curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int);
+                                    }
+                                    else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
+                                    {
+                                        // Rack AMS: bit 28+slot (AMS-3H) / 37+slot (AMS-3P), Bambu Studio DevAms::GetTrayId.
+                                        curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, curr_ams->GetTrayId(tray_id_int));
+                                    }
+                                    else
+                                    {
+                                        curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, 16 + (ams_id_int - 128));
+                                    }
+
                                 }
                             }
                             catch (...)

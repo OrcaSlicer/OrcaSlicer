@@ -225,12 +225,13 @@ public:
     // AMS-Lite-mixed for N9 (A2L)
     bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
 
-    // rack AMS (H3C AMS-3H / AMS-B)
+    // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
 
     // slots
     int   GetSlotCount() const;
-    int   GetTrayBitIndex(int slot_id) const;
+    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
+    int   GetTrayId(int slot_id) const;
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 

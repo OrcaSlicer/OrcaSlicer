@@ -6311,7 +6311,7 @@ std::map<int, DynamicPrintConfig> Sidebar::build_filament_ams_list(MachineObject
             int  slot_id = std::stoi(tray.first);
             const int tray_index = ams.second->GetAmsType() == DevAmsType::ZMULTI_A ||
                                    ams.second->GetAmsType() == DevAmsType::ZMULTI_B
-                                       ? ams.second->GetTrayBitIndex(slot_id) : ams_id * 4 + slot_id;
+                                       ? ams.second->GetTrayId(slot_id) : ams_id * 4 + slot_id;
             filament_ams_list.emplace(extruder + tray_index,
                                       build_tray_config(*tray.second, get_ams_name(ams_id, slot_id), std::to_string(ams_id), std::to_string(slot_id)));
         }

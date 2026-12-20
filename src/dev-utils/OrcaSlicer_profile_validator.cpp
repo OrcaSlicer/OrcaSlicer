@@ -299,13 +299,14 @@ bool select_default_process(PresetBundle &bundle, const std::string &name)
 
 // Select the printer's OWN default process + filament (as the app does on a printer change) so we
 // slice with settings the printer actually ships, not the generic "Default Setting" that stays
-// selected because it is compatible with every printer.
-void select_printer_default_presets(PresetBundle &bundle)
+// selected because it is compatible with every printer. Returns false when the printer names a default process
+// that cannot be selected.
+bool select_printer_default_presets(PresetBundle &bundle)
 {
     const Preset &printer_preset = bundle.printers.get_selected_preset();
     const std::string def_print = printer_preset.config.opt_string("default_print_profile");
-    if (!def_print.empty())
-        bundle.prints.select_preset_by_name(def_print, /*force=*/true);
+    if (!def_print.empty() && !select_default_process(bundle, def_print))
+        return false;
     if (const auto *def_fil = printer_preset.config.option<ConfigOptionStrings>("default_filament_profile");
         def_fil != nullptr && !def_fil->values.empty())
         bundle.filaments.select_preset_by_name(def_fil->values.front(), /*force=*/true);
@@ -320,6 +321,7 @@ void select_printer_default_presets(PresetBundle &bundle)
     // re-resolves it to "Generic TPU @System", and its alias then pins every later printer to that
     // vendor's own "Generic TPU @..." - which the BBL dual-nozzle profiles rightly refuse to group.
     bundle.filament_presets.assign(1, bundle.filaments.get_selected_preset_name());
+    return true;
 }
 
 // The vendor/printer currently being sliced, stamped onto every engine log record by the sink below so
@@ -755,7 +757,13 @@ int slice_all_printers(const std::string &vendor, const std::string &outdir, boo
             continue;
         }
 
-        select_printer_default_presets(bundle);          // slice with the printer's shipped process/filament
+        if (!select_printer_default_presets(bundle)) { // slice with the printer's shipped process/filament
+            BOOST_LOG_TRIVIAL(error) << "Printer \"" << printer << "\" names default process \""
+                                     << bundle.printers.get_selected_preset().config.opt_string("default_print_profile")
+                                     << "\", which could not be selected";
+            ++failures;
+            continue;
+        }
         bundle.update_multi_material_filament_presets();  // size filament_presets to nozzle count
         bundle.update_compatible(PresetSelectCompatibleType::Always);
 

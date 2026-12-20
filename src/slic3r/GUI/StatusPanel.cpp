@@ -3958,7 +3958,7 @@ void StatusPanel::update_ams(MachineObject *obj)
             for (auto tray_it = ams_it->second->GetTrays().begin(); tray_it != ams_it->second->GetTrays().end(); tray_it++) {
                 std::string tray_id     = tray_it->first;
                 int         tray_id_int = atoi(tray_id.c_str());
-                if (DevUtil::get_flag_bits(obj->tray_reading_bits, ams_it->second->GetTrayBitIndex(tray_id_int)))
+                if (DevUtil::get_flag_bits(obj->tray_reading_bits, ams_it->second->GetTrayId(tray_id_int)))
                     m_ams_control->PlayRridLoading(ams_id, tray_id);
                 else
                     m_ams_control->StopRridLoading(ams_id, tray_id);

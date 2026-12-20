@@ -103,8 +103,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     this->humidity_raw = ams->GetHumidityPercent();
     this->left_dray_time = ams->GetLeftDryTime();
     this->current_temperature = ams->GetCurrentTemperature();
-    this->ams_type = ams->GetAmsType() == DevAmsType::ZMULTI_A || ams->GetAmsType() == DevAmsType::ZMULTI_B
-                         ? AMSModel::GENERIC_AMS : AMSModel(ams->GetAmsType());
+    this->ams_type = AMSModel(ams->GetAmsType());
 
     nozzle_id = ams->GetExtruderId();
     switch_pos = ams->GetSwitcherPos(); // Orca: carry the switch inlet for inlet-aware panel placement
@@ -3189,7 +3188,7 @@ void AmsItem::create(wxWindow *parent)
 {
     Freeze();
     if (is_rack_ams_model(m_ams_model)) {
-        // Rack AMS (H3C AMS-3H / AMS-B): all slots in two staggered rows (see rack_ams_slot_rows).
+        // Rack AMS (H3C AMS-3H / AMS-3P): all slots in two staggered rows (see rack_ams_slot_rows).
         // canindex and the RFID refresh index are the slot id, so selection and load/unload keep using it.
         sizer_item = new wxBoxSizer(wxVERTICAL);
         sizer_can  = new wxBoxSizer(wxVERTICAL);
