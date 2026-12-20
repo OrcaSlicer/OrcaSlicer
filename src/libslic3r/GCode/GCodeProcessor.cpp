@@ -135,11 +135,10 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags = {
     "@TOTAL_WIPE_TOWER_COST@",
     "@TOTAL_WIPE_TOWER_FILAMENT@",
     " OUTER_OVERHANG_WALL",
-    // Keep in lockstep with ETags, after Outer_Overhang_Wall. The same strings are in
-    // Reserved_Tags_compatible: the token text does not depend on the Bambu tag flavor.
+    // Same order as ETags after Outer_Overhang_Wall. The token text matches Reserved_Tags_compatible.
     "@USED_FILAMENT_MM@",
-    "@FILAMENT_USED_MM@",
-    "@FILAMENT_USED_G@",
+    "@USED_FILAMENT_MM_PER_FILAMENT@",
+    "@USED_FILAMENT_G_PER_FILAMENT@",
     "@GCODE_LINE_COUNT@",
     "@GCODE_COMMAND_LINE_COUNT@",
     "@EXTRUDED_BBOX_MIN_X@",
@@ -183,8 +182,8 @@ const std::vector<std::string> GCodeProcessor::Reserved_Tags_compatible = {
     "@TOTAL_WIPE_TOWER_FILAMENT@",
     " OUTER_OVERHANG_WALL",
     "@USED_FILAMENT_MM@",
-    "@FILAMENT_USED_MM@",
-    "@FILAMENT_USED_G@",
+    "@USED_FILAMENT_MM_PER_FILAMENT@",
+    "@USED_FILAMENT_G_PER_FILAMENT@",
     "@GCODE_LINE_COUNT@",
     "@GCODE_COMMAND_LINE_COUNT@",
     "@EXTRUDED_BBOX_MIN_X@",
@@ -1404,18 +1403,14 @@ void GCodeProcessor::run_post_process()
         return ret;
     };
 
-    // Process inline placeholders (print_time_*, filament totals, the extruding-move box and the
-    // other print statistics known only after export). Line-count tokens are noticed here but not
-    // replaced: post-processing is still inserting lines, so the count is written later by
-    // substitute_final_line_counts(), once the file is finished.
+    // Line-count tokens stay until substitute_final_line_counts(), after lines can still be inserted.
     auto process_inline_placeholders = [&](std::string& gcode_line) {
         bool processed = false;
         // Every inline placeholder contains '@', so a line without one has nothing to replace.
         if (gcode_line.find('@') == std::string::npos)
             return processed;
 
-        // Remember that this file asked for a line count. The token stays in the line so the
-        // later pass can find it, and so this pass's own inserted lines are included in the count.
+        // Leave the token so the later pass can find it, and so lines inserted here are counted.
         if (gcode_line.find(machine_tag(ETags::GCode_Line_Count_Placeholder)) != std::string::npos ||
             gcode_line.find(machine_tag(ETags::GCode_Command_Line_Count_Placeholder)) != std::string::npos)
             m_substitute_line_counts = true;
@@ -1453,12 +1448,8 @@ void GCodeProcessor::run_post_process()
         replace_tag(ETags::Print_Time_Sec_Placeholder, std::to_string(print_time_sec));
         replace_tag(ETags::Used_Filament_Length_Placeholder,
                     Slic3r::float_to_string_decimal_point(total_filament_mm / 1000.0, 2)); // Convert mm to m
-        // Total length in millimeters, the unit of the "; filament used [mm]" comment below.
         replace_tag(ETags::Used_Filament_Mm_Placeholder, Slic3r::float_to_string_decimal_point(total_filament_mm, 2));
-        // One number per configured filament, in filament index order, unused filaments as 0.
-        // The separator matches the comment process_used_filament() writes, so a header can show
-        // the same list. filament_mm / filament_g are built from the extruded volumes at the top
-        // of this function, which is the same source as that comment.
+        // Same separator as the "; filament used [mm]" comment.
         auto format_per_extruder = [](const std::vector<double>& values) {
             if (values.empty())
                 return std::string("0.00");
@@ -1470,10 +1461,9 @@ void GCodeProcessor::run_post_process()
             }
             return out;
         };
-        replace_tag(ETags::Filament_Used_Mm_Placeholder, format_per_extruder(filament_mm));
-        replace_tag(ETags::Filament_Used_G_Placeholder, format_per_extruder(filament_g));
-        // Nozzle position while extruding, millimeters, three decimals like the G-code coordinates.
-        // With no extruding move the box was never defined; report zeros rather than leaving the token.
+        replace_tag(ETags::Used_Filament_Mm_Per_Filament_Placeholder, format_per_extruder(filament_mm));
+        replace_tag(ETags::Used_Filament_G_Per_Filament_Placeholder, format_per_extruder(filament_g));
+        // Three decimals. Zeros when nothing was extruded, so the token is not left in the file.
         auto format_bbox = [this](double value) {
             return m_extruded_bbox.defined ? Slic3r::float_to_string_decimal_point(value, 3) : std::string("0.000");
         };
@@ -2026,6 +2016,66 @@ void GCodeProcessor::run_post_process()
                                                   out_path, result_filename) + '\n');
 }
 
+namespace {
+// Keep the original '\r' and '\n'. A final fragment with no newline is one line.
+// Returns false on a read error.
+template <typename OnLine>
+bool read_gcode_lines(FILE* file, const OnLine& on_line)
+{
+    std::string       gcode_line;
+    std::vector<char> buffer(65536 * 10, 0);
+    for (;;) {
+        size_t cnt_read = ::fread(buffer.data(), 1, buffer.size(), file);
+        if (::ferror(file))
+            return false;
+        bool eof       = cnt_read == 0;
+        auto it        = buffer.begin();
+        auto it_bufend = buffer.begin() + cnt_read;
+        while (it != it_bufend || (eof && !gcode_line.empty())) {
+            bool eol    = false;
+            auto it_end = it;
+            for (; it_end != it_bufend && !(eol = *it_end == '\r' || *it_end == '\n'); ++it_end);
+            eol |= eof && it_end == it_bufend;
+            gcode_line.insert(gcode_line.end(), it, it_end);
+            it = it_end;
+            if (it != it_bufend && *it == '\r')
+                gcode_line += *it++;
+            if (it != it_bufend && *it == '\n')
+                gcode_line += *it++;
+            if (eol) {
+                on_line(gcode_line);
+                gcode_line.clear();
+            }
+        }
+        if (eof)
+            break;
+    }
+    return true;
+}
+
+// Not blank, and not a full-line comment. A trailing ';' still counts.
+bool is_gcode_command_line(std::string_view line)
+{
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+        line.remove_suffix(1);
+    size_t i = 0;
+    while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
+        ++i;
+    return i < line.size() && line[i] != ';';
+}
+
+void replace_all(std::string& text, const std::string& from, const std::string& to)
+{
+    if (from.empty())
+        return;
+    size_t pos = 0;
+    while ((pos = text.find(from, pos)) != std::string::npos) {
+        text.replace(pos, from.size(), to);
+        pos += to.size();
+    }
+}
+} // namespace
+
 // Additive second file-rewrite pass for the pre-heat/pre-cool injector. The single-pass
 // run_post_process (M73 / filament stats / ActualSpeedMove / Backtrace / machine_tool_change_time /
 // is_final EOF hardening) is left untouched; this pass runs AFTER it, reads the finished g-code back,
@@ -2136,59 +2186,31 @@ void GCodeProcessor::run_second_pass_injection()
     m_result.lines_ends.clear();
     GCodeFileWriter writer(out, out_path, m_result.lines_ends, "GCode processor pre-heat injection pass failed.\nIs the disk full?\n");
 
-    // Orca: read/split lines with EOL-preserving semantics (keep the original \r and \n bytes, and
-    // synthesize no trailing newline). This is required for the empty-map identity: normalizing every
-    // line ending to "\n" would not be byte-identical if the finished file used \r\n or lacked a
-    // final newline.
-    std::string gcode_line;
+    // An empty injector map must keep the original line endings.
     unsigned int line_id = 0;
     auto op_it = inserted_operation_lines.begin();
-    std::vector<char> buffer(65536 * 10, 0);
-    for (;;) {
-        size_t cnt_read = ::fread(buffer.data(), 1, buffer.size(), in.f);
-        if (::ferror(in.f))
-            throw Slic3r::RuntimeError(_u8L("G-code processor pre-heat injection pass failed.\nError while reading from file.\n"));
-        bool eof       = cnt_read == 0;
-        auto it        = buffer.begin();
-        auto it_bufend = buffer.begin() + cnt_read;
-        while (it != it_bufend || (eof && !gcode_line.empty())) {
-            bool eol    = false;
-            auto it_end = it;
-            for (; it_end != it_bufend && !(eol = *it_end == '\r' || *it_end == '\n'); ++it_end);
-            eol |= eof && it_end == it_bufend;
-            gcode_line.insert(gcode_line.end(), it, it_end);
-            it = it_end;
-            if (it != it_bufend && *it == '\r')
-                gcode_line += *it++;
-            if (it != it_bufend && *it == '\n')
-                gcode_line += *it++;
-            if (eol) {
-                ++line_id;
-                // Splice any injector lines registered at this output line id. They are appended to the
-                // end of the current line's text (which already carries its EOL), so they land AFTER
-                // this line. PlaceholderReplace / TimePredict / ExtruderChangePredict are handled in the
-                // first pass and skipped here.
-                if (op_it != inserted_operation_lines.end() && line_id == op_it->first) {
-                    for (const auto& elem : op_it->second) {
-                        switch (elem.second) {
-                        case TimeProcessor::InsertLineType::PreCooling:
-                        case TimeProcessor::InsertLineType::PreHeating:
-                        case TimeProcessor::InsertLineType::FilamentChangePredict:
-                            gcode_line += elem.first;
-                            break;
-                        default:
-                            break;
-                        }
-                    }
-                    ++op_it;
+    const bool read_ok = read_gcode_lines(in.f, [&](std::string& gcode_line) {
+        ++line_id;
+        // Injector lines are appended after this line. PlaceholderReplace / TimePredict /
+        // ExtruderChangePredict were handled in the first pass.
+        if (op_it != inserted_operation_lines.end() && line_id == op_it->first) {
+            for (const auto& elem : op_it->second) {
+                switch (elem.second) {
+                case TimeProcessor::InsertLineType::PreCooling:
+                case TimeProcessor::InsertLineType::PreHeating:
+                case TimeProcessor::InsertLineType::FilamentChangePredict:
+                    gcode_line += elem.first;
+                    break;
+                default:
+                    break;
                 }
-                writer.append(gcode_line);
-                gcode_line.clear();
             }
+            ++op_it;
         }
-        if (eof)
-            break;
-    }
+        writer.append(gcode_line);
+    });
+    if (!read_ok)
+        throw Slic3r::RuntimeError(_u8L("G-code processor pre-heat injection pass failed.\nError while reading from file.\n"));
     writer.flush();
 
     out.close();
@@ -2218,39 +2240,7 @@ void GCodeProcessor::handle_offsets_of_second_process(const TimeProcessor::Inser
     }
 }
 
-namespace {
-// A line a printer would execute. Blank lines and full-line comments (optional leading space or
-// tab, then ';') are not commands. "G1 X1 ; move" is a command: the ';' is trailing, not leading.
-bool is_gcode_command_line(std::string_view line)
-{
-    while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
-        line.remove_suffix(1);
-    size_t i = 0;
-    while (i < line.size() && (line[i] == ' ' || line[i] == '\t'))
-        ++i;
-    return i < line.size() && line[i] != ';';
-}
-
-void replace_all(std::string& text, const std::string& from, const std::string& to)
-{
-    if (from.empty())
-        return;
-    size_t pos = 0;
-    while ((pos = text.find(from, pos)) != std::string::npos) {
-        text.replace(pos, from.size(), to);
-        pos += to.size();
-    }
-}
-} // namespace
-
-// Fill {gcode_line_count} and {gcode_command_line_count}.
-//
-// The counts have to be taken from the file after M73 lines and the pre-heat injector have been
-// inserted, and they have to include the file header that contains the placeholders. Replacing the
-// token with a number does not add or remove a newline and does not change whether the line is a
-// comment, so the count taken before the replacement is the count of the file after it.
-//
-// Skipped entirely when the placeholders were not used. An ordinary export is not rewritten.
+// Replace {gcode_line_count} and {gcode_command_line_count} in the finished file.
 void GCodeProcessor::substitute_final_line_counts()
 {
     if (!m_substitute_line_counts)
@@ -2259,41 +2249,6 @@ void GCodeProcessor::substitute_final_line_counts()
     const std::string& total_tag   = machine_tag(ETags::GCode_Line_Count_Placeholder);
     const std::string& command_tag = machine_tag(ETags::GCode_Command_Line_Count_Placeholder);
 
-    // Same EOL-preserving read as run_second_pass_injection(): keep the original '\r' and '\n'
-    // bytes, and count a final fragment that has no newline. A file that ends with '\n' does not
-    // gain an extra empty line.
-    auto read_lines = [](FILE* file, const auto& on_line) {
-        std::string       gcode_line;
-        std::vector<char> buffer(65536 * 10, 0);
-        for (;;) {
-            size_t cnt_read = ::fread(buffer.data(), 1, buffer.size(), file);
-            if (::ferror(file))
-                return false;
-            bool eof       = cnt_read == 0;
-            auto it        = buffer.begin();
-            auto it_bufend = buffer.begin() + cnt_read;
-            while (it != it_bufend || (eof && !gcode_line.empty())) {
-                bool eol    = false;
-                auto it_end = it;
-                for (; it_end != it_bufend && !(eol = *it_end == '\r' || *it_end == '\n'); ++it_end);
-                eol |= eof && it_end == it_bufend;
-                gcode_line.insert(gcode_line.end(), it, it_end);
-                it = it_end;
-                if (it != it_bufend && *it == '\r')
-                    gcode_line += *it++;
-                if (it != it_bufend && *it == '\n')
-                    gcode_line += *it++;
-                if (eol) {
-                    on_line(gcode_line);
-                    gcode_line.clear();
-                }
-            }
-            if (eof)
-                break;
-        }
-        return true;
-    };
-
     size_t total_lines   = 0;
     size_t command_lines = 0;
     size_t tag_hits      = 0;
@@ -2301,7 +2256,7 @@ void GCodeProcessor::substitute_final_line_counts()
         FilePtr in{ boost::nowide::fopen(m_result.filename.c_str(), "rb") };
         if (in.f == nullptr)
             throw Slic3r::RuntimeError(_u8L("G-code processor line-count substitution failed.\nCannot open file for reading.\n"));
-        const bool ok = read_lines(in.f, [&](const std::string& line) {
+        const bool ok = read_gcode_lines(in.f, [&](const std::string& line) {
             ++total_lines;
             if (is_gcode_command_line(line))
                 ++command_lines;
@@ -2311,8 +2266,7 @@ void GCodeProcessor::substitute_final_line_counts()
         if (!ok)
             throw Slic3r::RuntimeError(_u8L("G-code processor line-count substitution failed.\nError while reading from file.\n"));
     }
-    // The first pass saw a token that a later rewrite no longer contains. Nothing to fill in,
-    // and the file must not be rewritten.
+    // The token is gone. Leave the file as it is.
     if (tag_hits == 0)
         return;
 
@@ -2328,13 +2282,11 @@ void GCodeProcessor::substitute_final_line_counts()
     if (out.f == nullptr)
         throw Slic3r::RuntimeError(_u8L("G-code processor line-count substitution failed.\nCannot open file for writing.\n"));
 
-    // The numbers are a different length from the tokens, so every later byte offset moves.
-    // Rebuild lines_ends from the file we are about to write. Line ids (gcode_id) do not move:
-    // this pass inserts no lines.
+    // Token length differs, so rebuild lines_ends. This pass inserts no lines.
     m_result.lines_ends.clear();
     GCodeFileWriter writer(out, out_path, m_result.lines_ends, "GCode processor line-count substitution failed.\nIs the disk full?\n");
 
-    const bool ok = read_lines(in.f, [&](std::string line) {
+    const bool ok = read_gcode_lines(in.f, [&](std::string& line) {
         replace_all(line, total_tag, total_value);
         replace_all(line, command_tag, command_value);
         writer.append(line);
@@ -4290,8 +4242,7 @@ void GCodeProcessor::finalize(bool post_process)
         // merge/offset machinery on the multi-nozzle fleet (H2D/X2D/H2D-Pro/H2C).
         if (m_enable_pre_heating)
             run_second_pass_injection();
-        // After every rewrite that can still insert a line. No-op when the file never used a
-        // line-count placeholder, so the bytes of an ordinary export do not change.
+        // After the passes that can still insert lines. No-op when the placeholders were not used.
         substitute_final_line_counts();
     }
     update_exclusion_volume_path_check_result();
@@ -5626,13 +5577,8 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         }
     }
 
-    if (type == EMoveType::Extrude) {
-        // Bounds of the nozzle while filament is actually being deposited: positive E together
-        // with an XY move. Record the commanded positions before the Z == 0 visualization
-        // adjustment below, so the box matches the coordinates in the file. Arcs arrive here as
-        // the chords process_G2_G3() already walks for the time estimate (within the arc-fitting
-        // tolerance of the real arc). Travels, retractions and wipes are other move types and
-        // are left out; a wipe slides along plastic that was already counted.
+    // File coordinates, before the Z == 0 adjustment below. Custom start/end G-code is erCustom.
+    if (type == EMoveType::Extrude && m_extrusion_role != erCustom) {
         m_extruded_bbox.merge(Vec3d(m_start_position[X], m_start_position[Y], m_start_position[Z]));
         m_extruded_bbox.merge(Vec3d(m_end_position[X], m_end_position[Y], m_end_position[Z]));
     }

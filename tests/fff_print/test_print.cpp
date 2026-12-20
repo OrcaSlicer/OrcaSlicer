@@ -1369,7 +1369,7 @@ TEST_CASE("Print statistics in custom G-code cannot be used in a calculation", "
     const std::string key = GENERATE(as<std::string>{}, "total_weight", "used_filament", "total_cost", "print_time", "normal_print_time",
                                      "silent_print_time", "total_wipe_tower_cost", "total_wipe_tower_filament", "print_time_total_sec",
                                      "print_time_day", "print_time_hour", "print_time_minute", "print_time_sec", "used_filament_length",
-                                     "used_filament_mm", "filament_used_mm", "filament_used_g", "gcode_line_count",
+                                     "used_filament_mm", "used_filament_mm_per_filament", "used_filament_g_per_filament", "gcode_line_count",
                                      "gcode_command_line_count", "extruded_bbox_min_x", "extruded_bbox_min_y", "extruded_bbox_min_z",
                                      "extruded_bbox_max_x", "extruded_bbox_max_y", "extruded_bbox_max_z");
     CAPTURE(key);
@@ -1418,7 +1418,7 @@ TEST_CASE("File header G-code gets the final slicing results", "[Print][GCode]")
 
     const std::vector<std::string> keys = {
         "print_time_total_sec", "print_time", "print_time_day", "print_time_hour", "print_time_minute", "print_time_sec",
-        "used_filament", "used_filament_length", "used_filament_mm", "filament_used_mm", "filament_used_g", "total_weight",
+        "used_filament", "used_filament_length", "used_filament_mm", "used_filament_mm_per_filament", "used_filament_g_per_filament", "total_weight",
         "gcode_line_count", "gcode_command_line_count", "total_layer_count",
         "extruded_bbox_min_x", "extruded_bbox_min_y", "extruded_bbox_min_z",
         "extruded_bbox_max_x", "extruded_bbox_max_y", "extruded_bbox_max_z",
@@ -1457,7 +1457,7 @@ TEST_CASE("File header G-code gets the final slicing results", "[Print][GCode]")
     };
 
     for (const std::string &token : { "@GCODE_LINE_COUNT@", "@GCODE_COMMAND_LINE_COUNT@", "@USED_FILAMENT_MM@",
-                                      "@FILAMENT_USED_MM@", "@FILAMENT_USED_G@", "@EXTRUDED_BBOX_MIN_X@", "@EXTRUDED_BBOX_MAX_Z@" })
+                                      "@USED_FILAMENT_MM_PER_FILAMENT@", "@USED_FILAMENT_G_PER_FILAMENT@", "@EXTRUDED_BBOX_MIN_X@", "@EXTRUDED_BBOX_MAX_Z@" })
         CHECK(gcode.find(token) == std::string::npos);
 
     // The same statistics filename_format is expanded with, filled in after export.
@@ -1481,8 +1481,8 @@ TEST_CASE("File header G-code gets the final slicing results", "[Print][GCode]")
         const size_t begin = start + prefix.size();
         return numbers_in(lines.substr(begin, lines.find('\n', begin) - begin));
     };
-    const std::vector<double> mm = numbers_in(header_value("filament_used_mm"));
-    const std::vector<double> g  = numbers_in(header_value("filament_used_g"));
+    const std::vector<double> mm = numbers_in(header_value("used_filament_mm_per_filament"));
+    const std::vector<double> g  = numbers_in(header_value("used_filament_g_per_filament"));
     const std::vector<double> comment_mm = comment_numbers("filament used [mm]");
     const std::vector<double> comment_g  = comment_numbers("filament used [g]");
     REQUIRE_FALSE(mm.empty());
@@ -1536,7 +1536,7 @@ TEST_CASE("File header G-code gets the final slicing results", "[Print][GCode]")
     GCodeReader   reader;
     reader.apply_config(config);
     reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        // Positive extrusion with XY travel: the same moves the processor calls extrude.
+        // Positive extrusion with XY travel. This print's start and end G-code do not extrude.
         if (!line.extruding(self) || (line.dist_X(self) == 0.f && line.dist_Y(self) == 0.f))
             return;
         scanned.merge(Vec3d(self.x(), self.y(), self.z()));
@@ -1554,13 +1554,73 @@ TEST_CASE("File header G-code gets the final slicing results", "[Print][GCode]")
     CHECK(scanned.min.z() < scanned.max.z());
 }
 
+// Start and end G-code are tagged Custom. Extrusions there, such as a purge line, stay out of the box.
+TEST_CASE("File header extruded bounds skip custom start and end G-code", "[Print][GCode]")
+{
+    const std::string templ =
+        ";header extruded_bbox_min_x={extruded_bbox_min_x}\n"
+        ";header extruded_bbox_min_y={extruded_bbox_min_y}\n"
+        ";header extruded_bbox_max_x={extruded_bbox_max_x}\n"
+        ";header extruded_bbox_max_y={extruded_bbox_max_y}\n";
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "file_start_gcode",         templ },
+        { "machine_start_gcode",      "M83\nG1 X-50 Y-50 E1 F1500\nG1 Y50 E1\n" },
+        { "machine_end_gcode",        "M83\nG1 X400 Y400 E5\n" },
+        { "use_relative_e_distances", "1" },
+        { "skirt_loops",              "0" },
+        { "brim_type",                "no_brim" },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+
+    std::string gcode;
+    REQUIRE_NOTHROW(gcode = Slic3r::Test::gcode(print));
+    CHECK(gcode.find("X-50") != std::string::npos);
+    CHECK(gcode.find("X400") != std::string::npos);
+
+    const std::string lines = "\n" + gcode;
+    const auto        header_value = [&lines](const std::string &key) {
+        const std::string prefix = "\n;header " + key + "=";
+        const size_t      start  = lines.find(prefix);
+        REQUIRE(start != std::string::npos);
+        const size_t begin = start + prefix.size();
+        return lines.substr(begin, lines.find('\n', begin) - begin);
+    };
+
+    BoundingBoxf3 scanned;
+    GCodeReader   reader;
+    reader.apply_config(config);
+    reader.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (!line.extruding(self) || (line.dist_X(self) == 0.f && line.dist_Y(self) == 0.f))
+            return;
+        scanned.merge(Vec3d(self.x(), self.y(), self.z()));
+        scanned.merge(Vec3d(line.new_X(self), line.new_Y(self), line.new_Z(self)));
+    });
+    REQUIRE(scanned.defined);
+    // The purge and the end move are in the file. The header box is the printed object.
+    CHECK(scanned.min.x() < -40.);
+    CHECK(scanned.max.x() > 300.);
+    const double min_x = std::stod(header_value("extruded_bbox_min_x"));
+    const double min_y = std::stod(header_value("extruded_bbox_min_y"));
+    const double max_x = std::stod(header_value("extruded_bbox_max_x"));
+    const double max_y = std::stod(header_value("extruded_bbox_max_y"));
+    CHECK(min_x > -10.);
+    CHECK(min_y > -10.);
+    CHECK(max_x < 300.);
+    CHECK(max_y < 300.);
+    CHECK(max_x > min_x + 10.);
+    CHECK(max_y > min_y + 10.);
+}
+
 // An export that never mentions the new placeholders must not grow a second rewrite or any of their tokens.
 TEST_CASE("File header placeholders are absent when the template does not use them", "[Print][GCode]")
 {
     const std::string gcode = slice({ cube(20) }, { { "file_start_gcode", "; header only\n" } });
     CHECK(gcode.find("; header only\n") != std::string::npos);
     for (const std::string &token : { "@GCODE_LINE_COUNT@", "@GCODE_COMMAND_LINE_COUNT@", "@USED_FILAMENT_MM@",
-                                      "@FILAMENT_USED_MM@", "@FILAMENT_USED_G@", "@EXTRUDED_BBOX_MIN_X@",
+                                      "@USED_FILAMENT_MM_PER_FILAMENT@", "@USED_FILAMENT_G_PER_FILAMENT@", "@EXTRUDED_BBOX_MIN_X@",
                                       "@EXTRUDED_BBOX_MIN_Y@", "@EXTRUDED_BBOX_MIN_Z@", "@EXTRUDED_BBOX_MAX_X@",
                                       "@EXTRUDED_BBOX_MAX_Y@", "@EXTRUDED_BBOX_MAX_Z@" })
         CHECK(gcode.find(token) == std::string::npos);
