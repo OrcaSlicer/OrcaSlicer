@@ -2058,8 +2058,10 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     }
     else
     {
-        // other slot counts (e.g. 9-slot AMS-3H, extra external spools): width follows the slot count, as in Bambu Studio
-        ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
+        // other slot counts (e.g. rack AMS units, extra external spools): width follows the slot count,
+        // as in Bambu Studio; units with more than 4 slots get a hand-drawn frame (see doRender)
+        if (m_slots_num <= 4)
+            ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
         SetMinSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
     }
@@ -2110,10 +2112,21 @@ void MappingContainer::render(wxDC& dc)
 
 void MappingContainer::doRender(wxDC& dc)
 {
-    dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    const wxSize size = GetSize();
+    if (m_slots_num > 4) {
+        // Same frame as ams_mapping_container_4.svg: grey border, grey label strip at the bottom.
+        const double radius = FromDIP(3);
+        const int    border = FromDIP(1);
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(wxColour("#AAAAAA")));
+        dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
+        dc.SetBrush(wxBrush(GetBackgroundColour()));
+        dc.DrawRoundedRectangle(border, border, size.x - 2 * border, FromDIP(65) - border, radius);
+    } else {
+        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    }
 
     dc.SetFont(::Label::Head_11);
-    auto size   = GetSize();
     auto extent = dc.GetTextExtent(m_ams_type);
     dc.SetTextForeground(wxColour("#F1F1F1"));
     dc.DrawText(m_ams_type, FromDIP(10), size.GetHeight() - extent.GetHeight());

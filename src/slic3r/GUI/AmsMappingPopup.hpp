@@ -235,7 +235,7 @@ private:
 class MappingContainer : public wxPanel
 {
 private:
-    int       m_slots_num = 4;/*1 or 4*/
+    int       m_slots_num = 4;/*1, 4, or the slot count of a larger unit*/
     wxString  m_ams_type;
     wxBitmap  ams_mapping_item_container;
 
