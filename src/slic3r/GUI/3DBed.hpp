@@ -122,9 +122,10 @@ private:
     bool                 m_textured{ false };
     std::optional<Vec3d> m_static_light_dir;
     // ORCA: realistic view. m_model in two, the faces the build sheet covers and the rest of the bed, drawn in its
-    // place when the bed is textured.
-    GLModel m_model_sheet;
-    GLModel m_model_rest;
+    // place when the bed is textured, and the file they were split from: none until the bed is first drawn textured.
+    GLModel     m_model_sheet;
+    GLModel     m_model_rest;
+    std::string m_model_split_filename;
     Vec3d m_model_offset{ Vec3d::Zero() };
     GLModel m_gravity_arrow;
     float   m_gravity_arrow_length{ 0.f };
@@ -197,6 +198,8 @@ private:
     void render_axes();
     void render_system(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom);
     //void render_texture(bool bottom, GLCanvas3D& canvas);
+    // Splits the bed model into m_model_sheet and m_model_rest.
+    void split_model();
     void render_model(const Transform3d& view_matrix, const Transform3d& projection_matrix);
     void render_custom(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom);
     void render_default(bool bottom, const Transform3d& view_matrix, const Transform3d& projection_matrix);

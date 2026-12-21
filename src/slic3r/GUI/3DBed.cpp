@@ -774,6 +774,24 @@ static void split_sheet(const GLModel::Geometry& model, GLModel::Geometry& sheet
     }
 }
 
+void Bed3D::split_model()
+{
+    m_model_split_filename = m_model_filename;
+    m_model_sheet.reset();
+    m_model_rest.reset();
+    // Read again, as m_model frees its geometry once it sends it to the GPU.
+    GLModel model;
+    if (!model.init_from_file(m_model_filename))
+        return;
+    GLModel::Geometry sheet_faces;
+    GLModel::Geometry rest_faces;
+    split_sheet(model.get_geometry(), sheet_faces, rest_faces);
+    if (!sheet_faces.is_empty())
+        m_model_sheet.init_from(std::move(sheet_faces));
+    if (!rest_faces.is_empty())
+        m_model_rest.init_from(std::move(rest_faces));
+}
+
 void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& projection_matrix)
 {
     if (m_model_filename.empty())
@@ -781,16 +799,8 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
 
     if (m_model.get_filename() != m_model_filename && m_model.init_from_file(m_model_filename)) {
         m_model.set_color(m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR);
-        // ORCA: before the first render, which sends the geometry to the GPU and frees it.
-        GLModel::Geometry sheet_faces;
-        GLModel::Geometry rest_faces;
-        split_sheet(m_model.get_geometry(), sheet_faces, rest_faces);
-        m_model_sheet.reset();
-        m_model_rest.reset();
-        if (!sheet_faces.is_empty())
-            m_model_sheet.init_from(std::move(sheet_faces));
-        if (!rest_faces.is_empty())
-            m_model_rest.init_from(std::move(rest_faces));
+        // ORCA: split again when next drawn textured.
+        m_model_split_filename.clear();
 
         update_model_offset();
 
@@ -803,7 +813,12 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
         const Transform3d &view_matrix = camera.get_view_matrix();
         const Transform3d &projection_matrix = camera.get_projection_matrix();
         // ORCA: realistic view draws the bed as a textured build sheet. OpenGL ES has no such shader.
-        GLShaderProgram* shader = m_textured && m_model_sheet.is_initialized() ? wxGetApp().get_shader("printbed_surface") : nullptr;
+        GLShaderProgram* shader = m_textured ? wxGetApp().get_shader("printbed_surface") : nullptr;
+        if (shader != nullptr && m_model_split_filename != m_model_filename)
+            split_model();
+        // Without a sheet, the bed is drawn as it is outside realistic view.
+        if (!m_model_sheet.is_initialized())
+            shader = nullptr;
         const bool       sheet  = shader != nullptr;
         if (!sheet)
             shader = wxGetApp().get_shader("hotbed");
