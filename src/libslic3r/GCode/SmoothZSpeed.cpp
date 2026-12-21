@@ -3,11 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <numeric>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace Slic3r {
