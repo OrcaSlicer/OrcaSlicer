@@ -2481,7 +2481,7 @@ wxBoxSizer* MainFrame::create_side_tools()
         event.Skip();
     });
     m_filament_group_btn->Bind(wxEVT_LEFT_DOWN, [this, popup_hidden_at](wxMouseEvent&) {
-        // On macOS ignore the click that just closed the popup
+        // Ignore the click that just closed the popup: it is passed on to the button
         if (std::chrono::steady_clock::now() - *popup_hidden_at < std::chrono::milliseconds(200))
             return;
         if (!m_filament_group_popup->CloseOnToggle())

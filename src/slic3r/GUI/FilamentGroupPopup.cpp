@@ -7,6 +7,7 @@
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/PresetBundle.hpp"
 #include <algorithm>
 #include <map>
 #include <string>
@@ -41,9 +42,7 @@ static bool should_pop_up()
 {
     const auto &preset_bundle    = wxGetApp().preset_bundle;
     if (!preset_bundle->is_bbl_vendor()) return false;
-    const auto &full_config      = preset_bundle->full_config();
-    const auto  nozzle_diameters = full_config.option<ConfigOptionFloats>("nozzle_diameter");
-    return nozzle_diameters->size() > 1;
+    return preset_bundle->get_printer_extruder_count() > 1;
 }
 
 static FilamentMapMode get_prefered_map_mode()
@@ -169,7 +168,7 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
         button_sizer->Add(radio_btns[idx], 0, wxALIGN_CENTER);
         button_sizer->AddSpacer(ratio_spacing);
         button_sizer->Add(button_labels[idx], 0, wxALIGN_CENTER);
-        button_sizer->Add(button_desps[idx], 0, wxALIGN_CENTER);
+        button_sizer->Add(button_desps[idx], 0, wxALIGN_CENTER | wxLEFT, FromDIP(4));
         //button_sizer->AddSpacer(ratio_spacing);
         //button_sizer->Add(global_mode_tags[idx], 0, wxALIGN_CENTER);
 
