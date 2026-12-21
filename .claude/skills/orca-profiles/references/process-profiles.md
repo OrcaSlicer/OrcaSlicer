@@ -132,7 +132,7 @@ Running the validator alone gives a false all-clear.
 - **Unknown or misspelled keys are discarded with no error and no warning**, both plain typos
   (`inital_layer_height`, `tree_support_bramch_diameter_angle`, `sparse_infill_patter`) and keys
   copied from other slicers that Orca never defined.
-- Keys on the tool's obsolete list (`adaptive_layer_height`, `overhang_totally_speed`, …) are rejected
+- Keys on the tool's obsolete list (`adaptive_layer_height`, `smooth_coefficient`, …) are rejected
   by `check`'s normalization pass across preset types; `normalize` removes them. The additional per-key
   obsolete warnings read `filament/` only.
 - A dangling `compatible_printers` inside an `instantiation: "false"` base is reported only through a

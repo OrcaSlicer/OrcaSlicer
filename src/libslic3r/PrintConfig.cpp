@@ -2552,7 +2552,9 @@ void PrintConfigDef::init_fff_params()
                      "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n\n"
                      "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is "
                      "applied even if the overhanging perimeter is part of a bridge.\n"
-                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed.");
+                     "For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed. "
+                     "If the 100% overhang speed is set, a 100% overhanging perimeter that is not a straight line prints at that speed "
+                     "instead, limited to the 75–100% overhang speed.");
     def->mode = comAdvanced;
     def->nullable = true;
     def->set_default_value(new ConfigOptionBoolsNullable{ false });
@@ -2681,11 +2683,14 @@ void PrintConfigDef::init_fff_params()
     def->category = L("Speed");
     def->full_label = L("Fully overhanging wall speed");
     // xgettext:no-c-format, no-boost-format
-    def->tooltip = L("Speed of overhang walls that have no overlap with the layer below, as in Bambu Studio. "
+    def->tooltip = L("Speed of overhang walls that have no overlap with the layer below. "
                      "A fully overhanging wall that runs in a straight line is the edge of a bridge and keeps the "
-                     "external bridge speed. Needs Slow down for overhangs. "
-                     "A value of 0 prints these walls at the external bridge speed, as before. "
-                     "Values in % are relative to the outer wall speed.");
+                     "external bridge speed. Needs Detect overhang walls and Slow down for overhangs. "
+                     "It is limited to the reference wall speed, and with Slow down for curled perimeters enabled, "
+                     "to the 75–100% speed. "
+                     "A value of 0 prints these walls at the external bridge speed, or with Slow down for curled "
+                     "perimeters enabled, at the 75–100% speed, limited by the bridge speed. "
+                     "Values in % are relative to the reference wall speed.");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "outer_wall_speed";
     def->min = 0;
