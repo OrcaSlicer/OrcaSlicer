@@ -29,12 +29,13 @@ class CrealityPrintAgent final : public MoonrakerPrinterAgent
 public:
     struct CFSSlot
     {
-        int         box_id  = 0;   // CFS unit index (0 for first box, 1 for chained second box)
+        int         box_id  = 0;   // CFS unit index (0 for first box, 1 for chained second box); 0 when external
         int         slot_id = 0;   // Slot index within the box (0..3)
         std::string color_hex;     // "#RRGGBB"
         std::string filament_type; // "PLA", "ABS", "PETG", ... or "" if the printer cannot name the spool
         std::string brand_name;    // "Hyper PLA", ... or ""
         std::string vendor;        // "Creality", "eSUN", or "" if unknown
+        bool        external = false; // On the external spool holder rather than in a CFS box
     };
 
     explicit CrealityPrintAgent(std::string log_dir);
@@ -67,11 +68,14 @@ public:
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
-    // a flat list of loaded slots, plus the count of CFS boxes the printer reports.
+    // a flat list of loaded slots, the external holder's spool marked external,
+    // plus the count of CFS boxes the printer reports. holder_listed, if given,
+    // says whether the response lists the external spool holder at all.
     static bool parse_cfs_response(const std::string&    response,
                                    std::vector<CFSSlot>& slots,
                                    int&                  box_count,
-                                   std::string&          error);
+                                   std::string&          error,
+                                   bool*                 holder_listed = nullptr);
 
     // Strip PLA/PETG/... subtype suffixes ("PLA Silk", "PLA+", "ABS Pro") to base
     // type so the preset_bundle->filaments.filament_id_by_type() lookup succeeds.
