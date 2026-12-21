@@ -184,6 +184,7 @@
 #include "libslic3r/SLA/ReprojectPointsOnMesh.hpp"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
 #include "libslic3r/Utils.hpp"
@@ -7898,6 +7899,7 @@ struct Plater::priv
 #endif
     }
     std::vector<std::vector<DynamicPrintConfig>> get_extruder_filament_info();
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> get_nozzle_loaded_filament_info();
     void update_print_volume_state();
     void schedule_background_process();
     void schedule_auto_reslice_if_needed();
@@ -11917,6 +11919,63 @@ std::vector<std::vector<DynamicPrintConfig>> Plater::priv::get_extruder_filament
     return filament_infos;
 }
 
+// What the selected printer reports ready at each hotend of its rack, for the Auto For Match grouping: one entry per
+// slot that can feed the hotend, with the hotend's address as nozzle_id. Empty when no printer is selected or it has
+// no direct-connected rack.
+std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> Plater::priv::get_nozzle_loaded_filament_info()
+{
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> filament_infos;
+    DeviceManager *dev           = Slic3r::GUI::wxGetApp().getDeviceManager();
+    PresetBundle  *preset_bundle = wxGetApp().preset_bundle;
+    if (dev == nullptr || preset_bundle == nullptr)
+        return filament_infos;
+    MachineObject *obj = dev->get_selected_machine();
+    if (obj == nullptr || obj->GetNozzleSystem() == nullptr)
+        return filament_infos;
+
+    // The printer reports colours as RRGGBB or RRGGBBAA, with or without '#'.
+    const auto normalize_color = [](const std::string &color) {
+        if (color.empty())
+            return std::string();
+        std::string normalized = color[0] == '#' ? color : "#" + color;
+        if (normalized.size() != 7 && normalized.size() != 9)
+            return std::string();
+        for (size_t idx = 1; idx < normalized.size(); ++idx)
+            if (!std::isxdigit(static_cast<unsigned char>(normalized[idx])))
+                return std::string();
+        return normalized;
+    };
+
+    for (const DevNozzleSystem::RackHotendSlot &slot : obj->GetNozzleSystem()->GetRackHotendSlots()) {
+        const std::string ams_id  = std::to_string(slot.slot.first);
+        const std::string tray_id = std::to_string(slot.slot.second);
+        std::optional<DevAmsTray> found;
+        if (obj->contains_tray(ams_id, tray_id))
+            found = obj->get_tray(ams_id, tray_id);
+        else if (const DevAmsTray *external = obj->get_vt_slot(ams_id))
+            found = *external;
+        if (!found)
+            continue;
+        DevAmsTray &tray = *found;
+        const std::string filament_type  = tray.get_filament_type();
+        const std::string filament_color = normalize_color(!tray.color.empty() ? tray.color : (!tray.cols.empty() ? tray.cols.front() : std::string()));
+        if (filament_type.empty() || filament_color.empty())
+            continue;
+        const auto base_info = tray.setting_id.empty() ? std::nullopt : preset_bundle->get_filament_by_filament_id(tray.setting_id);
+        FilamentGroupUtils::NozzleLoadedFilamentInfo info;
+        info.nozzle_id   = slot.addr_id;
+        info.own_place   = slot.own_place;
+        info.filament_id = tray.setting_id;
+        info.color       = FilamentGroupUtils::Color(filament_color);
+        info.type        = filament_type;
+        info.is_support  = base_info ? base_info->is_support : false;
+        info.usage_type  = info.is_support ? FilamentUsageType::SupportOnly : FilamentUsageType::ModelOnly;
+        info.valid       = true;
+        filament_infos.emplace_back(std::move(info));
+    }
+    return filament_infos;
+}
+
 void Plater::priv::update_print_volume_state()
 {
     //BBS: use the plate's bounding box instead of the bed's
@@ -12128,6 +12187,7 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         // Set the device filament info before Print::apply: it compares the payload and invalidates the
         // grouping steps when the AMS material inventory changed, so apply must see it in the same pass.
         background_process.fff_print()->set_extruder_filament_info(get_extruder_filament_info());
+        background_process.fff_print()->set_nozzle_loaded_filament_info(get_nozzle_loaded_filament_info());
         invalidated = background_process.apply(this->model, preset_bundle->full_config(false, f_maps, f_volume_maps));
     }
     else

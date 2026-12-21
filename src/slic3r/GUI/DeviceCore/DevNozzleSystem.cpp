@@ -6,6 +6,7 @@
 #include "DevFilaSystem.h"
 
 #include <cstdlib>
+#include <set>
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -724,5 +725,53 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     const int vt_id = 255 - addr;
     if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
     return std::nullopt;
+}
+
+std::vector<DevNozzleSystem::RackHotendSlot> DevNozzleSystem::GetRackHotendSlots() const
+{
+    std::vector<RackHotendSlot> slots;
+    if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return slots; }
+    auto fila_sys = m_owner->GetFilaSystem();
+    if (!fila_sys) { return slots; }
+
+    const auto has_slot = [this, fila_sys](const DevAmsSlotId& slot) {
+        return fila_sys->GetAmsTray(std::to_string(slot.first), std::to_string(slot.second)) != nullptr ||
+               (slot.second == 0 && m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr);
+    };
+    const auto add_hotend = [&](const DevNozzle& nozzle) {
+        if (nozzle.IsEmpty() || nozzle.IsUnknown() || nozzle.IsAbnormal() || !nozzle.GetAddrId().has_value()) { return; }
+        const int addr = nozzle.GetAddrId().value();
+        std::set<DevAmsSlotId> seen;
+        const auto add = [&](const DevAmsSlotId& slot, bool own_place) {
+            if (has_slot(slot) && seen.insert(slot).second) { slots.push_back({ addr, slot, own_place }); }
+        };
+
+        // The slot feeding it now, else its lane on the rack's own AMS, else its external spool.
+        if (const auto bound = GetBindAmsSlot(nozzle)) { add(*bound, false); }
+        // Its lane on the rack's own AMS even while another slot feeds it.
+        for (const auto& [ams_id, ams] : fila_sys->GetAmsList()) {
+            if (ams && ams->IsRackConnected()) { add({ atoi(ams_id.c_str()), addr }, false); }
+        }
+        // Every tray of a unit bound to it. A unit other than the rack's own AMS feeds this hotend alone, so each of
+        // its trays takes a place of its own.
+        for (const int ams_id : nozzle.GetBindAms()) {
+            const DevAms* ams = fila_sys->GetAmsById(std::to_string(ams_id));
+            if (!ams) { continue; }
+            for (const auto& [tray_id, tray] : ams->GetTrays()) {
+                if (tray) { add({ ams_id, atoi(tray_id.c_str()) }, !ams->IsRackConnected()); }
+            }
+        }
+        // Its external spool.
+        add({ 255 - addr, 0 }, false);
+    };
+
+    std::set<int> addresses;
+    for (const auto& [id, nozzle] : m_ext_nozzles) {
+        if (nozzle.GetAddrId().has_value() && addresses.insert(nozzle.GetAddrId().value()).second) { add_hotend(nozzle); }
+    }
+    for (const auto& [id, nozzle] : m_nozzle_rack->GetRackNozzles()) {
+        if (nozzle.GetAddrId().has_value() && addresses.insert(nozzle.GetAddrId().value()).second) { add_hotend(nozzle); }
+    }
+    return slots;
 }
 };

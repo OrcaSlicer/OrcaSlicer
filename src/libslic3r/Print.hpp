@@ -20,6 +20,7 @@
 #include "Point.hpp"
 #include "PrintConfig.hpp"
 #include "MachineTopology.hpp"
+#include "FilamentGroupUtils.hpp"
 #include "Slicing.hpp"
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -1275,6 +1276,16 @@ public:
         m_extruder_filament_info_pending = true;
     }
 
+    // What the printer reports loaded at each rack hotend (the hotend's own filament, a lane or spool that feeds it, or
+    // the trays of a unit bound to it), which the Auto For Match mode matches filaments against. Two-phase like
+    // set_extruder_filament_info().
+    const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo>& get_nozzle_loaded_filament_info() const { return m_nozzle_loaded_filament_info; }
+    void set_nozzle_loaded_filament_info(const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo>& info)
+    {
+        m_pending_nozzle_loaded_filament_info = info;
+        m_nozzle_loaded_filament_info_pending = true;
+    }
+
     void set_geometric_unprintable_filaments(const std::vector<std::set<int>> &unprintables_filament_ids) { m_geometric_unprintable_filaments = unprintables_filament_ids; }
     std::vector<std::set<int>> get_geometric_unprintable_filaments() const { return m_geometric_unprintable_filaments;}
 
@@ -1611,6 +1622,9 @@ private:
     // Payload handed to set_extruder_filament_info(), installed by Print::apply(). See the setter.
     std::vector<std::vector<DynamicPrintConfig>> m_pending_extruder_filament_info;
     bool                                       m_extruder_filament_info_pending { false };
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> m_nozzle_loaded_filament_info;
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> m_pending_nozzle_loaded_filament_info;
+    bool                                       m_nozzle_loaded_filament_info_pending { false };
     std::shared_ptr<const MachineTopology>     m_topology { std::make_shared<const MachineTopology>() };
     // Read and written by apply() only; the slicing reads the two flags after it.
     std::optional<ReportedCapabilities>        m_reported_capabilities;
