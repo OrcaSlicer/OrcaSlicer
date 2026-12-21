@@ -836,6 +836,13 @@ int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int s
     return -1;
 }
 
+bool NetworkAgent::supports_ams_slot_refresh() const
+{
+    if (m_printer_agent)
+        return m_printer_agent->supports_ams_slot_refresh();
+    return true;
+}
+
 int NetworkAgent::command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)

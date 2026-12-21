@@ -69,6 +69,7 @@
 #include <limits>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -1380,8 +1381,10 @@ void register_view_tools(CommandCatalog& catalog)
         "window_list", L("List the windows"),
         "List OrcaSlicer's open windows: the main window, then the windows that don't block the app (Plugins, an "
         "object's settings, a dock panel floating on its own), then the modal dialogs in the order they opened, the "
-        "topmost last. A window's ref goes to `window_screenshot` as target to capture that window, to `widget_list` as target to "
-        "list it alone, and to `keyboard_press` as target; its title is the within of locators for its widgets.\n"
+        "topmost last. Under X11 the window manager shows a window a moment after it opens, and the reply waits up to "
+        "2 s for every open window that isn't minimized to be on screen. A window's ref goes to `window_screenshot` as "
+        "target to capture that window, to `widget_list` as target to list it alone, and to `keyboard_press` as target; "
+        "its title is the within of locators for its widgets.\n"
         "Reply: each window's title, kind (main, window, dialog, or panel: a dock panel floating on its own), modal, "
         "ref, web (it shows a web page), x and y on screen (not on Wayland, which doesn't say), width and height, state "
         "(normal, maximized or minimized) and resizable (it has a resize border); `window_set` changes them.\n"
@@ -1392,6 +1395,12 @@ void register_view_tools(CommandCatalog& catalog)
                        {"offset", {{"type", "integer"}, {"minimum", 0}}}}),
         [](const json& args, ToolContext& ctx) {
             AutomationRuntime& runtime = ctx.runtime();
+            // A window closed before the window manager maps it stays shown to wxGTK while off screen, so the reply
+            // waits for the map. A person's pick runs on the UI thread, which the wait would hold.
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            while (!ctx.person() && !ctx.run_ui([] { return json(shown_windows_on_screen()); }).get<bool>() &&
+                   std::chrono::steady_clock::now() < deadline)
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
             return ToolResult::ok(page(ctx.run_ui([&] { return runtime.inspector().windows(); }), args));
         }));
 

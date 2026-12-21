@@ -85,6 +85,7 @@ public:
     bool            is_slot_placeholder = false;  // Orca: True for empty tray slots from pull-mode agents
     int             hold_count = 0;
     int             remain = 0;         // filament remain: 0 ~ 100
+    bool            is_remain_measured = false; // Orca: the agent vouches for `remain` whatever the spool's tag
 
 public:
     // operators
@@ -102,6 +103,9 @@ public:
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // Whether `remain` is a real reading. A Bambu printer only estimates it for a spool whose RFID
+    // tag gives the spool's weight; any other spool needs an agent that declares its level measured.
+    bool is_remain_known() const;
 
     wxColour    get_color()  const { return decode_color(color); };
 
@@ -146,6 +150,8 @@ public:
     static constexpr AmsType N3F = DevAmsType::N3F;
     static constexpr AmsType N3S = DevAmsType::N3S;
     static constexpr AmsType AMS_LITE_MIXED = DevAmsType::AMS_LITE_MIXED;
+    static constexpr AmsType ZMULTI_A = DevAmsType::ZMULTI_A;
+    static constexpr AmsType ZMULTI_B = DevAmsType::ZMULTI_B;
 
 public:
 
@@ -223,8 +229,16 @@ public:
     // AMS-Lite-mixed for N9 (A2L)
     bool  IsAmsLiteMixed() const { return m_ams_type == AMS_LITE_MIXED; }
 
+    // rack AMS (H3C AMS-3H / AMS-3P)
+    bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
+
+    // the rack's own AMS: a rack AMS whose "info" reports extruder 0xE with no filament switch installed
+    bool  IsRackConnected() const { return m_rack_connected; }
+
     // slots
     int   GetSlotCount() const;
+    // bit index of a slot in tray_exist/reading/read_done bits (Bambu Studio DevAms::GetTrayId), -1 if unknown
+    int   GetTrayId(int slot_id) const;
     DevAmsTray* GetTray(const std::string& tray_id) const;
     const std::map<std::string, DevAmsTray*>& GetTrays() const { return m_trays; }
 
@@ -252,7 +266,13 @@ public:
     int   GetHumidityLevel() const { return m_humidity_level; }
     int   GetHumidityPercent() const { return m_humidity_percent; }
 
-    bool  SupportDrying() const { return m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S; }
+    bool  SupportDrying() const { // Studio DevAms::SupportDrying - a rack AMS dries when one of its zones can
+        if (m_ams_type == DevAmsType::N3F || m_ams_type == DevAmsType::N3S) return true;
+        if (m_ams_type == DevAmsType::ZMULTI_A || m_ams_type == DevAmsType::ZMULTI_B) {
+            for (const auto& kv : m_zones) { if (kv.second.SupportDrying()) return true; }
+        }
+        return false;
+    }
     int   GetLeftDryTime() const { return m_left_dry_time; }
 
     // remote drying control
@@ -266,6 +286,28 @@ public:
 
     bool AmsIsDrying();
 
+    // per-zone environment / dryer info ("zone_info"), ported from Bambu Studio DevAms::DevAmsZone
+    struct DevAmsZone
+    {
+        int zone_id = -1;
+        std::set<int> zone_slots;
+        float current_temperature = INVALID_AMS_TEMPERATURE;
+        int humidity_level = -1;   // 0-5, larger means drier
+        int humidity_percent = -1; // 0-100, -1 invalid
+        int left_dry_time = 0;     // minutes
+        std::optional<DryStatus> dry_status;
+        std::optional<DrySubStatus> dry_sub_status;
+        std::optional<DryFanStatus> dry_fan1_status;
+        std::optional<DryFanStatus> dry_fan2_status;
+        std::optional<std::vector<CannotDryReason>> dry_cannot_reasons;
+        std::optional<DrySettings> dry_settings;
+        std::string info;
+        bool SupportDrying() const { return zone_slots.size() == 2; } // Studio: a dryer zone holds two slots
+    };
+    const std::map<int, DevAmsZone>& GetZones() const { return m_zones; }
+    const DevAmsZone* FindZoneBySlot(int slot_id) const;
+    const DevAmsZone* FindEnvZone() const; // the first non-drying zone (the ambient sensor)
+
 private:
     AmsType       m_ams_type = AmsType::AMS;
     std::string   m_ams_id;
@@ -278,6 +320,7 @@ private:
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
     bool          m_exist = false;
+    bool          m_rack_connected = false; // see IsRackConnected()
 
     // slots and trays
     std::map<std::string, DevAmsTray*> m_trays;//id -> DevAmsTray*
@@ -295,6 +338,8 @@ private:
     std::optional<DryFanStatus> m_dry_fan2_status;
     std::optional<std::vector<CannotDryReason>> m_dry_cannot_reasons;
     std::optional<DrySettings> m_dry_settings;
+
+    std::map<int, DevAmsZone> m_zones;
 };
 
 /**
@@ -352,6 +397,8 @@ public:
     // Map a linear tray index -> {ams_id, slot_id}. Includes the two virtual (external-spool) trays,
     // N3S single-slot units, and the A2L/N9 AMS-Lite-mixed layout (trays 24-27).
     std::map<int, DevAmsSlotId> GetTrayIndexMap();
+    // reverse of GetTrayIndexMap (as Bambu Studio): rack AMS slots give 28+slot / 37+slot; -1 when not found
+    int GetTrayIdByAmsSlotId(int ams_id, int slot_id);
 
     // extruder
     int  GetExtruderIdByAmsId(const std::string& ams_id) const;
@@ -378,7 +425,8 @@ public:
     int  CtrlAmsReset() const;
 
     // crtl
-    int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false) const;
+    int  CtrlAmsStartDryingHour(int ams_id, std::string filament_type, int tag_temp, int tag_duration_hour, bool rotate_tray, int cooling_temp, bool close_power_conflict = false,
+                                std::optional<int> zone_id = std::nullopt) const; // zone_id (Studio DevDryer::FillCommandTarget)
     int  CtrlAmsStopDrying(int ams_id) const;
 
 public:
