@@ -26,6 +26,7 @@
 #include "test_utils.hpp"
 
 #include <Eigen/Geometry>
+#include <admesh/stl.h>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -2631,11 +2632,23 @@ TEST_CASE("Overhang preview metadata is optional and independent of overhang spe
 // a travel would turn it into an extrusion.
 TEST_CASE("Overhang metadata leaves moves that extrude nothing unmarked", "[ExtrusionProcessor][Overhang][Regression]")
 {
+    // The inward move is as long as the nozzle or the line is wide, whichever is less. Only a line no wider than the
+    // nozzle makes it a line width long, which rounding can take past one profile cell.
+    const char *nozzle_diameter = GENERATE("0.2", "0.4");
+    CAPTURE(nozzle_diameter);
     DynamicPrintConfig config = overhang_metadata_config("classic", false, true);
-    config.set_deserialize_strict({{"wall_loops", "2"}, {"wipe_before_external_loop", "1"}, {"gcode_comments", "1"}});
+    config.set_deserialize_strict({{"nozzle_diameter", nozzle_diameter}, {"wall_loops", "2"},
+        {"wipe_before_external_loop", "1"}, {"gcode_comments", "1"}});
+    // Every wall leans out by 0.1 mm a layer, under half the line width, so wherever the seam is, the inward move
+    // starts over the layer below and ends past its edge.
+    const float lean = float(0.1 / shallow_layer_height);
+    indexed_triangle_set flared = its_make_cube(10., 10., 1.);
+    for (stl_vertex &vertex : flared.vertices)
+        if (vertex.z() > 0.5f)
+            vertex += stl_vertex(vertex.x() > 5.f ? lean : -lean, vertex.y() > 5.f ? lean : -lean, 0.f);
     Print print;
     Model model;
-    init_print({shallow_overhang_mesh()}, print, model, config, nullptr, false);
+    init_print({TriangleMesh(std::move(flared))}, print, model, config, nullptr, false);
     const std::string exported = gcode(print);
     size_t inward_moves = 0;
     std::vector<std::string> marked;
@@ -4370,6 +4383,9 @@ struct OverhangExportVariant
     std::vector<std::pair<std::string, std::string>> settings;
 };
 
+// An adaptive pressure advance model whose value falls with the flow, so it changes with the speed of a line.
+constexpr const char *speed_dependent_pa_model = "0.08,0.1,100\n0.02,5,100\n0.08,0.1,100000\n0.02,5,100000";
+
 // The shallow prism exported with overhang speed on, the variant's settings and overhang metadata on or off.
 std::string shallow_overhang_variant_gcode(const OverhangExportVariant &variant, bool gcode_overhangs)
 {
@@ -4478,9 +4494,17 @@ TEST_CASE("Overhang metadata adds only its own comment lines and markers to the 
         {"cooling slowdown", false, false, {{"slow_down_for_layer_cooling", "1"}, {"slow_down_layer_time", "30"}}},
         {"comments", false, false, {{"gcode_comments", "1"}}},
         // The wipe needs an inner wall beside the outer one.
+        // The comments of adaptive pressure advance tell the speeds it found, also where the value stays the same.
         {"wipe and adaptive pressure advance", false, false,
             {{"wall_loops", "2"}, {"wipe_before_external_loop", "1"}, {"enable_pressure_advance", "1"},
-             {"adaptive_pressure_advance", "1"}}},
+             {"adaptive_pressure_advance", "1"}, {"adaptive_pressure_advance_model", speed_dependent_pa_model},
+             {"gcode_comments", "1"}}},
+        // Adaptive pressure advance looks for the new speed right after its tag, and the equalizer rewrites that line.
+        {"pressure equalizer and adaptive pressure advance", false, false,
+            {{"max_volumetric_extrusion_rate_slope", "5"},
+             {"max_volumetric_extrusion_rate_slope_segment_length", "2"}, {"enable_pressure_advance", "1"},
+             {"adaptive_pressure_advance", "1"}, {"adaptive_pressure_advance_model", speed_dependent_pa_model},
+             {"gcode_comments", "1"}}},
         // The prism has one wall and no sparse infill; a spiral also needs no top shell.
         {"spiral vase", false, false, {{"spiral_mode", "1"}, {"top_shell_layers", "0"}}},
         {"spiral vase", true, false, {{"spiral_mode", "1"}, {"top_shell_layers", "0"}}},

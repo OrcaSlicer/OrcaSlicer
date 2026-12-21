@@ -288,6 +288,36 @@ TEST_CASE("Overhang chunks stay in front of the first piece of the line they des
     CHECK_THAT(unsupported_length, Catch::Matchers::WithinAbs(0.25 * (fast_end - 10.), 1e-3));
 }
 
+// Adaptive pressure advance takes a speed as the one the line starts at only when it comes right after its tag. The
+// generator writes the tag, the speed, then the metadata of the line. The equalizer replaces the speed of a line it
+// splits, so the new one must take the old one's place: between the tag and the metadata.
+TEST_CASE("The speed of a split extrusion stays right after the pressure advance tag", "[PressureEqualizer][Overhang][Regression]")
+{
+    const bool slow_after  = GENERATE(false, true);
+    const bool bbl_printer = GENERATE(false, true);
+    CAPTURE(slow_after, bbl_printer);
+    using ETags = GCodeProcessor::ETags;
+    const std::string pa_change = tag_line(ETags::PA_Change, "T0 MM3MM:0.1 ACCEL:1000 BR:0 RC:0 OV:0", bbl_printer);
+    const std::string metadata  = tag_line(ETags::Overhang, "100", bbl_printer) +
+        tag_line(ETags::Overhang_Line, "4,0,0*3,100", bbl_printer);
+    const std::string set_speed = "G1 F6000;_EXTRUDE_SET_SPEED\n";
+    std::string layer = split_line_layer(slow_after, pa_change, bbl_printer);
+    REQUIRE(layer.find(pa_change + set_speed) != std::string::npos);
+    layer.insert(layer.find(set_speed) + set_speed.size(), metadata);
+    const std::string output = equalize(split_line_slope(slow_after), true, layer, bbl_printer);
+    INFO(output);
+    REQUIRE(fast_line_pieces(output, slow_after).first > 1);
+
+    const size_t tag_at = output.find(pa_change);
+    REQUIRE(tag_at != std::string::npos);
+    const size_t speed_at = tag_at + pa_change.size();
+    REQUIRE(output.compare(speed_at, 4, "G1 F") == 0);
+    // The metadata follows the speed as one block, in front of the first piece.
+    const size_t metadata_at = output.find('\n', speed_at) + 1;
+    CHECK(output.compare(metadata_at, metadata.size(), metadata) == 0);
+    CHECK(output.compare(metadata_at + metadata.size(), 4, "G1 X") == 0);
+}
+
 // Overhang metadata closing the last layer has no line after it to ride with. The equalizer writes it when the print
 // ends, once and after the moves before it, so the G-code keeps every metadata line in its place.
 TEST_CASE("Overhang metadata at the end of the last layer is flushed", "[PressureEqualizer][Overhang]")

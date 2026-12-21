@@ -10278,12 +10278,15 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
         }
     }
 
+    // Orca: A move that extrudes nothing has no bead to measure. Adaptive PA also takes a G1 with an E anywhere in it
+    // for an extrusion, and the marker of a profile has one.
+    const bool emit_move_overhangs = emit_overhangs && !path.is_force_no_extrusion();
     // Orca: Round percentages to one decimal and emit only changes to limit metadata growth.
     const auto round_overhang = [](float percentage) {
         return std::round(10.0f * std::clamp(percentage, 0.0f, GCodeProcessor::MAX_OVERHANG_PERCENTAGE)) * 0.1f;
     };
-    auto append_overhang_percentage = [this, &gcode, emit_overhangs, &round_overhang](float percentage) {
-        if (!emit_overhangs)
+    auto append_overhang_percentage = [this, &gcode, emit_move_overhangs, &round_overhang](float percentage) {
+        if (!emit_move_overhangs)
             return;
         percentage = round_overhang(percentage);
         if (std::abs(percentage - m_last_overhang_percentage) <= 0.01f)
@@ -10323,7 +10326,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     const double cell_length = metadata_estimator.overhang_sample_spacing(path.width, perimeter);
     const double outer_wall_tolerance = is_external_perimeter(path.role()) ? m_config.resolution.value + 0.0025 : 0.;
     auto append_line_overhang = [&](const Vec3d &start, const Vec3d &end) {
-        if (!emit_overhangs)
+        if (!emit_move_overhangs)
             return false;
         if (!can_estimate_metadata) {
             append_overhang_percentage(0.0f);
@@ -10634,7 +10637,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         bool has_overhang_arc_profile = false;
                         // Orca: Preserve G2/G3 verbatim, but sample the fitted geometry for local preview colors.
                         // A scalar maximum remains available to older readers and for constant profiles.
-                        if (emit_overhangs) {
+                        if (emit_move_overhangs) {
                             std::vector<float> profile;
                             if (can_estimate_metadata) {
                                 const size_t intervals = size_t(std::clamp(std::ceil(arc_length / cell_length),

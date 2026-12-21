@@ -981,10 +981,6 @@ void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_fee
             push_to_output(EXTRUDE_END_TAG.data(), EXTRUDE_END_TAG.length(), true);
     } else
         push_to_output(EXTRUDE_END_TAG.data(), EXTRUDE_END_TAG.length(), true);
-    // Orca: The overhang metadata of a split line goes before its first piece, after the set-speed line was dropped
-    // or closed, as it does when the metadata is off.
-    if (!m_gcode_lines[line_idx].overhang_metadata.empty())
-        push_to_output(std::exchange(m_gcode_lines[line_idx].overhang_metadata, {}), false);
 
     // Supports keep the standard precision, see GCode::extrude_support().
     const bool high_precision = m_high_precision && !is_support(line.extrusion_role);
@@ -994,6 +990,10 @@ void PressureEqualizer::push_line_to_output(const size_t line_idx, float new_fee
     if (line.extrusion_role == ExtrusionRole::erExternalPerimeter)
         feedrate_formatter.emit_string(std::string(EXTERNAL_PERIMETER_TAG.data(), EXTERNAL_PERIMETER_TAG.length()));
     push_to_output(feedrate_formatter);
+    // Orca: The overhang metadata of a split line goes before its first piece and after the piece's speed: adaptive PA
+    // reads the line right after its tag, which that speed must stay.
+    if (!m_gcode_lines[line_idx].overhang_metadata.empty())
+        push_to_output(std::exchange(m_gcode_lines[line_idx].overhang_metadata, {}), false);
 
     GCodeG1Formatter extrusion_formatter(high_precision);
     for (size_t axis_idx = 0; axis_idx < 3; ++axis_idx)
