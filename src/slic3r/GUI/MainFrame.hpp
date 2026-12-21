@@ -60,6 +60,7 @@
 
 class Notebook;
 class BBLTopbar;
+class Button;
 class SideButton;
 class SidePopup;
 class wxLogWindow;
@@ -88,7 +89,6 @@ class ProjectPanel;
 class CalibrationPanel;
 class PrinterWebView;
 class FilamentGroupPopup;
-class FilamentGroupButton;
 class PA_Calibration_Dlg;
 class FlowRateCalibrationDialog;
 class Temp_Calibration_Dlg;
@@ -544,6 +544,7 @@ public:
     //SoftFever
     void show_device(bool should_use_native);
     void fit_tab_labels(); // ORCA
+    bool update_filament_group_btn(bool allowed); // ORCA: shows the button on printers that use filament grouping; true if it changed
     // True while either of the two tabs backed by m_plater is selected.
     bool is_prepare_or_preview_tab() const;
     PluginPages& plugin_pages() { return *m_plugin_pages; }
@@ -612,7 +613,7 @@ public:
     SidePopup*  m_slice_option_pop_up{ nullptr };
 
     FilamentGroupPopup* m_filament_group_popup{ nullptr };
-    FilamentGroupButton* m_filament_group_btn{ nullptr }; // ORCA
+    Button*             m_filament_group_btn{ nullptr }; // ORCA: opens m_filament_group_popup
     mutable bool          m_slice_enable{ true };
     mutable bool          m_print_enable{ true };
     bool get_enable_slice_status();

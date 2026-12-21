@@ -16,6 +16,7 @@
 #include "slic3r/GUI/GLToolbar.hpp"
 #include "libslic3r/Preset.hpp"
 #include <functional>
+#include <chrono>
 #include <memory>
 #include <set>
 #include <wx/busycursor.h>
@@ -36,7 +37,6 @@
 #include "slic3r/GUI/Widgets/StateColor.hpp"
 #include <wx/colour.h>
 #include "slic3r/GUI/FilamentGroupPopup.hpp"
-#include "slic3r/GUI/FilamentGroupButton.hpp"
 #include "slic3r/GUI/Widgets/SideMenuPopup.hpp"
 #include <utility>
 #include "libslic3r/libslic3r.h"
@@ -1541,7 +1541,7 @@ void MainFrame::update_title_colour_after_set_title()
 
 void MainFrame::show_option(bool show)
 {
-    if (m_filament_group_btn && m_filament_group_btn->update_visibility(show)) // ORCA
+    if (m_filament_group_btn && update_filament_group_btn(show)) // ORCA
         Layout();
     if (!show) {
         if (m_slice_btn->IsShown()) {
@@ -1873,6 +1873,17 @@ bool MainFrame::is_prepare_or_preview_tab() const
     return tab == TAB_ID_PREPARE || tab == TAB_ID_PREVIEW;
 }
 
+bool MainFrame::update_filament_group_btn(bool allowed)
+{
+    const bool show = allowed && filament_group_popup_available();
+    if (show == m_filament_group_btn->IsShown())
+        return false;
+    if (!show && m_filament_group_popup->IsShown())
+        m_filament_group_popup->Dismiss();
+    m_filament_group_btn->Show(show);
+    return true;
+}
+
 void MainFrame::fit_tab_labels()
 {
     if (!m_tabpanel || !m_slice_option_btn || !m_filament_group_btn || !m_recording) // ignore layout change while the side tools are not built
@@ -1883,10 +1894,9 @@ void MainFrame::fit_tab_labels()
     int   count = sizer->GetItemCount();
 
     // The filament grouping button shows for printers that use filament grouping (this runs on printer change).
-    m_filament_group_btn->update_visibility(m_slice_btn->IsShown());
+    update_filament_group_btn(m_slice_btn->IsShown());
 
     // Restore all
-    m_filament_group_btn->set_compact(false);
     for (size_t i = 1; i < count; ++i)
         ctrl->SetCompact(i, false);
     m_tabpanel->Refresh();
@@ -1899,24 +1909,14 @@ void MainFrame::fit_tab_labels()
     if (m_recording->IsShown())
         side = m_recording;
 
-    const auto fits = [&]() {
+    // Compact (last to first)
+    for (size_t i = count - 1; i >= 1; --i) {
         int right = ScreenToClient(side->ClientToScreen({})).x;
         int left  = sizer->GetSize().GetWidth();
         // The overflow button sits between the tab buttons and the side tools, so it is not free space.
         if (const wxWindow* overflow = ctrl->GetOverflowButton())
             left += overflow->GetSize().GetWidth();
-        return right - left - FromDIP(15) > 0;
-    };
-
-    // The filament grouping button drops its label before any tab does.
-    if (m_filament_group_btn->IsShown() && !fits()) {
-        m_filament_group_btn->set_compact(true);
-        Layout();
-    }
-
-    // Compact (last to first)
-    for (size_t i = count - 1; i >= 1; --i) {
-        if (fits()) return;
+        if (right - left - FromDIP(15) > 0) return;
         ctrl->SetCompact(i, true);
         m_tabpanel->Refresh();
         Layout();
@@ -2431,7 +2431,10 @@ wxBoxSizer* MainFrame::create_side_tools()
 
     m_slice_btn = new SideButton(slice_panel, _L("Slice plate"), "");
     m_slice_option_btn = new SideButton(slice_panel, "", "sidebutton_dropdown", 0, 14);
-    m_filament_group_btn = new FilamentGroupButton(slice_panel, [this] { return m_slice_select == eSliceAll; }); // ORCA
+    m_filament_group_btn = new Button(slice_panel, "", "filament_group_saving", 0, 15); // ORCA
+    m_filament_group_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Circle);
+    m_filament_group_btn->SetCanFocus(false);
+    m_filament_group_btn->Hide(); // update_filament_group_btn() shows it
     m_print_btn = new SideButton(print_panel, _L("Print plate"), "");
     m_print_option_btn = new SideButton(print_panel, "", "sidebutton_dropdown", 0, 14);
 
@@ -2469,7 +2472,40 @@ wxBoxSizer* MainFrame::create_side_tools()
     sizer->Layout();
 
     // ORCA: the popup opens from m_filament_group_btn on a click, not on hovering the slice button
-    m_filament_group_popup = m_filament_group_btn->popup();
+    m_filament_group_popup = new FilamentGroupPopup(m_filament_group_btn);
+
+    // On macOS the click that closes the popup is re-posted to the button just after the popup hid; swallowing its
+    // mouse down keeps it from opening the popup again. (On MSW the popup is still shown then: CloseOnToggle() handles it.)
+    auto popup_hidden_at = std::make_shared<std::chrono::steady_clock::time_point>();
+    m_filament_group_popup->Bind(wxEVT_SHOW, [popup_hidden_at](wxShowEvent& event) {
+        if (!event.IsShown())
+            *popup_hidden_at = std::chrono::steady_clock::now();
+        event.Skip();
+    });
+    m_filament_group_btn->Bind(wxEVT_LEFT_DOWN, [popup_hidden_at](wxMouseEvent& event) {
+        if (std::chrono::steady_clock::now() - *popup_hidden_at > std::chrono::milliseconds(200))
+            event.Skip();
+    });
+    m_filament_group_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+        if (!m_filament_group_popup->CloseOnToggle())
+            m_filament_group_popup->PopupBelow(m_filament_group_btn, m_plater, m_plater->get_partplate_list().get_curr_plate(),
+                                               m_slice_select == eSliceAll);
+    });
+    // The icon and tooltip follow the current plate's mode, which also changes from the plate's grouping dialog and on plate switches.
+    m_filament_group_btn->Bind(wxEVT_UPDATE_UI, [this, shown_mode = -1](wxUpdateUIEvent& event) mutable {
+        event.Skip();
+        const PartPlate* plate = m_filament_group_btn->IsShown() ? m_plater->get_partplate_list().get_curr_plate() : nullptr;
+        if (!plate)
+            return;
+        const FilamentMapMode mode = plate->get_real_filament_map_mode(wxGetApp().preset_bundle->project_config);
+        if (mode != shown_mode) {
+            shown_mode             = mode;
+            const bool convenience = mode == fmmAutoForMatch;
+            const bool custom      = mode == fmmManual || mode == fmmNozzleManual;
+            m_filament_group_btn->SetIcon(convenience ? "filament_group_convenience" : custom ? "filament_group_custom" : "filament_group_saving");
+            m_filament_group_btn->SetToolTip(convenience ? _L("Convenience Mode") : custom ? _L("Custom Mode") : _L("Filament-Saving Mode"));
+        }
+    });
 
     m_slice_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& event)
         {
@@ -2862,6 +2898,7 @@ void MainFrame::on_dpi_changed(const wxRect& suggested_rect)
     m_slice_btn->Rescale();
     m_print_btn->Rescale();
     m_slice_option_btn->Rescale();
+    m_filament_group_btn->Rescale(); // ORCA
     m_print_option_btn->Rescale();
 
     // update Plater
