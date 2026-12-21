@@ -87,6 +87,7 @@
 #include <string>
 #include <string_view>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <regex>
 #include <set>
@@ -1075,7 +1076,9 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     }
 
     // Upload only, don't start print
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), connection, update_fn, cancel_fn)) {
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
+    if (!upload_gcode(file.path(), file.upload_name(params.project_name), directory,
+                      connection.base_url, connection.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
 
@@ -1114,11 +1117,12 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     }
 
     const std::string upload_filename = file.upload_name(params.project_name);
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
 
     // Upload file
     if (update_fn)
         update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
-    if (!upload_gcode(file.path(), upload_filename, connection, update_fn, cancel_fn)) {
+    if (!upload_gcode(file.path(), upload_filename, directory, connection.base_url, connection.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
     }
 
@@ -1129,7 +1133,8 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
-    if (!print_uploaded_file(params, upload_filename)) {
+    const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
+    if (!print_uploaded_file(params, remote_path)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
@@ -1140,9 +1145,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
 {
-    // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
+    // Let Moonraker handle print startup, including printer-specific preparation.
     const ConnectionSettings connection = get_connection_settings();
-    return send_gcode(connection.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"", connection);
+    std::string response;
+    return send_jsonrpc_command(connection, nlohmann::json{{"filename", filename}}, response);
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -1242,7 +1248,8 @@ void MoonrakerPrinterAgent::run_ams_payload_commit(bool apply_inline, SubmitAmsP
     // Snapshot the extruder status cache up front as well: submit_ams_payload consumes it inside
     // the commit, which must not capture `this` (the commit may outlive the agent once queued).
     const std::map<int, nlohmann::json> extruder_status = collect_extruder_status();
-    const bool storage = has_storage.load();
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    const bool storage = has_storage.load() || !queries_free_space();
 
     auto apply = [dev_id = info.dev_id, advertised_model = info.advertised_model,
                   identity_fetched = info.identity_fetched, extruder_status, storage,
@@ -1262,30 +1269,38 @@ void MoonrakerPrinterAgent::run_ams_payload_commit(bool apply_inline, SubmitAmsP
 }
 
 void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays, bool apply_inline,
-                                             ResolveAmsTrayIdsFn resolve_tray_ids)
+                                             ResolveAmsTrayIdsFn resolve_tray_ids, const AmsTrayData* external_spool)
 {
     // Unit names come from a virtual, so they are read here rather than inside the commit
     std::vector<std::string> unit_names;
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
         unit_names.push_back(ams_unit_name(ams_id));
     }
+    const std::optional<AmsTrayData> external = external_spool ? std::optional<AmsTrayData>(*external_spool) : std::nullopt;
 
     run_ams_payload_commit(apply_inline,
-        [trays, resolve_tray_ids, unit_names, ams_count, max_lane_index](
+        [trays, resolve_tray_ids, unit_names, ams_count, max_lane_index, external](
             const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
             const std::map<int, nlohmann::json>& extruder_status, bool storage) {
     // Resolve preset-dependent tray ids on the main thread, not on the background fetch thread
     // that produced `trays`. resolve_tray_ids must not capture `this` (this commit may outlive
     // the agent once queued).
     std::vector<AmsTrayData> resolved = trays;
+    std::optional<AmsTrayData> ext   = external;
     if (resolve_tray_ids) {
-        resolve_tray_ids(resolved);
+        resolve_tray_ids(resolved, ext ? &*ext : nullptr);
     }
 
     const AmsPayload payload = make_ams_payload(ams_count, max_lane_index, resolved, unit_names);
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << resolved.size() << " trays";
+    // MachineObject always holds the main external spool, so it is replaced rather than added.
+    // An empty one keeps no filament, which the mapping dialog shows as an unknown spool.
+    nlohmann::json external_slots = nlohmann::json::array();
+    if (ext) {
+        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID), *ext));
+    }
     submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage, payload.ams_array,
-                       payload.ams_exist_bits, payload.tray_exist_bits);
+                       payload.ams_exist_bits, payload.tray_exist_bits, external_slots);
     });
 }
 
@@ -1353,7 +1368,7 @@ void MoonrakerPrinterAgent::build_ams_payload_grouped(const std::vector<AmsTrayD
     // the agent once queued).
     std::vector<AmsTrayData> resolved = trays;
     if (resolve_tray_ids) {
-        resolve_tray_ids(resolved);
+        resolve_tray_ids(resolved, nullptr);
     }
 
     // One AMS box per extruder, best effort. Lane-data changers (AFC, recent Happy Hare) report an
@@ -1436,7 +1451,7 @@ void MoonrakerPrinterAgent::build_external_payload(const std::vector<AmsTrayData
                                   const std::map<int, nlohmann::json>& extruder_status, bool storage) {
         std::vector<AmsTrayData> resolved = trays;
         if (resolve_tray_ids)
-            resolve_tray_ids(resolved);
+            resolve_tray_ids(resolved, nullptr);
 
         const nlohmann::json external_slots = make_external_slots(resolved);
 
@@ -1626,7 +1641,11 @@ void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::str
     obj->last_push_time = std::chrono::system_clock::now();
 
     // SelectMachineDialog blocks printing with "No SD card" unless the storage state is normal.
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
     obj->GetStorage()->set_sdcard_state(has_storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    // Every Moonraker-family agent uploads into the printer's own storage, so the send
+    // dialog's is_support_send_to_sdcard gate is always satisfied here.
+    obj->is_support_send_to_sdcard = true;
 
     // Populate module_vers so is_info_ready() passes the version check.
     // Moonraker printers don't have BBL-style version info, but we need a non-empty map.
@@ -1674,7 +1693,7 @@ bool MoonrakerPrinterAgent::dispatch_filament_fetch(FilamentSyncMode sync_mode, 
     return true;
 }
 
-void MoonrakerPrinterAgent::resolve_preset_tray_ids(std::vector<AmsTrayData>& resolved)
+void MoonrakerPrinterAgent::resolve_preset_tray_ids(std::vector<AmsTrayData>& resolved, AmsTrayData* external_spool)
 {
     auto* app    = dynamic_cast<GUI::GUI_App*>(wxTheApp);
     auto* bundle = app != nullptr ? app->preset_bundle : nullptr;
@@ -1692,6 +1711,19 @@ void MoonrakerPrinterAgent::resolve_preset_tray_ids(std::vector<AmsTrayData>& re
             tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
         if (tray.tray_info_idx.empty())
             tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
+    }
+    if (external_spool && external_spool->has_filament) {
+        if (external_spool->tray_info_idx.empty() && bundle != nullptr) {
+            std::string sub_type = external_spool->filament_sub_type;
+            if (trim_and_upper(sub_type) == "NONE")
+                sub_type.clear();
+            external_spool->tray_info_idx = find_closest_color_preset_by_vendor_and_type(
+                bundle->filaments, external_spool->filament_vendor, external_spool->tray_type, sub_type, external_spool->tray_color);
+        }
+        if (external_spool->tray_info_idx.empty() && bundle != nullptr)
+            external_spool->tray_info_idx = bundle->filaments.filament_id_by_type(external_spool->tray_type);
+        if (external_spool->tray_info_idx.empty())
+            external_spool->tray_info_idx = map_filament_type_to_generic_id(external_spool->tray_type);
     }
 }
 
@@ -1754,6 +1786,10 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
         }
 
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+        // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
+        // and module_vers are set for a printer with no filament system; otherwise a printer
+        // without a status stream times out in the send dialogs.
+        build_ams_payload(0, 0, {}, apply_inline, resolve_tray_ids);
         return false;
     };
 
@@ -4097,6 +4133,10 @@ void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id)
 
 bool MoonrakerPrinterAgent::refresh_storage(const ConnectionSettings& connection)
 {
+    // Printers that upload without answering the files API would log a 404 on every check
+    if (!queries_free_space())
+        return false;
+
     bool        has_free = false;
     std::string error;
     // Storage that could not be checked counts as unavailable
@@ -4294,13 +4334,13 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     payload["print"]["print_error"]         = 0;
 
     // Map homed axes to bit field: X=bit0, Y=bit1, Z=bit2
-    // NOTE: home_flag is a packed BBL status field. MachineObject::parse_home_flag()
-    // decodes the storage state from bits 8-9 (get_flag_bits(flag, 8, 2)) and writes it
-    // to DevStorage. Every push sets the storage state twice, from "sdcard" and then from
-    // those bits, so both must report whether the gcodes root has free space, or the send
-    // dialog blocks. Other support bits (3=220V, 4=auto-recovery, etc.) are intentionally
-    // left 0 for Moonraker.
-    const bool storage = has_storage.load();
+    // WARNING: Apart from the storage state below, this clears the support flags (bit 3+)
+    // Bit 3 = 220V voltage, bit 4 = auto recovery, etc.
+    // This is acceptable for Moonraker (no AMS, different feature set)
+    // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
+    // so both must report it or the send dialog blocks.
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    const bool storage = has_storage.load() || !queries_free_space();
     payload["print"]["sdcard"] = storage;
     int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
     if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {
@@ -4580,11 +4620,16 @@ void MoonrakerPrinterAgent::dispatch_message(const std::string& dev_id, const st
 
 bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
                                          const std::string& filename,
-                                         const ConnectionSettings& connection,
+                                         const std::string& directory,
+                                         const std::string& base_url,
+                                         const std::string& api_key,
                                          OnUpdateStatusFn   update_fn,
                                          WasCancelledFn     cancel_fn)
 {
     namespace fs = boost::filesystem;
+    ConnectionSettings connection = get_connection_settings();
+    connection.base_url = base_url;
+    connection.api_key  = api_key;
 
     // Validate file exists
     fs::path source_path(local_path);
@@ -4600,6 +4645,11 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
         return false;
     }
 
+    if (!valid_upload_directory(directory)) {
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Invalid upload directory";
+        return false;
+    }
+
     // Sanitize filename to prevent path traversal attacks
     std::string safe_filename = sanitize_filename(filename);
 
@@ -4612,14 +4662,24 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
     if (!connection.api_key.empty()) {
         http.header("X-Api-Key", connection.api_key);
     }
+    if (!directory.empty())
+        http.form_add("path", directory);
     http.form_add("root", "gcodes") // Upload to gcodes directory
         .form_add("print", "false") // Don't auto-start print
         .form_add_file("file", source_path.string(), safe_filename)
         .timeout_connect(5)
         .timeout_max(300) // 5 minutes for large files
         .on_complete([&](std::string body, unsigned status) {
-            (void) body;
             (void) status;
+            // Do not start a possibly older file in the requested directory if the server ignored it.
+            if (!directory.empty()) {
+                const auto response = nlohmann::json::parse(body, nullptr, false);
+                if (!response.contains("item") || !response["item"].contains("path") ||
+                    response["item"]["path"] != directory + '/' + safe_filename) {
+                    http_error = "Server did not confirm the requested upload path";
+                    result = false;
+                }
+            }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
             BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Upload error: " << err << " HTTP " << status;

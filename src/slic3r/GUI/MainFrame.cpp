@@ -19,6 +19,7 @@
 #include <memory>
 #include <set>
 #include <wx/busycursor.h>
+#include <wx/datetime.h>
 #include <cstddef>
 #include "slic3r/GUI/Project.hpp"
 #include <wx/bookctrl.h>
@@ -464,7 +465,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
     //reset log level
     auto loglevel = wxGetApp().app_config->get("log_severity_level");
-    Slic3r::set_logging_level(Slic3r::level_string_to_boost(loglevel));
+    const unsigned int preference = Slic3r::level_string_to_boost(loglevel);
+    Slic3r::set_logging_level(Slic3r::command_line_logging_level(preference));
 
     // BBS
     m_recent_projects.SetMenuPathStyle(wxFH_PATH_SHOW_ALWAYS);
@@ -1472,6 +1474,8 @@ void MainFrame::shutdown()
         // Store the device parameter database back to appconfig.
         m_plater->get_mouse3d_controller().save_config(*wxGetApp().app_config);
     }
+    if (PrinterWebView* view = PrinterWebView::if_built())
+        view->save_zoom();
 
     // stop agent
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -2963,6 +2967,10 @@ void MainFrame::on_sys_color_changed()
         tab->sys_color_changed();
     wxGetApp().plate_tab->sys_color_changed();
 
+#ifndef __APPLE__
+    m_topbar->sys_color_changed();
+#endif
+
     MenuFactory::sys_color_changed(m_menubar);
 
     WebView::RecreateAll();
@@ -3136,7 +3144,7 @@ wxMenu* MainFrame::generate_help_menu()
     // Check New Version
     append_menu_item(helpMenu, wxID_ANY, _L("Check for Updates"), _L("Check for Updates"),
         [](wxCommandEvent&) {
-            wxGetApp().check_new_version_sf(true, 1);
+            wxGetApp().check_new_version_sf(1);
         }, "", nullptr, []() {
             return true;
         });
@@ -4806,7 +4814,12 @@ void MainFrame::get_recent_projects(boost::property_tree::wptree &tree, int imag
         boost::system::error_code ec;
         std::time_t t = boost::filesystem::last_write_time(proj, ec);
         if (!ec) {
-            std::wstring time = wxDateTime(t).FormatISOCombined(' ').ToStdWstring();
+            const wxDateTime date(t);
+            const bool       use_12h = wxGetApp().app_config->get_bool("use_12h_time_format");
+            // "YYYY-MM-DD HH:MM:SS", or "YYYY-MM-DD hh:MM AM/PM" with the 12-hour option: without the seconds,
+            // the AM/PM still fits the home page's recent-project tile.
+            std::wstring time = use_12h ? (date.FormatISODate() + " " + from_u8(format_clock_time(date.GetHour(), date.GetMinute(), true))).ToStdWstring() :
+                                          date.FormatISOCombined(' ').ToStdWstring();
             item.put(L"time", time);
             if (i <= images) {
                 auto thumbnail = m_recent_projects.GetThumbnailUrl(i);
@@ -4933,7 +4946,7 @@ void MainFrame::refresh_printer_url()
                     machine = machines.begin()->second;
             }
             if (machine && !machine->get_dev_ip().empty())
-                cfg.opt_string("print_host") = machine->get_dev_ip();
+                cfg.opt_string("print_host") = machine->get_web_ui_host();
         }
     }
     wxString url = from_u8(PrintHost::get_print_host_webui(&cfg));

@@ -112,6 +112,7 @@ public:
     std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
+    bool supports_upload_directories() const override { return true; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -221,16 +222,19 @@ protected:
     // resolve_tray_ids: optional hook that runs as part of the commit, i.e. on the main thread.
     // Agents that would otherwise resolve tray_info_idx against GUI-owned preset state on a
     // background fetch thread must do it here to avoid racing the GUI. It must not capture
-    // `this` (the commit may outlive the agent).
-    using ResolveAmsTrayIdsFn = std::function<void(std::vector<AmsTrayData>&)>;
+    // `this` (the commit may outlive the agent). The second argument, when non-null, is the
+    // external spool the payload will publish, so its preset id can be resolved on the main thread too.
+    using ResolveAmsTrayIdsFn = std::function<void(std::vector<AmsTrayData>&, AmsTrayData* external_spool)>;
     // Runs a payload builder on the main thread (inline or queued per apply_inline) with the
     // device identity, extruder status and storage snapshotted up front.
     using SubmitAmsPayloadFn = std::function<void(const std::string& dev_id, const std::string& advertised_model,
                                                   bool identity_fetched, const std::map<int, nlohmann::json>& extruder_status,
                                                   bool has_storage)>;
     void run_ams_payload_commit(bool apply_inline, SubmitAmsPayloadFn commit);
+    // An external spool, when given, becomes the printer's external spool (vt_slot), so the print
+    // dialog can map filaments to it; without one the external spool is left as it is.
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays, bool apply_inline = false,
-                           ResolveAmsTrayIdsFn resolve_tray_ids = {});
+                           ResolveAmsTrayIdsFn resolve_tray_ids = {}, const AmsTrayData* external_spool = nullptr);
 
     // Build ams JSON with one box per extruder (best effort, for lane_data-based filament
     // changers such as AFC) and call the parser. Boxes are ordered by extruder id.
@@ -254,6 +258,10 @@ protected:
     static std::string combine_filament_type(const std::string& type, const std::string& sub_type);
     // Name shown for a filament unit, or empty to use its default name
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+    // Whether the printer answers Moonraker's /server/files/directory for the gcodes root.
+    // A printer that accepts uploads without implementing the directory listing cannot
+    // report free space, and must not be published as having no storage at all.
+    virtual bool queries_free_space() const { return true; }
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const PrinterConnectionParams& params);
@@ -308,7 +316,7 @@ protected:
 
     // The tray ids fetch_filament_info resolves from the presets on the main thread, as the
     // payload commit's resolve_tray_ids.
-    static void resolve_preset_tray_ids(std::vector<AmsTrayData>& trays);
+    static void resolve_preset_tray_ids(std::vector<AmsTrayData>& trays, AmsTrayData* external_spool = nullptr);
 
     // The trays fetch_print_task_config_data reads from a print_task_config and filament_detect
     // status. Returns false when the status has no print_task_config or it reports no slots.
@@ -409,8 +417,8 @@ private:
     nlohmann::json build_print_payload_locked() const;
 
     // File upload
-    bool upload_gcode(const std::string& local_path, const std::string& filename,
-                      const ConnectionSettings& connection,
+    virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
+                      const std::string& directory, const std::string& base_url, const std::string& api_key,
                       OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
 
     // Connection thread management

@@ -253,6 +253,8 @@ public:
 
     std::string get_dev_ip() const { return dev_ip; }
     void set_dev_ip(std::string ip) { dev_ip = ip;  }
+    // The address of the printer's web interface, for when the printer preset has no print host.
+    std::string get_web_ui_host() const;
 
     std::string get_dev_id() const { return dev_id; }
     void set_dev_id(std::string val) { dev_id = val; }
@@ -367,11 +369,12 @@ public:
     bool is_tunnel_mqtt = false;
 
     //AmsTray vt_tray;                        // virtual tray
-    long  ams_exist_bits = 0;
-    long  tray_exist_bits = 0;
-    long  tray_is_bbl_bits = 0;
-    long  tray_read_done_bits = 0;
-    long  tray_reading_bits = 0;
+    // 64-bit: on Windows `long` is 32-bit and newer printers (e.g. H3C) report bits above 31.
+    long long ams_exist_bits = 0;
+    long long tray_exist_bits = 0;
+    long long tray_is_bbl_bits = 0;
+    long long tray_read_done_bits = 0;
+    long long tray_reading_bits = 0;
     bool  ams_air_print_status { false };
     time_t ams_air_print_hold_start = 0; // when the user last changed it: an OPCP report waits 3 s to change it back
     /** Whether this printer supports virtual trays (external/manual filament loading).
@@ -653,6 +656,9 @@ public:
     int                        pa_tab_whole_read { -1 };
     bool                       pa_tab_by_diameter { false };
     std::set<long>             pa_tab_diameters;
+    // full-table extrusion_cali_get (multi-extruder / nozzle rack): rows are filtered client-side by these, -1 = no filter
+    float                      pa_calib_tab_filter_dia { -1.0f };
+    int                        pa_calib_tab_filter_ext { -1 };
     std::vector<PACalibResult> pa_calib_tab;
     bool                       get_pa_calib_result { false };
     std::vector<PACalibResult> pa_calib_results;
@@ -1188,6 +1194,7 @@ public:
     // Reads the table for the nozzle diameters of an OPCP printer not read yet, while its table is read by
     // diameter; nothing otherwise.
     int command_get_new_opcp_pa_diameters();
+    bool supports_full_pa_calib_table() const;
     int command_get_pa_calibration_result(float nozzle_diameter);
     int commnad_select_pa_calibration(const PACalibIndexInfo& pa_calib_info);
 
@@ -1300,6 +1307,8 @@ public:
      * rather than fed through an AMS unit. This supports printers without AMS
      * or scenarios where users want to bypass the AMS.
      */
+    // Layout: [0] = main (255), [1] = deputy (254) when reported, then any further virtual slots the
+    // printer reports (e.g. H3C 247..253), ordered by descending id. Prefer get_vt_slot() over indexing.
     std::vector<DevAmsTray> vt_slot;
     DevAmsTray parse_vt_tray(nlohmann::json vtray);
 
@@ -1312,6 +1321,11 @@ public:
      * refreshes. Bambu keeps its existing fixed pair reported through vir_slot/vt_tray.
      */
     void ensure_external_virtual_tray_slots();
+    // Virtual slot lookup by id (main, deputy and extra ids); nullptr when not reported.
+    DevAmsTray*       get_vt_slot(const std::string& vt_id);
+    const DevAmsTray* get_vt_slot(const std::string& vt_id) const;
+    // main/deputy ids, or any extra virtual slot id currently reported
+    bool              is_vt_slot_id(const std::string& id) const;
 
     /*get ams slot info*/
     bool    contains_tray(const std::string &ams_id, const std::string &tray_id) const;

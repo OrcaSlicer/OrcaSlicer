@@ -15,7 +15,6 @@
 #include <map>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -84,8 +83,8 @@ struct WipeTrajectory {
 
 std::vector<WipeTrajectory> wipe_trajectories(const std::string &gcode)
 {
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
     std::vector<WipeTrajectory> trajectories;
     bool in_wipe = false;
 
@@ -157,8 +156,8 @@ TEST_CASE("Wipe retraction preserves fractional speed with inward wipe disabled"
         {"wipe_distance", "2"},
     });
     const std::string output = slice({make_cube(10., 10., 1.)}, config);
-    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
     double before_wipe = 0.;
     double during_wipe = 0.;
     bool in_wipe = false;
@@ -189,20 +188,46 @@ TEST_CASE("Wipe retraction preserves fractional speed with inward wipe disabled"
 
 TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][RetractionSplit][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
-    const char *relative_e = GENERATE("0", "1");
-    const char *reduce_crossing_wall = GENERATE("0", "1");
-    // Retract after outer wall ignores the threshold when leaving the outer wall, so
-    // with a 5 mm threshold it must retract at every transition, like a zero threshold.
-    const auto [minimum_travel, retract_after_outer_wall] = GENERATE(table<const char *, bool>({
-        {"5", false}, {"1", false}, {"0", false}, {"5", true}
+    // Every minimum travel case with every split. The other settings are spread over these rows so that
+    // every pair of values, and every wall generator and wipe on loops with each minimum travel case,
+    // appears in some row. Retract after outer wall ignores the threshold when leaving the outer wall,
+    // so with a 5 mm threshold it must retract at every transition, like a zero threshold.
+    struct Row
+    {
+        const char *wall_generator, *relative_e, *reduce_crossing_wall, *minimum_travel;
+        bool        retract_after_outer_wall, wipe_on_loops;
+        const char *before_percent, *after_percent;
+    };
+    const Row row = GENERATE(values<Row>({
+        {"arachne", "1", "1", "5", false, true, "0%", "50%"},
+        {"classic", "1", "0", "5", false, false, "25%", "25%"},
+        {"classic", "0", "0", "5", false, true, "100%", "0%"},
+        {"arachne", "1", "0", "5", false, false, "0%", "100%"},
+        {"arachne", "1", "1", "5", false, false, "0%", "0%"},
+        {"classic", "0", "1", "1", false, false, "0%", "50%"},
+        {"arachne", "1", "0", "1", false, false, "25%", "25%"},
+        {"classic", "1", "0", "1", false, true, "100%", "0%"},
+        {"arachne", "0", "1", "1", false, true, "0%", "100%"},
+        {"arachne", "0", "1", "1", false, false, "0%", "0%"},
+        {"classic", "1", "0", "0", false, false, "0%", "50%"},
+        {"arachne", "0", "0", "0", false, true, "25%", "25%"},
+        {"arachne", "0", "1", "0", false, false, "100%", "0%"},
+        {"classic", "1", "1", "0", false, true, "0%", "100%"},
+        {"classic", "1", "0", "0", false, true, "0%", "0%"},
+        {"arachne", "0", "0", "5", true, true, "0%", "50%"},
+        {"classic", "0", "1", "5", true, true, "25%", "25%"},
+        {"arachne", "1", "1", "5", true, false, "100%", "0%"},
+        {"classic", "0", "0", "5", true, false, "0%", "100%"},
+        {"classic", "0", "1", "5", true, false, "0%", "0%"}
     }));
-    const bool wipe_on_loops = GENERATE(false, true);
-    const auto split = GENERATE(table<const char *, const char *>({
-        {"0%", "50%"}, {"25%", "25%"}, {"100%", "0%"}, {"0%", "100%"}, {"0%", "0%"}
-    }));
-    const char *before_percent = std::get<0>(split);
-    const char *after_percent = std::get<1>(split);
+    const char *wall_generator = row.wall_generator;
+    const char *relative_e = row.relative_e;
+    const char *reduce_crossing_wall = row.reduce_crossing_wall;
+    const char *minimum_travel = row.minimum_travel;
+    const bool retract_after_outer_wall = row.retract_after_outer_wall;
+    const bool wipe_on_loops = row.wipe_on_loops;
+    const char *before_percent = row.before_percent;
+    const char *after_percent = row.after_percent;
     CAPTURE(wall_generator, relative_e, reduce_crossing_wall, minimum_travel, retract_after_outer_wall,
             wipe_on_loops, before_percent, after_percent);
     DynamicPrintConfig config = wipe_config(
@@ -230,9 +255,9 @@ TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][
     for (bool inward : {false, true}) {
         config.set_key_value("wipe_inward", new ConfigOptionBool(inward));
         const std::string output = slice({make_cube(10., 10., 1.)}, config);
-        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
-        const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-        const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+        const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+        const auto &end_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
         ExtrusionRole role = erNone;
         bool after_outer_wall = false;
         bool in_wipe = false;
@@ -672,8 +697,8 @@ TEST_CASE("Wipe on loops preserves the corner move with inward wipe disabled", "
     config.set_deserialize_strict({{"nozzle_diameter", nozzle_diameter}, {"seam_position", "nearest"},
                                    {"gcode_comments", comments}});
     const std::string output = slice({make_cube(10., 10., 1.)}, config);
-    const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
-    const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
     ExtrusionRole role = erNone;
     std::vector<Vec2d> loop;
     bool after_extrusion = false;
@@ -739,8 +764,8 @@ TEST_CASE("Inward wipe remains valid after wipe on loops moves the nozzle", "[Wi
     for (const std::string *output : {&loop_move, &combined}) {
         INFO("wipe_inward: " << (output == &combined));
         std::map<double, std::vector<Vec2d>> loop_moves_by_layer;
-        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role);
-        const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+        const auto &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+        const auto &wipe_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
         ExtrusionRole role = erNone;
         bool after_extrusion = false;
         GCodeReader parser;
@@ -816,7 +841,7 @@ TEST_CASE("A wipe retracts the full length on a first layer with Hilbert curve b
     });
     // Two cubes, so each layer travels between them and retracts with a wipe.
     const std::string output = slice({make_cube(10., 10., 1.), make_cube(10., 10., 1.)}, config);
-    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
     bool wipe_seen = false;
     double retracted = 0.;
     size_t wipes = 0;

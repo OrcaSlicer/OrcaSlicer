@@ -145,16 +145,18 @@ public:
     // queue of the status updates, so the main thread applies all of them in the order they were made.
     void clear_percent() override
     {
-        if (m_progress)
+        if (m_progress) {
             call_on_main_thread([this] { m_progress->clear_percent(); });
+        }
     }
 
     void show_error_info(const std::string &msg, int code, const std::string &description, const std::string &extra) override
     {
-        if (m_progress)
+        if (m_progress) {
             call_on_main_thread([this, msg, code, description, extra] {
                 m_progress->show_error_info(from_u8(msg), code, from_u8(description), from_u8(extra));
             });
+        }
     }
 
     void process_events() override;

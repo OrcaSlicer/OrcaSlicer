@@ -106,6 +106,14 @@ static wxString get_tray_name_by_tray_id(const MachineObject* obj, int tray_id)
     else {
         int  ams_id = tray_id / 4;
         int slot_id = tray_id % 4;
+        // decode through the printer's tray map, as Bambu Studio GetTrayNameByTrayId (rack AMS: 28+slot / 37+slot)
+        if (obj) {
+            auto tray_ams_slot_map = obj->GetFilaSystem()->GetTrayIndexMap();
+            if (auto it = tray_ams_slot_map.find(tray_id); it != tray_ams_slot_map.end()) {
+                ams_id  = it->second.first;
+                slot_id = it->second.second;
+            }
+        }
         if (ams_id >= 0 && ams_id < 26) {
             char prefix = 'A' + ams_id;
             char suffix = '0' + 1 + slot_id;
@@ -521,12 +529,8 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     if (!m_obj)
         return;
 
-    std::map<int, DynamicPrintConfig> old_full_filament_ams_list = wxGetApp().sidebar().build_filament_ams_list(m_obj);
-    std::map<int, DynamicPrintConfig> full_filament_ams_list;
-    for (auto ams_item : old_full_filament_ams_list) {
-        int key = ams_item.first & 0x0FFFF;
-        full_filament_ams_list[key] = std::move(ams_item.second);
-    }
+    // keyed by tray id, as Bambu Studio (rack AMS slots are 28+slot / 37+slot)
+    std::map<int, DynamicPrintConfig> full_filament_ams_list = CalibUtils::build_filament_ams_list(m_obj);
 
     m_is_all_failed  = true;
     bool part_failed = false;
@@ -538,7 +542,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
     for (auto &item : cali_result) {
         if (item.confidence == 0) {
             PACalibResult result = item;
-            result.tray_id = 4 * item.ams_id + item.slot_id;
+            result.tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(item.ams_id, item.slot_id); // as Bambu Studio
             if (item.ams_id == VIRTUAL_TRAY_MAIN_ID || item.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
                 result.tray_id = item.ams_id;
             }
@@ -671,7 +675,7 @@ void CaliPASaveAutoPanel::sync_cali_result_for_multi_extruder(const std::vector<
             if (res.ams_id == VIRTUAL_TRAY_MAIN_ID || res.ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
                 res.tray_id = res.ams_id;
             } else {
-                res.tray_id = res.ams_id * 4 + res.slot_id;
+                res.tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(res.ams_id, res.slot_id); // as Bambu Studio
             }
         }
     }
@@ -1863,11 +1867,7 @@ void CalibrationFlowCoarseSavePage::on_cali_finished_job()
 void CalibrationFlowCoarseSavePage::on_cali_cancel_job()
 {
     BOOST_LOG_TRIVIAL(info) << "CalibrationWizard::print_job: enter canceled";
-    if (CalibUtils::print_worker) {
-        BOOST_LOG_TRIVIAL(info) << "calibration_print_job: canceled";
-        CalibUtils::print_worker->cancel_all();
-        CalibUtils::print_worker->wait_for_idle();
-    }
+    CalibUtils::stop_print_worker();
 
     m_sending_panel->reset();
     m_sending_panel->Show(false);

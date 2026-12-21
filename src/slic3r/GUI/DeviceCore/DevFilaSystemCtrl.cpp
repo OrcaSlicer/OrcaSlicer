@@ -22,7 +22,8 @@ int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,
                                           int tag_duration_hour,
                                           bool rotate_tray,
                                           int cooling_temp,
-                                          bool close_power_conflict) const
+                                          bool close_power_conflict,
+                                          std::optional<int> zone_id) const
 {
     // An OPCP printer dries only a unit its manifest gives a dryer, within that unit's range.
     if (m_owner->is_opcp()) {
@@ -33,6 +34,7 @@ int DevFilaSystem::CtrlAmsStartDryingHour(int ams_id,
     }
     json jj_command = OPCP::print::ams_filament_drying(MachineObject::m_sequence_id++, ams_id, static_cast<int>(DevAms::DryCtrlMode::OnTime), filament_type, tag_temp,
                                                        tag_duration_hour, rotate_tray, cooling_temp, close_power_conflict);
+    if (zone_id) { jj_command["print"]["zone_id"] = *zone_id; } // AMS 3H dries one zone
     return m_owner->publish_json(jj_command);
 }
 

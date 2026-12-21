@@ -190,7 +190,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
     if (wxGetApp().app_config->get("language") == "pt_BR") m_button_extruder_feed->SetLabel("Load");
 
     m_button_extruder_back = new Button(m_panel_option_right, _L("Unload"));
-    m_button_auto_refill->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
+    m_button_extruder_back->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
     m_button_extruder_back->EnableTooltipEvenDisabled();
 
     if (wxGetApp().app_config->get("language") == "de_DE") m_button_extruder_back->SetFont(Label::Body_9);
@@ -207,7 +207,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
 
     //m_sizer_option_right->Add(0, 0, 1, wxEXPAND, 0);
     m_sizer_option_right->Add(m_button_extruder_back, 0, wxLEFT, FromDIP(0));
-    m_sizer_option_right->Add(m_button_extruder_feed, 0, wxLEFT, FromDIP(20));
+    m_sizer_option_right->Add(m_button_extruder_feed, 0, wxLEFT, FromDIP(10));
 
     m_panel_option_left->Layout();
     m_panel_option_right->Layout();
@@ -1355,6 +1355,15 @@ void AMSControl::show_vams_kn_value(bool show)
     //m_vams_lib->show_kn_value(show);
 }
 
+// same dialog as the AMS 2 Pro / AMS HT humidity button; only opens it, sends nothing
+void AMSControl::ShowAmsDryControl(const std::string& ams_id)
+{
+    if (!m_ams_dry_ctr_win || m_ams_dry_ctr_win->IsShown()) return;
+    m_ams_dry_ctr_win->set_ams_id(ams_id);
+    m_ams_dry_ctr_win->CenterOnParent();
+    m_ams_dry_ctr_win->ShowModal();
+}
+
 void AMSControl::UpdateAmsDryControl(MachineObject* obj)
 {
     if (!m_ams_dry_ctr_win->IsShown()) {
@@ -1470,6 +1479,11 @@ void AMSControl::UpdateAms(const std::string   &series_name,
                     m_ams_info[i].feeds != ams_info[i].feeds ||
                     m_ams_info[i].routed_tool != ams_info[i].routed_tool ||
                     m_ams_info[i].display_name != ams_info[i].display_name) {
+                    fresh = true;
+                }
+                // rack AMS (ZMULTI) items are laid out from their slot count: rebuild when type or slot count changes
+                if ((is_rack_ams_model(m_ams_info[i].ams_type) || is_rack_ams_model(ams_info[i].ams_type)) &&
+                    (m_ams_info[i].ams_type != ams_info[i].ams_type || m_ams_info[i].cans.size() != ams_info[i].cans.size())) {
                     fresh = true;
                 }
             }
