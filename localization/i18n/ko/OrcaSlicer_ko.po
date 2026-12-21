@@ -39959,7 +39959,7 @@ msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
 "Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
-"켜기: 각 라인 너비 중 아래에 재료가 없는 부분의 비율을 표시합니다. 라인 너비 전체보다 더 돌출된 벽은 최대 비율로 표시됩니다.\n"
+"켜기: 각 선 너비 중 아래에 재료가 없는 부분의 비율을 표시합니다. 선 너비 전체보다 더 돌출된 벽은 최대 비율로 표시됩니다.\n"
 "끄기: 각도를 표시합니다. 외벽은 표면의 각도를, 내벽은 각 벽의 바깥쪽 가장자리 각도를 표시합니다. 상단 표면, 하단 표면 및 외부 브릿지는 환산된 각도를 표시하며, 아래에 재료가 전혀 없으면 90°가 됩니다."
 
 # AI Translated

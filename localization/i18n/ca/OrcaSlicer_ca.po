@@ -39711,7 +39711,7 @@ msgstr "Metadades dels voladissos"
 
 # AI Translated
 msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Escriu al G-code les dades dels voladissos només dels perímetres, els farciments sòlids superior i inferior i els ponts externs. Això activa la vista «Voladís» a la previsualització. Les ordres de la impressora no canvien, però el laminatge pot trigar més i el G-code pot ocupar més espai."
+msgstr "Escriu al G-code les dades dels voladissos només dels perímetres, els farciments sòlids superior i inferior i els ponts externs. Això activa la vista «Voladís» a la previsualització. Les ordres de la impressora no canvien, però el laminat pot trigar més i el G-code pot ocupar més espai."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has

@@ -40715,7 +40715,7 @@ msgstr "懸空中繼資料"
 
 # AI Translated
 msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "僅將牆體、頂面、底面和外部橋接的懸空資料寫入 G-code，以便在預覽中啟用懸空視圖。印表機指令維持不變，但切片可能需要更長時間，G-code 檔案也可能變大。"
+msgstr "僅將牆體、頂面、底面和外部橋接的懸空資料寫入 G-code，以便在預覽中啟用懸空視圖。列印裝置指令維持不變，但切片可能需要更長時間，G-code 檔案也可能變大。"
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has

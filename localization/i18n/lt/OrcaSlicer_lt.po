@@ -39447,7 +39447,7 @@ msgstr "Iškyšų metaduomenys"
 
 # AI Translated
 msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Į G-code įrašo tik sienelių, viršutinių ir apatinių paviršių bei išorinių tiltų iškyšų duomenis. Tai leidžia peržiūroje rodyti iškyšų vaizdą. Spausdintuvo komandos nesikeičia, tačiau pjaustymas gali užtrukti ilgiau, o G-code failas gali būti didesnis."
+msgstr "Į G-code įrašo tik sienelių, viršutinių ir apatinių paviršių bei išorinių tiltų iškyšų duomenis. Tai leidžia peržiūroje rodyti iškyšų vaizdą. Spausdintuvo komandos nesikeičia, tačiau sluoksniavimas gali užtrukti ilgiau, o G-code failas gali būti didesnis."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has

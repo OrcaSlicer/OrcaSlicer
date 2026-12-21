@@ -40845,7 +40845,7 @@ msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
 "Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
-"オン: 各ラインの幅のうち、下に材料がない部分の割合です。ライン幅全体を超えて張り出す壁では、最大の割合を表示します。\n"
+"オン: 各線の幅のうち、下に材料がない部分の割合です。線幅全体を超えて張り出す壁では、最大の割合を表示します。\n"
 "オフ: 角度を表示します。外壁ではその表面の角度、内壁ではそれぞれの外側の縁の角度を表示します。上面、底面、外部ブリッジでは換算した角度を表示し、下に材料がまったくなくなると 90° になります。"
 
 # AI Translated
