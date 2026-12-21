@@ -98,6 +98,8 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
 
        // direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
        enum class NozzleTempStatus : int { Idle = 0, Heating = 1, Keeping = 2, Cooling = 3 };
+       // The address the printer reports for this hotend ("addr_id"), which is its dock number minus one, also while
+       // the hotend is on the toolhead.
        std::optional<int> GetAddrId() const { return m_addr_id; }
        bool IsToolConnected() const { return m_hc_state; }
        int  GetCurrentTemp() const { return m_current_temp; }
