@@ -438,6 +438,7 @@ public:
 	const Vec2f  		 pos_rotated() const { return this->rotate(m_current_pos); }
 	const Vec2f  		 rotated(const Vec2f &pt) const { return this->rotate(pt); }
 	float 				 elapsed_time() const { return m_elapsed_time; }
+	bool                 bbl_tags() const { return m_bbl_tags; }
     float                get_and_reset_used_filament_length() { float temp = m_used_filament_length; m_used_filament_length = 0.f; return temp; }
 
 	// Extrude with an explicitely provided amount of extrusion.
@@ -1397,9 +1398,9 @@ static void unretract_moving(WipeTowerWriter2 &writer, const Vec2f &dest, float 
         // G-code processor from counting it as filament used, like a standing unretract.
         writer.travel(pass_end - (pass_end - pass_start) * (e_dist / dist), travel_f)
               .suppress_preview()
-              .append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start) + "\n")
+              .append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, writer.bbl_tags()) + "\n")
               .extrude_explicit(pass_end.x(), pass_end.y(), pass_e, e_f, false, false)
-              .append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End) + "\n")
+              .append(";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, writer.bbl_tags()) + "\n")
               .resume_preview();
     }
 }

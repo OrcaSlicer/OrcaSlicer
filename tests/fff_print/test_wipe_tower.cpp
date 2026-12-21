@@ -1800,9 +1800,9 @@ TEST_CASE("Unretracts that ride on a move sit between wipe tags", "[WipeTower][R
     // The G-code processor counts a move that pushes filament as filament used, unless it sits between
     // wipe tags; an unretract only gives back what the retract pulled.
     const std::string gcode = slice_with_prime_tower(type2_gap_wall_config(true));
-    // Read the tags after slicing: the printer model picks which spelling they take.
-    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
-    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End);
+    // The test printer is not a Bambu one, so the tags take their generic spelling.
+    const std::string &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
+    const std::string &end_tag   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
 
     // Each tool holds its own retracted filament.
     std::map<std::string, double> retracted;
