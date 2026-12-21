@@ -42,6 +42,7 @@
 #include <math.h>
 #include <sstream>
 #include <string>
+#include <tuple>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -1609,8 +1610,12 @@ TEST_CASE("A hotend rack printer retracts 95 % of the retraction along the wipe 
 
 TEST_CASE("A hotend rack printer prints bridges at the default acceleration and overhang walls at the outer wall acceleration", "[GCode][Rack]")
 {
-    const bool rack_printer = GENERATE(false, true);
-    CAPTURE(rack_printer);
+    // Rack printer profiles turn the bridge acceleration off, as Bambu Studio has none. A rack printer that sets one uses it.
+    bool        rack_printer = false;
+    std::string bridge_acceleration;
+    std::tie(rack_printer, bridge_acceleration) =
+        GENERATE(table<bool, std::string>({ { false, "50%" }, { true, "0" }, { true, "50%" } }));
+    CAPTURE(rack_printer, bridge_acceleration);
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({
         { "layer_height", "0.2" },
@@ -1621,7 +1626,7 @@ TEST_CASE("A hotend rack printer prints bridges at the default acceleration and 
         { "default_acceleration", "5000" },
         { "outer_wall_acceleration", "3000" },
         { "inner_wall_acceleration", "4000" },
-        { "bridge_acceleration", "50%" },
+        { "bridge_acceleration", bridge_acceleration },
         { "initial_layer_acceleration", "500" },
         { "machine_max_acceleration_extruding", "20000,20000" },
         { "machine_max_acceleration_travel", "20000,20000" },
@@ -1650,9 +1655,10 @@ TEST_CASE("A hotend rack printer prints bridges at the default acceleration and 
 
     REQUIRE(accelerations.count(erBridgeInfill) == 1);
     REQUIRE(accelerations.count(erOverhangPerimeter) == 1);
-    // Half the outer wall acceleration for every bridging role, or Bambu Studio's rule on a rack printer.
-    CHECK(accelerations[erBridgeInfill] == std::set<int>{ rack_printer ? 5000 : 1500 });
-    CHECK(accelerations[erOverhangPerimeter] == std::set<int>{ rack_printer ? 3000 : 1500 });
+    // Half the outer wall acceleration for every bridging role, or with none, Bambu Studio's rule on a rack printer.
+    const bool studio_rule = bridge_acceleration == "0";
+    CHECK(accelerations[erBridgeInfill] == std::set<int>{ studio_rule ? 5000 : 1500 });
+    CHECK(accelerations[erOverhangPerimeter] == std::set<int>{ studio_rule ? 3000 : 1500 });
 }
 
 TEST_CASE("A hotend rack printer flushes only a hotend that held another filament", "[GCode][Rack]")
@@ -1689,5 +1695,49 @@ TEST_CASE("A hotend rack printer flushes only a hotend that held another filamen
             CHECK_THAT(flushes[i], Catch::Matchers::WithinAbs(0., 1e-6));
         else
             CHECK(flushes[i] > 1.);
+    }
+}
+
+TEST_CASE("A hotend rack printer orders a layer's hotends like Bambu Studio", "[GCode][Rack]")
+{
+    // Four filaments on four hotends. The flush volumes are lowest from each filament to the one before it, so
+    // ordering by the least flush would go down. Bambu Studio starts a layer with the hotend that printed last and
+    // takes the others in ascending order.
+    DynamicPrintConfig config = Test::multifilament_config(4, {
+        { "enable_prime_tower", 0 },
+        { "extruder_max_nozzle_count", "4" },
+        { "flush_volumes_matrix", "0,500,500,10, 10,0,500,500, 500,10,0,500, 500,500,10,0" },
+        { "flush_multiplier", "1" },
+        { "layer_change_gcode", "; LAYER\n" },
+        { "change_filament_gcode", "; SWAP [next_nozzle_id]\nT[next_filament_id]\n" },
+        { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
+    });
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    Model model;
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{
+        {{ "extruder", 1 }}, {{ "extruder", 2 }}, {{ "extruder", 3 }}, {{ "extruder", 4 }}};
+    Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
+    std::istringstream gcode(Test::gcode(print));
+
+    // The hotends each layer swaps to, in order.
+    std::vector<std::vector<int>> layers;
+    for (std::string line; std::getline(gcode, line);) {
+        if (line == "; LAYER")
+            layers.emplace_back();
+        else if (line.rfind("; SWAP ", 0) == 0 && !layers.empty())
+            layers.back().push_back(std::stoi(line.substr(7)));
+    }
+    REQUIRE(layers.size() > 4);
+    // The first layer's order is decided before this, for adhesion.
+    for (size_t layer = 1; layer < layers.size(); ++layer) {
+        CAPTURE(layer, layers[layer - 1], layers[layer]);
+        // The hotend that printed last goes on without a swap, and the other three follow in ascending order.
+        REQUIRE(layers[layer - 1].size() > 0);
+        const int last = layers[layer - 1].back();
+        REQUIRE(layers[layer].size() == 3);
+        CHECK(std::find(layers[layer].begin(), layers[layer].end(), last) == layers[layer].end());
+        CHECK(std::is_sorted(layers[layer].begin(), layers[layer].end()));
     }
 }

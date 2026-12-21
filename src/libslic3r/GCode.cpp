@@ -9743,10 +9743,10 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     const size_t nozzle = get_nozzle_config_index(m_writer.filament()->id());
     if (m_config.default_acceleration.get_at(nozzle) > 0) {
         const ExtrusionRole role = path.role();
-        // Rack printers follow Bambu Studio 2.9.2, which has no bridge acceleration: bridges take the default
-        // acceleration and overhang walls the outer wall acceleration.
+        // Bambu Studio 2.9.2 has no bridge acceleration. Rack printer profiles set it to 0, so bridges take the
+        // default acceleration, and overhang walls take the outer wall acceleration below.
         const bool   rack_printer        = m_config.handle_hotend_as_extruder.value;
-        const double bridge_acceleration = is_bridge(role) && !rack_printer ?
+        const double bridge_acceleration = is_bridge(role) ?
             m_config.bridge_acceleration.get_at(nozzle).get_abs_value(m_config.outer_wall_acceleration.get_at(nozzle)) : 0.;
         const double sparse_infill_acceleration = role == erInternalInfill ?
             m_config.sparse_infill_acceleration.get_at(nozzle).get_abs_value(m_config.default_acceleration.get_at(nozzle)) : 0.;
