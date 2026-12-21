@@ -4,6 +4,7 @@
 #include "wx/dcgraph.h"
 #include "I18N.hpp"
 #include "PartPlate.hpp"
+#include "Plater.hpp"
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -442,8 +443,24 @@ void FilamentGroupPopup::UpdateSmartFilamentSection()
     }
 }
 
-// Orca: the popup opens from FilamentGroupButton instead of on hovering the slice button.
+// Orca: the popup opens from a button in MainFrame instead of on hovering the slice button.
 bool filament_group_popup_available() { return should_pop_up(); }
+
+void fall_back_from_convenience_mode(Plater *plater, PartPlate *plate, bool slice_all)
+{
+    if (!filament_group_popup_available() || plater->get_machine_sync_status())
+        return;
+    const auto &project = wxGetApp().preset_bundle->project_config;
+    const auto  fix     = [&project](PartPlate *p) {
+        if (p->get_real_filament_map_mode(project) == fmmAutoForMatch)
+            p->set_filament_map_mode(fmmAutoForFlush);
+    };
+    if (slice_all)
+        for (PartPlate *p : plater->get_partplate_list().get_plate_list())
+            fix(p);
+    else
+        fix(plate);
+}
 
 void FilamentGroupPopup::PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all)
 {

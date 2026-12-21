@@ -23,6 +23,8 @@ bool play_dual_extruder_print_tpu_video();
 bool open_filament_group_wiki();
 // Orca: whether the current printer uses filament grouping, so the popup can be opened.
 bool filament_group_popup_available();
+// Convenience mode needs a synced printer; fall back to Filament-Saving before slicing without one.
+void fall_back_from_convenience_mode(Plater *plater, PartPlate *plate, bool slice_all);
 
 class FilamentGroupPopup : public PopupWindow
 {

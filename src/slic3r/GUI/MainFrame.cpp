@@ -2509,6 +2509,8 @@ wxBoxSizer* MainFrame::create_side_tools()
 
             //this->m_plater->select_view_3D("Preview");
             m_plater->exit_gizmo();
+            // ORCA: before update(), so the slice uses the new mode
+            fall_back_from_convenience_mode(m_plater, m_plater->get_partplate_list().get_curr_plate(), m_slice_select == eSliceAll);
             m_plater->update(true, true);
 
             bool slice = true;
