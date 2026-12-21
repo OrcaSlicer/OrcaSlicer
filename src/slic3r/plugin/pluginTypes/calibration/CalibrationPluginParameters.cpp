@@ -2,6 +2,7 @@
 
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/format.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 
 #include <libslic3r/calib.hpp>
 #include <libslic3r/PrintConfig.hpp>
@@ -236,7 +237,9 @@ bool validate_builtin_calibration_params(Calib_Params params,
         error = _u8L("The flow ratio pass must be 1 or 2.");
         return false;
     }
-    if (const CalibParamsError result = check_calib_params(params, printer); result != CalibParamsError::None) {
+    // Use the registered built-in's check when one owns the mode, so the host path and the
+    // registry's own validation agree; fall back to the library rule when none is registered.
+    if (const CalibParamsError result = GUI::check_calibration_params(params, printer); result != CalibParamsError::None) {
         error = calibration_params_error_text(result);
         return false;
     }
@@ -299,6 +302,10 @@ bool calibration_params_from_json(const nlohmann::json& document, Calib_Params& 
         !read_bool(document, "nozzle_based_resize", params.nozzle_based_resize, error) ||
         !read_bool(document, "is_linear", params.is_linear, error) || !read_int(document, "pass", params.pass, error))
         return false;
+
+    // JSON spells the Python flow_pass field as `pass`; both forms accept only 1 or 2.
+    if (params.pass != 1 && params.pass != 2)
+        return error = _u8L("pass must be 1 or 2"), false;
 
     if (const auto it = document.find("mode"); it != document.end()) {
         if (!it->is_string())

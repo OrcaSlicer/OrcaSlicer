@@ -190,6 +190,8 @@ its refusal names what is missing.
 | Command | What it does | Variants and main arguments |
 |---|---|---|
 | `calibration_generate_test` | Generate a Calibration menu test: a new project with the test model, and the presets changed as the test needs | `test`: temperature, max_volumetric, pressure_advance, flow_ratio, retraction, vfa, cornering, input_shaping_freq, input_shaping_damp; the test's values (`start`, `end`, `step`, `method`, `test_model` and others); `filament_slot` (a physical filament, default 1); `discard_changes`, `preset_changes`: keep, discard |
+| `calibration_plugin_list` | List enabled plugin calibrations from the calibration registry: provider, ID, label and defaults; runs as a non-inline Inspect job and invokes plugin metadata callbacks |  |
+| `calibration_plugin_prepare` | Prepare a plugin calibration without its dialog, replacing the project; parameters are overlaid on the entry's defaults from `calibration_plugin_list` and unknown fields are refused | `id`, `parameters`; `provider`, `discard_changes` |
 | `plate_get_settings` | A plate's own settings, as Plate Settings sets them: plate type, print sequence, spiral mode, the first layer's and the other layers' filament order, and the filament grouping | `plate`, `keys` |
 | `plate_set_settings` | Change them, as the dialog's OK does | `plate`, `values` |
 | `plate_list` | The plates, each with its name, lock, object count, settings, origin and size |  |
@@ -205,10 +207,15 @@ its refusal names what is missing.
 
 `calibration_generate_test` with `preset_changes: "keep"` refuses while the filament tab edits another slot's modified
 preset. Staying in the test project, `settings_set {reset_all: true, values}` with the preset's `type` drops the
-test's settings and sets a measured value in one call. `plate_set_settings` applies the dialog's OK only when a value
-changes, so a call that changes nothing leaves the project clean; the plate tab's `skirt_start_angle` is not among its
-keys. In `plate_list`'s `layer_gcode`, a code's `z` is rounded to the G-code's 0.001 mm, and its `layer` is left out for
-a code above the top layer.
+test's settings and sets a measured value in one call. `calibration_plugin_list` reads the registry snapshot the
+Calibration menu uses, so an entry whose plugin has just gone away can remain listed with neutral defaults until
+reconciliation removes it. `calibration_plugin_prepare` resolves the currently registered entry, so an enabled
+capability that has not been registered is refused; a supplied `provider` must match the ID's provider (a `plugin:`
+prefix is accepted). Both commands invoke plugin Python and are `open_world`; a replay flags both as running a
+program, and preparation also as changing presets and replacing the project. `plate_set_settings` applies the
+dialog's OK only when a value changes, so a call that changes nothing leaves the project clean; the plate tab's
+`skirt_start_angle` is not among its keys. In `plate_list`'s `layer_gcode`, a code's `z` is rounded to the G-code's
+0.001 mm, and its `layer` is left out for a code above the top layer.
 
 ### Presets and settings
 
@@ -878,33 +885,34 @@ How the actions are made and found is in mcp-server.md, Speed Dial catalog.
 
 Each command runs under a guard (mcp-server.md, Threading):
 
-- **Inspect**, 29 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
+- **Inspect**, 30 commands: the lists and reads, `app_state`, `app_wait`, `app_log`, `printer_status`,
   `window_screenshot`, `widget_list`, `replay_export` and the three recording commands. They run behind a
   modal dialog and inside another call.
 - **Recover**, 9 commands: `job_cancel`, `window_set`, `dialog_answer`, `dialog_auto_answer`, and the input
   commands that act on what is on screen, `widget_click`, `widget_set_value`, `keyboard_press`,
   `mouse_gesture` and `webview_run_javascript`. They act on a modal dialog that holds the app; aimed outside
   the topmost dialog, the input commands are held to the mutate rules.
-- **Mutate**, the other 97. A call is refused while a modal dialog is open, or while it would run inside
+- **Mutate**, the other 103. A call is refused while a modal dialog is open, or while it would run inside
   another call's nested loop, and changes to the project are refused while a slice, an export or a
   background job holds it.
 
 Access labels, which `tools/list` sends as MCP's annotations (mcp-server.md, Tool catalog, says why each is
 set as it is):
 
-- **read_only**, 25 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
-  `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `plate_get_settings`, `plate_list`,
-  `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
-  `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. These are idempotent too, and so
-  is `dialog_auto_answer`.
+- **read_only**, 26 commands: `tool_list`, `tool_describe`, `action_list`, `app_state`, `app_wait`, `app_log`,
+  `preferences_get`, `project_get_settings`, `filament_list`, `object_list`, `calibration_plugin_list`,
+  `plate_get_settings`, `plate_list`, `plate_slice_stats`, `preset_list`, `settings_list`, `settings_list_pages`, `settings_get`, `printer_list_models`, `printer_status`,
+  `plugin_list`, `window_list`, `window_screenshot`, `script_list_api`, `script_describe_api` and `widget_list`. All of these are idempotent
+  except `calibration_plugin_list`, whose plugin callbacks may not be; `dialog_auto_answer` is idempotent too.
 - **destructive**, 3: `preset_delete` and `plugin_uninstall`, whose every call removes what a person made,
   with no undo, and `print_stop`, which ends a print with no question.
-- **open_world**, 21, which can reach a printer, the cloud account or the network: `tool_call`, `action_run`,
-  `replay_run` and `script_run` through what they run; `app_open_web_page`, `app_check_for_updates`,
-  `preset_save`, `preset_delete`, `preset_sync`, `filament_sync_ams`, `print_start`, `printer_send`,
-  `printer_test_host`, `print_pause`, `print_resume`, `print_stop`, `plugin_enable`, `plugin_reload`,
-  `plugin_uninstall`, `plugin_refresh` and `webview_run_javascript`. `printer_status` reads what the app holds and
-  is not among them.
+- **open_world**, 23, which can reach a printer, the cloud account or the network, or run plugin Python code:
+  `tool_call`, `action_run`, `replay_run` and `script_run` through what they run; `app_open_web_page`,
+  `app_check_for_updates`, `calibration_plugin_list`, `calibration_plugin_prepare`, `preset_save`,
+  `preset_delete`, `preset_sync`, `filament_sync_ams`, `print_start`, `printer_send`, `printer_test_host`,
+  `print_pause`, `print_resume`, `print_stop`, `plugin_enable`, `plugin_reload`, `plugin_uninstall`,
+  `plugin_refresh` and `webview_run_javascript`. `printer_status` reads what the app holds and is not among
+  them.
 
 ## Behaviour a caller relies on
 
@@ -927,12 +935,13 @@ set as it is):
   `settings_set`, `preferences_set`, and `plate_set_custom_gcode`, as in the layer slider. These calls take no
   undo step when they change nothing: `object_set_height_ranges` given the ranges an object has, a Reset of an object
   with no variable layer height profile, and `plate_lock` and `object_order` given what the plate has already.
-- **Unsaved changes.** `project_open`, `project_new` and `calibration_generate_test` refuse while the project
-  has unsaved changes, unless `discard_changes`. The presets' unsaved changes are answered by
+- **Unsaved changes.** `project_open`, `project_new`, `calibration_generate_test` and `calibration_plugin_prepare`
+  refuse while the project has unsaved changes, unless `discard_changes`. The presets' unsaved changes are answered by
   `preset_changes`: keep or discard for a new project and a calibration test, transfer or discard where a
   preset or a printer is selected (`preset_select`, `printer_install`, `printer_uninstall`); `preset_select`
   without it opens the Transfer-or-discard prompt. Modified presets count as the project's unsaved changes too, and
-  so does a change made only in the Design tab, so these commands then need `discard_changes` as well. Without
+  so does a change made only in the Design tab, so these commands then need `discard_changes` as well.
+  `calibration_plugin_prepare` has no `preset_changes` and refuses while presets are modified. Without
   `preset_changes`, `project_new` keeps the modified presets for the new project, while `calibration_generate_test`
   refuses and lists their changed keys, since a previous test's settings would spoil the next. `transfer` moves what
   the prompt would list, the changed settings the current mode shows, so a setting the mode hides is dropped, as in

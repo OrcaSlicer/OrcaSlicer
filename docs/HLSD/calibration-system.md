@@ -62,10 +62,13 @@ registry refresh; an open modal dialog is retired after dispatch returns.
 Dialogs retain their input handling and pass settings through `Calib_Params`.
 Preparation replaces the project with the test, including its prompts and
 preset changes, and sets calibration parameters on the active plate's print
-for background slicing. `Plater` supplies shared operations such as filament
-selection, horizontal cutting and pressure-advance pattern G-code
-regeneration. Flow-rate calibration state lives on the plater and is cleared
-with the rest of the calibration state.
+for background slicing. The shared read routes `calibration_default_params()`
+and `check_calibration_params()` delegate to the registered calibration for the
+mode, falling back to the library rules when no entry owns it. The shared
+flow-ratio default is linear (YOLO), `is_linear = true`. `Plater` supplies
+shared operations such as filament selection, horizontal cutting and
+pressure-advance pattern G-code regeneration. Flow-rate calibration state lives
+on the plater and is cleared with the rest of the calibration state.
 
 Calibration geometry, settings and print-time behavior remain in their
 existing implementations. `Calib_Params` and `CalibMode` carry runtime
@@ -136,34 +139,32 @@ deferred deletion. A shared entry or workflow object does not by itself keep a
 provider's code loaded. A modal dialog must not be destroyed while its event
 handlers or modal dispatch are active.
 
-Plugins reach the registry through
-`PluginCalibrationBridge`. For each enabled `CalibrationPluginCapability` it
-registers a descriptor and an identity-resolving `ProjectCalibration` adapter.
-The adapter stores only the plugin key and capability name and resolves the
-live capability through `PluginManager` on every call, so the registry never
-owns the Python object. Plugin and capability load, unload, enable and disable
-notifications reconcile the plugin's entries, and the same reconciliation runs
-once at startup for capabilities that were already loaded. The registry's
-change subscription rebuilds the Calibration menu, so the menu and automation
-have no separate discovery path. A plugin capability and its lifetime remain
-the PluginManager's responsibility; the registry itself does not provide plugin
-unload synchronization. An active preparation prevents its capability from
-being disabled or its plugin from being unloaded.
+Plugins reach the registry through `PluginCalibrationBridge`. For each enabled
+`CalibrationPluginCapability` it registers a desktop `ProjectCalibration` entry
+with a literal, non-translated label, its own menu group and a `Fresh` session
+lifetime, as described in [Calibration plugins](calibration-plugins.md). The
+adapter stores only the plugin key, capability name and the captured capability
+instance id, and resolves that exact enabled capability through `PluginManager`
+on each call; the registry never owns the Python object, and a retained handle
+never redirects to a same-named reload. Plugin and capability load, unload,
+enable and disable notifications reconcile the plugin's entries, and the same
+reconciliation runs once at GUI startup for capabilities that were already
+loaded. The registry's change subscription rebuilds the Calibration menu, so
+the menu and automation have no separate discovery path. A plugin capability
+and its lifetime remain the `PluginManager`'s responsibility; the registry
+itself does not provide plugin unload synchronization.
 
-Python plugins supply defaults, parameter validation, preparation and HTML
-content. The host owns the wxWidgets dialog and passes submitted parameters to
-the same preparation path used by automation. `Calib_Params` is exposed to
-Python; a scoped calibration host exposes existing `Plater` operations and
-project and model preparation. Those operations run on the UI thread and retain
-the host's project replacement and import checks. Plugin preparation runs on a
-worker; the scoped host is usable only from that preparation thread and becomes
-invalid afterward.
+Short-lived capability hook leases protect plugin metadata, defaults,
+validation and HTML hooks from teardown, and an active preparation holds
+admission so its capability cannot be disabled or its plugin unloaded. The host
+owns the wxWidgets dialog and the scoped `CalibrationHost`; the menu dialog,
+automation and registry `prepare` share one preparation coordinator with
+`Calib_Params`. See [Calibration plugins](calibration-plugins.md) for identity
+and replacement, dialog lifetime, the host facade, teardown and automation
+details.
 
 Preparation does not require a calibration-specific slicing or print-time hook.
 A plugin may independently provide other capabilities, such as a slicing
 pipeline capability, when those are needed.
-
-See [Calibration plugins](calibration-plugins.md) for the plugin capability,
-host dialog, preparation and lifecycle boundaries.
 
 The calibration guide remains an external link outside the registry.

@@ -371,7 +371,12 @@ bool CalibrationHost::pressure_advance(const Calib_Params& params)
                                    params.mode :
                                    CalibMode::Calib_PA_Tower);
 }
-bool CalibrationHost::flow_ratio(const Calib_Params& params) { return run_builtin(params, CalibMode::Calib_Flow_Rate); }
+bool CalibrationHost::flow_ratio(const Calib_Params& params)
+{
+    // CalibParams() in Python starts with the flow dialog's linear (YOLO) default; an explicit
+    // is_linear=False chosen by the plugin is preserved here and by the built-in preparation.
+    return run_builtin(params, CalibMode::Calib_Flow_Rate);
+}
 bool CalibrationHost::retraction(const Calib_Params& params) { return run_builtin(params, CalibMode::Calib_Retraction_tower); }
 bool CalibrationHost::cornering(const Calib_Params& params) { return run_builtin(params, CalibMode::Calib_Cornering); }
 bool CalibrationHost::input_shaping_frequency(const Calib_Params& params) { return run_builtin(params, CalibMode::Calib_Input_shaping_freq); }
@@ -517,12 +522,9 @@ GUI::CalibrationPrepareOutcome CalibrationPluginCapability::prepare(GUI::Plater&
                                                                     const Calib_Params& params,
                                                                     GUI::Ops::Prompts prompts) const
 {
-    CalibrationRunContext context;
-    context.run_ui        = [](const std::function<void()>& fn) { fn(); };
-    context.cancelled     = [] { return false; };
-    context.revision = plater.project_revision();
-    capture_calibration_preset_state(context);
-    return prepare_with_context(reinterpret_cast<std::uintptr_t>(&plater), params, prompts, context);
+    // Route the ProjectCalibration path through the same coordinator as the registry adapter and the
+    // GUI/MCP runs: admission, defaults overlay, limits, validation, runtime lease and UI marshalling.
+    return GUI::prepare_plugin_calibration_capability(audit_plugin_key(), name(), instance_id(), plater, params, prompts);
 }
 
 GUI::CalibrationPrepareOutcome CalibrationPluginCapability::prepare_with_context(std::uintptr_t plater_identity,
@@ -561,6 +563,10 @@ GUI::CalibrationPrepareOutcome CalibrationPluginCapability::prepare_with_context
                 m_last_error = _u8L("The calibration plugin failed.");
         } else {
             m_last_error = host->error();
+            if (m_last_error.empty() && outcome == GUI::CalibrationPrepareOutcome::Cancelled)
+                m_last_error = _u8L("Calibration cancelled.");
+            else if (m_last_error.empty() && outcome == GUI::CalibrationPrepareOutcome::Failed)
+                m_last_error = _u8L("The calibration plugin failed.");
         }
     }
     return plugin_failed && outcome == GUI::CalibrationPrepareOutcome::Prepared ? GUI::CalibrationPrepareOutcome::Failed : outcome;
@@ -571,11 +577,13 @@ bool CalibrationPluginCapability::open_ui(wxWindow* parent,
                                           const GUI::CalibrationEntryHandle& entry,
                                           wxWeakRef<wxDialog>* cached_dialog) const
 {
-    (void) entry;
     (void) cached_dialog;
     if (plater == nullptr || !wxIsMainThread())
         return false;
-    return GUI::show_plugin_calibration_dialog_host(parent, *plater, std::string(id()));
+    const GUI::CalibrationEntryHandle selected = entry != nullptr ? entry : GUI::calibration_registry().find(id());
+    if (selected == nullptr)
+        return false;
+    return GUI::show_plugin_calibration_dialog_host(parent, *plater, selected);
 }
 
 // ── Python bindings ────────────────────────────────────────────────────────────────────────
@@ -620,8 +628,14 @@ void CalibrationPluginCapability::RegisterBindings(py::module_& module)
                              "The typed parameters a calibration passes to its host operation. Start from\n"
                              "get_default_params(), change the fields the plugin's UI collects, and hand the value\n"
                              "to a CalibrationHost operation. Numeric fields are finite millimetres, temperatures,\n"
-                             "speeds or ratios according to the operation; the host parameter checks still apply.")
-        .def(py::init<>())
+                             "speeds or ratios according to the operation; the host parameter checks still apply.\n"
+                             "A default instance uses the flow-ratio dialog's linear (YOLO) default; set\n"
+                             "is_linear=False for the non-linear flow test.")
+        .def(py::init([] {
+            Calib_Params params;
+            params.is_linear = true;
+            return params;
+        }))
         .def_readwrite("filament_id", &Calib_Params::filament_id,
                        "0-based filament slot the test prints with. The host checks it against the current printer.")
         .def_readwrite("extruder_id", &Calib_Params::extruder_id, "0-based extruder printing the test.")
@@ -639,8 +653,8 @@ void CalibrationPluginCapability::RegisterBindings(py::module_& module)
         .def_readwrite("speeds", &Calib_Params::speeds, "Pressure advance pattern: speeds to combine with accelerations.")
         .def_readwrite("vfa_layer_height", &Calib_Params::vfa_layer_height, "VFA: layer height; 0 lets the host choose.")
         .def_readwrite("nozzle_based_resize", &Calib_Params::nozzle_based_resize, "Temperature and VFA: scale the model to the nozzle.")
-        .def_readwrite("is_linear", &Calib_Params::is_linear, "Flow ratio: the linear (YOLO) variant.")
-        .def_readwrite("pass", &Calib_Params::pass, "Flow ratio: 1 or 2. `pass` is a Python keyword; use flow_pass for attribute access.")
+        .def_readwrite("is_linear", &Calib_Params::is_linear,
+                       "Flow ratio: the linear (YOLO) variant; defaults true, set False for the non-linear test.")
         .def_property(
             "flow_pass", [](const Calib_Params& params) { return params.pass; },
             [](Calib_Params& params, int value) {
@@ -648,7 +662,7 @@ void CalibrationPluginCapability::RegisterBindings(py::module_& module)
                     throw py::value_error("flow_pass must be 1 or 2");
                 params.pass = value;
             },
-            "Flow ratio: 1 or 2. The usable spelling of the `pass` field.")
+            "Flow ratio: 1 or 2. Python exposes this spelling (`pass` is a keyword); JSON uses `pass`.")
         .def_property(
             "pattern", [](const Calib_Params& params) { return std::string(infill_pattern_name(params.pattern)); },
             [](Calib_Params& params, const std::string& value) {

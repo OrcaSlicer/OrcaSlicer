@@ -310,10 +310,13 @@ bool app_closing() { return wxTheApp == nullptr || GUI::wxGetApp().is_closing();
 // find a function-local enumerator from the default member initializer of a local class in a template.
 enum : int { UiCallPending, UiCallClaimed, UiCallAbandoned };
 
+bool holds_python_gil() { return Py_IsInitialized() && PyGILState_Check() != 0; }
+
 // --------------------------------------------------------------------------
 // Run a (pure C++/wx) callable on the main/UI thread, blocking the caller until
-// it completes, with the GIL released across the wait. If already on the main
-// thread, run inline (also with the GIL released so other Python threads run).
+// it completes, with the GIL released across the wait when the caller holds it.
+// If already on the main thread, run inline (releasing the GIL only when held so
+// a native C++ caller without the GIL stays valid).
 //
 // A worker thread gives up with a RuntimeError once the app is closing and the
 // UI thread has not picked the call up yet: the UI thread may be waiting for
@@ -328,7 +331,9 @@ auto run_on_ui_blocking(Fn&& fn) -> std::invoke_result_t<Fn&>
         throw std::runtime_error("OrcaSlicer application is not initialized");
 
     if (wxIsMainThread()) {
-        py::gil_scoped_release nogil;
+        std::unique_ptr<py::gil_scoped_release> nogil;
+        if (holds_python_gil())
+            nogil = std::make_unique<py::gil_scoped_release>();
         return fn();
     }
 
@@ -345,7 +350,9 @@ auto run_on_ui_blocking(Fn&& fn) -> std::invoke_result_t<Fn&>
     auto           call = std::make_shared<Call>();
     std::future<R> fut  = call->prom.get_future();
 
-    py::gil_scoped_release nogil;
+    std::unique_ptr<py::gil_scoped_release> nogil;
+    if (holds_python_gil())
+        nogil = std::make_unique<py::gil_scoped_release>();
     GUI::wxGetApp().CallAfter([call, &fn]() {
         int expected = UiCallPending;
         if (!call->state.compare_exchange_strong(expected, UiCallClaimed))

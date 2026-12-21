@@ -1718,9 +1718,11 @@ void register_plate_tools(CommandCatalog& catalog)
         return AppActionRunResult{AppActionRunResult::Level::Error, from_u8("Unknown test \"" + test + "\""), false};
     }));
 
-    catalog.add(inspect_tool(
-        "calibration_plugin_list", L("List plugin calibrations"),
-        "List enabled plugin calibrations with their provider, id, label and default parameters.",
+    // Plugin metadata hooks run granted Python code, which can open UI or have side effects. Run the
+    // listing as a non-inline Inspect job like printer_list_models, so a plugin hook that waits on a
+    // dialog or the UI thread does not hold the request thread.
+    NativeCommand list_tool = NativeCommands::long_command(
+        "calibration_plugin_list", L("List plugin calibrations"), {},
         object_schema({}),
         [](const json&, ToolContext& ctx) {
             return ToolResult::ok(ctx.run_ui([] {
@@ -1730,7 +1732,16 @@ void register_plate_tools(CommandCatalog& catalog)
                                        {"defaults", entry.defaults}});
                 return json{{"calibrations", std::move(entries)}};
             }));
-        }));
+        });
+    list_tool.description = "List enabled plugin calibrations with their provider, id, label and default parameters.";
+    list_tool.listed       = true;
+    list_tool.read_only    = true;
+    // The plugin's own Python callbacks run for each entry, so a repeat is not guaranteed idempotent.
+    list_tool.idempotent = false;
+    list_tool.open_world = true;
+    list_tool.guard      = GuardClass::Inspect;
+    list_tool.journal    = false;
+    catalog.add(std::move(list_tool));
 
     NativeCommand prepare_tool = mutate_tool(
         "calibration_plugin_prepare", L("Prepare a plugin calibration"),
@@ -1739,18 +1750,27 @@ void register_plate_tools(CommandCatalog& catalog)
         "calibration_plugin_list, or a capability name together with `provider`.",
         object_schema({{"provider", prop("string", "Provider returned by calibration_plugin_list.")},
                        {"id", prop("string", "Calibration id, or its capability name with provider.")},
-                       {"parameters", {{"type", "object"}, {"description", "Plugin calibration parameters."}}},
+                       {"parameters", {{"type", "object"},
+                                       {"description", "Plugin calibration parameters, overlaid on the entry's defaults from calibration_plugin_list."}}},
                        {"discard_changes", prop("boolean", "Allow discarding unsaved project changes.")}},
                       {"id", "parameters"}),
         [](const json& args, ToolContext& ctx) {
             std::string id = args.at("id").get<std::string>();
-            if (id.rfind("plugin:", 0) != 0) {
-                std::string provider = args.value("provider", std::string());
+            std::string provider = args.value("provider", std::string());
+            if (provider.rfind("plugin:", 0) == 0)
+                provider = provider.substr(7);
+            if (id.rfind("plugin:", 0) == 0) {
+                const std::string rest  = id.substr(7);
+                const auto        slash = rest.find('/');
+                if (slash == std::string::npos || slash == 0 || slash + 1 >= rest.size())
+                    throw ToolFailure("id is not a valid plugin calibration id; pass the id from calibration_plugin_list");
+                const std::string id_provider = rest.substr(0, slash);
+                if (!provider.empty() && provider != id_provider)
+                    throw ToolFailure("provider does not match the provider in the calibration id");
+            } else {
                 if (provider.empty())
                     throw ToolFailure("provider is required when id is not a full plugin calibration id");
-                if (provider.rfind("plugin:", 0) != 0)
-                    provider = "plugin:" + provider;
-                id = provider + "/" + id;
+                id = "plugin:" + provider + "/" + id;
             }
             const bool discard = arg_bool(args, "discard_changes", false) || ctx.runtime().jobs().discard_allowed_in(ctx.lineage());
             ctx.run_ui([&]() -> json {
@@ -1792,6 +1812,7 @@ void register_plate_tools(CommandCatalog& catalog)
         });
     // The handler polls ctx.cancelled() at every UI boundary and stops there.
     prepare_tool.cancellable = true;
+    prepare_tool.open_world = true;
     catalog.add(std::move(prepare_tool));
 
     const json plate_prop = {{"type", "integer"}, {"minimum", 0}, {"description", "Plate index; default: the current plate."}};

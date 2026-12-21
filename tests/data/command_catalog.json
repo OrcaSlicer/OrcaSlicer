@@ -4764,7 +4764,7 @@
    "group": "Plates",
    "guard": "inspect",
    "has_own_action": false,
-   "idempotent": true,
+   "idempotent": false,
    "input_schema": {
     "additionalProperties": false,
     "properties": {},
@@ -4772,7 +4772,7 @@
    },
    "key": "calibration_plugin_list",
    "listed": true,
-   "open_world": false,
+   "open_world": true,
    "operations": [],
    "read_only": true,
    "title": "List plugin calibrations"
@@ -4797,7 +4797,7 @@
       "type": "string"
      },
      "parameters": {
-      "description": "Plugin calibration parameters.",
+      "description": "Plugin calibration parameters, overlaid on the entry's defaults from calibration_plugin_list.",
       "type": "object"
      },
      "provider": {
@@ -4813,7 +4813,7 @@
    },
    "key": "calibration_plugin_prepare",
    "listed": true,
-   "open_world": false,
+   "open_world": true,
    "operations": [],
    "read_only": false,
    "title": "Prepare a plugin calibration"

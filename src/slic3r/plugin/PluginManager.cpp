@@ -694,6 +694,31 @@ std::shared_ptr<PluginCapabilityInterface> PluginManager::get_plugin_capability(
     return nullptr;
 }
 
+std::shared_ptr<PluginCapabilityInterface> PluginManager::get_plugin_capability_instance(const PluginCapabilityId& id,
+                                                                                         std::uint64_t               instance_id,
+                                                                                         bool                        only_enabled) const
+{
+    if (instance_id == 0)
+        return nullptr;
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    const Plugin* plugin = find_plugin_locked(id.plugin_key);
+    if (plugin == nullptr || !plugin->is_loaded())
+        return nullptr;
+
+    for (const auto& capability : plugin->capabilities) {
+        if (!capability || capability->instance_id() != instance_id || capability->name() != id.name)
+            continue;
+        if (id.type != PluginCapabilityType::Unknown && capability->type() != id.type)
+            continue;
+        if (only_enabled && !capability->is_enabled())
+            continue;
+        return capability;
+    }
+
+    return nullptr;
+}
+
 std::shared_ptr<PluginCapabilityInterface> PluginManager::get_plugin_capability(const std::string& capability_name,
                                                                                 PluginCapabilityType type,
                                                                                 bool only_enabled) const
@@ -1211,8 +1236,67 @@ void PluginManager::load_plugin_impl(const std::string& plugin_key, bool skip_de
     BOOST_LOG_TRIVIAL(info) << "[load_plugin_impl] SUCCESS plugin=" << plugin_key;
 }
 
+bool PluginManager::has_capability_hook_locked(const std::string& plugin_key) const
+{
+    for (const auto& entry : m_capability_hooks)
+        if (entry.second.plugin_key == plugin_key)
+            return true;
+    return false;
+}
+
+bool PluginManager::has_capability_hook_locked(const PluginCapabilityId& id) const
+{
+    for (const auto& entry : m_capability_hooks) {
+        const CapabilityHookRecord& record = entry.second;
+        if (record.plugin_key == id.plugin_key && record.capability_name == id.name &&
+            (id.type == PluginCapabilityType::Unknown || record.type == id.type))
+            return true;
+    }
+    return false;
+}
+
+std::optional<PluginManager::CapabilityHookLease> PluginManager::begin_capability_hook(const PluginCapabilityId& id,
+                                                                                       std::uint64_t expected_instance_id)
+{
+    if (id.name.empty() || id.plugin_key.empty() || expected_instance_id == 0)
+        return std::nullopt;
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+    Plugin* plugin = find_plugin_locked(id.plugin_key);
+    if (plugin == nullptr || !plugin->is_loaded())
+        return std::nullopt;
+
+    for (const auto& capability : plugin->capabilities) {
+        if (!capability || capability->name() != id.name || capability->instance_id() != expected_instance_id)
+            continue;
+        if (id.type != PluginCapabilityType::Unknown && capability->type() != id.type)
+            continue;
+        if (!capability->is_enabled())
+            return std::nullopt;
+        const std::uint64_t lease_id = m_next_capability_hook_id++;
+        m_capability_hooks.emplace(lease_id, CapabilityHookRecord{id.plugin_key, id.name, capability->type(), capability->instance_id()});
+        return CapabilityHookLease{capability, id.plugin_key, id.name, capability->type(), capability->instance_id(), lease_id};
+    }
+    return std::nullopt;
+}
+
+void PluginManager::end_capability_hook(const CapabilityHookLease& lease)
+{
+    if (lease.lease_id == 0)
+        return;
+    std::lock_guard<std::mutex> lock(m_mutex);
+    const auto it = m_capability_hooks.find(lease.lease_id);
+    if (it == m_capability_hooks.end())
+        return;
+    const CapabilityHookRecord& record = it->second;
+    if (record.plugin_key == lease.plugin_key && record.capability_name == lease.capability_name &&
+        record.instance_id == lease.instance_id)
+        m_capability_hooks.erase(it);
+}
+
 std::optional<PluginManager::CalibrationAdmission> PluginManager::begin_calibration_admission(
-    const std::string& plugin_key, const std::string& capability_name, std::shared_ptr<std::atomic<bool>> cancel_token)
+    const std::string& plugin_key, const std::string& capability_name, std::shared_ptr<std::atomic<bool>> cancel_token,
+    std::uint64_t expected_instance_id)
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_calibration_admission || !cancel_token)
@@ -1223,8 +1307,10 @@ std::optional<PluginManager::CalibrationAdmission> PluginManager::begin_calibrat
         return std::nullopt;
     for (const auto& capability : plugin->capabilities) {
         if (capability && capability->type() == PluginCapabilityType::Calibration && capability->is_enabled() &&
-            capability->name() == capability_name) {
-            m_calibration_admission = CalibrationAdmission{capability, plugin_key, capability_name, std::move(cancel_token)};
+            capability->name() == capability_name &&
+            (expected_instance_id == 0 || capability->instance_id() == expected_instance_id)) {
+            m_calibration_admission = CalibrationAdmission{capability, plugin_key, capability_name,
+                                                           capability->instance_id(), std::move(cancel_token)};
             return m_calibration_admission;
         }
     }
@@ -1235,7 +1321,8 @@ void PluginManager::end_calibration_admission(const CalibrationAdmission& admiss
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     if (m_calibration_admission && m_calibration_admission->plugin_key == admission.plugin_key &&
-        m_calibration_admission->capability_name == admission.capability_name)
+        m_calibration_admission->capability_name == admission.capability_name &&
+        m_calibration_admission->instance_id == admission.instance_id)
         m_calibration_admission.reset();
 }
 
@@ -1254,13 +1341,18 @@ bool PluginManager::unload_plugin(const std::string& plugin_key)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
 
-        const bool active_here = m_calibration_admission && m_calibration_admission->plugin_key == plugin_key;
-        if (active_here && !m_shutting_down.load(std::memory_order_acquire)) {
+        const bool active_calibration = m_calibration_admission && m_calibration_admission->plugin_key == plugin_key;
+        const bool active_hook        = has_capability_hook_locked(plugin_key);
+        const bool active_here        = active_calibration || active_hook;
+        const bool shutting_down      = m_shutting_down.load(std::memory_order_acquire);
+        if (active_here) {
+            // A metadata/preparation hook or an active calibration run may still be inside Python
+            // and cannot be safely torn down beneath. Even during shutdown, refuse single-plugin
+            // teardown; request cancellation of an active calibration run separately.
             refused_active = true;
-        } else {
-            if (active_here && m_calibration_admission->cancel_token)
+            if (shutting_down && active_calibration && m_calibration_admission->cancel_token)
                 m_calibration_admission->cancel_token->store(true, std::memory_order_release);
-
+        } else {
             // Cancel any in-progress load for this plugin so its worker discards the result.
             cancelled = cancel_plugin_load_locked(plugin_key);
             // An explicit unload also revokes the "ordinary failure" state, so a prompt admitted
@@ -1283,7 +1375,8 @@ bool PluginManager::unload_plugin(const std::string& plugin_key)
     }
 
     if (refused_active) {
-        BOOST_LOG_TRIVIAL(warning) << "Refusing to unload a plugin with an active calibration preparation: " << plugin_key;
+        BOOST_LOG_TRIVIAL(warning) << "Refusing to unload a plugin with an active calibration preparation or plugin hook: "
+                                   << plugin_key;
         return false;
     }
 
@@ -1333,12 +1426,13 @@ void PluginManager::unload_all_plugins()
         for (Plugin& plugin : m_plugins) {
             if (!plugin.is_loaded())
                 continue;
-            if (!active_calibration_plugin.empty() && plugin.descriptor.plugin_key == active_calibration_plugin) {
-                // Its Python prepare() is still live and may not poll cancellation. Do not tear its
-                // module or capability down underneath it: leave the package loaded for process
-                // exit, where the interpreter's own shutdown abandons finalization while a runtime
-                // lease is held.
-                BOOST_LOG_TRIVIAL(warning) << "Leaving plugin loaded for process exit during an active calibration: "
+            if ((!active_calibration_plugin.empty() && plugin.descriptor.plugin_key == active_calibration_plugin) ||
+                has_capability_hook_locked(plugin.descriptor.plugin_key)) {
+                // Its Python prepare() or metadata hook is still live and may not poll cancellation.
+                // Do not tear its module or capability down underneath it: leave the package loaded
+                // for process exit, where the interpreter's own shutdown abandons finalization while
+                // a runtime lease is held.
+                BOOST_LOG_TRIVIAL(warning) << "Leaving plugin loaded for process exit during an active calibration or hook: "
                                            << plugin.descriptor.plugin_key;
                 continue;
             }
@@ -1384,7 +1478,8 @@ void PluginManager::unload_cloud_plugins()
     // plus unload callbacks, which can re-enter the manager.
     for (const std::string& key : keys)
         if (!unload_plugin(key))
-            BOOST_LOG_TRIVIAL(warning) << "Leaving cloud plugin loaded during sign-out because it is preparing a calibration: " << key;
+            BOOST_LOG_TRIVIAL(warning) << "Leaving cloud plugin loaded during sign-out because it is preparing a calibration or running a hook: "
+                                       << key;
 }
 
 // ── Enable state ────────────────────────────────────────────────────────────────────────────
@@ -1396,8 +1491,10 @@ bool PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (!enabled && m_calibration_admission && m_calibration_admission->plugin_key == id.plugin_key &&
-            m_calibration_admission->capability_name == id.name)
+        if (!enabled &&
+            ((m_calibration_admission && m_calibration_admission->plugin_key == id.plugin_key &&
+              m_calibration_admission->capability_name == id.name) ||
+             has_capability_hook_locked(id)))
             refused = true;
 
         Plugin* plugin = find_plugin_locked(id.plugin_key);
@@ -1420,7 +1517,7 @@ bool PluginManager::set_capability_enabled(const PluginCapabilityId& id, bool en
     }
 
     if (refused) {
-        BOOST_LOG_TRIVIAL(warning) << "Refusing to disable a capability with an active calibration preparation: "
+        BOOST_LOG_TRIVIAL(warning) << "Refusing to disable a capability with an active calibration preparation or plugin hook: "
                                    << id.plugin_key << "/" << id.name;
         return false;
     }

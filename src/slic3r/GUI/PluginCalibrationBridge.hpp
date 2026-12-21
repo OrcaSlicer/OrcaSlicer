@@ -1,5 +1,6 @@
 #pragma once
 
+#include "slic3r/GUI/CalibrationInterface.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
 
 #include <nlohmann/json.hpp>
@@ -61,10 +62,10 @@ bool start_plugin_calibration(std::uintptr_t plater_identity,
                               PluginCalibrationCompletion completion,
                               bool allow_project_discard = false,
                               std::shared_ptr<std::atomic<bool>> cancel_token = nullptr);
-
 // MCP entry: runs the same body directly on the MCP job thread. The caller does not pass a Plater;
 // the run resolves and verifies the current window on the UI thread. Every Plater operation goes
-// through `run_ui`, and `cancelled` is the job's ctx.cancelled predicate.
+// through `run_ui`, and `cancelled` is the job's ctx.cancelled predicate. `id` resolves the currently
+// registered plugin entry.
 bool run_plugin_calibration(const std::string& id,
                             const nlohmann::json& parameters,
                             Ops::Prompts prompts,
@@ -74,9 +75,19 @@ bool run_plugin_calibration(const std::string& id,
                             std::string& error,
                             bool* was_cancelled = nullptr);
 
-// Host-owned dialog implementation used by CalibrationPluginCapability::open_ui and by the registry
-// adapter's open_ui.
-bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const std::string& id);
+// The shared preparation coordinator's synchronous entry for ProjectCalibration::prepare. It applies
+// the same admission, parameter-overlay/limit/check, runtime lease and UI marshalling as the GUI and
+// MCP runs, and preserves the exact CalibrationPrepareOutcome.
+CalibrationPrepareOutcome prepare_plugin_calibration_capability(const std::string& plugin_key,
+                                                                const std::string& capability_name,
+                                                                std::uint64_t      instance_id,
+                                                                Plater&            plater,
+                                                                const Calib_Params& params,
+                                                                Ops::Prompts        prompts);
+
+// Host-owned dialog implementation used by CalibrationPluginCapability::open_ui. The entry handle
+// keeps the selected registration identity across the modal loop.
+bool show_plugin_calibration_dialog_host(wxWindow* parent, Plater& plater, const CalibrationEntryHandle& entry);
 
 } // namespace GUI
 } // namespace Slic3r

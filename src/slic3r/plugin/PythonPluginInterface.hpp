@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -129,6 +130,12 @@ struct ExecutionResult
     { return {status, std::move(message), std::move(data)}; }
 };
 
+[[nodiscard]] inline std::uint64_t next_plugin_capability_instance_id() noexcept
+{
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
+}
+
 class PluginCapabilityInterface
 {
 public:
@@ -221,6 +228,11 @@ public:
     void decrement() const { m_refs.fetch_sub(1, std::memory_order_acq_rel); }
     int ref_count() const { return m_refs.load(std::memory_order_acquire); }
 
+    // Identifies this materialized capability instance for its whole lifetime. A reload creates a new
+    // object and therefore a new id, so retained handles can reject a same-named replacement without
+    // holding the Python capability alive.
+    std::uint64_t instance_id() const noexcept { return m_instance_id; }
+
 private:
     std::string m_name;
     PluginCapabilityType m_type = PluginCapabilityType::Unknown;
@@ -229,6 +241,7 @@ private:
     std::string m_audit_plugin_key;
 
     mutable std::atomic<int> m_refs{0};
+    const std::uint64_t m_instance_id = next_plugin_capability_instance_id();
 };
 
 } // namespace Slic3r

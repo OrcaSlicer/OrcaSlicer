@@ -1,5 +1,6 @@
 #include "CalibrationPluginDialog.hpp"
 
+#include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MsgDialog.hpp"
 
@@ -125,11 +126,7 @@ void CalibrationPluginDialog::prepare(const nlohmann::json& parameters)
         return;
     }
 
-    if (error.empty())
-        error = _u8L("The calibration could not be prepared.");
-    MessageDialog dialog(this, wxString::FromUTF8(error.c_str()), _L("Calibration"), wxOK | wxICON_ERROR);
-    dialog.ShowModal();
-    push_message({{"type", "calibration.error"}, {"message", error}});
+    report_error(std::move(error));
 }
 
 void CalibrationPluginDialog::complete(bool prepared, bool cancelled, std::string error)
@@ -146,11 +143,26 @@ void CalibrationPluginDialog::complete(bool prepared, bool cancelled, std::strin
         return;
     }
 
+    report_error(std::move(error));
+}
+
+void CalibrationPluginDialog::report_error(std::string error)
+{
     if (error.empty())
         error = _u8L("The calibration could not be prepared.");
-    MessageDialog dialog(this, wxString::FromUTF8(error.c_str()), _L("Calibration"), wxOK | wxICON_ERROR);
-    dialog.ShowModal();
-    push_message({{"type", "calibration.error"}, {"message", error}});
+    if (wxTheApp == nullptr)
+        return;
+    // This may run on the stack of a WebView script-message callback; showing a modal dialog or
+    // touching window state there is unsafe, so deliver the error on the next UI turn and re-check
+    // the dialog's lifetime token before dereferencing it.
+    auto alive = m_alive;
+    wxGetApp().CallAfter([this, alive, error = std::move(error)]() mutable {
+        if (!alive->load(std::memory_order_acquire))
+            return;
+        MessageDialog dialog(this, wxString::FromUTF8(error.c_str()), _L("Calibration"), wxOK | wxICON_ERROR);
+        dialog.ShowModal();
+        push_message({{"type", "calibration.error"}, {"message", error}});
+    });
 }
 
 }} // namespace Slic3r::GUI

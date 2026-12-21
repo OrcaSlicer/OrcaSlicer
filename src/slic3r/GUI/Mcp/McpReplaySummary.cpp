@@ -141,9 +141,10 @@ bool names_script(const json& value)
 void flag_effects(Builder& b, const std::string& key, const json& args)
 {
     // A script is a program of its own, and a post-processing script is one the next G-code export starts.
+    // Plugin calibration metadata and preparation invoke granted Python plugin code too.
     const bool sets_script = key == "settings_set" && args.is_object() && args.contains("values") && args["values"].is_object() &&
                              args["values"].contains("post_process") && names_script(args["values"]["post_process"]);
-    if (key == "script_run" || sets_script)
+    if (key == "script_run" || sets_script || one_of(key, {"calibration_plugin_list", "calibration_plugin_prepare"}))
         b.flag(StepFlag::RunsProgram);
     if (one_of(key, {"project_save", "project_export", "preset_export"}))
         b.flag(StepFlag::WritesFile);
@@ -419,11 +420,12 @@ StepDescription describe_step(const CommandCatalog& catalog, const ReplayStep& s
             if (rule.is_object() && rule.contains("path") && rule["path"].is_string() && !rule["path"].get<std::string>().empty() &&
                 !inside(rule["path"].get<std::string>(), ctx.out_dir))
                 b.flag(StepFlag::WritesFile);
-    if (one_of(tool, {"preset_save", "preset_delete", "calibration_generate_test"}))
+    if (one_of(tool, {"preset_save", "preset_delete", "calibration_generate_test", "calibration_plugin_prepare"}))
         b.flag(StepFlag::ChangesPresets);
-    if (one_of(tool, {"project_new", "calibration_generate_test"})) {
+    if (one_of(tool, {"project_new", "calibration_generate_test", "calibration_plugin_prepare"})) {
         b.flag(StepFlag::ReplacesProject);
         // project_new with no arguments is New Project's: the app asks about the unsaved changes.
+        // Plugin calibration preparation runs without prompts and checks discard_changes itself.
         b.replace(tool == "project_new" && person_form(args) ? "app_asked" : "checked");
     }
     // A project replaces the current one as discard_changes says; a G-code to look at, after the app asks about its

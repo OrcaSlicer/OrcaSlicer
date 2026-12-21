@@ -1538,3 +1538,132 @@ TEST_CASE("The calibration session boundary dispatches the dialog and hosted pag
     CHECK(dialogs_activated == 1);
     CHECK(pages_activated == 2);
 }
+
+TEST_CASE("A desktop calibration requires a label and preserves literal metadata", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+
+    CalibrationEntry missing_id = test_entry("orca.calibration.test.metadata");
+    missing_id.id.clear();
+    CHECK_FALSE(registry.add(missing_id));
+
+    CalibrationEntry missing_provider = test_entry("orca.calibration.test.metadata");
+    missing_provider.provider.clear();
+    CHECK_FALSE(registry.add(missing_provider));
+
+    CalibrationEntry missing_label = test_entry("orca.calibration.test.metadata");
+    missing_label.menu_label.clear();
+    CHECK_FALSE(registry.add(missing_label));
+    CHECK(registry.entries().empty());
+
+    std::string label      = "Custom & Co α";
+    std::string tooltip    = "Tip & more";
+    std::string menu_group = "plugin";
+    CalibrationEntry entry = test_entry("orca.calibration.test.metadata");
+    entry.menu_label       = label;
+    entry.tooltip          = tooltip;
+    entry.menu_group       = menu_group;
+    entry.translate_metadata = false;
+    entry.lifetime         = CalibrationSessionLifetime::Fresh;
+    REQUIRE(registry.add(std::move(entry)));
+
+    label.assign("changed");
+    tooltip.assign("changed");
+    menu_group.assign("changed");
+
+    const CalibrationEntryHandle stored = registry.find("orca.calibration.test.metadata");
+    REQUIRE(stored != nullptr);
+    CHECK(stored->menu_label == "Custom & Co α");
+    CHECK(stored->tooltip == "Tip & more");
+    CHECK(stored->menu_group == "plugin");
+    CHECK_FALSE(stored->translate_metadata);
+    CHECK(stored->lifetime == CalibrationSessionLifetime::Fresh);
+}
+
+TEST_CASE("A runtime desktop calibration keeps its menu group in registration order after the built-ins",
+          "[CalibrationRegistry]")
+{
+    CalibrationRegistry&     registry = Slic3r::GUI::calibration_registry();
+    const std::string        first_id  = "orca.calibration.test.runtime.group.first";
+    const std::string        second_id = "orca.calibration.test.runtime.group.second";
+    const ScopedRegistryEntry first_cleanup(registry, first_id);
+    const ScopedRegistryEntry second_cleanup(registry, second_id);
+
+    const auto runtime_entry = [](const std::string& id, const std::string& provider, const std::string& label,
+                                  const std::string& group) {
+        CalibrationEntry entry = *Slic3r::GUI::calibration_registry().entries().front();
+        entry.id               = id;
+        entry.provider         = provider;
+        entry.menu_label       = label;
+        entry.tooltip          = "Plugin calibration";
+        entry.menu_group       = group;
+        entry.translate_metadata = false;
+        entry.lifetime         = CalibrationSessionLifetime::Fresh;
+        entry.calibration      = std::make_shared<TestCalibration>(id, provider);
+        return entry;
+    };
+
+    REQUIRE(registry.add(runtime_entry(first_id, "plugin_a", "A & B", "plugin")));
+    REQUIRE(registry.add(runtime_entry(second_id, "plugin_b", "C & D", "plugin")));
+
+    const std::vector<CalibrationEntryHandle> entries = registry.entries();
+    const std::ptrdiff_t first_pos = std::find_if(entries.begin(), entries.end(), [&first_id](const CalibrationEntryHandle& entry) {
+        return entry->id == first_id;
+    }) - entries.begin();
+    const std::ptrdiff_t second_pos = std::find_if(entries.begin(), entries.end(), [&second_id](const CalibrationEntryHandle& entry) {
+        return entry->id == second_id;
+    }) - entries.begin();
+    const std::ptrdiff_t last_builtin_pos =
+        std::find_if(entries.begin(), entries.end(), [](const CalibrationEntryHandle& entry) {
+            return entry->id == "orca.calibration.device.extrusion";
+        }) - entries.begin();
+
+    REQUIRE(last_builtin_pos < static_cast<std::ptrdiff_t>(entries.size()));
+    REQUIRE(first_pos < static_cast<std::ptrdiff_t>(entries.size()));
+    REQUIRE(second_pos < static_cast<std::ptrdiff_t>(entries.size()));
+    CHECK(last_builtin_pos < first_pos);
+    CHECK(first_pos < second_pos);
+
+    const CalibrationEntryHandle first = registry.find(first_id);
+    REQUIRE(first != nullptr);
+    CHECK(first->provider == "plugin_a");
+    CHECK(first->menu_label == "A & B");
+    CHECK(first->tooltip == "Plugin calibration");
+    CHECK(first->menu_group == "plugin");
+    CHECK_FALSE(first->translate_metadata);
+    CHECK(first->lifetime == CalibrationSessionLifetime::Fresh);
+
+    CHECK(registry.remove(first_id));
+    CHECK(registry.remove(second_id));
+}
+
+TEST_CASE("Re-registering a removed desktop calibration creates a distinct entry and keeps the old handle",
+          "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    const std::string   id = "orca.calibration.test.desktop.reregister";
+
+    CalibrationEntry first_entry = test_entry(id);
+    first_entry.menu_label       = "First & label";
+    const std::shared_ptr<const ProjectCalibration> first_calibration = first_entry.calibration;
+    REQUIRE(registry.add(std::move(first_entry)));
+    const CalibrationEntryHandle first_handle = registry.find(id);
+    REQUIRE(first_handle != nullptr);
+
+    REQUIRE(registry.remove(id));
+    CHECK(registry.find(id) == nullptr);
+    CHECK(first_handle->menu_label == "First & label");
+    CHECK(first_handle->calibration == first_calibration);
+
+    CalibrationEntry second_entry = test_entry(id);
+    second_entry.menu_label       = "Second & label";
+    const std::shared_ptr<const ProjectCalibration> second_calibration = second_entry.calibration;
+    REQUIRE(registry.add(std::move(second_entry)));
+    const CalibrationEntryHandle second_handle = registry.find(id);
+    REQUIRE(second_handle != nullptr);
+    CHECK(second_handle != first_handle);
+    CHECK(second_handle->menu_label == "Second & label");
+    CHECK(second_handle->calibration == second_calibration);
+    CHECK(second_handle->calibration != first_calibration);
+    CHECK(first_handle->menu_label == "First & label");
+}

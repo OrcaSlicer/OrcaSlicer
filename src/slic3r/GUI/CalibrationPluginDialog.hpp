@@ -41,6 +41,7 @@ protected:
 private:
     void handle_message(const nlohmann::json& data);
     void prepare(const nlohmann::json& parameters);
+    void report_error(std::string error);
 
     Prepare m_prepare;
     bool m_preparing{false};

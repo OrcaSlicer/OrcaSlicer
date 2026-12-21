@@ -12,6 +12,8 @@
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpPersonContext.hpp"
 #include "slic3r/GUI/Mcp/McpProtocol.hpp"
+#include "slic3r/GUI/Mcp/McpReplay.hpp"
+#include "slic3r/GUI/Mcp/McpReplaySummary.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
 #include "slic3r/GUI/Operations/Outcome.hpp"
@@ -26,6 +28,7 @@
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -337,6 +340,98 @@ TEST_CASE("calibration_plugin_prepare can be stopped with job_cancel", "[Command
     CHECK(prepare->cancellable);
 }
 
+TEST_CASE("the plugin calibration commands expose list and prepare metadata and arguments", "[CommandCatalog][PluginCalibration]")
+{
+    const NativeCommand* list = NativeCommands::find("calibration_plugin_list");
+    const NativeCommand* prepare = NativeCommands::find("calibration_plugin_prepare");
+    REQUIRE(list != nullptr);
+    REQUIRE(prepare != nullptr);
+
+    CHECK(list->listed);
+    CHECK(list->read_only);
+    CHECK_FALSE(list->idempotent);
+    CHECK_FALSE(list->destructive);
+    CHECK(list->open_world);
+    CHECK(list->guard == GuardClass::Inspect);
+    CHECK(list->completion == CommandCompletion::Immediate);
+    CHECK_FALSE(list->cancellable);
+    CHECK_FALSE(list->has_own_action);
+    CHECK_FALSE(list->inline_call);
+    CHECK_FALSE(list->journal);
+    CHECK(list->operations.empty());
+    CHECK(list->input_schema.at("type") == "object");
+    CHECK(list->input_schema.at("properties").empty());
+    CHECK(list->input_schema.at("additionalProperties") == false);
+
+    // It is a non-inline Inspect job: a person's pick submits it, while an agent's call runs it.
+    TestContext person(true);
+    const ToolResult picked = list->run(json::object(), person);
+    CHECK_FALSE(picked.is_error);
+    CHECK(person.submitted == std::vector<std::string>{"calibration_plugin_list"});
+    TestContext agent;
+    const ToolResult listed = list->run(json::object(), agent);
+    CHECK_FALSE(listed.is_error);
+    CHECK(agent.submitted.empty());
+    CHECK(listed.data.contains("calibrations"));
+
+    CHECK(prepare->listed);
+    CHECK_FALSE(prepare->read_only);
+    CHECK_FALSE(prepare->destructive);
+    CHECK_FALSE(prepare->idempotent);
+    CHECK(prepare->open_world);
+    CHECK(prepare->guard == GuardClass::Mutate);
+    CHECK(prepare->completion == CommandCompletion::Immediate);
+    CHECK(prepare->cancellable);
+    CHECK_FALSE(prepare->has_own_action);
+    CHECK(prepare->operations.empty());
+    CHECK(prepare->input_schema.at("required") == json::array({"id", "parameters"}));
+    CHECK(prepare->input_schema.at("additionalProperties") == false);
+
+    const json& properties = prepare->input_schema.at("properties");
+    CHECK(properties.at("id").at("type") == "string");
+    CHECK(properties.at("provider").at("type") == "string");
+    CHECK(properties.at("parameters").at("type") == "object");
+    CHECK(properties.at("parameters").at("description") ==
+          "Plugin calibration parameters, overlaid on the entry's defaults from calibration_plugin_list.");
+    CHECK(properties.at("discard_changes").at("type") == "boolean");
+
+    json missing_parameters{{"id", "plugin:provider/capability"}};
+    CHECK_THAT(Mcp::argument_error(*prepare, missing_parameters), ContainsSubstring("parameters"));
+    json missing_id{{"parameters", json::object()}};
+    CHECK_THAT(Mcp::argument_error(*prepare, missing_id), ContainsSubstring("id"));
+    json wrong_parameters{{"id", "plugin:provider/capability"}, {"parameters", json::array()}};
+    CHECK_THAT(Mcp::argument_error(*prepare, wrong_parameters), ContainsSubstring("parameters"));
+    json full{{"id", "plugin:provider/capability"}, {"provider", "provider"}, {"parameters", json::object()}};
+    CHECK(Mcp::argument_error(*prepare, full).empty());
+    json short_form{{"id", "capability"}, {"provider", "provider"}, {"parameters", json::object()}, {"discard_changes", true}};
+    CHECK(Mcp::argument_error(*prepare, short_form).empty());
+
+    // A replay describes listing and preparation as running a program (plugin code); preparation
+    // also replaces the project and changes presets, with the bridge checking unsaved changes.
+    std::string error;
+    std::string replay_text = std::string(R"({"orca_replay_version": ")") + Mcp::REPLAY_VERSION +
+                              R"(", "steps": [)"
+                              R"({"tool": "calibration_plugin_list", "args": {}},)"
+                              R"({"tool": "calibration_plugin_prepare", "args": {"id": "plugin:provider/capability", "parameters": {}}})"
+                              R"(]})";
+    const std::optional<Mcp::Replay> replay = Mcp::parse_replay(replay_text, error);
+    INFO(error);
+    REQUIRE(replay.has_value());
+    REQUIRE(replay->steps.size() == 2);
+    Mcp::ReplayContext replay_ctx;
+    replay_ctx.replay_dir = "C:/replays";
+    replay_ctx.out_dir    = "C:/out";
+    const Mcp::StepDescription listing =
+        Mcp::describe_step(NativeCommands::instance(), replay->steps[0], *replay, replay_ctx);
+    CHECK(listing.flags == std::vector<Mcp::StepFlag>{Mcp::StepFlag::RunsProgram});
+    CHECK(listing.replace.empty());
+    const Mcp::StepDescription description =
+        Mcp::describe_step(NativeCommands::instance(), replay->steps[1], *replay, replay_ctx);
+    CHECK(description.flags == std::vector<Mcp::StepFlag>{Mcp::StepFlag::ChangesPresets, Mcp::StepFlag::ReplacesProject,
+                                                          Mcp::StepFlag::RunsProgram});
+    CHECK(description.replace == "checked");
+}
+
 TEST_CASE("each place's file adds only its place's commands", "[CommandCatalog]")
 {
     // Each file under Mcp/Tools/ holds one place's commands (ObjectTools.cpp two); the catalog groups a command by its
@@ -452,8 +547,10 @@ TEST_CASE("only deleting a preset, uninstalling a plugin and stopping a print ar
     const std::set<std::string> menu_items_reaching_out{"printer_send",          "preset_sync",       "filament_sync_ams",
                                                         "app_check_for_updates", "app_open_web_page", "plugin_refresh"};
     // The plugin commands that run a plugin's code or reach the cloud account: a plugin switched on or loaded again
-    // runs its code, a cloud plugin is downloaded, and Unsubscribe ends a subscription.
-    const std::set<std::string> plugins_reaching_out{"plugin_enable", "plugin_reload", "plugin_uninstall"};
+    // runs its code, a cloud plugin is downloaded, Unsubscribe ends a subscription, and plugin calibrations invoke
+    // the plugin's Python callbacks.
+    const std::set<std::string> plugins_reaching_out{"plugin_enable", "plugin_reload", "plugin_uninstall",
+                                                      "calibration_plugin_list", "calibration_plugin_prepare"};
     // The printing commands: the Print button's dialogs print on a printer, the host test asks the print host, and the
     // job commands send the printer a command. printer_status reads what the app holds and reaches nothing.
     const std::set<std::string> printing_reaching_out{"print_start", "printer_test_host", "print_pause", "print_resume", "print_stop"};
