@@ -45,8 +45,9 @@ on every other layer `is_infill_first` alone decides.
 
 Walls first is the default there for bed adhesion: the outline goes down on a clean bed, before the
 bottom surface presses against it. `first_layer_infill_first` gives the first layer the same order
-as the others, for prints that need it there too. It does nothing on its own, so the settings tab
-shows it only while Print infill first is on.
+as the others. Global fill is one reason to want it: its travels cross the holes of the bottom
+surface, and walls already printed around them can get dragged over or oozed on. It does nothing on
+its own, so the settings tab shows it only while Print infill first is on.
 
 The first layer is the one printed on the bed: layer 0 with its bottom at z 0. An object on a raft
 has no such layer, so `is_infill_first` applies to all of its layers.
@@ -63,9 +64,10 @@ layer, and on the first layer only with `toolchange_cyclic_first_layer`. See
 
 ## Tool changes
 
-Flushing into objects (`flush_into_objects`, `flush_into_infill`) moves extrusions to another
-filament's turn on the layer. `WipingExtrusions::mark_wiping_extrusions` marks first the feature that
-each region prints first, then the other. `ensure_perimeters_infills_order` then moves those that could
+Flushing into objects (`flush_into_objects`, `flush_into_infill`), which is planned with the prime
+tower, moves extrusions to another filament's turn on the layer.
+`WipingExtrusions::mark_wiping_extrusions` marks first the feature that each region prints first,
+then the other. `ensure_perimeters_infills_order` then moves those that could
 have taken a flush but did not to the layer's first or last non-soluble filament, as the region's
 order needs, so the order holds across tool changes.
 

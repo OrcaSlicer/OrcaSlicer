@@ -100,6 +100,6 @@ region's walls and infill use different filaments, the layer's filament order de
 down first, not Print infill first, which the ordering never reads; see
 [infill-first.md](infill-first.md).
 
-Flushing into objects moves extrusions into another filament's turn, and
-`ensure_perimeters_infills_order` uses the layer's first and last non-soluble filaments to keep
-each region's walls and infill in their order across those turns.
+Flushing into objects, which is planned with the prime tower, moves extrusions into another
+filament's turn, and `ensure_perimeters_infills_order` uses the layer's first and last non-soluble
+filaments to keep each region's walls and infill in their order across those turns.
