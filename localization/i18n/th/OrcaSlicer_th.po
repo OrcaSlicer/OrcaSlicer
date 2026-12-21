@@ -6452,6 +6452,10 @@ msgstr "ความสูงเลเยอร์"
 msgid "Line Width"
 msgstr "ความกว้างเส้น"
 
+# AI Translated
+msgid "Overhang"
+msgstr "ส่วนยื่น"
+
 msgid "Actual Speed"
 msgstr "ความเร็วจริง"
 

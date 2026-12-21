@@ -6743,6 +6743,10 @@ msgstr "層高"
 msgid "Line Width"
 msgstr "線寬"
 
+# AI Translated
+msgid "Overhang"
+msgstr "懸空"
+
 msgid "Actual Speed"
 msgstr "實際速度"
 

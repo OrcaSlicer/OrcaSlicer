@@ -6257,6 +6257,10 @@ msgstr "Altura de la capa"
 msgid "Line Width"
 msgstr "Ancho de línea"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Voladizo"
+
 msgid "Actual Speed"
 msgstr "Velocidad real"
 

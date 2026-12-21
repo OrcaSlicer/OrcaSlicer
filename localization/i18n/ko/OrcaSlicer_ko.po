@@ -6501,6 +6501,10 @@ msgstr "레이어 높이"
 msgid "Line Width"
 msgstr "선 너비"
 
+# AI Translated
+msgid "Overhang"
+msgstr "오버행"
+
 msgid "Actual Speed"
 msgstr "실제 속도"
 

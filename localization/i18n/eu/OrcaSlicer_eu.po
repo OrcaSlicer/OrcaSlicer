@@ -6322,6 +6322,10 @@ msgstr "Geruza-altuera"
 msgid "Line Width"
 msgstr "Lerro-zabalera"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Irtengunea"
+
 msgid "Actual Speed"
 msgstr "Uneko abiadura"
 

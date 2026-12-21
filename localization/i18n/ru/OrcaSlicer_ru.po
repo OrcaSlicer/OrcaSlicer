@@ -6314,6 +6314,10 @@ msgstr "Высота слоя"
 msgid "Line Width"
 msgstr "Ширина линии"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Нависание"
+
 msgid "Actual Speed"
 msgstr "Действительная скорость"
 

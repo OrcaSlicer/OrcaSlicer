@@ -6353,6 +6353,10 @@ msgstr "Katman Yüksekliği"
 msgid "Line Width"
 msgstr "Çizgi Genişliği"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Çıkıntı"
+
 msgid "Actual Speed"
 msgstr "Gerçek Hız"
 

@@ -6457,6 +6457,10 @@ msgstr "Altezza strato"
 msgid "Line Width"
 msgstr "Larghezza linea"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Sporgenza"
+
 msgid "Actual Speed"
 msgstr "Velocità effettiva"
 

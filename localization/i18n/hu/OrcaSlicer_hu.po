@@ -6480,6 +6480,10 @@ msgstr "Rétegmagasság"
 msgid "Line Width"
 msgstr "Vonalszélesség"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Túlnyúlás"
+
 msgid "Actual Speed"
 msgstr "Tényleges sebesség"
 

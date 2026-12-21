@@ -7772,6 +7772,10 @@ msgid "Line Width"
 msgstr "Largura de liña"
 
 # AI Translated
+msgid "Overhang"
+msgstr "Voadizo"
+
+# AI Translated
 msgid "Actual Speed"
 msgstr "Velocidade real"
 

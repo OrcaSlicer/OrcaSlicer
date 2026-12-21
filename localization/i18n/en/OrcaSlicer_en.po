@@ -5808,6 +5808,9 @@ msgstr ""
 msgid "Line Width"
 msgstr ""
 
+msgid "Overhang"
+msgstr ""
+
 msgid "Actual Speed"
 msgstr ""
 

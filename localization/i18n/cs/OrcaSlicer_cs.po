@@ -6529,6 +6529,10 @@ msgid "Line Width"
 msgstr "Šířka čáry"
 
 # AI Translated
+msgid "Overhang"
+msgstr "Převis"
+
+# AI Translated
 msgid "Actual Speed"
 msgstr "Skutečná rychlost"
 

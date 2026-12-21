@@ -6346,6 +6346,10 @@ msgstr "Hauteur de couche"
 msgid "Line Width"
 msgstr "Largeur de ligne"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Surplomb"
+
 msgid "Actual Speed"
 msgstr "Vitesse réelle"
 

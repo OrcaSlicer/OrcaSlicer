@@ -6488,6 +6488,10 @@ msgstr "Sluoksnio aukštis"
 msgid "Line Width"
 msgstr "Linijos plotis"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Iškyša"
+
 msgid "Actual Speed"
 msgstr "Faktinis greitis"
 

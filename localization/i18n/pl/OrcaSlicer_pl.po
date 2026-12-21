@@ -6567,6 +6567,10 @@ msgstr "Wysokość warstwy"
 msgid "Line Width"
 msgstr "Szerokość linii"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Nawis"
+
 msgid "Actual Speed"
 msgstr "Rzeczywista prędkość"
 

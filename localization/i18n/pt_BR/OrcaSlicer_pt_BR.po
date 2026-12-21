@@ -6127,6 +6127,10 @@ msgstr "Altura da Camada"
 msgid "Line Width"
 msgstr "Largura da Linha"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Saliência"
+
 msgid "Actual Speed"
 msgstr "Velocidade Real"
 

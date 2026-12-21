@@ -6700,6 +6700,10 @@ msgstr "積層ピッチ"
 msgid "Line Width"
 msgstr "押出線幅"
 
+# AI Translated
+msgid "Overhang"
+msgstr "オーバーハング"
+
 msgid "Actual Speed"
 msgstr "実速度"
 

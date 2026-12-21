@@ -6751,6 +6751,10 @@ msgstr "Chiều cao lớp"
 msgid "Line Width"
 msgstr "Độ rộng đường"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Phần nhô"
+
 msgid "Actual Speed"
 msgstr "Tốc độ thực tế"
 

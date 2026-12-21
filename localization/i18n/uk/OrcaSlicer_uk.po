@@ -6478,6 +6478,10 @@ msgstr "Висота шару"
 msgid "Line Width"
 msgstr "Ширина лінії"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Нависання"
+
 msgid "Actual Speed"
 msgstr "Фактична швидкість"
 

@@ -7029,6 +7029,10 @@ msgstr "Lagerhöjd"
 msgid "Line Width"
 msgstr "Linjebredd"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Överhäng"
+
 msgid "Actual Speed"
 msgstr "Faktisk hastighet"
 

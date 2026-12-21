@@ -6409,6 +6409,10 @@ msgstr "Schichthöhe"
 msgid "Line Width"
 msgstr "Linienbreite"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Überhang"
+
 msgid "Actual Speed"
 msgstr "Aktuelle Geschwindigkeit"
 

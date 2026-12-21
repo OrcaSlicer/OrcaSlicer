@@ -6951,6 +6951,10 @@ msgstr "Laaghoogte"
 msgid "Line Width"
 msgstr "Lijn dikte"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Overhang"
+
 msgid "Actual Speed"
 msgstr "Werkelijke snelheid"
 
