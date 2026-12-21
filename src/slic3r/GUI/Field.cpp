@@ -794,8 +794,8 @@ void Field::get_value_by_opt_type(wxString& str, const bool check_value/* = true
                 std::string const z_zone    = u8"[BT]|" + z_joint + u8"+(?:[+\\-]?[\\d.]*(?::?[\\d.]+)(?:[@&%#\'\"]|cm?|mm?)?|B[#-]?|T[#-_]?)?";
                 std::string const r_zone    = u8"\\*?\\d*";
                 std::string const rz_zone   = u8"(?:(?:" + z_zone + u8");?(?:" + r_zone + u8")?|(?:" + r_zone + u8");?(?:" + z_zone + u8")|" + r_zone + u8")?!?";
-                std::string const ps_sparse = u8"[BT]!?|#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+|(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
-                std::string const ps_solid  = u8"#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + xy_zone + u8")+|(?:A" + a_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
+                std::string const ps_sparse = u8"[BT]!?|#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")*|(?:A" + a_zone + u8"|" + d_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
+                std::string const ps_solid  = u8"#[\\d.]+!?|(?:(?:" + a_zone + u8")(?:A" + a_zone + u8"|" + xy_zone + u8")*|(?:A" + a_zone + u8"|" + xy_zone + u8")+)" + rz_zone;
                 std::string ps = (m_opt.opt_key == "sparse_infill_rotate_template") ? ps_sparse : ps_solid;
 
                 // remove double joints
