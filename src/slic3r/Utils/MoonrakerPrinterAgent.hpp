@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 
 #include <functional>
 #include <chrono>
@@ -57,6 +58,7 @@ public:
     std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
+    bool supports_upload_directories() const override { return true; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -123,12 +125,18 @@ protected:
         std::string tray_info_idx;       // Filament ID (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
+        int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
     };
 
-    // Build ams JSON and call parser
-    void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays);
-    // Name shown for a filament unit, or empty for the AMS Lite name
+    // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
+    // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
+    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
+    void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                           const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
+    // Name shown for a filament unit, or empty for the default name of its `ams_type`
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+    // A slot reported its filament level, so status reports keep the level display on
+    std::atomic<bool> reports_filament_level{false};
     // Whether the printer answers Moonraker's /server/files/directory for the gcodes root.
     // A printer that accepts uploads without implementing the directory listing cannot
     // report free space, and must not be published as having no storage at all.
@@ -212,7 +220,7 @@ private:
 
     // File upload
     virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
-                      const std::string& base_url, const std::string& api_key,
+                      const std::string& directory, const std::string& base_url, const std::string& api_key,
                       OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
 
     // Connection thread management

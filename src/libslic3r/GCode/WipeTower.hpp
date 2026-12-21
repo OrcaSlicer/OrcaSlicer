@@ -186,6 +186,11 @@ public:
 		// tool travels back to `leave` and comes back from there to `enter`. append_tcr2 turns both trips into moving retract / unretract moves.
 		struct ParkBeside { Vec2f park; Vec2f leave; Vec2f enter; };
 		std::optional<ParkBeside> park_beside;
+		// Orca: cleared by WipeTower2 when the outgoing tool extrudes nothing on the tower before the change.
+		bool unretract_on_arrival = true;
+		// Orca: set by WipeTower2 when its travel between the tool change and the layer finish needs a
+		// retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in the placeholders around it.
+		bool crossing_needs_retraction = false;
 	};
 
     struct box_coordinates
@@ -238,7 +243,7 @@ public:
 	// width		-- width of wipe tower in mm ( default 60 mm - leave as it is )
 	// wipe_area	-- space available for one toolchange in mm
 	// BBS: add partplate logic
-	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, size_t initial_tool, const float wipe_tower_height, const std::vector<unsigned int>& slice_used_filaments);
+	WipeTower(const PrintConfig& config, int plate_idx, Vec3d plate_origin, size_t initial_tool, const float wipe_tower_height, const std::vector<unsigned int>& slice_used_filaments, bool bbl_tags);
 
 
 	// Set the extruder properties.
@@ -562,6 +567,8 @@ private:
     bool                      m_accel_to_decel_enable;
     float                     m_accel_to_decel_factor;
     bool                      m_enable_arc_fitting = true;
+    // Which family's reserved G-code tags the tower writes.
+    bool                      m_bbl_tags = false;
     std::vector<double>       m_hotend_heating_rate;
     std::vector<double>       m_hotend_cooling_rate;
     Polygons                  m_shared_print_bed;

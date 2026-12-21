@@ -33,6 +33,7 @@
 #include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/GCode.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ModelArrange.hpp"
 
@@ -372,6 +373,52 @@ SCENARIO("z_hop lifts the nozzle when a lift is requested", "[GCodeWriter]") {
                 REQUIRE(gcode.empty());
             }
         }
+    }
+}
+
+TEST_CASE("Extra length on restart is primed only after a retraction", "[GCodeWriter][Regression]")
+{
+    const bool shared_extruder = GENERATE(false, true);
+    INFO("single_extruder_multi_material: " << shared_extruder);
+    GCodeWriter writer;
+    writer.config.single_extruder_multi_material.value = shared_extruder;
+    writer.config.use_relative_e_distances.value       = true;
+    writer.config.retract_restart_extra.values         = {2.};
+    writer.config.retract_before_wipe.values           = {0.};
+    writer.set_extruders(std::vector<unsigned int>{0});
+    writer.set_extruder(0);
+
+    SECTION("a zero retraction length retracts nothing, so nothing is primed") {
+        writer.config.retraction_length.values = {0.};
+        CHECK(writer.retract().empty());
+        CHECK(writer.unretract().empty());
+    }
+    SECTION("a retraction a wipe already finished still primes the extra length") {
+        writer.config.retraction_length.values = {0.8};
+        // The wipe retracts the whole length, so the retraction after it has nothing left to retract.
+        CHECK_FALSE(writer.retract(true, 0.8).empty());
+        CHECK(writer.retract().empty());
+        const std::string gcode = writer.unretract();
+        const size_t      e     = gcode.find(" E");
+        REQUIRE(e != std::string::npos);
+        CHECK_THAT(std::stod(gcode.substr(e + 2)), Catch::Matchers::WithinAbs(0.8 + 2., 1e-6));
+    }
+    SECTION("a zero toolchange retraction length primes no toolchange extra length") {
+        writer.config.retract_length_toolchange.values        = {0.};
+        writer.config.retract_restart_extra_toolchange.values = {0.5};
+        CHECK(writer.retract_for_toolchange().empty());
+        CHECK(writer.unretract().empty());
+    }
+    SECTION("a zero-length retraction after a toolchange keeps the toolchange extra length") {
+        writer.config.retraction_length.values                = {0.};
+        writer.config.retract_length_toolchange.values        = {1.};
+        writer.config.retract_restart_extra_toolchange.values = {0.5};
+        CHECK_FALSE(writer.retract_for_toolchange().empty());
+        CHECK(writer.retract().empty());
+        const std::string gcode = writer.unretract();
+        const size_t      e     = gcode.find(" E");
+        REQUIRE(e != std::string::npos);
+        CHECK_THAT(std::stod(gcode.substr(e + 2)), Catch::Matchers::WithinAbs(1. + 0.5, 1e-6));
     }
 }
 
@@ -965,7 +1012,7 @@ SCENARIO("Change blocks carry consecutive toolchange ordinals without a duplicat
 
         auto slice_to_gcode = [&]() {
             Print print;
-            print.is_BBL_printer() = true;
+            print.set_machine(Machine::from_bambu_flag(true));
             arrange_objects_on_test_bed(model, config);
             for (auto *mo : model.objects) {
                 mo->ensure_on_bed();
@@ -1026,7 +1073,7 @@ SCENARIO("Prime-tower visits without a filament change do not advance the toolch
         obj->layer_config_ranges[{6.0, 10.0}].assign_config(std::move(range_config));
 
         Print print;
-        print.is_BBL_printer() = true;
+        print.set_machine(Machine::from_bambu_flag(true));
         arrange_objects_on_test_bed(model, config);
         for (auto *mo : model.objects) {
             mo->ensure_on_bed();
@@ -1081,7 +1128,7 @@ static std::string slice_two_object_bbl(DynamicPrintConfig &config)
     obj2->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     arrange_objects_on_test_bed(model, config);
     for (auto *mo : model.objects) {
         mo->ensure_on_bed();
@@ -1238,14 +1285,14 @@ SCENARIO("set_pressure_advance emits Klipper form with optional EXTRUDER=extrude
             std::string out = writer.set_pressure_advance(0.05);
             THEN("Output contains SET_PRESSURE_ADVANCE ADVANCE=0.05 with no EXTRUDER qualifier") {
                 REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("SET_PRESSURE_ADVANCE"));
-                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("ADVANCE=0.05; Override"));
+                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("ADVANCE=0.05 ; Override"));
                 REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("EXTRUDER="));
             }
         }
         WHEN("set_pressure_advance is called with tool=0") {
             std::string out = writer.set_pressure_advance(0.04, 0);
             THEN("Output targets EXTRUDER=extruder (no trailing index)") {
-                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("EXTRUDER=extruder;"));
+                REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("EXTRUDER=extruder ;"));
                 REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("EXTRUDER=extruder0"));
             }
         }
@@ -1621,15 +1668,7 @@ SCENARIO("Belt: the first travel does not lift through the uninitialised origin"
 SCENARIO("Belt: start-gcode prepare-stage moves keep their real Z", "[GCode][belt]")
 {
     // Belt printers are non-Bambu, so the G-code uses the "compatible" reserved
-    // tags ("TYPE:" for the extrusion role). The processor selects the tag table
-    // from the static s_IsBBLPrinter flag, so mirror the belt-printer setting here
-    // (saved/restored so test ordering stays unaffected).
-    struct BBLPrinterGuard {
-        bool prev = GCodeProcessor::s_IsBBLPrinter;
-        BBLPrinterGuard()  { GCodeProcessor::s_IsBBLPrinter = false; }
-        ~BBLPrinterGuard() { GCodeProcessor::s_IsBBLPrinter = prev; }
-    } bbl_guard;
-
+    // tags ("TYPE:" for the extrusion role) and the processor is set up the same way.
     GIVEN("A belt G-code whose start sequence travels to a high machine Z before the first extrusion") {
         // The leading "; belt_slice_rotation_angle = 45" header sets belt_tilt_angle
         // (parsed before the body), enabling the belt code path. ;TYPE:Custom before
@@ -1648,6 +1687,7 @@ SCENARIO("Belt: start-gcode prepare-stage moves keep their real Z", "[GCode][bel
             "G1 X46 Y0.3 Z50 E0.05\n";   // first extrusion, same Z as the approach
 
         GCodeProcessor processor;
+        processor.set_machine(Machine::from_bambu_flag(false));
         processor.process_buffer(gcode);
         const GCodeProcessorResult& result = processor.get_result();
 
@@ -2031,7 +2071,7 @@ TEST_CASE("Initial filament start G-code tolerates a list shorter than the filam
     obj->config.set_key_value("extruder", new ConfigOptionInt(2));
 
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     arrange_objects_on_test_bed(model, config);
     for (auto *mo : model.objects) {
         mo->ensure_on_bed();
@@ -2108,7 +2148,7 @@ TEST_CASE("A lifted nozzle reaches its target height only after the travel back 
     config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides{{{"extruder", "1"}}, {{"extruder", "2"}}};
     Test::init_print({Test::cube(20), Test::cube(20)}, print, model, config, &overrides);
 
@@ -2134,7 +2174,7 @@ TEST_CASE("A lifted nozzle keeps its height over a detour around a concave part"
     config.option<ConfigOptionEnumsGeneric>("z_hop_types", true)->values = {lift};
     Print print;
     Model model;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     Test::init_print({TestMesh::L}, print, model, config);
 
     const std::string gcode = Test::gcode(print);

@@ -370,7 +370,9 @@ void NotificationManager::PopNotification::render(GLCanvas3D& canvas, float init
 	}
 
 	const bool gcode_window_visible = canvas.get_canvas_type() == GLCanvas3D::ECanvasType::CanvasPreview && wxGetApp().show_gcode_window();
-	if (!gcode_window_visible)
+	// ORCA: keep open popups above notifications
+	const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+	if (!gcode_window_visible && !popup_open)
 	{
 		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 	}
@@ -463,7 +465,9 @@ void NotificationManager::PopNotification::bbl_render_block_notification(GLCanva
 		//if (m_multiline && m_lines_count > 3)
 		//	render_minimize_button(imgui, win_pos.x, win_pos.y);
 	}
-	ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
+	// ORCA: keep open popups above notifications
+	if (!ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
+		ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
 	imgui.end();
 
 	ImGui::PopStyleColor(3);
@@ -927,7 +931,9 @@ void NotificationManager::PopNotification::render_close_button(ImGuiWrapper& img
 	//invisible large button
 	ImGui::SetCursorPosX(win_size.x - m_line_height * 2.35f);
 	ImGui::SetCursorPosY(0);
-	if (imgui.button(" ", m_line_height * 2.125, win_size.y - ( m_minimize_b_visible ? 2 * m_line_height : 0)))
+	const bool close_clicked = imgui.button(" ", m_line_height * 2.125, win_size.y - ( m_minimize_b_visible ? 2 * m_line_height : 0));
+	imgui.record_named_item("Close");
+	if (close_clicked)
 	{
 		close();
 	}
@@ -3634,11 +3640,6 @@ void NotificationManager::bbl_show_slice_emptylayer_notification(const std::stri
     auto notification = std::make_unique<NotificationManager::PopNotification>(data, m_id_provider, m_evt_handler);
     notification->set_Multiline(true);
     push_notification_data(std::move(notification), 0);
-}
-
-void NotificationManager::bbl_show_app_newversion_notification()
-{
-	push_notification(NotificationType::NewAppAvailable);
 }
 
 void NotificationManager::bbl_show_need_support_on_notification()
