@@ -65,6 +65,8 @@ struct FillParams
     // Fill density, fraction in <0, 1>
     float       density 		{ 0.f };
     int   multiline{1};
+    InfillStrategy infill_strategy { InfillStrategy::Default };
+    bool        non_crossing() const { return is_non_crossing_strategy(infill_strategy, multiline); }
 
     // Length of an infill anchor along the perimeter.
     // 1000mm is roughly the maximum length line that fits into a 32bit coord_t.
@@ -124,6 +126,8 @@ struct FillParams
     // Orca: forced print order of surface fill loops/fragments for center-based patterns
     // (Concentric, Archimedean Chords, Octagram Spiral). Default keeps shortest-path ordering.
     SurfaceFillOrder fill_order { SurfaceFillOrder::Default };
+    // Orca: fill with lines in a single sweep across the holes.
+    bool            global_fill{ false };
 
     float           horiz_move{0.0}; //move infill to get cross zag pattern
     bool            symmetric_infill_y_axis{false};

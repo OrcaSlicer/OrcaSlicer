@@ -384,7 +384,7 @@ TEST_CASE("Every carriage a parallel mode declares active is addressed, and no o
     // on the ordinary path. The qualified line is therefore the one that belongs to this loop:
     // Klipper names the first carriage as the unnumbered "extruder" and the rest by index, so
     // dropping the secondary removes `extruder1` and leaves `extruder` in place.
-    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.05 EXTRUDER=extruder1;"));
-    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.01 EXTRUDER=extruder;"));
-    CHECK_FALSE(has_command_containing(gcode, "EXTRUDER=extruder2;"));
+    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.05 EXTRUDER=extruder1 ;"));
+    CHECK(has_command_containing(gcode, "SET_PRESSURE_ADVANCE ADVANCE=0.01 EXTRUDER=extruder ;"));
+    CHECK_FALSE(has_command_containing(gcode, "EXTRUDER=extruder2 ;"));
 }

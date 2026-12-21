@@ -6,13 +6,16 @@ add_executable(${_TEST_NAME}_tests
 	test_adaptive_pressure_advance.cpp
 	test_bridge.cpp
 	test_calib.cpp
+	test_conflict_checker.cpp
 	test_cooling.cpp
 	test_extrusion_entity.cpp
 	test_extrusion_processor.cpp
 	test_exclusion_volumes.cpp
 	test_fan_mover.cpp
 	test_fill.cpp
+	test_filament_grouping.cpp
 	test_flow.cpp
+	test_small_area_infill_flow_compensation.cpp
 	test_gcode_processor.cpp
 	test_gcode_statistics.cpp
 	test_gcode_timing.cpp
@@ -21,6 +24,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcodewriter.cpp
 	test_imex_mode_gcode.cpp
 	test_imex_slice_offset.cpp
+	test_cardinality.cpp
 	test_model.cpp
 	test_multifilament.cpp
 	test_multimaterial_segmentation.cpp

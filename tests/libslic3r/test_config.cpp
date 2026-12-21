@@ -11,6 +11,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/PrintConfigConstants.hpp"
+#include "libslic3r/Preset.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 
 #include "test_utils.hpp"
@@ -725,6 +726,63 @@ TEST_CASE("save_to_json round-trips plugin capability references as strings", "[
     CHECK(reloaded.option<ConfigOptionStrings>("slicing_pipeline_plugin")->values == refs);
 }
 
+TEST_CASE("an empty hotend rack list stays empty through save_to_json and load_from_json", "[Config][MultiNozzle]") {
+    // A project saved on a printer without a hotend rack writes these lists as []. Reading [] back
+    // must not make a one-element list (a float list used to come back as {0}).
+    ScopedTemporaryFile tmp(".json");
+    const std::vector<std::string> keys = {"extruder_nozzle_diameter", "extruder_nozzle_slot", "ams_nozzle_idx", "filament_diameter_map"};
+
+    std::unique_ptr<DynamicPrintConfig> config_ptr(DynamicPrintConfig::new_from_defaults_keys(keys));
+    DynamicPrintConfig config = std::move(*config_ptr);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values.clear();
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values.clear();
+    config.option<ConfigOptionInts>("ams_nozzle_idx", true)->values.clear();
+    config.option<ConfigOptionStrings>("filament_diameter_map", true)->values.clear();
+    config.save_to_json(tmp.string(), "project_settings", "project", "1.0.0.0");
+
+    nlohmann::json j;
+    {
+        boost::nowide::ifstream ifs(tmp.string());
+        ifs >> j;
+    }
+    for (const std::string &key : keys)
+        REQUIRE(j[key] == nlohmann::json::array());
+
+    // Start from non-empty lists so the load has to clear them.
+    DynamicPrintConfig reloaded = DynamicPrintConfig::full_print_config();
+    reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.2};
+    reloaded.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 1};
+    reloaded.option<ConfigOptionInts>("ams_nozzle_idx", true)->values = {0};
+    reloaded.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4"};
+
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reason.empty());
+    CHECK(reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values.empty());
+    CHECK(reloaded.option<ConfigOptionInts>("extruder_nozzle_slot")->values.empty());
+    CHECK(reloaded.option<ConfigOptionInts>("ams_nozzle_idx")->values.empty());
+    CHECK(reloaded.option<ConfigOptionStrings>("filament_diameter_map")->values.empty());
+}
+
+TEST_CASE("a filled hotend rack list keeps its values through save_to_json and load_from_json", "[Config][MultiNozzle]") {
+    ScopedTemporaryFile tmp(".json");
+    std::unique_ptr<DynamicPrintConfig> config_ptr(DynamicPrintConfig::new_from_defaults_keys({"extruder_nozzle_diameter", "extruder_nozzle_slot"}));
+    DynamicPrintConfig config = std::move(*config_ptr);
+    config.option<ConfigOptionFloats>("extruder_nozzle_diameter", true)->values = {0.4, 0.2};
+    config.option<ConfigOptionInts>("extruder_nozzle_slot", true)->values = {0, 3};
+    config.save_to_json(tmp.string(), "project_settings", "project", "1.0.0.0");
+
+    DynamicPrintConfig reloaded = DynamicPrintConfig::full_print_config();
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Disable);
+    std::map<std::string, std::string> key_values;
+    std::string reason;
+    REQUIRE(reloaded.load_from_json(tmp.string(), substitutions, true, key_values, reason) == 0);
+    CHECK(reloaded.option<ConfigOptionFloats>("extruder_nozzle_diameter")->values == std::vector<double>{0.4, 0.2});
+    CHECK(reloaded.option<ConfigOptionInts>("extruder_nozzle_slot")->values == std::vector<int>{0, 3});
+}
+
 TEST_CASE("load_from_json hands a preset's include list to the caller instead of the config", "[Config]") {
     ScopedTemporaryFile tmp(".json");
     {
@@ -741,6 +799,19 @@ TEST_CASE("load_from_json hands a preset's include list to the caller instead of
     CHECK_FALSE(config.has("include"));
     CHECK(substitutions.unrecogized_keys.empty());
     CHECK(config.opt_string("machine_end_gcode") == "M84");
+}
+
+TEST_CASE("the command line has one run option and no MCP-named one", "[Config]") {
+    CHECK(cli_misc_config_def.has("run"));
+    CHECK(cli_misc_config_def.has("unrestricted_scripts"));
+    CHECK(cli_misc_config_def.has("cad"));
+    CHECK(cli_misc_config_def.has("outputdir"));
+    CHECK_FALSE(cli_misc_config_def.has("mcp_run"));
+    CHECK_FALSE(cli_misc_config_def.has("mcp_run_out"));
+    CHECK_FALSE(cli_misc_config_def.has("mcp_token"));
+    CHECK(cli_misc_config_def.has("mcp"));
+    CHECK(cli_misc_config_def.has("mcp_port"));
+    CHECK(cli_misc_config_def.has("mcp_stdio"));
 }
 
 TEST_CASE("save_to_json writes the same document to a stream as to a file", "[Config]") {
@@ -893,6 +964,46 @@ TEST_CASE_METHOD(PluginResolverFixture,
     CHECK(manifest == std::vector<std::string>{"x;;slicing-pipeline"});
 }
 
+TEST_CASE_METHOD(PluginResolverFixture,
+    "a printer preset config keeps its manifest in printer_plugins",
+    "[Config][plugins]") {
+    // The full print config applies the printer preset after the process preset, so a printer manifest
+    // stored in "plugins" would replace the process preset's.
+    std::unique_ptr<DynamicPrintConfig> printer(DynamicPrintConfig::new_from_defaults_keys(
+        {"printer_agent", "printer_plugins"}));
+    printer->option<ConfigOptionString>("printer_agent", true)->value = "agent";
+
+    printer->update_plugin_manifest();
+    CHECK(printer->option("plugins") == nullptr);
+    CHECK(printer->option<ConfigOptionStrings>("printer_plugins")->values == std::vector<std::string>{"agent;;printer-connection"});
+
+    // A full config holds both keys and keeps the combined manifest in "plugins".
+    std::unique_ptr<DynamicPrintConfig> full(DynamicPrintConfig::new_from_defaults_keys(
+        {"printer_agent", "printer_plugins", "plugins"}));
+    full->option<ConfigOptionString>("printer_agent", true)->value = "agent";
+    full->update_plugin_manifest();
+    CHECK(full->option<ConfigOptionStrings>("plugins")->values == std::vector<std::string>{"agent;;printer-connection"});
+    CHECK(full->option<ConfigOptionStrings>("printer_plugins")->values.empty());
+}
+
+TEST_CASE("update_plugin_manifest keeps the entry of a capability that is not loaded here", "[Config][plugins]") {
+    // Saving a preset on a machine that lacks one of its plugins must not drop that plugin from the
+    // manifest other machines read.
+    ConfigBase::set_resolve_capability_fn([](const std::string& name, const std::string& type) {
+        return name == "offline" || name == "gone" ? std::string() : name + ";;" + type;
+    });
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys(
+        {"slicing_pipeline_plugin", "plugins"}));
+    config->option<ConfigOptionStrings>("slicing_pipeline_plugin", true)->values = {"offline", "here", "gone"};
+    config->option<ConfigOptionStrings>("plugins", true)->values = {"Pack;3f2a6c1e;offline", "Other;9b1d;stale"};
+
+    config->update_plugin_manifest();
+    ConfigBase::set_resolve_capability_fn(nullptr);
+    // "gone" resolves nowhere and has no previous entry; the stale entry nobody references is dropped.
+    CHECK(config->option<ConfigOptionStrings>("plugins")->values ==
+          std::vector<std::string>{"Pack;3f2a6c1e;offline", "here;;slicing-pipeline"});
+}
+
 TEST_CASE("unresolved_plugin_capabilities reports exactly the values the manifest drops", "[Config][plugins]") {
     // GUI save entry points use this query to warn before a preset loses a plugin reference, so it
     // must match the serializer's notion of "unresolved" -- same options, same resolver calls.
@@ -928,6 +1039,78 @@ TEST_CASE("unresolved_plugin_capabilities is empty without a resolver", "[Config
     CHECK(config->unresolved_plugin_capabilities().empty());
 }
 
+TEST_CASE("unresolved_plugin_capabilities skips a value whose manifest entry is kept", "[Config][plugins]") {
+    // A save on a machine without the plugin keeps the entry the manifest already holds, so no
+    // reference is lost and there is nothing to prompt about.
+    ConfigBase::set_resolve_capability_fn([](const std::string& name, const std::string& type) {
+        return name == "offline" ? std::string() : name + ";;" + type;
+    });
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys(
+        {"slicing_pipeline_plugin", "plugins"}));
+    config->option<ConfigOptionStrings>("slicing_pipeline_plugin", true)->values = {"offline"};
+    config->option<ConfigOptionStrings>("plugins", true)->values = {"Pack;3f2a6c1e;offline"};
+
+    const std::vector<UnresolvedPluginCapability> unresolved = config->unresolved_plugin_capabilities();
+    config->update_plugin_manifest();
+    const std::vector<std::string> manifest = config->option<ConfigOptionStrings>("plugins")->values;
+    ConfigBase::set_resolve_capability_fn(nullptr);
+
+    CHECK(unresolved.empty());
+    CHECK(manifest == std::vector<std::string>{"Pack;3f2a6c1e;offline"});
+}
+
+TEST_CASE("A printer preset keeps the printer_plugins entry of a capability not loaded here", "[Config][plugins]") {
+    ConfigBase::set_resolve_capability_fn([](const std::string& name, const std::string& type) {
+        return name == "gone" ? std::string() : name + ";;" + type;
+    });
+    std::unique_ptr<DynamicPrintConfig> config(DynamicPrintConfig::new_from_defaults_keys(
+        {"printer_agent", "printer_plugins"}));
+    config->option<ConfigOptionString>("printer_agent", true)->value = "gone";
+    config->option<ConfigOptionStrings>("printer_plugins", true)->values = {"Pack;3f2a6c1e;gone"};
+
+    const std::vector<UnresolvedPluginCapability> unresolved = config->unresolved_plugin_capabilities();
+    config->update_plugin_manifest();
+    const std::vector<std::string> manifest = config->option<ConfigOptionStrings>("printer_plugins")->values;
+    ConfigBase::set_resolve_capability_fn(nullptr);
+
+    CHECK(unresolved.empty());
+    CHECK(manifest == std::vector<std::string>{"Pack;3f2a6c1e;gone"});
+    CHECK(config->option("plugins") == nullptr);
+}
+
+TEST_CASE("Legacy printer plugin references move into printer_plugins on load", "[Config][plugins]") {
+    // A printer preset written before "printer_plugins" existed carries its references under the
+    // process preset's key, which is not a printer option; remove_invalid_keys would report and drop
+    // them, and the notice for a plugin this machine lacks would go with them.
+    std::unique_ptr<DynamicPrintConfig> defaults(DynamicPrintConfig::new_from_defaults_keys(Preset::printer_options()));
+    DynamicPrintConfig                  child(*defaults);
+    child.option<ConfigOptionStrings>("printer_plugins")->values = {"Parent Agent;1111;agent"};
+    child.set_key_value("plugins", new ConfigOptionStrings{"Child Agent;2222;agent"});
+
+    // Merged, not replaced: the child file holds only its own references, the parent's manifest is
+    // already in the config the child was built from.
+    CHECK(Preset::remove_invalid_keys(child, *defaults).empty());
+    CHECK(child.option("plugins") == nullptr);
+    CHECK(child.option<ConfigOptionStrings>("printer_plugins")->values ==
+          std::vector<std::string>{"Parent Agent;1111;agent", "Child Agent;2222;agent"});
+
+    // A process preset keeps its own manifest: "plugins" is one of its keys.
+    std::unique_ptr<DynamicPrintConfig> print_defaults(DynamicPrintConfig::new_from_defaults_keys(
+        {"slicing_pipeline_plugin", "plugins"}));
+    DynamicPrintConfig print(*print_defaults);
+    print.option<ConfigOptionStrings>("plugins")->values = {"Pack;3333;pipeline"};
+    CHECK(Preset::remove_invalid_keys(print, *print_defaults).empty());
+    CHECK(print.option<ConfigOptionStrings>("plugins")->values == std::vector<std::string>{"Pack;3333;pipeline"});
+
+    // A print preset that somehow holds both keys must still keep its own manifest: the migration only
+    // runs for a printer config, else "plugins" would move into a key the same check then strips.
+    DynamicPrintConfig both(*print_defaults);
+    both.option<ConfigOptionStrings>("plugins")->values = {"Pack;3333;pipeline"};
+    both.set_key_value("printer_plugins", new ConfigOptionStrings{"Pack;4444;asset"});
+    CHECK(Preset::remove_invalid_keys(both, *print_defaults) == "printer_plugins");
+    CHECK(both.option<ConfigOptionStrings>("plugins")->values == std::vector<std::string>{"Pack;3333;pipeline"});
+    CHECK(both.option("printer_plugins") == nullptr);
+}
 TEST_CASE("H2C/A2L-era multi-nozzle and pre-heat config keys exist", "[config]") {
     // Foundation keys backing H2C 6-nozzle cluster grouping, the pre-heat/pre-cool time
     // model, and wipe-tower nozzle-change handling. Defaults must keep existing
@@ -2028,4 +2211,161 @@ TEST_CASE("The print speed table keeps a bed outline when the extruders share no
     const BoundingBox outline(Model::getBedPolygon().points);
     CHECK(outline.min == Point(0, 0));
     CHECK(outline.max == Point(scaled(350.), scaled(350.)));
+}
+
+static ConfigOptionInts make_pem(std::vector<int> v) {
+    ConfigOptionInts o;
+    o.values = std::move(v);
+    return o;
+}
+
+TEST_CASE("effective_physical_extruder_map - authored map wins", "[Config][PhysicalExtruderMap]") {
+    // An AFC manifold on a 7-extruder machine: logical 0-3 all feed physical 0. Not derivable,
+    // so it must be honoured verbatim.
+    auto explicit_pem = make_pem({0, 0, 0, 0, 1, 2, 3});
+    auto out = effective_physical_extruder_map(&explicit_pem, 7);
+    REQUIRE(out.values == std::vector<int>{0, 0, 0, 0, 1, 2, 3});
+}
+
+TEST_CASE("effective_physical_extruder_map - a permutation is honoured", "[Config][PhysicalExtruderMap]") {
+    // Shipping BBL dual-nozzle profiles author {1,0}: a slicer/firmware numbering swap, not a
+    // sharing map. Deriving over it would silently renumber both extruders.
+    auto explicit_pem = make_pem({1, 0});
+    auto out = effective_physical_extruder_map(&explicit_pem, 2);
+    REQUIRE(out.values == std::vector<int>{1, 0});
+}
+
+TEST_CASE("effective_physical_extruder_map - unauthored derives the identity", "[Config][PhysicalExtruderMap]") {
+    // The PrintConfig default is a single element, which is not an authored map on a 2-extruder
+    // machine. Identity is what upstream itself falls back to.
+    auto default_pem = make_pem({0});
+    auto out = effective_physical_extruder_map(&default_pem, 2);
+    REQUIRE(out.values == std::vector<int>{0, 1});
+}
+
+TEST_CASE("effective_physical_extruder_map - result is always one entry per extruder", "[Config][PhysicalExtruderMap]") {
+    // The defining property: consumers index this map by logical extruder and size their own
+    // arrays from nozzle_diameter, so a shorter map is an out-of-bounds read in several of them.
+    for (int n : { 1, 2, 4, 7 }) {
+        DYNAMIC_SECTION("nozzle count " << n) {
+            REQUIRE((int) effective_physical_extruder_map(nullptr, n).values.size() == n);
+            auto stale = make_pem({0});   // wrong length: must not be mistaken for authored
+            REQUIRE((int) effective_physical_extruder_map(&stale, n).values.size() == n);
+        }
+    }
+}
+
+TEST_CASE("effective_physical_extruder_map - degenerate nozzle count still yields a usable map", "[Config][PhysicalExtruderMap]") {
+    // Never hand back an empty map: several consumers index it as a raw vector.
+    REQUIRE(effective_physical_extruder_map(nullptr, 0).values == std::vector<int>{0});
+}
+
+TEST_CASE("The automatic modes start a filament on an extruder its filament_printable allows", "[Config]")
+{
+    PrintConfig config;
+    config.nozzle_diameter.values = {0.4, 0.6};
+    config.filament_map.values    = {2, 1};
+    // Filament 1 may print only on the first extruder, filament 2 only on the second.
+    config.filament_printable.values = {1, 2};
+
+    SECTION("an automatic mode moves each filament to the extruder it allows") {
+        config.filament_map_mode.value = fmmAutoForFlush;
+        CHECK(starting_filament_map(config) == std::vector<int>{1, 2});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.4, 1e-9));
+        CHECK_THAT(nozzle_diameter_for_filament(config, 2, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+    SECTION("Manual keeps the map") {
+        config.filament_map_mode.value = fmmManual;
+        CHECK(starting_filament_map(config) == std::vector<int>{2, 1});
+        CHECK_THAT(nozzle_diameter_for_filament(config, 1, true), Catch::Matchers::WithinAbs(0.6, 1e-9));
+    }
+}
+
+TEST_CASE("A filament moved off a barred extruder starts on one with its nozzle diameter when there is one", "[Config]")
+{
+    PrintConfig config;
+    config.filament_map_mode.value = fmmAutoForFlush;
+    config.filament_map.values     = {1};
+
+    SECTION("an allowed extruder with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4, 0.6, 0.6};
+        // Extruders 2 to 4.
+        config.filament_printable.values = {0b1110};
+        CHECK(starting_extruder_for_filament(config, 1) == 3);
+    }
+    SECTION("none with the same diameter") {
+        config.nozzle_diameter.values = {0.6, 0.4};
+        // Extruder 2.
+        config.filament_printable.values = {0b10};
+        CHECK(starting_extruder_for_filament(config, 1) == 2);
+    }
+}
+
+TEST_CASE("resize_flush_volumes_matrix keeps the pairs and nozzles the old layout had", "[Config][FlushMatrix]")
+{
+    DynamicPrintConfig config;
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = { 0, 11, 12, 0 };
+    config.option<ConfigOptionFloats>("flush_multiplier", true)->values     = { 1 };
+    config.option<ConfigOptionFloats>("flush_volumes_vector", true)->values = { 100, 200, 300, 400 };
+    const auto matrix = [&config] { return config.option<ConfigOptionFloats>("flush_volumes_matrix")->values; };
+
+    SECTION("a matrix of the right size is left alone") {
+        resize_flush_volumes_matrix(config, 2, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 11, 12, 0 });
+    }
+    SECTION("a matrix of the right size laid out for another nozzle count is rebuilt") {
+        // One filament on four nozzles is also four values.
+        config.option<ConfigOptionFloats>("flush_multiplier")->values = { 1, 1, 1, 1 };
+        resize_flush_volumes_matrix(config, 2, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 100 + 400, 300 + 200, 0 });
+        CHECK(config.option<ConfigOptionFloats>("flush_multiplier")->values == std::vector<double>{ 1 });
+    }
+    SECTION("a third filament keeps the first two and sums the new pairs from the vector") {
+        resize_flush_volumes_matrix(config, 3, 1);
+        // Row i, column j: flush from i to j is vector[2 i] + vector[2 j + 1]; the new filament copies the first.
+        CHECK(matrix() == std::vector<double>{ 0, 11, 100 + 200, 12, 0, 300 + 200, 100 + 200, 100 + 400, 0 });
+        CHECK(config.option<ConfigOptionFloats>("flush_volumes_vector")->values == std::vector<double>{ 100, 200, 300, 400, 100, 200 });
+    }
+    SECTION("a second nozzle gets its own block, seeded from the vector") {
+        resize_flush_volumes_matrix(config, 2, 2);
+        CHECK(matrix() == std::vector<double>{ 0, 11, 12, 0, 0, 100 + 400, 300 + 200, 0 });
+        CHECK(config.option<ConfigOptionFloats>("flush_multiplier")->values == std::vector<double>{ 1, 1 });
+    }
+    SECTION("deleting the first filament keeps the pairs of the second") {
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0, 11, 12, 0 };
+        resize_flush_volumes_matrix(config, 1, 1, 0);
+        CHECK(matrix() == std::vector<double>{ 0 });
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0, 11, 13, 12, 0, 23, 31, 32, 0 };
+        config.option<ConfigOptionFloats>("flush_volumes_vector")->values = { 1, 2, 3, 4, 5, 6 };
+        resize_flush_volumes_matrix(config, 2, 1, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 13, 31, 0 });
+    }
+    SECTION("a matrix that is not one block per multiplier entry is read as one block for the first nozzle") {
+        // Sixteen cells for four filaments, with two multiplier entries: not two 2 x 2 blocks.
+        std::vector<double> four(16);
+        for (size_t i = 0; i < four.size(); ++i)
+            four[i] = i % 5 == 0 ? 0. : 100. + static_cast<double>(i);
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = four;
+        config.option<ConfigOptionFloats>("flush_multiplier")->values     = { 0.3, 0.3 };
+
+        resize_flush_volumes_matrix(config, 4, 2);
+
+        const std::vector<double> resized = matrix();
+        REQUIRE(resized.size() == 32);
+        CHECK(std::vector<double>(resized.begin(), resized.begin() + 16) == four);
+        CHECK(config.option<ConfigOptionFloats>("flush_multiplier")->values == std::vector<double>{ 0.3, 0.3 });
+    }
+    SECTION("a vector with a value missing its pair ends at two values per filament") {
+        const size_t filaments = GENERATE(size_t(2), size_t(3));
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0 };
+        config.option<ConfigOptionFloats>("flush_volumes_vector")->values = { 100, 200, 300, 400, 500 };
+        resize_flush_volumes_matrix(config, filaments, 1);
+        CHECK(config.option<ConfigOptionFloats>("flush_volumes_vector")->values.size() == 2 * filaments);
+        CHECK(matrix()[1] == 100 + 400);
+    }
+    SECTION("a matrix written for more filaments than the project has is cut to the pairs it keeps") {
+        config.option<ConfigOptionFloats>("flush_volumes_matrix")->values = { 0, 123, 999, 456, 0, 999, 999, 999, 0 };
+        resize_flush_volumes_matrix(config, 2, 1);
+        CHECK(matrix() == std::vector<double>{ 0, 123, 456, 0 });
+    }
 }

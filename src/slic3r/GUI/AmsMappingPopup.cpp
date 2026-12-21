@@ -86,7 +86,7 @@ const int LEFT_OFFSET = 2;
  MaterialItem::MaterialItem(wxWindow *parent, wxColour mcolour, wxString mname, std::string filament_id)
     : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize)
  {
-    m_arraw_bitmap_gray  = ScalableBitmap(this, "drop_down2", FromDIP(8));
+    m_arraw_bitmap_gray  = ScalableBitmap(this, "drop_down2", 8); // ORCA ScalableBitmap applies DPI itself
     m_arraw_bitmap_white =  ScalableBitmap(this, "topbar_dropdown", 12);
     m_transparent_mitem          = ScalableBitmap(this, "transparent_material_up", 20);
     m_filament_wheel_transparent = ScalableBitmap(this,   "filament_transparent", 25);//wxGetApp().dark_mode() ? "filament_dark_transparent"
@@ -119,6 +119,9 @@ void MaterialItem::msw_rescale() {
     m_arraw_bitmap_white.msw_rescale();
     m_transparent_mitem.msw_rescale();
     m_ams_wheel_mitem.msw_rescale();
+    m_filament_wheel_transparent.msw_rescale(); // ORCA
+    m_ams_not_match.msw_rescale();              // ORCA
+    m_rack_nozzle_bitmap.msw_rescale();         // ORCA
 }
 
 void MaterialItem::allow_paint_dropdown(bool flag) {
@@ -243,6 +246,7 @@ void MaterialItem::render(wxDC &dc)
 #ifdef __WXMSW__
     wxSize     size = GetSize();
     wxMemoryDC memdc;
+    memdc.GetImpl()->SetWindow(this); // ORCA GDI+ then sizes fonts for this window's DPI, not the system DPI
     wxBitmap   bmp(size.x, size.y);
     memdc.SelectObject(bmp);
     memdc.Blit({0, 0}, size, &dc, {0, 0});
@@ -2046,11 +2050,18 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
         SetMinSize(wxSize(FromDIP(74), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(74), FromDIP(82)));
     }
-    else
+    else if (slots_num == 4)
     {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
         SetMinSize(wxSize(FromDIP(230), FromDIP(82)));
         SetMaxSize(wxSize(FromDIP(230), FromDIP(82)));
+    }
+    else
+    {
+        // other slot counts (e.g. 9-slot AMS-3H, extra external spools): width follows the slot count, as in Bambu Studio
+        ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
+        SetMinSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
+        SetMaxSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
     }
 }
 
