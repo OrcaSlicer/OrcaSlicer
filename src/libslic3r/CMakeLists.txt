@@ -168,6 +168,8 @@ set(lisbslic3r_sources
     Fill/FillConcentric.hpp
     Fill/FillSpiralInset.cpp
     Fill/FillSpiralInset.hpp
+    Fill/FillWave.cpp
+    Fill/FillWave.hpp
     Fill/FillConcentricInternal.cpp
     Fill/FillConcentricInternal.hpp
     Fill/FillCornerSmoothing.cpp
@@ -581,6 +583,10 @@ set(lisbslic3r_sources
     TriangleSetSampling.hpp
     TriangulateWall.cpp
     TriangulateWall.hpp
+    UpdateChannel.cpp
+    UpdateChannel.hpp
+    UpdateHandoff.cpp
+    UpdateHandoff.hpp
     utils.cpp
     Utils.hpp
     VariableWidth.cpp

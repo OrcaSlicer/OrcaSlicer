@@ -8,6 +8,7 @@
 #include "Config.hpp"
 #include "Geometry.hpp"
 #include "FilamentMixer.hpp"
+#include "MachineTopology.hpp"
 #include "MaterialType.hpp"
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
@@ -210,6 +211,61 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     return derived;
 }
 
+// The number in one field of a lane_feeds entry, or -1 when the field is blank, longer than 9 digits or not all digits.
+static int lane_feeds_number(std::string field)
+{
+    field.erase(0, field.find_first_not_of(" \t\r\n"));
+    field.erase(field.find_last_not_of(" \t\r\n") + 1);
+    if (field.empty() || field.size() > 9 || !std::all_of(field.begin(), field.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+        return -1;
+    return std::atoi(field.c_str());
+}
+
+// The lanes of a lane_feeds text, where a null positions_of_toolhead makes an entry that names a position void the list.
+static std::vector<LaneFeed> parse_lane_feed_entries(const std::string &text, int toolhead_count, const std::vector<int> *positions_of_toolhead)
+{
+    std::vector<LaneFeed> lanes;
+    size_t                entry_begin = 0;
+    while (entry_begin <= text.size()) {
+        size_t entry_end = text.find(',', entry_begin);
+        if (entry_end == std::string::npos)
+            entry_end = text.size();
+        const std::string entry = text.substr(entry_begin, entry_end - entry_begin);
+        const size_t      colon = entry.find(':');
+        LaneFeed          lane;
+        lane.toolhead = lane_feeds_number(entry.substr(0, colon));
+        if (lane.toolhead < 1 || lane.toolhead > toolhead_count)
+            return {};
+        if (colon != std::string::npos) {
+            if (positions_of_toolhead == nullptr)
+                return {};
+            const int positions = (*positions_of_toolhead)[size_t(lane.toolhead - 1)];
+            lane.position       = lane_feeds_number(entry.substr(colon + 1));
+            // A position on a toolhead that holds one nozzle voids the list, so each wiring is written one way.
+            if (positions < 2 || lane.position < 1 || lane.position > positions)
+                return {};
+        }
+        if (lanes.size() == MAXIMUM_EXTRUDER_NUMBER)
+            return {};
+        lanes.push_back(lane);
+        entry_begin = entry_end + 1;
+    }
+    return lanes;
+}
+
+std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead)
+{
+    return parse_lane_feed_entries(text, int(positions_of_toolhead.size()), &positions_of_toolhead);
+}
+
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
+{
+    std::vector<int> toolheads;
+    for (const LaneFeed &lane : parse_lane_feed_entries(text, toolhead_count, nullptr))
+        toolheads.push_back(lane.toolhead);
+    return toolheads;
+}
+
 bool filament_printable_on_extruder(int printable, int extruder_id)
 {
     if (extruder_id < 0 || extruder_id >= 32)
@@ -401,7 +457,12 @@ static t_config_enum_values s_keys_map_InfillPattern {
     { "spiralinset", ipSpiralInset },
     { "hilbertcurve", ipHilbertCurve },
     { "archimedeanchords", ipArchimedeanChords },
-    { "octagramspiral", ipOctagramSpiral }
+    { "octagramspiral", ipOctagramSpiral },
+    { "wave", ipWave },
+    { "wavezigzag", ipWaveZigZag },
+    { "onewayrectilinear", ipOneWayRectilinear },
+    { "auto", ipAuto },
+    { "same", ipSame }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InfillPattern)
 
@@ -914,6 +975,21 @@ int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_ty
     assert(variant_list.size() == variant_ids_1based.size());
     const int index = find_variant_index(get_extruder_variant_string(extruder_type, volume_type), variant_id_1based, variant_list, variant_ids_1based);
     return std::max(index, 0);
+}
+
+bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts)
+{
+    for (int count : max_nozzle_counts)
+        if (count > 1 && count != ConfigOptionIntsNullable::nil_value())
+            return true;
+    return false;
+}
+
+bool has_multi_nozzle_extruder(const ConfigBase &config)
+{
+    // Read through the base vector type: the option is nullable, and a cast to the plain ConfigOptionInts never matches.
+    const auto *max_nozzle_counts = dynamic_cast<const ConfigOptionVector<int> *>(config.option("extruder_max_nozzle_count"));
+    return max_nozzle_counts != nullptr && has_multi_nozzle_extruder(max_nozzle_counts->values);
 }
 
 // Rack slots of one extruder: its extruder_max_nozzle_count, at least 1.
@@ -2628,6 +2704,19 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(150, true)});
 
+    def = this->add("wave_bridge_speed", coFloatsOrPercents);
+    def->label = L("Wave bridge");
+    def->category = L("Speed");
+    def->tooltip = L("Speed of the external bridges printed as waves. If expressed as a percentage, it will be calculated on the external bridge speed.\n"
+                     "Each line of a wave has to cool before the next one holds on to it, so waves may need a very low speed.\n\n"
+                     "The resulting speed is limited by the filament's \"Max volumetric speed\" and \"Max external volumetric speed\".");
+    def->sidetext = L("mm/s or %");
+    def->ratio_over = "bridge_speed";
+    def->min = 1;
+    def->mode = comAdvanced;
+    def->nullable = true;
+    def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(7, false)});
+
     def = this->add("brim_width", coFloat);
     def->label = L("Brim width");
     def->category = L("Support");
@@ -3317,6 +3406,91 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(false));
 
+    auto def_bridge_pattern = def = this->add("bridge_pattern", coEnum);
+    def->label = L("External bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of external bridges.\n\n"
+                     "- Auto: Rectilinear between supports, and Wave where the bridge is held from one side only, such as a ledge. "
+                     "With supports enabled, Rectilinear everywhere.\n"
+                     "- Rectilinear: Straight lines from support to support, in the bridge direction.\n"
+                     "- One-way Rectilinear: The same lines, each printed on its own and all starting on the same side, so each one has "
+                     "time to cool before the next. The extra travel takes longer.\n"
+                     "- Contour Concentric: Loops that follow the outer edge of the bridge, interrupted at its holes.\n"
+                     "- Spiral Inset: Loops that follow all the edges of the bridge, joined into a spiral.\n"
+                     "- Wave: Lines that spread like waves from where the bridge rests on the layer below. They can also reach out into "
+                     "the air from one side, so an overhang may need no support. The walls are printed after them.\n"
+                     "- Wave Zig Zag: The same lines, joined at their ends.\n\n"
+                     "The loops ignore the bridge direction, and each one holds on to the one before it. They suit openings with "
+                     "walls all around, such as round ones.\n\n"
+                     "Waves need time to cool: use a very low wave bridge speed and full cooling. With Thick wave bridges, their lines "
+                     "are round and thicker than the layer, whatever Thick external bridges says.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values.push_back("auto");
+    def->enum_values.push_back("rectilinear");
+    def->enum_values.push_back("onewayrectilinear");
+    def->enum_values.push_back("contourconcentric");
+    def->enum_values.push_back("spiralinset");
+    def->enum_values.push_back("wave");
+    def->enum_values.push_back("wavezigzag");
+    def->enum_labels.push_back(L("Auto"));
+    def->enum_labels.push_back(L("Rectilinear"));
+    def->enum_labels.push_back(L("One-way Rectilinear"));
+    def->enum_labels.push_back(L("Contour Concentric"));
+    def->enum_labels.push_back(L("Spiral Inset"));
+    def->enum_labels.push_back(L("Wave"));
+    def->enum_labels.push_back(L("Wave Zig Zag"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipRectilinear));
+
+    def = this->add("cantilever_bridge_pattern", coEnum);
+    def->aliases = { "one_sided_bridge_pattern" };
+    def->label = L("Cantilever bridge pattern");
+    def->category = L("Strength");
+    def->tooltip = L("Line pattern of the external cantilever bridges where lines from support to support would end in the air: ledges "
+                     "held from one side, caps on posts held in the middle, and bridges with holes that nothing holds.\n"
+                     "By default, it is the same as the external bridge pattern. Auto uses Wave without supports and the external bridge "
+                     "pattern with supports enabled. Wave always uses Wave. The other patterns are those of the external bridge pattern.");
+    def->enum_keys_map = &ConfigOptionEnum<InfillPattern>::get_enum_values();
+    def->enum_values = def_bridge_pattern->enum_values;
+    def->enum_labels = def_bridge_pattern->enum_labels;
+    def->enum_values.insert(def->enum_values.begin(), "same");
+    def->enum_labels.insert(def->enum_labels.begin(), L("Same as external bridge pattern"));
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<InfillPattern>(ipSame));
+
+    def = this->add("bridge_fill_order", coEnum);
+    def->label = L("External bridge fill order");
+    def->category = L("Strength");
+    def->tooltip = L("Direction in which external bridges are filled with the Contour Concentric and Spiral Inset patterns.\n"
+                     "Inward starts at the edge, for bridges held by the walls around them. Outward starts at the center, "
+                     "for those held in the middle, such as a cap on a post.\n"
+                     "Default is Inward.");
+    def->enum_keys_map = &ConfigOptionEnum<SurfaceFillOrder>::get_enum_values();
+    def->enum_values = def_top_fill_order->enum_values;
+    def->enum_labels = def_top_fill_order->enum_labels;
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionEnum<SurfaceFillOrder>(SurfaceFillOrder::Default));
+
+    def = this->add("bridge_global_fill", coBool);
+    def->label = L("External bridge global fill");
+    def->category = L("Strength");
+    def->tooltip = L("Fills each external bridge in a single sweep across its holes, instead of filling the areas around the "
+                     "holes one after the other, so every line is printed next to the one before it. The extra travel "
+                     "takes longer.\n"
+                     "Available for the Rectilinear pattern. One-way Rectilinear and Contour Concentric already print this way, and Spiral Inset "
+                     "goes around the holes.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(false));
+
+    def = this->add("thick_wave_bridges", coBool);
+    def->label = L("Thick wave bridges");
+    def->category = L("Quality");
+    def->tooltip = L("If enabled, waves are round lines thicker than the layer, laid closer than they are wide so that each one melts "
+                     "into the one before it, as in the wave overhang research.\n"
+                     "If disabled, waves use the same lines as the other external bridges, which follow Thick external bridges.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
 	def                = this->add("internal_solid_infill_pattern", coEnum);
     def->label         = L("Internal solid infill pattern");
     def->category      = L("Strength");
@@ -3378,7 +3552,9 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Small support perimeters");
     def->category = L("Speed");
     def->tooltip = L("Same as \"Small perimeters\", but for supports. "
-                    "This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. "
+                    "This separate setting is used for support and support interface extrusions that the "
+                    "\"Small support perimeters threshold\" counts as small, so with that threshold at 0, the "
+                    "default, it has no effect. "
                     "If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n\nThe resulting speed is limited by the filament's \"Max volumetric speed\".");
     def->sidetext = L("mm/s or %");
     def->ratio_over = "support_speed";
@@ -3389,7 +3565,10 @@ void PrintConfigDef::init_fff_params()
     def = this->add("small_support_perimeter_threshold", coFloats);
     def->label = L("Small support perimeters threshold");
     def->category = L("Speed");
-    def->tooltip = L("This sets the threshold for small support perimeter length. The default threshold is 0mm.");
+    def->tooltip = L("Sets which support lines count as small. A support line or loop is printed at the "
+                     "\"Small support perimeters\" speed when it is no longer than the circumference of a circle of "
+                     "this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. "
+                     "Set to 0 to disable.");
     def->sidetext = L("mm");	// millimeters, CIS languages need translation
     def->min = 0;
     def->mode = comAdvanced;
@@ -7926,6 +8105,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("lane_feeds", coString);
+    def->label = L("Toolhead each lane feeds");
+    def->tooltip = L("For a printer where a toolhead is fed from more than one lane, by a filament switcher (MMU, AFC) or by a nozzle rack's own feeder. "
+                     "List the toolhead each lane feeds, in lane order, separated by commas. "
+                     "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
+                     "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
+                     "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
+                     "Leave empty when every toolhead has one lane.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers.
     // Every key in this group is read at slice time from m_config, and the two per-plate process
     // keys (imex_parallel_mode, imex_head_filament_map) round-trip through the 3MF's
@@ -10054,10 +10244,8 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{ 1 });
 
-    // Bambu Studio's key for its one AMS-fed hotend on a hotend rack printer (H3C): the rack slot whose hotend the AMS
-    // feeds and that can switch filaments, while every other hotend holds one filament. How a rack feeds its hotends
-    // is still open on #18438 (question 1), where the plan is for the machine topology to store which hotend each feed
-    // slot reaches, so new code should not treat this key as the feed model. Ported from BambuStudio.
+    // Bambu Studio's key for the rack position of the hotend the AMS feeds on a hotend rack printer (H3C), negative for
+    // none; the machine topology keeps the feed in MaterialUnit::lane_nozzles.
     def = this->add("ams_nozzle_idx", coInts);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{ 0 });
@@ -11190,6 +11378,7 @@ std::set<std::string> print_options_with_variant = {
     "allow_overhang_speedup",
     "bridge_speed",
     "internal_bridge_speed",
+    "wave_bridge_speed", //coFloatsOrPercents
     "gap_infill_speed",
     "support_speed",
     "support_interface_speed",
@@ -12716,6 +12905,23 @@ int DynamicPrintConfig::get_extruder_nozzle_volume_count(int extruder_count, std
         }
     }
 
+    // A Hybrid one-tool nozzle rack gets one slot per flow type of the nozzles installed at its rack positions, as the
+    // topology lists them, whatever the stats say.
+    const auto *opt_tool_flow = dynamic_cast<const ConfigOptionEnumsGeneric*>(this->option("nozzle_volume_type"));
+    if (extruder_count == 1 && is_single_ext_multi_nozzle(*this) && opt_tool_flow != nullptr && !opt_tool_flow->values.empty() &&
+        NozzleVolumeType(opt_tool_flow->get_at(0)) == nvtHybrid) {
+        PrintConfig print_config;
+        print_config.apply(*this, true);
+        std::set<NozzleVolumeType> held;
+        for (const MachineTopology::Nozzle &nozzle : describe_topology(print_config, *this).nozzles)
+            if (nozzle.installed && nozzle.flow_type != nvtHybrid)
+                held.insert(nozzle.flow_type);
+        if (!held.empty()) {
+            nozzle_volume_types[0].assign(held.begin(), held.end());
+            return int(held.size());
+        }
+    }
+
     // Orca: a Hybrid extruder takes one slot per volume type it holds. Until a printer reports its
     // nozzles (a fresh preset selection, an offline session, the CLI, the profile validator) there is
     // no inventory, so fall back to the types its default_nozzle_volume_type slots declare. Leaving
@@ -13748,6 +13954,13 @@ std::map<std::string, std::string> validate(const FullPrintConfig &cfg, bool und
     // --bottom-fill-pattern
     if (! print_config_def.get("bottom_surface_pattern")->has_enum_value(cfg.bottom_surface_pattern.serialize())) {
         error_message.emplace("bottom_surface_pattern", _u8L("invalid value ") + cfg.bottom_surface_pattern.serialize());
+    }
+
+    if (! print_config_def.get("bridge_pattern")->has_enum_value(cfg.bridge_pattern.serialize())) {
+        error_message.emplace("bridge_pattern", _u8L("invalid value ") + cfg.bridge_pattern.serialize());
+    }
+    if (! print_config_def.get("cantilever_bridge_pattern")->has_enum_value(cfg.cantilever_bridge_pattern.serialize())) {
+        error_message.emplace("cantilever_bridge_pattern", _u8L("invalid value ") + cfg.cantilever_bridge_pattern.serialize());
     }
 
     // --soild-fill-pattern

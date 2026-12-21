@@ -84,6 +84,9 @@ namespace Slic3r
             std::vector<std::string> filament_ids;
             std::vector<std::set<int>> unprintable_filaments;
             std::map<int, std::set<NozzleVolumeType>> unprintable_volumes;
+            // Multi nozzle diameter mode: per-filament chosen nozzle diameter ("" = any), from
+            // filament_diameter_map. A filament may only land on a nozzle of that diameter.
+            std::vector<std::string> selected_nozzle_diameters;
         } model_info;
 
         struct GroupInfo {
@@ -116,6 +119,10 @@ namespace Slic3r
             std::map<int, std::vector<int>> extruder_nozzle_list;
             std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list;
             std::unordered_map<int, int> nozzle_status;
+            // Hotend rack printers: how many filaments each nozzle (by group_id) can hold; the AMS-fed hotend
+            // holds the AMS trays, every other hotend one filament. Empty for other printers, which keep the
+            // per-extruder max_group_size. Ported from BambuStudio.
+            std::vector<int> per_nozzle_capacity;
         } nozzle_info;
     };
 
