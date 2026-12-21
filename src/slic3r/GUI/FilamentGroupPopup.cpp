@@ -22,7 +22,6 @@
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include <wx/event.h>
-#include <wx/timer.h>
 #include <wx/window.h>
 #include <wx/sizer.h>
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
@@ -231,14 +230,10 @@ FilamentGroupPopup::FilamentGroupPopup(wxWindow *parent) : PopupWindow(parent, w
     SetSizerAndFit(top_sizer);
 
     m_mode  = get_prefered_map_mode();
-    m_timer = new wxTimer(this);
 
     GUI::wxGetApp().UpdateDarkUIWin(this);
 
     Bind(wxEVT_PAINT, &FilamentGroupPopup::OnPaint, this);
-    Bind(wxEVT_TIMER, &FilamentGroupPopup::OnTimer, this);
-    Bind(wxEVT_ENTER_WINDOW, &FilamentGroupPopup::OnEnterWindow, this);
-    m_close_timer.Bind(wxEVT_TIMER, [this](wxTimerEvent &) { if (IsShown()) Dismiss(); }); // Orca
 }
 
 void FilamentGroupPopup::DrawRoundedCorner(int radius)
@@ -299,24 +294,14 @@ void FilamentGroupPopup::Init()
 void FilamentGroupPopup::tryPopup(Plater* plater,PartPlate* partplate,bool slice_all)
 {
     if (should_pop_up()) {
-        bool connect_status = plater->get_machine_sync_status();
         this->partplate_ref = partplate;
         this->plater_ref = plater;
         this->m_sync_plate = true;
         this->m_slice_all = slice_all;
-        if (m_active) {
-            if (m_connected != connect_status) { Init(); }
-            m_connected = connect_status;
-            ResetTimer();
-        }
-        else {
-            m_connected = connect_status;
-            m_active = true;
-            Init();
-            ResetTimer();
-            DrawRoundedCorner(16);
-            PopupWindow::Popup();
-        }
+        m_connected = plater->get_machine_sync_status();
+        Init();
+        DrawRoundedCorner(16);
+        PopupWindow::Popup();
     }
 }
 
@@ -347,18 +332,9 @@ void FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode mode)
 }
 
 
-void FilamentGroupPopup::tryClose() { StartTimer(); }
-
 void FilamentGroupPopup::OnPaint(wxPaintEvent&)
 {
     DrawRoundedCorner(16);
-}
-
-void FilamentGroupPopup::StartTimer() { m_timer->StartOnce(300); }
-
-void FilamentGroupPopup::ResetTimer()
-{
-    if (m_timer->IsRunning()) { m_timer->Stop(); }
 }
 
 void FilamentGroupPopup::OnRadioBtn(int idx)
@@ -371,59 +347,6 @@ void FilamentGroupPopup::OnRadioBtn(int idx)
         plater_ref->update();
         UpdateButtonStatus(m_mode);
     }
-    // Orca: close once a mode is chosen, after a moment so the new choice shows first. The timer also keeps the
-    // close out of this mouse handler of one of its own controls.
-    m_close_timer.StartOnce(200);
-}
-
-void FilamentGroupPopup::OnTimer(wxTimerEvent &event)
-{
-#if __APPLE__
-    // On macOS, when moving cursor from slice button to this popup window,
-    // the popup window entering event is triggered first, then the slice button
-    // leaving event got triggered. So the timer is stopped first, then started
-    // again, causing the popup being dismissed immediately.
-    // To fix this, we check if cursor is still inside the popup window before
-    // dismissing, and keep checking while it is: a leave event is not guaranteed
-    // to follow, and a popup left open keeps grabbing the mouse capture.
-    wxPoint pos = this->ScreenToClient(wxGetMousePosition());
-    if (this->GetClientRect().Contains(pos)) {
-        StartTimer();
-        return;
-    }
-#endif
-
-    Dismiss();
-}
-
-FilamentGroupPopup::~FilamentGroupPopup()
-{
-    m_timer->Stop();
-    delete m_timer;
-}
-
-void FilamentGroupPopup::Dismiss() {
-    m_active = false;
-    PopupWindow::Dismiss();
-    m_timer->Stop();
-}
-
-void FilamentGroupPopup::OnLeaveWindow(wxMouseEvent &)
-{
-    wxPoint pos = this->ScreenToClient(wxGetMousePosition());
-    if (this->GetClientRect().Contains(pos)) return;
-    StartTimer();
-}
-
-void FilamentGroupPopup::OnEnterWindow(wxMouseEvent &)
-{
-    // Ignore spurious ENTER synthesized by PopupWindow::OnMouseEvent2 on macOS.
-    wxPoint pos = this->ScreenToClient(wxGetMousePosition());
-    if (!this->GetClientRect().Contains(pos)) return;
-    // On macOS the timer keeps running instead, and OnTimer closes the popup once the cursor has left it.
-#ifndef __APPLE__
-    ResetTimer();
-#endif
 }
 
 void FilamentGroupPopup::UpdateButtonStatus(int hover_idx)

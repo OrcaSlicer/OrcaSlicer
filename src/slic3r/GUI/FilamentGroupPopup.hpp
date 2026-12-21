@@ -6,7 +6,6 @@
 #include <wx/bmpbuttn.h>
 #include <wx/event.h>
 #include <wx/sizer.h>
-#include <wx/timer.h>
 #include "libslic3r/PrintConfig.hpp"
 #include "Widgets/PopupWindow.hpp"
 #include "Widgets/Label.hpp"
@@ -29,23 +28,15 @@ class FilamentGroupPopup : public PopupWindow
 {
 public:
     FilamentGroupPopup(wxWindow *parent);
-    ~FilamentGroupPopup() override;
     void tryPopup(Plater* plater,PartPlate* plate, bool slice_all);
-    void tryClose();
-    // Orca: opens the popup under anchor. It closes on a click outside or shortly after a mode is chosen.
+    // Orca: opens the popup under anchor. It closes on a click outside.
     void PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all);
-    void Dismiss() override;
 
     FilamentMapMode GetSelectedMode() const { return m_mode; }
 private:
     void OnPaint(wxPaintEvent&event);
-    void StartTimer();
-    void ResetTimer();
 
     void OnRadioBtn(int idx);
-    void OnLeaveWindow(wxMouseEvent &);
-    void OnEnterWindow(wxMouseEvent &);
-    void OnTimer(wxTimerEvent &event);
 
     void CreateBmps();
 
@@ -66,13 +57,10 @@ private:
     const std::vector<FilamentMapMode> mode_list = {fmmAutoForFlush, fmmAutoForMatch, fmmManual};
 
     bool m_connected{ false };
-    bool m_active{ false };
-    wxTimer m_close_timer; // Orca: closes the popup shortly after a mode is chosen
 
     bool m_sync_plate{ false };
     bool m_slice_all{ false };
     FilamentMapMode m_mode;
-    wxTimer        *m_timer;
 
     std::vector<wxBitmapButton*> radio_btns;
     std::vector<Label *>   button_labels;
