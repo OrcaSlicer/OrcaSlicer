@@ -155,7 +155,7 @@ lanes. Then:
 In the topology, the grouping and the readers of `filament_map`, the vendor is an input in two places only: the
 `groups_filaments_onto_nozzles` input of `filament_map_assigns_tools()`, which the `Machine` trait of that name
 answers by printer family, and `Print::is_dynamic_group_reorder()`. The Bambu G-code dialect keeps its own vendor
-checks. `Machine` can also hold the topology itself. `flushes_per_toolhead()` sits beside the tower's own answer to
+checks. `flushes_per_toolhead()` sits beside the tower's own answer to
 whether it purges, which stays per tower type.
 
 ## What stays outside it
