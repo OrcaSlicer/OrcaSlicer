@@ -126,6 +126,48 @@ Vec4f resolve_extruder_albedo(int extruder_id, const GLVolume* vol, const std::v
     return to_linear_albedo(0.75f, 0.77f, 0.80f, alpha);
 }
 
+std::vector<PreviewFilamentColor> build_preview_filament_colors(
+    libvgcode::EViewType view_type,
+    const std::vector<ColorRGBA>& extruder_colors)
+{
+    const bool by_filament = (view_type == libvgcode::EViewType::Summary ||
+                              view_type == libvgcode::EViewType::ColorPrint ||
+                              view_type == libvgcode::EViewType::Tool);
+    if (!by_filament || extruder_colors.empty())
+        return {};
+    std::vector<PreviewFilamentColor> out;
+    out.reserve(extruder_colors.size());
+    for (const ColorRGBA& c : extruder_colors) {
+        const ColorRGBA shown = adjust_color_for_rendering(c);
+        const auto clamp48 = [](float v) -> uint8_t {
+            return std::max(static_cast<uint8_t>(v * 255.0f), uint8_t(48));
+        };
+        const Vec4f lin = to_linear_albedo(shown.r(), shown.g(), shown.b(), 1.0f);
+        out.push_back({ {clamp48(shown.r()), clamp48(shown.g()), clamp48(shown.b())},
+                        Vec3f{lin.x(), lin.y(), lin.z()} });
+    }
+    return out;
+}
+
+Vec3f resolve_preview_linear_rgb(
+    const std::vector<PreviewFilamentColor>& filament_colors,
+    uint8_t extruder_id,
+    uint8_t r, uint8_t g, uint8_t b)
+{
+    // libvgcode::convert() clamps every RGB channel to >= 48/255, desaturating vivid filaments
+    // compared to Prepare. When the libvgcode color matches the clamped extruder color, use the
+    // unclamped Prepare linear RGB; custom M600 colors and non-filament views keep libvgcode's RGB.
+    if (size_t(extruder_id) < filament_colors.size()) {
+        const auto& entry = filament_colors[size_t(extruder_id)];
+        if (std::abs(int(r) - int(entry.clamped_rgb[0])) <= 1 &&
+            std::abs(int(g) - int(entry.clamped_rgb[1])) <= 1 &&
+            std::abs(int(b) - int(entry.clamped_rgb[2])) <= 1)
+            return entry.linear_rgb;
+    }
+    const Vec4f lin = to_linear_albedo(float(r) / 255.0f, float(g) / 255.0f, float(b) / 255.0f, 1.0f);
+    return {lin.x(), lin.y(), lin.z()};
+}
+
 // Draws the [0, u] x [0, v] corner of a texture, its first row on top, over the whole viewport with
 // the flat_texture shader, leaving the blend state set by the caller untouched. quad is the canvas'
 // full-screen quad, texture coordinates [0, 1] from its bottom left corner: it is stretched so that
@@ -1416,9 +1458,8 @@ ExpandedPreview expand_raw_preview(const RawPreviewData& raw_data, const std::ve
                 Vec3f seg_rgb{def_lin.x(), def_lin.y(), def_lin.z()};
                 if (seg.vertex_id < colors.size()) {
                     const auto& rgba = colors[seg.vertex_id];
-                    const Vec4f lin = to_linear_albedo(float(rgba[0]) / 255.0f, float(rgba[1]) / 255.0f, float(rgba[2]) / 255.0f, float(rgba[3]) / 255.0f);
-                    seg_rgb = {lin.x(), lin.y(), lin.z()};
-                    seg_opacity = lin.w();
+                    seg_rgb = resolve_preview_linear_rgb(raw_data.filament_colors, seg.extruder_id, rgba[0], rgba[1], rgba[2]);
+                    seg_opacity = std::clamp(float(rgba[3]) / 255.0f, 0.0f, 1.0f);
                 }
                 const float roughness = 0.35f;
                 const size_t ext_idx = (seg.extruder_id > 0) ? size_t(seg.extruder_id - 1) : 0;
@@ -1998,6 +2039,7 @@ PathTraceRenderer::SceneBuildResult PathTraceRenderer::build_scene_async(
 
 void PathTraceRenderer::extract_preview_toolpaths(
     BvhJob& job,
+    const std::vector<ColorRGBA>& extruder_colors,
     bool plate_visible,
     PartPlate* current_plate) const
 {
@@ -2020,6 +2062,7 @@ void PathTraceRenderer::extract_preview_toolpaths(
         }
         job.raw_preview.vertices = m_canvas.m_gcode_viewer.get_gcode_vertices_snapshot();
         job.raw_preview.colors = m_canvas.m_gcode_viewer.get_gcode_colors_snapshot();
+        job.raw_preview.filament_colors = build_preview_filament_colors(m_canvas.m_gcode_viewer.get_view_type(), extruder_colors);
 
         if (plate_visible && current_plate != nullptr)
             job.plate_groups.push_back({0, plate_triangles_for_pathtrace(*current_plate)});
@@ -2615,6 +2658,9 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
         return;
     }
 
+    const std::vector<PreviewFilamentColor> preview_fil_colors =
+        build_preview_filament_colors(m_canvas.m_gcode_viewer.get_view_type(), extruder_colors);
+
     for (size_t i = 0; i < m_gpu_scene.triangles.size(); ++i) {
         const size_t v_id = m_gpu_tri_vertex_id[i];
         if (v_id == SIZE_MAX) {
@@ -2637,8 +2683,8 @@ void PathTraceRenderer::update_scene_colors(const std::vector<ColorRGBA>& extrud
         const float opacity = float(a) / 255.0f;
         if (opacity >= 0.005f && opacity < 0.96f)
             has_translucent = true;
-        const Vec3f albedo_rgb = {float(c[0]) / 255.0f, float(c[1]) / 255.0f, float(c[2]) / 255.0f};
-        const Vec4f lin_albedo = to_linear_albedo(albedo_rgb.x(), albedo_rgb.y(), albedo_rgb.z(), opacity);
+        const Vec3f lin_rgb = resolve_preview_linear_rgb(preview_fil_colors, v.extruder_id, c[0], c[1], c[2]);
+        const Vec4f lin_albedo{lin_rgb.x(), lin_rgb.y(), lin_rgb.z(), std::clamp(opacity, 0.0f, 1.0f)};
         const float roughness = 0.35f;
         const size_t ext_idx = (v.extruder_id > 0) ? size_t(v.extruder_id - 1) : 0;
         const int sss_mode = sss_mode_for_extruder(sss_families, ext_idx, lin_albedo.w(), Vec3f{lin_albedo.x(), lin_albedo.y(), lin_albedo.z()});
@@ -3211,7 +3257,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         // Out of memory, the scene stays empty at its signature, as for a failed build below.
         try {
             if (m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview) {
-                extract_preview_toolpaths(job, plate_visible, current_plate);
+                extract_preview_toolpaths(job, extruder_colors, plate_visible, current_plate);
             } else if (m_canvas.m_model != nullptr) {
                 extract_prepare_volumes(job, extruder_colors, plate_visible, plate_list);
             }
@@ -3260,6 +3306,10 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     combine(quality.resolution_scale);
     combine(size_t(m_canvas._shadow_mode()));
     combine(size_t(glossy_toolpaths));
+    const std::string env_map_setting = (!m_canvas.m_studio_lighting && wxGetApp().app_config != nullptr)
+        ? wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP)
+        : std::string(SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
+    combine(env_map_setting);
     const auto colors_by_filament = [](libvgcode::EViewType type) {
         return type == libvgcode::EViewType::Summary || type == libvgcode::EViewType::ColorPrint || type == libvgcode::EViewType::Tool;
     };
@@ -3652,6 +3702,9 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             walk_shader->stop_using();
         }
 
+        const unsigned int env_map_id = (!m_canvas.m_studio_lighting && wxGetApp().plater() != nullptr)
+            ? wxGetApp().plater()->get_realistic_env_map_id()
+            : 0;
         compute_shader->start_using();
         compute_shader->set_uniform("image_size", std::array<int, 2>{int(render_width), int(render_height)});
         compute_shader->set_uniform("camera_position", camera.position);
@@ -3674,6 +3727,13 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         compute_shader->set_uniform("light_direction_uniform", light_dir);
         compute_shader->set_uniform("fill_direction_uniform", fill_dir);
         compute_shader->set_uniform("glossy_toolpaths", glossy_toolpaths);
+        compute_shader->set_uniform("use_env_map", env_map_id != 0);
+        compute_shader->set_uniform("env_map", 6);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE6));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+        }
         compute_shader->set_uniform("shadows_enabled", m_canvas._shadow_mode() != GLCanvas3D::EShadowMode::Off);
         compute_shader->set_uniform("is_preview_canvas", m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview);
         compute_shader->set_uniform("bed_hidden", !source_camera.is_looking_downward());
@@ -3905,6 +3965,11 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             }
         }
 
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE6));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+        }
         compute_shader->stop_using();
 
         glsafe(::glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, 0));

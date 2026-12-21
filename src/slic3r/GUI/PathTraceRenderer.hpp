@@ -40,6 +40,12 @@ class Size;
 enum class NotificationType;
 struct Camera;
 
+struct PreviewFilamentColor
+{
+    std::array<uint8_t, 3> clamped_rgb{};
+    Vec3f linear_rgb{0.75f, 0.77f, 0.80f};
+};
+
 // Draws a canvas by GPU path tracing, see docs/HLSD/path-tracer.md. Everything of the path tracer lives
 // here, and a friend of GLCanvas3D, it reads the volumes, toolpaths and view state of its canvas.
 class PathTraceRenderer
@@ -303,6 +309,7 @@ private:
             std::array<bool, libvgcode::GCODE_EXTRUSION_ROLES_COUNT> role_visible{};
             std::shared_ptr<const std::vector<libvgcode::PathVertex>> vertices;
             std::shared_ptr<const std::vector<libvgcode::ColorWithAlpha>> colors;
+            std::vector<PreviewFilamentColor> filament_colors;
         };
         RawPreviewData raw_preview;
         struct RawMeshChunk {
@@ -347,7 +354,7 @@ private:
     bool evict_other_scenes();
     bool give_up_on_scene(size_t geom_signature, const char* reason);
     QualitySettings quality_settings() const;
-    void extract_preview_toolpaths(BvhJob& job, bool plate_visible, PartPlate* current_plate) const;
+    void extract_preview_toolpaths(BvhJob& job, const std::vector<ColorRGBA>& extruder_colors, bool plate_visible, PartPlate* current_plate) const;
     void extract_prepare_volumes(BvhJob& job, const std::vector<ColorRGBA>& extruder_colors, bool plate_visible, PartPlateList& plate_list);
     void update_scene_colors(const std::vector<ColorRGBA>& extruder_colors, const std::vector<int>& sss_families, size_t preview_color_signature);
     bool upload_scene(size_t geom_signature);

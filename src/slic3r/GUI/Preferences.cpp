@@ -2502,9 +2502,11 @@ void PreferencesDialog::preference_changed(const std::string& key)
 
 void PreferencesDialog::update_env_map_rows()
 {
-    // The environment map is drawn by the Phong shader only.
-    if (m_env_map_combobox)
-        m_env_map_combobox->Enable(app_config->get(SETTING_OPENGL_SHADING_MODEL) == "phong");
+    // The environment map is drawn by Phong shading and the path tracer, not Gouraud.
+    if (m_env_map_combobox) {
+        const std::string shading = app_config->get(SETTING_OPENGL_SHADING_MODEL);
+        m_env_map_combobox->Enable(shading == "phong" || shading == "pathtrace");
+    }
 }
 
 // The height of an environment map's image in its drop-down entry, in DIP. The image is shown twice as wide, the shape

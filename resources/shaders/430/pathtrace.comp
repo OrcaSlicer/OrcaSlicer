@@ -167,6 +167,9 @@ const bool filament_layers = false;
 uniform float layer_dim;
 uniform int kept_vertex;
 uniform bool glossy_toolpaths;
+// Realistic view's equirectangular environment map (world +Z at the top row, sRGB 8-bit with mipmaps).
+uniform sampler2D env_map;
+uniform bool use_env_map;
 // The object views of the rasterizer in Prepare, which tint what the camera sees (gouraud.fs): the
 // overhangs below slope_normal_z and the bed contact, the parts of an object partly outside the print
 // volume (print_volume_type -1 off, 0 rectangle, 1 circle), and with two extruders (x >= 1) the band
@@ -243,6 +246,16 @@ const float OVERLAY_OPACITY = 1.5;
 const float OVERLAY_MAX_BIAS = 0.1;
 // Index of refraction of PLA, PETG, ABS and their kin.
 const float IOR = 1.5;
+// Studio environment clearcoat for camera-visible glossy surfaces in Prepare and Preview when
+// use_env_map is active (zero change when use_env_map is off or glossy_toolpaths is off in Preview):
+// crisp GGX alpha resolves narrow studio light strips/mullions (matching phong.fs ENV_BLUR),
+// slightly higher coat IOR provides clear reflection contrast, and dialed-back synthetic key/fill
+// lights prevent double-lighting and top-down overexposure.
+const float ENV_COAT_IOR = 1.8;
+const float ENV_COAT_ALPHA = 0.015;
+const float ENV_KEY_DIFFUSE_SCALE = 0.68;
+const float ENV_FILL_DIFFUSE_SCALE = 0.45;
+const float ENV_DIRECT_SPEC_SCALE = 0.35;
 // The opacity of a filament color is that of this thickness of filament, in mm.
 const float FILAMENT_REF_THICKNESS = 0.4;
 // A part in Prepare stands for a print: every surface crossing passes one wall of this thickness,
@@ -475,10 +488,68 @@ vec3 offset_ray(vec3 p, vec3 n)
 // Lights and materials
 // ---------------------------------------------------------------------------------------------
 
-vec3 sky_radiance(vec3 direction) { return vec3(SKY_BASE + SKY_SLOPE * direction.z); }
+vec3 env_srgb_to_linear(vec3 c)
+{
+    return pow(max(c, vec3(0.0)), vec3(2.2));
+}
+
+vec2 env_map_uv(vec3 dir)
+{
+    // Same equirectangular convention as phong.fs: world +Z at v = 0, atan(y, x) -> u.
+    float lon = (abs(dir.x) + abs(dir.y) > 1e-6) ? atan(dir.y, dir.x) : 0.0;
+    return vec2(lon * (0.5 * INV_PI) + 0.5, acos(clamp(dir.z, -1.0, 1.0)) * INV_PI);
+}
+
+float env_max_lat_lod()
+{
+    ivec2 sz = textureSize(env_map, 0);
+    return max(floor(log2(float(sz.y))) - 1.0, 0.0);
+}
 
 // Sky irradiance on a surface, divided by pi.
-float sky_irradiance(vec3 n) { return SKY_BASE + (2.0 / 3.0) * SKY_SLOPE * n.z; }
+vec3 sky_irradiance(vec3 n)
+{
+    if (!use_env_map)
+        return vec3(SKY_BASE + (2.0 / 3.0) * SKY_SLOPE * n.z);
+    float max_lat_lod = env_max_lat_lod();
+    vec2 uv = env_map_uv(n);
+    // Average opposite azimuths near the poles where a single texel covers only one quadrant.
+    float pole = n.z * n.z;
+    vec3 a = env_srgb_to_linear(textureLod(env_map, uv, max_lat_lod).rgb);
+    vec3 b = env_srgb_to_linear(textureLod(env_map, vec2(uv.x + 0.5, uv.y), max_lat_lod).rgb);
+    return mix(a, 0.5 * (a + b), pole);
+}
+
+// Backdrop radiance seen through refracted translucent beads when an environment map is active:
+// studio maps have pitch-black walls/horizons, whereas the viewport backdrop stays luminous.
+// Blending the analytic sky with the smooth env irradiance preserves translucency in both Light
+// and Dark studio maps without dark dropouts or high-frequency variance.
+vec3 translucent_sky_radiance(vec3 direction)
+{
+    vec3 analytic = vec3(SKY_BASE + SKY_SLOPE * direction.z);
+    if (!use_env_map)
+        return analytic;
+    return mix(analytic, sky_irradiance(direction), 0.35);
+}
+
+// Samples the sky or active environment map in linear radiance. Smoothness/roughness picks the
+// mip level: specular rays (roughness < 1) sample sharp mips in true linear [0, 1] without
+// over-boosting ceilings; diffuse rays (roughness >= 1) reuse the smooth irradiance mip to prevent
+// mottled indirect variance; transmitted translucent rays (roughness > 1.5) use translucent_sky_radiance.
+vec3 sky_radiance(vec3 direction, float roughness)
+{
+    if (!use_env_map)
+        return vec3(SKY_BASE + SKY_SLOPE * direction.z);
+    if (roughness > 1.5)
+        return translucent_sky_radiance(direction);
+    if (roughness >= 0.99)
+        return sky_irradiance(direction);
+    float max_lat_lod = env_max_lat_lod();
+    bool bsdf_spec = roughness < 0.0;
+    float r = clamp(roughness, 0.0, 1.0);
+    float lod = bsdf_spec ? 0.0 : clamp(0.5 + 0.55 * sqrt(r) * max_lat_lod, 0.5, max_lat_lod);
+    return env_srgb_to_linear(textureLod(env_map, env_map_uv(direction), lod).rgb);
+}
 
 vec3 key_light_base()
 {
@@ -577,10 +648,10 @@ void eval_plastic(vec3 v, vec3 l, vec3 n, vec3 albedo, float alpha, out vec3 dif
 }
 
 // Light of the sky on a surface that is not sampled any further.
-vec3 sky_ambient(vec3 v, vec3 n, vec3 albedo, float occlusion)
+vec3 sky_ambient(vec3 v, vec3 n, vec3 albedo, float alpha, float coat_ior, float occlusion)
 {
-    float f_v = fresnel_dielectric(dot(n, v), IOR);
-    return albedo * ((1.0 - f_v) * sky_irradiance(n) * occlusion) + f_v * sky_radiance(reflect(-v, n));
+    float f_v = fresnel_dielectric(dot(n, v), coat_ior);
+    return albedo * ((1.0 - f_v) * sky_irradiance(n) * occlusion) + f_v * sky_radiance(reflect(-v, n), alpha);
 }
 
 // Translucent filament, per mm of plastic crossed. The opacity of a filament color is the share of
@@ -1579,7 +1650,8 @@ vec3 fused_volume_radiance(vec3 dir, vec3 albedo, float opacity, float wall)
 {
     float straight = exp(-straight_extinction(opacity) * wall);
     vec3 tint = exp(-dye_extinction(albedo) * wall);
-    return straight * tint * sky_radiance(dir) + (1.0 - straight) * (albedo * SKY_BASE);
+    vec3 scatter = use_env_map ? mix(vec3(SKY_BASE), sky_irradiance(dir), 0.35) : vec3(SKY_BASE);
+    return straight * tint * translucent_sky_radiance(dir) + (1.0 - straight) * (albedo * scatter);
 }
 #endif
 
@@ -1689,7 +1761,8 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     vec3 background_throughput = vec3(0.0);
     bool bed_reached = false;
     vec3 bed_light = vec3(0.0);
-    float bed_reference = 1.0;
+    vec3 bed_reference = vec3(1.0);
+    float ray_roughness = 0.0;
 
     int depth = 0;
     int trans = 0;
@@ -1925,7 +1998,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             if (chain)
                 background_throughput = throughput;
             else
-                contribute(throughput * sky_radiance(r.direction), depth);
+                contribute(throughput * sky_radiance(r.direction, ray_roughness), depth);
             done = true;
             continue;
         }
@@ -1945,7 +2018,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             if (!chain) {
                 // Seen in a reflection or from a bounce: shade it with the albedo of the plate.
                 vec3 plate_albedo = read_shading_vec4(hit.tri_index).rgb;
-                contribute(throughput * plate_albedo * (0.22 * fill_ndl + sky_irradiance(n)), depth);
+                contribute(throughput * plate_albedo * (vec3(0.22 * fill_ndl) + sky_irradiance(n)), depth);
                 queue_shadow(offset_ray(hit.position, n), l, throughput * plate_albedo * (0.70 * ndl), depth, false);
                 done = true;
                 continue;
@@ -1954,9 +2027,9 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             background_throughput = throughput;
             bed_light = vec3(0.22 * fill_ndl);
             queue_shadow(offset_ray(hit.position, n), l, vec3(0.70 * ndl), depth, true);
-            bed_reference = 0.70 * max(dot(n, key_base), 0.0) + 0.22 * fill_ndl + sky_irradiance(n);
+            bed_reference = vec3(0.70 * max(dot(n, key_base), 0.0) + 0.22 * fill_ndl) + sky_irradiance(n);
             if (max_bounces < 1) {
-                bed_light += vec3(sky_irradiance(n));
+                bed_light += sky_irradiance(n);
                 done = true;
                 continue;
             }
@@ -1964,6 +2037,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             // the radiance it brings back the irradiance estimate (divided by pi), so occlusion and
             // color bleeding come out of the same term.
             g_bed_gather = true;
+            ray_roughness = 1.0;
             chain = false;
             throughput = vec3(1.0);
             depth = 1;
@@ -2056,8 +2130,8 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
 
         if (marker) {
             // The markers, travels and wipes of the preview stay readable: half lit, half self-illuminated, never shadowed.
-            float e = sky_irradiance(ns) + 0.70 * max(dot(ns, key_base), 0.0) + 0.22 * max(dot(ns, fill_dir), 0.0);
-            contribute(throughput * albedo * (0.35 + 0.65 * max(0.20, e)), depth);
+            vec3 e = sky_irradiance(ns) + vec3(0.70 * max(dot(ns, key_base), 0.0) + 0.22 * max(dot(ns, fill_dir), 0.0));
+            contribute(throughput * albedo * (vec3(0.35) + 0.65 * max(vec3(0.20), e)), depth);
             done = true;
             continue;
         }
@@ -2093,10 +2167,11 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             vec3 key_weight = vec3(0.0);
             bool bead_exit = hit.bead && !hit.front_face;
             vec2 bead_dim = hit.bead ? triangles[hit.tri_index].c.xy : vec2(0.0);
+            vec2 u_trans = sample_2d(vertex_dimension(step, D_SSS));
 
             if (bead_exit) {
                 // Plastic -> Air interface: absorb along internal segment first, then refract or TIR.
-                if (rand() < straight) {
+                if (u_trans.y < straight) {
                     throughput *= tint;
                     vec3 n_ref = bead_refract_normal(ng, v, bead_dim);
                     vec3 h = n_ref;
@@ -2136,6 +2211,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                         }
                         r.origin = offset_ray(hit.position, ng);
                         r.direction = refl;
+                        ray_roughness = 2.0;
                         continue;
                     }
                     wall_front = -1.0;
@@ -2145,6 +2221,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     }
                     r.origin = offset_ray(hit.position, -ng);
                     r.direction = normalize(refr);
+                    ray_roughness = 2.0;
                     continue;
                 }
             } else {
@@ -2167,6 +2244,9 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 }
 
                 float h_alpha = hit.bead ? alpha : refl_alpha;
+                bool env_trans_refl = use_env_map && !matte && depth == 0 && first_wall && hit.front_face;
+                if (env_trans_refl)
+                    h_alpha = min(h_alpha, ENV_COAT_ALPHA);
                 vec3 h = ns;
                 float f = 0.0;
                 if (surface_reflects) {
@@ -2182,8 +2262,12 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 // much brighter environment than the light coming through the absorbing wall: weigh the
                 // transmission by the wall's best channel instead, and correct with f / p.
                 float t_estimate = (1.0 - f) * (straight * max3(tint) + (1.0 - straight) * max3(albedo));
-                float p_reflect = f > 0.0 ? f / max(f + t_estimate, 1e-6) : 0.0;
-                if (f > 0.0 && rand() < p_reflect) {
+                float w_refl = env_trans_refl ? f * 3.0 : f;
+                float p_reflect = f > 0.0
+                    ? (env_trans_refl ? clamp(w_refl / max(w_refl + t_estimate, 1e-6), 0.12, 0.9)
+                                      : f / max(f + t_estimate, 1e-6))
+                    : 0.0;
+                if (f > 0.0 && u_trans.x < p_reflect) {
                     queue_shadow(shadow_origin, l, key_weight, depth, false, highlight_keep);
                     // A microfacet reflection below the surface would lose the sample and leave a black
                     // pixel on grazing edges: fall back to the mirror direction of the facet.
@@ -2195,7 +2279,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     wall_front = -1.0;
                     if (depth >= max_bounces) {
                         if ((!toolpath || first_wall) && hit.front_face)
-                            contribute(throughput * sky_radiance(refl), depth);
+                            contribute(throughput * sky_radiance(refl, h_alpha), depth);
                         done = true;
                         continue;
                     }
@@ -2203,13 +2287,14 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     alpha_floor = SECONDARY_ALPHA_FLOOR;
                     r.origin = offset_ray(hit.lifted_position, ng);
                     r.direction = refl;
+                    ray_roughness = -1.0;
                     continue;
                 }
 
                 if (f > 0.0)
                     throughput *= (1.0 - f) / (1.0 - p_reflect);
                 ++trans;
-                if (rand() < straight) {
+                if (u_trans.y < straight) {
                     queue_shadow(shadow_origin, l, key_weight, depth, false, highlight_keep);
                     throughput *= tint;
                     if (hit.bead) {
@@ -2231,6 +2316,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                         continue;
                     }
                     r.origin = offset_ray(hit.position, -ng);
+                    ray_roughness = 2.0;
                     continue;
                 }
             }
@@ -2260,6 +2346,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             alpha_floor = SECONDARY_ALPHA_FLOOR;
             r.origin = offset_ray(hit.position, side);
             r.direction = next;
+            ray_roughness = 1.0;
             continue;
         }
 #endif
@@ -2267,21 +2354,28 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         // Opaque filament.
         chain = false;
         wall_front = -1.0;
-        float f_v = fresnel_dielectric(dot(ns, v), IOR);
+        bool env_glossy = use_env_map && depth == 0 && !(toolpath && PT_IS_PREVIEW && !glossy_toolpaths);
+        float coat_ior = env_glossy ? ENV_COAT_IOR : IOR;
+        float coat_alpha = env_glossy ? max(min(alpha, ENV_COAT_ALPHA), alpha_floor) : alpha;
+        float f_v = fresnel_dielectric(dot(ns, v), coat_ior);
+        float env_diffuse_scale = env_glossy ? (1.0 - f_v) / max(1.0 - fresnel_dielectric(dot(ns, v), IOR), 1e-3) : 1.0;
+        float key_diff_s = use_env_map ? ENV_KEY_DIFFUSE_SCALE : 1.0;
+        float fill_diff_s = use_env_map ? ENV_FILL_DIFFUSE_SCALE : 1.0;
+        float dir_spec_s = env_glossy ? ENV_DIRECT_SPEC_SCALE : 1.0;
         bool key_up = dot(l, ng) > 0.0;
         vec3 key_diffuse = vec3(0.0);
         float key_specular = 0.0;
         if (key_up)
             eval_plastic(v, l, ns, albedo, alpha, key_diffuse, key_specular);
-        vec3 c_diffuse = throughput * key_diffuse * KEY_IRRADIANCE;
-        vec3 c_specular = throughput * (key_specular * KEY_IRRADIANCE);
+        vec3 c_diffuse = throughput * (key_diffuse * (env_diffuse_scale * key_diff_s)) * KEY_IRRADIANCE;
+        vec3 c_specular = throughput * (key_specular * dir_spec_s * KEY_IRRADIANCE);
         vec3 entry_origin = offset_ray(hit.lifted_position, ng);
 
         if (dot(fill_dir, ng) > 0.0) {
             vec3 fill_diffuse;
             float fill_specular;
             eval_plastic(v, fill_dir, ns, albedo, max(alpha, FILL_ALPHA), fill_diffuse, fill_specular);
-            contribute(throughput * (fill_diffuse + fill_specular) * FILL_IRRADIANCE, depth);
+            contribute(throughput * (fill_diffuse * (env_diffuse_scale * fill_diff_s) + fill_specular * dir_spec_s) * FILL_IRRADIANCE, depth);
         }
 
         int next_probe = PROBE_NONE;
@@ -2339,30 +2433,39 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         Ray next_ray = r;
         bool next_done = false;
         if (depth >= max_bounces) {
-            contribute(throughput * sky_ambient(v, ns, albedo, 1.0), depth);
+            contribute(throughput * sky_ambient(v, ns, albedo, coat_alpha, coat_ior, 1.0), depth);
             next_done = true;
         } else {
             float w_diffuse = (1.0 - f_v) * luminance(albedo);
-            float w_specular = f_v;
+            float w_specular = env_glossy ? f_v * 3.0 : f_v;
             float p_specular = clamp(w_specular / max(w_specular + w_diffuse, 1e-4), 0.1, 0.9);
             vec2 u = sample_2d(vertex_dimension(step, D_BSDF));
-            vec3 next = rand() < p_specular ? reflect(-v, sample_ggx_vndf(v, ns, alpha, u)) : cosine_sample_hemisphere(ns, u);
+            bool picked_specular = sample_2d(vertex_dimension(step, D_DIFFUSE)).x < p_specular;
+            vec3 next = picked_specular ? reflect(-v, sample_ggx_vndf(v, ns, coat_alpha, u)) : cosine_sample_hemisphere(ns, u);
             vec3 f_diffuse;
             float f_specular;
-            eval_plastic(v, next, ns, albedo, alpha, f_diffuse, f_specular);
-            float pdf = p_specular * ggx_reflection_pdf(v, next, ns, alpha) + (1.0 - p_specular) * dot(ns, next) * INV_PI;
+            eval_plastic(v, next, ns, albedo, coat_alpha, f_diffuse, f_specular);
+            if (env_glossy) {
+                f_diffuse *= env_diffuse_scale;
+                f_specular = ggx_reflection(v, next, ns, coat_alpha, coat_ior);
+            }
+            float pdf = p_specular * ggx_reflection_pdf(v, next, ns, coat_alpha) + (1.0 - p_specular) * dot(ns, next) * INV_PI;
             if (dot(next, ng) <= 0.0 || dot(next, ns) <= 0.0 || pdf <= 1e-6) {
                 next_done = true;
             } else {
                 throughput *= (f_diffuse + f_specular) / pdf;
                 ++depth;
                 alpha_floor = SECONDARY_ALPHA_FLOOR;
-                float survive = clamp(max3(throughput), 0.05, 1.0);
-                if (survive < 1.0 && rand() >= survive)
-                    next_done = true;
-                throughput /= survive;
+                if (depth >= 2) {
+                    float survive = clamp(max3(throughput), 0.05, 1.0);
+                    if (survive < 1.0 && rand() >= survive)
+                        next_done = true;
+                    throughput /= survive;
+                }
                 next_ray.origin = entry_origin;
                 next_ray.direction = next;
+                bool sharp_spec = picked_specular && !(toolpath && PT_IS_PREVIEW && !glossy_toolpaths);
+                ray_roughness = sharp_spec ? -1.0 : (picked_specular ? alpha : 1.0);
             }
         }
 
@@ -2384,7 +2487,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             contribute(throughput * fused_volume_radiance(r.direction, last_bead_albedo, last_bead_opacity, f_wall), depth);
         } else
 #endif
-            contribute(throughput * sky_radiance(r.direction), depth);
+            contribute(throughput * sky_radiance(r.direction, ray_roughness), depth);
     }
 
     radiance = g_radiance;
@@ -2393,7 +2496,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
     coverage = clamp(1.0 - max3(background_throughput), 0.0, 1.0);
     if (bed_reached) {
         vec3 bed_total = bed_light + (g_bed_gather ? g_bed_radiance : vec3(0.0));
-        bed_term = background_throughput * clamp(bed_total / max(bed_reference, 1e-3), vec3(0.0), vec3(2.5));
+        bed_term = background_throughput * clamp(bed_total / max(bed_reference, vec3(1e-3)), vec3(0.0), vec3(2.5));
     } else {
         bed_term = background_throughput;
     }

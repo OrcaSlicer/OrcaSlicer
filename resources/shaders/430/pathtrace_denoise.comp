@@ -61,6 +61,14 @@ vec3 demodulation(vec4 albedo_class)
     return is_opaque_class(albedo_class.a) ? max(albedo_class.rgb, vec3(0.03)) : vec3(1.0);
 }
 
+// Demodulated luminance in the same units as variance_from_sums / luminance(demod)^2:
+// avoids amplifying white specular noise by 1/0.03 in dark channels of saturated colors.
+float demod_luminance(vec3 color, vec4 albedo_class)
+{
+    vec3 demod = demodulation(albedo_class);
+    return luminance(color * demod) / max(luminance(demod), 1e-3);
+}
+
 float variance_from_sums(vec4 acc, float raw_n, float moment_r)
 {
     float n = max(raw_n, 1.0);
@@ -180,7 +188,7 @@ void main()
     float variance = variance_p;
     if (step_size > 0) {
         const float kernel[3] = float[3](3.0 / 8.0, 1.0 / 4.0, 1.0 / 16.0);
-        float lum_p = luminance(color_p.rgb);
+        float lum_p = demod_luminance(color_p.rgb, alb_p);
         float bed_lum_p = luminance(bed_p);
         vec4 color_sum = vec4(0.0);
         vec3 bed_sum = vec3(0.0);
@@ -228,7 +236,7 @@ void main()
                 vec3 d_alb = alb_p.rgb - alb_q.rgb;
                 w *= exp(-dot(d_alb, d_alb) * 30.0);
 
-                float w_color = w * exp(-abs(lum_p - luminance(color_q.rgb)) / color_sigma);
+                float w_color = w * exp(-abs(lum_p - demod_luminance(color_q.rgb, alb_q)) / color_sigma);
                 color_sum += w_color * color_q;
                 color_weight += w_color;
                 variance_sum += w_color * w_color * variance_q;
