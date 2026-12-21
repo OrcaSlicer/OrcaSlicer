@@ -67,6 +67,13 @@ private:
     friend struct OrcaMqttConnectionTestAccess;
 
     struct Session;
+    // How long the connection's own timers run; only the tests set other values, before start().
+    struct Timing {
+        std::chrono::milliseconds start_wait{10000};          // start() waiting for the first outcome
+        std::chrono::milliseconds setup_timeout{10000};       // connect, TLS and WebSocket handshakes and the CONNACK
+        std::chrono::milliseconds min_pingresp_timeout{5000}; // the least time a broker is given to answer a PINGREQ
+        std::chrono::milliseconds keepalive_second{1000};     // one second of the keepalive, for the ping interval
+    };
     struct Endpoint { std::string host; std::string port; std::string target; };
     // host[:port] of a ws:// or wss:// url; an IPv6 literal is bracketed, or bare without a port.
     static bool parse_endpoint(const std::string& url, Endpoint& endpoint);
@@ -119,6 +126,7 @@ private:
     std::atomic_bool connected{false};
     // Test hook: maps the retry delay in seconds to the time actually waited.
     std::function<std::chrono::milliseconds(int)> retry_wait;
+    Timing timing;
 };
 
 } // namespace Slic3r

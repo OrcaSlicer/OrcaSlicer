@@ -174,9 +174,12 @@ void DevCalib::ExtrusionCalibSetParse(const json & jj){
     int ams_id  = tray_ams_slot_map.find(tray_id) != tray_ams_slot_map.end() ? tray_ams_slot_map[tray_id].first : -1;
     int slot_id = tray_ams_slot_map.find(tray_id) != tray_ams_slot_map.end() ? tray_ams_slot_map[tray_id].second : -1;
 
-    if(tray_id == VIRTUAL_TRAY_MAIN_ID) {
-        GetOwner()->vt_slot[MAIN_EXTRUDER_ID].k = jj.value("k_value", GetOwner()->vt_slot[MAIN_EXTRUDER_ID].k);
-        GetOwner()->vt_slot[MAIN_EXTRUDER_ID].n = jj.value("n_value", GetOwner()->vt_slot[MAIN_EXTRUDER_ID].n);
+    DevAmsTray* vt_tray = (tray_id == VIRTUAL_TRAY_MAIN_ID) ? &GetOwner()->vt_slot[MAIN_EXTRUDER_ID]
+                                                            : (tray_id >= 0 ? GetOwner()->get_vt_slot(std::to_string(tray_id)) : nullptr);
+    if (vt_tray) {
+        // main, deputy or an extra virtual slot (e.g. H3C 247..253), looked up by id
+        vt_tray->k = jj.value("k_value", vt_tray->k);
+        vt_tray->n = jj.value("n_value", vt_tray->n);
     }else{
         auto tray_item = GetOwner()->GetFilaSystem()->GetAmsTray(std::to_string(ams_id), std::to_string(slot_id));
         if (tray_item) {
@@ -203,13 +206,10 @@ void DevCalib::ExtrusionCalibSelectParse(const json &jj){
 
         BOOST_LOG_TRIVIAL(trace) << "extrusion_cali_sel: illegal ams_id = " << ams_id << "slot_id = " << slot_id;
 
-        std::vector<DevAmsTray> &vt_slot = GetOwner()->vt_slot;
-        if (ams_id == VIRTUAL_TRAY_MAIN_ID && vt_slot.size() > 0) {
-            vt_slot[MAIN_EXTRUDER_ID].cali_idx = jj.value("cali_idx", vt_slot[MAIN_EXTRUDER_ID].cali_idx);
-            vt_slot[MAIN_EXTRUDER_ID].set_hold_count();
-        } else if (ams_id == VIRTUAL_TRAY_DEPUTY_ID && vt_slot.size() > 1) {
-            vt_slot[DEPUTY_EXTRUDER_ID].cali_idx = jj.value("cali_idx", vt_slot[DEPUTY_EXTRUDER_ID].cali_idx);
-            vt_slot[DEPUTY_EXTRUDER_ID].set_hold_count();
+        // virtual slots (main, deputy or extra ids such as H3C 247..253) are looked up by id
+        if (DevAmsTray* vt_tray = (ams_id >= 0) ? GetOwner()->get_vt_slot(std::to_string(ams_id)) : nullptr) {
+            vt_tray->cali_idx = jj.value("cali_idx", vt_tray->cali_idx);
+            vt_tray->set_hold_count();
         } else {
             auto tray_item = GetOwner()->GetFilaSystem()->GetAmsTray(std::to_string(ams_id), std::to_string(slot_id));
             if (tray_item) {
