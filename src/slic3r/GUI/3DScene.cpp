@@ -1186,13 +1186,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         shader->set_uniform("slope.normal_z", support_normal_z);
         shader->set_uniform("slope.up_direction", up_direction);
 
-#if ENABLE_ENVIRONMENT_MAP
-        unsigned int environment_texture_id = GUI::wxGetApp().plater()->get_environment_texture_id();
-        bool use_environment_texture = environment_texture_id > 0 && GUI::wxGetApp().app_config->get("use_environment_map") == "1";
-        shader->set_uniform("use_environment_tex", use_environment_texture);
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, environment_texture_id));
-#endif // ENABLE_ENVIRONMENT_MAP
         glcheck();
 
 		auto red_color = ColorRGBA{1.0f, 0.0f, 0.0f, 1.0f};//slice_error
@@ -1228,11 +1221,6 @@ void GLVolumeCollection::render(GLVolumeCollection::ERenderType       type,
         }
         if (volume.first->depth_bias)
             glsafe(::glDisable(GL_POLYGON_OFFSET_FILL));
-
-#if ENABLE_ENVIRONMENT_MAP
-        if (use_environment_texture)
-            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
-#endif // ENABLE_ENVIRONMENT_MAP
 
         glsafe(::glBindBuffer(GL_ARRAY_BUFFER, 0));
         glsafe(::glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0));

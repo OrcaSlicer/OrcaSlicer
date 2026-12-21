@@ -1697,3 +1697,100 @@ TEST_CASE("Unprintable limits keep each filament at least one extruder", "[ToolO
     REQUIRE_FALSE(FilamentGroupUtils::collect_unprintable_limits(physical, geometric, 3, limits));
     REQUIRE(limits == std::vector<std::set<int>>{{5}, {5}, {}});
 }
+
+namespace {
+// One 0.4 tool with an H3C's nine docks: the TPU285 hotend at addr_id 7 and the default of Standard everywhere else. The
+// rack is as the sync writes it when a dock is empty, or as the GUI seeds it, or as the CLI sees it:
+// 0: synced with dock 5 (addr_id 4) empty, 1: synced with the last dock empty, 2: the GUI's seeded counts, 3: no counts.
+DynamicPrintConfig h3c_group_config(int shape, const std::vector<double> &filament_diameters)
+{
+    const size_t n = filament_diameters.size();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+    config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+    config.option<ConfigOptionBool>("handle_hotend_as_extruder", true)->value = true;
+    config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {shape == 3 ? nvtStandard : nvtHybrid};
+    config.set_deserialize_strict("default_nozzle_volume_type", "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard");
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive};
+    config.option<ConfigOptionInt>("master_extruder_id", true)->value = 1;
+    if (shape == 2)
+        config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#8|TPU285#1"};
+    if (shape < 2) {
+        const int empty_addr = shape == 0 ? 4 : 8;
+        std::string types, diameters, slots;
+        for (int addr = 0; addr < 9; ++addr) {
+            if (addr == empty_addr)
+                continue;
+            const std::string separator = slots.empty() ? "" : ",";
+            types += separator + (addr == 7 ? "TPU285" : "Standard");
+            diameters += separator + "0.4";
+            slots += separator + std::to_string(addr);
+        }
+        config.set_deserialize_strict("extruder_nozzle_count", "8");
+        config.set_deserialize_strict("extruder_nozzle_volume_type", types);
+        config.set_deserialize_strict("extruder_nozzle_diameter", diameters);
+        config.set_deserialize_strict("extruder_nozzle_slot", slots);
+    }
+
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = std::vector<std::string>(n, "#FF0000");
+    config.option<ConfigOptionStrings>("filament_type", true)->values = std::vector<std::string>(n, "PLA");
+    config.option<ConfigOptionBools>("filament_is_support", true)->values = std::vector<unsigned char>(n, 0);
+    config.option<ConfigOptionFloats>("filament_diameter", true)->values = filament_diameters;
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(n, 1);
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = std::vector<double>(n * n, 100.);
+    config.option<ConfigOptionFloats>("flush_multiplier", true)->values = {1.};
+    return config;
+}
+} // namespace
+
+TEST_CASE("An H3C keeps a 2.85 mm filament on the TPU285 hotend and every other filament off it", "[ToolOrdering][H2C]")
+{
+    const int shape = GENERATE(0, 1, 2, 3);
+    INFO("Rack shape: " << shape);
+    auto result = group_every_layer(h3c_group_config(shape, {1.75, 1.75, 1.75, 2.85}));
+
+    for (int filament = 0; filament < 4; ++filament) {
+        const std::optional<NozzleInfo> nozzle = result.get_nozzle_for_filament(filament);
+        REQUIRE(nozzle.has_value());
+        CHECK(nozzle->installed);
+        CHECK((nozzle->volume_type == nvtTPU285) == (filament == 3));
+        if (shape < 2)
+            CHECK(nozzle->diameter == "0.4");
+    }
+}
+
+TEST_CASE("Grouping on a synced H3C follows a TPU285 hotend moved to another dock", "[ToolOrdering][H2C]")
+{
+    // The sync reports the TPU285 hotend at addr_id 2 and a Standard one at 7, where the profile default puts the TPU285.
+    DynamicPrintConfig config = h3c_group_config(0, {1.75, 2.85, 1.75, 1.75});
+    config.set_deserialize_strict("extruder_nozzle_count", "9");
+    config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,Standard,TPU285,Standard,Standard,Standard,Standard,Standard,Standard");
+    config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4");
+    config.set_deserialize_strict("extruder_nozzle_slot", "0,1,2,3,4,5,6,7,8");
+    auto result = group_every_layer(config);
+
+    const std::optional<NozzleInfo> tpu = result.get_nozzle_for_filament(1);
+    REQUIRE(tpu.has_value());
+    CHECK(tpu->group_id == 2);
+    CHECK(tpu->volume_type == nvtTPU285);
+    for (int filament : {0, 2, 3}) {
+        INFO("Filament " << filament);
+        const std::optional<NozzleInfo> nozzle = result.get_nozzle_for_filament(filament);
+        REQUIRE(nozzle.has_value());
+        CHECK(nozzle->group_id != 2);
+    }
+    const std::optional<NozzleInfo> moved = result.get_nozzle_from_id(7);
+    REQUIRE(moved.has_value());
+    CHECK(moved->volume_type == nvtStandard);
+}
+
+TEST_CASE("An H3C's nozzle list puts the TPU285 hotend at dock 8 in every shape", "[ToolOrdering][H2C]")
+{
+    const int shape = GENERATE(0, 1, 2, 3);
+    INFO("Rack shape: " << shape);
+    auto result = group_every_layer(h3c_group_config(shape, {1.75, 2.85}));
+
+    const std::optional<NozzleInfo> nozzle = result.get_nozzle_from_id(7);
+    REQUIRE(nozzle.has_value());
+    CHECK(nozzle->volume_type == nvtTPU285);
+}

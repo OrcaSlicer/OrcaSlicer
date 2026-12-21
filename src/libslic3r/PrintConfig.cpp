@@ -8,6 +8,7 @@
 #include "Config.hpp"
 #include "Geometry.hpp"
 #include "FilamentMixer.hpp"
+#include "MachineTopology.hpp"
 #include "MaterialType.hpp"
 #include "I18N.hpp"
 #include "LocalesUtils.hpp"
@@ -208,6 +209,61 @@ ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explici
     derived.values.resize(std::max(nozzle_count, 1));
     std::iota(derived.values.begin(), derived.values.end(), 0);
     return derived;
+}
+
+// The number in one field of a lane_feeds entry, or -1 when the field is blank, longer than 9 digits or not all digits.
+static int lane_feeds_number(std::string field)
+{
+    field.erase(0, field.find_first_not_of(" \t\r\n"));
+    field.erase(field.find_last_not_of(" \t\r\n") + 1);
+    if (field.empty() || field.size() > 9 || !std::all_of(field.begin(), field.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))
+        return -1;
+    return std::atoi(field.c_str());
+}
+
+// The lanes of a lane_feeds text, where a null positions_of_toolhead makes an entry that names a position void the list.
+static std::vector<LaneFeed> parse_lane_feed_entries(const std::string &text, int toolhead_count, const std::vector<int> *positions_of_toolhead)
+{
+    std::vector<LaneFeed> lanes;
+    size_t                entry_begin = 0;
+    while (entry_begin <= text.size()) {
+        size_t entry_end = text.find(',', entry_begin);
+        if (entry_end == std::string::npos)
+            entry_end = text.size();
+        const std::string entry = text.substr(entry_begin, entry_end - entry_begin);
+        const size_t      colon = entry.find(':');
+        LaneFeed          lane;
+        lane.toolhead = lane_feeds_number(entry.substr(0, colon));
+        if (lane.toolhead < 1 || lane.toolhead > toolhead_count)
+            return {};
+        if (colon != std::string::npos) {
+            if (positions_of_toolhead == nullptr)
+                return {};
+            const int positions = (*positions_of_toolhead)[size_t(lane.toolhead - 1)];
+            lane.position       = lane_feeds_number(entry.substr(colon + 1));
+            // A position on a toolhead that holds one nozzle voids the list, so each wiring is written one way.
+            if (positions < 2 || lane.position < 1 || lane.position > positions)
+                return {};
+        }
+        if (lanes.size() == MAXIMUM_EXTRUDER_NUMBER)
+            return {};
+        lanes.push_back(lane);
+        entry_begin = entry_end + 1;
+    }
+    return lanes;
+}
+
+std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead)
+{
+    return parse_lane_feed_entries(text, int(positions_of_toolhead.size()), &positions_of_toolhead);
+}
+
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count)
+{
+    std::vector<int> toolheads;
+    for (const LaneFeed &lane : parse_lane_feed_entries(text, toolhead_count, nullptr))
+        toolheads.push_back(lane.toolhead);
+    return toolheads;
 }
 
 bool filament_printable_on_extruder(int printable, int extruder_id)
@@ -7988,6 +8044,17 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
+    def = this->add("lane_feeds", coString);
+    def->label = L("Toolhead each lane feeds");
+    def->tooltip = L("For a printer where a toolhead is fed from more than one lane, by a filament switcher (MMU, AFC) or by a nozzle rack's own feeder. "
+                     "List the toolhead each lane feeds, in lane order, separated by commas. "
+                     "Toolheads are numbered from 1: 1 is the first toolhead (T0 or extruder in the firmware). "
+                     "Example: 1,1,2,3,4 means lanes 1 and 2 feed toolhead 1 and lanes 3 to 5 feed toolheads 2 to 4. "
+                     "An entry for a toolhead that holds several nozzles can add a colon and the position of the nozzle, counted from 1, as in 1:3. "
+                     "Leave empty when every toolhead has one lane.");
+    def->mode = comAdvanced;
+    def->set_default_value(new ConfigOptionString(""));
+
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers.
     // Every key in this group is read at slice time from m_config, and the two per-plate process
     // keys (imex_parallel_mode, imex_head_filament_map) round-trip through the 3MF's
@@ -10116,10 +10183,8 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionIntsNullable{ 1 });
 
-    // Bambu Studio's key for its one AMS-fed hotend on a hotend rack printer (H3C): the rack slot whose hotend the AMS
-    // feeds and that can switch filaments, while every other hotend holds one filament. How a rack feeds its hotends
-    // is still open on #18438 (question 1), where the plan is for the machine topology to store which hotend each feed
-    // slot reaches, so new code should not treat this key as the feed model. Ported from BambuStudio.
+    // Bambu Studio's key for the rack position of the hotend the AMS feeds on a hotend rack printer (H3C), negative for
+    // none; the machine topology keeps the feed in MaterialUnit::lane_nozzles.
     def = this->add("ams_nozzle_idx", coInts);
     def->mode = comDevelop;
     def->set_default_value(new ConfigOptionInts{ 0 });
@@ -12775,6 +12840,23 @@ int DynamicPrintConfig::get_extruder_nozzle_volume_count(int extruder_count, std
             // std::map iteration order gives the canonical slot order: ascending NozzleVolumeType
             for (auto& iter : extruder_nozzle_counts[i])
                 nozzle_volume_types[i].push_back(iter.first);
+        }
+    }
+
+    // A Hybrid one-tool nozzle rack gets one slot per flow type of the nozzles installed at its rack positions, as the
+    // topology lists them, whatever the stats say.
+    const auto *opt_tool_flow = dynamic_cast<const ConfigOptionEnumsGeneric*>(this->option("nozzle_volume_type"));
+    if (extruder_count == 1 && is_single_ext_multi_nozzle(*this) && opt_tool_flow != nullptr && !opt_tool_flow->values.empty() &&
+        NozzleVolumeType(opt_tool_flow->get_at(0)) == nvtHybrid) {
+        PrintConfig print_config;
+        print_config.apply(*this, true);
+        std::set<NozzleVolumeType> held;
+        for (const MachineTopology::Nozzle &nozzle : describe_topology(print_config, *this).nozzles)
+            if (nozzle.installed && nozzle.flow_type != nvtHybrid)
+                held.insert(nozzle.flow_type);
+        if (!held.empty()) {
+            nozzle_volume_types[0].assign(held.begin(), held.end());
+            return int(held.size());
         }
     }
 
