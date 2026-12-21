@@ -746,7 +746,7 @@ void PrintOptionsDialog::UpdateOptionSnapshot(MachineObject *obj)
 {
     auto* opt = (obj && obj->GetPrintOptions()) ? obj->GetPrintOptions()->GetDetectionOption(PrintOptionEnum::Snapshot_Detection) : nullptr;
     const bool supported = opt && opt->is_support_detect;
-    if (m_snapshot_sizer->IsShown() != supported) {
+    if (m_snapshot_sizer->IsShown(m_cb_snapshot_enable) != supported) {
         m_snapshot_sizer->Show(supported);
         Layout();
     }

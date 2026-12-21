@@ -10,6 +10,7 @@
 
 #include <boost/smart_ptr/shared_ptr.hpp>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <optional>

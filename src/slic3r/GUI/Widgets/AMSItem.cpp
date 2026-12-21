@@ -14,6 +14,7 @@
 #include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 
+#include <set>
 #include <wx/anybutton.h>
 #include <wx/colour.h>
 #include <wx/event.h>

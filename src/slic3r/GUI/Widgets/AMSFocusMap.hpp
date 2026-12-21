@@ -2,6 +2,11 @@
 
 #include "AMSItem.hpp"
 
+#include <wx/string.h>
+#include <wx/colour.h>
+#include <wx/gdicmn.h>
+#include <wx/event.h>
+#include <slic3r/GUI/wxExtensions.hpp>
 #include <wx/window.h>
 
 #include <functional>

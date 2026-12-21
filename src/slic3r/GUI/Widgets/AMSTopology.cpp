@@ -8,6 +8,9 @@
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 
+#include <slic3r/GUI/Widgets/AMSItem.hpp>
+#include <slic3r/GUI/DeviceCore/DevDefs.h>
+#include <cstddef>
 #include <wx/app.h>
 
 #include <algorithm>
@@ -18,6 +21,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include <wx/string.h>
 
 namespace Slic3r { namespace GUI {
 

@@ -4,13 +4,22 @@
 #include "../GUI_App.hpp"
 #include "../I18N.hpp"
 #include "StateColor.hpp"
+#include <slic3r/GUI/Widgets/AMSItem.hpp>
+#include <wx/anybutton.h>
+#include <vector>
+#include <cstddef>
 #include <wx/bitmap.h>
+#include <wx/colour.h>
 #include <wx/control.h>
 #include <wx/dcbuffer.h>
 #include <wx/dcmemory.h>
 
 #include <algorithm>
 #include <utility>
+#include <wx/string.h>
+#include <wx/gdicmn.h>
+#include <wx/peninfobase.h>
+#include <wx/event.h>
 
 namespace Slic3r { namespace GUI {
 
