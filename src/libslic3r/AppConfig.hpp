@@ -49,6 +49,9 @@
 #define SETTING_OPENGL_PHONG_SMOOTH_NORMALS "opengl_phong_smooth_normals"
 #define SETTING_OPENGL_REALISTIC_PREVIEW "opengl_realistic_preview"
 #define SETTING_OPENGL_REALISTIC_GLOSS "opengl_realistic_gloss"
+// "disable" or the file name of an environment map, one of Ops::env_map_files()
+#define SETTING_OPENGL_REALISTIC_ENV_MAP "opengl_realistic_env_map"
+#define SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED "disable"
 #define SETTING_OPENGL_OUTLINE_PERSISTENT "opengl_outline_persistent"
 #define SETTING_OPENGL_OUTLINE_COLOR "opengl_outline_color"
 #define SETTING_OPENGL_SELECTION_OUTLINE_COLOR "opengl_selection_outline_color"

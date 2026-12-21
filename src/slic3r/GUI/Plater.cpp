@@ -199,6 +199,10 @@
 
 #include "GUI.hpp"
 #include "GUI_App.hpp"
+#include "GLTexture.hpp"
+#include "Operations/PreferenceOps.hpp"
+
+#include <glad/gl.h>
 #include "I18N.hpp"
 #include "Lazy.hpp"
 #include "Shortcuts.hpp"
@@ -2390,7 +2394,7 @@ void Sidebar::priv::update_extruder_separator_icon(bool show, bool ready)
 }
 
 // The hotends installed in a printer's rack, as per-slot rack keys. Each hotend sits at the address
-// the printer reports (on the H3C 0 for the toolhead, 1..8 for the docks), as in Bambu Studio.
+// the printer reports (on the H3C its dock number minus one, also while it is on the toolhead), as in Bambu Studio.
 // Printers that report no address keep the rack nozzle id, and the toolhead's hotend takes the first
 // vacant position. Slots the printer reports no size for count as empty. Empty when the printer has
 // no rack.
@@ -7515,9 +7519,11 @@ struct Plater::priv
     //BBS: add popup object table logic
     //ObjectTableDialog* m_popup_table{ nullptr };
 
-#if ENABLE_ENVIRONMENT_MAP
-    GLTexture environment_texture;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // Realistic view's environment map, shared by every canvas; see Plater::get_realistic_env_map_id().
+    GLTexture   realistic_env_map;
+    std::string realistic_env_map_setting; // the stored choice the texture was last resolved for
+    std::string realistic_env_map_file;    // the path of the file realistic_env_map holds, or failed to load
+    bool        realistic_env_map_failed{false};
     Mouse3DController mouse3d_controller;
     View3D* view3D;
     // BBS
@@ -25189,18 +25195,53 @@ void Plater::update_filament_volume_map(int extruder_id, int volume_type)
     }
 }
 
-#if ENABLE_ENVIRONMENT_MAP
-void Plater::init_environment_texture()
+unsigned int Plater::get_realistic_env_map_id()
 {
-    if (p->environment_texture.get_id() == 0)
-        p->environment_texture.load_from_file(resources_dir() + "/images/Pmetal_001.png", false, GLTexture::SingleThreaded, false);
+    // Loaded on first use and again once another map is picked, with the GL context current. A failed load is not
+    // retried every frame, but is once the choice changes. Disabling it is such a change, which frees the texture.
+    const std::string setting = wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP);
+    const bool        changed = setting != p->realistic_env_map_setting;
+    if (changed) {
+        p->realistic_env_map.reset();
+        p->realistic_env_map_setting = setting;
+        p->realistic_env_map_failed  = false;
+    }
+    if (setting == SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED)
+        return 0;
+    if (changed) {
+        // A map no longer there is shown as the first one by the Preferences dialog, so that is the one drawn.
+        const std::vector<boost::filesystem::path> files = Ops::env_map_files();
+        auto file = std::find_if(files.begin(), files.end(),
+                                 [&setting](const boost::filesystem::path& f) { return f.filename().string() == setting; });
+        const bool missing = file == files.end();
+        if (missing)
+            file = files.begin();
+        p->realistic_env_map_file = file != files.end() ? file->string() : std::string();
+        if (missing)
+            BOOST_LOG_TRIVIAL(warning) << "The realistic view environment map \"" << setting << "\" is not in env_maps, drawing \""
+                                       << p->realistic_env_map_file << "\" instead";
+    }
+    if (p->realistic_env_map.get_id() == 0 && !p->realistic_env_map_failed) {
+        const std::string& file = p->realistic_env_map_file;
+        // A larger image is scaled down to this: the reflection is blurred, so it would only take video memory. The
+        // hardware's limit may be lower still; OpenGLManager's is a smaller one for the textures the app makes itself.
+        GLint max_size = 0;
+        glsafe(::glGetIntegerv(GL_MAX_TEXTURE_SIZE, &max_size));
+        max_size = std::min(max_size, 4096);
+        if (file.empty() || !p->realistic_env_map.load_from_file(file, true, GLTexture::None, false, max_size)) {
+            p->realistic_env_map_failed = true;
+            BOOST_LOG_TRIVIAL(error) << "Unable to load the realistic view environment map \"" << file << "\"";
+        } else {
+            // The longitude wraps around; the latitude stops at the poles, where repeating would blend the top row
+            // into the bottom one.
+            glsafe(::glBindTexture(GL_TEXTURE_2D, p->realistic_env_map.get_id()));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT));
+            glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+        }
+    }
+    return p->realistic_env_map.get_id();
 }
-
-unsigned int Plater::get_environment_texture_id() const
-{
-    return p->environment_texture.get_id();
-}
-#endif // ENABLE_ENVIRONMENT_MAP
 
 const BuildVolume& Plater::build_volume() const
 {
