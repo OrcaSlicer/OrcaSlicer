@@ -223,6 +223,17 @@ TEST_CASE("A filament variant prints with the nozzle of its own use", "[Filament
     check_values(variant_nozzle_diameters(config, {0.4, 0.6}, {1}, &uses), {0.4, 0.6});
 }
 
+TEST_CASE("A filament prints with the nozzle diameter chosen for it", "[FilamentNozzleValues]")
+{
+    // Three filaments on one 0.4 mm extruder: one with 0.8 mm chosen, one with no choice, one with two sizes offered.
+    DynamicPrintConfig config;
+    config.option<ConfigOptionStrings>("filament_extruder_variant", true)->values = {"Direct Drive Standard", "Direct Drive Standard",
+                                                                                     "Direct Drive Standard"};
+    config.option<ConfigOptionInts>("filament_self_index", true)->values        = {1, 2, 3};
+    config.option<ConfigOptionStrings>("filament_diameter_map", true)->values   = {"0.8", "", "0.4;0.6"};
+    check_values(variant_nozzle_diameters(config, {0.4}, {1, 1, 1}), {0.8, 0.4, 0.4});
+}
+
 TEST_CASE("A calibration value applies to every variant and nozzle diameter", "[FilamentNozzleValues]")
 {
     DynamicPrintConfig config = two_variant_filament();

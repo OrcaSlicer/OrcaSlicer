@@ -2034,6 +2034,28 @@ TEST_CASE("A filament takes its pressure advance and max volumetric speed at the
     }
 }
 
+// In the multi nozzle diameter mode a filament prints with the nozzle diameter chosen for it, as its line widths do:
+// here a 0.6 mm hotend in the rack of a 0.4 mm printer.
+TEST_CASE("A filament takes its pressure advance at the nozzle diameter chosen for it", "[MultiFilament]")
+{
+    DynamicPrintConfig config = multifilament_config(1, {
+        { "gcode_flavor",                   "klipper" },
+        { "nozzle_diameter",                "0.4" },
+        { "multi_nozzle_diameter_mode",     "1" },
+        { "extruder_nozzle_count",          "2" },
+        { "extruder_nozzle_diameter",       "0.4,0.6" },
+        { "filament_diameter_map",          "0.6" },
+        { "enable_pressure_advance",        "1" },
+        { "filament_nozzle_variant",        "0.4,0.6" },
+        { "pressure_advance",               "0.03,0.015" },
+        { "skirt_loops",                    0 },
+        { "brim_type",                      "no_brim" },
+    });
+    const std::string gcode = slice({ cube(20) }, config);
+
+    CHECK(pressure_advance_values(gcode) == std::set<std::string>{ "0.015" });
+}
+
 // Adaptive pressure advance, its model and the external speed limit are those of the nozzle's diameter too: on with
 // a model of its own at 0.4 mm and 0.8 mm, off at 0.6 mm.
 TEST_CASE("A filament takes its adaptive pressure advance and external speed limit at the nozzle diameter", "[MultiFilament]")

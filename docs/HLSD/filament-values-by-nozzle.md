@@ -93,9 +93,10 @@ Before the variant code picks each filament's variant, `collapse_nozzle_values()
 its value at the diameter of the nozzle it prints with, and the lists with 0. This happens wherever the variants are
 resolved: `Print::apply()`, the filament map write-back after pre-slicing (`Print::update_filament_maps_to_config()`),
 the dynamic nozzle map (`Print::update_to_config_by_nozzle_group_result()`), and `PresetBundle::full_config()` with
-its extruders applied. The nozzle is the extruder of the filament's use of that variant, or else of the filament in
-`filament_map`. It comes before `enforce_cardinality()` sizes every setting to its count, which would cut the longer
-lists (see [config cardinality](config-cardinality.md)).
+its extruders applied. The nozzle is the one chosen for the filament in the multi nozzle diameter mode
+(`filament_diameter_map`, as for its line widths), else the extruder of the filament's use of that variant, or else of
+the filament in `filament_map`. It comes before `enforce_cardinality()` sizes every setting to its count, which would
+cut the longer lists (see [config cardinality](config-cardinality.md)).
 
 The CLI fills a project's filament slots before any plate is sliced, one value per variant. It sets each filament's
 values per diameter aside first (`split_nozzle_values()`) and joins them again after that (`join_nozzle_values()`), so

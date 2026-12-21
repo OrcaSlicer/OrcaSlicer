@@ -64,8 +64,9 @@ void transfer_nozzle_values(DynamicPrintConfig& filament_config, const DynamicPr
 // when the diameter lists do not match the filaments, leaving the config unchanged, or when a setting's values do
 // not add up to them, leaving that setting's values.
 bool collapse_nozzle_values(DynamicPrintConfig& config, const std::vector<double>& entry_diameters);
-// The nozzle diameter each variant of a config of filaments prints with: the extruder of the filament's use of that
-// variant in uses, or else of the filament in filament_map (1-based). nozzle_diameter holds one per extruder.
+// The nozzle diameter each variant of a config of filaments prints with: the one chosen for the filament in
+// filament_diameter_map, else that of the extruder of the filament's use of that variant in uses, or else of the
+// filament in filament_map (1-based). nozzle_diameter holds one per extruder.
 std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, const std::vector<double>& nozzle_diameter,
                                              const std::vector<int>& filament_map,
                                              const std::unordered_map<int, std::vector<FilamentVariantUse>>* uses = nullptr);

@@ -178,19 +178,23 @@ std::vector<int> starting_filament_map(const PrintConfig& config)
     return map;
 }
 
+double chosen_nozzle_diameter(const std::vector<std::string>& filament_diameter_map, size_t filament_idx)
+{
+    // The map is only filled in the multi nozzle diameter mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
+    if (filament_idx >= filament_diameter_map.size())
+        return 0.;
+    const std::string &selected = filament_diameter_map[filament_idx];
+    if (selected.empty() || selected.find(';') != std::string::npos)
+        return 0.;
+    return std::max(0., string_to_double_decimal_point(selected));
+}
+
 double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools)
 {
-    // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins. The map is only filled
-    // in that mode; an empty or multi-valued ("0.4;0.6") entry means not chosen.
-    if (filament_id >= 1) {
-        const auto &selected = config.filament_diameter_map.values;
-        const size_t idx = size_t(filament_id - 1);
-        if (idx < selected.size() && !selected[idx].empty() && selected[idx].find(';') == std::string::npos) {
-            const double diameter = string_to_double_decimal_point(selected[idx]);
-            if (diameter > 0.)
-                return diameter;
-        }
-    }
+    // Multi nozzle diameter mode: the filament's chosen nozzle diameter wins.
+    if (filament_id >= 1)
+        if (const double diameter = chosen_nozzle_diameter(config.filament_diameter_map.values, size_t(filament_id - 1)); diameter > 0.)
+            return diameter;
     int extruder = filament_id;
     if (assigns_tools && config.nozzle_diameter.size() > 1 &&
         filament_id >= 1 && static_cast<size_t>(filament_id - 1) < config.filament_map.size())
