@@ -8752,7 +8752,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Independent support layer height");
     def->category = L("Support");
     def->tooltip = L("Support layer uses layer height independent with object layer. This is to support customizing Z-gap and save print time. "
-                     "This option will be invalid when the prime tower is enabled.");
+                     "This option will be invalid when the prime tower is enabled, unless \"No sparse layers\" is on.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
 
@@ -11778,6 +11778,10 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
         ConfigOptionBool *enable_wrapping_opt = this->option<ConfigOptionBool>("enable_wrapping_detection");
         bool enable_wrapping = enable_wrapping_opt != nullptr && enable_wrapping_opt->value;
 
+        // Orca: same rule as wipe_tower_sparse_layers_skipped().
+        ConfigOptionBool *no_sparse_opt = this->option<ConfigOptionBool>("wipe_tower_no_sparse_layers");
+        bool tower_compacted = no_sparse_opt != nullptr && no_sparse_opt->value && !is_smooth_timelapse && !enable_wrapping;
+
         bool has_mixed_filament = false;
         {
             auto *mixed_opt = this->option<ConfigOptionBools>("filament_is_mixed");
@@ -11794,7 +11798,7 @@ t_config_option_keys DynamicPrintConfig::normalize_fdm_2(int num_objects, int us
             //ept_opt->value = false;
         }
 
-        if (ept_opt->value) {
+        if (ept_opt->value && !tower_compacted) {
             if (islh_opt) {
                 if (islh_opt->value) {
                     islh_opt->value = false;

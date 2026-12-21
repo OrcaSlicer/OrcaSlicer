@@ -1466,6 +1466,95 @@ TEST_CASE("Without sparse layers the filament change starts at the tallest print
     }
 }
 
+// Support on its own filament and its own layer heights, under 0.1 mm object layers: the filament
+// changes come on support layers between the object layers. Without sparse layers the tower only
+// stacks its own layers, so it grows in order, stays below the print, and the parts print at their Z.
+TEST_CASE("Without sparse layers the tower follows support printed on its own layer heights", "[WipeTower]")
+{
+    const std::string  tower_type = GENERATE("type1", "type2");
+    DynamicPrintConfig config     = multifilament_config(2, {
+        { "enable_prime_tower",               true  },
+        { "wipe_tower_type",                  tower_type },
+        { "wipe_tower_no_sparse_layers",      true  },
+        { "independent_support_layer_height", true  },
+        { "enable_support",                   true  },
+        { "support_type",                     "normal(auto)" },
+        { "support_filament",                 2     },
+        { "support_interface_filament",       2     },
+        { "support_top_z_distance",           0.15  },
+        { "support_bottom_z_distance",        0.15  },
+        { "layer_height",                     0.1   },
+        { "initial_layer_print_height",       0.2   },
+        { "wipe_tower_x",                     10    },
+        { "wipe_tower_y",                     10    },
+        { "gcode_comments",                   true  },
+        { "timelapse_type",                   "0"   },
+        { "enable_wrapping_detection",        false },
+        { "raft_layers",                      "0"   } });
+    // A 10 mm stem under a 30 x 30 x 2 mm plate that overhangs it by 10 mm on every side.
+    TriangleMesh mesh  = make_cube(10., 10., 10.);
+    TriangleMesh plate = make_cube(30., 30., 2.);
+    plate.translate(-10.f, -10.f, 10.f);
+    mesh.merge(plate);
+    mesh.translate(155.f, 155.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ std::move(mesh) }, print, model, config, nullptr, false);
+    print.apply(model, config);
+    REQUIRE(print.config().independent_support_layer_height.value);
+    const std::string gcode = Slic3r::Test::gcode(print);
+    INFO(tower_type);
+
+    const PrintObject  &object = *print.objects().front();
+    std::vector<double> object_layer_z;
+    for (const Layer *layer : object.layers())
+        object_layer_z.push_back(layer->print_z);
+    const size_t off_grid = std::count_if(object.support_layers().begin(), object.support_layers().end(), [&](const SupportLayer *layer) {
+        return std::none_of(object_layer_z.begin(), object_layer_z.end(), [&](double z) { return std::abs(z - layer->print_z) < EPSILON; });
+    });
+    CHECK(off_grid > 0);
+
+    // Support layers sit off the 0.001 mm grid the G-code writes Z on.
+    const double                           z_resolution = 0.001;
+    double                                 layer_z      = 0.;
+    bool                                   in_tower     = false;
+    size_t                                 off_layer_extrusions = 0;
+    std::vector<double>                    change_layer_z;
+    std::vector<std::pair<double, double>> tower_extrusions;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.rfind(";Z:", 0) == 0)
+            layer_z = std::stod(std::string(raw.substr(3)));
+        else if (raw.rfind(";TYPE:", 0) == 0 || raw.rfind("; FEATURE: ", 0) == 0)
+            in_tower = raw.find("Prime tower") != std::string_view::npos;
+        else if (raw.size() > 1 && raw[0] == 'T' && raw[1] >= '0' && raw[1] <= '9')
+            change_layer_z.push_back(layer_z);
+        else if (line.extruding(self) && (line.has_x() || line.has_y())) {
+            if (in_tower)
+                tower_extrusions.emplace_back(self.z(), layer_z);
+            else if (std::abs(self.z() - layer_z) > z_resolution)
+                ++off_layer_extrusions;
+        }
+    });
+    CHECK(off_layer_extrusions == 0);
+    REQUIRE_FALSE(change_layer_z.empty());
+    const double last_change_z = *std::max_element(change_layer_z.begin(), change_layer_z.end());
+    double       last_tower_z  = 0.;
+    for (const auto &[tower_z, tower_layer_z] : tower_extrusions) {
+        // The final unload comes later, over the finished part on purpose.
+        if (tower_layer_z > last_change_z + EPSILON)
+            continue;
+        INFO("tower extrusion at Z " << tower_z << " on the layer at Z " << tower_layer_z);
+        CHECK(tower_z >= last_tower_z - z_resolution);
+        CHECK(tower_z <= tower_layer_z + z_resolution);
+        last_tower_z = tower_z;
+    }
+    // Compacted: a tower on every layer would reach the layer of the last filament change.
+    REQUIRE(last_tower_z > 0.);
+    CHECK(last_tower_z < last_change_z - z_resolution);
+}
+
 // Two cubes at 0.2 mm layers with precise Z height on: the 20 mm cube stays on the 0.2 mm grid, and
 // precise Z height spreads the other's gap to `short_height` over its last five layers, moving them
 // off the grid. Slices and exports the plate; the emitter throws if it loses step with the tower.
