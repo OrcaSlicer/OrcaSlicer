@@ -3518,9 +3518,7 @@ void StatusPanel::update(MachineObject *obj)
         std::string current_printer_type = obj->printer_type;
         bool supports_safety = DevPrinterConfigUtil::support_safety_options(current_printer_type);
 
-        DevConfig* config = obj->GetConfig();
-
-        if (config->SupportFirstLayerInspect() || config->SupportAIMonitor() || obj->is_support_build_plate_marker_detect || obj->is_support_auto_recovery_step_loss) {
+        if (PrintOptionsDialog::has_options(obj)) {
             m_options_btn->Show();
             if (print_options_dlg) {
                 print_options_dlg->update_machine_obj(obj);

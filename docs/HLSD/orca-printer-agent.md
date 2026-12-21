@@ -545,13 +545,14 @@ The *Update* tab follows `upgrade_state`. `dis_state` 1 shows as nothing availab
 printing, and 3 requests the version again; without `dis_state`, `status` values in progress block
 printing, and `new_version_state` 1 enables *Update firmware*, which sends
 `upgrade.upgrade_confirm`. `force_upgrade` makes the print dialog refuse and the *Update* tab ask the user to
-confirm the update. A finished update is shown as failed only for
-`UPGRADE_FAIL` ([L-SLICER-17](#l-slicer-17),
-[Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). Retrying a failed update sends
-`upgrade.upgrade_confirm` again, since a Printer updates only to the version it offers. The agent never sends
-a firmware image or URL: a Printer fetches its own update. Beside the printer and its accessories, the tab
-lists every other module the Printer marks `visible`, under its display name or the name it reports it by
-([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_version)).
+confirm the update. A finished update is shown as failed for `UPGRADE_FAIL`, `DOWNLOAD_FAIL`, `FLASH_FAIL`
+and `PRE_FLASH_FAIL`, and for a nonzero `err_code` while the status is not `UPGRADE_SUCCESS`, since a Printer
+that reports only `dis_state` leaves the status stale
+([Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). Retrying a failed update
+sends `upgrade.upgrade_confirm` again, since a Printer updates only to the version it offers. The agent
+never sends a firmware image or URL: a Printer fetches its own update. Beside the printer and its
+accessories, the tab lists every other module the Printer marks `visible`, under its display name or the
+name it reports it by ([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_version)).
 
 ## The capability manifest
 
@@ -621,7 +622,7 @@ calibration and the user-preset flags, whatever the manifest says.
 | `support_aux_fan` | Manifest | The auxiliary fan control |
 | `support_chamber_fan` | Manifest | The chamber fan control |
 | `support_timelapse` | Manifest, status | Timelapse indicator beside the camera; the print dialog's *Timelapse* option, and the timelapse storage check before a print ([A LAN print](#a-lan-print)) |
-| `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches, and the *Print Options* button itself ([L-SLICER-18](#l-slicer-18)). A status `xcam` without `buildplate_marker_detector` clears the marker flag |
+| `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches. The *Print Options* button shows while the dialog has any option to show. A status `xcam` without `buildplate_marker_detector` clears the marker flag |
 | `support_prompt_sound`, `support_filament_tangle_detect` | Manifest, status | Their *Print Options* switches |
 | `support_save_remote_print_file_to_storage` | Manifest, status | The print-cache switch of *Print Options* |
 | `support_lidar_calibration`, `support_motor_noise_cali` | Manifest, status | Calibration steps (bits 0 and 3) |
@@ -1288,18 +1289,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | Selecting a printer preset whose print host matches no known printer creates a printer keyed by that address and connects to it with the preset's API key, or no password, as access code. Adding a printer by address is one way a preset comes to hold a print host: the dialog writes the typed address there. | The Printer sees a session whose client id and topics carry an address instead of its device id. | Nothing: publish only on `device/{device_id}/report`; such a session shows no status ([Topics and QoS](../OPCP/opcp/02-lan-connection.md#topics-and-qos)). |
-
-### L-SLICER-17
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The *Update* tab shows "Update failed" only for `upgrade_state.status` `UPGRADE_FAIL`, and "Update successful" for every other finished value, `DOWNLOAD_FAIL`, `FLASH_FAIL` and `PRE_FLASH_FAIL` included. | A download or flashing failure reported under its own value is shown to the user as a success. | Report every failed update as `UPGRADE_FAIL` ([Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). |
-
-### L-SLICER-18
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The device page shows its *Print Options* button only when `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect` or `support_auto_recovery_step_loss` is `true`, although the dialog also holds the prompt-sound, tangle-detection, print-cache, nozzle clumping and purification switches. | A Printer that has only a buzzer, a tangle sensor, a print cache, clumping detection or purification cannot expose its switch. | Nothing: report each flag truthfully; never set one of the four to reach the dialog ([Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)). |
 
 ### L-SLICER-20
 

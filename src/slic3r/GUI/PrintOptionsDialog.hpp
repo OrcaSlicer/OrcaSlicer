@@ -189,6 +189,9 @@ public:
     int              m_state{0};
     void             update_options(MachineObject *obj_);
     void             update_machine_obj(MachineObject *obj_);
+    // Whether the dialog has any option to show for `obj`. The Device tab shows its Print Options
+    // button only then.
+    static bool      has_options(MachineObject *obj);
     bool             Show(bool show) override;
 
     enum AiMonitorSensitivityLevel {
