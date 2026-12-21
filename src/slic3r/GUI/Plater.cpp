@@ -3826,6 +3826,15 @@ void Sidebar::init_filament_combo(PlaterPresetComboBox **combo, const int filame
     combo_and_btn_sizer->Add((*combo)->clr_picker, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2)); // ElementSpacing - 2 (from combo box))
     combo_and_btn_sizer->Add(*combo, 1, wxALL | wxEXPAND, FromDIP(2))->SetMinSize({-1, 30 * wxGetApp().em_unit() / 10}); // ORCA ensure height matches with PlaterPresetComboBox
 
+    // Filament left in the synced slot. Hidden until a sync reports a level, so the row keeps its
+    // width for every printer that does not measure one.
+    auto remain_label = new Label(p->m_panel_filament_content, Label::Body_12);
+    remain_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
+    remain_label->SetToolTip(_L("Filament left in this slot, as measured by the printer"));
+    remain_label->Hide();
+    (*combo)->remain_label = remain_label;
+    combo_and_btn_sizer->Add(remain_label, 0, wxALIGN_CENTER_VERTICAL | wxLEFT, FromDIP(SidebarProps::ElementSpacing()) - FromDIP(2));
+
     /* BBS hide del_btn
     ScalableButton* del_btn = new ScalableButton(p->m_panel_filament_content, wxID_ANY, "delete_filament");
     del_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent& e){
@@ -5899,6 +5908,14 @@ void Sidebar::on_filaments_delete(size_t filament_id)
             auto      sizer_filaments = this->p->sizer_filaments->GetItem(last % 2)->GetSizer();
             sizer_filaments->Remove(last / 2);
 
+            // The last selector goes and the presets move up, so their sync badges and the slots they
+            // were synced from move with them.
+            for (size_t idx = filament_id; idx + 1 < p->combos_filament.size(); ++idx) {
+                const PlaterPresetComboBox *next = p->combos_filament[idx + 1];
+                p->combos_filament[idx]->set_sync_badge(next->has_sync_badge());
+                p->combos_filament[idx]->set_synced_slot(next->synced_slot());
+            }
+
             PlaterPresetComboBox* to_delete_combox = p->combos_filament[filament_id];
             (*p->combos_filament[last]).Destroy();
             p->combos_filament.pop_back();
@@ -5923,6 +5940,7 @@ void Sidebar::on_filaments_delete(size_t filament_id)
         for (size_t idx = filament_id ; idx < p->combos_filament.size(); ++idx) {
             p->combos_filament[idx]->update();
         }
+        update_filament_levels();
     }
 
     update_filaments_area_height(); // ORCA
@@ -6449,6 +6467,29 @@ void Sidebar::get_small_btn_sync_pos_size(wxPoint &pt, wxSize &size) {
     pt   = ams_btn->GetScreenPosition();
 }
 
+void Sidebar::update_filament_levels()
+{
+    // The levels stay out of filament_ams_list, whose change resets the sync state of every filament.
+    // They are read from the printer the slots were synced from, and only where its agent measured them:
+    // a Bambu RFID spool's estimate is left to the AMS views.
+    DeviceManager       *devices = wxGetApp().getDeviceManager();
+    const MachineObject *obj     = devices != nullptr ? devices->get_selected_machine() : nullptr;
+    if (obj != nullptr && obj->get_dev_id() != p->ams_list_device)
+        obj = nullptr;
+    const auto &slots = wxGetApp().preset_bundle->filament_ams_list;
+    for (PlaterPresetComboBox *combo : p->combos_filament) {
+        int        level = -1;
+        const auto slot  = slots.find(combo->synced_slot());
+        if (obj != nullptr && slot != slots.end() && obj->GetFilaSystem()->IsDetectRemainEnabled()) {
+            const DevAmsTray *tray = obj->GetFilaSystem()->GetAmsTray(slot->second.opt_string("ams_id", 0u),
+                                                                      slot->second.opt_string("slot_id", 0u));
+            if (tray != nullptr && tray->is_remain_measured && tray->is_remain_known())
+                level = tray->remain;
+        }
+        combo->set_remain(level);
+    }
+}
+
 void Sidebar::load_ams_list(MachineObject* obj)
 {
     std::map<int, DynamicPrintConfig> filament_ams_list;
@@ -6488,11 +6529,14 @@ void Sidebar::load_ams_list(MachineObject* obj)
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": %1% items") % filament_ams_list.size();
     if (wxGetApp().preset_bundle->filament_ams_list == filament_ams_list && !device_change)
     {
+        update_filament_levels();
         return;
     }
     wxGetApp().preset_bundle->filament_ams_list = filament_ams_list;
 
+    std::vector<int> synced_slots;
     for (auto c : p->combos_filament){
+        synced_slots.push_back(c->synced_slot());
         c->set_sync_badge(false);
         c->update();
     }
@@ -6511,11 +6555,16 @@ void Sidebar::load_ams_list(MachineObject* obj)
                 break;
             }
             const auto *filament_changed = dynamic_cast<const ConfigOptionBool *>(tray.option("filament_changed"));
-            p->combos_filament[combo_index]->set_sync_badge(
-                has_filament && !is_placeholder && filament_changed != nullptr && filament_changed->value);
+            const bool show_badge = has_filament && !is_placeholder && filament_changed != nullptr && filament_changed->value;
+            p->combos_filament[combo_index]->set_sync_badge(show_badge);
+            // "filament_changed" survives above only in a slot that still holds the filament it was synced with.
+            const auto synced = filament_ams_list.find(synced_slots[combo_index]);
+            if (show_badge && synced != filament_ams_list.end() && synced->second.has("filament_changed"))
+                p->combos_filament[combo_index]->set_synced_slot(synced->first);
             ++combo_index;
         }
     }
+    update_filament_levels();
 
     p->combo_printer->update();
 }
@@ -6703,6 +6752,13 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
         c->SetToolTip(tip);
         c->set_sync_badge(true);
     };
+    // The filament_ams_list key of the slot a mapped filament was synced from, or -1.
+    auto ams_list_slot = [](const AMSMapInfo &info) {
+        for (const auto &entry : wxGetApp().preset_bundle->filament_ams_list)
+            if (entry.second.opt_string("ams_id", 0u) == info.ams_id && entry.second.opt_string("slot_id", 0u) == info.slot_id)
+                return entry.first;
+        return -1;
+    };
     { // badge ams filament
         clear_combos_filament_badge();
         if (direct_sync) {
@@ -6725,6 +6781,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                     p->combos_filament[combo_index]->set_sync_badge(false);
                 } else {
                     badge_combox_filament(p->combos_filament[combo_index]);
+                    p->combos_filament[combo_index]->set_synced_slot(entry.first);
                 }
                 ++combo_index;
             }
@@ -6743,12 +6800,15 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
             }
         };
         std::vector<bool> sync_ams_badges;
+        std::vector<int>  synced_slots;
         for (auto iter : sync_maps) {
             sync_ams_badges.push_back(false);
+            synced_slots.push_back(-1);
             if (iter.second.ams_id == "" || iter.second.slot_id == "") {
                 continue;
             }
             sync_ams_badges.back() = true;
+            synced_slots.back()    = ams_list_slot(iter.second);
         }
 
         for (size_t i = 0; i < merge_info.merges.size(); i++) {
@@ -6761,6 +6821,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                     continue;
                 cur.erase(cur.begin() + j);
                 sync_ams_badges.erase(sync_ams_badges.begin() + last_index);
+                synced_slots.erase(synced_slots.begin() + last_index);
                 reduce_index(merge_info, last_index);
             }
         }
@@ -6769,6 +6830,7 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
                 if (i < p->combos_filament.size()) {
                     auto &c = p->combos_filament[i];
                     badge_combox_filament(c);
+                    c->set_synced_slot(synced_slots[i]);
                 } else {
                     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << __LINE__ << "check error: p->combos_filament array out of bound";
                 }
@@ -6783,9 +6845,11 @@ Sidebar::AmsSyncApplied Sidebar::apply_ams_sync(bool direct_sync, std::map<int, 
             if (temp_index < p->combos_filament.size() && temp_index >= 0) {
                 auto &c        = p->combos_filament[temp_index];
                 badge_combox_filament(c);
+                c->set_synced_slot(ams_list_slot(iter.second));
             }
         }
     }
+    update_filament_levels();
     return applied;
 }
 
@@ -13644,8 +13708,12 @@ void Plater::priv::filament_preset_picked(int idx, const std::string& preset_nam
     if (was_support != is_support_filament(idx) && wxGetApp().app_config->get("auto_calculate_flush") == "all") {
         sidebar->auto_calc_flushing_volumes(idx);
     }
-    if (combo != nullptr && item >= 0)
-        combo->set_sync_badge(combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS);
+    if (combo != nullptr && item >= 0) {
+        const bool from_ams = combo->GetFlag(item) == (int)PresetComboBox::FilamentAMSType::FROM_AMS;
+        combo->set_sync_badge(from_ams);
+        combo->set_synced_slot(from_ams ? combo->selected_ams_filament() : -1);
+        sidebar->update_filament_levels();
+    }
     q->on_filament_change(idx);
 
     if (sidebar->is_multifilament()) {
