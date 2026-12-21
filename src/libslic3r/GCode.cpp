@@ -7927,6 +7927,8 @@ LayerResult GCode::process_layer(
                         return false;
                     };
                     {
+                        // Orca: first the waves, which the walls around them hold on to.
+                        gcode += this->extrude_infill(print, by_region_specific, false, true);
                         // Print perimeters of regions that has is_infill_first == false
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
@@ -8229,6 +8231,7 @@ LayerResult GCode::process_layer(
                         // Orca resolves infill-first per region inside extrude_perimeters()
                         // (unlike BBS, which branches on a single global flag), so mirror the
                         // main instance loop's ordering exactly.
+                        gcode += this->extrude_infill(print, by_region_specific, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
                             && printer_structure == PrinterStructure::psI3
@@ -9180,18 +9183,25 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 }
 
 // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
-std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
+// Orca: waves selects the fills to print before the walls, which are left out otherwise.
+std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing, bool waves)
 {
     std::string                                   gcode;
     std::vector<const ExtrusionEntity*>           extrusions;
     std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
     const char*                                   extrusion_name = ironing ? "ironing" : "infill";
+    // Orca: waves print at a share of the external bridge speed, also with volumetric speeds.
+    auto wave_speed = [this](const ExtrusionEntity &entity) {
+        const ExtrusionPath *path = dynamic_cast<const ExtrusionPath*>(&entity);
+        return path == nullptr ? -1. : NOZZLE_CONFIG(wave_bridge_speed).get_abs_value(FEATURE_SPEED(bridge, this->extrusion_mm3_per_mm(*path, false)));
+    };
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.infills.empty()) {
             extrusions.clear();
             extrusions.reserve(region.infills.size());
             for (const ExtrusionEntity *ee : region.infills)
-                if ((ee->role() == erIroning) == ironing)
+                if ((ee->role() == erIroning) == ironing &&
+                    (ee->is_collection() && static_cast<const ExtrusionEntityCollection*>(ee)->print_before_walls) == waves)
                     extrusions.emplace_back(ee);
             if (! extrusions.empty()) {
                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());
@@ -9207,8 +9217,13 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         ExtrusionEntityCollection chained = own_copy ? std::move(static_cast<ExtrusionEntityCollection&>(*own_copy)) : ExtrusionEntityCollection(*eec);
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                        for (ExtrusionEntity *ee : chained.entities)
-                            gcode += this->extrude_entity(*ee, extrusion_name);
+                        for (ExtrusionEntity *ee : chained.entities) {
+                            gcode += this->extrude_entity(*ee, extrusion_name, waves ? wave_speed(*ee) : -1.);
+                            // Orca: a wipe would drag the nozzle back along a soft line that hangs in the air, after each line of a
+                            // bridge printed in a fixed order.
+                            if (ee->role() == erBridgeInfill && ! ee->can_reverse())
+                                m_wipe.reset_path();
+                        }
                     } else
                         gcode += this->extrude_entity(*fill, extrusion_name);
                 }
