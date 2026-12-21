@@ -1108,7 +1108,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Logical nozzle grouping for this print (null on paths that don't populate it).
         auto group_result = gcodegen.m_print->get_layered_nozzle_group_result();
 
-        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() && (gcodegen.config().nozzle_diameter.size() > 1);
+        // nozzle_diameter has one entry per toolhead. A hotend rack changes nozzles on one toolhead, so it counts too.
+        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() &&
+                                (gcodegen.config().nozzle_diameter.size() > 1 || gcodegen.config().handle_hotend_as_extruder.value);
 
         std::string gcode;
 

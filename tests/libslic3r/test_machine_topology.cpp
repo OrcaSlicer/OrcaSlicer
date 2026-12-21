@@ -7,6 +7,7 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FilamentGroupUtils.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
 
@@ -970,4 +971,56 @@ TEST_CASE("A tool with no installed nozzle gives the kind of its first nozzle", 
     const NozzleKind none = filament_nozzle(MachineTopology{}, {}, false, 1);
     CHECK_THAT(none.diameter, Catch::Matchers::WithinAbs(NozzleKind{}.diameter, 1e-9));
     CHECK(none.flow_type == NozzleKind{}.flow_type);
+}
+
+TEST_CASE("A rack hotend holds a filament for every lane that feeds it", "[MachineTopology][MultiNozzle]")
+{
+    using MultiNozzleUtils::NozzleInfo;
+    const std::vector<std::string> unsized(4);
+    // Two docks on the only toolhead, no AMS.
+    DynamicPrintConfig two_docks = dynamic_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "2"}, {"handle_hotend_as_extruder", "1"}});
+
+    SECTION("lane_feeds names three lanes for the first hotend and one for the second")
+    {
+        two_docks.set_deserialize_strict("lane_feeds", "1:1,1:1,1:1,1:2");
+        const MachineTopology   t    = describe(two_docks);
+        std::vector<NozzleInfo> list = MultiNozzleUtils::build_nozzle_list(t);
+        CHECK(MultiNozzleUtils::rack_hotend_capacities(t, list) == std::vector<int>{3, 1});
+        // Four filaments fit, so no virtual hotend is added.
+        CHECK(MultiNozzleUtils::add_virtual_rack_hotends(t, list, {0, 1, 2, 3}, unsized, "0.4") == std::vector<int>{3, 1});
+        CHECK(list.size() == 2);
+    }
+
+    SECTION("the printer reports four lanes on the first hotend")
+    {
+        ReportedCapabilities reported;
+        reported.material_units.push_back({4, {0}, {}, {0, 0, 0, 0}});
+        const MachineTopology   t    = describe(two_docks, false, &reported);
+        std::vector<NozzleInfo> list = MultiNozzleUtils::build_nozzle_list(t);
+        CHECK(MultiNozzleUtils::rack_hotend_capacities(t, list) == std::vector<int>{4, 1});
+        CHECK(MultiNozzleUtils::add_virtual_rack_hotends(t, list, {0, 1, 2, 3}, unsized, "0.4") == std::vector<int>{4, 1});
+        CHECK(list.size() == 2);
+    }
+
+    SECTION("with no lane, every hotend holds one filament and the rest go to virtual hotends")
+    {
+        const MachineTopology   t    = describe(two_docks);
+        std::vector<NozzleInfo> list = MultiNozzleUtils::build_nozzle_list(t);
+        CHECK(MultiNozzleUtils::rack_hotend_capacities(t, list) == std::vector<int>{1, 1});
+        CHECK(MultiNozzleUtils::add_virtual_rack_hotends(t, list, {0, 1, 2, 3}, unsized, "0.4") == std::vector<int>{1, 1, 1, 1});
+        REQUIRE(list.size() == 4);
+        CHECK(list[2].group_id == 2);
+        CHECK(list[3].diameter == "0.4");
+    }
+
+    SECTION("a 4-slot AMS on the first hotend and a lane per dock give it five places")
+    {
+        DynamicPrintConfig h3c = h3c_config();
+        h3c.set_deserialize_strict("extruder_ams_count", "4#1");
+        const MachineTopology   t    = describe(h3c);
+        std::vector<NozzleInfo> list = MultiNozzleUtils::build_nozzle_list(t);
+        std::vector<int>        expected(9, 1);
+        expected[0] = 5;
+        CHECK(MultiNozzleUtils::rack_hotend_capacities(t, list) == expected);
+    }
 }

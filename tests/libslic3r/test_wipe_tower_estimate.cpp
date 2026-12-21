@@ -205,6 +205,21 @@ TEST_CASE("A second nozzle adds the ramming of one nozzle change per layer", "[W
     CHECK_THAT(estimate(config, 2, 0.2, 5., WipeTowerType::Type1).depth - same_nozzle, WithinAbs(3., 1e-4));
 }
 
+TEST_CASE("A hotend rack adds the ramming of a hotend change for each filament after the first", "[WipeTowerEstimate]") {
+    // One toolhead carries the rack, so nozzle_diameter has one entry. The hotends are chosen while slicing, so
+    // the estimate counts every filament as its own hotend, as the two-nozzle case above does for two nozzles.
+    DynamicPrintConfig config = make_config();
+    config.set_key_value("filament_prime_volume", new ConfigOptionFloats({100., 100., 100.}));
+    config.set_key_value("filament_adhesiveness_category", new ConfigOptionInts({0, 0, 0}));
+    config.set_key_value("filament_change_length", new ConfigOptionFloats({10., 10., 10.}));
+    config.set_key_value("filament_diameter", new ConfigOptionFloats({1.75, 1.75, 1.75}));
+    const double two_on_one_hotend   = estimate(config, 2, 0.2, 5., WipeTowerType::Type1).depth;
+    const double three_on_one_hotend = estimate(config, 3, 0.2, 5., WipeTowerType::Type1).depth;
+    config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
+    CHECK_THAT(estimate(config, 2, 0.2, 5., WipeTowerType::Type1).depth - two_on_one_hotend, WithinAbs(3., 1e-4));
+    CHECK_THAT(estimate(config, 3, 0.2, 5., WipeTowerType::Type1).depth - three_on_one_hotend, WithinAbs(6., 1e-4));
+}
+
 TEST_CASE("The tower is sized for the first layer when it is the thinnest", "[WipeTowerEstimate]") {
     // Both planners reserve the worst layer: a 0.28 mm print with a 0.2 mm first layer needs
     // the 0.2 mm depth, while a thicker first layer changes nothing.
