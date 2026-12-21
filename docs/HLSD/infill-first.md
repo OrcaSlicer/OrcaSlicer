@@ -51,6 +51,15 @@ shows it only while Print infill first is on.
 The first layer is the one printed on the bed: layer 0 with its bottom at z 0. An object on a raft
 has no such layer, so `is_infill_first` applies to all of its layers.
 
+## Filaments
+
+A layer prints one filament at a time, and each filament's turn runs the passes above with only that
+filament's extrusions. When a region's walls and infill use different filaments, Print infill first
+does not decide which goes down first: the layer's filament order does, and that order, set by
+`toolchange_ordering`, reads neither setting. The Default ordering starts each layer with the last
+filament used, so the order can change from one layer to the next. Cyclic keeps one order on every
+layer, and on the first layer only with `toolchange_cyclic_first_layer`.
+
 ## Tool changes
 
 Flushing into objects (`flush_into_objects`, `flush_into_infill`) moves extrusions to another
