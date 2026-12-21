@@ -5,6 +5,7 @@
 #include "orca_mqtt_mock_broker.hpp"
 #include "test_utils.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -32,6 +33,8 @@ struct OrcaMqttConnectionTestAccess {
         connection.retry_wait = std::move(wait);
     }
     static int live_sessions() { return OrcaMqttConnection::live_sessions(); }
+    // Set before start().
+    static OrcaMqttConnection::Timing& timing(OrcaMqttConnection& connection) { return connection.timing; }
     static bool parse_endpoint(const std::string& url, std::string& host, std::string& port, std::string& target)
     {
         OrcaMqttConnection::Endpoint endpoint;
@@ -554,10 +557,16 @@ TEST_CASE("start gives up waiting after ten seconds while the CONNACK does not c
     MockBroker         broker(options);
     Inbox              inbox;
     OrcaMqttConnection connection;
+    auto&              timing = OrcaMqttConnectionTestAccess::timing(connection);
+    CHECK(timing.start_wait == std::chrono::seconds(10));
+    timing.start_wait = std::chrono::milliseconds(200); // the setup deadline stays far off
 
     const auto started_at = std::chrono::steady_clock::now();
     CHECK_FALSE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
-    CHECK(std::chrono::steady_clock::now() - started_at >= std::chrono::seconds(10));
+    const auto waited = std::chrono::steady_clock::now() - started_at;
+    CHECK(waited >= timing.start_wait);
+    CHECK(waited < timing.setup_timeout); // start() gave up, not the attempt
+    REQUIRE(broker.wait_connects(1));
     CHECK(broker.connect_count() == 1);
     CHECK(connection.is_running()); // the attempt goes on
     CHECK_FALSE(connection.is_connected());
@@ -1109,11 +1118,14 @@ TEST_CASE("stop right after queuing requests leaves nothing running", "[OrcaMqtt
     CHECK(OrcaMqttConnectionTestAccess::live_sessions() == 0);
 }
 
-// The pings are timed in ping intervals (half the keepalive). A whole-keepalive first ping, which
-// is what a missing interval gives, arrives at 2 intervals; the right one at 1. The bound between
-// them leaves 0.6 intervals for a late ping, which a loaded machine can only add to.
+// The pings are timed in ping intervals (half the keepalive). A whole-keepalive first ping arrives
+// at 2 intervals at the soonest, as the broker stamps the CONNECT before its CONNACK starts the
+// timer, and the right one at 1. The bound between them leaves 0.9 intervals for a late ping. The
+// library's default interval, the keepalive in real seconds, comes later still.
 constexpr int kPingKeepalive = 8;
-constexpr std::chrono::milliseconds kPingInterval{kPingKeepalive * 1000 / 2};
+// What a second of the keepalive lasts in these tests, so the pings come sooner.
+constexpr std::chrono::milliseconds kKeepaliveSecond{200};
+constexpr std::chrono::milliseconds kPingInterval = kPingKeepalive * kKeepaliveSecond / 2;
 
 double in_intervals(std::chrono::steady_clock::duration duration)
 {
@@ -1136,6 +1148,9 @@ TEST_CASE("pings start half a keepalive after the CONNECT with subscriptions mad
     OrcaMqttConnection connection;
     OrcaMqttConnection::Config config = lan_config(broker);
     config.keepalive_seconds = kPingKeepalive;
+    auto& timing = OrcaMqttConnectionTestAccess::timing(connection);
+    CHECK(timing.keepalive_second == std::chrono::seconds(1)); // the app pings in real seconds
+    timing.keepalive_second = kKeepaliveSecond;
     REQUIRE(connection.subscribe("dev-1")); // its SUBSCRIBE is sent as soon as the session is up
     REQUIRE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
 
@@ -1143,7 +1158,7 @@ TEST_CASE("pings start half a keepalive after the CONNECT with subscriptions mad
     CHECK(broker.last_connect().keepalive == kPingKeepalive);
     const auto connected_at = broker.last_connect().at;
     const double first      = in_intervals(first_ping_after(broker, connected_at) - connected_at);
-    CHECK(first < 1.6);  // not after a whole keepalive
+    CHECK(first < 1.9);  // not after a whole keepalive
     CHECK(first >= 0.5); // and not at once
     CHECK(connection.is_connected());
 }
@@ -1157,6 +1172,7 @@ TEST_CASE("pings start half a keepalive after a reconnect with subscriptions", "
     OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
     OrcaMqttConnection::Config config = lan_config(broker);
     config.keepalive_seconds = kPingKeepalive;
+    OrcaMqttConnectionTestAccess::timing(connection).keepalive_second = kKeepaliveSecond;
     REQUIRE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
     REQUIRE(connection.subscribe("dev-1"));
     REQUIRE(broker.wait_subscribed(kReportTopic));
@@ -1164,9 +1180,12 @@ TEST_CASE("pings start half a keepalive after a reconnect with subscriptions", "
     broker.drop_client();
     REQUIRE(broker.wait_connects(2));
     const auto connected_at = broker.connects()[1].at;
-    REQUIRE(broker.wait_pings(1));
+    // A slow machine may have kept the first session up long enough for a ping of its own.
+    const auto pings   = broker.ping_times();
+    const auto earlier = std::count_if(pings.begin(), pings.end(), [&](const auto ping) { return ping <= connected_at; });
+    REQUIRE(broker.wait_pings(static_cast<int>(earlier) + 1));
     const double first = in_intervals(first_ping_after(broker, connected_at) - connected_at);
-    CHECK(first < 1.6);
+    CHECK(first < 1.9);
     CHECK(first >= 0.5);
 }
 
@@ -1176,7 +1195,8 @@ TEST_CASE("the ping cadence does not depend on other traffic", "[OrcaMqtt]")
     Inbox              inbox;
     OrcaMqttConnection connection;
     OrcaMqttConnection::Config config = lan_config(broker);
-    config.keepalive_seconds = 4; // a 2 second interval, to keep the test short
+    config.keepalive_seconds = 4; // an interval of 2 keepalive seconds
+    OrcaMqttConnectionTestAccess::timing(connection).keepalive_second = kKeepaliveSecond;
     REQUIRE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
 
     // Requests in a steady stream must neither stop the pings nor bunch them up.
@@ -1515,6 +1535,11 @@ TEST_CASE("a broker that stops answering PINGREQ is dropped and reconnected", "[
     OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
     OrcaMqttConnection::Config config = lan_config(broker);
     config.keepalive_seconds = 2;
+    auto& timing = OrcaMqttConnectionTestAccess::timing(connection);
+    CHECK(timing.min_pingresp_timeout == std::chrono::seconds(5));
+    // A ping every 100 ms, and longer than that to answer it.
+    timing.keepalive_second     = std::chrono::milliseconds(100);
+    timing.min_pingresp_timeout = std::chrono::milliseconds(500);
     REQUIRE(connection.start(config, inbox.message_handler(), inbox.state_handler()));
 
     broker.set_answer_pings(false); // the socket stays open
@@ -1522,6 +1547,9 @@ TEST_CASE("a broker that stops answering PINGREQ is dropped and reconnected", "[
     CHECK(inbox.states().front() == std::make_pair(false, false));
     REQUIRE(broker.wait_connects(2)); // and the connection is made again
     CHECK(connection.is_running());
+    // Dropped no sooner than a ping interval plus the least PINGRESP wait.
+    const auto connects = broker.connects();
+    CHECK(connects[1].at - connects[0].at >= timing.keepalive_second + timing.min_pingresp_timeout);
 }
 
 TEST_CASE("a CONNACK that lands while stop is under way is not reported", "[OrcaMqtt]")
@@ -1618,14 +1646,19 @@ TEST_CASE("a connect that stalls after start returned is abandoned at the setup 
     RetryLog           retries;
     OrcaMqttConnection connection;
     OrcaMqttConnectionTestAccess::set_retry_wait(connection, retries.hook());
+    auto& timing = OrcaMqttConnectionTestAccess::timing(connection);
+    CHECK(timing.setup_timeout == std::chrono::seconds(10));
+    timing.setup_timeout = std::chrono::seconds(1); // still long enough for the first attempt to connect
     REQUIRE(connection.start(lan_config(broker), inbox.message_handler(), inbox.state_handler()));
 
     // Every connection from now on is accepted and its CONNECT never answered.
     broker.set_stall(Stall::Connack);
+    const auto dropped_at = std::chrono::steady_clock::now();
     broker.drop_client();
     REQUIRE(broker.wait_connects(3)); // the stalled attempt is given up and the next one made
     const auto connects = broker.connects();
-    CHECK(connects[2].at - connects[1].at >= std::chrono::seconds(10));
+    // The second attempt began after the drop and had its whole deadline.
+    CHECK(connects[2].at - dropped_at >= timing.setup_timeout);
     CHECK(connection.is_running());
     CHECK_FALSE(connection.is_connected());
 }

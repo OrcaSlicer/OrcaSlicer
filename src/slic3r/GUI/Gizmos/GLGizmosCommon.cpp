@@ -293,8 +293,10 @@ void ObjectClipper::on_update()
         }
         m_old_meshes = std::move(meshes);
 
-        m_active_inst_bb_radius =
-            mo->instance_bounding_box(get_pool()->selection_info()->get_active_instance()).radius();
+        // ORCA No instance is the active one while several instances of the object are selected,
+        // as they are when the selection changes with the gizmo open, before it is closed for that.
+        if (const int active_inst = get_pool()->selection_info()->get_active_instance(); active_inst >= 0)
+            m_active_inst_bb_radius = mo->instance_bounding_box(active_inst).radius();
     }
 }
 
