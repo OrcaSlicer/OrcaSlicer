@@ -4,7 +4,8 @@ const vec3 ZERO = vec3(0.0, 0.0, 0.0);
 //BBS: add grey and orange
 //const vec3 GREY = vec3(0.9, 0.9, 0.9);
 const vec3 ORANGE = vec3(0.8, 0.4, 0.0);
-const vec3 LightRed = vec3(0.78, 0.0, 0.0);
+// ORCA: the color the overhangs are marked with
+uniform vec3 overhang_color;
 const vec3 LightBlue = vec3(0.73, 1.0, 1.0);
 const float EPSILON = 0.0001;
 
@@ -41,13 +42,6 @@ uniform bool use_flat_face_colors;
 uniform vec4 up_face_color;
 uniform vec4 down_face_color;
 uniform float flat_face_normal_z;
-
-
-
-#ifdef ENABLE_ENVIRONMENT_MAP
-    uniform sampler2D environment_tex;
-    uniform bool use_environment_tex;
-#endif // ENABLE_ENVIRONMENT_MAP
 
 uniform PrintVolumeDetection print_volume;
 // BBS H2D/H2C per-extruder printable height (3DScene.cpp): .x = flag (>=1 active), .y/.z = the two
@@ -137,8 +131,9 @@ void main()
          }
          else if( world_normal_z < slope.normal_z - EPSILON)
          {
-                color.rgb = color.rgb * 0.5 + LightRed * 0.5;
-                color.a = 0.8;
+            // ORCA optimized blend amount for overhang color
+            color.rgb = color.rgb * 0.65 + overhang_color * 0.35;
+            color.a = 1.0;
          }
     }
     // if the fragment is outside the print volume -> use darker color
@@ -168,22 +163,15 @@ void main()
     }
     float shade = shadow_shade();
 
-#ifdef ENABLE_ENVIRONMENT_MAP
-    if (use_environment_tex)
-        gl_FragColor = vec4((0.45 * texture(environment_tex, normalize(eye_normal).xy * 0.5 + 0.5).xyz + 0.8 * color.rgb * intensity.x) * shade, color.a);
-    else
-#endif
-    {
 #ifdef DESIGN_GOOCH
-        // Design canvas (program "gouraud_gooch"): Gooch cool/warm shading, fixed view-space lights, no specular.
-        vec3 n = normalize(eye_normal);
-        float warm = (dot(normalize(vec3(-1.0, 1.0, 1.0)), n) + 1.0) * 0.5;
-        float cool = (dot(normalize(vec3( 1.0, 1.0, 1.0)), n) + 1.0) * 0.5;
-        vec3 kw = min(vec3(1.0, 0.9, 0.9) * 0.6 * color.rgb * warm, 1.0);
-        vec3 kc = min(vec3(0.9, 0.9, 1.0) * 0.4 * color.rgb * cool, 1.0);
-        gl_FragColor = vec4(min(kw + kc, 1.0), color.a);
+    // Design canvas (program "gouraud_gooch"): Gooch cool/warm shading, fixed view-space lights, no specular.
+    vec3 n = normalize(eye_normal);
+    float warm = (dot(normalize(vec3(-1.0, 1.0, 1.0)), n) + 1.0) * 0.5;
+    float cool = (dot(normalize(vec3( 1.0, 1.0, 1.0)), n) + 1.0) * 0.5;
+    vec3 kw = min(vec3(1.0, 0.9, 0.9) * 0.6 * color.rgb * warm, 1.0);
+    vec3 kc = min(vec3(0.9, 0.9, 1.0) * 0.4 * color.rgb * cool, 1.0);
+    gl_FragColor = vec4(min(kw + kc, 1.0), color.a);
 #else
-        gl_FragColor = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
+    gl_FragColor = vec4((vec3(intensity.y) + color.rgb * intensity.x) * shade, color.a);
 #endif
-    }
 }

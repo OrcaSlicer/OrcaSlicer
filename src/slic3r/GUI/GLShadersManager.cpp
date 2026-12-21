@@ -10,7 +10,6 @@
 #include <initializer_list>
 #include <memory>
 #include "slic3r/GUI/OpenGLManager.hpp"
-#include "libslic3r/Technologies.hpp"
 #include <string_view>
 #include <utility>
 using namespace std::literals;
@@ -88,23 +87,11 @@ std::pair<bool, std::string> GLShadersManager::init()
     }
 
     // used to render objects in 3d editor
-    valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" }
-#if ENABLE_ENVIRONMENT_MAP
-        , { "ENABLE_ENVIRONMENT_MAP"sv }
-#endif // ENABLE_ENVIRONMENT_MAP
-        );
+    valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" });
     // the Design canvas: the same files with the Gooch output, so no other view's program changes
-    valid &= append_shader("gouraud_gooch", { prefix + "gouraud.vs", prefix + "gouraud.fs" }, { "DESIGN_GOOCH"sv
-#if ENABLE_ENVIRONMENT_MAP
-        , "ENABLE_ENVIRONMENT_MAP"sv
-#endif // ENABLE_ENVIRONMENT_MAP
-        });
+    valid &= append_shader("gouraud_gooch", { prefix + "gouraud.vs", prefix + "gouraud.fs" }, { "DESIGN_GOOCH"sv });
     // used to render objects in 3d editor with phong shading
-    valid &= append_shader("phong", { prefix + "phong.vs", prefix + "phong.fs" }
-#if ENABLE_ENVIRONMENT_MAP
-        , { "ENABLE_ENVIRONMENT_MAP"sv }
-#endif // ENABLE_ENVIRONMENT_MAP
-        );
+    valid &= append_shader("phong", { prefix + "phong.vs", prefix + "phong.fs" });
     // used to render objects as translucent, edge weighted surfaces in the X-Ray view
     valid &= append_shader("xray", { prefix + "xray.vs", prefix + "xray.fs" });
 #if !SLIC3R_OPENGL_ES

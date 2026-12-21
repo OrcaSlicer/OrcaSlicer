@@ -334,7 +334,10 @@ commands don't reach: a dialog, a gizmo's panel, a web page, a menu item with no
 - **Seeing.** `UiInspector` turns the shown windows into a text tree: widgets, list rows, menus, the 3D toolbar and
   gizmos, the canvases' ImGui items (from ImGui's test-engine hooks, on only with the instruments) and web pages'
   elements. It reads an element as a person sees it, a field by the setting it edits or its label, so the tree is
-  enough to act on without a screenshot. A ref is never reused and goes stale with its element; a locator names an
+  enough to act on without a screenshot. ImGui knows nothing of what an Orca-drawn control means, so the drawing code
+  says it: `ImGuiWrapper::record_named_item()` names a control with no label (an icon button, a hand-drawn slider) and
+  gives it the state or value it shows, and `name_window()` names a popup, whose ImGui name is an id hash. A control
+  nobody names stays unlisted, since an item with neither label nor name gives an agent nothing to find it by. A ref is never reused and goes stale with its element; a locator names an
   element by what a person sees, so it holds across runs, and the journal records locators.
 - **Acting.** An element is activated through its owner's own dispatch (`wxEVT_MENU`, a toolbar's click action, a
   control's semantic event), and only custom-drawn widgets and the 3D views get synthesized mouse events, since a

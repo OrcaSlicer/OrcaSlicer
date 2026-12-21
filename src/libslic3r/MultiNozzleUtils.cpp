@@ -1,10 +1,14 @@
 #include "MultiNozzleUtils.hpp"
+#include "LocalesUtils.hpp"
 #include "PrintConfig.hpp"
 #include "Config.hpp"
 #include "Utils.hpp"
+#include "MachineTopology.hpp"
 #include "ProjectTask.hpp" // Slic3r::FilamentInfo (StaticNozzleGroupResult / load_nozzle_infos_with_compatibility)
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iomanip>
 #include <map>
@@ -22,6 +26,63 @@
 
 namespace Slic3r { namespace MultiNozzleUtils {
 // ==================== tool function implementations ====================
+std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
+{
+    std::vector<double> missing;
+    std::vector<double> installed;
+    for (const MachineTopology::Nozzle &nozzle : topology.nozzles)
+        if (nozzle.installed)
+            installed.emplace_back(nozzle.diameter);
+    const std::vector<std::string> &selected = print_config.filament_diameter_map.values;
+    for (unsigned int filament_id : filament_ids) {
+        if (filament_id >= selected.size() || selected[filament_id].empty() || selected[filament_id].find(';') != std::string::npos)
+            continue;
+        const double wanted = string_to_double_decimal_point(selected[filament_id]);
+        if (wanted <= 0.)
+            continue;
+        const auto near = [wanted](double d) { return std::abs(d - wanted) < 0.001; };
+        if (std::none_of(installed.begin(), installed.end(), near) && std::none_of(missing.begin(), missing.end(), near))
+            missing.emplace_back(wanted);
+    }
+    std::sort(missing.begin(), missing.end());
+    return missing;
+}
+
+bool reported_hotend_present(uint64_t exist_bits, int id)
+{
+    if (id < 0 || id >= 64)
+        return true;
+    return ((exist_bits >> id) & 1u) != 0;
+}
+
+std::vector<int> place_rack_hotends(const std::vector<ReportedRackHotend> &hotends, int slot_count)
+{
+    std::vector<int> placed(size_t(std::max(slot_count, 0)), -1);
+    const auto in_rack = [&placed](int position) { return position >= 0 && position < int(placed.size()); };
+    for (size_t idx = 0; idx < hotends.size(); ++idx) {
+        const ReportedRackHotend &hotend = hotends[idx];
+        if (hotend.on_toolhead)
+            continue;
+        const int position = hotend.addr_id && in_rack(*hotend.addr_id) ? *hotend.addr_id : hotend.nozzle_id;
+        if (in_rack(position))
+            placed[size_t(position)] = int(idx);
+    }
+    for (size_t idx = 0; idx < hotends.size(); ++idx) {
+        const ReportedRackHotend &hotend = hotends[idx];
+        if (!hotend.on_toolhead)
+            continue;
+        int position = hotend.addr_id ? *hotend.addr_id : -1;
+        if (!in_rack(position)) {
+            const auto vacant = std::find(placed.begin(), placed.end(), -1);
+            if (vacant == placed.end())
+                continue;
+            position = int(vacant - placed.begin());
+        }
+        placed[size_t(position)] = int(idx);
+    }
+    return placed;
+}
+
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> nozzle_groups)
 {
     std::vector<NozzleInfo> ret;
@@ -38,6 +99,32 @@ std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> nozzle_gr
         }
     }
     return ret;
+}
+
+std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology)
+{
+    const std::vector<MachineTopology::Nozzle> &nozzles = topology.nozzles;
+    std::vector<NozzleInfo>                     list;
+    list.reserve(nozzles.size());
+    for (size_t first = 0; first < nozzles.size();) {
+        // A tool's entries end at its last installed nozzle, or at its first nozzle when none is installed.
+        size_t next = first;
+        size_t last = first;
+        for (; next < nozzles.size() && nozzles[next].tool == nozzles[first].tool; ++next)
+            if (nozzles[next].installed)
+                last = next;
+        for (size_t n = first; n <= last; ++n) {
+            NozzleInfo info;
+            info.diameter    = format_diameter_to_str(nozzles[n].diameter);
+            info.volume_type = nozzles[n].flow_type;
+            info.extruder_id = nozzles[n].tool;
+            info.group_id    = int(list.size());
+            info.installed   = nozzles[n].installed;
+            list.emplace_back(std::move(info));
+        }
+        first = next;
+    }
+    return list;
 }
 
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map, const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map)
