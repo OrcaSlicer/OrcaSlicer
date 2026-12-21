@@ -1729,84 +1729,19 @@ static FilamentGroupContext build_filament_group_context(
         context.model_info.selected_nozzle_diameters = MultiNozzleUtils::nozzle_diameter_keys_for_filaments(print_config.filament_diameter_map.values);
     context.model_info.selected_nozzle_diameters.resize(filament_nums);
 
-    // Hotend rack printers (H3C): one extruder carries the whole rack. The AMS-fed hotend holds the AMS trays plus the
-    // external spool; every other hotend holds one filament, loaded at the start of the print. In the automatic
-    // modes, when the filaments outnumber those places, virtual hotends (copies of a real one of the size the
-    // filament needs) take the rest, to be mapped onto trays when the print starts. Ported from BambuStudio.
+    // Hotend rack printers (H3C): one extruder carries the whole rack. Each hotend holds as many filaments as lanes
+    // feed it, and at least one, loaded at the start of the print. In the automatic modes, when the filaments
+    // outnumber those places, virtual hotends (copies of a real one of the size the filament needs) take the rest,
+    // to be mapped onto trays when the print starts. Ported from BambuStudio.
     // The manual and match modes keep their own assignment (BambuStudio rewrote both for this; not ported).
     if (is_single_ext_multi_nozzle(print->full_print_config()) && is_auto_filament_map_mode(mode) && mode != FilamentMapMode::fmmAutoForMatch) {
-        std::vector<MultiNozzleUtils::NozzleInfo> &nozzle_list = context.nozzle_info.nozzle_list;
-        const std::vector<int>                     &group_size  = context.machine_info.max_group_size;
-        int ams_logical_group_id = get_effective_ams_nozzle_idx(print->full_print_config());
-        if (ams_logical_group_id < 0 || ams_logical_group_id >= int(nozzle_list.size()) || !nozzle_list[ams_logical_group_id].installed)
-            ams_logical_group_id = -1;
-        // The AMS slots of the single extruder, plus the external spool.
-        const int ams_capacity = ams_logical_group_id < 0 ? 1 : std::max(1, (group_size.empty() ? 0 : group_size.front()) + 1);
-        auto nozzle_capacity = [ams_logical_group_id, ams_capacity](const MultiNozzleUtils::NozzleInfo &nozzle) {
-            if (! nozzle.installed)
-                return 0;
-            return nozzle.group_id == ams_logical_group_id ? ams_capacity : 1;
-        };
         // The capacity is per nozzle now; the one extruder may hold every filament.
         context.machine_info.max_group_size = { int(filament_nums) };
-
-        {
-            auto append_virtual_nozzle = [&nozzle_list](MultiNozzleUtils::NozzleInfo virtual_nozzle) {
-                virtual_nozzle.group_id  = int(nozzle_list.size());
-                virtual_nozzle.installed = true;
-                nozzle_list.emplace_back(std::move(virtual_nozzle));
-            };
-            auto used = collect_sorted_used_filaments(layer_filaments);
-            // Filaments given a size need room on hotends of that size; pad each size's shortfall from one of its
-            // real hotends (a Standard one if there is one).
-            std::map<std::string, int>                          size_demand;
-            std::map<std::string, int>                          size_supply;
-            std::map<std::string, MultiNozzleUtils::NozzleInfo> size_source;
-            int                                                 unsized = 0;
-            for (unsigned int fil : used) {
-                const std::string &diameter = fil < context.model_info.selected_nozzle_diameters.size() ? context.model_info.selected_nozzle_diameters[fil] : std::string();
-                if (diameter.empty() || diameter.find(';') != std::string::npos)
-                    ++unsized;
-                else
-                    ++size_demand[format_diameter_to_str(string_to_double_decimal_point(diameter))];
-            }
-            for (const MultiNozzleUtils::NozzleInfo &nozzle : nozzle_list) {
-                const int capacity = nozzle_capacity(nozzle);
-                if (capacity <= 0)
-                    continue;
-                size_supply[nozzle.diameter] += capacity;
-                auto it = size_source.find(nozzle.diameter);
-                if (it == size_source.end() || (it->second.volume_type != NozzleVolumeType::nvtStandard && nozzle.volume_type == NozzleVolumeType::nvtStandard))
-                    size_source[nozzle.diameter] = nozzle;
-            }
-            for (const auto &[diameter, demand] : size_demand) {
-                // No installed hotend of that size: nothing to copy, and the assignment reports it.
-                const auto source = size_source.find(diameter);
-                if (source == size_source.end())
-                    continue;
-                for (int supplied = size_supply[diameter]; supplied < demand; ++supplied)
-                    append_virtual_nozzle(source->second);
-            }
-            // The rest, unsized filaments included, take Standard hotends of the printer's own size.
-            auto usable = [&nozzle_list, &nozzle_capacity]() {
-                int count = 0;
-                for (const MultiNozzleUtils::NozzleInfo &nozzle : nozzle_list)
-                    count += nozzle_capacity(nozzle);
-                return count;
-            };
-            if (unsized > 0 && usable() < int(used.size())) {
-                MultiNozzleUtils::NozzleInfo virtual_nozzle;
-                virtual_nozzle.diameter    = print_config.nozzle_diameter.values.empty() ? std::string() : format_diameter_to_str(print_config.nozzle_diameter.values.front());
-                virtual_nozzle.volume_type = NozzleVolumeType::nvtStandard;
-                virtual_nozzle.extruder_id = 0;
-                while (usable() < int(used.size()))
-                    append_virtual_nozzle(virtual_nozzle);
-            }
-        }
-        context.nozzle_info.per_nozzle_capacity.assign(nozzle_list.size(), 0);
-        for (const MultiNozzleUtils::NozzleInfo &nozzle : nozzle_list)
-            if (nozzle.group_id >= 0 && nozzle.group_id < int(nozzle_list.size()))
-                context.nozzle_info.per_nozzle_capacity[nozzle.group_id] = nozzle_capacity(nozzle);
+        const std::string default_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :
+                                                                                          format_diameter_to_str(print_config.nozzle_diameter.values.front());
+        context.nozzle_info.per_nozzle_capacity =
+            MultiNozzleUtils::add_virtual_rack_hotends(topology, context.nozzle_info.nozzle_list, collect_sorted_used_filaments(layer_filaments),
+                                                       context.model_info.selected_nozzle_diameters, default_diameter);
     }
 
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
