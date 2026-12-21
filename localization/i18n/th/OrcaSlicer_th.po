@@ -39391,8 +39391,8 @@ msgid "Overhang metadata"
 msgstr "ข้อมูลเมตาของส่วนยื่น"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "เขียนข้อมูลส่วนยื่นลงใน G-code เฉพาะผนังและสะพานภายนอกเท่านั้น เพื่อให้พรีวิวแสดงมุมมองส่วนยื่นได้ คำสั่งเครื่องพิมพ์ไม่เปลี่ยนแปลง แต่การสไลซ์อาจใช้เวลานานขึ้นและไฟล์ G-code อาจมีขนาดใหญ่ขึ้น"
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "เขียนข้อมูลส่วนยื่นลงใน G-code เฉพาะผนัง ผิวด้านบน ผิวด้านล่าง และสะพานภายนอกเท่านั้น เพื่อให้พรีวิวแสดงมุมมองส่วนยื่นได้ คำสั่งเครื่องพิมพ์ไม่เปลี่ยนแปลง แต่การสไลซ์อาจใช้เวลานานขึ้นและไฟล์ G-code อาจมีขนาดใหญ่ขึ้น"
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -39427,8 +39427,8 @@ msgid "Overhang (°)"
 msgstr "ส่วนยื่น (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "เฉพาะผนังและสะพานภายนอกเท่านั้นที่มีข้อมูลส่วนยื่น"
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "เฉพาะผนัง ผิวด้านบน ผิวด้านล่าง และสะพานภายนอกเท่านั้นที่มีข้อมูลส่วนยื่น"
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39450,10 +39450,10 @@ msgstr "ซ่อนส่วนรองรับ"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "เปิด: สัดส่วนความกว้างของแต่ละเส้นที่ไม่มีวัสดุอยู่ด้านล่าง ผนังที่ยื่นเกินความกว้างเต็มเส้นจะแสดงสัดส่วนเต็ม\n"
-"ปิด: มุม ผนังด้านนอกแสดงมุมของผิว ผนังด้านในแสดงมุมของขอบด้านนอกของตัวเอง สะพานภายนอกจะแสดงมุมเทียบเท่า ซึ่งจะกระโดดเป็น 90° เมื่อไม่มีสิ่งรองรับเลย"
+"ปิด: มุม ผนังด้านนอกแสดงมุมของผิว ผนังด้านในแสดงมุมของขอบด้านนอกของตัวเอง ผิวด้านบน ผิวด้านล่าง และสะพานภายนอกจะแสดงมุมเทียบเท่า ซึ่งจะกระโดดเป็น 90° เมื่อไม่มีสิ่งรองรับเลย"
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

@@ -40147,8 +40147,8 @@ msgid "Overhang metadata"
 msgstr "悬垂元数据"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "仅将墙体和外部桥接的悬垂数据写入 G-code，以便在预览中启用悬垂视图。打印机指令保持不变，但切片可能需要更长时间，G-code 文件也可能变大。"
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "仅将墙体、顶面、底面和外部桥接的悬垂数据写入 G-code，以便在预览中启用悬垂视图。打印机指令保持不变，但切片可能需要更长时间，G-code 文件也可能变大。"
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -40184,8 +40184,8 @@ msgid "Overhang (°)"
 msgstr "悬垂 (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "仅墙体和外部桥接有悬垂数据。"
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "仅墙体、顶面、底面和外部桥接有悬垂数据。"
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -40207,10 +40207,10 @@ msgstr "隐藏支撑"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "开启：每条线的宽度中下方没有材料支撑的比例。墙体悬垂超过整个线宽时显示最大比例。\n"
-"关闭：角度。外墙显示其表面的角度，内墙显示各自外缘的角度。外部桥接显示等效角度，完全失去支撑时该角度会跃升至 90°。"
+"关闭：角度。外墙显示其表面的角度，内墙显示各自外缘的角度。顶面、底面和外部桥接显示等效角度，完全失去支撑时该角度会跃升至 90°。"
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

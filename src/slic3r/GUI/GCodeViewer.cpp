@@ -5681,7 +5681,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         // Orca: Lines the G-code does not measure keep their own color.
         append_item(EItemType::Rect, libvgcode::convert(libvgcode::NO_OVERHANG_COLOR), { { _u8L("N/A"), 0 } });
         if (ImGui::IsItemHovered())
-            imgui.tooltip(_u8L("Only walls and external bridges have overhang data."), ImGui::GetFontSize() * 20.0f);
+            imgui.tooltip(_u8L("Only walls, top and bottom surfaces, and external bridges have overhang data."), ImGui::GetFontSize() * 20.0f);
         ImGui::Spacing();
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();
@@ -5711,7 +5711,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             imgui.tooltip(_u8L("On: the share of each line's width that has no material below it. Walls that reach "
                                "further than a full width show the full share.\n"
                                "Off: an angle. Outer walls show the angle of their face, inner walls the angle of "
-                               "their own outer edge. External bridges show an equivalent angle, which "
+                               "their own outer edge. Top and bottom surfaces and external bridges show "
+                               "an equivalent angle, which "
                                "jumps to 90° once they are fully unsupported."),
                 ImGui::GetFontSize() * 20.0f);
         // Orca: Reuse the legend's option row and refresh immediately without modifying G-code or reslicing.

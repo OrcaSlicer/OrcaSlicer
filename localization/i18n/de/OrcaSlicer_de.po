@@ -39160,8 +39160,8 @@ msgid "Overhang metadata"
 msgstr "Überhang-Metadaten"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Schreibt Überhangdaten nur für Wände und äußere Brücken in den G-code. Dadurch wird die Ansicht „Überhang“ in der Vorschau verfügbar. Die Druckerbefehle bleiben unverändert, aber das Slicen kann länger dauern und die G-code-Datei kann größer werden."
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Schreibt Überhangdaten nur für Wände, obere und untere Flächen sowie äußere Brücken in den G-code. Dadurch wird die Ansicht „Überhang“ in der Vorschau verfügbar. Die Druckerbefehle bleiben unverändert, aber das Slicen kann länger dauern und die G-code-Datei kann größer werden."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -39197,8 +39197,8 @@ msgid "Overhang (°)"
 msgstr "Überhang (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "Nur für Wände und äußere Brücken liegen Überhangdaten vor."
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Nur für Wände, obere und untere Flächen sowie äußere Brücken liegen Überhangdaten vor."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39220,10 +39220,10 @@ msgstr "Stützen ausblenden"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Ein: Zeigt den Anteil der Linienbreite an, unter dem sich kein Material befindet. Bei einem Überhang von mehr als einer Linienbreite wird die gesamte Breite angezeigt.\n"
-"Aus: Zeigt bei Außenwänden den Winkel ihrer Oberfläche und bei inneren Wänden den Winkel ihrer jeweiligen Außenkante an. Für äußere Brücken wird ein entsprechender Winkel angezeigt, der auf 90° springt, sobald sich kein Material mehr darunter befindet."
+"Aus: Zeigt bei Außenwänden den Winkel ihrer Oberfläche und bei inneren Wänden den Winkel ihrer jeweiligen Außenkante an. Für obere und untere Flächen sowie äußere Brücken wird ein entsprechender Winkel angezeigt, der auf 90° springt, sobald sich kein Material mehr darunter befindet."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

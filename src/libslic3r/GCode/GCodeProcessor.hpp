@@ -780,7 +780,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         // Use the same role filter for export and preview, including older files with infill metadata.
         static bool measures_overhang(ExtrusionRole role)
         {
-            return is_perimeter(role) || role == erBridgeInfill;
+            return is_perimeter(role) || overhang_uses_printed_footprint(role);
         }
         // Whether one of the semicolon-separated fields of an inline comment (the text after its first ';') is the
         // inline marker `tag` (OVERHANG_LINE_APPLY or OVERHANG_ARC_APPLY), in either tag dialect.

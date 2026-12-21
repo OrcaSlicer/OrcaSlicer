@@ -2111,7 +2111,7 @@ TEST_CASE("Overhang angles use slice spacing rather than extrusion height", "[GC
     check_angle(0.0f, legacy_angle);
 }
 
-TEST_CASE("Only walls and external bridges consume overhang tags, even in older files", "[GCodeProcessor][Overhang][Regression]")
+TEST_CASE("Only walls, top and bottom surfaces and external bridges consume overhang tags, even in older files", "[GCodeProcessor][Overhang][Regression]")
 {
     struct Case {
         ExtrusionRole role;
@@ -2125,8 +2125,8 @@ TEST_CASE("Only walls and external bridges consume overhang tags, even in older 
         {erInternalBridgeInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erInternalInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erSolidInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
-        {erTopSolidInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
-        {erBottomSurface, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erTopSolidInfill, 42.0f},
+        {erBottomSurface, 42.0f},
         {erGapFill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erIroning, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erSupportMaterial, GCodeProcessor::NO_OVERHANG_PERCENTAGE},

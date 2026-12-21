@@ -39442,8 +39442,8 @@ msgid "Overhang metadata"
 msgstr "Iškyšų metaduomenys"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Į G-code įrašo tik sienelių ir išorinių tiltų iškyšų duomenis. Tai leidžia peržiūroje rodyti iškyšų vaizdą. Spausdintuvo komandos nesikeičia, tačiau pjaustymas gali užtrukti ilgiau, o G-code failas gali būti didesnis."
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Į G-code įrašo tik sienelių, viršutinių ir apatinių paviršių bei išorinių tiltų iškyšų duomenis. Tai leidžia peržiūroje rodyti iškyšų vaizdą. Spausdintuvo komandos nesikeičia, tačiau pjaustymas gali užtrukti ilgiau, o G-code failas gali būti didesnis."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -39479,8 +39479,8 @@ msgid "Overhang (°)"
 msgstr "Iškyša (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "Iškyšų duomenys pateikiami tik sienelėms ir išoriniams tiltams."
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Iškyšų duomenys pateikiami tik sienelėms, viršutiniams ir apatiniams paviršiams bei išoriniams tiltams."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39502,10 +39502,10 @@ msgstr "Slėpti atramas"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Įjungta: kiekvienos linijos pločio dalis, po kuria nėra medžiagos. Sienelėms, išsikišusioms daugiau nei visu linijos pločiu, rodoma didžiausia dalis.\n"
-"Išjungta: kampas. Išorinės sienelės rodo savo paviršiaus kampą, vidinės sienelės – savo išorinio krašto kampą. Išoriniams tiltams rodomas lygiavertis kampas, kuris tampa 90°, kai po jais visiškai nelieka medžiagos."
+"Išjungta: kampas. Išorinės sienelės rodo savo paviršiaus kampą, vidinės sienelės – savo išorinio krašto kampą. Viršutiniams ir apatiniams paviršiams bei išoriniams tiltams rodomas lygiavertis kampas, kuris tampa 90°, kai po jais visiškai nelieka medžiagos."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

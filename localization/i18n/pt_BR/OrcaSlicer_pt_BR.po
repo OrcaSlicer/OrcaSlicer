@@ -37444,8 +37444,8 @@ msgid "Overhang metadata"
 msgstr "Metadados de saliências"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Grava no G-code os dados de saliências apenas para paredes e pontes externas. Isso permite exibir a vista Saliência na pré-visualização. Os comandos da impressora permanecem inalterados, mas o fatiamento pode demorar mais e o G-code pode ficar maior."
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Grava no G-code os dados de saliências apenas para paredes, superfícies superiores e inferiores e pontes externas. Isso permite exibir a vista Saliência na pré-visualização. Os comandos da impressora permanecem inalterados, mas o fatiamento pode demorar mais e o G-code pode ficar maior."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -37480,8 +37480,8 @@ msgid "Overhang (°)"
 msgstr "Saliência (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "Apenas paredes e pontes externas têm dados de saliências."
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Apenas paredes, superfícies superiores e inferiores e pontes externas têm dados de saliências."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -37503,10 +37503,10 @@ msgstr "Ocultar suportes"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Ligado: a fração da largura de cada linha que não tem material abaixo dela. Paredes que se projetam além de uma largura de linha completa exibem a fração máxima.\n"
-"Desligado: um ângulo. As paredes externas exibem o ângulo de sua superfície e as paredes internas, o ângulo da própria borda externa. As pontes externas exibem um ângulo equivalente, que salta para 90° assim que ficam completamente sem material abaixo."
+"Desligado: um ângulo. As paredes externas exibem o ângulo de sua superfície e as paredes internas, o ângulo da própria borda externa. As superfícies superiores e inferiores e as pontes externas exibem um ângulo equivalente, que salta para 90° assim que ficam completamente sem material abaixo."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

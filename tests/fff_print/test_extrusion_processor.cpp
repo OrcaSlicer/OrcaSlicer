@@ -1609,12 +1609,22 @@ TEST_CASE("Precomputed infill footprints match the footprint built on demand", "
     const PrintObject *object = print.objects().front();
     REQUIRE(object->layer_count() >= 3);
     Layer *layer = print.get_object(0)->get_layer(2);
-    CHECK_FALSE(precompute_overhang_layer(object, *layer, false, true).lower_infill_footprint);
-    ExtrusionPath bridge(erBridgeInfill, 0.08, 0.4f, 0.2f);
-    bridge.polyline.points = {Point3::new_scale(-2, 0, 0), Point3::new_scale(2, 0, 0)};
-    ExtrusionEntityCollection island;
-    island.append(bridge);
-    layer->get_region(0)->fills.append(std::move(island));
+    const auto set_fill = [layer](ExtrusionRole role) {
+        ExtrusionPath path(role, 0.08, 0.4f, 0.2f);
+        path.polyline.points = {Point3::new_scale(-2, 0, 0), Point3::new_scale(2, 0, 0)};
+        ExtrusionEntityCollection island;
+        island.append(path);
+        layer->get_region(0)->fills.clear();
+        layer->get_region(0)->fills.append(std::move(island));
+    };
+    for (ExtrusionRole role : {erInternalInfill, erSolidInfill, erInternalBridgeInfill}) {
+        CAPTURE(role);
+        set_fill(role);
+        CHECK_FALSE(precompute_overhang_layer(object, *layer, false, true).lower_infill_footprint);
+    }
+    const ExtrusionRole role = GENERATE(erTopSolidInfill, erBottomSurface, erBridgeInfill);
+    CAPTURE(role);
+    set_fill(role);
     CHECK_FALSE(precompute_overhang_layer(object, *layer).lower_infill_footprint);
     PrecomputedOverhangLayer precomputed = precompute_overhang_layer(object, *layer, false, true);
     const auto footprint = precomputed.lower_infill_footprint;
@@ -1755,7 +1765,7 @@ TEST_CASE("Steep faces keep their angle into a concave corner", "[ExtrusionProce
     CHECK_THAT(profile.back(), Catch::Matchers::WithinAbs(100. * depth / width, 0.5));
 }
 
-TEST_CASE("Only external bridges get overhang data among fills and supports",
+TEST_CASE("Only top and bottom surfaces and external bridges get overhang data among fills and supports",
           "[ExtrusionProcessor][Overhang][Support][Regression]")
 {
     const auto [role, support, tree] = GENERATE(table<ExtrusionRole, bool, bool>({
@@ -1769,7 +1779,7 @@ TEST_CASE("Only external bridges get overhang data among fills and supports",
     }));
     const bool slowdown = GENERATE(false, true);
     CAPTURE(role, support, tree, slowdown);
-    const bool has_metadata = role == erBridgeInfill;
+    const bool has_metadata = role == erBridgeInfill || role == erTopSolidInfill || role == erBottomSurface;
     constexpr float width = 0.4f;
     std::vector<std::string> baseline_commands;
     GCodeProcessorResult baseline_result;
@@ -1793,7 +1803,7 @@ TEST_CASE("Only external bridges get overhang data among fills and supports",
         REQUIRE(object->layer_count() > 1);
         Layer *lower = object->get_layer(0);
         Layer *upper = object->get_layer(1);
-        // Only the external bridge should report the half-width offset.
+        // Exposed surfaces and the external bridge should report the half-width offset.
         const BoundingBox bounds = get_extents(lower->lslices);
         const double x = unscale<double>(bounds.min.x()) + 1.0;
         const double y = unscale<double>(bounds.max.y());

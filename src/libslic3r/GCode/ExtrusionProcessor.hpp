@@ -486,7 +486,7 @@ struct PrecomputedOverhangLayer
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     lower_boundaries;
     std::shared_ptr<const AABBTreeLines::LinesDistancer<CurledLine>> lower_curled_lines;
     std::unordered_map<Point3, double, Point3Hash>                   distances;
-    // Orca: The printed footprint of the layer below, for the external bridge overhang metadata.
+    // Orca: The printed footprint of the layer below, for surface and external bridge overhang metadata.
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     lower_infill_footprint;
     // Orca: The outline of the layer itself, for the opt-in wall overhang metadata.
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     boundaries;
@@ -501,14 +501,14 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                                                           bool metadata = false, bool speed_data = true, bool allow_arcs = true)
 {
     using Boundaries = AABBTreeLines::LinesDistancer<Linef3>;
-    // Only external bridges need the expensive union of printed beads, including sparse infill.
-    bool has_external_bridge = false;
+    // Only top and bottom surfaces and external bridges need the expensive union of printed beads, including sparse infill.
+    bool needs_footprint = false;
     if (metadata)
         for (const LayerRegion *region : layer.regions()) {
             for_each_extrusion_path(region->fills, [&](const ExtrusionPath &path) {
-                has_external_bridge |= path.role() == erBridgeInfill;
+                needs_footprint |= overhang_uses_printed_footprint(path.role());
             });
-            if (has_external_bridge)
+            if (needs_footprint)
                 break;
         }
     PrecomputedOverhangLayer out{object, &layer,
@@ -517,7 +517,7 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                                      std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
                                      nullptr,
                                  {},
-                                 has_external_bridge ? infill_support_footprint(layer.lower_layer, allow_arcs) : nullptr,
+                                 needs_footprint ? infill_support_footprint(layer.lower_layer, allow_arcs) : nullptr,
                                  metadata ? std::make_shared<const Boundaries>(to_unscaled_linesf3(layer.lslices)) : nullptr};
     if (!speed_data)
         return out;

@@ -41817,8 +41817,8 @@ msgid "Overhang metadata"
 msgstr "Överhängsmetadata"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Skriv överhängsdata till G-code endast för väggar och yttre bridges. Då blir vyn Överhäng tillgänglig i förhandsvisningen. Skrivarens kommandon ändras inte, men beredningen kan ta längre tid och G-code-filen kan bli större."
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Skriv överhängsdata till G-code endast för väggar, topp- och bottenytor samt yttre bridges. Då blir vyn Överhäng tillgänglig i förhandsvisningen. Skrivarens kommandon ändras inte, men beredningen kan ta längre tid och G-code-filen kan bli större."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -41853,8 +41853,8 @@ msgid "Overhang (°)"
 msgstr "Överhäng (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "Endast väggar och yttre bridges har överhängsdata."
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Endast väggar, topp- och bottenytor samt yttre bridges har överhängsdata."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -41876,10 +41876,10 @@ msgstr "Dölj support"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "På: den andel av varje linjes bredd som saknar material under sig. Väggar som sticker ut mer än en hel linjebredd visas med hela andelen.\n"
-"Av: en vinkel. Yttre väggar visar ytans vinkel, inre väggar visar vinkeln på sin egen ytterkant. Yttre bridges visar en motsvarande vinkel som hoppar till 90° när de saknar stöd helt."
+"Av: en vinkel. Yttre väggar visar ytans vinkel, inre väggar visar vinkeln på sin egen ytterkant. Topp- och bottenytor samt yttre bridges visar en motsvarande vinkel som hoppar till 90° när de saknar stöd helt."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

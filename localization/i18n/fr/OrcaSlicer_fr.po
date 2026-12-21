@@ -38596,8 +38596,8 @@ msgid "Overhang metadata"
 msgstr "Métadonnées de surplomb"
 
 # AI Translated
-msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
-msgstr "Écrit dans le G-code les données de surplomb des parois et des ponts externes uniquement. Cela active la vue « Surplomb » dans l’aperçu. Les commandes de l’imprimante restent inchangées, mais la découpe peut prendre plus de temps et le fichier G-code peut être plus volumineux."
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Écrit dans le G-code les données de surplomb des parois, des surfaces supérieures et inférieures et des ponts externes uniquement. Cela active la vue « Surplomb » dans l’aperçu. Les commandes de l’imprimante restent inchangées, mais la découpe peut prendre plus de temps et le fichier G-code peut être plus volumineux."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -38632,8 +38632,8 @@ msgid "Overhang (°)"
 msgstr "Surplomb (°)"
 
 # AI Translated
-msgid "Only walls and external bridges have overhang data."
-msgstr "Seuls les parois et les ponts externes disposent de données de surplomb."
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Seuls les parois, les surfaces supérieures et inférieures et les ponts externes disposent de données de surplomb."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -38655,10 +38655,10 @@ msgstr "Masquer les supports"
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Activé : la proportion de la largeur de chaque ligne qui ne repose sur aucun matériau. Les parois qui dépassent de plus d’une largeur de ligne affichent la proportion maximale.\n"
-"Désactivé : un angle. Les parois extérieures affichent l’angle de leur face, les parois intérieures celui de leur propre bord extérieur. Les ponts externes affichent un angle équivalent, qui passe à 90° dès qu’ils ne reposent plus sur aucun matériau."
+"Désactivé : un angle. Les parois extérieures affichent l’angle de leur face, les parois intérieures celui de leur propre bord extérieur. Les surfaces supérieures et inférieures et les ponts externes affichent un angle équivalent, qui passe à 90° dès qu’ils ne reposent plus sur aucun matériau."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
