@@ -2474,19 +2474,16 @@ wxBoxSizer* MainFrame::create_side_tools()
     // ORCA: the popup opens from m_filament_group_btn on a click, not on hovering the slice button
     m_filament_group_popup = new FilamentGroupPopup(m_filament_group_btn);
 
-    // On macOS the click that closes the popup is re-posted to the button just after the popup hid; swallowing its
-    // mouse down keeps it from opening the popup again. (On MSW the popup is still shown then: CloseOnToggle() handles it.)
     auto popup_hidden_at = std::make_shared<std::chrono::steady_clock::time_point>();
     m_filament_group_popup->Bind(wxEVT_SHOW, [popup_hidden_at](wxShowEvent& event) {
         if (!event.IsShown())
             *popup_hidden_at = std::chrono::steady_clock::now();
         event.Skip();
     });
-    m_filament_group_btn->Bind(wxEVT_LEFT_DOWN, [popup_hidden_at](wxMouseEvent& event) {
-        if (std::chrono::steady_clock::now() - *popup_hidden_at > std::chrono::milliseconds(200))
-            event.Skip();
-    });
-    m_filament_group_btn->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) {
+    m_filament_group_btn->Bind(wxEVT_LEFT_DOWN, [this, popup_hidden_at](wxMouseEvent&) {
+        // On macOS ignore the click that just closed the popup
+        if (std::chrono::steady_clock::now() - *popup_hidden_at < std::chrono::milliseconds(200))
+            return;
         if (!m_filament_group_popup->CloseOnToggle())
             m_filament_group_popup->PopupBelow(m_filament_group_btn, m_plater, m_plater->get_partplate_list().get_curr_plate(),
                                                m_slice_select == eSliceAll);
