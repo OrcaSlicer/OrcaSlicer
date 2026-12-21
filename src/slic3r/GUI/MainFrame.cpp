@@ -1448,7 +1448,7 @@ void MainFrame::shutdown()
 
     // The calibration send worker is a static bound to the plater; release it while the plater still exists,
     // or its destructor unbinds from a freed window at exit. A language change destroys this plater too.
-    CalibUtils::print_worker.reset();
+    CalibUtils::stop_print_worker();
 
     if (m_plater != nullptr) {
         m_plater->get_ui_job_worker().cancel_all();

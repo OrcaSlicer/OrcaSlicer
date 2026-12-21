@@ -1096,30 +1096,13 @@ int CalibrationPresetPage::get_nozzle_pos_id_by_tray_id(int tray_id) const
     if (tray_id < 0 || !is_direct_connected_rack())
         return -1;
 
-    const DevNozzleSystem* nozzle_system = curr_obj->GetNozzleSystem();
-    const int              nozzle_count  = nozzle_system->GetNozzleRack()->GetTotalRackNozzleCount();
-
-    DevAmsSlotId slot{-1, -1};
-    if (curr_obj->is_vt_slot_id(std::to_string(tray_id))) {
-        // external spool 255 - n belongs to the hotend at rack address n, whichever slot feeds it now
-        const int addr = VIRTUAL_TRAY_MAIN_ID - tray_id;
-        return addr < nozzle_count && nozzle_system->GetNozzleByAddrId(addr) ? (RACK_NOZZLE_POS_BASE | addr) : -1;
+    DevAmsSlotId slot{tray_id, 0}; // an external spool
+    if (!curr_obj->is_vt_slot_id(std::to_string(tray_id))) {
+        int unused_tray_id = -1;
+        get_tray_ams_and_slot_id(curr_obj, tray_id, slot.first, slot.second, unused_tray_id);
     }
-    int unused_tray_id = -1;
-    get_tray_ams_and_slot_id(curr_obj, tray_id, slot.first, slot.second, unused_tray_id);
-
-    for (int addr = 0; addr < nozzle_count; ++addr) {
-        const auto nozzle = nozzle_system->GetNozzleByAddrId(addr);
-        if (nozzle && nozzle_system->GetBindAmsSlot(*nozzle) == slot)
-            return RACK_NOZZLE_POS_BASE | addr;
-    }
-    // an AMS plugged into one hotend's inlet
-    for (int addr = 0; addr < nozzle_count; ++addr) {
-        const auto nozzle = nozzle_system->GetNozzleByAddrId(addr);
-        if (nozzle && nozzle->IsInBindAms(slot.first))
-            return RACK_NOZZLE_POS_BASE | addr;
-    }
-    return -1;
+    const std::optional<int> addr = curr_obj->GetNozzleSystem()->GetAddrIdByBindSlot(slot);
+    return addr ? (RACK_NOZZLE_POS_BASE | *addr) : -1;
 }
 
 std::string CalibrationPresetPage::get_nozzle_sn(int nozzle_pos_id) const

@@ -35,6 +35,8 @@ public:
     void set_cali_img();
     void update(MachineObject* obj) override;
     void update_subtask(MachineObject* obj);
+    // An auto Flow Dynamics run on a rack (H3C), sent by this wizard: the only run whose steps drive the progress.
+    bool is_auto_rack_run(MachineObject* obj) const;
     int  get_progress_percent(int task_progress) const;
     void update_stage_list(MachineObject* obj);
     void update_hotend_list(MachineObject* obj);

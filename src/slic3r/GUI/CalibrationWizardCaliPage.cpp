@@ -353,6 +353,14 @@ void CalibrationCaliPage::update(MachineObject* obj)
     }
 }
 
+bool CalibrationCaliPage::is_auto_rack_run(MachineObject* obj) const
+{
+    if (!obj || !m_job_sent_here || m_cali_mode != CalibMode::Calib_PA_Line || m_cali_method == CalibrationMethod::CALI_METHOD_MANUAL)
+        return false;
+    return std::any_of(obj->selected_cali_preset.begin(), obj->selected_cali_preset.end(),
+                       [](const CaliPresetInfo& info) { return is_rack_nozzle_pos(info.nozzle_pos_id); });
+}
+
 // The job's own percent comes from the slicer's time estimate, which counts the printer's preparation steps
 // (homing, leveling, each hotend's flow measurement) as seconds although they are most of the run, so it sits
 // at a few percent for most of it. Count the steps done as well, and show whichever is further.
@@ -369,9 +377,8 @@ int CalibrationCaliPage::get_progress_percent(int task_progress) const
 void CalibrationCaliPage::update_hotend_list(MachineObject* obj)
 {
     wxString text;
-    // selected_cali_preset holds what this wizard last sent; a calibration started elsewhere would list stale hotends
-    static const std::vector<CaliPresetInfo> no_presets;
-    for (const CaliPresetInfo &info : m_job_sent_here ? obj->selected_cali_preset : no_presets) {
+    // only called for a run this wizard sent, so selected_cali_preset describes it
+    for (const CaliPresetInfo &info : obj->selected_cali_preset) {
         if (!is_rack_nozzle_pos(info.nozzle_pos_id))
             continue;
         const int hotend = rack_hotend_number(info.nozzle_pos_id);
@@ -390,7 +397,9 @@ void CalibrationCaliPage::update_hotend_list(MachineObject* obj)
 
 void CalibrationCaliPage::update_stage_list(MachineObject* obj)
 {
-    const bool running = obj && obj->is_in_printing() && !obj->stage_list_info.empty();
+    // Other printers can list only the steps before printing and then report no step while they print, so
+    // their steps would show a wrong percent; only an auto rack run uses them.
+    const bool running = obj && obj->is_in_printing() && !obj->stage_list_info.empty() && is_auto_rack_run(obj);
     if (!running) {
         if (m_stage_panel->IsShown()) {
             m_stage_panel->Hide();
@@ -543,6 +552,7 @@ void CalibrationCaliPage::update_subtask(MachineObject* obj)
             }
             // update printing stage
 
+            m_printing_panel->show_time_left(!is_auto_rack_run(obj));
             m_printing_panel->update_left_time(obj->mc_left_time, obj->is_printing_finished());
             if (obj->subtask_) {
                 const int percent = get_progress_percent(obj->subtask_->task_progress);
@@ -665,6 +675,7 @@ void CalibrationCaliPage::msw_rescale()
 {
     CalibrationWizardPage::msw_rescale();
     m_picture_panel->msw_rescale();
+    m_stage_flow->Rescale();
 }
 
 float CalibrationCaliPage::get_selected_calibration_nozzle_dia(MachineObject* obj)

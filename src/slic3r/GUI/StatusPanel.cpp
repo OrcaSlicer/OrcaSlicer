@@ -575,13 +575,6 @@ PrintingTaskPanel::PrintingTaskPanel(wxWindow* parent, PrintingTaskType type)
     m_type = type;
     m_question_button = nullptr;
     create_panel(this);
-    // A calibration is mostly the printer's own preparation steps (homing, heating the chamber, measuring each
-    // hotend), which the slicer's time estimate cannot see, so its time left and finish time are never right.
-    // The calibration page shows the printer's steps instead.
-    if (m_type == PrintingTaskType::CALIBRATION) {
-        m_staticText_progress_left->Hide();
-        m_staticText_progress_end->Hide();
-    }
     SetBackgroundColour(*wxWHITE);
     m_bitmap_background = ScalableBitmap(this, "thumbnail_grid", m_bitmap_thumbnail->GetSize().y);
 
@@ -1361,10 +1354,6 @@ void PrintingTaskPanel::update_end_time(const wxString& text)
 
 void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_finished)
 {
-    // a calibration shows no time (see the constructor)
-    if (m_type == PrintingTaskType::CALIBRATION)
-        return;
-
     // update gcode progress
     std::string left_time;
     wxString    left_time_text = NA_STR;

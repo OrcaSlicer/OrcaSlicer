@@ -26,6 +26,7 @@
 #include "../GUI/DeviceCore/DevExtruderSystem.h"
 #include "../GUI/DeviceCore/DevFilaSystem.h"
 #include "../GUI/DeviceCore/DevNozzleSystem.h"
+#include "../GUI/DeviceCore/DevNozzleRack.h"
 #include "../GUI/DeviceCore/DevManager.h"
 #include "../GUI/Plater.hpp"
 #include <memory>
@@ -400,32 +401,49 @@ static wxString to_wstring_name(std::string name)
     return wxEmptyString;
 }
 
+// The hotends a calibration prints with, one per filament checked: on a rack (H3C) each filament's own hotend,
+// from the rack positions set_rack_nozzles_for_cali() mapped it to; otherwise only the toolhead's, for
+// filament 1.
+static std::vector<NozzleType> cali_nozzle_types(const DynamicPrintConfig &full_config, const MachineObject *obj)
+{
+    const auto *map_mode = full_config.option<ConfigOptionEnum<FilamentMapMode>>("filament_map_mode");
+    const auto *rack_map = full_config.option<ConfigOptionInts>("filament_nozzle_map");
+    const bool  on_rack  = obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack() && map_mode &&
+                          map_mode->value == FilamentMapMode::fmmNozzleManual && rack_map && !rack_map->values.empty();
+    if (!on_rack)
+        return {obj->GetExtderSystem()->GetNozzleType(0)};
+
+    std::vector<NozzleType> types;
+    for (int addr : rack_map->values) {
+        const std::optional<DevNozzle> nozzle = obj->GetNozzleSystem()->GetNozzleByAddrId(addr);
+        types.push_back(nozzle ? nozzle->GetNozzleType() : obj->GetExtderSystem()->GetNozzleType(0));
+    }
+    return types;
+}
+
 static bool is_same_nozzle_type(const DynamicPrintConfig &full_config, const MachineObject *obj, wxString& error_msg)
 {
-    if (obj == nullptr)
+    if (obj == nullptr || !full_config.has("required_nozzle_HRC"))
         return true;
 
-    NozzleType nozzle_type = obj->GetExtderSystem()->GetNozzleType(0);
-    int printer_nozzle_hrc = Print::get_hrc_by_nozzle_type(nozzle_type);
+    const std::vector<NozzleType> nozzle_types = cali_nozzle_types(full_config, obj);
+    for (size_t filament_idx = 0; filament_idx < nozzle_types.size(); ++filament_idx) {
+        const NozzleType nozzle_type         = nozzle_types[filament_idx];
+        const int        printer_nozzle_hrc  = Print::get_hrc_by_nozzle_type(nozzle_type);
+        const int        filament_nozzle_hrc = full_config.opt_int("required_nozzle_HRC", unsigned(filament_idx));
+        if (abs(filament_nozzle_hrc) <= abs(printer_nozzle_hrc))
+            continue;
 
-    if (full_config.has("required_nozzle_HRC")) {
-        int filament_nozzle_hrc = full_config.opt_int("required_nozzle_HRC", 0);
-        if (abs(filament_nozzle_hrc) > abs(printer_nozzle_hrc)) {
-            BOOST_LOG_TRIVIAL(info) << "filaments hardness mismatch:  printer_nozzle_hrc = " << printer_nozzle_hrc << ", filament_nozzle_hrc = " << filament_nozzle_hrc;
-            std::string filament_type = full_config.opt_string("filament_type", 0);
-            error_msg = format_wxstr(_L("Printing %1% material with %2% nozzle may cause nozzle damage."), filament_type, to_wstring_name(NozzleTypeEumnToStr[obj->GetExtderSystem()->GetNozzleType(0)]));
-            error_msg += "\n";
+        BOOST_LOG_TRIVIAL(info) << "filaments hardness mismatch:  printer_nozzle_hrc = " << printer_nozzle_hrc << ", filament_nozzle_hrc = " << filament_nozzle_hrc;
+        std::string filament_type = full_config.opt_string("filament_type", unsigned(filament_idx));
+        error_msg = format_wxstr(_L("Printing %1% material with %2% nozzle may cause nozzle damage."), filament_type, to_wstring_name(NozzleTypeEumnToStr[nozzle_type]));
+        error_msg += "\n";
 
-            MessageDialog msg_dlg(nullptr, error_msg, wxEmptyString, wxICON_WARNING | wxOK | wxCANCEL);
-            auto          result = msg_dlg.ShowModal();
-            if (result == wxID_OK) {
-                error_msg.clear();
-                return true;
-            } else {
-                error_msg.clear();
-                return false;
-            }
-        }
+        MessageDialog msg_dlg(nullptr, error_msg, wxEmptyString, wxICON_WARNING | wxOK | wxCANCEL);
+        const auto    result = msg_dlg.ShowModal();
+        error_msg.clear();
+        if (result != wxID_OK)
+            return false;
     }
 
     return true;
@@ -465,7 +483,7 @@ static void set_rack_nozzles_for_cali(DynamicPrintConfig& config, const std::vec
 {
     if (calib_infos.empty() || calib_infos.size() != filament_maps.size())
         return;
-    if (std::any_of(calib_infos.begin(), calib_infos.end(), [](const CalibInfo& info) { return info.nozzle_pos_id < 0x10; }))
+    if (!std::all_of(calib_infos.begin(), calib_infos.end(), [](const CalibInfo& info) { return is_rack_nozzle_pos(info.nozzle_pos_id); }))
         return;
 
     const auto* nozzle_diameters_opt = dynamic_cast<const ConfigOptionFloats*>(config.option("nozzle_diameter"));
@@ -477,7 +495,7 @@ static void set_rack_nozzles_for_cali(DynamicPrintConfig& config, const std::vec
         const int extruder_idx = filament_maps[i] - 1;
         if (extruder_idx < 0 || extruder_idx >= extruder_count)
             return;
-        const int rack_position = calib_infos[i].nozzle_pos_id - 0x10;
+        const int rack_position = calib_infos[i].nozzle_pos_id - RACK_NOZZLE_POS_BASE;
         filament_nozzle_map.push_back(rack_position);
         filament_volume_map.push_back(int(calib_infos[i].nozzle_volume_type));
         rack_nozzles.emplace(std::make_pair(extruder_idx, rack_position), &calib_infos[i]);
@@ -1055,11 +1073,6 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
 
     for (const auto& opt : config_pattern.floats_pairs) { print_config.set_key_value(opt.first, new ConfigOptionFloatsNullable(opt.second)); }
 
-    std::vector<CalibInfo> sorted_calib_infos = calib_infos;
-    std::sort(sorted_calib_infos.begin(), sorted_calib_infos.end(), [](const CalibInfo &left_item, const CalibInfo &right_item) {
-        return left_item.index < right_item.index;
-    });
-
     for (const CalibInfo &calib_info : calib_infos) {
         int   index      = get_index_for_extruder_parameter(print_config, "outer_wall_speed", calib_info.extruder_id, calib_info.extruder_type, calib_info.nozzle_volume_type);
         float wall_speed = CalibPressureAdvance::find_optimal_PA_speed(full_config, print_config.get_abs_value("line_width"), print_config.get_abs_value("layer_height"),
@@ -1086,9 +1099,9 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
     print_config.option<ConfigOptionBool>("enable_prime_tower")->value = false;
     print_config.option<ConfigOptionBool>("enable_wrapping_detection")->value = false;
 
-    auto get_new_filament_id = [&sorted_calib_infos](int index) -> int {
-        for (size_t i = 0; i < sorted_calib_infos.size(); ++i) {
-            if (index == sorted_calib_infos[i].index) {
+    auto get_new_filament_id = [&calib_infos](int index) -> int {
+        for (size_t i = 0; i < calib_infos.size(); ++i) {
+            if (index == calib_infos[i].index) {
                 return (int) (i + 1); // 1 base filament_id
             }
         }
@@ -1140,15 +1153,15 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
     std::transform(filament_maps.begin(), filament_maps.end(), filament_maps.begin(), [](int value) { return value + 1; });
 
     std::vector<std::string> &filament_colors = full_config.option<ConfigOptionStrings>("filament_colour")->values;
-    filament_colors.resize(sorted_calib_infos.size(), "#000000");
+    filament_colors.resize(calib_infos.size(), "#000000");
     // construct_full_config() fills filament_ids for one filament only; start G-code that indexes it
     // (A2L, H3C) fails on a run with several filaments.
     std::vector<std::string> &filament_ids = full_config.option<ConfigOptionStrings>("filament_ids", true)->values;
-    filament_ids.resize(sorted_calib_infos.size());
-    for (size_t i = 0; i < sorted_calib_infos.size(); ++i) {
-        filament_colors[i] = sorted_calib_infos[i].filament_color;
-        if (sorted_calib_infos[i].filament_prest)
-            filament_ids[i] = sorted_calib_infos[i].filament_prest->filament_id;
+    filament_ids.resize(calib_infos.size());
+    for (size_t i = 0; i < calib_infos.size(); ++i) {
+        filament_colors[i] = calib_infos[i].filament_color;
+        if (calib_infos[i].filament_prest)
+            filament_ids[i] = calib_infos[i].filament_prest->filament_id;
     }
 
     // Add flush volume matrix
@@ -1175,8 +1188,13 @@ void CalibUtils::set_for_auto_pa_model_and_config(const std::vector<CalibInfo> &
     set_flush_volumes_matrix(config_matrix, flush_matrix_vec, -1, extruder_count);
 }
 
-bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &calib_infos, wxString &error_message)
+bool CalibUtils::calib_generic_auto_pa_cali(const std::vector<CalibInfo> &selected_calib_infos, wxString &error_message)
 {
+    // One order for everything built from the filaments (presets, colors, IDs, the hotend and AMS maps):
+    // the template objects', as Bambu Studio does. Filament n prints object n's line.
+    std::vector<CalibInfo> calib_infos = selected_calib_infos;
+    std::sort(calib_infos.begin(), calib_infos.end(), [](const CalibInfo &left, const CalibInfo &right) { return left.index < right.index; });
+
     DeviceManager *dev = Slic3r::GUI::wxGetApp().getDeviceManager();
     if (!dev) {
         error_message = _L("Need select printer");
@@ -1780,7 +1798,7 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
             return false;
         }
 
-        if (NozzleVolumeType(nozzle_volume_type - 1) != cali_info.nozzle_volume_type) {
+        if (DevNozzle::ToNozzleVolumeType(nozzle_volume_type) != cali_info.nozzle_volume_type) {
             if (is_multi_extruder)
                 error_message = wxString::Format(_L("The currently selected nozzle type of %s extruder does not match the actual printer nozzle type.\n"
                                                 "Please click the Sync button above and restart the calibration."), name);

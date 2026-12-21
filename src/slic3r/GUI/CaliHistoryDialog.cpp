@@ -367,13 +367,13 @@ void HistoryWindow::enbale_action_buttons(bool enable) {
     }
 }
 
-// A nozzle rack: the H2C's, or a direct-connected one (H3C), which the printer does not flag as supported.
+// A nozzle rack the printer reports support for (feature bit 60): the H2C's and the H3C's.
 static bool has_nozzle_rack(const MachineObject* obj)
 {
     if (!obj || !obj->GetNozzleSystem())
         return false;
     auto rack = obj->GetNozzleSystem()->GetNozzleRack();
-    return rack && (rack->IsSupported() || rack->IsDirectConnectedRack());
+    return rack && rack->IsSupported();
 }
 
 // The main extruder can carry a nozzle rack (H2C, H3C); the Nozzle-ID column only shows for it.
@@ -867,7 +867,7 @@ NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const
             for (int addr = 0; addr < rack->GetTotalRackNozzleCount(); ++addr) {
                 const auto nozzle = curr_obj->GetNozzleSystem()->GetNozzleByAddrId(addr);
                 if (nozzle && nozzle->IsNormal())
-                    m_comboBox_nozzle_id->Append(wxString::Format("%d", addr + 1), wxNullBitmap, new int{0x10 | addr});
+                    m_comboBox_nozzle_id->Append(wxString::Format("%d", addr + 1), wxNullBitmap, new int{RACK_NOZZLE_POS_BASE | addr});
             }
         } else {
             auto main_extder = curr_obj->GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);

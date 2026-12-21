@@ -742,4 +742,28 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
     return std::nullopt;
 }
+
+std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+{
+    if (!m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
+    const int nozzle_count = m_nozzle_rack->GetTotalRackNozzleCount();
+
+    // an external spool belongs to its own hotend (255 - addr), whichever slot feeds that hotend now
+    if (m_owner && m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) {
+        const int addr = 255 - slot.first;
+        if (addr >= 0 && addr < nozzle_count && GetNozzleByAddrId(addr)) { return addr; }
+        return std::nullopt;
+    }
+
+    for (int addr = 0; addr < nozzle_count; ++addr) {
+        const auto nozzle = GetNozzleByAddrId(addr);
+        if (nozzle && GetBindAmsSlot(*nozzle) == slot) { return addr; }
+    }
+    // an AMS plugged into one hotend's inlet feeds every slot of it to that hotend
+    for (int addr = 0; addr < nozzle_count; ++addr) {
+        const auto nozzle = GetNozzleByAddrId(addr);
+        if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
+    }
+    return std::nullopt;
+}
 };
