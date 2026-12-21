@@ -16,7 +16,10 @@ struct Machine
     bool is_bambu() const { return family == MachineFamily::Bambu; }
 
     // Whether the slicer groups the filaments onto the printer's nozzles, so that filament_map says which
-    // tool prints each filament.
+    // tool prints each filament. It reads the Bambu family because only Bambu's multi-nozzle printers need
+    // it: filament_map_assigns_tools() already covers a nozzle rack and a printer that takes a
+    // filament_mapping. When another printer needs it, it becomes a printer profile setting, as other
+    // fixed hardware facts are, and stops depending on the vendor.
     bool groups_filaments_onto_nozzles() const { return is_bambu(); }
 
     bool operator==(const Machine &rhs) const { return family == rhs.family; }
