@@ -82,6 +82,9 @@
 #include "slic3r/GUI/Operations/PluginOps.hpp"
 #include "slic3r/GUI/Operations/PreferenceOps.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include <optional>
 #include "slic3r/GUI/UserNotification.hpp"
 #include <map>
@@ -5485,13 +5488,28 @@ void GUI_App::load_gcode(wxWindow* parent, wxString& input_file) const
         input_file = dialog.GetPath();
 }
 
-wxString GUI_App::transition_tridid(int trid_id) const
+wxString GUI_App::transition_tridid(int trid_id, const MachineObject* obj) const
 {
-    if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
-    {
-        assert(0);
-        return _L("Ext");
+    // On a direct-connected rack, rack AMS slot i and external spool 255 - i feed the hotend at position i.
+    // Label them by that position, counted from 1, as Bambu Studio does; other AMS units keep their labels.
+    const auto rack = obj ? obj->GetNozzleSystem()->GetNozzleRack() : nullptr;
+    if (rack && rack->IsDirectConnectedRack()) {
+        const int ext_pos = VIRTUAL_TRAY_MAIN_ID - trid_id;
+        if (ext_pos >= 0 && ext_pos < rack->GetTotalRackNozzleCount())
+            // TRN Label of the external spool that feeds the rack hotend with this number, e.g. "3-Ext".
+            return wxString::Format(_L("%d-Ext"), ext_pos + 1);
+
+        const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
+        const auto tray     = tray_map.find(trid_id);
+        if (tray != tray_map.end()) {
+            const DevAms* ams = obj->GetFilaSystem()->GetAmsById(std::to_string(tray->second.first));
+            if (ams && ams->IsRackAms())
+                return wxString::Format("%d", tray->second.second + 1);
+        }
     }
+
+    if (trid_id == VIRTUAL_TRAY_MAIN_ID || trid_id == VIRTUAL_TRAY_DEPUTY_ID)
+        return _L("Ext");
 
     wxString maping_dict[] = { "A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z" };
 

@@ -305,7 +305,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         }
 
         ams_mapping_item_container->Show();
-        add_ams_mapping(tray_datas, obj->GetFilaSystem()->IsDetectRemainEnabled(), ams_mapping_item_container, sizer_mapping_list);
+        add_ams_mapping(tray_datas, obj->GetFilaSystem()->IsDetectRemainEnabled(), ams_mapping_item_container, sizer_mapping_list, obj);
         m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
         m_amsmapping_container_list.push_back(ams_mapping_item_container);
 
@@ -341,7 +341,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
             if (td_opt.has_value()) { tray_datas.push_back(td_opt.value()); }
         }
 
-        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+        add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
         m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
         m_amsmapping_container_list.push_back(ams_mapping_item_container);
         right_four_slot_containers.push_back(ams_mapping_item_container);
@@ -369,7 +369,7 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
 
             std::vector<TrayData>  tray_datas;
             tray_datas.push_back(td_opt.value());
-            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, obj);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(ams_mapping_item_container);
             right_one_slot_containers.push_back(ams_mapping_item_container);
@@ -605,7 +605,8 @@ void AmsMapingPopup::update_items_check_state(const std::vector<FilamentInfo>& a
 void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                                      bool remain_detect_flag,
                                      wxWindow* container,
-                                     wxBoxSizer* sizer)
+                                     wxBoxSizer* sizer,
+                                     MachineObject* obj)
 {
     sizer->Add(0, 0, 0, wxLEFT, FromDIP(6));
 
@@ -622,7 +623,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
             && (tray_data[i].id == VIRTUAL_TRAY_MAIN_ID || tray_data[i].id == VIRTUAL_TRAY_DEPUTY_ID)) {
             m_mapping_item->set_tray_index(tray_data[i].id == VIRTUAL_TRAY_MAIN_ID ? _L("Ext-R") : _L("Ext-L"));
         } else {
-            m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id));
+            m_mapping_item->set_tray_index(wxGetApp().transition_tridid(tray_data[i].id, obj));
         }
 
         m_mapping_item->SetSize(wxSize(FromDIP(48), FromDIP(60)));

@@ -1126,6 +1126,9 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
         return;
     }
 
+    // The printer labels a direct-connected rack's slots and external spools by hotend.
+    DeviceManager* dev       = wxGetApp().getDeviceManager();
+    MachineObject* label_obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 
@@ -1139,11 +1142,8 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID)
-                {
-                    ams_id = _L("Ext");
-                }else if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id);
+                if (f->tray_id >= 0) {
+                    ams_id = wxGetApp().transition_tridid(f->tray_id, label_obj);
                 } else {
                     ams_id = "-";
                 }
@@ -4624,18 +4624,20 @@ static wxString _check_kval_not_default(const MachineObject* obj, const std::vec
 {
     if (!obj) { return wxEmptyString;}
 
+    // A direct-connected rack has one extruder; transition_tridid labels its external spools by hotend.
+    const bool rack_labels = obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
     wxString ams_names;
     for (const auto& info : mapping_result) {
         if (!obj->contains_tray(info.ams_id, std::to_string(info.tray_id))) { continue; }
         if (obj->get_tray(info.ams_id, std::to_string(info.tray_id)).cali_idx == -1) { continue; } /*-1 means default*/
 
         wxString ams_name;
-        if (info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
+        if (!rack_labels && info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
             ams_name = _L("Right-Ext");
-        } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
+        } else if (!rack_labels && info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             ams_name = _L("Left-Ext");
         } else {
-            ams_name = wxGetApp().transition_tridid(info.tray_id);
+            ams_name = wxGetApp().transition_tridid(info.tray_id, obj);
         }
 
         if (!ams_names.empty()) { ams_names += ", ";}
