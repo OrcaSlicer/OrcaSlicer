@@ -38,6 +38,7 @@
 #include "PrintConfig.hpp"
 #include "Surface.hpp"
 #include "libslic3r/libslic3r.h"
+#include "MaterialType.hpp"
 
 #include <boost/algorithm/string/predicate.hpp>
 #include "libslic3r/Config.hpp"
@@ -2429,6 +2430,27 @@ int WipeTower2::first_toolchange_to_nonsoluble_nonsupport(
                 return idx;
         }
         return -1;
+    }
+
+    // Auto mode: finish with the print's most used filament type, or one that bonds with it, so the tower
+    // structure never mixes incompatible materials.
+    if (!m_most_used_filament_type.empty()) {
+        // Rank a filament: 2 = the most used type, 1 = a compatible (bonding) type, 0 = otherwise.
+        auto rank = [&](int tool) -> int {
+            const FilamentParameters &f = m_filpar[tool];
+            if (f.is_soluble || f.is_support) return -1;
+            if (f.material == m_most_used_filament_type) return 2;
+            return MaterialType::bonds(f.material, m_most_used_filament_type) ? 1 : 0;
+        };
+        // As below, a filament changed to finishes the layer, and the one loaded at its start only when it
+        // suits the tower better than all of them.
+        int best_rank = 0, best_idx = 0;
+        for (size_t idx = 0; idx < tool_changes.size(); ++idx)
+            if (int r = rank(tool_changes[idx].new_tool); r > best_rank) {
+                best_rank = r;
+                best_idx  = int(idx);
+            }
+        return rank(tool_changes.front().old_tool) > best_rank ? -1 : best_idx;
     }
 
     auto is_wall_filament = [this](size_t tool) {

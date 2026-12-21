@@ -3409,3 +3409,22 @@ TEST_CASE("Filament order follows the flush volumes when the firmware purges", "
     const double filament_area = 0.25 * PI * diameter * diameter;
     CHECK_THAT(flush_length, Catch::Matchers::WithinAbs(changes * cycle_flush / filament_area, 1e-3 * changes));
 }
+
+// Ironing runs over the surface below it, so by default it must stay on that surface's filament. Given its
+// own filament it moves there instead, and that filament has to reach tool ordering or the pass is dropped.
+TEST_CASE("Ironing prints with its own filament when one is assigned", "[MultiFilament]")
+{
+    const int ironing_filament = GENERATE(0, 2); // 0 = Default (follow the top surface)
+    DYNAMIC_SECTION("ironing_filament " << ironing_filament) {
+        const std::string gcode = slice({ cube(20) },
+            multifilament_config(2, {
+                { "ironing_type",            "top" },
+                { "ironing_filament",        ironing_filament },
+                { "top_surface_filament_id", 1 },
+                { "skirt_loops",             0 },
+                { "brim_type",               "no_brim" },
+            }));
+        const std::set<int> expected{ (ironing_filament > 0 ? ironing_filament : 1) - 1 };
+        CHECK(tools_for_role(gcode, "ironing") == expected);
+    }
+}
