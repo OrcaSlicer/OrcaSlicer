@@ -1,28 +1,29 @@
 # Calibration system
 
-The calibration registry identifies Orca's built-in calibrations by stable
-namespaced identifiers and providers, separately from their translated names.
-It holds desktop calibration descriptors and the printer-connected pressure
-advance and flow-rate pages. Entries can also be registered and removed at
-runtime: Python plugin calibrations enter the registry as they load and leave
-it as they unload or are disabled, so one list feeds the Calibration menu and
-automation. Duplicate identifiers are rejected.
+The calibration registry identifies calibrations by stable namespaced
+identifiers and providers, independently of their translated names.
+`CalibrationBuiltins` registers nine desktop project calibrations, two
+printer-connected wizard pages and two device dialogs. Runtime providers use
+the same registry and workflow interfaces. Entries can also be registered and
+removed at runtime: Python plugin calibrations enter the registry as they load
+and leave it as they unload or are disabled, so one list feeds the Calibration
+menu and automation.
+
+Each registration carries exactly one workflow: `ProjectCalibration`,
+`PrinterCalibration` or `DeviceCalibration`. All three extend the common
+`Slic3r::GUI::Calibration` identity interface. The host determines where and
+how a workflow is presented. Duplicate identifiers are rejected.
 
 ## Registration and change notification
 
-`CalibrationRegistry` owns its entries and all of their metadata. Registration
-copies the descriptor and its strings, so a caller can release the strings it
-built the entry from. The metadata also says whether a label is a translation
-key or literal provider text, and which menu group the entry belongs to.
-Registration order is menu order for desktop entries and panel order for hosted
-pages. The registry holds each entry through a shared
-handle and returns handles from `find()`, `entries()` and `hosted_pages()`; a
-caller that retains a handle keeps the entry and its `Calibration` object alive
-after the entry is removed. Removal only drops the registry's handle, and later lookups
-fail. A calibration dispatch holds its own shared `Calibration` for the whole
-call, so a nested event loop may remove the entry without destroying the object
-whose method is running. `entries()` returns a snapshot, so a caller iterating
-it is safe from reentrant changes.
+`CalibrationRegistry` owns its entries and their metadata, including whether
+labels are translation keys or literal provider text. Registration order
+determines desktop menu order and hosted page order. `find()` returns a
+shared registration handle; `entries()`, `hosted_pages()` and
+`device_dialogs()` return ordered snapshots of handles. Removing an entry
+prevents subsequent lookups from finding it without invalidating retained
+handles. Registering the same identifier again creates a distinct
+registration. A snapshot remains valid across reentrant registry changes.
 
 `subscribe()` returns a move-only `CalibrationSubscription` that unsubscribes
 when destroyed. The registry calls the callback after each successful add or
@@ -40,28 +41,31 @@ way.
 
 ## Desktop calibrations
 
-`Slic3r::GUI::Calibration` provides a shared interface for a desktop
-calibration's identity, modes, defaults, parameter checks, preparation and UI
-activation. Each built-in is a concrete `Calibration` class that owns its
-preparation logic and selects its dialog. A small built-in base supplies the
-shared identity, mode lookup, library defaults and cached or fresh dialog
-lifetime. The registry associates each calibration with its menu metadata.
-Cached dialogs are associated with a particular registration, not just its ID,
-so removing and registering that ID again cannot reuse the old dialog. Removed
-registrations' hidden dialogs are destroyed on the deferred registry refresh;
-an open modal dialog is retired after its dispatch returns.
+`ProjectCalibration` provides supported modes, defaults, parameter checks,
+preparation and UI activation. Each built-in owns its preparation logic and
+selects its dialog. A shared built-in base supplies identity, mode matching,
+library defaults and dialog lifetime management.
 
-The Calibration menu and automation resolve registered calibrations through
-the same interface. Dialogs retain their own input validation and use
-`Calib_Params` to pass settings to the selected calibration. Preparation
-replaces the project with the test, including its prompts and preset changes,
-and sets calibration parameters on the active plate's print for the
-background slicing process. `Plater` keeps only the narrow shared operations
-the built-ins need, such as filament selection, horizontal cutting and
-pressure-advance pattern G-code regeneration; the flow-rate calibration state
-lives on the plater and is cleared with the rest of the calibration state.
-The library's defaults and `check_calib_params()` remain the fallback when no
-registered calibration claims a mode.
+The Calibration menu, native commands and automation use the registered
+project workflows. A dialog retains its selected registration for defaults,
+validation and preparation. `CalibMode` identifies the test performed, not
+the registration that owns the invocation. Multiple providers may support
+the same mode without redirecting an open dialog, even when its registration
+is removed or replaced.
+
+Temperature, max flowrate, pressure advance, flow ratio, retraction and VFA
+reuse cached dialogs. Cornering and the two input shaping tests create fresh
+dialogs. Cached dialogs belong to a particular registration, not just its
+identifier. Removed registrations' hidden dialogs are retired on the deferred
+registry refresh; an open modal dialog is retired after dispatch returns.
+
+Dialogs retain their input handling and pass settings through `Calib_Params`.
+Preparation replaces the project with the test, including its prompts and
+preset changes, and sets calibration parameters on the active plate's print
+for background slicing. `Plater` supplies shared operations such as filament
+selection, horizontal cutting and pressure-advance pattern G-code
+regeneration. Flow-rate calibration state lives on the plater and is cleared
+with the rest of the calibration state.
 
 Calibration geometry, settings and print-time behavior remain in their
 existing implementations. `Calib_Params` and `CalibMode` carry runtime
@@ -71,39 +75,80 @@ Assets live under `resources/calib/`.
 ## Printer-connected workflows
 
 Printer-connected pressure advance and flow-rate calibrations have separate
-registry entries from their desktop counterparts. Their sessions activate the
-hosted wizard pages, which retain their printer selection, polling, job,
-result and preset workflows. Communication stays behind the printer-agent
-boundary.
+registry entries from their desktop counterparts. `PrinterCalibration` extends
+the common identity interface with a factory for a hosted `CalibrationWizard`.
+The wizard retains its printer selection, polling, job, result and preset
+workflows. Communication stays behind the printer-agent boundary.
 
-CalibrationPanel reads the hosted entries when it is built and maps each one to
-the wizard page it hosts. Changing the set of hosted pages at runtime is not a
-supported path yet.
+CalibrationPanel reads the hosted entries when it is built and creates each
+wizard page through its registered workflow, using the registered panel label.
+It subscribes to registry changes and reconciles hosted pages after the initial
+staged build, without rebuilding surviving wizards. It matches pages by their
+registration handles, so removing and re-registering the same ID creates a new
+page. Removed pages are detached and retained until the panel is destroyed.
+To add a hosted calibration, implement `PrinterCalibration` and its wizard,
+then register the calibration and panel label. The panel does not require a
+new page count or a calibration-specific construction switch. A wizard that
+sends a calibration print passes its `job_target_id()` in `CalibInfo`, so
+completion and errors return to the originating wizard even if tabs change.
+
+## Device dialogs
+
+`DeviceCalibration` provides dialog construction, machine updates and
+presentation. `device_dialogs()` enumerates registered device workflows.
+`StatusPanel` routes its existing hardware calibration button and AMS
+extrusion-calibration event through `activate_calibration_session()` using
+their fixed registration identifiers and the shared `activate_device`
+callback. It maintains independent cached dialogs for those actions.
+Device registration does not create a control, a Calibration menu item or
+a hosted wizard page.
+
+The device Calibration button activates the hardware calibration workflow.
+Its `CalibrationDialog` presents the printer's supported calibration steps
+as options of one workflow and monitors their progress. Machine commands
+remain behind the printer-agent boundary.
+
+The AMS extrusion-calibration event handler activates the dynamic flow
+workflow. `StatusPanel` supplies the selected AMS, tray, filament identity
+and popup position. `ExtrusionCalibration::Popup()` initializes the
+filament choices and calibration steps before displaying the dialog.
+Periodic machine updates refresh progress without repeating that
+initialization.
+
+Each cached window is associated with its originating registration.
+`StatusPanel` holds a weak window reference and routes updates through the
+retained provider. Removing a registration does not redirect an active
+dialog to its replacement. Obsolete windows are retired outside their
+active modal dispatch, and a window retains its registration through
+deferred wxWidgets destruction.
 
 ## Extension boundary
 
-The registry accepts runtime registrations and removals and stores only a
-descriptor and the `Calibration` interface it activates; the object and its
+Runtime providers register and remove entries through the same registry as
+the built-ins. They implement the workflow interface appropriate to their
+host and may supply their own UI. The registry provides discovery and
+dispatch, not a separate plugin workflow or plugin loader. The object and its
 lifetime remain its owner's responsibility. Registry removal does not wait for
-active dispatches or deferred window destruction, so providers must keep any
-required code and resources available until those operations and any
-provider-owned dialogs have finished destruction, including wxWidgets deferred
-deletion. A shared entry or `Calibration` object does not by itself keep a
+active dispatches, background work or deferred window destruction, so providers
+must keep any required code and resources available until those operations and
+any provider-owned dialogs have finished destruction, including wxWidgets
+deferred deletion. A shared entry or workflow object does not by itself keep a
 provider's code loaded. A modal dialog must not be destroyed while its event
 handlers or modal dispatch are active.
 
 Plugins reach the registry through
 `PluginCalibrationBridge`. For each enabled `CalibrationPluginCapability` it
-registers a descriptor and an identity-resolving `Calibration` adapter. The
-adapter stores only the plugin key and capability name and resolves the live
-capability through `PluginManager` on every call, so the registry never owns the
-Python object. Plugin and capability load, unload, enable and disable
+registers a descriptor and an identity-resolving `ProjectCalibration` adapter.
+The adapter stores only the plugin key and capability name and resolves the
+live capability through `PluginManager` on every call, so the registry never
+owns the Python object. Plugin and capability load, unload, enable and disable
 notifications reconcile the plugin's entries, and the same reconciliation runs
 once at startup for capabilities that were already loaded. The registry's
 change subscription rebuilds the Calibration menu, so the menu and automation
 have no separate discovery path. A plugin capability and its lifetime remain
-the PluginManager's responsibility. The calibration guide remains an external
-link outside the registry.
+the PluginManager's responsibility; the registry itself does not provide plugin
+unload synchronization. An active preparation prevents its capability from
+being disabled or its plugin from being unloaded.
 
 Python plugins supply defaults, parameter validation, preparation and HTML
 content. The host owns the wxWidgets dialog and passes submitted parameters to
@@ -112,8 +157,7 @@ Python; a scoped calibration host exposes existing `Plater` operations and
 project and model preparation. Those operations run on the UI thread and retain
 the host's project replacement and import checks. Plugin preparation runs on a
 worker; the scoped host is usable only from that preparation thread and becomes
-invalid afterward. An active preparation prevents its capability from being
-disabled or its plugin from being unloaded.
+invalid afterward.
 
 Preparation does not require a calibration-specific slicing or print-time hook.
 A plugin may independently provide other capabilities, such as a slicing
@@ -121,3 +165,5 @@ pipeline capability, when those are needed.
 
 See [Calibration plugins](calibration-plugins.md) for the plugin capability,
 host dialog, preparation and lifecycle boundaries.
+
+The calibration guide remains an external link outside the registry.

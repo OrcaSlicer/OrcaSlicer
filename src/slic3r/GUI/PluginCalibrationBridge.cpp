@@ -59,11 +59,11 @@ std::shared_ptr<CalibrationPluginCapability> find_plugin_calibration(const std::
     return {};
 }
 
-// The Calibration a plugin registry entry holds. It stores only the plugin key and capability name:
-// every call resolves the enabled capability again through PluginManager, so the registry never keeps
-// a Python capability alive across an unload. The capability's own Python hooks acquire the GIL and
-// hold a capability reference for the call.
-class PluginCalibrationAdapter final : public Calibration
+// The ProjectCalibration a plugin registry entry holds. It stores only the plugin key and capability
+// name: every call resolves the enabled capability again through PluginManager, so the registry never
+// keeps a Python capability alive across an unload. The capability's own Python hooks acquire the GIL
+// and hold a capability reference for the call.
+class PluginCalibrationAdapter final : public ProjectCalibration
 {
 public:
     PluginCalibrationAdapter(std::string plugin_key, std::string capability_name)
@@ -105,10 +105,10 @@ public:
         return CalibrationPrepareOutcome::Failed;
     }
 
-    bool open_ui(wxWindow* parent, Plater* plater, CalibrationSessionLifetime lifetime,
+    bool open_ui(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry,
                  wxWeakRef<wxDialog>* cached_dialog) const override
     {
-        (void) lifetime;
+        (void) entry;
         (void) cached_dialog;
         if (plater == nullptr)
             return false;

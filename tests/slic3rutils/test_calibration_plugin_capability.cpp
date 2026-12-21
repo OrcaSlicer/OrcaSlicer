@@ -547,7 +547,7 @@ TEST_CASE("Plugin calibrations enter and leave the shared calibration registry w
     CHECK_FALSE(entry->translate_metadata);
     CHECK(entry->menu_group == "plugin");
     REQUIRE(entry->calibration != nullptr);
-    CHECK_FALSE(entry->calibration->open_ui(nullptr, nullptr, GUI::CalibrationSessionLifetime::Fresh, nullptr));
+    CHECK_FALSE(entry->calibration->open_ui(nullptr, nullptr, entry, nullptr));
 
     // The registry holds the identity-resolving adapter, never the Python capability object.
     CHECK(dynamic_cast<const CalibrationPluginCapability*>(entry->calibration.get()) == nullptr);

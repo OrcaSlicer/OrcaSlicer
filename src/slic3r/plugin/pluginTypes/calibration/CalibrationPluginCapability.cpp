@@ -330,7 +330,7 @@ bool CalibrationHost::run_builtin(const Calib_Params& params, CalibMode mode)
             error = "The calibration preparation has ended.";
             return;
         }
-        const std::shared_ptr<const GUI::Calibration> calibration = GUI::find_calibration(mode);
+        const std::shared_ptr<const GUI::ProjectCalibration> calibration = GUI::find_calibration(mode);
         if (!calibration) {
             error = _u8L("The selected calibration mode has no preparation operation.");
             return;
@@ -568,10 +568,10 @@ GUI::CalibrationPrepareOutcome CalibrationPluginCapability::prepare_with_context
 
 bool CalibrationPluginCapability::open_ui(wxWindow* parent,
                                           GUI::Plater* plater,
-                                          GUI::CalibrationSessionLifetime lifetime,
+                                          const GUI::CalibrationEntryHandle& entry,
                                           wxWeakRef<wxDialog>* cached_dialog) const
 {
-    (void) lifetime;
+    (void) entry;
     (void) cached_dialog;
     if (plater == nullptr || !wxIsMainThread())
         return false;

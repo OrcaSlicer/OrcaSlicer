@@ -1024,6 +1024,43 @@ TEST_CASE("Listing local bundles returns only ids that reload accepts", "[Preset
     CHECK(bundle.prints.find_preset(std::string(PRESET_LOCAL_DIR) + "/valid-b/Listed Print", false, true) != nullptr);
 }
 
+TEST_CASE("A printer's default bed type comes from that printer and not the selected one", "[Preset][Bundle][Regression]")
+{
+    // get_default_bed_type() falls back to the printer's model id when the preset declares no
+    // default_bed_type. Reading that id off the *edited* preset answers for whichever printer
+    // happens to be selected, which is not the one being asked about: the CLI loads a printer
+    // without selecting it, so it would inherit the bed type of whatever a GUI session left behind.
+    PresetBundle bundle;
+    auto &vendor = bundle.vendors["Acme"];
+    vendor.id = vendor.name = "Acme";
+    vendor.models.emplace_back();
+    vendor.models.back().name     = "Bambu-like Printer";
+    vendor.models.back().model_id = "BL-P001";   // one of the ids the fallback maps to btPC
+    vendor.models.emplace_back();
+    vendor.models.back().name     = "Acme Printer";
+    vendor.models.back().model_id = "ACME-X";    // no special case, so it falls through to btPEI
+
+    for (const char *model : { "Bambu-like Printer", "Acme Printer" }) {
+        Preset &printer = add_inmemory_preset(bundle.printers, std::string(model) + " 0.4");
+        printer.is_system = true;
+        printer.vendor    = &vendor;
+        printer.config.option<ConfigOptionString>("printer_model", true)->value = model;
+        printer.config.option<ConfigOptionString>("default_bed_type", true)->value.clear();
+    }
+
+    // Ask each printer while the *other* one is selected, so a reply that followed the selection
+    // would be visibly wrong both ways round.
+    const bool select_bambu = GENERATE(false, true);
+    bundle.printers.select_preset_by_name(select_bambu ? "Bambu-like Printer 0.4" : "Acme Printer 0.4", true);
+
+    Preset *bambu = bundle.printers.find_preset("Bambu-like Printer 0.4");
+    Preset *acme  = bundle.printers.find_preset("Acme Printer 0.4");
+    REQUIRE(bambu != nullptr);
+    REQUIRE(acme != nullptr);
+    CHECK(bambu->get_default_bed_type(&bundle) == btPC);
+    CHECK(acme->get_default_bed_type(&bundle) == btPEI);
+}
+
 TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundle]")
 {
     PresetBundle bundle;
@@ -1063,6 +1100,129 @@ TEST_CASE("Selected printer uses its default or saved bed type", "[Preset][Bundl
         app_config.set_printer_setting("Test Printer", "curr_bed_type",
                                        std::to_string(static_cast<int>(expected_bed_type)));
         check_bed_type();
+    }
+}
+
+TEST_CASE("Picking a nozzle variant switches a user printer preset to a preset of that variant", "[Preset][Bundle][Regression]")
+{
+    // A user preset read from disk has its name for an alias, one saved in this session has none.
+    const bool   user_alias = GENERATE(true, false);
+    PresetBundle bundle;
+    // A preset without a parent is a system preset, or with `custom` a preset a custom printer is made of. It has
+    // the nozzle its variant names unless `nozzles` gives others.
+    const auto add_printer = [&bundle, user_alias](const std::string& model, const std::string& name, const std::string& variant,
+                                                   const std::string& inherits = {}, bool custom = false,
+                                                   std::vector<double> nozzles = {}) {
+        Preset& printer   = add_inmemory_preset(bundle.printers, name, inherits);
+        printer.is_system = inherits.empty() && !custom;
+        printer.alias     = printer.is_system || user_alias ? name : std::string();
+        printer.config.option<ConfigOptionString>("printer_model")->value   = model;
+        printer.config.option<ConfigOptionString>("printer_variant")->value = variant;
+        if (nozzles.empty() && !variant.empty())
+            nozzles = {std::stod(variant)};
+        if (!nozzles.empty())
+            printer.config.option<ConfigOptionFloats>("nozzle_diameter")->values = nozzles;
+    };
+    for (const char* variant : {"0.4", "0.6", "0.8", "1.0"})
+        add_printer("Test Printer", std::string("Test Printer ") + variant + " nozzle", variant);
+    // A second system preset of a variant, as the presets of a printer's left and right extruder are.
+    add_printer("Test Printer", "Alt Printer 0.6 nozzle", "0.6");
+    add_printer("Test Printer", "Alt Printer 1.0 nozzle", "1.0");
+    add_printer("Test Printer", "Alt Draft", "0.6", "Alt Printer 0.6 nozzle");
+    add_printer("Test Printer", "Alt Wide", "1.0", "Alt Printer 1.0 nozzle");
+    add_printer("Test Printer", "Changed Variant", "0.5", "Test Printer 0.6 nozzle");
+    add_printer("Test Printer", "Custom", "0.4", "Test Printer 0.4 nozzle");
+    add_printer("Test Printer", "Draft 0.4", "0.4", "Test Printer 0.4 nozzle");
+    add_printer("Test Printer", "Draft 0.6", "0.6", "Test Printer 0.6 nozzle");
+    add_printer("Test Printer", "No Variant", "", "Test Printer 0.4 nozzle");
+    // Copies of the 0.4 preset that changed the nozzle and kept its variant: every nozzle, and one of two.
+    add_printer("Test Printer", "Big Nozzle", "0.4", "Test Printer 0.4 nozzle", false, {1.2});
+    add_printer("Test Printer", "Mixed", "0.4", "Test Printer 0.4 nozzle", false, {0.6, 0.4});
+    add_printer("Chain Printer", "Chain Printer 0.4 nozzle", "0.4");
+    add_printer("Chain Printer", "Chain Printer 0.6 nozzle", "0.6");
+    add_printer("Chain Printer", "Mine", "0.4", "Chain Printer 0.4 nozzle");
+    add_printer("Chain Printer", "Tuned", "0.6", "Chain Printer 0.6 nozzle");
+    add_printer("Chain Printer", "Second", "0.6", "Tuned");
+    for (const char* variant : {"0.4", "0.6", "0.8"})
+        add_printer("My Printer", std::string("My Printer ") + variant + " nozzle", variant, {}, true);
+    add_printer("My Printer", "Tweak", "0.4", "My Printer 0.4 nozzle");
+    add_printer("My Printer", "Wide", "0.6", "My Printer 0.6 nozzle");
+    // "0.8 HF nozzle" is not the variant "0.8HF": no name leads from one of these presets to the other.
+    add_printer("HF Printer", "HF Printer 0.4 nozzle", "0.4");
+    add_printer("HF Printer", "HF Printer 0.8 HF nozzle", "0.8HF");
+    add_printer("HF Printer", "AA User", "0.4", "HF Printer 0.4 nozzle");
+    add_printer("HF Printer", "ZZ User", "0.8HF", "HF Printer 0.8 HF nozzle");
+
+    // The preset a pick of the variant switches to from `selected`.
+    const auto similar = [&bundle](const std::string& selected, const std::string& variant) {
+        REQUIRE(bundle.printers.select_preset_by_name(selected, true));
+        REQUIRE(bundle.printers.get_selected_preset_name() == selected);
+        const Preset* preset = bundle.get_printer_preset_of_variant(variant);
+        REQUIRE(preset != nullptr);
+        return preset->name;
+    };
+
+    // A user preset named after its variant has its own counterpart.
+    CHECK(similar("Draft 0.4", "0.6") == "Draft 0.6");
+    CHECK(similar("Draft 0.6", "0.4") == "Draft 0.4");
+    // Otherwise a user preset of the variant is selected, one based on the system preset next to its parent first.
+    CHECK(similar("Custom", "0.6") == "Draft 0.6");
+    CHECK(similar("No Variant", "0.6") == "Draft 0.6");
+    CHECK(similar("Mine", "0.6") == "Second");
+    CHECK(similar("Second", "0.4") == "Mine");
+    CHECK(similar("Custom", "1.0") == "Alt Wide");
+    CHECK(similar("Alt Draft", "0.4") == "Custom");
+    CHECK(similar("Custom", "0.5") == "Changed Variant");
+    // Without a user preset of the variant, the system preset next to its parent is selected.
+    CHECK(similar("Custom", "0.8") == "Test Printer 0.8 nozzle");
+    CHECK(similar("No Variant", "0.8") == "Test Printer 0.8 nozzle");
+    // A system preset switches to a system preset, the one named after it.
+    CHECK(similar("Test Printer 0.4 nozzle", "0.6") == "Test Printer 0.6 nozzle");
+    CHECK(similar("Test Printer 0.4 nozzle", "1.0") == "Test Printer 1.0 nozzle");
+    CHECK(similar("Alt Printer 0.6 nozzle", "1.0") == "Alt Printer 1.0 nozzle");
+    // The preset's own variant is the preset itself.
+    CHECK(similar("Custom", "0.4") == "Custom");
+    CHECK(similar("Test Printer 0.4 nozzle", "0.4") == "Test Printer 0.4 nozzle");
+    // The presets of a custom printer stand for its system presets.
+    CHECK(similar("Tweak", "0.6") == "Wide");
+    CHECK(similar("Tweak", "0.8") == "My Printer 0.8 nozzle");
+    CHECK(similar("My Printer 0.4 nozzle", "0.6") == "My Printer 0.6 nozzle");
+    // Presets not named after their variant are found by the variant alone, each among its kind.
+    CHECK(similar("HF Printer 0.8 HF nozzle", "0.4") == "HF Printer 0.4 nozzle");
+    CHECK(similar("HF Printer 0.4 nozzle", "0.8HF") == "HF Printer 0.8 HF nozzle");
+    CHECK(similar("AA User", "0.8HF") == "ZZ User");
+    CHECK(similar("ZZ User", "0.4") == "AA User");
+    // A user preset that changed its nozzle stands for that nozzle, not for the variant it inherited.
+    const auto variant_of = [&bundle](const std::string& name) {
+        const Preset* preset = bundle.printers.find_preset(name);
+        REQUIRE(preset != nullptr);
+        return PresetBundle::printer_preset_variant(*preset);
+    };
+    CHECK(variant_of("Big Nozzle") == "1.2");
+    CHECK(variant_of("Custom") == "0.4");
+    CHECK(variant_of("ZZ User") == "0.8HF");
+    CHECK(variant_of("No Variant") == "");
+    // Nozzles of several diameters are no variant's, and a system preset has the nozzle it names.
+    CHECK(variant_of("Mixed") == "0.4");
+    Preset system_preset = *bundle.printers.find_preset("Big Nozzle");
+    system_preset.is_system = true;
+    CHECK(PresetBundle::printer_preset_variant(system_preset) == "0.4");
+    // The sidebar asks for the preset with its unsaved changes: a nozzle changed there counts as well.
+    Preset edited = *bundle.printers.find_preset("Custom");
+    edited.config.option<ConfigOptionFloats>("nozzle_diameter")->values = {0.8};
+    CHECK(PresetBundle::printer_preset_variant(edited) == "0.8");
+    // Picking its nozzle keeps the preset, and picking the variant it inherited leaves it for a preset of that
+    // variant. It is the user preset of its nozzle, and not one of the variant: "Alt Draft" above skips it.
+    CHECK(similar("Big Nozzle", "1.2") == "Big Nozzle");
+    CHECK(similar("Big Nozzle", "0.4") == "Custom");
+    CHECK(similar("Big Nozzle", "0.6") == "Draft 0.6");
+    CHECK(similar("Custom", "1.2") == "Big Nozzle");
+    CHECK(similar("Test Printer 0.4 nozzle", "1.2") == "Big Nozzle");
+    // A variant no preset has is left to get_similar_printer_preset(), which the device sync goes by.
+    for (const char* selected : {"Custom", "Draft 0.4", "Test Printer 0.4 nozzle"}) {
+        // `similar` selects the preset: it has to run before the other lookup, which goes by the selection.
+        const std::string picked = similar(selected, "0.3");
+        CHECK(picked == bundle.get_similar_printer_preset({}, "0.3")->name);
     }
 }
 
@@ -9913,6 +10073,22 @@ TEST_CASE("The cloud diff force-emits a disabled override only where the cloud w
     CHECK(key_values.count("filament_ironing_flow") == 0);
 }
 
+// Mixed nozzle sizes: filament_diameter_map is a per-filament project array like filament_colour,
+// so adding and deleting filaments must keep each size with its filament.
+TEST_CASE("Filament nozzle sizes follow their filaments when filaments are added or deleted", "[Preset][Bundle][MultiNozzle]")
+{
+    PresetBundle bundle;
+    bundle.set_num_filaments(3, std::string("#FF0000"));
+    bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map", true)->values = {"0.4", "0.8", "0.6"};
+
+    bundle.update_num_filaments(1);
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values == std::vector<std::string>{"0.4", "0.6"});
+
+    bundle.set_num_filaments(4, std::string("#00FF00"));
+    CHECK(bundle.project_config.option<ConfigOptionStrings>("filament_diameter_map")->values ==
+          std::vector<std::string>{"0.4", "0.6", "", ""});
+}
+
 TEST_CASE("Preset::normalize keeps a filament past the printer's nozzle count", "[Preset]")
 {
     // Five filaments on a four-nozzle printer: a fifth filament_settings_id cut here comes back as a
@@ -10022,4 +10198,119 @@ TEST_CASE("A printer switch keeps a project's filaments and gives an empty one t
             CHECK(colours.size() == c.remembered);
         }
     }
+}
+
+TEST_CASE("A user preset inheriting a sibling in the same directory loads", "[Preset][Bundle][Regression]")
+{
+    // Both name orders: a pass resolves against m_presets while its own presets wait in
+    // presets_loaded, so a sibling parent is invisible within a pass whichever way the
+    // directory is enumerated. Each layout fails on a single-pass loader.
+    const std::string parent_name = GENERATE("AAA Parent", "ZZZ Parent");
+    const std::string child_name  = parent_name == "AAA Parent" ? "ZZZ Child" : "AAA Child";
+
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    const fs::path dir = temp_dir.path() / PRESET_PRINT_NAME;
+    DynamicPrintConfig parent_config(coll.default_preset().config);
+    parent_config.option<ConfigOptionInt>("top_shell_layers", true)->value = 7;
+    parent_config.option<ConfigOptionString>("print_settings_id", true)->value = parent_name;
+    parent_config.option<ConfigOptionString>(BBL_JSON_KEY_INHERITS, true)->value.clear();
+    fs::create_directories(dir);
+    parent_config.save_to_json((dir / (parent_name + ".json")).string(), parent_name, "User", "1.0.0");
+    // States nothing but its parent, so a value it has can only have come from resolving it.
+    write_minimal_child(dir / (child_name + ".json"), child_name, parent_name);
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Disable);
+
+    REQUIRE(coll.find_preset(parent_name) != nullptr);
+    const Preset *child = coll.find_preset(child_name);
+    REQUIRE(child != nullptr);
+    CHECK(child->inherits() == parent_name);
+    REQUIRE(coll.get_preset_parent(*child) != nullptr);
+    CHECK(coll.get_preset_parent(*child)->name == parent_name);
+    // The parent's value reached the child, so the preset was resolved and not merely listed.
+    CHECK(child->config.opt_int("top_shell_layers") == 7);
+}
+
+TEST_CASE("A chain of user presets in one directory resolves to any depth", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    // Written in the worst order for a single pass: every child precedes its parent.
+    const fs::path dir = temp_dir.path() / PRESET_PRINT_NAME;
+    write_print_preset(coll.default_preset().config, dir / "A Grandchild.json", "A Grandchild", "B Child");
+    write_print_preset(coll.default_preset().config, dir / "B Child.json", "B Child", "C Root");
+    write_print_preset(coll.default_preset().config, dir / "C Root.json", "C Root");
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Disable);
+
+    for (const char *name : { "C Root", "B Child", "A Grandchild" })
+        REQUIRE(coll.find_preset(name) != nullptr);
+
+    const Preset *grandchild = coll.find_preset("A Grandchild");
+    REQUIRE(coll.get_preset_parent(*grandchild) != nullptr);
+    CHECK(coll.get_preset_parent(*grandchild)->name == "B Child");
+}
+
+TEST_CASE("A user preset whose parent does not exist is still rejected", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    // Deferring must not turn a genuinely dangling parent into a silent success.
+    write_print_preset(coll.default_preset().config,
+                       temp_dir.path() / PRESET_PRINT_NAME / "Orphan.json", "Orphan", "No Such Parent");
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Disable);
+
+    CHECK(coll.find_preset("Orphan") == nullptr);
+}
+
+TEST_CASE("An orphan beside a chain is reported exactly once", "[Preset][Bundle][Regression]")
+{
+    ScopedTemporaryDir   temp_dir;
+    RenameTestCollection coll;
+
+    // A directory that needs three passes to settle, with an orphan that never resolves. The
+    // orphan is re-offered on every pass, so this is what catches it being counted or its
+    // substitutions reported again each time.
+    const fs::path dir = temp_dir.path() / PRESET_PRINT_NAME;
+    write_print_preset(coll.default_preset().config, dir / "C Root.json", "C Root");
+    write_minimal_child(dir / "B Child.json", "B Child", "C Root");
+    write_minimal_child(dir / "A Grandchild.json", "A Grandchild", "B Child");
+    // Carries a value the parser has to substitute, so its substitutions can be counted too.
+    fs::create_directories(dir);
+    std::ofstream((dir / "Z Orphan.json").string())
+        << R"({"type":"process","name":"Z Orphan","from":"User","version":"1.0.0",)"
+        << R"("inherits":"No Such Parent","ironing_type":"every other layer"})";
+
+    PresetsConfigSubstitutions substitutions;
+    coll.load_presets(temp_dir.path().string(), PRESET_PRINT_NAME, substitutions,
+                      ForwardCompatibilitySubstitutionRule::Enable);
+
+    for (const char *name : { "C Root", "B Child", "A Grandchild" })
+        CHECK(coll.find_preset(name) != nullptr);
+    CHECK(coll.find_preset("Z Orphan") == nullptr);
+
+    // One for the orphan's missing parent, one for the "incorrect keys" that write_print_preset's
+    // print_settings_id puts in a root preset. Counting twice would mean a pass reported again.
+    CHECK(coll.error_count() == 2);
+
+    size_t orphan_reports = 0;
+    size_t orphan_substitutions = 0;
+    for (const PresetConfigSubstitutions &ps : substitutions)
+        if (ps.preset_name == "Z Orphan") {
+            ++orphan_reports;
+            orphan_substitutions += ps.substitutions.size();
+        }
+    CHECK(orphan_reports == 1);
+    CHECK(orphan_substitutions == 1);
 }

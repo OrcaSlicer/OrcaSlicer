@@ -3,14 +3,15 @@
 Calibration plugins contribute desktop calibrations through the Python plugin
 system. A plugin supplies defaults, validation, preparation and HTML content;
 the host owns discovery, the dialog, execution and project operations. The
-plugin capability implements the same `GUI::Calibration` interface as a built-in
-calibration, alongside `PluginCapabilityInterface`.
+plugin capability implements the same `GUI::ProjectCalibration` workflow
+interface as a built-in project calibration, alongside
+`PluginCapabilityInterface`.
 
 ```text
 Python calibration capability
     | pybind11 trampoline
     v
-CalibrationPluginCapability : PluginCapabilityInterface, GUI::Calibration
+CalibrationPluginCapability : PluginCapabilityInterface, GUI::ProjectCalibration
     | prepare(params, host)
     v
 CalibrationHost
@@ -32,9 +33,9 @@ A plugin capability's ID is `plugin:<plugin-key>/<capability-name>`; its
 provider is the plugin key. Renaming either part changes the ID.
 
 `PluginManager` still owns every capability. The registry entry holds only the
-descriptor and a small identity-resolving `Calibration` adapter, never the
-Python capability object. The adapter stores the plugin key and capability name
-and resolves the enabled capability through `PluginManager` on each call. The
+descriptor and a small identity-resolving `ProjectCalibration` adapter, never
+the Python capability object. The adapter stores the plugin key and capability
+name and resolves the enabled capability through `PluginManager` on each call. The
 capability's Python hooks acquire the GIL and hold a capability reference for
 the call, so a registry entry cannot keep an unloaded plugin alive.
 
@@ -127,7 +128,7 @@ On success or cancellation it closes the dialog. Closing the window during a
 run requests cancellation. Concurrent Prepare messages are ignored while a
 run is active. HTML content is limited to 4 MiB.
 
-Plugin dialogs are fresh for each activation; the shared interface's cached
+Plugin dialogs are fresh for each activation; the `ProjectCalibration` cached
 dialog slot is not used for them. The host owns the dialog and copies its HTML,
 label and defaults before showing it. An open dialog does not hold preparation
 admission: the plugin can be disabled or unloaded while the dialog remains

@@ -45,7 +45,10 @@
 #include "WebMediaController.hpp"
 #include "AMSSetting.hpp"
 #include "Calibration.hpp"
+#include "CalibrationRegistry.hpp"
 #include "CalibrationWizardPage.hpp"
+#include <wx/dialog.h>
+#include <wx/weakref.h>
 #include "PrintOptionsDialog.hpp"
 #include "SafetyOptionsDialog.hpp"
 #include "AMSMaterialsSetting.hpp"
@@ -79,6 +82,7 @@ namespace GUI {
 // Previous definitions
 class MessageDialog;
 class wgtDeviceNozzleRack;
+class wgtDeviceRackFilament;
 
 enum CameraRecordingStatus {
     RECORDING_NONE,
@@ -283,6 +287,20 @@ protected:
 
 };
 
+// a small self-drawn badge, ported from Studio's wgtCircleItem
+class RackNozzleBadge : public wxPanel
+{
+public:
+    explicit RackNozzleBadge(wxWindow* parent);
+    void SetInfo(int number, const wxString& text);
+    void Rescale();
+
+private:
+    void     OnPaint(wxPaintEvent& evt);
+    int      m_number = -1;
+    wxString m_text;
+};
+
 class PrintingTaskPanel : public wxPanel
 {
 public:
@@ -317,6 +335,7 @@ private:
     wxStaticText*   m_staticText_progress_left;
     // Orca: show print end time
     wxStaticText * m_staticText_progress_end;
+    wxStaticText*  m_staticText_subtitle{ nullptr }; // subtitle under the design title
     wxStaticText*   m_staticText_layers;
     wxStaticText *  m_has_rated_prompt;
     wxStaticText *  m_request_failed_info;
@@ -363,6 +382,7 @@ public:
     void enable_pause_resume_button(bool enable, std::string type);
     void enable_abort_button(bool enable);
     void update_subtask_name(wxString name);
+    void update_task_subtitle(const wxString& subtitle);
     void update_stage_value(wxString stage, int val);
     void update_stage_value_with_machine(wxString stage, int val, MachineObject* obj = nullptr);
     void on_stage_clicked(wxMouseEvent& event);
@@ -515,6 +535,7 @@ protected:
     StaticBox*      m_fan_panel;
     StaticLine *    m_line_nozzle;
     TempInput*      m_tempCtrl_nozzle;
+    RackNozzleBadge* m_h3c_nozzle_badge{ nullptr }; // active hotend on a direct-connected rack
     int             m_temp_nozzle_timeout{ 0 };
     TempInput*      m_tempCtrl_nozzle_deputy;
     int             m_temp_nozzle_deputy_timeout{ 0 };
@@ -560,6 +581,11 @@ protected:
 
     AMSControl*     m_ams_control;
     StaticBox*      m_ams_control_box;
+    wgtDeviceRackFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
+    bool            m_h3c_direct_rack{ false };
+    wxPanel*        m_h3c_fila_btns{ nullptr };        // Load / Unload row under the Filament view
+    Button*         m_h3c_btn_load{ nullptr };
+    Button*         m_h3c_btn_unload{ nullptr };
     wxStaticBitmap *m_ams_extruder_img;
     wxStaticBitmap* m_bitmap_extruder_img;
 
@@ -667,8 +693,36 @@ class StatusPanel : public StatusBasePanel
 {
 private:
     friend class MonitorPanel;
+    struct DeviceDialogSlot
+    {
+        CalibrationEntryHandle entry;
+        wxWeakRef<wxDialog>    dialog;
+        bool                   dispatching{false};
+        bool                   updating{false};
+    };
+
+    class DeviceDialogGuard
+    {
+    public:
+        DeviceDialogGuard(StatusPanel* owner, bool activation, bool is_extrusion);
+        ~DeviceDialogGuard();
+        StatusPanel* owner() const;
+
+    private:
+        wxWeakRef<wxWindow> panel;
+        bool                activation{false};
+        bool                is_extrusion{false};
+    };
+
     void wire_controls();
     bool load_thumbnail_from_url(const wxString &url, MachineObject *obj);
+    wxDialog* ensure_device_dialog(DeviceDialogSlot& slot, const CalibrationEntryHandle& entry, wxWindow* parent,
+                                   const DeviceDialogGuard& guard);
+    void update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine);
+    bool activate_hardware_calibration(CalibrationEntryHandle entry);
+    bool activate_extrusion_calibration(CalibrationEntryHandle entry);
+    void retire_removed_device_dialogs();
+    void schedule_device_dialog_retirement();
 
 protected:
     std::shared_ptr<SliceInfoPopup> m_slice_info_popup;
@@ -677,10 +731,11 @@ protected:
     std::set<int> rated_model_id;
     AMSSetting *m_ams_setting_dlg{nullptr};
     PrinterPartsDialog*  print_parts_dlg { nullptr };
-    PrintOptionsDialog*  print_options_dlg { nullptr };
-    SafetyOptionsDialog* safety_options_dlg { nullptr };
-    CalibrationDialog*   calibration_dlg {nullptr};
-    AMSMaterialsSetting *m_filament_setting_dlg{nullptr};
+    PrintOptionsDialog*     print_options_dlg { nullptr };
+    SafetyOptionsDialog*    safety_options_dlg { nullptr };
+    DeviceDialogSlot        m_hardware_calibration;
+    CalibrationSubscription m_device_calibration_subscription;
+    AMSMaterialsSetting*    m_filament_setting_dlg{nullptr};
 
     DeviceErrorDialog* m_print_error_dlg = nullptr;
     SecondaryCheckDialog* abort_dlg = nullptr;
@@ -691,8 +746,8 @@ protected:
 
     FanControlPopupNew* m_fan_control_popup{nullptr};
 
-    ExtrusionCalibration *m_extrusion_cali_dlg{nullptr};
-    PartSkipDialog       *m_partskip_dlg{nullptr};
+    DeviceDialogSlot        m_extrusion_calibration;
+    PartSkipDialog*         m_partskip_dlg{nullptr};
 
     wxString     m_request_url;
     bool         m_start_loading_thumbnail = false;
@@ -765,6 +820,13 @@ protected:
     void on_ams_load(SimpleEvent &event);
     void update_load_with_temp();
     void on_ams_load_curr();
+    // the Filament view's picked position drives the same load / unload flow
+    void        h3c_run_with_selection(bool load);
+    void        h3c_update_fila_buttons();
+    void        h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info);
+    std::string m_h3c_sel_ams;
+    std::string m_h3c_sel_can;
+    bool        m_h3c_use_sel{ false };
     void on_ams_load_vams(wxCommandEvent& event);
     void on_ams_switch(SimpleEvent &event);
     void on_ams_unload(SimpleEvent &event);
@@ -864,11 +926,11 @@ public:
     BBLSubTask *   last_subtask{nullptr};
     std::string    last_profile_id;
     std::string    last_task_id;
-    long           last_tray_exist_bits { -1 };
-    long           last_ams_exist_bits { -1 };
-    long           last_tray_is_bbl_bits{ -1 };
-    long           last_read_done_bits{ -1 };
-    long           last_reading_bits { -1 };
+    long long      last_tray_exist_bits { -1 };
+    long long      last_ams_exist_bits { -1 };
+    long long      last_tray_is_bbl_bits{ -1 };
+    long long      last_read_done_bits{ -1 };
+    long long      last_reading_bits { -1 };
     long           last_ams_version { -1 };
     std::optional<int> last_cali_version;
 

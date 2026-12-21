@@ -401,7 +401,9 @@ running an action, so its recent actions are as they were. The system pointer is
   - "the tab is shown": `app_state.tab` reads `home` within 30 s of the click on Home's tab, and then the page's tab
     within 30 s of the click on it.
   - The first `[focused]` line in `widget_list` contains `name=OrcaSceneCanvas`.
-  - Within 30 s of Space, `window_list` shows a web dialog with no title.
+  - Within 30 s of Space, `window_list` shows a web dialog with no title. Under X11 the window manager maps the dial a
+    moment after it opens, and `window_list` waits up to 2 s for that map before it replies, so Escape goes to a dial a
+    person can see. A dial hidden before that map would stay shown to wx while off screen.
   - Within 30 s of Escape sent to the dial's ref, it is gone.
   - Each "within 30 s" is `until()`, which fails its check when the 30 s pass.
 - On a native Wayland display, where an app can neither move the pointer nor read where it is, each focus check
@@ -543,6 +545,110 @@ check below passes.
 
 **Strength:** Strong — row states, progress, the file name, the print flag and the exported steps are checked
 exactly against an independent stub, and each refusal by its code with the uploads and dialogs read back.
+
+## `test_printer_job_error`
+`test_printer_job_error.py` · Python
+
+**Tests:** Ordinary print-job error delivery through the real "Send print job" dialog and its
+PrintJob worker, with a side-loaded permission-free fake printer-agent plugin and no real printer,
+on a fresh private data folder of its own (`launch: own`, started with `checks.launched()`). The
+fake agent supplies connection, version and a full status push through its local transport, then
+its real `start_local_print` call on the PrintJob worker reports `PrintingStageERROR` with code
+`-7033` and marker `fixture-worker-error` and returns `-7033`, so the real PrintJob fails and the
+same capability records `PrintJobFinished` with `source` `print_job`, code `Error` and message
+`failed`. The test checks the failed state, clicks the dialog's real `Check the reason` control and
+reads the on-screen code and marker, then closes the dialog separately and awaits the blocked
+`print_start` job. The fake transport opens no socket, resolves no host and makes no network call.
+
+**Starts from:** A fresh private folder created for this test and passed as `--datadir` to
+`checks.launched()`, never a job's shared folder and never the user's default data folder; a guard
+requires `app_state.config_folder` to equal that folder before any action. It is seeded with
+`Bambu Lab X1 Carbon 0.4 nozzle`, `0.20mm Standard @BBL X1C` and `Bambu PLA Basic @BBL X1C`.
+Before launch the test side-loads the fake printer-agent plugin into
+`orca_plugins`: its `.install_state.json` is enabled, the capability is on, and the test reads that
+file directly to require no `permissions` grants (the plugin declares none). The fake capability's
+`AgentInfo` is id `mcp-job-error-agent`, name `MCP Job Error Agent`, version `1.0.0`. In the
+isolated config `use_printer_agents` is true, the selected printer preset's `printer_agent` is
+`mcp-job-error-agent`, and one fake LAN machine record is scoped to that agent: name
+`MCP Test LAN Printer`, device id `MCPFIXTURE01`, address `192.0.2.1`, printer type `BL-P001`,
+with a fake access code. Its local transport reports connected, answers `get_version` with module `ota`
+version `01.00.00.00`, and sends one full `push_status` (`msg` 0, `printer_type` `BL-P001`, device
+type 1 FDM, `gcode_state` `IDLE`, `sdcard` true) through the local-message callback. Its
+preliminary `start_send_gcode_to_sdcard` check (the `verify_job` upload) returns 0; its
+`start_local_print` runs on the PrintJob worker, not the UI thread, calls
+`update_fn(PrintingStageERROR, -7033, "fixture-worker-error")`, and returns `-7033`. A local cube
+is imported and sliced.
+
+**Leaves:** Nothing outside its own temporary folder: the fake plugin, its install state, conf,
+fake local machine record, sliced project and logs are only there, and `checks.launched()` stops
+the private app on every path out; the folder is deleted after it stops unless `--datadir` names
+it. The user's data folder, stored machines and connections are never read or written. No real
+printer is used, and the fake transport performs no network I/O.
+
+**Decides by:** Exits 1 when a check prints FAIL, when its launch or setup fails, or on an uncaught
+exception. Waits are `until()` for up to 30 s unless the launch takes longer.
+- Folder, plugin and setup: `app_state.config_folder` equals the fresh folder; the
+  `.install_state.json` has no `permissions`; `plugin_list` lists the plugin enabled with status
+  `Activated` (only enabled/status is read from it); no permission prompt is open
+  (`app_state.dialogs`); `preferences_get {keys: ["use_printer_agents"]}` reads true;
+  `settings_get {type: "printer", keys: ["printer_agent"], include_meta: false}` has the item value
+  `mcp-job-error-agent`; `app_state.presets` is the X1 Carbon preset, process and filament written
+  above.
+- On Windows, the test reads the app-saved configuration despite its trailing checksum and verifies the fake LAN machine record.
+- Fake transport readiness: its log records connect, the `get_version` response with module `ota`
+  version `01.00.00.00`, and the full `push_status` (`msg` 0, `printer_type` `BL-P001`, device type
+  1, `gcode_state` `IDLE`, `sdcard` true). Independently, `printer_status` reads `connected` true,
+  `name` `MCP Test LAN Printer`, `model` `Bambu Lab X1 Carbon`, `printer_type` `BL-P001`, `online`
+  true, `state` `IDLE` and `error_code` 0.
+- Slice and dialog: `plate_slice` on plate 0 returns `outcome` `ok`, and `plate_list` independently
+  reads exactly one plate, current, at index 0, with `objects` 1 and `sliced` true. `print_start
+  {plates: 0}` replies `blocked_by_dialog` with its job, and `app_state.dialogs` lists "Send print
+  job". Within 30 s the dialog's `widget_list` lists its Send control enabled; only then does the
+  test click it with `widget_click`.
+- Worker call and job failure: after the click, the fake agent's log shows the `verify_job`
+  preliminary check returned 0 and `start_local_print` ran on a thread other than the UI thread,
+  passed `PrintingStageERROR`, `-7033` and `fixture-worker-error` to `update_fn`, and returned
+  `-7033`. The same capability's lifecycle record holds `PrintJobFinished` with `device_id`
+  `MCPFIXTURE01`, `source` `print_job`, code `Error` and message `failed`. A non-negative result, a
+  missing or UI-thread `start_local_print`, or a missing or different lifecycle record fails; MCP
+  job idleness alone is not treated as the worker finishing.
+- Before the click: the dialog's `widget_list` does not contain `-7033` or `fixture-worker-error`;
+  it lists the real `Check the reason` control and no "Send complete" or success notice.
+- Check the reason: `widget_click` on the real control labelled "Check the reason" inside "Send
+  print job" is accepted; within 30 s the dialog's `widget_list` lists the error panel's `Error
+  code` row with the exact code `-7033` and its extra-info row with the exact marker
+  `fixture-worker-error`. The test injects no UI event and mocks no dialog; an error panel visible
+  before the click, or text appearing without the click, fails.
+- Close and job end: the status bar's Cancel returns to preparation without closing the dialog, so
+  it is not used for teardown. The test closes the dialog separately with
+  `dialog_answer {button: "close", dialog: {title: "Send print job"}}`, checks `app_state.dialogs`
+  becomes empty, and awaits the blocked `print_start` job with `app_wait {for: "job"}` until it
+  ends without error. `checks.launched()` then stops the private app.
+- Isolation: the test's own folder is the only one it writes, the launch guard fails before any app
+  call if `config_folder` is not that folder, and the fake transport's log records only the
+  expected local calls and no network or real printer operation.
+- On macOS, the standalone --selfcheck-safety verifies portable-data exclusion using a realistic app-bundle executable path.
+
+**Not checked:**
+- Real hardware or a physical printer: its connection, status, storage and responses.
+- Transport or network errors (FTP, MQTT, HTTP, timeouts, disconnects, TLS/certificates), the
+  content of the `verify_job` upload, and network behavior outside the fake transport.
+- Calibration jobs and their per-wizard error routing, cancellation while a send or print runs,
+  and any other job stage or error code.
+- The error panel's description text, localization and any other error field: only the code
+  `-7033` and marker `fixture-worker-error` are checked.
+- How the app stops, whether it terminates forcibly or disconnects, and crash-free shutdown:
+  `checks.launched()` stops it on every path and those details are not asserted.
+- General printer-agent correctness beyond the one fake capability path: discovery, binding,
+  cloud operations, commands, camera, filament sync, `start_print`,
+  `start_local_print_with_record`, storage selection, and how a real agent implements them.
+- That the fake plugin's behavior or wording matches any shipped printer agent.
+
+**Strength:** Strong — the real Print dialog, PrintJob worker, error callback, lifecycle event,
+on-screen error code and marker, separate close and blocked `print_start` job end are checked by
+exact values and ordering, with controls that the error panel is hidden before the real
+`Check the reason` click and that the fake agent returns `-7033`; it covers one fake LAN error path
+with no real printer.
 
 ## `test_web_ui`
 `test_web_ui.py` · Python

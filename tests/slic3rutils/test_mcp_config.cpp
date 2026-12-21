@@ -1543,6 +1543,62 @@ TEST_CASE("calibration_generate_test arguments map to the dialog's calibration m
     CHECK_THROWS_AS(calib_args({{"test", "flow_ratio"}, {"method", "tower"}}), ToolFailure);
 }
 
+TEST_CASE("flow_ratio arguments select every method and top surface pattern", "[Mcp]")
+{
+    struct Method
+    {
+        const char* name;
+        bool        is_linear;
+        int         pass;
+    };
+    struct Pattern
+    {
+        const char*    name;
+        InfillPattern  value;
+    };
+    const Method  methods[] = {
+        {"pass1", false, 1},
+        {"pass2", false, 2},
+        {"yolo", true, 1},
+        {"yolo_perfectionist", true, 2},
+    };
+    const Pattern patterns[] = {
+        {"archimedeanchords", ipArchimedeanChords},
+        {"monotonic", ipMonotonic},
+    };
+    const DynamicPrintConfig printer = calib_printer();
+
+    for (const Method& method : methods) {
+        INFO(method.name);
+        for (const Pattern& pattern : patterns) {
+            INFO(pattern.name);
+            const json args = {{"test", "flow_ratio"}, {"method", method.name}, {"top_surface_pattern", pattern.name}};
+            const Calib_Params params = calib_args(args, printer);
+            CHECK(params.mode == CalibMode::Calib_Flow_Rate);
+            CHECK(params.is_linear == method.is_linear);
+            CHECK(params.pass == method.pass);
+            CHECK(params.pattern == pattern.value);
+            CHECK(calib_params_json(args, params, printer) ==
+                  json{{"method", method.name}, {"top_surface_pattern", pattern.name}});
+        }
+        const json args = {{"test", "flow_ratio"}, {"method", method.name}};
+        const Calib_Params params = calib_args(args, printer);
+        CHECK(params.is_linear == method.is_linear);
+        CHECK(params.pass == method.pass);
+        CHECK(params.pattern == ipArchimedeanChords);
+        CHECK(calib_params_json(args, params, printer) ==
+              json{{"method", method.name}, {"top_surface_pattern", "archimedeanchords"}});
+    }
+
+    const json omitted_args = {{"test", "flow_ratio"}};
+    const Calib_Params omitted = calib_args(omitted_args, printer);
+    CHECK(omitted.is_linear);
+    CHECK(omitted.pass == 1);
+    CHECK(omitted.pattern == ipArchimedeanChords);
+    CHECK(calib_params_json(omitted_args, omitted, printer) ==
+          json{{"method", "yolo"}, {"top_surface_pattern", "archimedeanchords"}});
+}
+
 TEST_CASE("omitted calibration_generate_test parameters take the dialog defaults", "[Mcp]")
 {
     const Calib_Params temp = calib_args({{"test", "temperature"}});

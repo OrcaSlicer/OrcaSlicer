@@ -1000,7 +1000,9 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                         params.pattern = region_config.internal_solid_infill_pattern.value;
                         params.density = 100.f;
                     } else {
-                        if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
+                        if (surface.is_external() && (region_config.bridge_pattern != ipRectilinear || region_config.bridge_global_fill))
+                            params.pattern = region_config.bridge_pattern.value;
+                        else if (region_config.top_surface_pattern == ipMonotonic || region_config.top_surface_pattern == ipMonotonicLine)
                             params.pattern = ipMonotonic;
                         else
                             params.pattern = ipRectilinear;
@@ -1030,18 +1032,24 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
                     params.extruder = region_config.bottom_surface_filament_id;
                 else if (params.extrusion_role == erSolidInfill)
                     params.extruder = region_config.internal_solid_filament_id;
-                // Orca: forced fill order applies only to top/bottom surfaces filled with a
+                // Orca: forced fill order applies only to top/bottom surfaces and bridges filled with a
                 // center-based pattern; everything else stays at Default to keep batching together.
+                params.fill_order  = SurfaceFillOrder::Default;
+                params.global_fill = false;
                 if (params.pattern == ipConcentric || params.pattern == ipContourConcentric || params.pattern == ipSpiralInset ||
                     params.pattern == ipArchimedeanChords || params.pattern == ipOctagramSpiral) {
                     if (params.extrusion_role == erTopSolidInfill)
                         params.fill_order = region_config.top_surface_fill_order.value;
                     else if (params.extrusion_role == erBottomSurface)
                         params.fill_order = region_config.bottom_surface_fill_order.value;
+                    else if (params.extrusion_role == erBridgeInfill)
+                        // Orca: never Default, whose shortest path may lay a loop in the air before those that hold it.
+                        params.fill_order = region_config.bridge_fill_order == SurfaceFillOrder::Outward ? SurfaceFillOrder::Outward : SurfaceFillOrder::Inward;
                 }
                 if (is_global_fill_pattern(params.pattern) &&
                     ((params.extrusion_role == erTopSolidInfill && region_config.top_surface_global_fill) ||
-                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill))) {
+                     (params.extrusion_role == erBottomSurface && region_config.bottom_surface_global_fill) ||
+                     (params.extrusion_role == erBridgeInfill && region_config.bridge_global_fill))) {
                     // Orca: a fill order already prints rings and spirals along their own path, across the holes.
                     if (params.pattern == ipMonotonicLine || params.pattern == ipRectilinear || params.pattern == ipAlignedRectilinear)
                         params.global_fill = true;
@@ -1155,7 +1163,7 @@ std::vector<SurfaceFill> group_fills(const Layer &layer, LockRegionParam &lock_p
 				//get locked region param
 				if (params.pattern == ipLockedZag){
 					const PrintObject *object = layerm.layer()->object();
-					auto nozzle_diameter = float(nozzle_diameter_for_filament(object->print()->config(), layerm.region().extruder(extrusion_role), object->print()->is_BBL_printer()));
+					auto nozzle_diameter = float(nozzle_diameter_for_filament(object->print()->config(), layerm.region().extruder(extrusion_role), object->print()->filament_map_assigns_tools()));
 					Flow skin_flow = params.bridge ? params.flow : Flow::new_from_config_width(extrusion_role, region_config.skin_infill_line_width, nozzle_diameter, float((surface.thickness == -1) ? layer.height : surface.thickness));
 					//add skin flow
 					append_flow_param(lock_param.skin_flow_params, skin_flow, surface.expolygon);
@@ -1893,7 +1901,7 @@ void Layer::make_ironing()
 
 		// Create the ironing extrusions for regions <i, j)
 		ExPolygons ironing_areas;
-		double nozzle_dmr = nozzle_diameter_for_filament(this->object()->print()->config(), ironing_params.extruder, this->object()->print()->is_BBL_printer());
+		double nozzle_dmr = nozzle_diameter_for_filament(this->object()->print()->config(), ironing_params.extruder, this->object()->print()->filament_map_assigns_tools());
 		if (ironing_params.just_infill) {
 			//TODO just_infill is currently not used.
 			// Just infill.

@@ -840,6 +840,9 @@ public:
     wxString get_export_gcode_filename(const wxString& extension = wxEmptyString, bool only_filename = false, bool export_all = false) const;
     void set_project_filename(const wxString& filename);
     void update_print_error_info(int code, std::string msg, std::string extra);
+    // Routes an error to the calibration wizard that started the job, dropping it if that wizard is
+    // no longer active. Must be called on the UI thread.
+    void update_calibration_print_error_info(int job_target_id, int code, std::string msg, std::string extra);
 
     bool is_export_gcode_scheduled() const;
 
@@ -1111,10 +1114,9 @@ public:
     // re-assigns concrete volumes in the grouping dialog).
     void update_filament_volume_map(int extruder_id, int volume_type);
 
-#if ENABLE_ENVIRONMENT_MAP
-    void init_environment_texture();
-    unsigned int get_environment_texture_id() const;
-#endif // ENABLE_ENVIRONMENT_MAP
+    // The realistic view's environment map texture, the one SETTING_OPENGL_REALISTIC_ENV_MAP names, loaded on the
+    // first call and again once another is picked; 0 when disabled or when it cannot be loaded. GL context current.
+    unsigned int get_realistic_env_map_id();
 
     const BuildVolume& build_volume() const;
 

@@ -38,7 +38,7 @@ public:
     void prepare_plugin(const Calib_Params& params, const std::shared_ptr<CalibrationHost>& host) const override
     {
         // The Python hook is named `prepare`; the C++ virtual is `prepare_plugin`, distinct from the
-        // Calibration interface's own prepare(Plater&, ...).
+        // ProjectCalibration interface's own prepare(Plater&, ...).
         ORCA_PY_OVERRIDE_AUDITED([] {}, PYBIND11_OVERRIDE_PURE_NAME, void, CalibrationPluginCapability, "prepare",
                                  prepare_plugin, params, host);
     }

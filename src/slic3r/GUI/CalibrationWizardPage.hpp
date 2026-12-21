@@ -317,6 +317,9 @@ public:
         return next;
     }
 
+    // Returns the CalibrationWizard ancestor, or null when not hosted by one.
+    CalibrationWizard* owning_wizard() const;
+
     virtual void update(MachineObject* obj) { curr_obj = obj; }
     /* device changed and connected */
     virtual void on_device_connected(MachineObject* obj) { curr_obj = obj; }

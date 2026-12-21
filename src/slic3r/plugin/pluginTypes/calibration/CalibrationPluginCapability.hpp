@@ -95,7 +95,7 @@ private:
     std::thread::id             m_owner_thread;
 };
 
-class CalibrationPluginCapability : public PluginCapabilityInterface, public GUI::Calibration
+class CalibrationPluginCapability : public PluginCapabilityInterface, public GUI::ProjectCalibration
 {
 public:
     PluginCapabilityType get_type() const override { return PluginCapabilityType::Calibration; }
@@ -109,7 +109,7 @@ public:
     GUI::CalibrationPrepareOutcome prepare(GUI::Plater& plater, const Calib_Params& params, GUI::Ops::Prompts prompts) const override;
     GUI::CalibrationPrepareOutcome prepare_with_context(std::uintptr_t plater_identity, const Calib_Params& params,
                                                         GUI::Ops::Prompts prompts, const CalibrationRunContext& context) const;
-    bool open_ui(wxWindow* parent, GUI::Plater* plater, GUI::CalibrationSessionLifetime lifetime,
+    bool open_ui(wxWindow* parent, GUI::Plater* plater, const GUI::CalibrationEntryHandle& entry,
                  wxWeakRef<wxDialog>* cached_dialog) const override;
 
     std::string label() const;

@@ -73,6 +73,8 @@ public:
 
     virtual void on_device_connected(MachineObject* obj);
 
+    virtual void update_print_error_info(int code, std::string msg, std::string extra);
+
     virtual void set_cali_style(CalibrationStyle style) {
         m_cali_style = style;
     }
@@ -80,6 +82,17 @@ public:
     virtual void set_cali_method(CalibrationMethod method);
 
     CalibMode get_calibration_mode() { return m_mode; }
+
+    // Stable identifier assigned when this wizard is constructed. It lets an asynchronous
+    // calibration job route completion and errors back to the wizard that started it, even if the
+    // panel's hosted pages or tab selection change while the job is in flight.
+    int job_target_id() const { return m_job_target_id; }
+
+    // Marks the wizard detached from the panel. Retired wizards ignore queued user actions and
+    // completion notifications; already-started uploads continue independently. Flag only: safe to
+    // call from synchronous registry notifications.
+    void retire() { m_retired = true; }
+    bool is_retired() const { return m_retired; }
 
     bool save_preset(const std::string &old_preset_name, const std::string &new_preset_name, const std::map<std::string, ConfigOption *> &key_values, wxString& message);
     bool save_preset_with_index(const std::string &old_preset_name, const std::string &new_preset_name, const std::map<std::string, ConfigIndexValue> &key_values, wxString &message);
@@ -103,6 +116,8 @@ protected:
     wxBoxSizer* m_all_pages_sizer;
 
     CalibMode           m_mode;
+    int                 m_job_target_id { 0 };
+    bool                m_retired { false };
     CalibrationStyle    m_cali_style;
     CalibrationMethod   m_cali_method { CalibrationMethod::CALI_METHOD_MANUAL };
     MachineObject*      curr_obj { nullptr };

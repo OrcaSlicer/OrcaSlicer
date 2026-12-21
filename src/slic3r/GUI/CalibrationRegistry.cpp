@@ -25,74 +25,6 @@
 #include <cassert>
 
 namespace Slic3r { namespace GUI {
-namespace {
-
-CalibrationRegistry make_builtin_calibration_registry()
-{
-    CalibrationRegistry registry;
-
-    const auto add = [&registry](CalibrationEntry entry) {
-        // Built-ins are hand-maintained: a duplicate id is a programming error, and the registry's
-        // refusal keeps the first registration visible instead of replacing it.
-        const bool added = registry.add(std::move(entry));
-        assert(added && "duplicate calibration registry entry");
-        (void) added;
-    };
-
-    const auto add_wizard = [&add](std::shared_ptr<BuiltinCalibration> calibration, const char* menu_label, const char* tooltip,
-                                   const char* menubar_tooltip, const char* submenu, CalibrationSessionLifetime lifetime) {
-        // The entry owns its metadata; the built-in labels are static, but the registry does not rely
-        // on that.
-        const auto own = [](const char* text) { return text != nullptr ? std::string(text) : std::string(); };
-
-        CalibrationEntry entry;
-        entry.id              = std::string(calibration->id());
-        entry.provider        = kBuiltinCalibrationProvider;
-        entry.menu_label      = own(menu_label);
-        entry.tooltip         = own(tooltip);
-        entry.menubar_tooltip = own(menubar_tooltip);
-        entry.submenu         = own(submenu);
-        entry.lifetime        = lifetime;
-        entry.calibration     = std::move(calibration);
-        add(std::move(entry));
-    };
-
-    // Menu order, shared by the top bar and the native menu bar. The two UIs are populated from this
-    // list, so a reorder here reorders both.
-    add_wizard(std::make_shared<CalibTempTower>(), L("Temperature"), L("Temperature Calibration"), L("Temperature"), nullptr,
-               CalibrationSessionLifetime::Cached);
-    add_wizard(std::make_shared<CalibMaxVolSpeed>(), L("Max flowrate"), L("Max flowrate"), nullptr, nullptr,
-               CalibrationSessionLifetime::Cached);
-    add_wizard(std::make_shared<CalibPressureAdvance>(), L("Pressure advance"), L("Pressure advance"), nullptr, nullptr,
-               CalibrationSessionLifetime::Cached);
-    add_wizard(std::make_shared<CalibFlowRate>(), L("Flow ratio"), L("Flow Rate Calibration"), nullptr, nullptr,
-               CalibrationSessionLifetime::Cached);
-    add_wizard(std::make_shared<CalibRetraction>(), L("Retraction"), L("Retraction"), nullptr, nullptr,
-               CalibrationSessionLifetime::Cached);
-    add_wizard(std::make_shared<CalibCornering>(), L("Cornering"), L("Cornering calibration"), nullptr, nullptr,
-               CalibrationSessionLifetime::Fresh);
-    add_wizard(std::make_shared<CalibInputShapingFreq>(), L("Input Shaping Frequency"), L("Input Shaping Frequency"), nullptr,
-               L("Input Shaping"), CalibrationSessionLifetime::Fresh);
-    add_wizard(std::make_shared<CalibInputShapingDamp>(), L("Input Shaping Damping/zeta factor"),
-               L("Input Shaping Damping/zeta factor"), nullptr, L("Input Shaping"), CalibrationSessionLifetime::Fresh);
-    add_wizard(std::make_shared<CalibVFA>(), L("VFA"), L("VFA"), nullptr, nullptr, CalibrationSessionLifetime::Cached);
-
-    // Printer-connected wizard pages hosted by CalibrationPanel, in the panel's original page order.
-    // They are not menu items; panel construction is their launch path.
-    const auto add_hosted = [&add](const char* id, CalibrationHostedPage page) {
-        CalibrationEntry entry;
-        entry.id          = id;
-        entry.provider    = kBuiltinCalibrationProvider;
-        entry.hosted_page = page;
-        add(std::move(entry));
-    };
-    add_hosted("orca.calibration.printer.pressure_advance", CalibrationHostedPage::PressureAdvance);
-    add_hosted("orca.calibration.printer.flow_rate", CalibrationHostedPage::FlowRate);
-
-    return registry;
-}
-
-} // namespace
 
 struct CalibrationSubscription::State
 {
@@ -139,21 +71,35 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
     if (entry.id.empty() || entry.provider.empty())
         return false;
 
-    const bool hosted = entry.hosted_page.has_value();
-    if (hosted) {
-        if (!entry.menu_label.empty())
-            return false;
-    } else if (entry.menu_label.empty() || entry.calibration == nullptr) {
+    const bool has_project = entry.calibration != nullptr;
+    const bool has_printer = entry.printer_calibration != nullptr;
+    const bool has_device  = entry.device_calibration != nullptr;
+    if (int(has_project) + int(has_printer) + int(has_device) != 1)
         return false;
-    }
 
-    // A desktop entry's identity must be the object's identity. The menu and request codec use the
-    // entry's id, while preparation and UI activation use the object, so a disagreement would route
-    // one calibration's request to another one. A hosted printer page has no desktop request object.
-    if (entry.calibration != nullptr &&
-        (entry.calibration->id() != std::string_view(entry.id) ||
-         entry.calibration->provider() != std::string_view(entry.provider)))
-        return false;
+    if (has_printer) {
+        if (!entry.menu_label.empty() || entry.panel_label.empty())
+            return false;
+        if (entry.printer_calibration->id() != std::string_view(entry.id) ||
+            entry.printer_calibration->provider() != std::string_view(entry.provider))
+            return false;
+    } else if (has_device) {
+        if (!entry.menu_label.empty() || !entry.panel_label.empty() || !entry.tooltip.empty() ||
+            !entry.menubar_tooltip.empty() || !entry.submenu.empty() || !entry.menu_group.empty())
+            return false;
+        if (entry.device_calibration->id() != std::string_view(entry.id) ||
+            entry.device_calibration->provider() != std::string_view(entry.provider))
+            return false;
+    } else {
+        if (entry.menu_label.empty())
+            return false;
+        // A project entry's identity must be the object's identity. The menu and request codec use
+        // the entry's id, while preparation and UI activation use the object, so a disagreement
+        // would route one calibration's request to another one.
+        if (entry.calibration->id() != std::string_view(entry.id) ||
+            entry.calibration->provider() != std::string_view(entry.provider))
+            return false;
+    }
 
     for (const CalibrationEntryHandle& existing : m_entries)
         if (existing->id == entry.id)
@@ -233,9 +179,19 @@ std::vector<CalibrationEntryHandle> CalibrationRegistry::hosted_pages() const
     std::vector<CalibrationEntryHandle> pages;
     pages.reserve(m_entries.size());
     for (const CalibrationEntryHandle& entry : m_entries)
-        if (entry->hosted_page.has_value())
+        if (entry->printer_calibration != nullptr)
             pages.push_back(entry);
     return pages;
+}
+
+std::vector<CalibrationEntryHandle> CalibrationRegistry::device_dialogs() const
+{
+    std::vector<CalibrationEntryHandle> dialogs;
+    dialogs.reserve(m_entries.size());
+    for (const CalibrationEntryHandle& entry : m_entries)
+        if (entry->device_calibration != nullptr)
+            dialogs.push_back(entry);
+    return dialogs;
 }
 
 CalibrationRegistry& calibration_registry()
@@ -244,13 +200,13 @@ CalibrationRegistry& calibration_registry()
     return registry;
 }
 
-std::shared_ptr<const Calibration> find_calibration(std::string_view id)
+std::shared_ptr<const ProjectCalibration> find_calibration(std::string_view id)
 {
     const CalibrationEntryHandle entry = calibration_registry().find(id);
     return entry != nullptr ? entry->calibration : nullptr;
 }
 
-std::shared_ptr<const Calibration> find_calibration(CalibMode mode)
+std::shared_ptr<const ProjectCalibration> find_calibration(CalibMode mode)
 {
     const CalibrationEntryHandle entry = calibration_registry().find(mode);
     return entry != nullptr ? entry->calibration : nullptr;
@@ -258,14 +214,14 @@ std::shared_ptr<const Calibration> find_calibration(CalibMode mode)
 
 Calib_Params calibration_default_params(CalibMode mode, const DynamicPrintConfig& printer, bool bowden)
 {
-    if (const std::shared_ptr<const Calibration> calibration = find_calibration(mode))
+    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(mode))
         return calibration->default_params(mode, printer, bowden);
     return calib_default_params(mode, printer, bowden);
 }
 
 CalibParamsError check_calibration_params(const Calib_Params& params, const DynamicPrintConfig& printer)
 {
-    if (const std::shared_ptr<const Calibration> calibration = find_calibration(params.mode))
+    if (const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(params.mode))
         return calibration->check(params, printer);
     return check_calib_params(params, printer);
 }
@@ -277,8 +233,13 @@ std::optional<CalibrationSession> find_calibration_session(const std::string& id
         return std::nullopt;
 
     CalibrationSession session;
-    session.entry  = entry;
-    session.target = entry->hosted_page.has_value() ? CalibrationSessionTarget::HostedPage : CalibrationSessionTarget::Dialog;
+    session.entry = entry;
+    if (entry->printer_calibration != nullptr)
+        session.target = CalibrationSessionTarget::HostedPage;
+    else if (entry->device_calibration != nullptr)
+        session.target = CalibrationSessionTarget::DeviceDialog;
+    else
+        session.target = CalibrationSessionTarget::Dialog;
     return session;
 }
 
@@ -291,24 +252,26 @@ bool activate_calibration_session(const std::string& id, const CalibrationSessio
     std::function<bool(const CalibrationSession&)> activate;
     if (session->target == CalibrationSessionTarget::HostedPage)
         activate = host.activate_page;
+    else if (session->target == CalibrationSessionTarget::DeviceDialog)
+        activate = host.activate_device;
     else
         activate = host.activate_dialog;
     return activate ? activate(*session) : false;
 }
 
-bool run_calibration_wizard(const CalibrationEntryHandle& entry, wxWindow* parent, Plater* plater,
+bool run_calibration_wizard(CalibrationEntryHandle entry, wxWindow* parent, Plater* plater,
                             wxWeakRef<wxDialog>* cached_dialog)
 {
     if (entry == nullptr)
         return false;
 
-    // Hold the Calibration itself for the whole dispatch. A wizard can run a nested event loop, and a
-    // plugin unload during that loop may remove the entry; the local owner keeps the object whose
-    // open_ui is running alive.
-    const std::shared_ptr<const Calibration> calibration = entry->calibration;
+    // Hold the project calibration itself for the whole dispatch. A wizard can run a nested event
+    // loop, and a plugin unload during that loop may remove the entry; the local owner keeps the
+    // object whose open_ui is running alive.
+    const std::shared_ptr<const ProjectCalibration> calibration = entry->calibration;
     if (calibration == nullptr)
         return false;
-    return calibration->open_ui(parent, plater, entry->lifetime, cached_dialog);
+    return calibration->open_ui(parent, plater, entry, cached_dialog);
 }
 
 }} // namespace Slic3r::GUI
