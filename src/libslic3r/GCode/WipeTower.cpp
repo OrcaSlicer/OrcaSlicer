@@ -1557,9 +1557,7 @@ public:
         std::string buffer;
         // Only wait before cooling: G1 is non-blocking, so M104 cool-down must not start mid-travel.
         // Heating can start early and does not need M400.
-        // Orca: Bambu Studio's multi-nozzle tower (handle_hotend_as_extruder) only; the other printers keep
-        // waiting before heating as well, and get no W/C marks.
-        if (wait_for_moves && (!is_heating || !m_handle_hotend_as_extruder))
+        if (wait_for_moves && !is_heating)
             buffer += "M400\n";
         buffer += "M104";
         if (!m_handle_hotend_as_extruder) {
