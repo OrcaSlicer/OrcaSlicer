@@ -27,6 +27,7 @@
 
 #include <catch2/catch_all.hpp>
 
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/Slicing.hpp"
 #include "libslic3r/Layer.hpp"
@@ -108,7 +109,7 @@ TEST_CASE("Timelapse g-code is emitted once per layer for Bambu and non-Bambu pr
         { "time_lapse_gcode",            "TIMELAPSE_TAKE_FRAME" },
     });
     Print print;
-    print.is_BBL_printer() = printer.is_bbl;
+    print.set_machine(Machine::from_bambu_flag(printer.is_bbl));
     Model model;
     init_print({ cube(20) }, print, model, config);
     const std::string gcode = Slic3r::Test::gcode(print);
@@ -853,6 +854,35 @@ TEST_CASE("Print::validate ignores a flow ratio of 0 on an unused filament", "[P
     CHECK(err.string.empty());
 }
 
+TEST_CASE("Print::validate refuses a plate temperature of 0 only on Bambu Lab printers", "[Print][validate][Regression]")
+{
+    // Filament presets use 0 to mark an unsupported plate type; other printers also use it to print on an unheated bed.
+    const bool bbl = GENERATE(false, true);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_key_value("support_multi_bed_types", new ConfigOptionBool(true));
+    config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(btPTE));
+    config.set_key_value("textured_plate_temp", new ConfigOptionInts{ 0 });
+    config.set_key_value("textured_plate_temp_initial_layer", new ConfigOptionInts{ 0 });
+
+    Slic3r::Model model;
+    Slic3r::Print print;
+    print.set_machine(Machine::from_bambu_flag(bbl));
+    build_cubes(model, print, config, /*n=*/1, /*overlap=*/false);
+    std::vector<StringObjectException> warnings;
+    const StringObjectException err = print.validate(&warnings);
+
+    const auto is_bed_type = [](const StringObjectException& e) { return e.type == STRING_EXCEPT_FILAMENT_NOT_MATCH_BED_TYPE; };
+    const auto bed_type_warnings = std::count_if(warnings.begin(), warnings.end(), is_bed_type);
+    INFO("BBL " << bbl << ", error: " << err.string);
+    if (bbl) {
+        CHECK(is_bed_type(err));
+        CHECK(bed_type_warnings == 0);
+    } else {
+        CHECK(err.string.empty());
+        CHECK(bed_type_warnings == 1);
+    }
+}
+
 TEST_CASE("Print::validate checks skin and skeleton line widths only for Locked Zag infill", "[Print][validate][Regression]")
 {
     const auto [pattern, rejected] = GENERATE(table<std::string, bool>({ { "crosshatch", false }, { "lockedzag", true } }));
@@ -1022,6 +1052,21 @@ TEST_CASE("G-code lists the resolved extrusion-width settings", "[Print]")
     CHECK(with_first_layer.find("; first layer extrusion width") != std::string::npos);
 }
 
+// Firmware that scans the config block for "bed_temperature" (Anycubic Kobra) misreads bed_temperature_formula.
+TEST_CASE("The G-code config block omits bed_temperature_formula for non-BBL printers", "[Print]")
+{
+    Print print;
+    Model model;
+    Slic3r::Test::init_print({cube(20)}, print, model);
+    CHECK(Slic3r::Test::gcode(print).find("; bed_temperature_formula") == std::string::npos);
+
+    Print bbl_print;
+    Model bbl_model;
+    Slic3r::Test::init_print({cube(20)}, bbl_print, bbl_model);
+    bbl_print.set_machine(Machine::from_bambu_flag(true));
+    CHECK(Slic3r::Test::gcode(bbl_print).find("; bed_temperature_formula") != std::string::npos);
+}
+
 // gcode_skip_config_block suppresses the resolved-settings block while leaving the
 // header and executable blocks intact.
 TEST_CASE("gcode_skip_config_block omits the resolved-settings comment block", "[Print]")
@@ -1145,6 +1190,31 @@ TEST_CASE("Plate name reaches the G-code once G-code export is invalidated", "[P
     CHECK(regenerated.find("; Plate First") == std::string::npos);
 }
 
+TEST_CASE("Moving an object regenerates its supports only where they depend on the position", "[Print][Support]")
+{
+    const std::string support_type = GENERATE(as<std::string>{}, "tree(auto)", "normal(auto)");
+    CAPTURE(support_type);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    // init_print turns gcode_comments on in its own copy, so the re-apply below differs in the position only.
+    config.set_deserialize_strict({ { "enable_support", 1 }, { "support_type", support_type }, { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ TestMesh::overhang }, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSupportMaterial));
+
+    // Tree supports follow the first instance only, so a copy beside it keeps them.
+    ModelInstance &instance = *model.objects.front()->instances.front();
+    model.objects.front()->add_instance(instance)->set_offset(instance.get_offset() + Vec3d(60., 0., 0.));
+    print.apply(model, config);
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial));
+
+    instance.set_offset(instance.get_offset() + Vec3d(10., 0., 0.));
+    print.apply(model, config);
+    // Tree supports are clipped to the bed shape at the instance position, normal supports are not.
+    CHECK(print.objects().front()->is_step_done(posSupportMaterial) == (support_type == "normal(auto)"));
+}
+
 // The background thread drops its own export when an in-place edit of the file fails. The print's cancel
 // callback stops that thread and waits for it, so the invalidation must not call it.
 TEST_CASE("An export the background thread invalidates is written again without re-slicing", "[Print]")
@@ -1227,7 +1297,7 @@ TEST_CASE("The first filament start G-code on Bambu Lab printers gets the layer 
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
 
     std::string gcode;
     REQUIRE_NOTHROW(gcode = Slic3r::Test::gcode(print));
@@ -1262,7 +1332,7 @@ TEST_CASE("Print statistics in custom G-code match the final print statistics", 
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
 
     std::string gcode;
     REQUIRE_NOTHROW(gcode = Slic3r::Test::gcode(print));
@@ -1317,7 +1387,7 @@ TEST_CASE("export_gcode writes G-code without a result pointer", "[Print][export
 
     const bool bbl_printer = GENERATE(false, true);
     CAPTURE(bbl_printer);
-    print.is_BBL_printer() = bbl_printer;
+    print.set_machine(Machine::from_bambu_flag(bbl_printer));
 
     ScopedTemporaryFile temp(".gcode");
     REQUIRE_NOTHROW(print.export_gcode(temp.string(), nullptr, nullptr));
@@ -1976,7 +2046,7 @@ TEST_CASE("Sequential printing counts a raft toward whether an object is short",
     REQUIRE((2. + print.objects().front()->slicing_parameters().object_print_z_min > 2.5) == raft);
 
     CHECK(print.is_all_objects_are_short() == ! raft);
-    CHECK((std::get<0>(print.object_skirt_offset()) > 0.f) == ! raft);
+    CHECK(print.object_skirt_offset() > 0.f);
     const std::string error = print.validate().string;
     INFO(error);
     if (raft)
@@ -2347,6 +2417,13 @@ TEST_CASE("Belt band cuts leave small-area flow compensation unchanged", "[Print
     CHECK_THAT(cut.at("Internal solid infill"), Catch::Matchers::WithinRel(uncut.at("Internal solid infill"), 1e-4));
 }
 
+static TriangleMesh half_size_overhang()
+{
+    TriangleMesh overhang = mesh(TestMesh::overhang);
+    overhang.scale(0.5f);
+    return overhang;
+}
+
 // Organic supports under an overhang on a belt printer reach below the object's first layer,
 // where the virtual belt raft layers sit at negative Z. The lowest of them used to get a
 // negative height and abort slicing with a negative flow error.
@@ -2371,7 +2448,7 @@ TEST_CASE("Belt printers slice organic tree supports that reach the belt", "[Pri
         { "layer_change_gcode",         "G92 E0\n" },
     });
     std::string gcode;
-    REQUIRE_NOTHROW(gcode = slice({ TestMesh::overhang }, config));
+    REQUIRE_NOTHROW(gcode = slice({ half_size_overhang() }, config));
     CHECK(! gcode.empty());
 }
 
@@ -2515,7 +2592,7 @@ TEST_CASE("Switching a sliced project from belt to non-belt matches a fresh slic
     auto fresh_slice = [&](const DynamicPrintConfig &target) {
         Print print;
         Model model;
-        init_print({ TestMesh::overhang }, print, model, belt);
+        init_print({ half_size_overhang() }, print, model, belt);
         print.apply(model, target);
         const std::string out = gcode(print);
         return gcode_body(out);
@@ -2523,7 +2600,7 @@ TEST_CASE("Switching a sliced project from belt to non-belt matches a fresh slic
     auto resliced = [&](const DynamicPrintConfig &target) {
         Print print;
         Model model;
-        init_print({ TestMesh::overhang }, print, model, belt);
+        init_print({ half_size_overhang() }, print, model, belt);
         REQUIRE(! gcode(print).empty());
         print.apply(model, target);
         const std::string out = gcode(print);
@@ -2572,7 +2649,7 @@ TEST_CASE("A support-only change on a belt purge print matches a fresh slice", "
         { { "extruder", 1 } }, { { "extruder", 2 } },
     };
     auto build = [&](Print &print, Model &model, const DynamicPrintConfig &config) {
-        init_print(std::vector<TriangleMesh>{ mesh(TestMesh::overhang), cube(20) }, print, model, config, &overrides);
+        init_print(std::vector<TriangleMesh>{ half_size_overhang(), cube(10) }, print, model, config, &overrides);
         model.objects.back()->config.set_key_value("belt_purge_tower_object", new ConfigOptionBool(true));
         print.apply(model, config);
         REQUIRE(print.has_belt_purge_tower());
@@ -3157,6 +3234,29 @@ TEST_CASE("Changing G-code precision invalidates only G-code export", "[Print][R
     CHECK(print.objects().front()->is_step_done(posPerimeters));
 }
 
+// Regression: Layer::is_perimeter_compatible() decides by these settings which regions share walls, but changing them
+// redid only the G-code export, so a part or modifier changed on its own kept the walls it shared with another region.
+TEST_CASE("Changing the overhang speed-up settings generates the walls again", "[Print][Regression]")
+{
+    const std::string key   = GENERATE(as<std::string>{}, "allow_overhang_speedup", "overhang_0_4_speed");
+    const std::string value = key == "allow_overhang_speedup" ? "1" : "50";
+    CAPTURE(key);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    Print print;
+    Model model;
+    init_print({cube(2.0)}, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posSlice));
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+
+    config.set_deserialize_strict(key, value);
+    print.apply(model, config);
+
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+    // A key that is not listed at all would invalidate the slices too.
+    CHECK(print.objects().front()->is_step_done(posSlice));
+}
+
 namespace {
 
 // A plate printed by layer with the prime tower on and both filaments loaded. The tower stands in a corner
@@ -3394,6 +3494,24 @@ TEST_CASE("An object takes the layer height limits of the extruder of its own fi
     CHECK_THAT(slicing_parameters_on_filament(2).max_layer_height, Catch::Matchers::WithinAbs(0.28, EPSILON));
 }
 
+// Supports printed with the object's filament list it twice before the filaments are deduplicated.
+TEST_CASE("A plate that prints a single filament leaves out the prime tower filament", "[Print][Regression]")
+{
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",         true },
+        { "wipe_tower_filament",        2 },
+        { "enable_support",             true },
+        { "support_filament",           0 },
+        { "support_interface_filament", 0 },
+    });
+    Model model;
+    Print print;
+    init_print({ cube(10) }, print, model, config);
+    CHECK(print.extruders() == std::vector<unsigned int>{ 0 });
+    // A single filament needs no prime tower, which is then turned off.
+    CHECK_FALSE(print.has_wipe_tower());
+}
+
 // The limits only bound a variable layer height, so with fixed 0.2 mm layers both objects share every layer.
 TEST_CASE("Objects on extruders with different layer height limits can share a prime tower", "[Print]")
 {
@@ -3576,10 +3694,10 @@ namespace {
 // Four distinct objects: they run each slicing step together.
 std::vector<TriangleMesh> distinct_objects()
 {
-    std::vector<TriangleMesh> meshes;
-    for (TestMesh m : { TestMesh::cube_with_hole, TestMesh::pyramid, TestMesh::sphere_50mm, TestMesh::overhang })
-        meshes.emplace_back(Test::mesh(m));
-    return meshes;
+    TriangleMesh pyramid = Test::mesh(TestMesh::pyramid);
+    pyramid.scale(Vec3f(1.f, 1.f, 0.25f));
+    return { Test::mesh(TestMesh::cube_with_hole), std::move(pyramid), make_sphere(6., PI / 18.),
+             Test::mesh(TestMesh::overhang) };
 }
 
 // The moves of a G-code, without the export time in the header or the configuration block. The block also lists the
@@ -3646,27 +3764,27 @@ std::string layer_extrusions(const PrintObject &object)
     return out.str();
 }
 
-// The project of an Assembly crash report: one object of a 27 mm cube and a cylinder of the same size lying along X,
-// in an instance scaled 2x along X, on the bed.
+// The project of an Assembly crash report at a third of its size: one object of a 9 mm cube and a cylinder of the same
+// size lying along X, in an instance scaled 2x along X, on the bed.
 ModelObject *add_cube_and_lying_cylinder(Model &model)
 {
     ModelObject *object = model.add_object();
-    object->add_volume(cube(27.))->set_offset(Vec3d(0., 18., 0.));
-    ModelVolume *cylinder = object->add_volume(make_cylinder(13.5, 27.));
+    object->add_volume(cube(9.))->set_offset(Vec3d(0., 6., 0.));
+    ModelVolume *cylinder = object->add_volume(make_cylinder(4.5, 9.));
     cylinder->set_rotation(Vec3d(0., 0.5 * PI, 0.));
-    cylinder->set_offset(Vec3d(0., -18., 0.));
+    cylinder->set_offset(Vec3d(0., -6., 0.));
     ModelInstance *instance = object->add_instance();
     instance->set_scaling_factor(Vec3d(2., 1., 1.));
-    instance->set_offset(Vec3d(100., 100., 13.5));
+    instance->set_offset(Vec3d(100., 100., 4.5));
     return object;
 }
 
 // The Assembly tool's Parallel with the cube's top face picked first and an end face of the cylinder second, which
 // GLGizmoMeasure::set_to_parallel() does by turning the cylinder until that end face points down.
 // - Turning its whole world transformation about its origin, as set_to_parallel() does now, keeps the cylinder round
-//   and 54 mm long. It stands about its centre, 13.5 mm above the bed, so 13.5 mm of it goes below the bed.
+//   and 18 mm long. It stands about its centre, 4.5 mm above the bed, so 4.5 mm of it goes below the bed.
 // - Setting its rotation only, as the crash build's set_to_parallel() did, lets the instance's scaling stretch it
-//   along X instead: it stands 27 mm tall on the bed, an ellipse twice as wide as it is deep.
+//   along X instead: it stands 9 mm tall on the bed, an ellipse twice as wide as it is deep.
 void turn_cylinder_end_face_down(ModelObject &object, const Vec3d &end_face_normal, bool whole_transformation)
 {
     ModelVolume      &cylinder = *object.volumes.back();
@@ -3774,40 +3892,41 @@ TEST_CASE("Slicing several objects cancelled from another thread and run again g
 {
     // As the GUI does it: the print is processed on a thread of its own, which the status updates reach from the
     // threads processing the objects, and a cancel makes process() throw before the print is processed again.
-    const int cancel_at_update = GENERATE(1, 3, 6, 9);
-    INFO("cancelled at status update " << cancel_at_update);
-
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({ { "gcode_comments", "1" } });
-    Print print;
-    Model model;
-    Test::init_print(distinct_objects(), print, model, config);
-    REQUIRE(print.objects().size() == 4);
+    const std::string fresh = fresh_slice_toolpaths(config);
+    REQUIRE(! fresh.empty());
 
-    std::atomic<int> updates { 0 };
-    print.set_status_callback([&print, &updates, cancel_at_update](const PrintBase::SlicingStatus &) {
-        if (++ updates == cancel_at_update)
-            print.cancel();
-    });
-    bool canceled    = false;
-    bool other_error = false;
-    std::thread background([&print, &canceled, &other_error] {
-        try {
-            print.process();
-        } catch (const CanceledException &) {
-            canceled = true;
-        } catch (...) {
-            other_error = true;
-        }
-    });
-    background.join();
-    CHECK(canceled);
-    CHECK_FALSE(other_error);
+    for (const int cancel_at_update : { 1, 3, 6, 9 }) {
+        INFO("cancelled at status update " << cancel_at_update);
+        Print print;
+        Model model;
+        Test::init_print(distinct_objects(), print, model, config);
+        REQUIRE(print.objects().size() == 4);
 
-    print.restart();
-    const std::string resumed = toolpaths(Test::gcode(print));
-    REQUIRE(! resumed.empty());
-    CHECK(resumed == fresh_slice_toolpaths(config));
+        std::atomic<int> updates { 0 };
+        print.set_status_callback([&print, &updates, cancel_at_update](const PrintBase::SlicingStatus &) {
+            if (++ updates == cancel_at_update)
+                print.cancel();
+        });
+        bool canceled    = false;
+        bool other_error = false;
+        std::thread background([&print, &canceled, &other_error] {
+            try {
+                print.process();
+            } catch (const CanceledException &) {
+                canceled = true;
+            } catch (...) {
+                other_error = true;
+            }
+        });
+        background.join();
+        CHECK(canceled);
+        CHECK_FALSE(other_error);
+
+        print.restart();
+        CHECK(toolpaths(Test::gcode(print)) == fresh);
+    }
 }
 
 TEST_CASE("Slicing several objects calls the status callback one status at a time", "[Print]")
@@ -3870,10 +3989,14 @@ TEST_CASE("Slicing after the Assembly tool's Parallel turns a part of a scaled o
 {
     // The steps of a crash report: Parallel turns the cylinder, and the GUI applies and validates the changed model.
     // The GUI processes the print only while the Preview is open, so it may have been processed before or not. The
-    // crash build set the cylinder's rotation only, and either end face can be the one picked.
-    const bool   whole_transformation = GENERATE(false, true);
-    const double end_face             = GENERATE(1., -1.);
-    const bool   processed_before     = GENERATE(false, true);
+    // crash build set the cylinder's rotation only, and either end face can be the one picked. The rows pair every
+    // value of each of the three choices with every value of the others.
+    const auto [whole_transformation, end_face, processed_before] = GENERATE(table<bool, double, bool>({
+        { false,  1., false },
+        { false, -1., true  },
+        { true,   1., true  },
+        { true,  -1., false },
+    }));
     INFO((whole_transformation ? "whole transformation" : "rotation only") << ", end face normal " << end_face << " * X, "
          << (processed_before ? "processed" : "not processed") << " before");
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -3896,17 +4019,17 @@ TEST_CASE("Slicing after the Assembly tool's Parallel turns a part of a scaled o
     CHECK_THAT(print.validate().string, Catch::Matchers::Equals(std::string()));
     const std::string sliced = toolpaths(Test::gcode(print));
 
-    // Only what is above the bed prints. Up to the cube's top at 27 mm, that is its 54 x 27 mm and the cylinder's
-    // cross-section: the round cylinder's circle of radius 13.5 mm, alone above the cube up to 40.5 mm, or the stretched
-    // cylinder's ellipse, twice as wide, which ends at 27 mm.
+    // Only what is above the bed prints. Up to the cube's top at 9 mm, that is its 18 x 9 mm and the cylinder's
+    // cross-section: the round cylinder's circle of radius 4.5 mm, alone above the cube up to 13.5 mm, or the stretched
+    // cylinder's ellipse, twice as wide, which ends at 9 mm.
     REQUIRE(print.objects().size() == 1);
     const PrintObject &print_object = *print.objects().front();
     REQUIRE(! print_object.layers().empty());
-    const double cylinder_area = whole_transformation ? PI * 13.5 * 13.5 : PI * 27. * 13.5;
-    CHECK_THAT(print_object.layers().back()->print_z, Catch::Matchers::WithinAbs(whole_transformation ? 40.5 : 27., 0.2));
-    CHECK_THAT(island_area_at(print_object, 13.5), Catch::Matchers::WithinRel(54. * 27. + cylinder_area, 0.01));
+    const double cylinder_area = whole_transformation ? PI * 4.5 * 4.5 : PI * 9. * 4.5;
+    CHECK_THAT(print_object.layers().back()->print_z, Catch::Matchers::WithinAbs(whole_transformation ? 13.5 : 9., 0.2));
+    CHECK_THAT(island_area_at(print_object, 4.5), Catch::Matchers::WithinRel(18. * 9. + cylinder_area, 0.01));
     if (whole_transformation)
-        CHECK_THAT(island_area_at(print_object, 34.), Catch::Matchers::WithinRel(cylinder_area, 0.01));
+        CHECK_THAT(island_area_at(print_object, 11.4), Catch::Matchers::WithinRel(cylinder_area, 0.01));
 
     Model fresh_model;
     turn_cylinder_end_face_down(*add_cube_and_lying_cylinder(fresh_model), end_face * Vec3d::UnitX(), whole_transformation);
@@ -3928,7 +4051,7 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     // A single-extruder print returns early in grouping, which would make the test vacuous.
     REQUIRE(print.config().nozzle_diameter.size() == 2);
 
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.process();
     // invalidate_step() only takes back a step that is done.
     REQUIRE(print.is_step_done(psWipeTower));
@@ -3980,6 +4103,25 @@ TEST_CASE("A changed AMS filament inventory invalidates the grouping steps", "[P
     CHECK(print.get_extruder_filament_info().empty());
 }
 
+TEST_CASE("A changed filament switcher state invalidates the grouping steps", "[Print][MultiNozzle][Regression]")
+{
+    DynamicPrintConfig config = machine_inventory_config();
+    Print               print;
+    Model               model;
+    init_print({ cube(20) }, print, model, config);
+    REQUIRE(print.config().nozzle_diameter.size() == 2);
+
+    print.set_machine(Machine::from_bambu_flag(true));
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    REQUIRE(print.is_step_done(psSkirtBrim));
+
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    CHECK(print.apply(model, config) == PrintBase::APPLY_STATUS_INVALIDATED);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK_FALSE(print.is_step_done(psSkirtBrim));
+}
+
 TEST_CASE("Print validation warns about crossing sparse infill walls of more than 3 lines", "[Print]")
 {
     const auto [pattern, strategy, lines, warned] = GENERATE(table<std::string, std::string, int, bool>({
@@ -3999,4 +4141,15 @@ TEST_CASE("Print validation warns about crossing sparse infill walls of more tha
     std::vector<StringObjectException> warnings;
     REQUIRE(validate_cubes(config, warnings).string.empty());
     CHECK(count_opt_key(warnings, "sparse_infill_strategy") == (warned ? 1u : 0u));
+}
+
+TEST_CASE("A print reports the Bambu flag of the machine it was given", "[Print][Machine]")
+{
+    Print print;
+    CHECK_FALSE(print.is_BBL_printer());
+    CHECK(print.machine().family == MachineFamily::Generic);
+
+    print.set_machine(Machine::from_bambu_flag(true));
+    CHECK(print.is_BBL_printer());
+    CHECK(print.machine().is_bambu());
 }

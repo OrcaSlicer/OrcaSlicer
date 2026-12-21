@@ -33,25 +33,34 @@ add_executable(${_TEST_NAME}_tests
     test_cut.cpp
     test_config.cpp
     test_config_variant_expansion.cpp
+    test_fuzzy_skin.cpp
     test_locales_utils.cpp
     test_drc.cpp
+    test_drop_oldest_queue.cpp
+    test_frame_pacer.cpp
     test_gcodereader.cpp
     test_toolordering_nozzle_group.cpp
     test_parallel_for_first_error.cpp
     test_parallel_resolve.cpp
+    test_printconfigcardinality.cpp
     test_preset_bundle_loading.cpp
     test_preset_collection.cpp
+    test_printer_asset_ref.cpp
     test_preset_setting_id.cpp
     test_preset_diff.cpp
+    test_profile_library.cpp
     test_publish_settings.cpp
+    test_small_area_infill_flow_compensation.cpp
     test_vendor_cache.cpp
     test_preset_options.cpp
     test_edge_grid.cpp
     test_elephant_foot_compensation.cpp
+    test_emboss.cpp
     test_expolygon.cpp
     test_exclusion_volumes.cpp
     test_fill_corner_smoothing.cpp
     test_filament_mixer.cpp
+    test_lane_feeds.cpp
     test_fill_plane_path.cpp
     test_adaptive_infill_field.cpp
     test_geometry.cpp
@@ -62,13 +71,16 @@ add_executable(${_TEST_NAME}_tests
     test_imex_helpers.cpp
     test_imex_zones.cpp
     test_multimaterial_segmentation.cpp
+    test_machine_topology.cpp
     test_placeholder_parser.cpp
     test_png_read_write.cpp
     test_polygon.cpp
+    test_portable_random.cpp
     test_mutable_polygon.cpp
     test_mutable_priority_queue.cpp
     test_minimum_spanning_tree.cpp
     test_nozzle_volume_type.cpp
+    test_multi_nozzle_diameter.cpp
     test_obj.cpp
     test_painted_modifier.cpp
     test_step.cpp
@@ -78,6 +90,7 @@ add_executable(${_TEST_NAME}_tests
     test_meshboolean.cpp
     test_mesh_repair.cpp
     test_trianglemesh_slicer.cpp
+    test_machine.cpp
     test_marchingsquares.cpp
     test_lay_on_face.cpp
     test_model.cpp
@@ -85,6 +98,9 @@ add_executable(${_TEST_NAME}_tests
     test_miniz_extension.cpp
     test_timeutils.cpp
     test_semver.cpp
+    test_update_channel.cpp
+    test_update_handoff.cpp
+    test_update_helper.cpp
     test_voronoi.cpp
     test_wipe_tower_estimate.cpp
     test_wipe_tower.cpp
@@ -106,6 +122,7 @@ add_executable(${_TEST_NAME}_tests
 if (SLIC3R_CAD)
     target_sources(${_TEST_NAME}_tests PRIVATE
         test_caddocument.cpp
+        test_quotes.cpp
         test_sketchconstraints.cpp
         test_sketchedit.cpp
         test_sketchprofile.cpp

@@ -911,7 +911,7 @@ bool PresetComboBox::selection_is_changed_according_to_physical_printers()
     if (old_printer_preset == preset_name) {
         // we need just to update according Plater<->Tab PresetComboBox
         if (dynamic_cast<PlaterPresetComboBox*>(this)!=nullptr) {
-            wxGetApp().get_tab(m_type)->update_preset_choice();
+            wxGetApp().get_tab(m_type)->update_tab_ui();
             // Synchronize config.ini with the current selections.
             m_preset_bundle->export_selections(*wxGetApp().app_config);
         }
@@ -1066,6 +1066,9 @@ PlaterPresetComboBox::~PlaterPresetComboBox()
     // BBS.
     if (clr_picker)
         clr_picker->Destroy();
+
+    if (remain_label)
+        remain_label->Destroy();
 }
 
 static void run_wizard(StartPage sp)
@@ -1125,6 +1128,25 @@ void PlaterPresetComboBox::set_sync_badge(bool show)
 {
     m_sync_badge = show;
     ShowBadge(show);
+    // The level belongs to the synced slot, so it goes when the filament stops being synced.
+    if (!show) {
+        m_synced_slot = -1;
+        set_remain(-1);
+    }
+}
+
+void PlaterPresetComboBox::set_remain(int percent)
+{
+    if (!remain_label)
+        return;
+    const bool     show = percent >= 0 && percent <= 100;
+    const wxString text = show ? wxString::Format("%d%%", percent) : wxString();
+    if (remain_label->IsShown() == show && (!show || remain_label->GetLabel() == text))
+        return;
+    if (show)
+        remain_label->SetLabel(text);
+    remain_label->Show(show);
+    remain_label->GetParent()->Layout();
 }
 
 bool PlaterPresetComboBox::switch_to_tab(bool show_tab)
@@ -2246,5 +2268,7 @@ void GUI::PlaterPresetComboBox::sys_color_changed()
     if (clr_picker) {
         clr_picker->SetBackgroundColour(StateColor::darkModeColorFor(*wxWHITE));
     }
+    if (remain_label)
+        remain_label->SetForegroundColour(StateColor::darkModeColorFor(wxColour("#6B6B6B")));
 }
 } // namespace Slic3r

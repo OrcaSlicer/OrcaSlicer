@@ -638,10 +638,21 @@ ImDrawData* ImGuiWrapper::end_frame()
         if (g.WantTextInputNextFrame == 1 && g.ActiveId != 0 && g.InputTextState.ID == g.ActiveId)
             for (RecordedItem& item : m_frame.items)
                 item.focused = item.id == g.ActiveId;
+        if (!m_frame.window_names.empty()) {
+            const auto named = [this](const std::string& window) {
+                const auto it = m_frame.window_names.find(window.substr(0, window.find('/')));
+                return it == m_frame.window_names.end() ? std::string() : it->second;
+            };
+            for (RecordedItem& item : m_frame.items)
+                item.window_name = named(item.window);
+            for (RecordedText& text : m_frame.texts)
+                text.window_name = named(text.window);
+        }
         std::swap(m_recorded[m_frame_owner], m_frame);
     }
     m_frame.items.clear();
     m_frame.texts.clear();
+    m_frame.window_names.clear();
     m_last_string_id = 0;
 #ifdef __APPLE__
     // io.ImeWindowHandle is the focused canvas' view (GLCanvas3D::on_set_focus()).
@@ -708,7 +719,8 @@ bool ImGuiWrapper::record_item_name(unsigned id, const std::string& name, const 
     return false;
 }
 
-void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked)
+void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked,
+                                     const std::string& value)
 {
     if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
         return;
@@ -726,25 +738,37 @@ void ImGuiWrapper::record_named_item(const std::string& name, const char* kind, 
     item.kind    = kind != nullptr ? kind : "";
     item.window  = window->Name;
     item.x = min.x, item.y = min.y, item.w = max.x - min.x, item.h = max.y - min.y;
+    item.value   = value;
     item.flags   = checked_flags(checked);
     item.clipped = !window->ClipRect.Contains(ImRect(min, max).GetCenter());
+    item.disabled = (ImGui::GetItemFlags() & ImGuiItemFlags_Disabled) != 0;
     m_frame.items.push_back(std::move(item));
 }
 
-void ImGuiWrapper::record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped)
+void ImGuiWrapper::name_window(const std::string& name)
+{
+    if (!m_item_recording || name.empty() || ImGui::GetCurrentContext() == nullptr)
+        return;
+    if (const ImGuiWindow* window = ImGui::GetCurrentWindowRead())
+        m_frame.window_names[window->RootWindow->Name] = name;
+}
+
+void ImGuiWrapper::record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled)
 {
     // ImGui reports an item again when it re-submits it within a frame; keep the last rectangle.
     for (RecordedItem& item : m_frame.items)
         if (item.id == id) {
             item.x = x0, item.y = y0, item.w = x1 - x0, item.h = y1 - y0;
-            item.clipped = clipped;
+            item.clipped  = clipped;
+            item.disabled = disabled;
             return;
         }
     RecordedItem item;
     item.id      = id;
     item.window  = window != nullptr ? window : "";
     item.x = x0, item.y = y0, item.w = x1 - x0, item.h = y1 - y0;
-    item.clipped = clipped;
+    item.clipped  = clipped;
+    item.disabled = disabled;
     // A widget wholly outside the visible part of its window returns before it reports its label; the
     // string its id was hashed from is that label. ImGui's own "#image"-style ids are not labels.
     if (id == m_last_string_id && !(m_last_string.size() > 1 && m_last_string[0] == '#' && m_last_string[1] != '#'))
@@ -2189,6 +2213,64 @@ void ImGuiWrapper::search_list(const ImVec2& size_, bool (*items_getter)(int, co
     //    check_box(_L("Search in English"), view_params.english);
 }
 
+// ORCA: Row of labeled segments in one rounded track, exactly one of them selected.
+bool ImGuiWrapper::multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width)
+{
+    if (labels.empty())
+        return false;
+
+    const ImGuiStyle& style  = ImGui::GetStyle();
+    const float       gap    = style.FrameBorderSize;
+    const float       item_h = ImGui::GetTextLineHeight() + style.FramePadding.y;
+    // Minimum segment width, so a two-character label (common in Chinese) is not too narrow.
+    const float       min_w  = min_btn_width > 0.f ? min_btn_width : ImGui::CalcTextSize("0000000").x;
+
+    std::vector<float> widths;
+    float total_w = gap;
+    for (const std::string& label : labels) {
+        widths.push_back(std::max(ImGui::CalcTextSize(label.c_str()).x, min_w) + style.FramePadding.x * 2.f);
+        total_w += widths.back() + gap;
+    }
+
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 track(total_w, item_h + gap * 2.f);
+    ImDrawList*  draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(origin, origin + track, ImGui::GetColorU32(ImGuiCol_FrameBg), track.y * 0.5f);
+
+    // The segments are positioned by hand, so the group is what the layout sees: one item the size of the track.
+    ImGui::BeginGroup();
+    ImGui::PushID(id);
+    const int shown = selected; // a click moves the highlight on the next frame, so that no frame shows two or none
+    ImVec2    pos   = origin + ImVec2(gap, gap);
+    for (int i = 0; i < static_cast<int>(labels.size()); ++i) {
+        const ImVec2 size(widths[i], item_h);
+        // A real item, so that a popup or another window over the segment takes the click, and a disabled switch ignores it.
+        ImGui::SetCursorScreenPos(pos);
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##segment", size))
+            selected = i;
+        // Automation finds a segment by the label it shows, as it finds a labelled button, and reads which one is on.
+        record_named_item(labels[i], "toggle", i == shown ? 1 : 0);
+        ImGui::PopID();
+
+        if (i == shown)
+            draw->AddRectFilled(pos, pos + size, ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_ButtonHovered : ImGuiCol_Button), item_h * 0.5f);
+        // Drawn as styled text, the white label takes the style alpha too, and dims with the rest of a disabled switch.
+        ImGui::PushStyleColor(ImGuiCol_Text, i == shown ? ImVec4(1.f, 1.f, 1.f, 1.f) : style.Colors[ImGuiCol_Text]);
+        ImGui::RenderTextClipped(pos, pos + size, labels[i].c_str(), nullptr, nullptr, ImVec2(0.5f, 0.5f));
+        ImGui::PopStyleColor();
+
+        pos.x += size.x + gap;
+    }
+    ImGui::PopID();
+
+    ImGui::SetCursorScreenPos(origin);
+    ImGui::Dummy(track);
+    ImGui::EndGroup();
+
+    return selected != shown;
+}
+
 void ImGuiWrapper::bold_text(const std::string& str)
 {
     if (bold_font){
@@ -2863,6 +2945,8 @@ void ImGuiWrapper::on_change_color_mode(bool is_dark)
     m_is_dark_mode = is_dark;
 }
 
+bool ImGuiWrapper::is_dark_mode() { return m_is_dark_mode; }
+
 void ImGuiWrapper::push_toolbar_style(const float scale)
 {
     if (m_is_dark_mode) {
@@ -3112,6 +3196,21 @@ void ImGuiWrapper::pop_radio_style()
 {
     ImGui::PopStyleColor(2);
     ImGui::PopStyleVar(1);
+}
+
+void ImGuiWrapper::push_multi_switch_style(float scale)
+{
+    ImGui::PushStyleColor(ImGuiCol_FrameBg      , m_is_dark_mode ? ImVec4(.153f, .153f, .165f, 1.f)  : ImVec4(.851f, .851f, .851f, 1.f)); // #27272A : #D9D9D9
+    ImGui::PushStyleColor(ImGuiCol_Button       , m_is_dark_mode ? ImGuiWrapper::COL_ORCA_DARK       : ImGuiWrapper::COL_ORCA);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, m_is_dark_mode ? ImGuiWrapper::COL_ORCA_HOVER_DARK : ImGuiWrapper::COL_ORCA_HOVER);
+    ImGui::PushStyleColor(ImGuiCol_Text         , m_is_dark_mode ? ImVec4(1.f, 1.f, 1.f, .55f)       : ImVec4(0.f, 0.f, 0.f, .55f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.f * scale, 5.f * scale));
+}
+
+void ImGuiWrapper::pop_multi_switch_style()
+{
+    ImGui::PopStyleVar(1);
+    ImGui::PopStyleColor(4);
 }
 
 void ImGuiWrapper::init_font(bool compress)
@@ -3879,7 +3978,8 @@ void ImGuiTestEngineHook_ItemAdd(ImGuiContext* ctx, const ImRect& bb, ImGuiID id
     if (Slic3r::GUI::ImGuiWrapper* imgui = recorder(ctx)) {
         ImGuiWindow* window = ctx->CurrentWindow;
         imgui->record_item_add(id, bb.Min.x, bb.Min.y, bb.Max.x, bb.Max.y, window ? window->Name : nullptr,
-                               window != nullptr && !window->ClipRect.Contains(bb.GetCenter()));
+                               window != nullptr && !window->ClipRect.Contains(bb.GetCenter()),
+                               (ctx->CurrentItemFlags & ImGuiItemFlags_Disabled) != 0);
     }
 }
 

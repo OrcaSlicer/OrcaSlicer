@@ -1353,7 +1353,8 @@ static void generate_initial_areas(
     //FIXME Vojtech: This is not sufficient for support enforcers to work.
     //FIXME There is no account for the support overhang angle.
     //FIXME There is no account for the width of the collision regions.
-    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + (min_xy_dist ? config.support_line_width / 2 : 0)
+    // Not reduced without min_xy_dist: the lag insertion below that made up for it is disabled.
+    const coord_t extra_outset = std::max(coord_t(0), config.min_radius - config.support_line_width / 2) + config.support_line_width / 2
         //FIXME this is a heuristic value for support enforcers to work.
 //        + 10 * config.support_line_width;
         ;
@@ -4299,6 +4300,32 @@ void organic_draw_branches(
                 }
             }
         }
+
+    if (!move_bounds.empty() && config.raft_layers.empty()) {
+        // A roof tip on the build plate may have no upper node to form a mesh with.
+        Polygons first_layer_tips;
+        for (const SupportElement &element : move_bounds.front()) {
+            if (!element.parents.empty() || !element.state.to_buildplate ||
+                !element.state.supports_roof || !element.state.result_on_layer_is_set())
+                continue;
+            const coord_t radius = support_element_radius(config, element);
+            if (radius <= 0)
+                continue;
+            Polygon tip = make_circle_num_segments(radius, SUPPORT_TREE_CIRCLE_RESOLUTION);
+            tip.translate(element.state.result_on_layer);
+            first_layer_tips.emplace_back(std::move(tip));
+        }
+        if (!first_layer_tips.empty()) {
+            first_layer_tips = diff_clipped(union_(first_layer_tips), volumes.getCollision(0, 0, true), ApplySafetyOffset::No);
+            first_layer_tips = intersection(first_layer_tips, volumes.m_bed_area);
+            if (!first_layer_tips.empty()) {
+                if (slices.empty())
+                    slices.emplace_back();
+                append(slices.front().polygons, std::move(first_layer_tips));
+                ++slices.front().num_branches;
+            }
+        }
+    }
 
     tbb::parallel_for(tbb::blocked_range<size_t>(0, std::min(move_bounds.size(), slices.size()), 1),
         [&print_object, &config, &slices, &bottom_contacts, &top_contacts, &intermediate_layers, &layer_storage, &throw_on_cancel](const tbb::blocked_range<size_t> &range) {

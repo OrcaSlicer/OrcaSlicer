@@ -301,6 +301,14 @@ endif()
 
 endfunction(orcaslicer_add_cmake_project)
 
+# Autotools/configure based deps invoke the compiler directly, so
+# CMAKE_<LANG>_COMPILER_LAUNCHER never reaches them. Fold the launcher (a list,
+# possibly empty) into the CC/CXX strings for those.
+set(DEP_CC ${CMAKE_C_COMPILER_LAUNCHER} ${CMAKE_C_COMPILER})
+set(DEP_CXX ${CMAKE_CXX_COMPILER_LAUNCHER} ${CMAKE_CXX_COMPILER})
+string(REPLACE ";" " " DEP_CC "${DEP_CC}")
+string(REPLACE ";" " " DEP_CXX "${DEP_CXX}")
+
 
 if (MSVC)
     if ("${CMAKE_SYSTEM_PROCESSOR}" STREQUAL "AMD64")
@@ -433,6 +441,8 @@ include(Assimp/Assimp.cmake)
 include(DataChannel/DataChannel.cmake)
 set(DATACHANNEL_PKG dep_DataChannel)
 
+include(AsyncMqtt/AsyncMqtt.cmake)
+
 # we don't want to load a "wrong" openssl when loading curl
 # so, just don't even bother
 # ...i think this is how it works? change if wrong
@@ -499,6 +509,8 @@ set(_dep_list
     dep_FFMPEG
     dep_Assimp
     ${DATACHANNEL_PKG}
+    dep_AsyncMqtt
+    ${SPARKLE_PKG}
     )
 
 if (MSVC)

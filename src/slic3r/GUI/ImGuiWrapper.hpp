@@ -70,17 +70,20 @@ public:
         std::string label;  // as passed to ImGui, "##" suffix included
         std::string name;   // given by record_named_item(), for a control whose label names nothing
         std::string window; // name of the ImGui window the item belongs to
+        std::string window_name; // given by name_window(), for a window whose ImGui name says nothing (a popup)
         std::string kind;   // slider, drag, input, multiline, combo, or a named control's kind; empty for buttons and checkboxes
         std::string value;  // what a field or a combo shows
         float       x = 0.f, y = 0.f, w = 0.f, h = 0.f;
         int         flags   = 0;     // ImGuiItemStatusFlags
         bool        clipped = false; // its centre, where a click lands, is outside the visible part of its window
         bool        focused = false; // the text field typed keys went to when the frame ended
+        bool        disabled = false; // drawn under ImGuiItemFlags_Disabled, so it takes no clicks
     };
     // Text a frame draws with ImGui::Text() and the like; never an item.
     struct RecordedText
     {
         std::string window;
+        std::string window_name; // as RecordedItem::window_name
         std::string text;
         float       x = 0.f, y = 0.f, w = 0.f, h = 0.f;
     };
@@ -112,6 +115,8 @@ private:
     {
         std::vector<RecordedItem> items;
         std::vector<RecordedText> texts;
+        // Root window's ImGui name -> name_window()'s name, applied to the items and texts when the frame ends
+        std::map<std::string, std::string> window_names;
     };
     bool                                                m_item_recording{ false };
     const void*                                         m_frame_owner{ nullptr };
@@ -167,14 +172,19 @@ public:
     // current ID scope (and its place among same-named ones there). Changes nothing ImGui does, and
     // costs one branch while recording is off.
     // `checked` (0 or 1) makes it a toggle that reports its state; -1 leaves it a plain control.
+    // `value` is what a control that is no ImGui field shows (a hand-drawn slider's position).
     void record_named_item(const std::string& name, const char* kind = "button", int checked = -1);
-    void record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked = -1);
+    void record_named_item(const std::string& name, const char* kind, const ImVec2& min, const ImVec2& max, int checked = -1,
+                           const std::string& value = {});
+    // Names the current root window and its child windows for automation, for a window ImGui names by an
+    // id hash (a popup).
+    void name_window(const std::string& name);
     // Names the item `id` drawn earlier this frame, for a control that is no longer the current
     // window's last item (a combo, whose popup is the current window while it is open). Returns
     // whether this frame recorded that item.
     bool record_item_name(unsigned id, const std::string& name, const char* kind, int checked = -1);
     // Called by the ImGui test-engine hooks; not for other use.
-    void record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped);
+    void record_item_add(unsigned id, float x0, float y0, float x1, float y1, const char* window, bool clipped, bool disabled);
     void record_item_info(unsigned id, const char* label, int flags);
     void record_item_value(unsigned id, const char* kind, const char* value, int flags);
     void record_text(const char* window, float x0, float y0, float x1, float y1, const char* text, const char* text_end);
@@ -279,6 +289,12 @@ public:
     void bold_text(const std::string &str);
     void title(const std::string& str);
     void title(const std::string &str, bool suppress_seperator);
+
+    // ORCA: Row of labeled segments in one rounded track, exactly one of them selected. Returns true when
+    // the user picks another segment, whose index is then in "selected". Labels are UTF-8, e.g. from _u8L().
+    // The track is drawn in ImGuiCol_FrameBg, the selected segment in ImGuiCol_Button / ImGuiCol_ButtonHovered,
+    // and ImGuiStyleVar_FramePadding sets the padding around each label
+    bool multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width = -1.f);
 
     // set font
     const std::vector<std::string> get_fonts_names() const { return m_fonts_names; }
@@ -483,6 +499,7 @@ public:
 
     //BBS
     static void on_change_color_mode(bool is_dark);
+    static bool is_dark_mode(); // ORCA allow helper files call m_is_dark_mode without calling wxGetApp().dark_mode()
     static void push_toolbar_style(const float scale);
     static void pop_toolbar_style();
     static void push_menu_style(const float scale);
@@ -499,6 +516,8 @@ public:
     static void pop_combo_style();
     static void push_radio_style(const float scale);
     static void pop_radio_style();
+    static void push_multi_switch_style(const float scale);
+    static void pop_multi_switch_style();
 
     //BBS
     static int TOOLBAR_WINDOW_FLAGS;

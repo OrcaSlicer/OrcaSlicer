@@ -1,4 +1,5 @@
 // How ImGuiWrapper turns wx mouse events into ImGui input, and when it reports that ImGui owns a key.
+// These tests also check which decimal separators ImGui's number fields accept.
 // ImGuiWrapper lives in libslic3r_gui; this is the suite that links it. Same Windows include prologue
 // as test_texture_color_palette.cpp (wx pulls in <windows.h>; keep WIN32_LEAN_AND_MEAN / NOMINMAX
 // ahead of it).
@@ -23,7 +24,9 @@
 
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/KeyChord.hpp"
+#include "test_utils.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <optional>
 #include <string>
@@ -71,13 +74,18 @@ struct ImGuiFrames
     }
 
     // SetKeyboardFocusHere() activates the field in the next frame that draws it.
-    void draw_input(bool focus)
+    template<class Draw> void draw_field(bool focus, Draw draw)
     {
         ImGui::Begin("window");
         if (focus)
             ImGui::SetKeyboardFocusHere();
-        ImGui::InputText("##text", text, sizeof(text));
+        draw();
         ImGui::End();
+    }
+
+    void draw_input(bool focus)
+    {
+        draw_field(focus, [this] { ImGui::InputText("##text", text, sizeof(text)); });
     }
 
     void draw_slider()
@@ -163,6 +171,58 @@ TEST_CASE("a mouse event replaces a modifier whose key-up went to another window
     move.SetControlDown(true);
     imgui.update_mouse_data(move);
     CHECK(ImGui::GetIO().KeyCtrl);
+}
+
+namespace {
+
+template<class Draw> void type_into(Draw draw, const std::string& typed)
+{
+    ImGuiFrames f;
+    f.frame([&] { f.draw_field(true, draw); });
+    f.frame([&] { f.draw_field(false, draw); });
+    ImGui::GetIO().AddInputCharactersUTF8(typed.c_str());
+    f.frame([&] { f.draw_field(false, draw); });
+}
+
+// Types `typed` into a BBLInputDouble, or an InputDouble when `bbl_field` is false, and returns the field's value.
+double typed_value(bool bbl_field, const std::string& typed)
+{
+    double value = 0.;
+    type_into(
+        [&] {
+            if (bbl_field)
+                ImGui::BBLInputDouble("##value", &value, 0., 0., "%.2f");
+            else
+                ImGui::InputDouble("##value", &value, 0., 0., "%.2f", ImGuiInputTextFlags_CharsDecimal);
+        },
+        typed);
+    return value;
+}
+
+} // namespace
+
+TEST_CASE("a number field takes a comma or a point as the decimal separator", "[ImGuiWrapper][Regression]")
+{
+    const bool        bbl_field = GENERATE(true, false);
+    const std::string typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
+    CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
+}
+
+TEST_CASE("a number field takes a comma or a point under a decimal comma locale", "[ImGuiWrapper][Regression]")
+{
+    const bool                bbl_field = GENERATE(true, false);
+    const std::string         typed     = GENERATE(as<std::string>{}, "1,5", "1.5");
+    ProcessCommaNumericLocale comma;
+    if (!comma.apply())
+        SKIP("no locale with a comma decimal separator is installed");
+    CHECK_THAT(typed_value(bbl_field, typed), WithinAbs(1.5, 1e-9));
+}
+
+TEST_CASE("an integer field drops a thousands separator", "[ImGuiWrapper][Regression]")
+{
+    int value = 0;
+    type_into([&] { ImGui::InputInt("##value", &value, 0, 0); }, "1,500");
+    CHECK(value == 1500);
 }
 
 TEST_CASE("an InputText counts as active only while it holds the keyboard", "[ImGuiWrapper]")
@@ -465,6 +525,67 @@ TEST_CASE("a named toggle reports whether it is on", "[ImGuiWrapper]")
     CHECK(((brush[0].flags & ImGuiItemStatusFlags_Checked) != 0) == on);
 }
 
+TEST_CASE("an item drawn disabled is recorded as disabled", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    f.frame([&] {
+        ImGui::Button("Enabled");
+        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, true);
+        ImGui::Button("Disabled");
+        ImGui::Dummy(ImVec2(20.f, 20.f));
+        f.imgui.record_named_item("Handle", "slider", ImGui::GetItemRectMin(), ImGui::GetItemRectMax());
+        ImGui::PopItemFlag();
+    });
+    REQUIRE(f.labelled("Enabled").has_value());
+    REQUIRE(f.labelled("Disabled").has_value());
+    CHECK_FALSE(f.labelled("Enabled")->disabled);
+    CHECK(f.labelled("Disabled")->disabled);
+    REQUIRE(f.named("Handle").size() == 1);
+    CHECK(f.named("Handle")[0].disabled);
+}
+
+TEST_CASE("a control drawn without an ImGui item reports the value it shows", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    f.frame([&] {
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(200.f, 20.f));
+        f.imgui.record_named_item("Moves", "slider", at, ImVec2(at.x + 200.f, at.y + 20.f), -1, "57");
+    });
+    const auto moves = f.named("Moves");
+    REQUIRE(moves.size() == 1);
+    CHECK(moves[0].kind == "slider");
+    CHECK(moves[0].value == "57");
+    CHECK_THAT(moves[0].w, Catch::Matchers::WithinAbs(200., 0.01));
+}
+
+TEST_CASE("a named popup's items and text carry its name", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    const auto draw = [&] {
+        ImGui::Button("Open");
+        if (!ImGui::IsPopupOpen("Menu"))
+            ImGui::OpenPopup("Menu");
+        if (ImGui::BeginPopup("Menu")) {
+            f.imgui.name_window("Canvas menu");
+            ImGui::Text("Shown");
+            ImGui::MenuItem("Axes");
+            ImGui::EndPopup();
+        }
+    };
+    // A popup opened in one frame appears in the next.
+    f.frame(draw);
+    f.frame(draw);
+    REQUIRE(f.labelled("Axes").has_value());
+    CHECK(f.labelled("Axes")->window_name == "Canvas menu");
+    REQUIRE(f.labelled("Open").has_value());
+    CHECK(f.labelled("Open")->window_name.empty());
+    const auto texts = f.texts();
+    const auto shown = std::find_if(texts.begin(), texts.end(), [](const auto& t) { return t.text == "Shown"; });
+    REQUIRE(shown != texts.end());
+    CHECK(shown->window_name == "Canvas menu");
+}
+
 TEST_CASE("naming records nothing while recording is off", "[ImGuiWrapper]")
 {
     RecordedFrames f;
@@ -644,4 +765,141 @@ TEST_CASE("a combo with an empty label and its unlabelled options are named on t
     REQUIRE(object.size() == 1);
     CHECK(object[0].kind == "option");
     CHECK(object[0].label.empty()); // the Selectable's own record, so a click on it picks it
+}
+
+namespace {
+
+// The middle of a recorded item, where a click lands on it.
+ImVec2 center(const ImGuiWrapper::RecordedItem& item)
+{
+    return ImVec2(item.x + item.w / 2, item.y + item.h / 2);
+}
+
+// A left click at pos, over the frames it takes: the pointer arrives, presses, lets go, and one more
+// frame shows the result.
+template<class Draw> void click(RecordedFrames& f, const ImVec2& pos, Draw draw)
+{
+    ImGuiIO& io = ImGui::GetIO();
+    io.MousePos = pos;
+    f.frame(draw);
+    io.MouseDown[0] = true;
+    f.frame(draw);
+    io.MouseDown[0] = false;
+    f.frame(draw);
+    f.frame(draw);
+}
+
+bool checked(const ImGuiWrapper::RecordedItem& item)
+{
+    return (item.flags & ImGuiItemStatusFlags_Checked) != 0;
+}
+
+const std::vector<std::string> switch_labels = {"Free", "Vertical", "Horizontal"};
+
+} // namespace
+
+TEST_CASE("a multi switch selects the segment that is clicked and reports the change once", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    int            selected = 0, changes = 0;
+    const auto     draw     = [&] { changes += f.imgui.multi_switch("##mode", switch_labels, selected) ? 1 : 0; };
+    f.frame(draw);
+    REQUIRE(f.named("Horizontal").size() == 1);
+    click(f, center(f.named("Horizontal")[0]), draw);
+    CHECK(selected == 2);
+    CHECK(changes == 1);
+}
+
+TEST_CASE("a click on the selected segment of a multi switch reports no change", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    int            selected = 1, changes = 0;
+    const auto     draw     = [&] { changes += f.imgui.multi_switch("##mode", switch_labels, selected) ? 1 : 0; };
+    f.frame(draw);
+    REQUIRE(f.named("Vertical").size() == 1);
+    click(f, center(f.named("Vertical")[0]), draw);
+    CHECK(selected == 1);
+    CHECK(changes == 0);
+}
+
+TEST_CASE("a window lying over a multi switch takes the click", "[ImGuiWrapper][Regression]")
+{
+    RecordedFrames f;
+    int            selected = 0;
+    // The cover stands for a dropdown that opens over the switch: a click on one of its entries is
+    // not a click on the segment under it.
+    const auto draw = [&] {
+        f.imgui.multi_switch("##mode", switch_labels, selected);
+        ImGui::SetNextWindowPos(ImVec2(0.f, 0.f));
+        ImGui::SetNextWindowSize(ImVec2(400.f, 300.f));
+        ImGui::SetNextWindowFocus();
+        ImGui::Begin("cover");
+        ImGui::End();
+    };
+    f.frame(draw);
+    REQUIRE(f.named("Vertical").size() == 1);
+    click(f, center(f.named("Vertical")[0]), draw);
+    CHECK(selected == 0);
+}
+
+TEST_CASE("a multi switch records each segment under its label, and only the selected one as on", "[ImGuiWrapper]")
+{
+    // The selection moves to a later segment, then to an earlier one: the segments are drawn in
+    // order, so one way a frame could show two of them on, the other way none.
+    const bool     to_later = GENERATE(true, false);
+    const int      from = to_later ? 0 : 2, to = to_later ? 2 : 0;
+    RecordedFrames f;
+    int            selected = from;
+    const auto     draw     = [&] { f.imgui.multi_switch("##mode", switch_labels, selected); };
+    const auto exactly_one_on = [&] {
+        int on = 0;
+        for (const std::string& label : switch_labels) {
+            const auto segment = f.named(label);
+            REQUIRE(segment.size() == 1);
+            CHECK(segment[0].kind == "toggle");
+            CHECK((segment[0].flags & ImGuiItemStatusFlags_Checkable) != 0);
+            on += checked(segment[0]) ? 1 : 0;
+        }
+        CHECK(on == 1);
+    };
+    f.frame(draw);
+    exactly_one_on();
+    CHECK(checked(f.named(switch_labels[from])[0]));
+    CHECK(f.listable() == 3);
+
+    ImGui::GetIO().MousePos = center(f.named(switch_labels[to])[0]);
+    const bool button_down[] = {false, true, false, false}; // arrive, press, let go, settle
+    for (const bool down : button_down) {
+        ImGui::GetIO().MouseDown[0] = down;
+        f.frame(draw);
+        exactly_one_on();
+    }
+    CHECK(selected == to);
+    CHECK(checked(f.named(switch_labels[to])[0]));
+}
+
+TEST_CASE("a multi switch is one item to the layout, as large as its track", "[ImGuiWrapper]")
+{
+    RecordedFrames f;
+    int            selected = 0;
+    const float    gap      = 2.f; // the frame border size is the gap around and between the segments
+    ImVec2         item_min, item_max, next;
+    f.frame([&] {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, gap);
+        f.imgui.multi_switch("##mode", switch_labels, selected);
+        ImGui::PopStyleVar();
+        item_min = ImGui::GetItemRectMin();
+        item_max = ImGui::GetItemRectMax();
+        next     = ImGui::GetCursorScreenPos();
+    });
+    const auto first = f.named("Free"), last = f.named("Horizontal");
+    REQUIRE(first.size() == 1);
+    REQUIRE(last.size() == 1);
+    // The track reaches a gap beyond the first and the last segment on every side, and the next
+    // item starts under it, so a tooltip or SameLine() after the switch applies to all of it.
+    CHECK_THAT(item_min.x, WithinAbs(first[0].x - gap, 0.01));
+    CHECK_THAT(item_min.y, WithinAbs(first[0].y - gap, 0.01));
+    CHECK_THAT(item_max.x, WithinAbs(last[0].x + last[0].w + gap, 0.01));
+    CHECK_THAT(item_max.y, WithinAbs(last[0].y + last[0].h + gap, 0.01));
+    CHECK(next.y >= item_max.y);
 }

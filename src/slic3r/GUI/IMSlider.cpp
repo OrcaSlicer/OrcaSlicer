@@ -191,14 +191,6 @@ bool IMSlider::init_texture()
     bool result = true;
     if (!is_horizontal()) {
         // BBS init image texture id
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_on.svg", 56, 56, m_one_layer_on_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_on_hover.svg", 56, 56, m_one_layer_on_hover_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_off.svg", 56, 56, m_one_layer_off_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_off_hover.svg", 56, 56, m_one_layer_off_hover_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_on_dark.svg", 56, 56, m_one_layer_on_dark_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_on_hover_dark.svg", 56, 56, m_one_layer_on_hover_dark_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_off_dark.svg", 56, 56, m_one_layer_off_dark_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/one_layer_off_hover_dark.svg", 56, 56, m_one_layer_off_hover_dark_id);
         result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_gcode_pause.svg", 14, 14, m_pause_icon_id);
         result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_gcode_custom.svg", 14, 14, m_custom_icon_id);
         result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_slider_delete.svg", 14, 14, m_delete_icon_id);
@@ -277,8 +269,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
         return;
     }
 
-    static bool last_spiral_vase_status = false;
-
     const bool was_empty = m_ticks.empty();
 
     m_ticks.ticks.clear();
@@ -292,14 +282,6 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
         if (!wxGetApp().plater()->only_gcode_mode() && !wxGetApp().plater()->using_exported_file())
         {
             m_ticks.erase_all_ticks_with_code(ToolChange);
-            post_ticks_changed_event();
-        }
-    }
-
-    if (last_spiral_vase_status != m_is_spiral_vase) {
-        last_spiral_vase_status = m_is_spiral_vase;
-        if (!m_ticks.empty()) {
-            m_ticks.ticks.clear();
             post_ticks_changed_event();
         }
     }
@@ -373,10 +355,7 @@ void IMSlider::SetModeAndOnlyExtruder(const bool is_one_extruder_printed_model, 
 
     m_is_wipe_tower = m_mode != SingleExtruder;
 
-    auto config = wxGetApp().preset_bundle->full_config();
-    m_is_spiral_vase = config.option<ConfigOptionBool>("spiral_mode")->value;
-
-    m_can_change_color = can_change_color && !m_is_spiral_vase;
+    m_can_change_color = can_change_color;
 
     // close opened menu window after reslice
     m_show_menu = false;
@@ -1293,16 +1272,26 @@ bool IMSlider::render(int canvas_width, int canvas_height)
         ImVec2 size  = ImVec2(canvas_width - 2 * std::max(LEFT_MARGIN * m_scale, 0.2f * canvas_width), HORIZONTAL_SLIDER_WINDOW_HEIGHT * m_scale);
         imgui.set_next_window_pos(0.5f * static_cast<float>(canvas_width), canvas_height, ImGuiCond_Always, 0.5f, 1.0f);
         imgui.begin(std::string("moves_slider"), windows_flag);
+        imgui.name_window("Moves slider");
         int value = GetHigherValue();
+        const ImVec2 at = ImGui::GetCursorScreenPos();
         if (horizontal_slider("moves_slider", &value, GetMinValue(), GetMaxValue(), size, scale)) {
             result = true;
             SetHigherValue(value);
         }
+        imgui.record_named_item("Moves", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
         imgui.end();
     } else {
-        ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, 0.8f * canvas_height);
-        imgui.set_next_window_pos(canvas_width, 0.5f * static_cast<float>(canvas_height), ImGuiCond_Always, 1.0f, 0.5f);
+        // ORCA: use 80% of the canvas height but stay above the buttons in the bottom-right corner
+        const float top    = 0.1f * static_cast<float>(canvas_height);
+        const float bottom = static_cast<float>(canvas_height) - std::max(top, m_bottom_margin);
+        ImVec2 size = ImVec2(VERTICAL_SLIDER_WINDOW_WIDTH * m_scale, std::max(0.0f, bottom - top));
+        imgui.set_next_window_pos(canvas_width, top, ImGuiCond_Always, 1.0f, 0.0f);
+        // Set size explicitly, ImGui fits a window to its content only when it first appears
+        ImGui::SetNextWindowSize(size);
         imgui.begin(std::string("laysers_slider"), windows_flag);
+        imgui.name_window("Layers slider");
+        const ImVec2 at = ImGui::GetCursorScreenPos();
 
         int higher_value = GetHigherValue();
         int lower_value = GetLowerValue();
@@ -1318,22 +1307,12 @@ bool IMSlider::render(int canvas_width, int canvas_height)
                 SetLowerValue(lower_value);
             result = true;
         }
+        // 1-based, as app_state's preview gives the layers.
+        imgui.record_named_item("Layers", "slider", at, at + size, -1,
+                                std::to_string(GetLowerValue() + 1) + "-" + std::to_string(GetHigherValue() + 1));
         render_menu();
         imgui.end();
-
-        imgui.set_next_window_pos(canvas_width, canvas_height, ImGuiCond_Always, 1.0f, 1.0f);
-        ImGui::SetNextWindowSize((ONE_LAYER_BUTTON_SIZE + ONE_LAYER_MARGIN) * m_scale, 0);
-        imgui.begin(std::string("one_layer_button"), windows_flag);
-        ImTextureID normal_id = m_is_dark ?
-            is_one_layer() ? m_one_layer_on_dark_id : m_one_layer_off_dark_id :
-            is_one_layer() ? m_one_layer_on_id : m_one_layer_off_id;
-        ImTextureID hover_id  = m_is_dark ?
-            is_one_layer() ? m_one_layer_on_hover_dark_id : m_one_layer_off_hover_dark_id :
-            is_one_layer() ? m_one_layer_on_hover_id : m_one_layer_off_hover_id;
-        if (ImGui::ImageButton3(normal_id, hover_id, ONE_LAYER_BUTTON_SIZE * m_scale)) {
-            switch_one_layer_mode();
-        }
-        imgui.end();
+        // ORCA: one layer mode button moved to GLCanvas3D::_render_preview_toolbar()
     }
 
     ImGui::PopStyleVar(3);

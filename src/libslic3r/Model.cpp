@@ -1565,6 +1565,18 @@ ModelVolume* ModelObject::add_volume(const ModelVolume &other, TriangleMesh &&me
     return v;
 }
 
+ModelVolume* ModelObject::add_volume_from_object_mesh(const ModelVolume &source, TriangleMesh &&mesh)
+{
+    // The mesh is brought into the frame of source and the volume takes the transformation of source, so the volume sits
+    // where the mesh is and keeps the rotation, scale and mirror of source.
+    mesh.transform(source.get_matrix().inverse(), true);
+    ModelVolume* v = this->add_volume(std::move(mesh), source.type(), false);
+    v->config.apply(source.config);
+    v->set_material_id(source.material_id());
+    v->set_transformation(source.get_transformation());
+    return v;
+}
+
 ModelVolume* ModelObject::add_volume_with_shared_mesh(const ModelVolume &other, ModelVolumeType type /*= ModelVolumeType::INVALID*/)
 {
     imported_parts_hidden = false;
@@ -1611,7 +1623,10 @@ bool ModelObject::sync_painted_modifiers()
         if (v->mesh_ptr() != host->mesh_ptr()) {
             const indexed_triangle_set &its_old = v->mesh().its;
             const indexed_triangle_set &its_new = host->mesh().its;
-            if (! v->painted_modifier_facets.empty() && (its_old.vertices != its_new.vertices || its_old.indices != its_new.indices))
+            // The old mesh is the host's mesh at the last sync, so with the same triangle list (as after a texture displacement
+            // smooth, which only moves vertices) every face is still the same face and keeps its paint. Remapping it
+            // geometrically would lose paint where vertices moved.
+            if (! v->painted_modifier_facets.empty() && its_old.indices != its_new.indices)
                 v->painted_modifier_facets.set_data(TriangleSelector::remap_painting(its_old, v->painted_modifier_facets.get_data(), its_new,
                                                                                      v->get_matrix().inverse() * host->get_matrix(), {}));
             v->m_mesh        = host->m_mesh;
@@ -2424,7 +2439,8 @@ void ModelVolume::restore_painting(const std::optional<TriangleSelector::SavedPa
             TriangleSelector::remap_painting(saved->mesh.its, src_data, mesh().its, Geometry::translation_transform(mesh().get_init_shift()),
                                              keep_existing_paint ?
                                                  std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{std::ref(target_facets.get_data())} :
-                                                 std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{});
+                                                 std::optional<std::reference_wrapper<const TriangleSelector::TriangleSplittingData>>{},
+                                             saved->inside_out);
         if (!result.bitstream.empty())
             target_facets.set_data(std::move(result));
     };
@@ -2448,14 +2464,34 @@ static void invalidate_translations(ModelObject* object, const ModelInstance* sr
     }
 }
 
+// The volume of the intersection of two bounding boxes, 0 if they don't overlap.
+static double bbox_overlap_volume(const BoundingBoxf3 &a, const BoundingBoxf3 &b)
+{
+    const Vec3d size = a.max.cwiseMin(b.max) - a.min.cwiseMax(b.min);
+    return size.minCoeff() > 0. ? size.prod() : 0.;
+}
+
 void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
 {
     std::vector<TriangleMesh> all_meshes;
     std::vector<Transform3d> all_transfos;
     std::vector<std::pair<int, int>> volume_mesh_counts;
     all_meshes.reserve(this->volumes.size() * 5);
-    bool is_multi_volume_object = (this->volumes.size() > 1);
+    // Negative parts, modifiers, support blockers and enforcers don't make objects of their own.
+    const bool is_multi_volume_object = std::count_if(this->volumes.begin(), this->volumes.end(),
+        [](const ModelVolume *volume) { return volume->is_model_part(); }) > 1;
     std::optional<TriangleSelector::SavedPainting> saved_painting;
+    struct Piece
+    {
+        ModelObject       *object;
+        const ModelVolume *part;
+        // The part of this object the piece was made from.
+        ObjectID           source;
+        // The offset of the part, which the instances of the new object took over.
+        Vec3d              offset;
+        BoundingBoxf3      bbox;
+    };
+    std::vector<Piece> pieces;
 
     for (int volume_idx = 0; volume_idx < this->volumes.size(); volume_idx++) {
         ModelVolume* volume = this->volumes[volume_idx];
@@ -2513,6 +2549,7 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
             if (mesh.facets_count() < 3)
                 continue;
 
+            const BoundingBoxf3 piece_bbox = mesh.bounding_box().transformed(volume->get_matrix());
             // XXX: this seems to be the only real usage of m_model, maybe refactor this so that it's not needed?
             ModelObject* new_object = m_model->add_object();
             //BBS: refine the config logic
@@ -2565,12 +2602,43 @@ void ModelObject::split(ModelObjectPtrs* new_objects, const bool remap_paint)
                 model_instance->set_offset_to_assembly(volume_offset);
             }
 
+            pieces.push_back({ new_object, new_vol, volume->id(), new_vol->get_offset(), piece_bbox });
             new_vol->set_offset(Vec3d::Zero());
             // reset the source to disable reload from disk
             new_vol->source = ModelVolume::Source();
             new_objects->emplace_back(new_object);
         }
     }
+
+    auto has_paint_on = [](const ModelVolume &painted_modifier, const Piece &piece) {
+        const Transform3d piece_to_modifier = painted_modifier.get_matrix().inverse() * Geometry::translation_transform(piece.offset) *
+                                              piece.part->get_matrix();
+        return ! TriangleSelector::remap_painting(painted_modifier.mesh().its, painted_modifier.painted_modifier_facets.get_data(),
+                                                  piece.part->mesh().its, piece_to_modifier, {}).triangles_to_split.empty();
+    };
+    // A painted modifier goes to the pieces of its part that hold its paint, any other volume to every piece it overlaps.
+    for (const ModelVolume *volume : this->volumes) {
+        if (volume->is_model_part() || volume->mesh().empty())
+            continue;
+        const BoundingBoxf3       bbox = volume->mesh().bounding_box().transformed(volume->get_matrix());
+        std::vector<const Piece*> targets;
+        for (const Piece &piece : pieces)
+            if (volume->is_painted_modifier() ? piece.source == volume->painted_modifier_host && has_paint_on(*volume, piece) :
+                                                bbox_overlap_volume(bbox, piece.bbox) > 0.)
+                targets.push_back(&piece);
+        // A volume away from every piece stays where it stands, on the first piece.
+        if (targets.empty() && ! volume->is_painted_modifier() && ! pieces.empty())
+            targets.push_back(&pieces.front());
+        for (const Piece *piece : targets) {
+            ModelVolume *copy = piece->object->add_volume(*volume);
+            copy->set_transformation(Geometry::translation_transform(-piece->offset) * volume->get_matrix());
+            if (copy->is_painted_modifier())
+                copy->painted_modifier_host = piece->part->id();
+        }
+    }
+    // Moves the paint of each painted modifier onto the mesh of its piece.
+    for (const Piece &piece : pieces)
+        piece.object->sync_painted_modifiers();
 }
 
 
@@ -3593,7 +3661,7 @@ bool Model::obj_import_vertex_color_deal(const std::vector<unsigned char> &verte
                 auto filament_id0 = vertex_filament_ids[face[0]];
                 auto filament_id1 = vertex_filament_ids[face[1]];
                 auto filament_id2 = vertex_filament_ids[face[2]];
-                if (filament_id0 <= 1 && filament_id1 <= 1 && filament_id2 <= 2) {
+                if (filament_id0 == first_extruder_id && filament_id1 == first_extruder_id && filament_id2 == first_extruder_id) {
                     continue;
                 }
                 VertexColorCase vertex_color_case;
@@ -3724,11 +3792,16 @@ double Model::findMaxSpeed(const ModelObject* object) {
             supportSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
         if (objectKey == "outer_wall_speed")
             externalPerimeterSpeedObj = object->config.get().opt_float_nullable(objectKey, 0);
-        if (objectKey == "small_perimeter_speed")
-            smallPerimeterSpeedObj = object->config.get().opt_float_or_percent_nullable(objectKey, 0).get_abs_value(externalPerimeterSpeedObj);
-        if (objectKey == "small_support_perimeter_speed")
-            smallSupportPerimeterSpeedObj = object->config.get().opt_float_or_percent_nullable(objectKey, 0).get_abs_value(supportSpeedObj);
     }
+    // A percentage is taken of the object's own base speed, so it is resolved after the loop has read that speed:
+    // the keys come sorted, and small_support_perimeter_speed sorts before support_speed.
+    const auto small_speed = [object](const char *key, double base_speed) {
+        return object->config.get().opt_float_or_percent_nullable(key, 0).get_abs_value(base_speed);
+    };
+    if (object->config.has("small_perimeter_speed"))
+        smallPerimeterSpeedObj = small_speed("small_perimeter_speed", externalPerimeterSpeedObj);
+    if (object->config.has("small_support_perimeter_speed"))
+        smallSupportPerimeterSpeedObj = small_speed("small_support_perimeter_speed", supportSpeedObj);
     objMaxSpeed = std::max(perimeterSpeedObj, std::max(externalPerimeterSpeedObj, std::max(infillSpeedObj, std::max(solidInfillSpeedObj, std::max(topSolidInfillSpeedObj, std::max(supportSpeedObj, std::max(smallPerimeterSpeedObj, std::max(smallSupportPerimeterSpeedObj, objMaxSpeed))))))));
     if (objMaxSpeed <= 0) objMaxSpeed = 250.;
     return objMaxSpeed;

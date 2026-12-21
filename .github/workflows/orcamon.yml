@@ -1,0 +1,70 @@
+# orcamon, OrcaSlicer's issue bot: https://github.com/OrcaSlicer/orcamon (its README says how to set it up).
+#
+# It holds only what must live in OrcaSlicer: the triggers, where each job runs, its permissions and the
+# secret. Everything else is the orcamon action's (OrcaSlicer/orcamon). The jobs are defined here, so
+# the runner group's lock (only this file, on main, may use the orcamon runners) stays as it is.
+#
+# Repository variables:
+#   ORCAMON_DRY_RUN       the bot posts nothing and keeps each comment it would post as an artifact,
+#                         until this is set to false
+#   ORCAMON_OSES          the OSes that have orcamon runners: Linux, macOS, Windows (default Linux)
+#   ORCAMON_ALLOW_TRIAGE  true: the triage role may use /bot orcamon too (default: write and above)
+name: orcamon
+
+on:
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Issue number
+        required: true
+      instructions:
+        description: What to do, as after /bot orcamon
+        required: false
+
+permissions: {}
+
+jobs:
+  gate:
+    if: >-
+      github.repository == 'OrcaSlicer/OrcaSlicer' &&
+      (github.event_name != 'issue_comment' || startsWith(github.event.comment.body, '/bot orcamon'))
+    runs-on: [self-hosted, orcamon]
+    permissions:
+      issues: write   # "Orca bot: not orcamon's business", and 👀 on a command
+    timeout-minutes: 15
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      os: ${{ steps.gate.outputs.os }}
+    steps:
+      - id: gate
+        uses: OrcaSlicer/orcamon@main
+        with:
+          job: gate
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
+          dry-run: ${{ vars.ORCAMON_DRY_RUN || 'true' }}
+          oses: ${{ vars.ORCAMON_OSES }}
+          allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
+
+  work:
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
+    runs-on: [self-hosted, orcamon, "${{ needs.gate.outputs.os }}"]
+    # One run per issue at a time. A request that comes while one waits replaces it, and the run that
+    # starts handles every request no run has handled yet, so nothing is lost.
+    concurrency:
+      group: orcamon-${{ github.event.issue.number || inputs.issue }}
+    permissions:
+      actions: read   # the issue's conversation, from the last run's artifact
+      issues: write   # the comment, labels and reactions
+    timeout-minutes: 90
+    steps:
+      - uses: OrcaSlicer/orcamon@main
+        with:
+          job: work
+          claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
+          dry-run: ${{ vars.ORCAMON_DRY_RUN || 'true' }}
+          allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}

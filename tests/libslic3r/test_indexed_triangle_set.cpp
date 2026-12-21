@@ -122,6 +122,52 @@ TEST_CASE("Split two watertight meshes", "[its_split][its]") {
     debug_write_obj(res, "parts_watertight");
 }
 
+TEST_CASE("Faces sharing one edge pair up in face order", "[its]")
+{
+    // All five faces share the edge between vertices 0 and 1: faces 0, 1 and 4 run along it from 0 to 1, faces 2 and 3
+    // from 1 to 0. In face order, each face takes the first later face of the other direction that is still free, so
+    // 0 pairs with 2, 1 with 3, and the edge of 4 stays open, as do all the other edges.
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, 1.f, 0.f}, {0.f, -1.f, 0.f},
+                    {0.f, 0.f, 1.f}, {0.f, 0.f, -1.f}, {0.f, 1.f, 1.f}};
+    its.indices  = {{0, 1, 2}, {0, 1, 3}, {1, 0, 4}, {1, 0, 5}, {0, 1, 6}};
+    const std::vector<Vec3i32> expected = {{2, -1, -1}, {3, -1, -1}, {0, -1, -1}, {1, -1, -1}, {-1, -1, -1}};
+
+    CHECK(its_face_neighbors(its) == expected);
+    CHECK(its_face_neighbors_par(its) == expected);
+}
+
+TEST_CASE("Parallel face neighbors match the sequential ones where many faces share an edge", "[its]")
+{
+    // Every spine edge is shared by six pages of both directions, with the spine on each of the three edges of a face.
+    // The pages of a spine lie far apart in the face list, so different threads reach them, and which pages pair up
+    // must not depend on which thread gets there first.
+    constexpr int spines = 2000;
+    constexpr int pages  = 6;
+    indexed_triangle_set its;
+    for (int spine = 0; spine < spines; ++spine) {
+        its.vertices.emplace_back(float(spine), 0.f, 0.f);
+        its.vertices.emplace_back(float(spine), 1.f, 0.f);
+    }
+    for (int page = 0; page < pages; ++page)
+        for (int spine = 0; spine < spines; ++spine) {
+            const int  apex    = int(its.vertices.size());
+            const bool forward = (page + spine) % 3 != 0;
+            const int  from    = forward ? 2 * spine : 2 * spine + 1;
+            const int  to      = forward ? 2 * spine + 1 : 2 * spine;
+            its.vertices.emplace_back(float(spine), 0.5f, float(page + 1));
+            its.indices.emplace_back(page % 3 == 0 ? stl_triangle_vertex_indices(from, to, apex) :
+                                     page % 3 == 1 ? stl_triangle_vertex_indices(apex, from, to) :
+                                                     stl_triangle_vertex_indices(to, apex, from));
+        }
+
+    const std::vector<Vec3i32> sequential = its_face_neighbors(its);
+    // Each spine has four pages of one direction and two of the other, so two pairs.
+    REQUIRE(std::count_if(sequential.begin(), sequential.end(), [](const Vec3i32 &n) { return n.maxCoeff() >= 0; }) ==
+            4 * spines);
+    CHECK(its_face_neighbors_par(its) == sequential);
+}
+
 #include <libslic3r/QuadricEdgeCollapse.hpp>
 static float triangle_area(const Vec3f &v0, const Vec3f &v1, const Vec3f &v2)
 {
@@ -480,7 +526,7 @@ static indexed_triangle_set fan_with_scattered_faces(int segments, int grid)
 }
 
 // How many times longer smoothing takes than computing the face normals of the same mesh, best of 3 runs each.
-static double smoothing_time_ratio(const indexed_triangle_set &its)
+static double smoothing_time_ratio(const indexed_triangle_set &its, double rounding)
 {
     const auto best_ms = [](const auto &run) {
         double best = std::numeric_limits<double>::max();
@@ -492,7 +538,7 @@ static double smoothing_time_ratio(const indexed_triangle_set &its)
         return best;
     };
     const double face_normals_ms = best_ms([&its] { REQUIRE(its_face_normals(its).size() == its.indices.size()); });
-    const double smoothing_ms    = best_ms([&its] { REQUIRE(its_smooth_corner_normals(its, 5.).size() == 3 * its.indices.size()); });
+    const double smoothing_ms    = best_ms([&its, rounding] { REQUIRE(its_smooth_corner_normals(its, 5., rounding).size() == 3 * its.indices.size()); });
     return smoothing_ms / face_normals_ms;
 }
 
@@ -518,6 +564,85 @@ TEST_CASE("Smooth corner normals match libigl's per-corner normals", "[its]")
     CHECK_THAT(max_deviation, WithinAbs(0., 1e-5));
 }
 
+// Tilts the mesh by tilt_degrees and rounds its coordinates to step, as a mesh file with few decimals does.
+static indexed_triangle_set tilted_and_rounded(indexed_triangle_set its, double tilt_degrees, double step)
+{
+    its_transform(its, Geometry::rotation_transform({tilt_degrees * PI / 180., 0., 0.3}));
+    for (stl_vertex &vertex : its.vertices)
+        vertex = ((vertex.cast<double>() / step).array().round() * step).matrix().cast<float>();
+    return its;
+}
+
+// A flat 20 mm plate fanned from one corner, with the opposite corner rounded by slivers 0.04 mm wide at most.
+static indexed_triangle_set plate_with_slivers()
+{
+    indexed_triangle_set its;
+    its.vertices = {{0.f, 0.f, 0.f}, {20.f, 0.f, 0.f}};
+    for (int i = 0; i <= 40; ++i) {
+        const double angle = 0.5 * PI * i / 40;
+        its.vertices.emplace_back(float(19. + std::cos(angle)), float(19. + std::sin(angle)), 0.f);
+    }
+    its.vertices.emplace_back(0.f, 20.f, 0.f);
+    for (int i = 1; i + 1 < int(its.vertices.size()); ++i)
+        its.indices.emplace_back(0, i, i + 1);
+    return its;
+}
+
+static double max_degrees_from(const Vec3d &direction, const std::vector<Vec3f> &normals)
+{
+    double min_cos = 1.;
+    for (const Vec3f &normal : normals)
+        min_cos = std::min(min_cos, normal.cast<double>().dot(direction));
+    return std::acos(std::clamp(min_cos, -1., 1.)) * 180. / PI;
+}
+
+TEST_CASE("Smooth corner normals of a flat face joined by slivers ignore the rounding of its coordinates", "[its]")
+{
+    const indexed_triangle_set its   = tilted_and_rounded(plate_with_slivers(), 5.5, 0.001);
+    const Vec3d                plane = Geometry::rotation_transform({5.5 * PI / 180., 0., 0.3}).linear() * Vec3d::UnitZ();
+    // Averaging alone leaves the slivers tilted, as the vertices on the rounded corner belong to slivers only.
+    CHECK(max_degrees_from(plane, its_smooth_corner_normals(its, 5.)) > 0.3);
+    CHECK(max_degrees_from(plane, its_smooth_corner_normals(its, 5., 0.001)) < 0.05);
+}
+
+TEST_CASE("Smooth corner normals ignore a vertex exactly one rounding step off a flat face", "[its]")
+{
+    // In floats, one step of 0.001 mm is slightly longer than 0.001.
+    const float                z = GENERATE(0.f, 100.f);
+    const indexed_triangle_set its({{0, 1, 2}, {0, 3, 1}}, {{0.f, 0.f, z}, {20.f, 0.f, z}, {10.f, 20.f, z}, {10.f, -0.05f, z + 0.001f}});
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5.)) > 1.);
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5., 0.001)) < 0.05);
+}
+
+TEST_CASE("Smooth corner normals take the direction of a thick face over that of a longer sliver with more area", "[its]")
+{
+    // The first face is flat and 0.6 mm thick. The second one, 0.02 mm thick and 50 mm long, has more area and is tilted
+    // 0.5 degrees by its last vertex. The third one, 10 times thinner, continues the second one.
+    const Vec3f                b(1.f, 0.f, 0.f);
+    const Vec3f                c(50.f, 1.f, 0.009f);
+    const indexed_triangle_set its({{0, 2, 1}, {0, 1, 3}, {0, 3, 4}}, {{0.f, 0.f, 0.f}, b, {0.5f, -0.6f, 0.f}, c, 0.5f * c - 0.095f * b});
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5.)) > 0.3);
+    CHECK(max_degrees_from(Vec3d::UnitZ(), its_smooth_corner_normals(its, 5., 0.01)) < 0.05);
+}
+
+TEST_CASE("Ignoring the rounding of the coordinates keeps the smooth corner normals of real shapes", "[its]")
+{
+    // The last one is a plate with a 0.05 mm wide chamfer at 4 degrees, which drops 3.5 times the rounding.
+    indexed_triangle_set chamfered;
+    const float          drop = float(0.05 * std::tan(4. * PI / 180.));
+    chamfered.vertices = {{0.f, 0.f, 0.f}, {20.f, 0.f, 0.f}, {20.f, 20.f, 0.f}, {0.f, 20.f, 0.f}, {20.05f, 0.f, -drop}, {20.05f, 20.f, -drop}};
+    chamfered.indices  = {{0, 1, 2}, {0, 2, 3}, {1, 4, 5}, {1, 5, 2}};
+    const indexed_triangle_set its = tilted_and_rounded(GENERATE_COPY(its_make_sphere(10., PI / 90.), its_make_sphere(10., PI / 12.),
+                                                                      its_make_torus(20., 2., 0.05, 0.3), chamfered), 5.5, 0.001);
+    const std::vector<Vec3f> expected = its_smooth_corner_normals(its, 5.);
+    const std::vector<Vec3f> normals  = its_smooth_corner_normals(its, 5., 0.001);
+    REQUIRE(normals.size() == expected.size());
+    float max_deviation = 0.f;
+    for (size_t corner = 0; corner < normals.size(); ++corner)
+        max_deviation = std::max(max_deviation, (normals[corner] - expected[corner]).norm());
+    CHECK_THAT(max_deviation, WithinAbs(0., 1e-6));
+}
+
 TEST_CASE("Smooth corner normals are zero for a mesh with an index outside its vertices", "[its]")
 {
     indexed_triangle_set its = fan_with_degenerate_face(10, 10., Vec3d::Zero(), 1.);
@@ -531,14 +656,25 @@ TEST_CASE("Smoothing a large tilted flat fan far from the origin costs a small m
     // Tilted, so rounding its vertices to float scatters the face normals.
     indexed_triangle_set its = fan_with_degenerate_face(30000, 50., Vec3d::Zero(), 0.);
     its_transform(its, Geometry::translation_transform({150., 150., 100.}) * Geometry::rotation_transform({0.5, 0.3, 0.}));
-    const double ratio = smoothing_time_ratio(its);
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001));
     // Comparing every pair of faces around the apex takes thousands of times longer.
+    CHECK(ratio < 100.);
+}
+
+TEST_CASE("Smoothing a fan with thousands of faces that repeat its apex costs a small multiple of its face normals", "[its]")
+{
+    const int            segments = 30000;
+    indexed_triangle_set its      = fan_with_degenerate_face(segments, 10., Vec3d::Zero(), 0.);
+    for (int i = 1; i <= segments; ++i)
+        its.indices.emplace_back(0, 0, i);
+    const double ratio = smoothing_time_ratio(its, GENERATE(0., 0.001));
+    // Looking for the neighbors of those faces around the apex takes hundreds of times longer.
     CHECK(ratio < 100.);
 }
 
 TEST_CASE("Smoothing a vertex shared by one large flat group and thousands of small ones costs a small multiple of its face normals", "[its]")
 {
-    const double ratio = smoothing_time_ratio(fan_with_scattered_faces(1000000, 80));
+    const double ratio = smoothing_time_ratio(fan_with_scattered_faces(1000000, 80), GENERATE(0., 0.001));
     // Scanning every face once per group, or every group for each face, takes hundreds of times longer.
     CHECK(ratio < 100.);
 }

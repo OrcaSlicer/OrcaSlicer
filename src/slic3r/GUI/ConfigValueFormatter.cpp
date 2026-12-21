@@ -67,7 +67,7 @@ wxString get_full_label(const std::string& opt_key, const DynamicPrintConfig& co
         return _L("N/A");
 
     const ConfigOptionDef* opt = config.def()->get(pure_key);
-    return opt->full_label.empty() ? opt->label : opt->full_label;
+    return from_u8(opt->full_label.empty() ? opt->label : opt->full_label);
 }
 
 wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& config)
@@ -215,6 +215,7 @@ wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& 
             pure_key == "top_surface_pattern" ||
             pure_key == "bottom_surface_pattern" ||
             pure_key == "internal_solid_infill_pattern" ||
+            pure_key == "bridge_pattern" || pure_key == "cantilever_bridge_pattern" ||
             pure_key == "sparse_infill_pattern" ||
             pure_key == "ironing_pattern" ||
             pure_key == "support_ironing_pattern" ||
@@ -229,6 +230,7 @@ wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& 
             pure_key == "top_surface_pattern" ||
             pure_key == "bottom_surface_pattern" ||
             pure_key == "internal_solid_infill_pattern" ||
+            pure_key == "bridge_pattern" || pure_key == "cantilever_bridge_pattern" ||
             pure_key == "sparse_infill_pattern" ||
             pure_key == "ironing_pattern" ||
             pure_key == "support_ironing_pattern" ||
@@ -256,7 +258,11 @@ wxString get_string_value(const std::string& opt_key, const DynamicPrintConfig& 
         else if (pure_key == "wrapping_exclude_area") {
             return get_thumbnails_string(config.option<ConfigOptionPoints>(pure_key)->values);
         }
-        Vec2d val = config.opt<ConfigOptionPoints>(pure_key)->get_at(opt_idx);
+        // A preset comparison can request an offset that exists only on the other printer.
+        const auto* points = config.opt<ConfigOptionPoints>(pure_key);
+        if (!points || opt_idx >= points->size())
+            return _L("Undefined");
+        Vec2d val = points->get_at(opt_idx);
         return from_u8((boost::format("[%1%]") % ConfigOptionPoint(val).serialize()).str());
     }
     default:

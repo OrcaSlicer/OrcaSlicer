@@ -19,6 +19,7 @@
 #include "libslic3r/Print.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/format.hpp"
 #include "libslic3r/I18N.hpp"
 #include "libslic3r_version.h"
@@ -42,6 +43,7 @@
 #include <exception>
 #include <deque>
 #include <cstdio>
+#include <cerrno>
 #include <cstring>
 #include <cctype>
 #include <cstdlib>
@@ -195,8 +197,6 @@ const std::string GCodeProcessor::Toolchange_Wipe_Tag          = " CP_TOOLCHANGE
 
 const float GCodeProcessor::Wipe_Width = 0.05f;
 const float GCodeProcessor::Wipe_Height = 0.05f;
-
-bool GCodeProcessor::s_IsBBLPrinter = true;
 
 static void set_option_value(ConfigOptionFloats& option, size_t id, float value)
 {
@@ -885,11 +885,17 @@ public:
     {
         if (m_buffer.empty())
             return;
+        errno = 0;
         fwrite(m_buffer.data(), 1, m_buffer.size(), m_out.f);
         if (ferror(m_out.f)) {
+            // Below the message, the system error says what went wrong.
+            const int   error   = errno;
+            std::string message = m_error_message;
+            if (error != 0)
+                message += (message.back() == '\n' ? "" : "\n") + std::string(::strerror(error)) + "\n";
             m_out.close();
             boost::nowide::remove(m_out_path.c_str());
-            throw Slic3r::RuntimeError(m_error_message);
+            throw Slic3r::RuntimeError(message);
         }
         m_file_pos += m_buffer.size();
         m_buffer.clear();
@@ -1284,31 +1290,31 @@ void GCodeProcessor::run_post_process()
 
         if (line.length() > 1) {
             line = line.substr(1);
-            if (line == reserved_tag(ETags::First_Line_M73_Placeholder) || line == reserved_tag(ETags::Last_Line_M73_Placeholder)) {
+            if (line == machine_tag(ETags::First_Line_M73_Placeholder) || line == machine_tag(ETags::Last_Line_M73_Placeholder)) {
                 for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
                     const TimeMachine& machine = m_time_processor.machines[i];
                     if (machine.enabled) {
                         // export pair <percent, remaining time>
                         export_line.append_line(format_line_M73_main(machine.line_m73_main_mask.c_str(),
-                            (line == reserved_tag(ETags::First_Line_M73_Placeholder)) ? 0 : 100,
-                            (line == reserved_tag(ETags::First_Line_M73_Placeholder)) ? time_in_minutes(machine.time) : 0));
+                            (line == machine_tag(ETags::First_Line_M73_Placeholder)) ? 0 : 100,
+                            (line == machine_tag(ETags::First_Line_M73_Placeholder)) ? time_in_minutes(machine.time) : 0));
                         processed = true;
 
                         // export remaining time to next printer stop
-                        if (line == reserved_tag(ETags::First_Line_M73_Placeholder) && !machine.stop_times.empty()) {
+                        if (line == machine_tag(ETags::First_Line_M73_Placeholder) && !machine.stop_times.empty()) {
                             const int to_export_stop = time_in_minutes(machine.stop_times.front().elapsed_time);
                             export_line.append_line(format_line_M73_stop_int(machine.line_m73_stop_mask.c_str(), to_export_stop));
                             last_exported_stop[i] = to_export_stop;
                         }
                     }
                 }
-            } else if (line == reserved_tag(ETags::Estimated_Printing_Time_Placeholder)) {
+            } else if (line == machine_tag(ETags::Estimated_Printing_Time_Placeholder)) {
                 for (size_t i = 0; i < static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count); ++i) {
                     const TimeMachine&                  machine = m_time_processor.machines[i];
                     PrintEstimatedStatistics::ETimeMode mode    = static_cast<PrintEstimatedStatistics::ETimeMode>(i);
                     if (mode == PrintEstimatedStatistics::ETimeMode::Normal || machine.enabled) {
                         char buf[128];
-                        if (!s_IsBBLPrinter)
+                        if (!m_machine.is_bambu())
                             // Orca: compatibility with klipper_estimator
                             sprintf(buf, "; estimated printing time (%s mode) = %s\n",
                                     (mode == PrintEstimatedStatistics::ETimeMode::Normal) ? "normal" : "silent",
@@ -1334,7 +1340,7 @@ void GCodeProcessor::run_post_process()
                 }
             }
             // Orca: write total layer number, this is used by Bambu printers only as of now
-            else if (line == reserved_tag(ETags::Total_Layer_Number_Placeholder)) {
+            else if (line == machine_tag(ETags::Total_Layer_Number_Placeholder)) {
                 char buf[128];
                 sprintf(buf, "; total layer number: %u\n", m_layer_id);
                 export_line.append_line(buf);
@@ -1381,8 +1387,8 @@ void GCodeProcessor::run_post_process()
         if (gcode_line.find('@') == std::string::npos)
             return processed;
 
-        auto replace_tag = [&gcode_line, &processed](ETags tag, const std::string& value) {
-            const std::string& placeholder = reserved_tag(tag);
+        auto replace_tag = [this, &gcode_line, &processed](ETags tag, const std::string& value) {
+            const std::string& placeholder = machine_tag(tag);
             size_t pos = gcode_line.find(placeholder);
             while (pos != std::string::npos) {
                 gcode_line.replace(pos, placeholder.length(), value);
@@ -1822,7 +1828,7 @@ void GCodeProcessor::run_post_process()
                             tag_line.remove_suffix(1);
                         // strip leading ';'
                         tag_line.remove_prefix(1);
-                        if (tag_line == reserved_tag(ETags::Layer_Change))
+                        if (tag_line == machine_tag(ETags::Layer_Change))
                             ++current_layer_id;
                         // Collect [start,end] output-line-id ranges of each SKIPPABLE region for the
                         // pre-heat injector. The `!empty()` guard on END avoids dereferencing .back()
@@ -2557,6 +2563,30 @@ void GCodeProcessor::UsedFilaments::reset()
 
     total_volume_cache = 0.0f;
     total_volumes_per_filament.clear();
+
+    filament_retracted_volume.clear();
+    recent_toolchange = false;
+}
+
+double GCodeProcessor::UsedFilaments::apply_retraction_tracking(double extruded_volume, size_t filament_id, double parking_volume, double extra_loading_volume)
+{
+    if (filament_id >= filament_retracted_volume.size())
+        filament_retracted_volume.resize(filament_id + 1, parking_volume);
+
+    if (recent_toolchange) {
+        extruded_volume -= extra_loading_volume;
+        recent_toolchange = false;
+    }
+
+    filament_retracted_volume[filament_id] -= extruded_volume;
+
+    if (filament_retracted_volume[filament_id] < 0.0) {
+        const double net_extruded_volume = -filament_retracted_volume[filament_id];
+        filament_retracted_volume[filament_id] = 0.0;
+        return net_extruded_volume;
+    }
+
+    return 0.0;
 }
 
 void GCodeProcessor::UsedFilaments::increase_support_caches(double extruded_volume)
@@ -2690,6 +2720,7 @@ void GCodeProcessorResult::reset() {
     // moves and lines_ends grow with the print: free them, as no reset result reuses the capacity.
     clear_and_shrink(moves);
     plate_mass = {};
+    first_layer_print_bbox.reset();
     object_masses.clear();
     body_masses.clear();
     support_masses.clear();
@@ -2779,30 +2810,6 @@ static unsigned int next_result_id(unsigned int &last_id)
     return ++ last_id;
 }
 
-bool GCodeProcessor::contains_reserved_tag(const std::string& gcode, std::string& found_tag)
-{
-    bool ret = false;
-
-    GCodeReader parser;
-    auto& _tags = s_IsBBLPrinter ? Reserved_Tags : Reserved_Tags_compatible;
-    parser.parse_buffer(gcode, [&ret, &found_tag, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
-        std::string comment = line.raw();
-        if (comment.length() > 2 && comment.front() == ';') {
-            comment = comment.substr(1);
-            for (const std::string& s : _tags) {
-                if (boost::starts_with(comment, s)) {
-                    ret = true;
-                    found_tag = comment;
-                    parser.quit_parsing();
-                    return;
-                }
-            }
-        }
-        });
-
-    return ret;
-}
-
 bool GCodeProcessor::contains_reserved_tags(const std::string& gcode, unsigned int max_count, std::vector<std::string>& found_tag, bool is_bbl_printer)
 {
     max_count = std::max(max_count, 1U);
@@ -2815,6 +2822,8 @@ bool GCodeProcessor::contains_reserved_tags(const std::string& gcode, unsigned i
     auto& _tags = is_bbl_printer ? Reserved_Tags : Reserved_Tags_compatible;
     parser.parse_buffer(gcode, [&ret, &found_tag, max_count, _tags](GCodeReader& parser, const GCodeReader::GCodeLine& line) {
         std::string comment = line.raw();
+        // Orca: an indented tag is processed as a tag too, see process_gcode_line()
+        comment.erase(0, std::min(comment.find_first_not_of(" \t"), comment.size()));
         if (comment.length() > 2 && comment.front() == ';') {
             comment = comment.substr(1);
             for (const std::string& s : _tags) {
@@ -3150,6 +3159,18 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
     size_t filament_count = config.filament_diameter.values.size();
     m_result.filaments_count = filament_count;
 
+    // On SEMM printers using Type 2 wipe tower with filament ramming (e.g. Prusa MMU),
+    // filaments are parked in the cooling tube and oscillate during cooling/stamping/loading.
+    // Track per-filament retracted volume so those non-extruding moves are not billed as plastic.
+    const bool is_wipe_tower_type2 = !m_machine.is_bambu() && config.wipe_tower_type.value == WipeTowerType::Type2;
+    m_track_retracted_filament = config.single_extruder_multi_material && filament_count > 1
+                                 && config.enable_prime_tower && is_wipe_tower_type2
+                                 && config.enable_filament_ramming;
+    if (m_track_retracted_filament) {
+        m_parking_position   = static_cast<float>(config.parking_pos_retraction.value);
+        m_extra_loading_move = static_cast<float>(config.extra_loading_move.value);
+    }
+
     // Orca:
     m_is_XL_printer = is_XL_printer(config);
     m_preheat_time = config.preheat_time;
@@ -3165,6 +3186,7 @@ void GCodeProcessor::apply_config(const PrintConfig& config)
         m_nozzle_volume[idx] = config.nozzle_volume.values[idx];
 
     m_physical_extruder_map = config.physical_extruder_map.values;
+    m_is_imex = config.is_imex.value;
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     m_extruder_max_nozzle_count = config.extruder_max_nozzle_count.values;
 
@@ -3357,6 +3379,8 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
     if (physical_extruder_map != nullptr) {
         m_physical_extruder_map = physical_extruder_map->values;
     }
+    if (const ConfigOptionBool* is_imex = config.option<ConfigOptionBool>("is_imex"); is_imex != nullptr)
+        m_is_imex = is_imex->value;
 
     // Multi-nozzle context state, consumed by the multi-nozzle time model and pre-heat injector.
     const ConfigOptionIntsNullable* extruder_max_nozzle_count = config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count");
@@ -3539,6 +3563,22 @@ void GCodeProcessor::apply_config(const DynamicPrintConfig& config)
 
     const ConfigOptionPoints* extruder_offset = config.option<ConfigOptionPoints>("extruder_offset");
     const ConfigOptionBool* single_extruder_multi_material = config.option<ConfigOptionBool>("single_extruder_multi_material");
+    const ConfigOptionBool* enable_prime_tower = config.option<ConfigOptionBool>("enable_prime_tower");
+    if (enable_prime_tower == nullptr)
+        enable_prime_tower = config.option<ConfigOptionBool>("wipe_tower");
+    const ConfigOptionEnum<WipeTowerType>* wipe_tower_type = config.option<ConfigOptionEnum<WipeTowerType>>("wipe_tower_type");
+    const ConfigOptionBool* enable_filament_ramming = config.option<ConfigOptionBool>("enable_filament_ramming");
+    const bool is_semm = single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool();
+    const bool has_prime_tower = enable_prime_tower != nullptr && enable_prime_tower->getBool();
+    const bool is_type2 = !m_machine.is_bambu() && (wipe_tower_type == nullptr || wipe_tower_type->value == WipeTowerType::Type2);
+    const bool ramming_enabled = enable_filament_ramming == nullptr || enable_filament_ramming->getBool();
+    m_track_retracted_filament = is_semm && m_result.filaments_count > 1 && has_prime_tower && is_type2 && ramming_enabled;
+    if (m_track_retracted_filament) {
+        if (const ConfigOptionFloat* parking_pos = config.option<ConfigOptionFloat>("parking_pos_retraction"); parking_pos != nullptr)
+            m_parking_position = static_cast<float>(parking_pos->value);
+        if (const ConfigOptionFloat* extra_load = config.option<ConfigOptionFloat>("extra_loading_move"); extra_load != nullptr)
+            m_extra_loading_move = static_cast<float>(extra_load->value);
+    }
     if (extruder_offset != nullptr) {
         //BBS: for single extruder multi material, only use the offset of first extruder
         if (single_extruder_multi_material != nullptr && single_extruder_multi_material->getBool()) {
@@ -3752,10 +3792,14 @@ void GCodeProcessor::reset()
     m_processing_homing_move = false;
     m_exclusion_volume_path_checker.clear();
     m_cached_position.reset();
+    m_klipper_gcode_states.clear();
     m_wiping = false;
     m_flushing = false;
     m_virtual_flushing = false;
     m_wipe_tower = false;
+    m_track_retracted_filament = false;
+    m_parking_position = 0.0f;
+    m_extra_loading_move = 0.0f;
     // reset SKIPPABLE tracking + the collected ranges (stored on the member; see run_post_process).
     m_skippable = false;
     m_skippable_type = SkipType::stNone;
@@ -3786,6 +3830,7 @@ void GCodeProcessor::reset()
     m_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_last_filament_id = std::vector<unsigned char>(MAXIMUM_EXTRUDER_NUMBER, static_cast<unsigned char>(-1));
     m_extruder_id = static_cast<unsigned char>(-1);
+    m_selected_tool = -1;
     // clear the multi-nozzle occupancy tracker between slices (the richer hotend-change model's only
     // mutable state). Inert for the single-nozzle fleet (never populated).
     m_nozzle_status_recorder = MultiNozzleUtils::NozzleStatusRecorder{};
@@ -3802,6 +3847,7 @@ void GCodeProcessor::reset()
     }
 
     m_physical_extruder_map.clear();
+    m_is_imex = false;
     m_extruder_max_nozzle_count = { 1 };
 
     // reset pre-heat / pre-cool injector estimator inputs to defaults. Repopulated by apply_config
@@ -3916,7 +3962,7 @@ void GCodeProcessor::process_file(const std::string& filename, std::function<voi
             auto printer_model_opt = config.opt<ConfigOptionString>("printer_model");
             if (printer_model_opt && !printer_model_opt->value.empty()) {
                 // TODO: Orca hack, proper vendor check?
-                GCodeProcessor::s_IsBBLPrinter = boost::starts_with(printer_model_opt->value, "Bambu Lab");
+                m_machine = Machine::from_bambu_flag(boost::starts_with(printer_model_opt->value, "Bambu Lab"));
             }
 
             ConfigOptionStrings *filament_color = config.opt<ConfigOptionStrings>("filament_colour");
@@ -4230,6 +4276,16 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
             process_SET_PRESSURE_ADVANCE(line);
             return;
         }
+        if (ascii_iequals(cmd, "SAVE_GCODE_STATE"))
+        {
+            process_SAVE_GCODE_STATE(line);
+            return;
+        }
+        if (ascii_iequals(cmd, "RESTORE_GCODE_STATE"))
+        {
+            process_RESTORE_GCODE_STATE(line);
+            return;
+        }
     }
 
     if (cmd.length() > 1) {
@@ -4237,10 +4293,15 @@ void GCodeProcessor::process_gcode_line(const GCodeReader::GCodeLine& line, bool
         m_command_processor.process_comand(cmd, line);
     }
     else {
-        const std::string &comment = line.raw();
+        // Orca: skip the indentation before the ';', as parse_file() does when a .gcode file is opened, so an
+        // indented ";VG1" or tag (e.g. inside a custom G-code {if} block) is processed like an unindented one.
+        const std::string &raw = line.raw();
+        const char *raw_end = raw.data() + raw.size();
+        const char *comment_begin = skip_whitespaces(raw.data(), raw_end);
+        const std::string_view comment(comment_begin, raw_end - comment_begin);
         if (comment.length() > 2 && comment.front() == ';')
         {
-            std::string comment_content = comment.substr(1); // only format like ";V{cmd}" is valid
+            std::string comment_content(comment.substr(1)); // only format like ";V{cmd}" is valid
             if (comment_content[0] == 'V' || comment_content[0] == 'v') {
                 GCodeReader reader;
                 GCodeReader::GCodeLine new_line;
@@ -4446,8 +4507,8 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
 
     // extrusion role tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Role))) {
-        set_extrusion_role(ExtrusionEntity::string_to_role(comment.substr(reserved_tag(ETags::Role).length())));
+    if (boost::starts_with(comment, machine_tag(ETags::Role))) {
+        set_extrusion_role(ExtrusionEntity::string_to_role(comment.substr(machine_tag(ETags::Role).length())));
         if (m_extrusion_role == erExternalPerimeter)
             m_seams_detector.activate(true);
         m_processing_start_custom_gcode = (m_extrusion_role == erCustom && m_g1_line_id == 0);
@@ -4504,23 +4565,23 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
         return;
     }
     // wipe start tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Start))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_Start))) {
         m_wiping = true;
         return;
     }
 
     // wipe end tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_End))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_End))) {
         m_wiping = false;
         return;
     }
 
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Tower_Start))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_Tower_Start))) {
         m_wipe_tower = true;
         return;
     }
 
-    if (boost::starts_with(comment, reserved_tag(ETags::Wipe_Tower_End))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Wipe_Tower_End))) {
         m_wipe_tower = false;
         m_used_filaments.process_wipe_tower_cache(this);
         return;
@@ -4600,20 +4661,20 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
 
     if (!producers_enabled || m_producer == EProducer::OrcaSlicer) {
         // height tag
-        if (boost::starts_with(comment, reserved_tag(ETags::Height))) {
-            if (!parse_number(comment.substr(reserved_tag(ETags::Height).size()), m_forced_height))
+        if (boost::starts_with(comment, machine_tag(ETags::Height))) {
+            if (!parse_number(comment.substr(machine_tag(ETags::Height).size()), m_forced_height))
                 BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid value for Height (" << comment << ").";
             return;
         }
         // width tag
-        if (boost::starts_with(comment, reserved_tag(ETags::Width))) {
-            if (!parse_number(comment.substr(reserved_tag(ETags::Width).size()), m_forced_width))
+        if (boost::starts_with(comment, machine_tag(ETags::Width))) {
+            if (!parse_number(comment.substr(machine_tag(ETags::Width).size()), m_forced_width))
                 BOOST_LOG_TRIVIAL(error) << "GCodeProcessor encountered an invalid value for Width (" << comment << ").";
             return;
         }
         // Orca: manual tool change tag
-        if (m_manual_filament_change && boost::starts_with(comment, reserved_tag(ETags::Manual_Tool_Change))) {
-            std::string_view tool_change_cmd = comment.substr(reserved_tag(ETags::Manual_Tool_Change).length());
+        if (m_manual_filament_change && boost::starts_with(comment, machine_tag(ETags::Manual_Tool_Change))) {
+            std::string_view tool_change_cmd = comment.substr(machine_tag(ETags::Manual_Tool_Change).length());
             if (boost::starts_with(tool_change_cmd, "T")) {
                 process_T(tool_change_cmd);
             }
@@ -4621,7 +4682,7 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // color change tag
-    if (boost::starts_with(comment, reserved_tag(ETags::Color_Change))) {
+    if (boost::starts_with(comment, machine_tag(ETags::Color_Change))) {
         unsigned char filament_id = 0;
         static std::vector<std::string> Default_Colors = {
             "#0B2C7A", // { 0.043f, 0.173f, 0.478f }, // bluish
@@ -4692,7 +4753,7 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // pause print tag
-    if (comment == reserved_tag(ETags::Pause_Print)) {
+    if (comment == machine_tag(ETags::Pause_Print)) {
         store_move_vertex(EMoveType::Pause_Print);
         CustomGCode::Item item = { static_cast<double>(m_end_position[2]), CustomGCode::PausePrint, get_filament_id() + 1, "", ""};
         m_result.custom_gcode_per_print_z.emplace_back(item);
@@ -4702,7 +4763,7 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // custom code tag
-    if (comment == reserved_tag(ETags::Custom_Code)) {
+    if (comment == machine_tag(ETags::Custom_Code)) {
         store_move_vertex(EMoveType::Custom_GCode);
         CustomGCode::Item item = { static_cast<double>(m_end_position[2]), CustomGCode::Custom, get_filament_id() + 1, "", ""};
         m_result.custom_gcode_per_print_z.emplace_back(item);
@@ -4711,13 +4772,13 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     }
 
     // Orca: the next printing move starts an outer wall, whatever its role
-    if (comment == reserved_tag(ETags::Outer_Overhang_Wall)) {
+    if (comment == machine_tag(ETags::Outer_Overhang_Wall)) {
         m_outer_overhang_pending = true;
         return;
     }
 
     // layer change tag
-    if (comment == reserved_tag(ETags::Layer_Change)) {
+    if (comment == machine_tag(ETags::Layer_Change)) {
         ++m_layer_id;
         return;
     }
@@ -5360,19 +5421,31 @@ void GCodeProcessor::process_G1(const std::array<std::optional<double>, 4>& axes
         }
     }
 
-    if (type == EMoveType::Extrude) {
-        float volume_extruded_filament = area_filament_cross_section * delta_pos[E];
-        float area_toolpath_cross_section = volume_extruded_filament / delta_xyz;
+    const double volume_extruded_filament = static_cast<double>(area_filament_cross_section) * static_cast<double>(delta_pos[E]);
+    double accounted_volume = 0.0;
+    if (m_track_retracted_filament) {
+        if (!m_flushing && delta_pos[E] != 0.0f) {
+            accounted_volume = m_used_filaments.apply_retraction_tracking(
+                volume_extruded_filament,
+                static_cast<size_t>(get_filament_id()),
+                static_cast<double>(area_filament_cross_section) * static_cast<double>(m_parking_position),
+                static_cast<double>(area_filament_cross_section) * static_cast<double>(m_extra_loading_move));
+        }
+    } else if (type == EMoveType::Extrude) {
+        accounted_volume = volume_extruded_filament;
+    }
 
-        if(m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role ==ExtrusionRole::erSupportTransition)
-            m_used_filaments.increase_support_caches(volume_extruded_filament);
-        else if (m_extrusion_role==ExtrusionRole::erWipeTower) {
-            m_used_filaments.increase_wipe_tower_caches(volume_extruded_filament);
-        }
-        else {
-            // save extruded volume to the cache
-            m_used_filaments.increase_model_caches(volume_extruded_filament);
-        }
+    if (accounted_volume > 0.0) {
+        if (m_extrusion_role == ExtrusionRole::erSupportMaterial || m_extrusion_role == ExtrusionRole::erSupportMaterialInterface || m_extrusion_role == ExtrusionRole::erSupportTransition)
+            m_used_filaments.increase_support_caches(accounted_volume);
+        else if (m_extrusion_role == ExtrusionRole::erWipeTower)
+            m_used_filaments.increase_wipe_tower_caches(accounted_volume);
+        else
+            m_used_filaments.increase_model_caches(accounted_volume);
+    }
+
+    if (type == EMoveType::Extrude) {
+        float area_toolpath_cross_section = static_cast<float>(volume_extruded_filament) / delta_xyz;
         // volume extruded filament / tool displacement = area toolpath cross section
         m_mm3_per_mm = area_toolpath_cross_section;
 
@@ -6272,7 +6345,7 @@ void GCodeProcessor::process_G2_G3(const GCodeReader::GCodeLine& line, bool cloc
     };
 
     // Orca: see m_smooth_arc. Other firmware splits an arc into segments it plans like any other moves.
-    if (s_IsBBLPrinter && m_flavor != gcfKlipper) {
+    if (m_machine.is_bambu() && m_flavor != gcfKlipper) {
         const auto tangent = [clockwise](const Vec3d& radial) {
             return Vec3f(clockwise ? Vec3f(radial.y(), -radial.x(), 0.0f) : Vec3f(-radial.y(), radial.x(), 0.0f)).normalized();
         };
@@ -6454,7 +6527,7 @@ void GCodeProcessor::process_G29(const GCodeReader::GCodeLine& line)
 {
     // Firmware may split one bed-leveling sequence across multiple G29 subcommands.
     constexpr float g29_time = 260.0f;
-    const bool should_add_time = !s_IsBBLPrinter || m_measure_g29_time;
+    const bool should_add_time = !m_machine.is_bambu() || m_measure_g29_time;
     if (should_add_time && !m_g29_time_added) {
         simulate_st_synchronize(g29_time);
         m_g29_time_added = true;
@@ -6672,10 +6745,24 @@ void GCodeProcessor::process_M83(const GCodeReader::GCodeLine& line)
 
 void GCodeProcessor::process_M104(const GCodeReader::GCodeLine& line)
 {
-    int filament_id = get_filament_id();
     float new_temp;
     if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+        set_nozzle_temperature(line, new_temp);
+}
+
+void GCodeProcessor::set_nozzle_temperature(const GCodeReader::GCodeLine& line, float temperature)
+{
+    const int filament_id = get_filament_id();
+    float     tool;
+    // Bambu firmware numbers its physical extruders and IDEX printers their heads, so T is not read there.
+    if (m_machine.is_bambu() || m_is_imex || !line.has_value('T', tool) ||
+        static_cast<int>(tool) == (m_selected_tool >= 0 ? m_selected_tool : filament_id)) {
+        m_extruder_temps[filament_id] = temperature;
+        return;
+    }
+    // Another tool: it heats the filament of the same number, if there is one.
+    if (tool >= 0.f && static_cast<size_t>(tool) < m_extruder_temps.size())
+        m_extruder_temps[static_cast<size_t>(tool)] = temperature;
 }
 
 void GCodeProcessor::process_VM104(const GCodeReader::GCodeLine& line)
@@ -6728,6 +6815,68 @@ void GCodeProcessor::process_SET_PRESSURE_ADVANCE(const GCodeReader::GCodeLine& 
     }
 }
 
+// Value of a Klipper "KEY=value" parameter, or the fallback when the line has none.
+static std::string klipper_param(const std::string& raw, const char* key, const std::string& fallback)
+{
+    // Klipper cuts the line at the first ';' before it reads the parameters.
+    const std::string command = raw.substr(0, raw.find(';'));
+    const std::regex regex(std::string(R"((?:^|\s))") + key + R"(\s*=\s*(\S+))", std::regex::icase);
+    std::smatch matches;
+    return std::regex_search(command, matches, regex) && matches.size() > 1 ? matches[1].str() : fallback;
+}
+
+void GCodeProcessor::process_SAVE_GCODE_STATE(const GCodeReader::GCodeLine& line)
+{
+    KlipperGCodeState& state = m_klipper_gcode_states[klipper_param(line.raw(), "NAME", "default")];
+    state.origin                   = m_origin;
+    state.axis_origin_known        = m_axis_origin_known;
+    state.position                 = m_end_position;
+    state.axis_position_known      = m_axis_position_known;
+    state.e_position               = m_end_position[E];
+    state.global_positioning_type  = m_global_positioning_type;
+    state.e_local_positioning_type = m_e_local_positioning_type;
+    state.feedrate                 = m_feedrate;
+}
+
+void GCodeProcessor::process_RESTORE_GCODE_STATE(const GCodeReader::GCodeLine& line)
+{
+    // Klipper reports an error for an unknown name and changes nothing.
+    const auto it = m_klipper_gcode_states.find(klipper_param(line.raw(), "NAME", "default"));
+    if (it == m_klipper_gcode_states.end())
+        return;
+
+    const KlipperGCodeState& state = it->second;
+    // Klipper restores the G92 offsets, so later moves use the coordinates in force at save time.
+    for (unsigned char a = X; a <= Z; ++a)
+        m_origin[a] = state.origin[a];
+    m_axis_origin_known = state.axis_origin_known;
+
+    // MOVE=1 travels back to the saved position, at MOVE_SPEED (mm/s) or the restored speed.
+    if (klipper_param(line.raw(), "MOVE", "0") != "0") {
+        float speed = state.feedrate;
+        try {
+            const float move_speed = std::stof(klipper_param(line.raw(), "MOVE_SPEED", ""));
+            if (std::isfinite(move_speed) && move_speed > 0.0f)
+                speed = move_speed;
+        } catch (const std::exception&) {
+            // No usable MOVE_SPEED: keep the restored speed.
+        }
+        m_global_positioning_type = EPositioningType::Absolute;
+        process_G1({ double(state.position[X]) - m_origin[X], double(state.position[Y]) - m_origin[Y],
+                     double(state.position[Z]) - m_origin[Z], std::nullopt },
+                   double(speed) / MMMIN_TO_MMSEC);
+        m_axis_position_known = state.axis_position_known;
+    }
+
+    m_global_positioning_type  = state.global_positioning_type;
+    m_e_local_positioning_type = state.e_local_positioning_type;
+    m_feedrate                 = state.feedrate;
+    // Klipper keeps the extruder where it is and shifts the E offset, so the G-code E value
+    // reads as it did at save time.
+    m_origin[E]       = state.origin[E];
+    m_end_position[E] = state.e_position;
+}
+
 void GCodeProcessor::process_M107(const GCodeReader::GCodeLine& line)
 {
     m_fan_speed = 0.0f;
@@ -6751,20 +6900,9 @@ void GCodeProcessor::process_M109(const GCodeReader::GCodeLine& line)
 {
     if (m_flavor == gcfKlipper)
         simulate_st_synchronize();
-    int filament_id = get_filament_id();
     float new_temp;
-    if (line.has_value('R', new_temp)) {
-        float val;
-        if (line.has_value('T', val)) {
-            size_t eid = static_cast<size_t>(val);
-            if (eid < m_extruder_temps.size())
-                m_extruder_temps[eid] = new_temp;
-        }
-        else
-            m_extruder_temps[filament_id] = new_temp;
-    }
-    else if (line.has_value('S', new_temp))
-        m_extruder_temps[filament_id] = new_temp;
+    if (line.has_value('R', new_temp) || line.has_value('S', new_temp))
+        set_nozzle_temperature(line, new_temp);
 }
 
 void GCodeProcessor::process_VM109(const GCodeReader::GCodeLine& line)
@@ -7127,7 +7265,13 @@ void GCodeProcessor::process_M702(const GCodeReader::GCodeLine& line)
         // M702 C is expected to be sent by the custom end G-code when finalizing a print.
         // The MK3 unit shall unload and park the active filament into the MMU2 unit.
         m_time_processor.extruder_unloaded = true;
-        simulate_st_synchronize(get_filament_unload_time(filament_id));
+        const float unload_time = get_filament_unload_time(filament_id);
+        if (filament_id >= 0) {
+            m_result.lock();
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(filament_id)] += unload_time;
+            m_result.unlock();
+        }
+        simulate_st_synchronize(unload_time);
     }
 }
 
@@ -7217,6 +7361,7 @@ void GCodeProcessor::process_T(const std::string_view command, int nozzle_id)
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
         }
         else {
+            m_selected_tool = static_cast<int>(eid);
             if (eid >= m_result.filaments_count) {
                 BOOST_LOG_TRIVIAL(error) << "Invalid T command (" << command << ").";
                 return;
@@ -7420,11 +7565,14 @@ void GCodeProcessor::process_filament_change(int id, int nozzle_id)
             const float t = get_filament_unload_time(static_cast<size_t>(old_filament_in_extruder));
             extra_time += t;
             m_result.print_statistics.total_filament_unload_time += t; // Orca-only stat
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(old_filament_in_extruder)] += t;
         }
         m_time_processor.extruder_unloaded = false;
         const float t = get_filament_load_time(static_cast<size_t>(new_filament_id));
         extra_time += t;
         m_result.print_statistics.total_filament_load_time += t;       // Orca-only stat
+        if (new_filament_id >= 0)
+            m_result.print_statistics.load_time_per_filament[static_cast<size_t>(new_filament_id)] += t;
         if (filament_in_nozzle_change && old_filament_in_nozzle != -1)
             m_result.print_statistics.total_flush_filament_changes += 1;
     }
@@ -7503,6 +7651,7 @@ void GCodeProcessor::process_filament_change(int id)
     else {
         if (prev_extruder_id == -1) {
             // initialize
+            m_used_filaments.on_toolchange();
             m_extruder_id = next_extruder_id;
             m_filament_id[next_extruder_id] = next_filament_id;
             m_time_processor.extruder_unloaded = false;
@@ -7548,6 +7697,11 @@ void GCodeProcessor::process_filament_change(int id)
         m_result.print_statistics.total_extruder_changes += extruder_changes_delta;
         m_result.print_statistics.total_filament_load_time += filament_load_time_delta;
         m_result.print_statistics.total_filament_unload_time += filament_unload_time_delta;
+        // Every load here is of next_filament_id and every unload of prev_filament_id.
+        if (filament_load_time_delta > 0.0f && next_filament_id >= 0)
+            m_result.print_statistics.load_time_per_filament[static_cast<size_t>(next_filament_id)] += filament_load_time_delta;
+        if (filament_unload_time_delta > 0.0f && prev_filament_id >= 0)
+            m_result.print_statistics.unload_time_per_filament[static_cast<size_t>(prev_filament_id)] += filament_unload_time_delta;
         m_result.print_statistics.total_tool_change_time += tool_change_time_delta;
         m_result.unlock();
     }
@@ -8171,8 +8325,10 @@ void GCodeProcessor::process_filaments(CustomGCode::Type code)
 
     if (code == CustomGCode::ToolChange) {
         m_used_filaments.process_model_cache(this);
+        m_used_filaments.process_wipe_tower_cache(this);
         m_used_filaments.process_support_cache(this);
         m_used_filaments.process_total_volume_cache(this);
+        m_used_filaments.on_toolchange();
         //BBS: reset remaining filament
         size_t last_extruder_id = get_extruder_id();
         m_remaining_volume[last_extruder_id] = m_nozzle_volume[last_extruder_id];

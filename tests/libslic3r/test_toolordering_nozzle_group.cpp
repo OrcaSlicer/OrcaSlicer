@@ -11,6 +11,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 
@@ -21,8 +22,11 @@
 #include "libslic3r/GCode/ToolOrderUtils.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <memory>
+#include <numeric>
+#include <optional>
 #include <set>
 #include <string>
 #include <unordered_map>
@@ -200,8 +204,9 @@ TEST_CASE("Grouping context spans the filament count with mis-sized config array
 
     Print print;
     print.apply(model, config);
-    // apply() does not pad the per-filament arrays, so the mis-sizing survives into the engine.
-    REQUIRE(print.config().filament_type.values.size() < print.config().filament_colour.values.size());
+    // apply() pads the short per-filament arrays to the filament count before the engine reads them.
+    REQUIRE(print.config().filament_type.values.size() == print.config().filament_colour.values.size());
+    REQUIRE(print.config().filament_is_support.values.size() == print.config().filament_colour.values.size());
 
     std::vector<std::vector<unsigned int>> layer_filaments = {{0, 1}, {1, 2}, {2, 3}};
 
@@ -283,7 +288,7 @@ TEST_CASE("Filament-saving grouping puts a filament on the extruder the printer 
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     // Only the first (non-master) extruder holds the printed PLA.
     apply_with_filament_info(print, model, master_second_extruder_config(1, {"#F98C36"}),
                              {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#BCBCBC", "PETG", "A2")},
@@ -294,13 +299,30 @@ TEST_CASE("Filament-saving grouping puts a filament on the extruder the printer 
     REQUIRE(result.get_extruder_id(0) == 0);
 }
 
+TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder when a filament switcher feeds both", "[ToolOrdering]")
+{
+    Model model;
+    model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+    Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
+    DynamicPrintConfig config = master_second_extruder_config(1, {"#F98C36"});
+    config.set_key_value("has_filament_switcher", new ConfigOptionBool(true));
+    apply_with_filament_info(print, model, config,
+                             {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#BCBCBC", "PETG", "A2")},
+                              {loaded_filament("#F95D73", "PETG", "Ext")}});
+
+    auto result = ToolOrdering::get_recommended_filament_maps({{0}, {0}, {0}}, &print, FilamentMapMode::fmmAutoForFlush, {}, {});
+
+    REQUIRE(result.get_extruder_id(0) == 1);
+}
+
 TEST_CASE("Filament-saving grouping keeps a lone filament on the master extruder when the printer reports none", "[ToolOrdering]")
 {
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
     print.apply(model, master_second_extruder_config(1, {"#F98C36"}));
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
 
     auto result = ToolOrdering::get_recommended_filament_maps({{0}, {0}, {0}}, &print, FilamentMapMode::fmmAutoForFlush, {}, {});
 
@@ -315,7 +337,7 @@ TEST_CASE("Filament-saving grouping prefers the master extruder when the printer
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     apply_with_filament_info(print, model, master_second_extruder_config(1, {"#FFFFFF", "#000000", "#808080"}, {10., 100.}),
                              {{loaded_filament("#FF0000", "PETG", "A1")}, {loaded_filament("#F95D73", "PETG", "Ext")}});
 
@@ -325,6 +347,99 @@ TEST_CASE("Filament-saving grouping prefers the master extruder when the printer
     for (int f = 0; f < 3; ++f)
         on_master += result.get_extruder_id(f) == 1;
     REQUIRE(on_master == 2);
+}
+
+namespace {
+// A Direct Drive first extruder and a Bowden second one, as on the X2D. A change from filament `from`
+// to filament `to` (0-based) flushes flush(from, to) on either extruder.
+DynamicPrintConfig bowden_second_extruder_config(int master_extruder_id, const std::vector<std::string> &colours,
+                                                 const std::function<double(int, int)> &flush)
+{
+    DynamicPrintConfig config = master_second_extruder_config(1, colours);
+    config.option<ConfigOptionInt>("master_extruder_id", true)->value = master_extruder_id;
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive, etBowden};
+    const int n = (int)colours.size();
+    std::vector<double> flush_matrix;
+    for (int extruder = 0; extruder < 2; ++extruder)
+        for (int from = 0; from < n; ++from)
+            for (int to = 0; to < n; ++to)
+                flush_matrix.push_back(from == to ? 0. : flush(from, to));
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = flush_matrix;
+    return config;
+}
+
+// One cube per 1-based filament id, printed with that filament.
+Model cubes_printed_with(const std::vector<int> &filament_ids)
+{
+    Model model;
+    for (int id : filament_ids) {
+        ModelObject *object = model.add_object("cube", "", make_cube(20, 20, 20));
+        object->add_instance();
+        object->config.set("extruder", id);
+    }
+    return model;
+}
+
+MultiNozzleUtils::LayeredNozzleGroupResult group_for_flush(const Model &model, const DynamicPrintConfig &config,
+                                                           const std::vector<unsigned int> &layer_filaments)
+{
+    Print print;
+    print.apply(model, config);
+    print.set_machine(Machine::from_bambu_flag(true));
+    return ToolOrdering::get_recommended_filament_maps({layer_filaments, layer_filaments, layer_filaments}, &print,
+                                                       FilamentMapMode::fmmAutoForFlush, {}, {});
+}
+} // namespace
+
+TEST_CASE("Filament-saving grouping puts a support interface filament on the Bowden extruder", "[ToolOrdering]")
+{
+    // The object and its support print with filament 1, the support interface with filament 2.
+    DynamicPrintConfig config = bowden_second_extruder_config(1, {"#FFFFFF", "#000000"}, [](int, int) { return 100.; });
+    config.option<ConfigOptionInt>("support_filament", true)->value = 1;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 2;
+
+    auto result = group_for_flush(cubes_printed_with({1}), config, {0, 1});
+
+    REQUIRE(result.get_extruder_id(0) == 0);
+    REQUIRE(result.get_extruder_id(1) == 1);
+}
+
+TEST_CASE("Filament-saving grouping keeps a support-only filament on the Bowden extruder", "[ToolOrdering]")
+{
+    // Filaments 1 and 2 print the objects and filament 3 only the support interface. In each case the
+    // least-flush grouping leaves more filaments on the non-master extruder.
+    const int master_extruder_id = GENERATE(1, 2);
+    CAPTURE(master_extruder_id);
+    const double model_change   = master_extruder_id == 1 ? 300. : 20.;
+    const double support_change = master_extruder_id == 1 ? 20. : 300.;
+    DynamicPrintConfig config = bowden_second_extruder_config(master_extruder_id, {"#FFFFFF", "#000000", "#808080"},
+        [&](int from, int to) { return from < 2 && to < 2 ? model_change : support_change; });
+    config.option<ConfigOptionInt>("support_filament", true)->value = 1;
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 3;
+
+    auto result = group_for_flush(cubes_printed_with({1, 2}), config, {0, 1, 2});
+
+    REQUIRE(result.get_extruder_id(2) == 1);
+}
+
+TEST_CASE("Filament-saving grouping treats a filament that prints an object and its support as a model filament", "[ToolOrdering]")
+{
+    // Filament 2 prints an object, directly or through mixed slot 4, and the support interface.
+    // Changes between filaments 2 and 3 flush the least, so they share the master extruder.
+    const bool through_mixed_slot = GENERATE(false, true);
+    CAPTURE(through_mixed_slot);
+    DynamicPrintConfig config = bowden_second_extruder_config(1, {"#FFFFFF", "#000000", "#808080", "#404040"},
+        [](int from, int to) { return std::set<int>{from, to} == std::set<int>{1, 2} ? 20. : 300.; });
+    config.option<ConfigOptionInt>("support_interface_filament", true)->value = 2;
+    if (through_mixed_slot) {
+        config.option<ConfigOptionBools>("filament_is_mixed", true)->values = {0, 0, 0, 1};
+        config.option<ConfigOptionStrings>("filament_mixed_components", true)->values = {"", "", "", "1,2"};
+    }
+
+    auto result = group_for_flush(cubes_printed_with(through_mixed_slot ? std::vector<int>{4, 3} : std::vector<int>{1, 2, 3}),
+                                  config, {0, 1, 2});
+
+    REQUIRE(result.get_extruder_id(1) == 0);
 }
 
 TEST_CASE("Convenience-mode grouping puts a filament where the printer holds its sub-type", "[ToolOrdering][H2C]")
@@ -337,7 +452,7 @@ TEST_CASE("Convenience-mode grouping puts a filament where the printer holds its
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     apply_with_filament_info(print, model, config,
                              {{loaded_filament("#FFFFFF", "PLA", "A1", "GFL99")},
                               {loaded_filament("#FFFFFF", "PLA", "A1", "GFA00")}});
@@ -356,7 +471,7 @@ TEST_CASE("Filament-saving grouping on a multi-nozzle printer keeps filaments on
     Model model;
     model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
     Print print;
-    print.is_BBL_printer() = true;
+    print.set_machine(Machine::from_bambu_flag(true));
     apply_with_filament_info(print, model, master_second_extruder_config(6, {"#F98C36", "#FFFFFF"}),
                              {{loaded_filament("#F98C36", "PLA", "A1"), loaded_filament("#FFFFFF", "PLA", "A2")},
                               {loaded_filament("#F95D73", "PETG", "Ext")}});
@@ -912,6 +1027,7 @@ TEST_CASE("Sequential selector prints publish a stitched result and cache the pl
     instance_b->arrange_order = 2;
 
     Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.apply(model, config);
     REQUIRE(print.objects().size() == 2);
     print.process();
@@ -1211,6 +1327,7 @@ TEST_CASE("Selector slicing keeps the result valid across re-apply", "[Print][H2
     object->add_instance()->set_offset(Vec3d(100., 100., 0.));
 
     Print print;
+    print.set_machine(Machine::from_bambu_flag(true));
     print.apply(model, config);
     print.process();
     REQUIRE(print.is_step_done(psSlicingFinished));
@@ -1462,4 +1579,218 @@ TEST_CASE("Different extruder counts are compared bucket by bucket", "[ToolOrder
     SECTION("an extruder that holds no tray is the same as a missing one") {
         CHECK_FALSE(filaments_changed(AmsPayload{{tray}}, AmsPayload{{tray}, {}}));
     }
+}
+
+namespace {
+// A printer with `extruders` single-nozzle extruders, four slots each and the first the master, printing
+// filaments of the given types, where any filament change flushes 100.
+DynamicPrintConfig several_extruder_config(int extruders, const std::vector<std::string> &types)
+{
+    const size_t n = types.size();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_num_extruders(extruders);
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = std::vector<double>(extruders, 0.4);
+    config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = std::vector<int>(extruders, 1);
+    config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = std::vector<std::string>(extruders, "Standard#1");
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = std::vector<int>(extruders, etDirectDrive);
+    config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = std::vector<int>(extruders, nvtStandard);
+    config.option<ConfigOptionStrings>("extruder_ams_count", true)->values = std::vector<std::string>(extruders, "1#0|4#1");
+    config.option<ConfigOptionInt>("master_extruder_id", true)->value = 1;
+
+    const std::vector<std::string> palette = {"#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#00FFFF", "#FF00FF"};
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = std::vector<std::string>(palette.begin(), palette.begin() + n);
+    config.option<ConfigOptionStrings>("filament_type", true)->values = types;
+    config.option<ConfigOptionBools>("filament_is_support", true)->values = std::vector<unsigned char>(n, 0);
+    config.option<ConfigOptionFloats>("filament_diameter", true)->values = std::vector<double>(n, 1.75);
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(n, 1);
+    std::vector<double> flush;
+    for (int extruder = 0; extruder < extruders; ++extruder)
+        for (size_t from = 0; from < n; ++from)
+            for (size_t to = 0; to < n; ++to)
+                flush.push_back(from == to ? 0. : 100.);
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = flush;
+    config.option<ConfigOptionFloats>("flush_multiplier", true)->values = std::vector<double>(extruders, 1.);
+    return config;
+}
+
+// Groups for least flush with every filament printed on each of three layers.
+MultiNozzleUtils::LayeredNozzleGroupResult group_every_layer(const DynamicPrintConfig &config, const std::vector<std::set<int>> &physical_unprintables = {})
+{
+    Model model;
+    model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+    Print print;
+    print.apply(model, config);
+    print.set_machine(Machine::from_bambu_flag(true));
+    std::vector<unsigned int> filaments(config.option<ConfigOptionStrings>("filament_type")->values.size());
+    std::iota(filaments.begin(), filaments.end(), 0u);
+    return ToolOrdering::get_recommended_filament_maps({filaments, filaments, filaments}, &print, FilamentMapMode::fmmAutoForFlush,
+                                                       physical_unprintables, {});
+}
+} // namespace
+
+TEST_CASE("Grouping on more than two extruders keeps a filament off every extruder it cannot print on", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+    // The one filament cannot print on any extruder but the last.
+    std::vector<std::set<int>> physical_unprintables(extruders - 1, std::set<int>{0});
+
+    auto result = group_every_layer(several_extruder_config(extruders, {"PLA"}), physical_unprintables);
+
+    REQUIRE(result.get_extruder_id(0) == extruders - 1);
+}
+
+TEST_CASE("Grouping on more than two extruders prints TPU alone on the master and spreads the rest over the others", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+
+    auto result = group_every_layer(several_extruder_config(extruders, {"TPU", "PLA", "PLA"}));
+
+    REQUIRE(result.get_extruder_id(0) == 0);
+    REQUIRE(result.get_extruder_id(1) != 0);
+    REQUIRE(result.get_extruder_id(2) != 0);
+    // Separate extruders save the change between the two PLAs.
+    REQUIRE(result.get_extruder_id(1) != result.get_extruder_id(2));
+}
+
+TEST_CASE("Grouping on more than two extruders keeps TPU off a master it cannot print on", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+    const std::vector<std::set<int>> physical_unprintables = {{0}};
+
+    auto result = group_every_layer(several_extruder_config(extruders, {"TPU", "PLA"}), physical_unprintables);
+
+    REQUIRE(result.get_extruder_id(0) > 0);
+    REQUIRE(result.get_extruder_id(0) < extruders);
+}
+
+TEST_CASE("Flush reorder sequences the filaments of every extruder group", "[ToolOrdering]")
+{
+    const int extruders = GENERATE(3, 4);
+    std::vector<unsigned int> filaments(extruders);
+    std::iota(filaments.begin(), filaments.end(), 0u);
+    std::vector<int> maps(filaments.begin(), filaments.end()); // filament n on extruder n
+    FlushMatrix flush(extruders, std::vector<float>(extruders, 100.f));
+    for (int f = 0; f < extruders; ++f)
+        flush[f][f] = 0.f;
+
+    std::vector<std::vector<unsigned int>> sequences;
+    reorder_filaments_for_minimum_flush_volume(filaments, maps, {filaments, filaments}, std::vector<FlushMatrix>(extruders, flush),
+                                               std::nullopt, &sequences);
+
+    REQUIRE(sequences.size() == 2);
+    for (auto layer_sequence : sequences) {
+        std::sort(layer_sequence.begin(), layer_sequence.end());
+        CHECK(layer_sequence == filaments);
+    }
+    // A layer starts on the extruder the layer below ended on.
+    REQUIRE(sequences[1].front() == sequences[0].back());
+}
+
+TEST_CASE("Unprintable limits keep each filament at least one extruder", "[ToolOrdering]")
+{
+    // Filament 6 cannot print anywhere, and filament 5's geometric limit on 2 would leave it no extruder
+    // after its physical limits on 0 and 1.
+    std::vector<std::set<int>> physical   = {{5, 6}, {5, 6}, {6}};
+    std::vector<std::set<int>> geometric  = {{}, {}, {5}};
+    std::vector<std::set<int>> limits;
+
+    REQUIRE_FALSE(FilamentGroupUtils::collect_unprintable_limits(physical, geometric, 3, limits));
+    REQUIRE(limits == std::vector<std::set<int>>{{5}, {5}, {}});
+}
+
+namespace {
+// One 0.4 tool with an H3C's nine docks: the TPU285 hotend at addr_id 7 and the default of Standard everywhere else. The
+// rack is as the sync writes it when a dock is empty, or as the GUI seeds it, or as the CLI sees it:
+// 0: synced with dock 5 (addr_id 4) empty, 1: synced with the last dock empty, 2: the GUI's seeded counts, 3: no counts.
+DynamicPrintConfig h3c_group_config(int shape, const std::vector<double> &filament_diameters)
+{
+    const size_t n = filament_diameters.size();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4};
+    config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {9};
+    config.option<ConfigOptionBool>("handle_hotend_as_extruder", true)->value = true;
+    config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {shape == 3 ? nvtStandard : nvtHybrid};
+    config.set_deserialize_strict("default_nozzle_volume_type", "Standard,Standard,Standard,Standard,Standard,Standard,Standard,TPU285,Standard");
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive};
+    config.option<ConfigOptionInt>("master_extruder_id", true)->value = 1;
+    if (shape == 2)
+        config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#8|TPU285#1"};
+    if (shape < 2) {
+        const int empty_addr = shape == 0 ? 4 : 8;
+        std::string types, diameters, slots;
+        for (int addr = 0; addr < 9; ++addr) {
+            if (addr == empty_addr)
+                continue;
+            const std::string separator = slots.empty() ? "" : ",";
+            types += separator + (addr == 7 ? "TPU285" : "Standard");
+            diameters += separator + "0.4";
+            slots += separator + std::to_string(addr);
+        }
+        config.set_deserialize_strict("extruder_nozzle_count", "8");
+        config.set_deserialize_strict("extruder_nozzle_volume_type", types);
+        config.set_deserialize_strict("extruder_nozzle_diameter", diameters);
+        config.set_deserialize_strict("extruder_nozzle_slot", slots);
+    }
+
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = std::vector<std::string>(n, "#FF0000");
+    config.option<ConfigOptionStrings>("filament_type", true)->values = std::vector<std::string>(n, "PLA");
+    config.option<ConfigOptionBools>("filament_is_support", true)->values = std::vector<unsigned char>(n, 0);
+    config.option<ConfigOptionFloats>("filament_diameter", true)->values = filament_diameters;
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(n, 1);
+    config.option<ConfigOptionFloats>("flush_volumes_matrix", true)->values = std::vector<double>(n * n, 100.);
+    config.option<ConfigOptionFloats>("flush_multiplier", true)->values = {1.};
+    return config;
+}
+} // namespace
+
+TEST_CASE("An H3C keeps a 2.85 mm filament on the TPU285 hotend and every other filament off it", "[ToolOrdering][H2C]")
+{
+    const int shape = GENERATE(0, 1, 2, 3);
+    INFO("Rack shape: " << shape);
+    auto result = group_every_layer(h3c_group_config(shape, {1.75, 1.75, 1.75, 2.85}));
+
+    for (int filament = 0; filament < 4; ++filament) {
+        const std::optional<NozzleInfo> nozzle = result.get_nozzle_for_filament(filament);
+        REQUIRE(nozzle.has_value());
+        CHECK(nozzle->installed);
+        CHECK((nozzle->volume_type == nvtTPU285) == (filament == 3));
+        if (shape < 2)
+            CHECK(nozzle->diameter == "0.4");
+    }
+}
+
+TEST_CASE("Grouping on a synced H3C follows a TPU285 hotend moved to another dock", "[ToolOrdering][H2C]")
+{
+    // The sync reports the TPU285 hotend at addr_id 2 and a Standard one at 7, where the profile default puts the TPU285.
+    DynamicPrintConfig config = h3c_group_config(0, {1.75, 2.85, 1.75, 1.75});
+    config.set_deserialize_strict("extruder_nozzle_count", "9");
+    config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,Standard,TPU285,Standard,Standard,Standard,Standard,Standard,Standard");
+    config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4,0.4");
+    config.set_deserialize_strict("extruder_nozzle_slot", "0,1,2,3,4,5,6,7,8");
+    auto result = group_every_layer(config);
+
+    const std::optional<NozzleInfo> tpu = result.get_nozzle_for_filament(1);
+    REQUIRE(tpu.has_value());
+    CHECK(tpu->group_id == 2);
+    CHECK(tpu->volume_type == nvtTPU285);
+    for (int filament : {0, 2, 3}) {
+        INFO("Filament " << filament);
+        const std::optional<NozzleInfo> nozzle = result.get_nozzle_for_filament(filament);
+        REQUIRE(nozzle.has_value());
+        CHECK(nozzle->group_id != 2);
+    }
+    const std::optional<NozzleInfo> moved = result.get_nozzle_from_id(7);
+    REQUIRE(moved.has_value());
+    CHECK(moved->volume_type == nvtStandard);
+}
+
+TEST_CASE("An H3C's nozzle list puts the TPU285 hotend at dock 8 in every shape", "[ToolOrdering][H2C]")
+{
+    const int shape = GENERATE(0, 1, 2, 3);
+    INFO("Rack shape: " << shape);
+    auto result = group_every_layer(h3c_group_config(shape, {1.75, 2.85}));
+
+    const std::optional<NozzleInfo> nozzle = result.get_nozzle_from_id(7);
+    REQUIRE(nozzle.has_value());
+    CHECK(nozzle->volume_type == nvtTPU285);
 }

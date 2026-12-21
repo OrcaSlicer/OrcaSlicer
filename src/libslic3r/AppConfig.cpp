@@ -5,6 +5,7 @@
 #include "Semver.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/UpdateHandoff.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "AppConfig.hpp"
 //BBS
@@ -37,7 +38,10 @@
 #include <boost/nowide/fstream.hpp>
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree_fwd.hpp>
+#include <boost/algorithm/string/classification.hpp>
+#include <boost/algorithm/string/join.hpp>
 #include <boost/algorithm/string/predicate.hpp>
+#include <boost/algorithm/string/split.hpp>
 #include <boost/format/format_fwd.hpp>
 #include <boost/log/trivial.hpp>
 #include <boost/uuid/uuid.hpp>
@@ -108,8 +112,8 @@ std::string AppConfig::get_hms_host()
 
 bool AppConfig::get_stealth_mode()
 {
-    // always return true when user did not finish setup wizard yet
-    if (!get_bool("firstguide","finish")) {
+    // Until the wizard is finished, default to stealth unless a cloud account is signed in.
+    if (!m_cloud_logged_in && !get_bool("firstguide","finish")) {
         return true;
     }
     return get_bool("stealth_mode");
@@ -203,16 +207,15 @@ void AppConfig::set_defaults()
         if (get("toolkit_size").empty())
             set("toolkit_size", "100");
 
-#if ENABLE_ENVIRONMENT_MAP
-        if (get("use_environment_map").empty())
-            set("use_environment_map", false);
-#endif // ENABLE_ENVIRONMENT_MAP
-
         if (get("use_inches").empty())
             set("use_inches", "0");
 
         if (get("default_page").empty())
             set("default_page", "0");
+
+        // The legacy check_stable_update_only key is not migrated: it defaulted to false in every
+        // saved config, so it does not record a choice. An empty update_channel means Stable until
+        // the user picks a channel in Preferences.
     }
     else {
 #ifdef _WIN32
@@ -230,6 +233,8 @@ void AppConfig::set_defaults()
         if (mode != "off" && mode != "solid" && mode != "shell")
             set("preview_reduced_detail_mode", "off");
     }
+    if (get("show_preview_slow_render_hint").empty())
+        set_bool("show_preview_slow_render_hint", true);
 
     // ORCA: darken the layers the preview layer slider is not scrubbed to
     if (get("preview_dim_previous_layers").empty())
@@ -348,6 +353,9 @@ void AppConfig::set_defaults()
 
     if (get(SETTING_OPENGL_REALISTIC_PREVIEW).empty())
         set_bool(SETTING_OPENGL_REALISTIC_PREVIEW, false);
+
+    if (get(SETTING_OPENGL_REALISTIC_ENV_MAP).empty())
+        set(SETTING_OPENGL_REALISTIC_ENV_MAP, SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
 
     if (get(SETTING_OPENGL_SHADING_MODEL).empty())
         set(SETTING_OPENGL_SHADING_MODEL, "gouraud");
@@ -514,10 +522,6 @@ void AppConfig::set_defaults()
     if (get(SETTING_USE_ENCRYPTED_TOKEN_FILE).empty())
         set_bool(SETTING_USE_ENCRYPTED_TOKEN_FILE, false);
 #endif
-
-    if(get("check_stable_update_only").empty()) {
-        set_bool("check_stable_update_only", false);
-    }
 
     // Orca
     if(get("show_splash_screen").empty()) {
@@ -1559,6 +1563,23 @@ void AppConfig::set_recent_projects(const std::vector<std::string>& recent_proje
     }
 }
 
+std::vector<std::string> AppConfig::get_favorite_sparse_infill_patterns() const
+{
+    std::vector<std::string> patterns;
+    std::string              value;
+    // Until some are picked, the most common patterns.
+    if (!get("app", SETTING_FAVORITE_SPARSE_INFILL_PATTERNS, value))
+        value = "rectilinear;grid;cubic;adaptivecubic;lightning;crosshatch;gyroid";
+    if (!value.empty())
+        boost::split(patterns, value, boost::is_any_of(";"));
+    return patterns;
+}
+
+void AppConfig::set_favorite_sparse_infill_patterns(const std::vector<std::string>& patterns)
+{
+    set("app", SETTING_FAVORITE_SPARSE_INFILL_PATTERNS, boost::join(patterns, ";"));
+}
+
 void AppConfig::set_mouse_device(const std::string& name, double translation_speed, double translation_deadzone,
                                  float rotation_speed, float rotation_deadzone, double zoom_speed, bool swap_yz, bool invert_x, bool invert_y, bool invert_z, bool invert_yaw, bool invert_pitch, bool invert_roll)
 {
@@ -2014,6 +2035,40 @@ bool AppConfig::exists()
 std::string AppConfig::load_if_exists()
 {
     return boost::filesystem::exists(loading_path()) ? load(/*read_only=*/true) : std::string();
+}
+
+std::string AppConfig::installed_channel(const std::string& install_root) const
+{
+    return get(install_identity_key(install_root) + ".channel");
+}
+
+void AppConfig::set_installed_build(const std::string& install_root, const std::string& channel,
+                                    const std::string& artifact)
+{
+    const std::string key = install_identity_key(install_root);
+    set(key, artifact);
+    set(key + ".channel", channel);
+}
+
+void AppConfig::migrate_installed_artifact(const std::string& install_root)
+{
+    const std::string key = install_identity_key(install_root);
+
+    const std::string legacy_artifact = get("installed_artifact");
+    if (!legacy_artifact.empty()) {
+        if (get(key).empty())
+            set(key, legacy_artifact);
+        // The keyed slot is authoritative from here on, or the unkeyed value would be claimed
+        // by whichever copy of the application starts next.
+        erase("app", "installed_artifact");
+    }
+
+    const std::string legacy_channel = get("installed_channel");
+    if (!legacy_channel.empty()) {
+        if (get(key + ".channel").empty())
+            set(key + ".channel", legacy_channel);
+        erase("app", "installed_channel");
+    }
 }
 
 }; // namespace Slic3r

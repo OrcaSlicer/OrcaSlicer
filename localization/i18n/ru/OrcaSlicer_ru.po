@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: OrcaSlicer V2.5.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-06 11:06-0600\n"
+"POT-Creation-Date: 2026-11-17 13:42+0100\n"
 "PO-Revision-Date: 2026-02-25 13:38+0300\n"
 "Last-Translator: Felix14_v2\n"
 "Language-Team: Felix14_v2 (ДС/ТГ: @felix14_v2, почта: aleks111001@list.ru), Andylg <andylg@yandex.ru>\n"
@@ -12842,8 +12842,10 @@ msgstr "Ограничения скоростей на других слоях"
 msgid "Overhang speed"
 msgstr "Ограничения скоростей на нависаниях"
 
-msgid "This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used"
-msgstr "Максимальная скорость движения головы (относительно стола) при печати нависаний (степень нависаний указана в процентах от ширины линии). 0 – использовать скорость периметров."
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhang is the unsupported fraction of the wall line width. Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; neighboring targets can still change speed in between."
+msgstr "Нависанием считается доля ширины линии периметра, не имеющая опоры снизу. Скорость интерполируется между целевыми значениями при 10%, 25%, 50%, 75% и 87%. Базовая скорость – это скорость внешнего или внутреннего периметра с учётом ограничений объёмного расхода и косого шва; значения в процентах указываются от неё. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров»; для остальных целевых скоростей сохраняются действующие ограничения скорости линии. Значение 0 для первой целевой скорости отключает интерполяцию ниже 10%. Для остальных значение 0 означает скорость периметра в этой точке; соседние целевые скорости всё равно могут менять скорость между точками."
 
 msgid "Set speed for external and internal bridges"
 msgstr "Ограничения скоростей движения головы при печати внешних и внутренних мостов (относительно стола)."
@@ -15107,8 +15109,8 @@ msgid "Invalid recommended nozzle temperature range. The lower bound must be low
 msgstr "Диапазон допустимых температур сопла задан некорректно. Минимально допустимая температура сопла не может быть выше максимально допустимой."
 
 # В подсказках стрелочки "→" не работают
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Если вас это не пугает, эту проверку можно отключить настройкой слайсера «Игнорировать перепад температур» (Настройки > Управление > Нарезка)."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Если вас это не пугает, эту проверку можно отключить настройкой слайсера «Игнорировать перепад температур» (Настройки > Поведение > Подготовка)."
 
 msgid "No extrusions under current settings."
 msgstr "При текущих настройках экструзия отсутствует."
@@ -16243,14 +16245,14 @@ msgid ""
 "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n"
 "\n"
 "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is applied even if the overhanging perimeter is part of a bridge.\n"
-"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75% overhang speed will be applied, limited by the bridge speed."
+"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed."
 msgstr ""
 "Позволяет автоматически замедлять печать в областях, где выступающие периметры могут деформироваться из-за усадки.\n"
 "Например, форштевень Benchy, который сильнее подвержен накоплению усадочной деформации.\n"
 "\n"
 "Рекомендуется использовать в случаях, если скоростной режим, конструкция принтера или его система охлаждения не способны обеспечить качественного сопротивления усадке материала.\n"
 "\n"
-"Примечание: отключает скоростной режим мостов для нависающих периметров (передаёт его в управление настройке 75% нависания ниже).\n"
+"Примечание: отключает скоростной режим мостов для нависающих периметров (передаёт его в управление настройке 75–100% нависания ниже).\n"
 "\n"
 "Внимание: требуется крайне точная настройка коррекции давления. В противном случае при быстрой печати стенок в местах перепада скоростей будут возникать заметные артефакты поверхности.\n"
 "\n"
@@ -16260,8 +16262,70 @@ msgstr ""
 "2. Повысьте ограничения скоростей нависаний.\n"
 "3. Если это не помогло, воспользуйтесь сглаживанием расхода."
 
+# AI Translated
+msgid "Allow overhang speeds above wall speed"
+msgstr "Разрешать скорость на нависаниях выше скорости периметров"
+
+# AI Translated
+msgid ""
+"Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall print faster than it would without the overhang.\n"
+"Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, such as small perimeters or resonance avoidance, are never sped up."
+msgstr ""
+"Печатать внешние и внутренние периметры на нависаниях быстрее, если их скорость на нависании задана выше скорости периметров, не превышая предел объёмного расхода материала. Если отключено, скорость на нависаниях никогда не делает печать периметра быстрее, чем без нависания.\n"
+"Мосты, нависающие периметры, периметры полностью без опоры, косые швы и периметры, скорость которых меняют другие параметры (например, «Короткие периметры» или «Избегание ряби»), никогда не ускоряются."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Целевая скорость, когда 10% ширины линии периметра не имеет опоры. Нависания не больше значения «Разрешение» плюс 0.0025 мм считаются погрешностью нарезки и печатаются с фактической скоростью периметра. С генератором периметров Arachne вместо «Разрешение» берётся «Предельное отклонение», если оно больше. Дальше до 10% скорость линейно меняется от фактической скорости периметра до этого значения. Если погрешность достигает 10%, скорость переключается на это значение в точке 10%. 0 – отключить эту начальную интерполяцию. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
+
 msgid "mm/s or %"
 msgstr "мм/с или %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Целевая скорость, когда 25% ширины линии периметра не имеет опоры. От 10% до 25% скорость линейно меняется от предыдущей контрольной точки до этого значения. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Целевая скорость, когда 50% ширины линии периметра не имеет опоры. От 25% до 50% скорость линейно меняется от предыдущей контрольной точки до этого значения. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Целевая скорость, когда 75% ширины линии периметра не имеет опоры. От 50% до 75% скорость линейно меняется от предыдущей контрольной точки до этого значения. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Целевая скорость, когда 87% ширины линии периметра не имеет опоры. От 75% до 87% скорость линейно меняется от предыдущей контрольной точки до этого значения. Если параметр «Замедляться на изогнутых периметрах» отключён, скорость меняется от этого значения при 87% до скорости внешнего моста при 100%; при этом целевая скорость моста ограничена исходной скоростью линии. Если он включён, это значение действует во всём диапазоне от 87% до 100%, но значение выше скорости периметра при 100% заменяется исходной скоростью линии. 0 – использовать в этой контрольной точке скорость периметра с учётом действующих ограничений скорости. Соседние целевые скорости всё равно могут менять скорость между контрольными точками. Можно указать процент от базовой скорости периметра. Целевые скорости выше базовой ускоряют печать только при включённом параметре «Разрешать скорость на нависаниях выше скорости периметров», с учётом объёмного расхода, охлаждения и замедления на изогнутых периметрах."
 
 # AI Translated
 msgid ""
@@ -16842,21 +16906,30 @@ msgstr "Ограничение скорости движения головы (�
 msgid "Small perimeters threshold"
 msgstr "Порог коротких периметров"
 
-# Информация о формуле с Вики
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров (по формуле длины окружности). Значение по умолчанию – 0 мм."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Определяет, какие периметры считаются короткими. Замкнутый периметр печатается со скоростью «Короткие периметры», если он не длиннее окружности этого радиуса (2π × значение). Например, при 1 мм короткими считаются круглые периметры диаметром до 2 мм. Установите 0 для отключения."
 
 msgid "Small support perimeters"
 msgstr "Короткие периметры поддержек"
 
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Аналогично скорости «Коротких периметров», но для небольших отростков поддержек. Значительно повышает стабильность печати маленьких ветвей древовидных поддержек. Можно указать абсолютную скорость или процент от текущей скорости печати поддержки (например, 80%)."
+# AI Translated
+# Needs human review: Rewrote a person's translation: The human text described tree branch stability and lacked the threshold rule and the volumetric limit; rewritten from the new English, keeping its wording for the percentage.
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"То же, что «Короткие периметры», но для поддержек. Эта отдельная настройка применяется к экструзиям поддержек и связующего слоя, которые «Порог коротких периметров поддержек» считает короткими, поэтому при пороге 0, заданном по умолчанию, она ни на что не влияет. Можно указать абсолютную скорость или процент (например, 80%) от заданной выше скорости поддержек или связующего слоя.\n"
+"\n"
+"Итоговая скорость ограничена параметром материала «Предел объёмного расхода»."
 
 msgid "Small support perimeters threshold"
 msgstr "Порог коротких периметров поддержек"
 
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Пороговое значение (радиус) для расчёта длины коротких периметров поддержек (по формуле длины окружности). Значение по умолчанию – 0 мм."
+# AI Translated
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Определяет, какие линии поддержек считаются короткими. Линия или петля поддержки печатается со скоростью «Короткие периметры поддержек», если она не длиннее окружности этого радиуса (2π × значение). Например, при 1 мм короткими считаются линии длиной до 6,28 мм. Установите 0 для отключения."
 
 msgid "Walls printing order"
 msgstr "Порядок печати периметров"
@@ -18884,8 +18957,9 @@ msgstr "Включение компенсации потока для небол
 msgid "Flow Compensation Model"
 msgstr "Модель компенсации потока"
 
-msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is expressed as a comma separated pair of values for extrusion length and flow correction factor. Each pair is on a separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\""
-msgstr "Модель (график) компенсации избытка потока в небольших областях заполнения. Формат: пара значений (длина экструзии и применяемый поток), разделённых запятыми. Каждая пара указывается с новой строки и завершается точкой с запятой, например: «1.234, 5.678;»."
+# AI Translated
+msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is a curve through points, each a pair of an extrusion length in mm and a flow correction factor. An extrusion gets the factor the curve gives for its length. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Модель компенсации избытка потока в небольших областях заполнения. Модель — это кривая, проходящая через точки; каждая точка — пара из длины экструзии в мм и коэффициента коррекции потока. К каждой экструзии применяется коэффициент, который кривая даёт для её длины. Точки редактируются на графике или в таблице в редакторе, который открывается кнопкой."
 
 msgid "Maximum speed X"
 msgstr "Максимальная скорость перемещения по X"
@@ -38280,6 +38354,226 @@ msgstr "Расчётное время:"
 
 msgid "Remaining time:"
 msgstr "Осталось:"
+
+# AI Translated
+msgid "Visible range"
+msgstr "Видимый диапазон"
+
+# AI Translated
+msgid "Minimum"
+msgstr "Минимум"
+
+# AI Translated
+msgid "Maximum"
+msgstr "Максимум"
+
+# AI Translated
+msgid "Show range"
+msgstr "Показать диапазон"
+
+# AI Translated
+msgid "Show table"
+msgstr "Показать таблицу"
+
+msgid ""
+"Touchpad: two-finger scroll moves the graph in both directions.\n"
+"Pinch zooms both axes around the pointer."
+msgstr ""
+"Тачпад: два пальца перемещают график в обе стороны.\n"
+"Сведение и разведение масштабируют обе оси у курсора."
+
+# AI Translated
+#. TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
+#. then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
+#, c-format, boost-format
+msgid ""
+"Drag a point to move it, or edit its values in the table.\n"
+"\n"
+"Mouse wheel: move horizontally.\n"
+"%s + mouse wheel: move vertically.\n"
+"%s + mouse wheel: zoom horizontally.\n"
+"%s + %s + mouse wheel: zoom vertically.\n"
+"\n"
+"Show range: enter exact bounds and press Enter or Apply.\n"
+"Show table: show or hide the point values.\n"
+"Reset View: show the full curve.\n"
+"Reset to defaults: restore the model's default points."
+msgstr ""
+"Перетащите точку или измените значения в таблице.\n"
+"\n"
+"Колесо мыши: сдвиг по горизонтали.\n"
+"%s + колесо мыши: сдвиг по вертикали.\n"
+"%s + колесо мыши: масштаб по горизонтали.\n"
+"%s + %s + колесо мыши: масштаб по вертикали.\n"
+"\n"
+"Показать диапазон: задайте точные границы и нажмите Enter или «Применить».\n"
+"Показать таблицу: показать или скрыть значения точек.\n"
+"Сброс вида: показать всю кривую.\n"
+"По умолчанию: вернуть исходные точки модели."
+
+# AI Translated
+msgid "Middle mouse button: drag to pan both axes."
+msgstr "Средняя кнопка: двигайте график по осям."
+
+# AI Translated
+msgid "Graph controls"
+msgstr "График: помощь"
+
+# AI Translated
+msgid "Reset View"
+msgstr "Сброс вида"
+
+# AI Translated
+msgid "Show the full curve."
+msgstr "Показать всю кривую."
+
+# AI Translated
+msgid "Export CSV"
+msgstr "Экспорт CSV"
+
+# AI Translated
+msgid "Export the current points to CSV. This does not save changes to the preset."
+msgstr "Экспорт текущих точек в CSV. Изменения профиля не сохраняются."
+
+msgid "Import CSV"
+msgstr "Импорт CSV"
+
+# AI Translated
+#, c-format, boost-format
+msgid "Maximum number of points: %d."
+msgstr "Максимум точек: %d."
+
+# AI Translated
+msgid "Import points from two CSV columns in table order. Comma or semicolon separators are supported."
+msgstr "Импорт точек из двух столбцов CSV в порядке таблицы. Разделитель: запятая или точка с запятой."
+
+# AI Translated
+msgid "Add point"
+msgstr "Добавить точку"
+
+# AI Translated
+msgid "Remove point"
+msgstr "Удалить точку"
+
+# AI Translated
+msgid "Reset to defaults"
+msgstr "По умолчанию"
+
+# AI Translated
+msgid "CSV files (*.csv)|*.csv"
+msgstr "Файлы CSV (*.csv)|*.csv"
+
+# AI Translated
+msgid "Could not read the CSV file."
+msgstr "Не удалось прочитать CSV."
+
+# AI Translated
+#. TRN %d is a one-based line number of the CSV text, %s is the error found in that line.
+#, c-format, boost-format
+msgid "CSV line %d: %s"
+msgstr "Строка CSV %d: %s"
+
+# AI Translated
+msgid "Could not write the CSV file."
+msgstr "Не удалось записать CSV."
+
+# AI Translated
+#. TRN %d is a one-based table row number, %s is the validation message for that row.
+#, c-format, boost-format
+msgid "Table row %d: %s"
+msgstr "Строка таблицы %d: %s"
+
+# AI Translated
+#. TRN A line of the tooltip of a graph point. %1% is the name of an axis, e.g. "Extrusion length (mm)", %2% is the point's value on that axis.
+#, boost-format
+msgid "%1%: %2%"
+msgstr "%1%: %2%"
+
+# AI Translated
+msgid "Changes only the visible range of the graph, not the model values. Press Enter or Apply to update."
+msgstr "Меняет лишь диапазон графика, не значения модели. Для обновления нажмите Enter или «Применить»."
+
+# AI Translated
+#, c-format, boost-format
+msgid "Allowed range: %s to %s."
+msgstr "Допустимо: от %s до %s."
+
+# AI Translated
+msgid ""
+"Drag points on the graph or edit their extrusion length and flow correction factor in the table.\n"
+"Lengths and factors must strictly increase. The first length must be 0 and the last factor must be 1."
+msgstr ""
+"Перетаскивайте точки графика или меняйте длину экструзии и коэф. коррекции потока в таблице.\n"
+"Длины и коэффициенты должны строго возрастать. Первая длина — 0, последний коэффициент — 1."
+
+# AI Translated
+msgid "Extrusion length (mm)"
+msgstr "Длина экструзии (мм)"
+
+# AI Translated
+msgid "Flow correction factor"
+msgstr "Коэф. коррекции потока"
+
+# AI Translated
+msgid "CSV must contain exactly two columns per line."
+msgstr "В каждой строке CSV должно быть два столбца."
+
+# AI Translated
+msgid "The curve contains too many points."
+msgstr "В кривой слишком много точек."
+
+# AI Translated
+msgid "The CSV file contains no points."
+msgstr "В файле CSV нет точек."
+
+# AI Translated
+msgid "Enter finite bounds with minimum less than maximum."
+msgstr "Введите конечные границы: минимум меньше максимума."
+
+# AI Translated
+msgid "Visible range bounds are outside the allowed limits."
+msgstr "Границы видимого диапазона вне допустимых пределов."
+
+# AI Translated
+msgid "The visible range is too small."
+msgstr "Видимый диапазон слишком мал."
+
+# AI Translated
+msgid "Enter a finite number in each cell."
+msgstr "Введите конечное число в каждую ячейку."
+
+# AI Translated
+msgid "The model must contain at least two points."
+msgstr "В модели должно быть не менее двух точек."
+
+# AI Translated
+msgid "The first extrusion length must be 0."
+msgstr "Первая длина экструзии должна быть 0."
+
+# AI Translated
+msgid "Extrusion lengths must strictly increase."
+msgstr "Длины экструзии должны строго возрастать."
+
+# AI Translated
+msgid "Flow correction factors must strictly increase."
+msgstr "Коэф. коррекции потока должны строго расти."
+
+# AI Translated
+msgid "The last flow correction factor must be 1."
+msgstr "Последний коэф. коррекции потока равен 1."
+
+# AI Translated
+msgid "The extrusion length limit depends on the current printer's bed size and model points."
+msgstr "Предел длины экструзии зависит от размера стола текущего принтера и точек модели."
+
+# AI Translated
+msgid "The model is empty. No flow compensation will be applied."
+msgstr "Модель пуста. Компенсация потока не применяется."
+
+#. TRN %s is the reason the small area flow compensation model is invalid.
+#, c-format, boost-format
+msgid "Flow Compensation Model: %s"
+msgstr "Модель компенсации потока: %s"
 
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
