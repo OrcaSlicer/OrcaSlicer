@@ -178,6 +178,11 @@ public:
 		// Orca: set by WipeTower2 (non-BBL tower) to force a travel to the tower even when the
 		// previous position is unknown; read by WipeTowerIntegration::append_tcr2 (GCode.cpp).
 		bool force_travel = false;
+		// Orca: cleared by WipeTower2 when the outgoing tool extrudes nothing on the tower before the change.
+		bool unretract_on_arrival = true;
+		// Orca: set by WipeTower2 when its travel between the tool change and the layer finish needs a
+		// retraction; WipeTowerIntegration::append_tcr2 (GCode.cpp) fills in the placeholders around it.
+		bool crossing_needs_retraction = false;
 	};
 
     struct box_coordinates

@@ -3,6 +3,7 @@
 
 #include <string>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 #include <map>
 #include <optional>
@@ -24,6 +25,7 @@
 
 namespace Slic3r {
 struct FilamentInfo; // Slic3r::FilamentInfo (ProjectTask.hpp) — consumed by StaticNozzleGroupResult / the 3mf reader
+struct MachineTopology;
 namespace MultiNozzleUtils {
 
 // Information about a single logical nozzle.
@@ -33,6 +35,7 @@ struct NozzleInfo
     NozzleVolumeType volume_type;
     int              extruder_id{-1}; // logical extruder id
     int              group_id{-1};    // logical nozzle id
+    bool             installed{true}; // false: the physical slot holds no usable nozzle; never assign to it
 
     std::string serialize() const;
 
@@ -280,6 +283,29 @@ FilamentChangeSimResult simulate_filament_change_time(
 void normalize_nozzle_map_per_layer(std::vector<std::vector<int>>&                layer_filament_nozzle_maps,
                                     const std::vector<std::vector<unsigned int>>& layer_filaments);
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> info);
+// Lists a topology's nozzles in topology order up to each tool's last installed one, so group_id is the index and
+// extruder_id the tool, with installed false for an empty position.
+std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology);
+// The nozzle sizes the given filaments (0-based) were set to that no installed nozzle of the topology has, smallest
+// first.
+std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
+// One hotend a rack printer reports, as the rack sync places it.
+struct ReportedRackHotend
+{
+    bool               on_toolhead = false; // the hotend mounted on the toolhead
+    int                nozzle_id   = -1;    // the printer's id, the rack position of a hotend in the rack
+    std::optional<int> addr_id;             // the address the printer reports, if it reports one
+};
+// The rack position of each reported hotend in a rack of `slot_count` positions: for each position,
+// the index into `hotends` of the hotend there, or -1 when it is empty. A hotend sits at the address
+// the printer reports. Without one, a hotend in the rack sits at its id and the toolhead's hotend
+// takes the first vacant position. The toolhead's hotend wins a position a rack hotend also claims.
+// Same placement as Bambu Studio's placed_nozzles().
+std::vector<int> place_rack_hotends(const std::vector<ReportedRackHotend> &hotends, int slot_count);
+// Whether the printer reports the hotend with this id as present: bit `id` of the "exist" mask in the
+// printer's nozzle report, as Bambu Studio reads it for DevNozzle::IsExist(). A hotend pulled from
+// its dock stays in the report with its bit cleared. Ids the mask cannot hold count as present.
+bool reported_hotend_present(uint64_t exist_bits, int id);
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map,
                                           const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map);
 // Load nozzle infos from a gcode.3mf, handling backward compatibility with older 3mf that did not

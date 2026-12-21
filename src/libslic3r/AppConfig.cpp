@@ -5,6 +5,7 @@
 #include "Semver.hpp"
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Utils.hpp"
+#include "libslic3r/UpdateHandoff.hpp"
 #include "libslic3r/Format/DRC.hpp"
 #include "AppConfig.hpp"
 //BBS
@@ -203,16 +204,15 @@ void AppConfig::set_defaults()
         if (get("toolkit_size").empty())
             set("toolkit_size", "100");
 
-#if ENABLE_ENVIRONMENT_MAP
-        if (get("use_environment_map").empty())
-            set("use_environment_map", false);
-#endif // ENABLE_ENVIRONMENT_MAP
-
         if (get("use_inches").empty())
             set("use_inches", "0");
 
         if (get("default_page").empty())
             set("default_page", "0");
+
+        // The legacy check_stable_update_only key is not migrated: it defaulted to false in every
+        // saved config, so it does not record a choice. An empty update_channel means Stable until
+        // the user picks a channel in Preferences.
     }
     else {
 #ifdef _WIN32
@@ -350,6 +350,9 @@ void AppConfig::set_defaults()
 
     if (get(SETTING_OPENGL_REALISTIC_PREVIEW).empty())
         set_bool(SETTING_OPENGL_REALISTIC_PREVIEW, false);
+
+    if (get(SETTING_OPENGL_REALISTIC_ENV_MAP).empty())
+        set(SETTING_OPENGL_REALISTIC_ENV_MAP, SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
 
     if (get(SETTING_OPENGL_SHADING_MODEL).empty())
         set(SETTING_OPENGL_SHADING_MODEL, "gouraud");
@@ -516,10 +519,6 @@ void AppConfig::set_defaults()
     if (get(SETTING_USE_ENCRYPTED_TOKEN_FILE).empty())
         set_bool(SETTING_USE_ENCRYPTED_TOKEN_FILE, false);
 #endif
-
-    if(get("check_stable_update_only").empty()) {
-        set_bool("check_stable_update_only", false);
-    }
 
     // Orca
     if(get("show_splash_screen").empty()) {
@@ -2016,6 +2015,40 @@ bool AppConfig::exists()
 std::string AppConfig::load_if_exists()
 {
     return boost::filesystem::exists(loading_path()) ? load(/*read_only=*/true) : std::string();
+}
+
+std::string AppConfig::installed_channel(const std::string& install_root) const
+{
+    return get(install_identity_key(install_root) + ".channel");
+}
+
+void AppConfig::set_installed_build(const std::string& install_root, const std::string& channel,
+                                    const std::string& artifact)
+{
+    const std::string key = install_identity_key(install_root);
+    set(key, artifact);
+    set(key + ".channel", channel);
+}
+
+void AppConfig::migrate_installed_artifact(const std::string& install_root)
+{
+    const std::string key = install_identity_key(install_root);
+
+    const std::string legacy_artifact = get("installed_artifact");
+    if (!legacy_artifact.empty()) {
+        if (get(key).empty())
+            set(key, legacy_artifact);
+        // The keyed slot is authoritative from here on, or the unkeyed value would be claimed
+        // by whichever copy of the application starts next.
+        erase("app", "installed_artifact");
+    }
+
+    const std::string legacy_channel = get("installed_channel");
+    if (!legacy_channel.empty()) {
+        if (get(key + ".channel").empty())
+            set(key + ".channel", legacy_channel);
+        erase("app", "installed_channel");
+    }
 }
 
 }; // namespace Slic3r
