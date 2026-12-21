@@ -121,6 +121,10 @@ private:
     // shadows, if any, as the last render() was given them.
     bool                 m_textured{ false };
     std::optional<Vec3d> m_static_light_dir;
+    // ORCA: realistic view. m_model in two, the faces the build sheet covers and the rest of the bed, drawn in its
+    // place when the bed is textured.
+    GLModel m_model_sheet;
+    GLModel m_model_rest;
     Vec3d m_model_offset{ Vec3d::Zero() };
     GLModel m_gravity_arrow;
     float   m_gravity_arrow_length{ 0.f };
@@ -198,7 +202,7 @@ private:
     void render_default(bool bottom, const Transform3d& view_matrix, const Transform3d& projection_matrix);
     // Draws m_surface as a textured build sheet; false when it cannot.
     bool render_surface(const Transform3d& view_matrix, const Transform3d& projection_matrix);
-    // The uniforms of printbed_surface, apart from the matrices and those of set_print_volume_uniforms().
+    // The uniforms of printbed_surface, apart from the matrices, grain and those of set_print_volume_uniforms().
     void set_surface_uniforms(GLShaderProgram& shader, const Transform3d& view_matrix) const;
     // The area every nozzle reaches on a printer with several, which hotbed and printbed_surface draw the rest of lighter.
     void set_print_volume_uniforms(GLShaderProgram& shader) const;

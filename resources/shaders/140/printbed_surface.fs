@@ -53,6 +53,8 @@ uniform PrintVolumeDetection print_volume;
 uniform mat3 view_normal_matrix;
 // The corner of the plate the grain is anchored to, so it moves with the plate.
 uniform vec2 surface_origin;
+// Whether the faces drawn are those the sheet covers, which take the grain, or the rest of the bed.
+uniform bool grain;
 // Static shadows light the scene from their fixed light, in eye space.
 uniform bool use_static_light;
 uniform vec3 static_light_dir;
@@ -129,8 +131,8 @@ bool outside_print_volume(vec2 pos)
 void main()
 {
     vec3 base_normal = normalize(world_normal);
-    // The grain covers the faces looking up; the edges of the plate and whatever is under it stay smooth.
-    float top = smoothstep(0.9, 0.99, base_normal.z);
+    // The grain covers the faces of the sheet looking up; its edges and the rest of the bed stay smooth.
+    float top = grain ? smoothstep(0.9, 0.99, base_normal.z) : 0.0;
 
     vec2 p = world_xy - surface_origin;
     // A pixel covers an ellipse of the plate, which stretches along the view as the view turns to grazing. The grain
