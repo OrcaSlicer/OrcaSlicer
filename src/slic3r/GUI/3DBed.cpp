@@ -343,7 +343,8 @@ bool Bed3D::set_shape(const Pointfs& printable_area, const double printable_heig
 
     // Set the origin and size for rendering the coordinate system axes.
     m_axes.set_origin({ 0.0, 0.0, static_cast<double>(GROUND_Z) });
-    m_axes.set_stem_length(0.1f * static_cast<float>(m_build_volume.bounding_volume().max_size()));
+    const Vec2d plate_size = m_build_volume.bounding_volume2d().size();
+    m_axes.set_stem_length(0.1f * static_cast<float>(std::min(plate_size.x(), plate_size.y())));
 
     // unregister from picking
     // BBS: remove the bed picking logic

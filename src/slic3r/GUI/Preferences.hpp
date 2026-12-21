@@ -105,6 +105,8 @@ public:
     ::SpinInput *m_dim_previous_layers_brightness_input = {nullptr};
     // Disabled while persistent outlines are off.
     wxWindow *   m_persistent_outline_color_button = {nullptr};
+    // Disabled while Phong shading is off.
+    ::ComboBox * m_env_map_combobox          = {nullptr};
     wxStaticText *m_download_path_text       = {nullptr}; // the downloads folder, in its row
     wxBoxSizer * m_download_path_row         = {nullptr};
     ::ComboBox * m_network_version_combo     = {nullptr};
@@ -164,6 +166,10 @@ public:
     void add_rows_after(wxFlexGridSizer *g_sizer, const Ops::Preference &p, wxBoxSizer *row);
     // What a number field's change of `key` does: Ops::apply_preference(), or later for the filament area's height.
     void preference_changed(const std::string &key);
+    // Enables the environment map choice as Phong shading is on.
+    void update_env_map_rows();
+    // Shows each environment map's image in its entry of the drop-down list, at the dialog's scale.
+    void update_env_map_thumbnails();
     void create_sync_page();
     wxBoxSizer* create_debug_page();
 
