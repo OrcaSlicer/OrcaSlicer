@@ -40780,8 +40780,8 @@ msgid "Overhang metadata"
 msgstr "オーバーハングのメタデータ"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "G-code にオーバーハングのデータを書き込み、プレビューでオーバーハング表示を利用できるようにします。プリンターへのコマンドは変わりませんが、スライスに時間がかかり、G-code のサイズが 2 倍を超えることがあります。"
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "壁と外部ブリッジのオーバーハングのデータだけを G-code に書き込みます。これにより、プレビューでオーバーハング表示を利用できます。プリンターへのコマンドは変わりませんが、スライスに時間がかかり、G-code のサイズが大きくなることがあります。"
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -40816,9 +40816,8 @@ msgid "Overhang (°)"
 msgstr "オーバーハング (°)"
 
 # AI Translated
-# Needs human review: The glossary lists two tower terms; verify this wording in the Overhang preview tooltip.
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "サポート、スカート、ブリム、ワイプタワー、アイロンにはオーバーハングのデータがありません。"
+msgid "Only walls and external bridges have overhang data."
+msgstr "オーバーハングのデータがあるのは壁と外部ブリッジだけです。"
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -40831,14 +40830,19 @@ msgid "Show as logarithmic scale"
 msgstr "対数スケールで表示"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "サポートを非表示"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "オン: 各ラインの幅のうち、下に材料がない部分の割合です。ライン幅全体を超えて張り出す壁では、最大の割合を表示します。\n"
-"オフ: 角度を表示します。外壁ではその表面の角度、内壁ではそれぞれの外側の縁の角度を表示します。隙間充填、インフィル、ブリッジでは換算した角度を表示し、下に材料がまったくなくなると 90° になります。"
+"オフ: 角度を表示します。外壁ではその表面の角度、内壁ではそれぞれの外側の縁の角度を表示します。外部ブリッジでは換算した角度を表示し、下に材料がまったくなくなると 90° になります。"
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

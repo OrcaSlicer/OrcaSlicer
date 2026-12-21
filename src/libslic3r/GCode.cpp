@@ -5184,7 +5184,7 @@ static bool prepares_overhang_estimator(const Layer &layer, bool overhang_fan)
     });
 }
 
-// Orca: Overhang metadata measures infill against the material actually printed below it. Slice outlines include the
+// Orca: Overhang metadata measures external bridges against the material actually printed below it. Slice outlines include the
 // empty space inside sparse infill, so use the widths of the layer's extrusion paths instead.
 std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(const Layer *layer, bool allow_arcs)
 {
@@ -7217,8 +7217,9 @@ LayerResult GCode::process_layer(
             m_wall_overhang_estimator.prepare_for_lower_layer(layer_to_print.original_object, layer_to_print.object_layer,
                 precomputed != nullptr ? precomputed->lower_boundaries : nullptr,
                 precomputed != nullptr ? precomputed->boundaries : nullptr);
-            m_infill_overhang_estimator.prepare_for_infill_layer(layer_to_print.original_object, layer_to_print.object_layer->lower_layer,
-                precomputed != nullptr ? precomputed->lower_infill_footprint : nullptr, !should_disable_arc_fitting());
+            if (precomputed != nullptr && precomputed->lower_infill_footprint)
+                m_infill_overhang_estimator.prepare_for_infill_layer(layer_to_print.original_object, layer_to_print.object_layer->lower_layer,
+                    precomputed->lower_infill_footprint);
         }
     }
 
@@ -10151,22 +10152,14 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // Orca: Keep visualization independent of the speed/fan options: every emitted move is sampled
     // without changing the toolpath geometry. The first layer and layers over a raft have no
     // meaningful model-layer support reference.
-    const bool infill_material_reference = GCodeProcessor::measures_overhang(path.role()) && !is_perimeter(path.role());
-    // Orca: Infill combination prints one bead for several layers, resting on the layer under its bottom.
-    // Bridges, which may be thicker than their layer, rest on the layer below.
+    const bool external_bridge = path.role() == erBridgeInfill;
     const Layer *overhang_support_layer = m_layer != nullptr ? m_layer->lower_layer : nullptr;
-    if (emit_overhangs && m_layer != nullptr && infill_material_reference && !is_bridge(path.role()))
-        while (overhang_support_layer != nullptr && overhang_support_layer->print_z > m_layer->print_z - path.height + EPSILON)
-            overhang_support_layer = overhang_support_layer->lower_layer;
-    // A combined bead reaching below the first object layer rests on the raft, like the layer over it.
-    // On subsequent mixed passes the same infill already lies directly underneath.
-    // Walls still describe the slope between the model's slice contours.
-    const bool repeated_infill = infill_material_reference && m_repeated_sub_layer;
-    const bool can_estimate_metadata = !repeated_infill && !path_on_first_layer && !object_layer_over_raft() &&
-        (is_perimeter(path.role()) || (infill_material_reference && overhang_support_layer != nullptr));
-    ExtrusionQualityEstimator &metadata_estimator = infill_material_reference ?
-        m_infill_overhang_estimator : m_wall_overhang_estimator;
-    if (emit_overhangs && can_estimate_metadata && infill_material_reference)
+    // Later mixed passes rest on the preceding bridge pass. Walls still follow the model contours.
+    const bool repeated_bridge = external_bridge && m_repeated_sub_layer;
+    const bool can_estimate_metadata = !repeated_bridge && !path_on_first_layer && !object_layer_over_raft() &&
+        (is_perimeter(path.role()) || (external_bridge && overhang_support_layer != nullptr));
+    ExtrusionQualityEstimator &metadata_estimator = external_bridge ? m_infill_overhang_estimator : m_wall_overhang_estimator;
+    if (emit_overhangs && can_estimate_metadata && external_bridge)
         m_infill_overhang_estimator.select_infill_support(overhang_support_layer, !should_disable_arc_fitting());
 
     double F = speed * 60;  // convert mm/sec to mm/min
@@ -10275,7 +10268,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // spacing per object so adaptive layers, differing object profiles and shifted slicing planes retain
     // the correct angular denominator. Zero marks a missing reference and enables the legacy fallback.
     if (emit_overhangs) {
-        const float z_distance = !repeated_infill && m_layer != nullptr && overhang_support_layer != nullptr ?
+        const float z_distance = !repeated_bridge && m_layer != nullptr && overhang_support_layer != nullptr ?
             static_cast<float>(std::max(0.0, m_layer->slice_z - overhang_support_layer->slice_z)) : 0.0f;
         if (std::abs(z_distance - m_last_overhang_z_distance) > EPSILON) {
             sprintf(buf, ";%s%g\n", GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Z_Distance, m_writer.is_bbl_printers()).c_str(), z_distance);

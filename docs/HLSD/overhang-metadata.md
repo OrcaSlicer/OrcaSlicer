@@ -36,10 +36,11 @@ All values are percentages of the bead width, measured in XY against the layer b
   - When the nearest lower edge faces away from the nearest edge of the wall's own layer (their directions differ by
     more than 90°), as the far side of a hole or of a thin wall does, or the other side of a sharp tip, neither rule
     above applies: the wall reads how far it reaches past that edge, and the cap from a full width on.
-- Gap fill, infill, solid infill and bridges: the share of the bead's cross-section (the segment one width long across
+- External bridges: the share of the bead's cross-section (the segment one width long across
   the path) that has no material printed on the layer below under it, up to 100 %. The material is the footprint of the
-  lower layer's walls and fills, with round caps at path ends. Combined infill is measured against the layer under its bottom.
-  When a mixed slot repeats the same infill at multiple heights, only its first component is measured against
+  lower layer's walls and fills, with round caps at path ends. The footprint is built
+  only for layers that contain external bridges.
+  When a mixed slot repeats the same external bridge at multiple heights, only its first component is measured against
   the layer below. Later components rest on the preceding pass and read zero. Walls retain the model slope.
   For fitted paths the footprint follows the fitted arcs when the printer supports arc moves, subdividing
   them to a chord deviation of 0.025 % of the bead width. A machine that requires linear moves uses the
@@ -53,14 +54,15 @@ All values are percentages of the bead width, measured in XY against the layer b
   outline, the whole section is sampled a small distance behind along the path. Its crossings and the
   containment test are recomputed together to avoid mixing two sides of the boundary. The shift is off
   the outline's nanometre grid, and the end tolerance also accounts for rounding of the floating-point bead width.
-- Supports, skirt, brim, wipe tower, ironing and custom extrusions are not measured: they read N/A
+- All other roles read N/A, including internal bridges, sparse and solid infill, top and bottom surfaces,
+  gap fill, supports, skirt, brim, wipe tower, ironing and custom extrusions
   (`GCodeProcessor::NO_OVERHANG_PERCENTAGE`, -1). `GCodeProcessor::measures_overhang()` is the one predicate for the
   measured roles.
 - The first layer and the first object layer over a raft read 0 %.
 
 A long move carries a local profile: equal cells along a line or samples along a fitted arc, so a line that bridges
 only in its middle is coloured only there. A cell is at most a quarter bead or 0.05 mm long, whichever is more, for
-gap fill, infill and bridges, and at most a bead or 0.1 mm, whichever is more, for walls. The same spacing applies
+external bridges, and at most a bead or 0.1 mm, whichever is more, for walls. The same spacing applies
 to fitted arcs, subject to the profile sample limit.
 
 ## G-code tags
@@ -103,16 +105,18 @@ The preview (`libvgcode::EViewType::Overhang`) is offered only for G-code with m
 percent (0 to 100 %) or an angle, `atan(0.01 * percentage * width / z_distance)`, on a linear or logarithmic scale.
 The angle uses the commanded width even at intermediate speed vertices, whose display width may be
 interpolated from the preceding move. N/A lines are grey. The position marker and the properties table read a line's largest value.
+**Hide supports** defaults to off. It filters support material, transitions and interfaces only in the Overhang view.
+Switching views preserves the option and the individual feature visibility settings.
 
 ## Limitations
 
 - Walls are compared with the model's slice outline, not with deposited material, and support does not count.
 - Only the external wall's angle is the face angle. An inner wall reads the angle of its own outer edge, which is
-  smaller; gap fill, infill and bridges read an equivalent angle derived from the unsupported width.
-- The angle saturates in a step: a line measured up to a full bead (gap fill, infill, bridges) reads 90° once fully
+  smaller; external bridges read an equivalent angle derived from the unsupported width.
+- The angle saturates in a step: an external bridge reads 90° once fully
   unsupported, a wall at the cap. Walls past 100 % all read 100 % in percent.
 - The logarithmic scale spreads small values over most colours, so steep angles share the last ones.
-- A wall over a gap in the lower outline ramps to 100 % within a width of each edge of the gap, while infill over the
+- A wall over a gap in the lower outline ramps to 100 % within a width of each edge of the gap, while an external bridge over the
   same gap reads the share of its cross-section with no material below: 100 % only where the whole section misses the
   material, 50 % for a bead running along the middle of a gap half its width. The two definitions differ there.
 - A fitted arc shows the largest value of each planner chord it is drawn with.

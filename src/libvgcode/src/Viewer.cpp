@@ -99,6 +99,16 @@ void Viewer::set_view_type(EViewType type)
     m_impl->set_view_type(type);
 }
 
+bool Viewer::hides_overhang_supports() const
+{
+    return m_impl->hides_overhang_supports();
+}
+
+void Viewer::set_hide_overhang_supports(bool value)
+{
+    m_impl->set_hide_overhang_supports(value);
+}
+
 bool Viewer::is_overhang_percentage() const
 {
     return m_impl->is_overhang_percentage();

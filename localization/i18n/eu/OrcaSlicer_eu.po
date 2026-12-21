@@ -38942,9 +38942,8 @@ msgid "Overhang metadata"
 msgstr "Irtenguneen metadatuak"
 
 # AI Translated
-# Needs human review: Please check the Basque phrasing in the preview context.
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Irtenguneen datuak G-codean idazten ditu, aurrebistak Irtengunea ikuspegia erakutsi ahal izateko. Inprimagailuaren komandoak ez dira aldatzen, baina xerratzeak denbora gehiago behar du eta G-codeak tamaina bikoitza baino handiagoa izan dezake."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Hormei eta kanpoko zubiei dagozkien irtenguneen datuak soilik idazten ditu G-codean. Horrela, «Irtengunea» ikuspegia gaitzen da aurrebistan. Inprimagailuaren komandoak ez dira aldatzen, baina xerratzeak denbora gehiago behar izan dezake eta G-codeak leku gehiago har dezake."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -38979,8 +38978,8 @@ msgid "Overhang (°)"
 msgstr "Irtengunea (°)"
 
 # AI Translated
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "Euskarriek, gonak, itsaspen ertzak, purgatze-dorreak eta lisaketak ez dute irtenguneen daturik."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Hormek eta kanpoko zubiek soilik dituzte irtenguneen datuak."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -38993,15 +38992,19 @@ msgid "Show as logarithmic scale"
 msgstr "Erakutsi eskala logaritmikoan"
 
 # AI Translated
-# Needs human review: Please check the Basque phrasing in the preview context.
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ezkutatu euskarriak"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
-"Aktibatuta: azpian materialik ez duen lerro bakoitzaren zabaleraren zatia. Zabalera oso bat baino gehiago irteten diren hormek gehieneko zatia erakusten dute.\n"
-"Desaktibatuta: angelua. Kanpoko hormek beren aurpegiaren angelua erakusten dute, eta barruko hormek beren kanpoko ertzaren angelua. Hutsuneak betetzeak, betegarriak eta zubiek angelu baliokidea erakusten dute, eta hori 90°-ra jauzi egiten da guztiz euskarririk gabe daudenean."
+"Aktibatuta: lerro bakoitzaren zabaleratik azpian materialik ez duen zatia. Lerro baten zabalera osoa baino gehiago irteten diren hormek gehieneko ehunekoa erakusten dute.\n"
+"Desaktibatuta: angelua. Kanpoko hormek beren aurpegiaren angelua erakusten dute, eta barruko hormek beren kanpoko ertzaren angelua. Kanpoko zubiek angelu baliokidea erakusten dute, eta angelu hori 90°-ra igotzen da bat-batean zubiak guztiz euskarririk gabe geratzen direnean."
 
 # AI Translated
 # Needs human review: Please check the Basque phrasing in the preview context.

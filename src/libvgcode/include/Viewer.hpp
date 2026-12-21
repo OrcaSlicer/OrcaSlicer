@@ -123,6 +123,8 @@ public:
     // Orca: Apply a zero-safe logarithmic scale to Overhang colors and legend stops in either unit mode.
     bool is_overhang_logarithmic() const;
     void set_overhang_logarithmic(bool value);
+    bool hides_overhang_supports() const;
+    void set_hide_overhang_supports(bool value);
     //
     // Time mode
     // See: ETimeMode

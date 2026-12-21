@@ -39473,8 +39473,8 @@ msgid "Overhang metadata"
 msgstr "Çıkıntı meta verileri"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Ön izlemede Çıkıntı görünümünün gösterilebilmesi için çıkıntı verilerini G-code içine yazın. Yazıcı komutları değişmez ancak dilimleme daha uzun sürer ve G-code dosyası iki katından daha büyük olabilir."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "G-code içine yalnızca duvarlar ve dış köprüler için çıkıntı verilerini yazın. Bu, Ön İzleme sekmesinde Çıkıntı görünümünü etkinleştirir. Yazıcı komutları değişmez ancak dilimleme daha uzun sürebilir ve G-code dosyası daha büyük olabilir."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -39510,9 +39510,8 @@ msgid "Overhang (°)"
 msgstr "Çıkıntı (°)"
 
 # AI Translated
-# Needs human review: The glossary has competing renderings for the wipe tower; used the catalog's existing Wipe tower label.
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "Destek, etek, kenar, silme kulesi ve ütüleme için çıkıntı verisi yoktur."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Yalnızca duvarlar ve dış köprüler için çıkıntı verileri bulunur."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39525,14 +39524,19 @@ msgid "Show as logarithmic scale"
 msgstr "Logaritmik ölçekte göster"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Destekleri gizle"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Açık: her çizginin genişliğinin altında malzeme bulunmayan kısmının oranı. Bir çizgi genişliğinden daha fazla taşan duvarlarda tam oran gösterilir.\n"
-"Kapalı: bir açı. Dış duvarlar yüzeylerinin açısını, iç duvarlar kendi dış kenarlarının açısını gösterir. Boşluk doldurma, dolgu ve köprüler, tamamen desteksiz kaldıklarında 90° değerine sıçrayan eşdeğer bir açı gösterir."
+"Kapalı: bir açı. Dış duvarlar yüzeylerinin açısını, iç duvarlar kendi dış kenarlarının açısını gösterir. Dış köprüler, tamamen desteksiz kaldıklarında 90° değerine sıçrayan eşdeğer bir açı gösterir."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

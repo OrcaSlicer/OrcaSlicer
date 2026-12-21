@@ -39854,8 +39854,8 @@ msgid "Overhang metadata"
 msgstr "Metadata převisů"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Zapíše údaje o převisech do G-code, aby náhled mohl zobrazit pohled Převis. Příkazy tiskárny zůstanou beze změny, ale slicování trvá déle a G-code může být více než dvakrát větší."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Zapíše do G-code údaje o převisech pouze pro stěny a vnější můstky. Tím v náhledu zpřístupní zobrazení „Převis“. Příkazy tiskárny zůstanou beze změny, ale slicování může trvat déle a G-code může být větší."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -39891,9 +39891,8 @@ msgid "Overhang (°)"
 msgstr "Převis (°)"
 
 # AI Translated
-# Needs human review: The glossary flags differing terms for prime/wipe tower; this uses the current Wipe tower label.
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "Podpory, okraj, límec, věž na očištění trysky a vyhlazování nemají údaje o převisech."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Údaje o převisech jsou k dispozici pouze pro stěny a vnější můstky."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39906,14 +39905,19 @@ msgid "Show as logarithmic scale"
 msgstr "Zobrazit v logaritmickém měřítku"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Skrýt podpory"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
-"Zapnuto: podíl šířky každé čáry, pod kterým není žádný materiál. Stěny přesahující o více než celou šířku zobrazují maximální podíl.\n"
-"Vypnuto: úhel. Vnější stěny zobrazují úhel své plochy, vnitřní stěny úhel své vlastní vnější hrany. Vyplnění mezery, výplň a můstky zobrazují ekvivalentní úhel, který při úplné ztrátě podpory skočí na 90°."
+"Zapnuto: podíl šířky každé čáry, pod kterým není žádný materiál. U stěn přesahujících o více než celou šířku čáry se zobrazí maximální podíl.\n"
+"Vypnuto: úhel. U vnějších stěn se zobrazuje úhel jejich plochy, u vnitřních stěn úhel jejich vlastní vnější hrany. U vnějších můstků se zobrazuje ekvivalentní úhel, který při úplné ztrátě podpory skočí na 90°."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

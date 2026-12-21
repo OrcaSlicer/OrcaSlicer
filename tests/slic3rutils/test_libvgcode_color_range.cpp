@@ -155,6 +155,32 @@ TEST_CASE("The overhang view greys lines without data and keeps the travel colou
     CHECK(viewer.get_vertex_color(travel) == travel_color);
 }
 
+TEST_CASE("Hide supports only filters the Overhang view", "[Libvgcode][Overhang][Regression]")
+{
+    using Role = libvgcode::EGCodeExtrusionRole;
+    using View = libvgcode::EViewType;
+    libvgcode::Viewer viewer;
+    viewer.set_view_type(View::Overhang);
+    CHECK_FALSE(viewer.hides_overhang_supports());
+    CHECK(viewer.is_extrusion_role_visible(Role::SupportMaterial));
+    CHECK(viewer.is_extrusion_role_visible(Role::SupportMaterialInterface));
+    viewer.set_hide_overhang_supports(true);
+    CHECK_FALSE(viewer.is_extrusion_role_visible(Role::SupportMaterial));
+    CHECK_FALSE(viewer.is_extrusion_role_visible(Role::SupportMaterialInterface));
+    CHECK_FALSE(viewer.is_extrusion_role_visible(Role::SupportTransition));
+    CHECK(viewer.is_extrusion_role_visible(Role::Skirt));
+    CHECK(viewer.is_extrusion_role_visible(Role::Perimeter));
+    viewer.set_view_type(View::FeatureType);
+    CHECK(viewer.is_extrusion_role_visible(Role::SupportMaterial));
+    CHECK(viewer.is_extrusion_role_visible(Role::SupportMaterialInterface));
+    viewer.toggle_extrusion_role_visibility(Role::SupportMaterialInterface);
+    viewer.set_view_type(View::Overhang);
+    CHECK_FALSE(viewer.is_extrusion_role_visible(Role::SupportMaterial));
+    viewer.set_hide_overhang_supports(false);
+    CHECK(viewer.is_extrusion_role_visible(Role::SupportMaterial));
+    CHECK_FALSE(viewer.is_extrusion_role_visible(Role::SupportMaterialInterface));
+}
+
 // One toggle sets the scale of both overhang units and one palette colours both, so switching units keeps what the
 // legend shows. Layer Time's ranges keep their own types.
 TEST_CASE("The overhang scale and palette apply to both units", "[Libvgcode][Overhang][Regression]")

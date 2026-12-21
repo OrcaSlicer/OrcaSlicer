@@ -1374,7 +1374,7 @@ void ViewerImpl::update_enabled_entities()
                 continue;
         }
         else if (v.is_extrusion()) {
-            if (!m_settings.extrusion_roles_visibility[size_t(v.role)])
+            if (!m_settings.role_visible(v.role))
                 continue;
         }
         else
@@ -1613,8 +1613,26 @@ void ViewerImpl::set_tone(float exposure, float saturation)
 
 void ViewerImpl::set_view_type(EViewType type)
 {
+    const bool visibility_changed = m_settings.hide_overhang_supports &&
+        ((type == EViewType::Overhang) != (m_settings.view_type == EViewType::Overhang));
     m_settings.view_type = type;
+    if (visibility_changed) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+    }
     m_settings.update_colors = true;
+}
+
+void ViewerImpl::set_hide_overhang_supports(bool value)
+{
+    if (m_settings.hide_overhang_supports == value)
+        return;
+    m_settings.hide_overhang_supports = value;
+    if (m_settings.view_type == EViewType::Overhang) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+        m_settings.update_colors = true;
+    }
 }
 
 // Orca: Changing overhang units only recolors existing vertices; metadata and geometry stay unchanged.
@@ -1796,7 +1814,7 @@ void ViewerImpl::toggle_option_visibility(EOptionType type)
 
 bool ViewerImpl::is_extrusion_role_visible(EGCodeExtrusionRole role) const
 {
-    return m_settings.extrusion_roles_visibility[size_t(role)];
+    return m_settings.role_visible(role);
 }
 
 void ViewerImpl::toggle_extrusion_role_visibility(EGCodeExtrusionRole role)
@@ -2186,7 +2204,7 @@ static bool is_visible(const PathVertex& v, const Settings& settings)
     try
     {
         return (option_type == EOptionType::COUNT) ?
-            (v.type == EMoveType::Extrude) ? settings.extrusion_roles_visibility[size_t(v.role)] : false :
+            (v.type == EMoveType::Extrude) ? settings.role_visible(v.role) : false :
             settings.options_visibility[size_t(option_type)];
     }
     catch (...)

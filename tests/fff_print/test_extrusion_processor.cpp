@@ -1329,7 +1329,7 @@ TEST_CASE("Infill cross-sections are measured again a hair behind only where rou
     }
 }
 
-TEST_CASE("Sparse infill exports unsupported gaps inside unchanged model outlines without changing commands",
+TEST_CASE("Sparse infill stays unmeasured even over unsupported gaps",
           "[ExtrusionProcessor][Overhang][Regression]")
 {
     const double shift = GENERATE(0.0, 0.2, 1.0);
@@ -1364,7 +1364,9 @@ TEST_CASE("Sparse infill exports unsupported gaps inside unchanged model outline
         };
         ExtrusionPath base(erInternalInfill, width * 0.2, width, 0.2f);
         base.polyline.points = {Point3::new_scale(-2, 0, 0), Point3::new_scale(2, 0, 0)};
-        set_fill(*lower, base);
+        // Leave no walls elsewhere that could legitimately emit an overhang tag.
+        for (Layer *layer : object->layers())
+            set_fill(*layer, base);
         ExtrusionPath path = base;
         path.polyline.points = {Point3::new_scale(-1, shift, 0), Point3::new_scale(1, shift, 0)};
         set_fill(*upper, path);
@@ -1379,22 +1381,27 @@ TEST_CASE("Sparse infill exports unsupported gaps inside unchanged model outline
             continue;
         }
         CHECK(commands == baseline);
+        CHECK(exported.find("OVERHANG:") == std::string::npos);
+        CHECK(exported.find("OVERHANG_LINE") == std::string::npos);
+        CHECK(exported.find("OVERHANG_Z_DISTANCE") == std::string::npos);
+        CHECK_FALSE(result.has_overhang_metadata);
         size_t measured = 0;
         for (const auto &move : result.moves) {
             if (move.type != EMoveType::Extrude || move.extrusion_role != erInternalInfill ||
                 std::abs(move.position.z() - upper->print_z) > 1e-4)
                 continue;
-            CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(std::min(100.0, 100.0 * shift / width), 0.1));
+            CHECK(move.overhang_percentage == GCodeProcessor::NO_OVERHANG_PERCENTAGE);
+            CHECK(move.overhang_profile_id == 0);
             ++measured;
         }
         REQUIRE(measured > 0);
     }
 }
 
-TEST_CASE("Infill overhang coloring stays local to unsupported ends and interior gaps",
+TEST_CASE("External bridge overhang coloring stays local to unsupported ends and interior gaps",
           "[ExtrusionProcessor][Overhang][Regression]")
 {
-    const ExtrusionRole role = GENERATE(erSolidInfill, erInternalInfill, erInternalBridgeInfill, erBridgeInfill);
+    const ExtrusionRole role = erBridgeInfill;
     const bool interior = GENERATE(false, true);
     const bool reverse = GENERATE(false, true);
     constexpr float width = 0.4f;
@@ -1553,9 +1560,7 @@ TEST_CASE("Straight walls export local overhang profiles without changing comman
     }
 }
 
-// Orca: Infill combination prints one bead for a group of layers and leaves the layers under it void. Grid lines
-// repeat at the same place, so each combined bead rests on the one printed for the group below.
-TEST_CASE("Combined infill is measured against the infill it rests on", "[ExtrusionProcessor][Overhang][Regression]")
+TEST_CASE("Combined infill has no overhang metadata even above a raft", "[ExtrusionProcessor][Overhang][Regression]")
 {
     // Over a raft without bottom shells, the lowest bead combines the first two object layers and rests on the raft.
     const bool raft = GENERATE(false, true);
@@ -1581,21 +1586,14 @@ TEST_CASE("Combined infill is measured against the infill it rests on", "[Extrus
         }
         CHECK(commands == baseline);
         double combined_length = 0.0;
-        double supported_length = 0.0;
         result.for_each_preview_move([&](const auto &prev, const auto &curr, bool) {
             if (curr.type != EMoveType::Extrude || curr.extrusion_role != erInternalInfill || curr.height < 0.3f)
                 return;
-            // A bead on the raft has no object layer under it, so no spacing either.
-            if (!raft || curr.overhang_z_distance > EPSILON)
-                CHECK_THAT(curr.overhang_z_distance, Catch::Matchers::WithinAbs(0.4, 1e-3));
-            const double length = (curr.position - prev.position).norm();
-            combined_length += length;
-            if (curr.overhang_percentage < 50.0f)
-                supported_length += length;
+            CHECK(curr.overhang_percentage == GCodeProcessor::NO_OVERHANG_PERCENTAGE);
+            CHECK(curr.overhang_profile_id == 0);
+            combined_length += (curr.position - prev.position).norm();
         });
         REQUIRE(combined_length > 0.0);
-        // The layer directly below the bead is void; measured against it, nearly all of it would read unsupported.
-        CHECK(supported_length > 0.8 * combined_length);
     }
 }
 
@@ -1610,7 +1608,13 @@ TEST_CASE("Precomputed infill footprints match the footprint built on demand", "
     print.process();
     const PrintObject *object = print.objects().front();
     REQUIRE(object->layer_count() >= 3);
-    const Layer *layer = object->get_layer(2);
+    Layer *layer = print.get_object(0)->get_layer(2);
+    CHECK_FALSE(precompute_overhang_layer(object, *layer, false, true).lower_infill_footprint);
+    ExtrusionPath bridge(erBridgeInfill, 0.08, 0.4f, 0.2f);
+    bridge.polyline.points = {Point3::new_scale(-2, 0, 0), Point3::new_scale(2, 0, 0)};
+    ExtrusionEntityCollection island;
+    island.append(bridge);
+    layer->get_region(0)->fills.append(std::move(island));
     CHECK_FALSE(precompute_overhang_layer(object, *layer).lower_infill_footprint);
     PrecomputedOverhangLayer precomputed = precompute_overhang_layer(object, *layer, false, true);
     const auto footprint = precomputed.lower_infill_footprint;
@@ -1751,11 +1755,12 @@ TEST_CASE("Steep faces keep their angle into a concave corner", "[ExtrusionProce
     CHECK_THAT(profile.back(), Catch::Matchers::WithinAbs(100. * depth / width, 0.5));
 }
 
-TEST_CASE("Infill preview metadata preserves commands and excludes support paths",
+TEST_CASE("Only external bridges get overhang data among fills and supports",
           "[ExtrusionProcessor][Overhang][Support][Regression]")
 {
     const auto [role, support, tree] = GENERATE(table<ExtrusionRole, bool, bool>({
         {erInternalInfill, false, false}, {erSolidInfill, false, false}, {erTopSolidInfill, false, false},
+        {erBridgeInfill, false, false}, {erInternalBridgeInfill, false, false},
         {erBottomSurface, false, false}, {erGapFill, false, false}, {erIroning, false, false},
         {erSupportMaterial, true, false}, {erSupportMaterialInterface, true, false},
         {erSupportTransition, true, false}, {erIroning, true, false},
@@ -1764,7 +1769,7 @@ TEST_CASE("Infill preview metadata preserves commands and excludes support paths
     }));
     const bool slowdown = GENERATE(false, true);
     CAPTURE(role, support, tree, slowdown);
-    const bool has_metadata = !support && role != erIroning;
+    const bool has_metadata = role == erBridgeInfill;
     constexpr float width = 0.4f;
     std::vector<std::string> baseline_commands;
     GCodeProcessorResult baseline_result;
@@ -1788,8 +1793,7 @@ TEST_CASE("Infill preview metadata preserves commands and excludes support paths
         REQUIRE(object->layer_count() > 1);
         Layer *lower = object->get_layer(0);
         Layer *upper = object->get_layer(1);
-        // Model infill keeps the half-width reading. Support roles, including support ironing,
-        // stay at zero even above an unsupported path and after model metadata has been emitted.
+        // Only the external bridge should report the half-width offset.
         const BoundingBox bounds = get_extents(lower->lslices);
         const double x = unscale<double>(bounds.min.x()) + 1.0;
         const double y = unscale<double>(bounds.max.y());
@@ -3847,7 +3851,7 @@ TEST_CASE("Precomputed overhang data has the curled-line tree exactly when a reg
     CHECK_FALSE(precomputed.front().lower_infill_footprint);
     const std::vector<PrecomputedOverhangLayer> with_metadata = precompute_overhang_layers({layer}, false, true);
     REQUIRE(with_metadata.size() == 1);
-    CHECK(with_metadata.front().lower_infill_footprint);
+    CHECK_FALSE(with_metadata.front().lower_infill_footprint);
 }
 
 // Orca: Overhang metadata adds the outlines it reads to the precomputed data of every layer. The speed and fan
@@ -3869,7 +3873,7 @@ TEST_CASE("Overhang metadata adds its outlines to precomputed data without chang
     REQUIRE(with.size() == 1);
     CHECK(with.front().lower_boundaries);
     CHECK(with.front().boundaries);
-    CHECK(with.front().lower_infill_footprint);
+    CHECK_FALSE(with.front().lower_infill_footprint);
     if (!overhang_speed) {
         CHECK_FALSE(with.front().lower_curled_lines);
         CHECK(with.front().distances.empty());

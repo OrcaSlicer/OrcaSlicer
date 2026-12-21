@@ -40338,8 +40338,8 @@ msgid "Overhang metadata"
 msgstr "Siêu dữ liệu phần nhô"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Ghi dữ liệu phần nhô vào G-code để chế độ xem trước có thể hiển thị chế độ xem Phần nhô. Các lệnh máy in không thay đổi, nhưng quá trình slice lâu hơn và tệp G-code có thể lớn hơn gấp đôi."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Chỉ ghi dữ liệu phần nhô của thành và cầu bên ngoài vào G-code. Thao tác này bật chế độ xem Phần nhô trong tab Xem trước. Các lệnh máy in không thay đổi, nhưng quá trình slice có thể lâu hơn và tệp G-code có thể lớn hơn."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -40374,8 +40374,8 @@ msgid "Overhang (°)"
 msgstr "Phần nhô (°)"
 
 # AI Translated
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "Support, viền, brim, wipe tower và ủi không có dữ liệu phần nhô."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Chỉ thành và cầu bên ngoài có dữ liệu phần nhô."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -40388,14 +40388,19 @@ msgid "Show as logarithmic scale"
 msgstr "Hiển thị theo thang logarit"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ẩn support"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Bật: tỷ lệ chiều rộng của mỗi đường không có vật liệu bên dưới. Các thành vươn ra quá một chiều rộng đường sẽ hiển thị tỷ lệ tối đa.\n"
-"Tắt: góc. Thành ngoài hiển thị góc của bề mặt, thành trong hiển thị góc của cạnh ngoài riêng. Lấp khe, infill và cầu hiển thị góc tương đương, nhảy lên 90° khi hoàn toàn không có vật liệu đỡ bên dưới."
+"Tắt: góc. Thành ngoài hiển thị góc của bề mặt, thành trong hiển thị góc của cạnh ngoài riêng. Cầu bên ngoài hiển thị góc tương đương, nhảy lên 90° khi hoàn toàn không có vật liệu đỡ bên dưới."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

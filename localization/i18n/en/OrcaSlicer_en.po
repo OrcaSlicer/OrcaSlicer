@@ -32911,7 +32911,7 @@ msgstr ""
 msgid "Overhang metadata"
 msgstr ""
 
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
 msgstr ""
 
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -32941,7 +32941,7 @@ msgstr ""
 msgid "Overhang (°)"
 msgstr ""
 
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
+msgid "Only walls and external bridges have overhang data."
 msgstr ""
 
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -32952,11 +32952,15 @@ msgstr ""
 msgid "Show as logarithmic scale"
 msgstr ""
 
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr ""
+
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

@@ -39577,8 +39577,8 @@ msgid "Overhang metadata"
 msgstr "Túlnyúlási metaadatok"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Túlnyúlási adatokat ír a G-code-ba, hogy az előnézetben megjelenhessen a Túlnyúlás nézet. A nyomtatóparancsok változatlanok maradnak, de a szeletelés tovább tart, és a G-code mérete több mint kétszeresére nőhet."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Csak a falak és a külső áthidalások túlnyúlási adatait írja a G-code-ba. Ezzel elérhetővé válik a Túlnyúlás nézet az előnézetben. A nyomtatóparancsok változatlanok maradnak, de a szeletelés tovább tarthat, és a G-code mérete megnőhet."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -39614,8 +39614,8 @@ msgid "Overhang (°)"
 msgstr "Túlnyúlás (°)"
 
 # AI Translated
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "A támaszokhoz, a szoknyához, a peremhez, a törlőtoronyhoz és a vasaláshoz nem tartoznak túlnyúlási adatok."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Csak a falakhoz és a külső áthidalásokhoz tartoznak túlnyúlási adatok."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39628,14 +39628,19 @@ msgid "Show as logarithmic scale"
 msgstr "Megjelenítés logaritmikus skálán"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Támaszok elrejtése"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Be: az egyes vonalak szélességének azon része, amely alatt nincs anyag. Az egy teljes vonalszélességnél jobban túlnyúló falak a maximális arányt mutatják.\n"
-"Ki: szög. A külső falak a felületük szögét, a belső falak a saját külső élük szögét mutatják. A hézagok kitöltése, a kitöltés és az áthidalások egyenértékű szöget mutatnak, amely 90°-ra ugrik, amint teljesen alátámasztatlanná válnak."
+"Ki: szög. A külső falak a felületük szögét, a belső falak a saját külső élük szögét mutatják. A külső áthidalások egyenértékű szöget mutatnak, amely 90°-ra ugrik, amint teljesen alátámasztatlanná válnak."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

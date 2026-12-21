@@ -41594,8 +41594,8 @@ msgid "Overhang metadata"
 msgstr "Overhangmetadata"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Schrijft overhanggegevens naar de G-code zodat de overhangweergave beschikbaar is in de voorvertoning. De printeropdrachten blijven ongewijzigd, maar het slicen duurt langer en de G-code kan meer dan twee keer zo groot worden."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Schrijft alleen overhanggegevens voor wanden en externe bruggen naar de G-code. Hierdoor is de overhangweergave beschikbaar in de voorvertoning. De printeropdrachten blijven ongewijzigd, maar het slicen kan langer duren en de G-code kan groter worden."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -41631,9 +41631,8 @@ msgid "Overhang (°)"
 msgstr "Overhang (°)"
 
 # AI Translated
-# Needs human review: The glossary lists two tower terms; verify this wording in the Overhang preview tooltip.
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "Ondersteuning, skirt, rand, het afveegblok en strijken hebben geen overhanggegevens."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Alleen wanden en externe bruggen hebben overhanggegevens."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -41646,14 +41645,19 @@ msgid "Show as logarithmic scale"
 msgstr "Weergeven op logaritmische schaal"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ondersteuning verbergen"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Aan: het deel van de breedte van elke lijn waar geen materiaal onder zit. Voor wanden die meer dan een volledige lijnbreedte uitsteken, wordt het maximale aandeel weergegeven.\n"
-"Uit: een hoek. De buitenste wanden geven de hoek van hun oppervlak weer, de binnenste wanden de hoek van hun eigen buitenrand. Gatvulling, vulling en bruggen geven een equivalente hoek weer, die 90° wordt zodra er helemaal geen materiaal meer onder zit."
+"Uit: een hoek. De buitenste wanden geven de hoek van hun oppervlak weer, de binnenste wanden de hoek van hun eigen buitenrand. Externe bruggen geven een equivalente hoek weer, die 90° wordt zodra er helemaal geen materiaal meer onder zit."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

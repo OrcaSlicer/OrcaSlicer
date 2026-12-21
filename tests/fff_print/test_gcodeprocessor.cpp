@@ -1662,10 +1662,10 @@ TEST_CASE("Line overhang profiles color local spans while preserving processor m
         return ";" + GCodeProcessor::reserved_tag(type, bbl) + value + "\n";
     };
     const std::string setup = "G90\nM83\nT0\nG1 X0 Y0 Z0.2 F600\n" +
-        tag(GCodeProcessor::ETags::Role, ExtrusionEntity::role_to_string(erSolidInfill)) +
+        tag(GCodeProcessor::ETags::Role, ExtrusionEntity::role_to_string(erBridgeInfill)) +
         tag(GCodeProcessor::ETags::Height, "0.2") + tag(GCodeProcessor::ETags::Width, "0.4") +
         tag(GCodeProcessor::ETags::Overhang, "100");
-    const std::string line = "G1 X8 Y4 Z0.6 E1 F3600 ; solid infill\n";
+    const std::string line = "G1 X8 Y4 Z0.6 E1 F3600 ; external bridge\n";
     GCodeProcessor baseline;
     baseline.set_machine(Machine::from_bambu_flag(bbl));
     baseline.apply_config(FullPrintConfig());
@@ -2111,22 +2111,23 @@ TEST_CASE("Overhang angles use slice spacing rather than extrusion height", "[GC
     check_angle(0.0f, legacy_angle);
 }
 
-// Model infill consumes preview metadata; support and auxiliary roles have none and reset it.
-TEST_CASE("Overhang metadata follows model infill roles and excludes supports", "[GCodeProcessor][Overhang][Regression]")
+TEST_CASE("Only walls and external bridges consume overhang tags, even in older files", "[GCodeProcessor][Overhang][Regression]")
 {
     struct Case {
         ExtrusionRole role;
         float expected_percentage;
     };
-    const std::array<Case, 17> cases{{
+    const std::array<Case, 19> cases{{
+        {erPerimeter, 42.0f},
+        {erOverhangPerimeter, 42.0f},
         {erExternalPerimeter, 42.0f},
         {erBridgeInfill, 42.0f},
-        {erInternalBridgeInfill, 42.0f},
-        {erInternalInfill, 42.0f},
-        {erSolidInfill, 42.0f},
-        {erTopSolidInfill, 42.0f},
-        {erBottomSurface, 42.0f},
-        {erGapFill, 42.0f},
+        {erInternalBridgeInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erInternalInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erSolidInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erTopSolidInfill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erBottomSurface, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
+        {erGapFill, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erIroning, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erSupportMaterial, GCodeProcessor::NO_OVERHANG_PERCENTAGE},
         {erSupportMaterialInterface, GCodeProcessor::NO_OVERHANG_PERCENTAGE},

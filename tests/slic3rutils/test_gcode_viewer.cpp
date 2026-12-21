@@ -69,8 +69,8 @@ TEST_CASE("Overhang angles convert walls continuously and saturate bridges", "[G
     };
     constexpr float degrees = 57.29577951308232f;
     const std::array<Case, 10> cases{{
-        {"fully unsupported infill without dimensions", EGCodeExtrusionRole::SolidInfill, 100.0f, 0.0f, 0.0f, 0.0f, 90.0f},
-        {"infill above a full bead", EGCodeExtrusionRole::BridgeInfill, 120.0f, 0.4f, 0.2f, 0.2f, 90.0f},
+        {"fully unsupported bridge without dimensions", EGCodeExtrusionRole::BridgeInfill, 100.0f, 0.0f, 0.0f, 0.0f, 90.0f},
+        {"bridge above a full bead", EGCodeExtrusionRole::BridgeInfill, 120.0f, 0.4f, 0.2f, 0.2f, 90.0f},
         {"fully supported", EGCodeExtrusionRole::ExternalPerimeter, 0.0f, 0.4f, 0.2f, 0.2f, 0.0f},
         {"percentage below the supported range", EGCodeExtrusionRole::Perimeter, -10.0f, 0.4f, 0.2f, 0.2f, 0.0f},
         {"missing width", EGCodeExtrusionRole::ExternalPerimeter, 50.0f, 0.0f, 0.2f, 0.2f, 0.0f},
@@ -255,7 +255,7 @@ TEST_CASE("The overhang view value follows the selected unit and is absent witho
         // the share stops at a full bead, a wall's angle goes on: atan(150 / 50)
         {"wall past a full bead", EGCodeExtrusionRole::ExternalPerimeter, 150.0f, 100.0f, std::atan(3.0f) * degrees},
         // atan(50 / 50)
-        {"half-supported infill", EGCodeExtrusionRole::InternalInfill, 50.0f, 50.0f, 45.0f},
+        {"half-supported bridge", EGCodeExtrusionRole::BridgeInfill, 50.0f, 50.0f, 45.0f},
     }};
     for (const Case &test : cases) {
         DYNAMIC_SECTION(test.name) {

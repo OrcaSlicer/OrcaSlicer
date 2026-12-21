@@ -8092,7 +8092,7 @@ void GCodeProcessor::store_move_vertex(EMoveType type, EMovePathType path_type, 
         // Orca: Snapshot the active percentage on every move so libvgcode can split color spans.
         measures_overhang(m_extrusion_role) ? m_overhang_percentage : NO_OVERHANG_PERCENTAGE,
         // Orca: Preserve the reference-plane spacing through move buffering and arc discretization.
-        m_overhang_z_distance
+        measures_overhang(m_extrusion_role) ? m_overhang_z_distance : 0.0f
     });
 
     if (type == EMoveType::Seam) {

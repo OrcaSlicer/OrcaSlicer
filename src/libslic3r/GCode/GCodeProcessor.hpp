@@ -777,11 +777,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         static constexpr float MAX_OVERHANG_PERCENTAGE = Slic3r::MAX_OVERHANG_PERCENTAGE;
         // The percentage of a move whose role the overhang metadata does not measure; the preview shows N/A.
         static constexpr float NO_OVERHANG_PERCENTAGE = -1.0f;
-        // Roles the overhang metadata measures: walls, gap fill and infill. Supports, skirt, brim, the wipe tower,
-        // custom extrusions and ironing, whose role support ironing shares, carry none.
+        // Use the same role filter for export and preview, including older files with infill metadata.
         static bool measures_overhang(ExtrusionRole role)
         {
-            return is_perimeter(role) || role == erGapFill || (is_infill(role) && role != erIroning);
+            return is_perimeter(role) || role == erBridgeInfill;
         }
         // Whether one of the semicolon-separated fields of an inline comment (the text after its first ';') is the
         // inline marker `tag` (OVERHANG_LINE_APPLY or OVERHANG_ARC_APPLY), in either tag dialect.

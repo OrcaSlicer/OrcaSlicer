@@ -38958,8 +38958,8 @@ msgid "Overhang metadata"
 msgstr "Метаданные нависаний"
 
 # AI Translated
-msgid "Write overhang data into the G-code so the preview can show the Overhang view. Printer commands are unchanged, but slicing takes longer and the G-code can be more than twice as large."
-msgstr "Записывает данные о нависаниях в G-code, чтобы в режиме просмотра нарезки был доступен вид «Нависание». Команды принтера не меняются, но нарезка занимает больше времени, а размер G-code может увеличиться более чем вдвое."
+msgid "Write overhang data to the G-code for walls and external bridges only. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Записывает в G-code данные о нависаниях только для периметров и внешних мостов. При этом в режиме просмотра нарезки становится доступен вид «Нависание». Команды принтера не меняются, но нарезка может занять больше времени, а размер G-code может увеличиться."
 
 # AI Translated
 #. TRN G-code preview, next to the position marker: the share of the line's width that has
@@ -38995,8 +38995,8 @@ msgid "Overhang (°)"
 msgstr "Нависание (°)"
 
 # AI Translated
-msgid "Supports, skirt, brim, the wipe tower and ironing have no overhang data."
-msgstr "Для поддержек, юбки, каймы, черновой башни и разглаживания данные о нависаниях отсутствуют."
+msgid "Only walls and external bridges have overhang data."
+msgstr "Данные о нависаниях доступны только для периметров и внешних мостов."
 
 # AI Translated
 #. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
@@ -39009,14 +39009,19 @@ msgid "Show as logarithmic scale"
 msgstr "Показывать в логарифмической шкале"
 
 # AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Скрыть поддержки"
+
+# AI Translated
 #. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
 #. shows angles.
 msgid ""
 "On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
-"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Gap fill, infill and bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. External bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
 msgstr ""
 "Включено: доля ширины каждой линии, под которой нет материала. Если вылет периметра превышает всю ширину линии, отображается полная доля.\n"
-"Выключено: угол. Для внешних периметров отображается угол их поверхности, для внутренних периметров — угол их собственного внешнего края. Для заполнения щели, заполнения и мостов отображается эквивалентный угол, скачком достигающий 90°, когда под ними полностью отсутствует опора."
+"Выключено: угол. Для внешних периметров отображается угол их поверхности, для внутренних периметров — угол их собственного внешнего края. Для внешних мостов отображается эквивалентный угол, скачком достигающий 90°, когда под ними полностью отсутствует опора."
 
 # AI Translated
 #. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.

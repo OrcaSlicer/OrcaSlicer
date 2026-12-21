@@ -5681,11 +5681,11 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         // Orca: Lines the G-code does not measure keep their own color.
         append_item(EItemType::Rect, libvgcode::convert(libvgcode::NO_OVERHANG_COLOR), { { _u8L("N/A"), 0 } });
         if (ImGui::IsItemHovered())
-            imgui.tooltip(_u8L("Supports, skirt, brim, the wipe tower and ironing have no overhang data."), ImGui::GetFontSize() * 20.0f);
+            imgui.tooltip(_u8L("Only walls and external bridges have overhang data."), ImGui::GetFontSize() * 20.0f);
         ImGui::Spacing();
         ImGui::Dummy({ window_padding, window_padding });
         ImGui::SameLine();
-        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Show as percentage"), _u8L("Show as logarithmic scale") } },
+        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Show as percentage"), _u8L("Show as logarithmic scale"), _u8L("Hide supports") } },
             { _u8L("Display"), { "" } } }, icon_size);
         append_headers({ { _u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1] } });
         const bool percentage = m_viewer.is_overhang_percentage();
@@ -5711,7 +5711,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             imgui.tooltip(_u8L("On: the share of each line's width that has no material below it. Walls that reach "
                                "further than a full width show the full share.\n"
                                "Off: an angle. Outer walls show the angle of their face, inner walls the angle of "
-                               "their own outer edge. Gap fill, infill and bridges show an equivalent angle, which "
+                               "their own outer edge. External bridges show an equivalent angle, which "
                                "jumps to 90° once they are fully unsupported."),
                 ImGui::GetFontSize() * 20.0f);
         // Orca: Reuse the legend's option row and refresh immediately without modifying G-code or reslicing.
@@ -5728,6 +5728,15 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             imgui.tooltip(_u8L("Spreads the colors over small values, so slight overhangs stand out, while steep ones "
                                "share the last colors."),
                 ImGui::GetFontSize() * 20.0f);
+        const bool hide_supports = m_viewer.hides_overhang_supports();
+        // TRN Overhang preview only. Hides both supports and support interfaces.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Hide supports"), offsets[0] } },
+            true, predictable_icon_pos, hide_supports, [this, &imgui, hide_supports]() {
+                m_viewer.set_hide_overhang_supports(!hide_supports);
+                update_moves_slider();
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
         ImGui::PopStyleVar(1);
         break;
     }

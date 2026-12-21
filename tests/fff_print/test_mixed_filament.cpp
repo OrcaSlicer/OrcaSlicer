@@ -140,7 +140,7 @@ TEST_CASE("Sub-layer splitting emits the scaled sub-heights into G-code", "[Mixe
     CHECK(gc.find(";HEIGHT:0.08") != std::string::npos);
 }
 
-TEST_CASE("Repeated mixed infill rests on the first component", "[MixedFilament][Overhang][Regression]")
+TEST_CASE("All mixed infill passes are excluded from overhang metadata", "[MixedFilament][Overhang][Regression]")
 {
     DynamicPrintConfig config = mixed_config(true);
     config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"},
@@ -153,21 +153,18 @@ TEST_CASE("Repeated mixed infill rests on the first component", "[MixedFilament]
     ScopedTemporaryFile file(".gcode");
     GCodeProcessorResult result;
     print.export_gcode(file.string(), &result);
-    bool first_over_gap = false;
+    bool first_pass = false;
     bool repeated = false;
     for (const auto &move : result.moves) {
         if (move.type != EMoveType::Extrude || move.extrusion_role != erInternalInfill || move.internal_only)
             continue;
-        if (move.height > 0.1f)
-            first_over_gap |= move.overhang_percentage > 50.f;
-        else {
-            repeated = true;
-            CHECK(move.overhang_percentage == 0.f);
-            CHECK(move.overhang_profile_id == 0);
-            CHECK(move.overhang_z_distance == 0.f);
-        }
+        first_pass |= move.height > 0.1f;
+        repeated |= move.height <= 0.1f;
+        CHECK(move.overhang_percentage == GCodeProcessor::NO_OVERHANG_PERCENTAGE);
+        CHECK(move.overhang_profile_id == 0);
+        CHECK(move.overhang_z_distance == 0.f);
     }
-    CHECK(first_over_gap);
+    CHECK(first_pass);
     CHECK(repeated);
 }
 

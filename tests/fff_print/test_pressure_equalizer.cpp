@@ -82,14 +82,14 @@ double split_line_slope(bool slow_after) { return slow_after ? 20. : 1.; }
 std::string split_line_layer(bool slow_after, const std::string &metadata, bool bbl_tags = false)
 {
     const std::string marker = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang_Line_Apply, bbl_tags);
-    std::string layer = ";_EXTRUSION_ROLE:" + std::to_string(int(erSolidInfill)) + "\n"
+    std::string layer = ";_EXTRUSION_ROLE:" + std::to_string(int(erPerimeter)) + "\n"
         "G1 X0 Y0 F6000\n"
         "G1 E1 F2400\n"
         "G1 F600;_EXTRUDE_SET_SPEED\n"
         "G1 X10 Y0 E0.4\n"
         ";_EXTRUDE_END\n" + metadata +
         "G1 F6000;_EXTRUDE_SET_SPEED\n" +
-        std::string(slow_after ? "G1 X70 Y0 E2.4" : "G1 X40 Y0 E1.2") + " ; solid infill" + marker + "\n"
+        std::string(slow_after ? "G1 X70 Y0 E2.4" : "G1 X40 Y0 E1.2") + " ; inner wall" + marker + "\n"
         ";_EXTRUDE_END\n";
     if (slow_after)
         layer += "G1 F600;_EXTRUDE_SET_SPEED\n"
@@ -264,7 +264,7 @@ TEST_CASE("Overhang chunks stay in front of the first piece of the line they des
     processor.set_machine(Machine::from_bambu_flag(bbl_printer));
     processor.apply_config(FullPrintConfig());
     processor.initialize_result_moves();
-    processor.process_buffer("G90\nM83\nT0\n" + tag_line(ETags::Role, ExtrusionEntity::role_to_string(erSolidInfill), bbl_printer) +
+    processor.process_buffer("G90\nM83\nT0\n" + tag_line(ETags::Role, ExtrusionEntity::role_to_string(erPerimeter), bbl_printer) +
                              "G1 Z0.2 F600\n" + output);
     processor.finalize(false);
     const GCodeProcessorResult &result = processor.get_result();

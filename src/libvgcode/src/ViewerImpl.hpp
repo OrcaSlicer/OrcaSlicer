@@ -109,6 +109,8 @@ public:
     void set_overhang_percentage(bool value);
     bool is_overhang_logarithmic() const { return m_settings.overhang_logarithmic; }
     void set_overhang_logarithmic(bool value);
+    bool hides_overhang_supports() const { return m_settings.hide_overhang_supports; }
+    void set_hide_overhang_supports(bool value);
 
     ETimeMode get_time_mode() const { return m_settings.time_mode; }
     void set_time_mode(ETimeMode mode);
