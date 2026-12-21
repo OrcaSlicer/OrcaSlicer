@@ -334,6 +334,7 @@ bool Bed3D::set_shape(const Pointfs& printable_area, const double printable_heig
     m_model_filename = model_filename;
     //BBS add default bed
     m_triangles.reset();
+    m_surface.reset();
     if (with_reset) {
         //m_texture.reset();
         m_model.reset();
@@ -385,8 +386,11 @@ void Bed3D::on_change_color_mode(bool is_dark)
     m_is_dark = is_dark;
 }
 
-void Bed3D::render(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, float scale_factor, bool show_axes)
+void Bed3D::render(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, float scale_factor, bool show_axes,
+    bool textured, const std::optional<Vec3d>& static_light_dir)
 {
+    m_textured         = textured;
+    m_static_light_dir = static_light_dir;
     render_internal(canvas, view_matrix, projection_matrix, bottom, scale_factor, show_axes);
 }
 
@@ -711,33 +715,95 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
         const Camera &     camera      = wxGetApp().plater()->get_camera();
         const Transform3d &view_matrix = camera.get_view_matrix();
         const Transform3d &projection_matrix = camera.get_projection_matrix();
-        GLShaderProgram* shader = wxGetApp().get_shader("hotbed");
+        // ORCA: realistic view draws the bed as a textured build sheet. OpenGL ES has no such shader.
+        GLShaderProgram* shader = m_textured ? wxGetApp().get_shader("printbed_surface") : nullptr;
+        const bool       sheet  = shader != nullptr;
+        if (!sheet)
+            shader = wxGetApp().get_shader("hotbed");
         if (shader != nullptr) {
             shader->start_using();
-            shader->set_uniform("emission_factor", 0.0f);
             Transform3d model_matrix = Geometry::assemble_transform(m_model_offset);
             shader->set_uniform("volume_world_matrix",  model_matrix);
             shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
             shader->set_uniform("projection_matrix", projection_matrix);
-            const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
-            shader->set_uniform("view_normal_matrix", view_normal_matrix);
-            if (m_build_volume.get_extruder_area_count() > 0) {
-                const BuildVolume::BuildSharedVolume& shared_volume = m_build_volume.get_shared_volume();
-                std::array<float, 4>       xy_data       = shared_volume.data;
-                shader->set_uniform("print_volume.type", shared_volume.type);
-                shader->set_uniform("print_volume.xy_data", xy_data);
-                std::array<float, 2> zs = shared_volume.zs;
-                zs[0]                   = -1;
-                shader->set_uniform("print_volume.z_data", zs);
-            }
+            if (sheet)
+                set_surface_uniforms(*shader, view_matrix);
             else {
-                //use -1 ad a invalid type
-                shader->set_uniform("print_volume.type", -1);
+                shader->set_uniform("emission_factor", 0.0f);
+                const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
+                shader->set_uniform("view_normal_matrix", view_normal_matrix);
             }
+            set_print_volume_uniforms(*shader);
             m_model.render();
             shader->stop_using();
         }
     }
+}
+
+void Bed3D::set_print_volume_uniforms(GLShaderProgram& shader) const
+{
+    if (m_build_volume.get_extruder_area_count() > 0) {
+        const BuildVolume::BuildSharedVolume& shared_volume = m_build_volume.get_shared_volume();
+        std::array<float, 4>       xy_data       = shared_volume.data;
+        shader.set_uniform("print_volume.type", shared_volume.type);
+        shader.set_uniform("print_volume.xy_data", xy_data);
+        std::array<float, 2> zs = shared_volume.zs;
+        zs[0]                   = -1;
+        shader.set_uniform("print_volume.z_data", zs);
+    }
+    else {
+        //use -1 ad a invalid type
+        shader.set_uniform("print_volume.type", -1);
+    }
+}
+
+void Bed3D::set_surface_uniforms(GLShaderProgram& shader, const Transform3d& view_matrix) const
+{
+    shader.set_uniform("view_normal_matrix", Matrix3d(view_matrix.matrix().block<3, 3>(0, 0)));
+    shader.set_uniform("surface_origin", Vec2d(m_build_volume.bounding_volume2d().min));
+    shader.set_uniform("use_static_light", m_static_light_dir.has_value());
+    if (m_static_light_dir.has_value())
+        shader.set_uniform("static_light_dir", *m_static_light_dir);
+}
+
+bool Bed3D::render_surface(const Transform3d& view_matrix, const Transform3d& projection_matrix)
+{
+    GLShaderProgram* shader = wxGetApp().get_shader("printbed_surface");
+    if (shader == nullptr)
+        return false;
+    if (!m_surface.is_initialized()) {
+        // The polygon of the build volume is in world coordinates, with the position of the plate applied.
+        const std::vector<Vec2f> triangles = triangulate_expolygon_2f(ExPolygon(m_build_volume.polygon()), NORMALS_UP);
+        if (triangles.empty())
+            return false;
+        GLModel::Geometry init_data;
+        init_data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3N3 };
+        init_data.reserve_vertices(triangles.size());
+        init_data.reserve_indices(triangles.size());
+        const Vec3f up = Vec3f::UnitZ();
+        for (unsigned int i = 0; i < triangles.size(); ++i) {
+            init_data.add_vertex(Vec3f(triangles[i].x(), triangles[i].y(), GROUND_Z), up);
+            if (i % 3 == 2)
+                init_data.add_triangle(i - 2, i - 1, i);
+        }
+        m_surface.init_from(std::move(init_data));
+    }
+
+    shader->start_using();
+    shader->set_uniform("volume_world_matrix", Transform3d::Identity());
+    shader->set_uniform("view_model_matrix", view_matrix);
+    shader->set_uniform("projection_matrix", projection_matrix);
+    set_surface_uniforms(*shader, view_matrix);
+    set_print_volume_uniforms(*shader);
+
+    // As the flat bed it stands for, it writes no depth.
+    glsafe(::glDepthMask(GL_FALSE));
+    m_surface.set_color(m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR);
+    m_surface.render();
+    glsafe(::glDepthMask(GL_TRUE));
+
+    shader->stop_using();
+    return true;
 }
 
 void Bed3D::render_custom(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom)
@@ -812,6 +878,10 @@ void Bed3D::render_default(bool bottom, const Transform3d& view_matrix, const Tr
     // m_texture.reset();
 
     update_bed_triangles();
+
+    // ORCA: realistic view draws the bed as a textured build sheet.
+    if (m_textured && m_model.get_filename().empty() && !bottom && render_surface(view_matrix, projection_matrix))
+        return;
 
     GLShaderProgram* shader = wxGetApp().get_shader("flat");
     if (shader != nullptr) {
