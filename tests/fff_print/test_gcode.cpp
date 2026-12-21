@@ -1520,3 +1520,51 @@ TEST_CASE("An object's small support perimeter settings set the speed of its sup
     for (const double feed_rate : feed_rates)
         CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }
+
+TEST_CASE("A fully overhanging wall that is not straight prints at overhang_totally_speed", "[GCode]")
+{
+    const std::string totally_speed  = GENERATE("0", "7", "10%");
+    const bool        overhang_speed = GENERATE(false, true);
+    CAPTURE(totally_speed, overhang_speed);
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        { "layer_height", "0.2" },
+        { "initial_layer_print_height", "0.2" },
+        { "wall_loops", "2" },
+        { "detect_overhang_wall", "1" },
+        { "enable_overhang_speed", overhang_speed ? "1" : "0" },
+        { "overhang_4_4_speed", "12" },
+        { "overhang_totally_speed", totally_speed },
+        { "bridge_speed", "25" },
+        { "outer_wall_speed", "60" },
+        { "inner_wall_speed", "60" },
+        { "filament_max_volumetric_speed", "100" },
+        { "slow_down_for_layer_cooling", "0" },
+        { "wipe", "0" },
+        { "machine_start_gcode", "" },
+        { "machine_end_gcode", "" },
+    });
+    // A 10 x 10 mm plate on a 2 x 2 mm pillar: the walls of the plate's first layer are square loops in mid air,
+    // overhang walls that are not straight lines.
+    TriangleMesh mesh  = make_cube(2., 2., 1.);
+    TriangleMesh plate = make_cube(10., 10., 0.6);
+    plate.translate(-4.f, -4.f, 1.f);
+    mesh.merge(plate);
+    const std::string output = Test::slice({ mesh }, config);
+
+    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    ExtrusionRole role = erNone;
+    std::set<int> speeds;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(role_tag) == 0)
+            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
+        if (role == erOverhangPerimeter && line.extruding(self) && line.dist_XY(self) > EPSILON)
+            speeds.insert(int(std::lround(self.f() / 60.)));
+    });
+
+    // 0, or overhang speeds off, keeps the bridge speed. 10% is of the outer wall speed.
+    const int expected = ! overhang_speed || totally_speed == "0" ? 25 : totally_speed == "7" ? 7 : 6;
+    CHECK(speeds == std::set<int>{ expected });
+}

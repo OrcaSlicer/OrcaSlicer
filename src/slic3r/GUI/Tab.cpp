@@ -3742,6 +3742,7 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("overhang_2_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_3_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_4_4_speed", 0));
+        line.append_option(optgroup->get_option("overhang_totally_speed", 0));
         optgroup->append_line(line);
         optgroup->append_separator();
         line = { L("Bridge"), L("Set speed for external and internal bridges") };

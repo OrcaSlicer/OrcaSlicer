@@ -9780,6 +9780,18 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // rather than e_per_mm3(), which would apply the ratio a second time.
     double e_per_mm = _mm3_per_mm / m_writer.filament()->filament_crossection();
 
+    // overhang_totally_speed, as Bambu Studio: a fully overhanging wall that is not a straight line prints at this
+    // speed instead of the bridge speed. A straight one is the edge of a bridge and keeps the bridge speed.
+    // 0 keeps the bridge speed for both.
+    bool use_overhang_totally_speed = false;
+    if (speed == -1 && path.role() == erOverhangPerimeter && NOZZLE_CONFIG(enable_overhang_speed) && path.polyline.size() >= 2 &&
+        (path.polyline.last_point() - path.polyline.first_point()).cast<double>().norm() < path.polyline.length()) {
+        const double totally_speed = NOZZLE_CONFIG(overhang_totally_speed).get_abs_value(NOZZLE_CONFIG(outer_wall_speed));
+        if (totally_speed > 0.) {
+            speed = totally_speed;
+            use_overhang_totally_speed = true;
+        }
+    }
     // set speed
     if (speed == -1) {
         if (path.role() == erPerimeter) {
@@ -10020,7 +10032,8 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             new_points = m_extrusion_quality_estimator.estimate_extrusion_quality(
                 path, overhang_overlap_levels, dynamic_overhang_speeds, ref_speed, speed, slow_curled_perimeters, fan_overlap_threshold,
                 allow_speedup ? static_cast<float>(volumetric_speed) : 0.f, static_cast<float>(contour_error));
-            if (!NOZZLE_CONFIG(enable_overhang_speed))
+            // A fully overhanging wall at overhang_totally_speed keeps it along its whole length.
+            if (!NOZZLE_CONFIG(enable_overhang_speed) || use_overhang_totally_speed)
                 for (ProcessedPoint &point : new_points)
                     point.speed = speed;
             requires_segmented_extrusion = std::any_of(new_points.begin(), new_points.end(),
