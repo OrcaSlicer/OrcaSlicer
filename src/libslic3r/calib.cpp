@@ -66,6 +66,7 @@ Calib_Params calib_default_params(CalibMode mode, const DynamicPrintConfig& prin
         p.print_numbers    = mode != CalibMode::Calib_PA_Tower;
         break;
     }
+    case CalibMode::Calib_Flow_Rate: p.is_linear = true; break;
     case CalibMode::Calib_Retraction_tower: p.start = 0; p.end = 2; p.step = 0.1; break;
     case CalibMode::Calib_VFA_Tower: p.start = 40; p.end = 200; p.step = 10; break;
     case CalibMode::Calib_Input_shaping_freq:

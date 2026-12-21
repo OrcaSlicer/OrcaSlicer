@@ -1,6 +1,9 @@
 #include "StatusPanel.hpp"
 #include "I18N.hpp"
 #include "IPrinterAgent.hpp"
+#include "slic3r/GUI/CalibrationInterface.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
+#include <wx/weakref.h>
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
 #include "Widgets/StepCtrl.hpp"
@@ -162,6 +165,9 @@ static const wxFont PAGE_TITLE_FONT  = Label::Body_14;
 static wxColour PAGE_TITLE_FONT_COL  = wxColour(107, 107, 107);
 static wxColour GROUP_TITLE_FONT_COL = wxColour(172, 172, 172);
 static wxColour TEXT_LIGHT_FONT_COL  = wxColour(107, 107, 107);
+
+static const char* const HARDWARE_CALIBRATION_ID  = "orca.calibration.device.hardware";
+static const char* const EXTRUSION_CALIBRATION_ID = "orca.calibration.device.extrusion";
 
 static wxImage fail_image;
 
@@ -2609,6 +2615,252 @@ void StatusPanel::update_camera_state(MachineObject* obj)
     m_setting_button->Show(!use_webview);
 }
 
+StatusPanel::DeviceDialogGuard::DeviceDialogGuard(StatusPanel* panel_owner, bool activation_flag, bool extrusion_flag)
+    : panel(panel_owner), activation(activation_flag), is_extrusion(extrusion_flag)
+{
+    if (panel_owner == nullptr)
+        return;
+    DeviceDialogSlot& slot = is_extrusion ? panel_owner->m_extrusion_calibration : panel_owner->m_hardware_calibration;
+    if (activation)
+        slot.dispatching = true;
+    else
+        slot.updating = true;
+}
+
+StatusPanel::DeviceDialogGuard::~DeviceDialogGuard()
+{
+    StatusPanel* panel_owner = owner();
+    if (panel_owner == nullptr)
+        return;
+    DeviceDialogSlot& slot = is_extrusion ? panel_owner->m_extrusion_calibration : panel_owner->m_hardware_calibration;
+    if (activation)
+        slot.dispatching = false;
+    else
+        slot.updating = false;
+    if (!slot.dispatching && !slot.updating && slot.entry != nullptr &&
+        calibration_registry().find(slot.entry->id) != slot.entry)
+        panel_owner->schedule_device_dialog_retirement();
+}
+
+StatusPanel* StatusPanel::DeviceDialogGuard::owner() const
+{
+    wxWindow* window = panel.get();
+    return window != nullptr ? static_cast<StatusPanel*>(window) : nullptr;
+}
+
+wxDialog* StatusPanel::ensure_device_dialog(DeviceDialogSlot& slot, const CalibrationEntryHandle& entry, wxWindow* parent,
+                                            const DeviceDialogGuard& guard)
+{
+    if (entry == nullptr || entry->device_calibration == nullptr || guard.owner() == nullptr)
+        return nullptr;
+
+    if (slot.entry != entry) {
+        if (wxDialog* old = slot.dialog.get()) {
+            if (!old->IsBeingDeleted() && !wxGetApp().IsScheduledForDestruction(old) && !old->IsModal())
+                old->Destroy();
+        }
+        slot.dialog = nullptr;
+        slot.entry.reset();
+    }
+
+    wxDialog* dialog = slot.dialog.get();
+    if (dialog != nullptr && (dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))) {
+        slot.dialog = nullptr;
+        dialog = nullptr;
+    }
+    if (dialog == nullptr) {
+        slot.entry = entry;
+        dialog = entry->device_calibration->create_dialog(parent);
+        if (guard.owner() == nullptr)
+            return nullptr;
+        if (slot.entry != entry || entry->device_calibration == nullptr)
+            return nullptr;
+        if (dialog == nullptr || dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog)) {
+            slot.dialog = nullptr;
+            slot.entry.reset();
+            return nullptr;
+        }
+        // Keep the selected registration and provider alive until wx destroys the dialog.
+        dialog->Bind(wxEVT_DESTROY, [entry](wxWindowDestroyEvent& event) { event.Skip(); });
+        slot.dialog = dialog;
+    } else if (slot.entry == nullptr) {
+        slot.entry = entry;
+    }
+    return dialog;
+}
+
+void StatusPanel::update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine)
+{
+    if (machine == nullptr || slot.updating)
+        return;
+    const CalibrationEntryHandle entry = slot.entry;
+    if (entry == nullptr || entry->device_calibration == nullptr)
+        return;
+    wxDialog* dialog = slot.dialog.get();
+    if (dialog == nullptr || dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return;
+    wxWeakRef<StatusPanel> self(this);
+    if (self.get() == nullptr)
+        return;
+    const bool is_extrusion = &slot == &m_extrusion_calibration;
+    DeviceDialogGuard guard(this, false, is_extrusion);
+    if (guard.owner() == nullptr)
+        return;
+    if (slot.entry != entry || slot.dialog.get() != dialog || dialog->IsBeingDeleted() ||
+        wxGetApp().IsScheduledForDestruction(dialog))
+        return;
+    entry->device_calibration->update_dialog(*dialog, machine);
+    if (guard.owner() == nullptr)
+        return;
+}
+
+void StatusPanel::retire_removed_device_dialogs()
+{
+    const auto retire = [](DeviceDialogSlot& slot) {
+        if (slot.dispatching || slot.updating || slot.entry == nullptr)
+            return;
+        if (calibration_registry().find(slot.entry->id) == slot.entry)
+            return;
+        wxDialog* dialog = slot.dialog.get();
+        if (dialog != nullptr && dialog->IsModal())
+            return;
+        if (dialog != nullptr && !dialog->IsBeingDeleted() && !wxGetApp().IsScheduledForDestruction(dialog))
+            dialog->Destroy();
+        slot.dialog = nullptr;
+        slot.entry.reset();
+    };
+    retire(m_extrusion_calibration);
+    retire(m_hardware_calibration);
+}
+
+void StatusPanel::schedule_device_dialog_retirement()
+{
+    if (!built() || IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(this) || wxGetApp().is_closing())
+        return;
+    wxWeakRef<StatusPanel> self(this);
+    CallAfter([self] {
+        StatusPanel* panel = self.get();
+        if (panel != nullptr && !panel->IsBeingDeleted() && !wxGetApp().IsScheduledForDestruction(panel) &&
+            !wxGetApp().is_closing())
+            panel->retire_removed_device_dialogs();
+    });
+}
+
+bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
+{
+    if (entry == nullptr || entry->device_calibration == nullptr || obj == nullptr)
+        return false;
+    DeviceDialogSlot& slot = m_hardware_calibration;
+    if (slot.dispatching || slot.updating)
+        return false;
+    wxWeakRef<StatusPanel> self(this);
+    if (self.get() == nullptr)
+        return false;
+
+    MachineObject* const selected_machine = obj;
+    DeviceDialogGuard guard(this, true, false);
+    wxDialog* dialog = ensure_device_dialog(slot, entry, this, guard);
+    StatusPanel* live = guard.owner();
+    if (live == nullptr)
+        return false;
+    if (dialog == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+
+    update_device_dialog(slot, selected_machine);
+    live = guard.owner();
+    if (live == nullptr)
+        return false;
+    if (slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+
+    const bool shown = entry->device_calibration->show_dialog(*dialog, selected_machine, nullptr);
+    live = guard.owner();
+    if (live == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+    return shown;
+}
+
+bool StatusPanel::activate_extrusion_calibration(CalibrationEntryHandle entry)
+{
+    if (entry == nullptr || entry->device_calibration == nullptr)
+        return false;
+    DeviceDialogSlot& slot = m_extrusion_calibration;
+    if (slot.dispatching || slot.updating)
+        return false;
+    wxWeakRef<StatusPanel> self(this);
+    if (self.get() == nullptr)
+        return false;
+
+    MachineObject* const selected_machine = obj;
+    DeviceDialogGuard guard(this, true, true);
+    wxDialog* dialog = ensure_device_dialog(slot, entry, (wxWindow*) this, guard);
+    StatusPanel* live = guard.owner();
+    if (live == nullptr)
+        return false;
+    if (dialog == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+    if (selected_machine == nullptr)
+        return false;
+
+    wxWeakRef<wxWindow> control_ref(live->m_staticText_control);
+    std::string ams_id = live->m_ams_control->GetCurentAms();
+    std::string tray_id = live->m_ams_control->GetCurrentCan(ams_id);
+    if (tray_id.empty() && ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) != 0) {
+        wxString txt = _L("Please select an AMS slot before calibration");
+        MessageDialog msg_dlg(nullptr, txt, wxEmptyString, wxICON_WARNING | wxOK);
+        msg_dlg.ShowModal();
+        return false;
+    }
+
+    AmsCalibrationContext context;
+    // set ams_filament id is is bbl filament
+    if (ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) == 0) {
+        context.ams_id          = 0;
+        context.tray_id         = VIRTUAL_TRAY_MAIN_ID;
+        context.ams_filament_id = std::string();
+    } else {
+        context.ams_id  = atoi(ams_id.c_str());
+        context.tray_id = atoi(tray_id.c_str());
+
+        auto tray = selected_machine->GetFilaSystem()->GetAmsTray(ams_id, tray_id);
+        if (tray) {
+            if (DevFilaSystem::IsBBL_Filament(tray->tag_uid))
+                context.ams_filament_id = tray->setting_id;
+            else
+                context.ams_filament_id = std::string();
+        }
+    }
+
+    live = guard.owner();
+    if (live == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+    wxWindow* control = control_ref.get();
+    if (control == nullptr)
+        return false;
+    try {
+        context.screen_position = control->GetScreenPosition();
+    } catch (...) {
+        return false;
+    }
+
+    live = guard.owner();
+    if (live == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+
+    const bool shown = entry->device_calibration->show_dialog(*dialog, selected_machine, &context);
+    live = guard.owner();
+    if (live == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
+        dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
+        return false;
+    return shown;
+}
+
 StatusPanel::StatusPanel(wxWindow *parent, wxWindowID id, const wxPoint &pos, const wxSize &size, long style, const wxString &name)
     : StatusBasePanel(parent, id, pos, size, style)
 {
@@ -2724,10 +2976,19 @@ void StatusPanel::wire_controls()
     m_options_btn->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_show_print_options), NULL, this);
     m_safety_btn->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_show_safety_options), NULL, this);
     m_parts_btn->Connect(wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler(StatusPanel::on_show_parts_options), NULL, this);
+
+    wxWeakRef<StatusPanel> self(this);
+    m_device_calibration_subscription = calibration_registry().subscribe([self]() {
+        if (StatusPanel* panel = self.get())
+            panel->schedule_device_dialog_retirement();
+    });
 }
 
 StatusPanel::~StatusPanel()
 {
+    // Stop registry notifications before the panel's controls and slots go away.
+    m_device_calibration_subscription = CalibrationSubscription{};
+
     // The controls only exist once the last build step has run.
     if (built()) {
         // Disconnect Events
@@ -3072,16 +3333,15 @@ void StatusPanel::update(MachineObject *obj)
         //m_button_left_of_extruder->SetSelected();
 
         // update extrusion calibration
-        if (m_extrusion_cali_dlg) {
-            m_extrusion_cali_dlg->update_machine_obj(obj);
-            m_extrusion_cali_dlg->update();
-        }
+        wxWeakRef<StatusPanel> self(this);
+        update_device_dialog(m_extrusion_calibration, obj);
+        if (self.get() == nullptr || self->obj != obj)
+            return;
 
         // update calibration status
-        if (calibration_dlg != nullptr) {
-            calibration_dlg->update_machine_obj(obj);
-            calibration_dlg->update_cali(obj);
-        }
+        update_device_dialog(m_hardware_calibration, obj);
+        if (self.get() == nullptr || self->obj != obj)
+            return;
 
         std::string current_printer_type = obj->printer_type;
         bool supports_safety = DevPrinterConfigUtil::support_safety_options(current_printer_type);
@@ -3826,7 +4086,7 @@ void StatusPanel::update_cali(MachineObject *obj)
 
     if (obj->is_calibration_running()) {
         m_calibration_btn->SetLabel(_L("Calibrating"));
-        if (calibration_dlg && calibration_dlg->IsShown()) {
+        if (wxDialog* dialog = m_hardware_calibration.dialog.get(); dialog != nullptr && dialog->IsShown()) {
             m_calibration_btn->Disable();
         } else {
             m_calibration_btn->Enable();
@@ -4701,51 +4961,11 @@ void StatusPanel::on_ams_setting_click(SimpleEvent &event)
 
 void StatusPanel::on_filament_extrusion_cali(wxCommandEvent &event)
 {
-    if (!m_extrusion_cali_dlg)
-        m_extrusion_cali_dlg = new ExtrusionCalibration((wxWindow*)this, wxID_ANY);
-
-    if (obj) {
-        m_extrusion_cali_dlg->obj = obj;
-        std::string ams_id = m_ams_control->GetCurentAms();
-        std::string tray_id = m_ams_control->GetCurrentCan(ams_id);
-        if (tray_id.empty() && ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) != 0) {
-            wxString txt = _L("Please select an AMS slot before calibration");
-            MessageDialog msg_dlg(nullptr, txt, wxEmptyString, wxICON_WARNING | wxOK);
-            msg_dlg.ShowModal();
-            return;
-        }
-
-        int ams_id_int  = 0;
-        int tray_id_int = 0;
-
-
-        // set ams_filament id is is bbl filament
-        if (ams_id.compare(std::to_string(VIRTUAL_TRAY_MAIN_ID)) == 0) {
-            tray_id_int = VIRTUAL_TRAY_MAIN_ID;
-            m_extrusion_cali_dlg->ams_filament_id = "";
-        }
-        else {
-            ams_id_int = atoi(ams_id.c_str());
-            tray_id_int = atoi(tray_id.c_str());
-
-            auto tray = obj->GetFilaSystem()->GetAmsTray(ams_id, tray_id);
-            if (tray) {
-                if (DevFilaSystem::IsBBL_Filament(tray->tag_uid))
-                    m_extrusion_cali_dlg->ams_filament_id = tray->setting_id;
-                else
-                    m_extrusion_cali_dlg->ams_filament_id = "";
-            }
-        }
-
-        try {
-            m_extrusion_cali_dlg->ams_id = ams_id_int;
-            m_extrusion_cali_dlg->tray_id = tray_id_int;
-            m_extrusion_cali_dlg->SetPosition(m_staticText_control->GetScreenPosition());
-            m_extrusion_cali_dlg->Popup();
-        } catch(...) {
-            ;
-        }
-    }
+    CalibrationSessionHost host;
+    host.activate_device = [this](const CalibrationSession& session) {
+        return activate_extrusion_calibration(session.entry);
+    };
+    activate_calibration_session(EXTRUSION_CALIBRATION_ID, host);
 }
 
 void StatusPanel::on_filament_edit(wxCommandEvent &event)
@@ -5328,18 +5548,13 @@ void StatusPanel::update_printer_parts_options(MachineObject* obj_)
 
 void StatusPanel::on_start_calibration(wxCommandEvent &event)
 {
-    if (obj) {
-        if (calibration_dlg == nullptr) {
-            calibration_dlg = new CalibrationDialog();
-            calibration_dlg->update_machine_obj(obj);
-            calibration_dlg->update_cali(obj);
-            calibration_dlg->ShowModal();
-        } else {
-            calibration_dlg->update_machine_obj(obj);
-            calibration_dlg->update_cali(obj);
-            calibration_dlg->ShowModal();
-        }
-    }
+    if (!obj)
+        return;
+    CalibrationSessionHost host;
+    host.activate_device = [this](const CalibrationSession& session) {
+        return activate_hardware_calibration(session.entry);
+    };
+    activate_calibration_session(HARDWARE_CALIBRATION_ID, host);
 }
 
 bool StatusPanel::is_stage_list_info_changed(MachineObject *obj)

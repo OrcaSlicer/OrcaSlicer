@@ -3247,8 +3247,8 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
     std::string menu_group;
     bool        has_menu_item = false;
     for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
-        // Hosted printer wizards are CalibrationPanel pages, never menu items.
-        if (entry->printer_calibration != nullptr)
+        // Only desktop project calibrations are menu items; hosted pages and device dialogs are not.
+        if (entry->calibration == nullptr)
             continue;
         if (!entry->submenu.empty()) {
             if (submenu_label != entry->submenu) {

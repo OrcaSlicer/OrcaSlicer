@@ -9211,6 +9211,9 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
     bool load_config = strategy & LoadStrategy::LoadConfig;
     bool imperial_units = strategy & LoadStrategy::ImperialUnits;
     bool silence = strategy & LoadStrategy::Silence;
+    // Restore carries Silence as part of its mask; a person recovering a crashed project still needs
+    // load diagnostics, while explicit Silence (automation) keeps suppressing them.
+    const bool suppress_diagnostics = silence && !(strategy & LoadStrategy::Restore);
 
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": load_model %1%, load_config %2%, input_files size %3%")%load_model %load_config %input_files.size();
 
@@ -10307,13 +10310,13 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
             }
         } catch (const ConfigurationError &e) {
             std::string message = GUI::format(_L("Failed loading file \"%1%\". An invalid configuration was found."), filename.string()) + "\n\n" + e.what();
-            if (!silence)
+            if (!suppress_diagnostics)
                 GUI::show_error(q, message);
             else
                 BOOST_LOG_TRIVIAL(warning) << message;
             continue;
         } catch (const std::exception &e) {
-            if (!is_user_cancel && !silence)
+            if (!is_user_cancel && !suppress_diagnostics)
                 GUI::show_error(q, e.what());
             else if (!is_user_cancel)
                 BOOST_LOG_TRIVIAL(warning) << "Failed loading file " << filename.string() << ": " << e.what();
@@ -10774,7 +10777,7 @@ std::vector<size_t> Plater::priv::load_files(const std::vector<fs::path>& input_
 #endif
     if (tolal_model_count <= 0 && !q->m_exported_file && (!loaded_cad_recipe || !cad_can_show)) {
         dlg.Hide();
-        if (!is_user_cancel && !silence) {
+        if (!is_user_cancel && !suppress_diagnostics) {
             const wxString text = loaded_cad_recipe
                 ? _L("This project contains a model made in the Design tab and no other geometry. "
                      "Enable \"CAD feature (experimental)\" in Preferences and restart to see and edit it; "

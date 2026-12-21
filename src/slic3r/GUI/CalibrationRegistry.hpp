@@ -47,22 +47,21 @@ struct CalibrationEntry
     bool        translate_metadata{true};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
     // The object that carries this entry's defaults, check, preparation and desktop UI. Null for a
-    // hosted printer page, which is not a desktop calibration request. The registry shares ownership
-    // of this interface object only; the object and its lifetime stay with its owner.
+    // hosted printer page or device dialog, which are not desktop calibration requests. The registry
+    // shares ownership of this interface object only; the object and its lifetime stay with its owner.
     std::shared_ptr<const ProjectCalibration> calibration;
     // The object that builds this entry's persistent printer-connected page for CalibrationPanel.
-    // Null for a project calibration. Mutually exclusive with `calibration`: hybrid entries are refused.
+    // Null for a project calibration or device dialog.
     std::shared_ptr<const PrinterCalibration> printer_calibration;
+    // The object that builds, updates and activates this entry's printer-connected modal dialog.
+    // Null for a project calibration or hosted printer page. Exactly one facet must be set.
+    std::shared_ptr<const DeviceCalibration> device_calibration;
 };
-
-// A retained reference to one registry entry. A handle keeps the entry and its Calibration alive after
-// the entry is removed, so a session or an in-flight dispatch can keep using what it resolved.
-using CalibrationEntryHandle = std::shared_ptr<const CalibrationEntry>;
 
 // One activation of a calibration. The session is short-lived and only identifies the target; the host
 // keeps the existing dialog or panel page, its lifetime, polling and result handling. The entry handle
 // keeps the target alive if the registry entry is removed while the session or its UI is still active.
-enum class CalibrationSessionTarget { Dialog, HostedPage };
+enum class CalibrationSessionTarget { Dialog, HostedPage, DeviceDialog };
 
 struct CalibrationSession
 {
@@ -73,11 +72,13 @@ struct CalibrationSession
 };
 
 // The UI owner supplies only the activation it supports. Exactly one callback is used for a session:
-// activate_dialog for modal desktop wizards, activate_page for CalibrationPanel's persistent pages.
+// activate_dialog for modal desktop wizards, activate_page for CalibrationPanel's persistent pages,
+// activate_device for the host's printer-connected device dialog.
 struct CalibrationSessionHost
 {
     std::function<bool(const CalibrationSession&)> activate_dialog;
     std::function<bool(const CalibrationSession&)> activate_page;
+    std::function<bool(const CalibrationSession&)> activate_device;
 };
 
 // A subscription to registry changes. The callback runs after an add or remove has completed, on the
@@ -129,8 +130,8 @@ public:
     CalibrationRegistry& operator=(CalibrationRegistry&&) = default;
 
     // Returns false and leaves the registry unchanged when a required field is missing, when the
-    // entry's id/provider disagree with its workflow facet, when both or neither facet is set, or
-    // when the id is already registered.
+    // entry's id/provider disagree with its workflow facet, when more or fewer than one facet is
+    // set, when the metadata does not match the facet, or when the id is already registered.
     bool add(CalibrationEntry entry);
     // Removes the entry with `id`. Returns false when no entry has it. A handle the caller already
     // holds keeps the entry alive.
@@ -151,6 +152,9 @@ public:
     // reconciles active pages by entry handle against this snapshot: new handles append a page, and
     // removed handles' pages are detached and retained by the panel until the panel is destroyed.
     std::vector<CalibrationEntryHandle> hosted_pages() const;
+    // The currently registered device-dialog entries, in registration order. StatusPanel resolves its
+    // hardware and extrusion entry points through this snapshot and keeps their handles cached.
+    std::vector<CalibrationEntryHandle> device_dialogs() const;
 
 private:
     void notify_changed();
@@ -187,7 +191,7 @@ bool activate_calibration_session(const std::string& id, const CalibrationSessio
 // cache is a weak reference owned by the caller, never by the registry, so it cannot dangle after the
 // owner (MainFrame) is destroyed. Returns false when the entry has no calibration, or when its UI
 // cannot be opened.
-bool run_calibration_wizard(const CalibrationEntryHandle& entry, wxWindow* parent, Plater* plater,
+bool run_calibration_wizard(CalibrationEntryHandle entry, wxWindow* parent, Plater* plater,
                             wxWeakRef<wxDialog>* cached_dialog = nullptr);
 
 }} // namespace Slic3r::GUI

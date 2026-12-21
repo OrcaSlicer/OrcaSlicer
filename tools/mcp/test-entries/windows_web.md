@@ -592,6 +592,7 @@ exception. Waits are `until()` for up to 30 s unless the launch takes longer.
   `settings_get {type: "printer", keys: ["printer_agent"], include_meta: false}` has the item value
   `mcp-job-error-agent`; `app_state.presets` is the X1 Carbon preset, process and filament written
   above.
+- On Windows, the test reads the app-saved configuration despite its trailing checksum and verifies the fake LAN machine record.
 - Fake transport readiness: its log records connect, the `get_version` response with module `ota`
   version `01.00.00.00`, and the full `push_status` (`msg` 0, `printer_type` `BL-P001`, device type
   1, `gcode_state` `IDLE`, `sdcard` true). Independently, `printer_status` reads `connected` true,
@@ -624,6 +625,7 @@ exception. Waits are `until()` for up to 30 s unless the launch takes longer.
 - Isolation: the test's own folder is the only one it writes, the launch guard fails before any app
   call if `config_folder` is not that folder, and the fake transport's log records only the
   expected local calls and no network or real printer operation.
+- On macOS, the standalone --selfcheck-safety verifies portable-data exclusion using a realistic app-bundle executable path.
 
 **Not checked:**
 - Real hardware or a physical printer: its connection, status, storage and responses.

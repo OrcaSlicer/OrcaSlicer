@@ -21,7 +21,7 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from checks import BAMBU_PLA, X1C, X1C_STD, Checks, dialogs, launched, run, until, wait  # noqa: E402
+from checks import BAMBU_PLA, X1C, X1C_STD, Checks, dialogs, launched, read_conf, run, until, wait  # noqa: E402
 from orca_mcp import (McpError, default_datadir, find_binary, seed_datadir, vendor_printer,  # noqa: E402
                       write_conf)
 
@@ -258,7 +258,10 @@ def require_pre_send_state(orca, datadir, log_path, wait_s=30):
             selected.get("printer") == X1C and selected.get("process") == X1C_STD
             and selected.get("filaments") == [BAMBU_PLA], selected)
 
-    conf = read_json(os.path.join(datadir, "OrcaSlicer.conf")) or {}
+    try:
+        conf = read_conf(datadir)
+    except (OSError, ValueError):
+        conf = {}
     machines = conf.get("local_machines") if isinstance(conf, dict) else None
     machine = machines.get(DEVICE_ID) if isinstance(machines, dict) else None
     require("the isolated config holds the fake LAN machine record",
@@ -506,26 +509,31 @@ def safety_selfcheck():
               and not os.path.exists(os.path.join(supplied, "OrcaSlicer.conf")),
               (refused, before_files, after_files))
 
-        fake_bin = os.path.join(root, "bin", "orca-slicer")
-        os.makedirs(os.path.dirname(fake_bin), exist_ok=True)
-        open(fake_bin, "w", encoding="utf-8").close()
-        fake_default = os.path.join(os.path.dirname(fake_bin), "data_dir")
-        os.mkdir(fake_default)
-        refused_default = expect_abort(lambda: prepare_private_datadir(fake_default, fake_bin))
-        check("safety: a folder overlapping the default user data folder is refused",
-              refused_default and os.listdir(fake_default) == [], os.listdir(fake_default))
-
         def fake_executable(name):
             folder = os.path.join(root, name)
             os.makedirs(folder)
             marker = os.path.join(folder, "launched")
-            exe = os.path.join(folder, "orca-slicer")
+            if sys.platform == "darwin":
+                exe = os.path.join(folder, "OrcaSlicer.app", "Contents", "MacOS", "OrcaSlicer")
+                os.makedirs(os.path.dirname(exe), exist_ok=True)
+            else:
+                exe = os.path.join(folder, "orca-slicer")
             with open(exe, "w", encoding="utf-8") as f:
                 f.write(f"#!/bin/sh\ntouch {marker}\n")
             os.chmod(exe, 0o700)
-            return exe, marker
+            return exe, marker, os.path.join(folder, "data_dir")
 
-        explicit_exe, explicit_marker = fake_executable("explicit-bin")
+        default_exe, default_marker, default_portable = fake_executable("default-bin")
+        resolved_default = resolve_binary(default_exe)
+        fake_default = portable_data_dir(resolved_default)
+        os.mkdir(fake_default)
+        refused_default = expect_abort(lambda: prepare_private_datadir(fake_default, resolved_default))
+        check("safety: a folder overlapping the default user data folder is refused",
+              refused_default and same_path(fake_default, default_portable)
+              and os.listdir(fake_default) == [] and not os.path.exists(default_marker),
+              (resolved_default, fake_default, os.listdir(fake_default)))
+
+        explicit_exe, explicit_marker, explicit_expected = fake_executable("explicit-bin")
         resolved_explicit = resolve_binary(explicit_exe)
         explicit_portable = portable_data_dir(resolved_explicit)
         explicit_nested = os.path.join(explicit_portable, "nested")
@@ -534,17 +542,19 @@ def safety_selfcheck():
         refused_nested = expect_abort(
             lambda: prepare_private_datadir(explicit_nested, resolved_explicit))
         check("safety: a nonexistent portable folder or path inside it beside an explicit binary is refused and stays absent",
-              refused_explicit and refused_nested and not os.path.exists(explicit_portable)
+              same_path(explicit_portable, explicit_expected)
+              and refused_explicit and refused_nested and not os.path.exists(explicit_portable)
               and not os.path.exists(explicit_nested) and not os.path.exists(explicit_marker),
-              (resolved_explicit, explicit_portable))
+              (resolved_explicit, explicit_portable, explicit_expected))
 
-        auto_exe, auto_marker = fake_executable("auto-bin")
+        auto_exe, auto_marker, auto_expected = fake_executable("auto-bin")
         resolved_auto = resolve_binary(None, finder=lambda explicit: auto_exe)
         auto_portable = portable_data_dir(resolved_auto)
         refused_auto = expect_abort(lambda: prepare_private_datadir(auto_portable, resolved_auto))
         check("safety: a nonexistent portable folder beside an auto-discovered binary is refused and stays absent",
-              refused_auto and not os.path.exists(auto_portable) and not os.path.exists(auto_marker),
-              (resolved_auto, auto_portable))
+              same_path(auto_portable, auto_expected)
+              and refused_auto and not os.path.exists(auto_portable) and not os.path.exists(auto_marker),
+              (resolved_auto, auto_portable, auto_expected))
 
         unresolved = expect_abort(lambda: resolve_binary(None, finder=lambda explicit: None))
         check("safety: an unresolvable binary fails closed", unresolved, "no GuardFailure")

@@ -1218,6 +1218,8 @@ std::vector<std::string> calib_test_models(CalibMode mode)
 // The rule of the test's dialog that `p` breaks, stated with the values given.
 std::string calib_rule(CalibParamsError error, const Calib_Params& p, const DynamicPrintConfig& printer)
 {
+    if (p.mode == CalibMode::Calib_Flow_Rate)
+        return "The flow_ratio calibration rejected the selected parameters.";
     const std::string range = "got start " + num(p.start) + ", end " + num(p.end) + ", step " + num(p.step);
     switch (error) {
     case CalibParamsError::BeltMethod: return "PA line and pattern tests are not enabled on belt printers; use method tower";
@@ -1305,7 +1307,10 @@ json apply_vfa_fit(Calib_Params& params, bool auto_adjust, const PresetBundle& b
 
 } // namespace
 
-Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& printer, std::vector<std::string>& warnings)
+namespace {
+
+Calib_Params calib_params_from_args_impl(const json& args, const DynamicPrintConfig& printer, std::vector<std::string>& warnings,
+                                         CalibrationEntryHandle* selected_entry)
 {
     const std::string test = arg_string(args, "test");
     // The arguments each test takes, besides test, filament_slot, silent, discard_changes and preset_changes.
@@ -1360,7 +1365,14 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
     const auto*  extruder_type = printer.option<ConfigOptionEnumsGeneric>("extruder_type");
     const bool   bowden        = extruder_type != nullptr && !extruder_type->values.empty() && extruder_type->values.front() == int(etBowden);
     const bool   rrf           = is_rrf(printer);
-    Calib_Params p             = calibration_default_params(mode, printer, bowden);
+    const CalibrationEntryHandle entry = calibration_registry().find(mode);
+    if (selected_entry != nullptr)
+        *selected_entry = entry;
+    Calib_Params p;
+    if (entry != nullptr && entry->calibration != nullptr)
+        p = entry->calibration->default_params(mode, printer, bowden);
+    else
+        p = calib_default_params(mode, printer, bowden);
     if (mode == CalibMode::Calib_Input_shaping_freq) {
         if (rrf && (args.contains("start_y") || args.contains("end_y")))
             throw ToolFailure("RepRapFirmware takes one frequency range for both axes; leave start_y and end_y out");
@@ -1406,6 +1418,11 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
         for (const json& v : args.value("speeds", json::array()))
             p.speeds.push_back(v.get<double>());
     }
+    if (mode == CalibMode::Calib_Flow_Rate) {
+        p.is_linear = method == "yolo" || method == "yolo_perfectionist";
+        p.pass      = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
+        p.pattern   = arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
+    }
 
     if (const std::vector<std::string> models = calib_test_models(mode); !models.empty()) {
         const std::string model = arg_string(args, "test_model", models.front());
@@ -1429,11 +1446,20 @@ Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& 
                               " firmware: " + boost::algorithm::join(types, ", "));
     }
 
-    if (const CalibParamsError error = check_calibration_params(p, printer); error != CalibParamsError::None)
+    const CalibParamsError error = entry != nullptr && entry->calibration != nullptr ? entry->calibration->check(p, printer) :
+                                                                                       check_calib_params(p, printer);
+    if (error != CalibParamsError::None)
         throw ToolFailure(calib_rule(error, p, printer));
     if (mode == CalibMode::Calib_Cornering && p.end > cornering_end_limits(printer).second)
         warnings.push_back("end " + num(p.end) + " is above " + num(cornering_end_limits(printer).second) + ": high values may cause layer shifts");
     return p;
+}
+
+} // namespace
+
+Calib_Params calib_params_from_args(const json& args, const DynamicPrintConfig& printer, std::vector<std::string>& warnings)
+{
+    return calib_params_from_args_impl(args, printer, warnings, nullptr);
 }
 
 json calib_params_json(const json& args, const Calib_Params& p, const DynamicPrintConfig& printer)
@@ -1551,7 +1577,10 @@ void register_plate_tools(CommandCatalog& catalog)
                 const DynamicPrintConfig& printer = discard_presets ? bundle.printers.get_selected_preset().config :
                                                                       bundle.printers.get_edited_preset().config;
                 std::vector<std::string> warnings;
-                Calib_Params             params = calib_params_from_args(args, printer, warnings);
+                CalibrationEntryHandle   selected_entry;
+                Calib_Params             params = calib_params_from_args_impl(args, printer, warnings, &selected_entry);
+                if (selected_entry == nullptr || selected_entry->calibration == nullptr)
+                    throw ToolFailure("No calibration is registered for the requested test");
                 // The dialog's filament list offers the physical filaments; a mixed slot is none of them.
                 const size_t physical = std::min(bundle.num_physical_filaments(), bundle.filament_presets.size());
                 const int    slot     = arg_int(args, "filament_slot", 1);
@@ -1595,17 +1624,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 const DynamicPrintConfig filament_before = bundle.filaments.get_edited_preset().config;
                 const DynamicPrintConfig printer_before = bundle.printers.get_edited_preset().config;
 
-                // Flow ratio's dialog selections live in Calib_Params; the flow-rate calibration reads them from there.
-                if (params.mode == CalibMode::Calib_Flow_Rate) {
-                    const std::string method = arg_string(args, "method", "yolo");
-                    params.is_linear = method == "yolo" || method == "yolo_perfectionist";
-                    params.pass      = method == "pass2" || method == "yolo_perfectionist" ? 2 : 1;
-                    params.pattern   = arg_string(args, "top_surface_pattern") == "monotonic" ? ipMonotonic : ipArchimedeanChords;
-                }
-                const std::shared_ptr<const ProjectCalibration> calibration = find_calibration(params.mode);
-                if (!calibration)
-                    throw ToolFailure("No calibration is registered for the requested test");
-                const CalibrationPrepareOutcome outcome = calibration->prepare(plater, params, Ops::Prompts::Skip);
+                const CalibrationPrepareOutcome outcome = selected_entry->calibration->prepare(plater, params, Ops::Prompts::Skip);
 
                 json presets_changed = json::object();
                 const auto changed_preset = [&presets_changed](const char* type, const PresetCollection& presets, const DynamicPrintConfig& config_before) {

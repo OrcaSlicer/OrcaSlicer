@@ -1,12 +1,14 @@
 #include "CalibrationBuiltins.hpp"
 
 #include "CalibUtils.hpp"
+#include "Calibration.hpp"
 #include "CalibrationRegistry.hpp"
 #include "CalibrationWizard.hpp"
 #include "GLCanvas3D.hpp"
 #include "GUI_App.hpp"
 #include "GUI_Geometry.hpp"
 #include "GUI_ObjectList.hpp"
+#include "ExtrusionCalibration.hpp"
 #include "Gizmos/GLGizmosManager.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
@@ -783,13 +785,13 @@ CalibParamsError BuiltinCalibration::check(const Calib_Params& params, const Dyn
     return check_calib_params(params, printer);
 }
 
-bool BuiltinCalibration::open_ui(wxWindow* parent, Plater* plater, CalibrationSessionLifetime lifetime,
+bool BuiltinCalibration::open_ui(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry,
                                  wxWeakRef<wxDialog>* cached_dialog) const
 {
-    if (m_requires_plater && plater == nullptr)
+    if (entry == nullptr || (m_requires_plater && plater == nullptr))
         return false;
 
-    const bool cache_dialog = lifetime == CalibrationSessionLifetime::Cached && cached_dialog != nullptr;
+    const bool cache_dialog = entry->lifetime == CalibrationSessionLifetime::Cached && cached_dialog != nullptr;
     wxDialog*  dialog       = cache_dialog ? cached_dialog->get() : nullptr;
     if (dialog && (dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))) {
         *cached_dialog = nullptr;
@@ -798,7 +800,7 @@ bool BuiltinCalibration::open_ui(wxWindow* parent, Plater* plater, CalibrationSe
     if (dialog && dialog->IsModal())
         return false;
     if (dialog == nullptr) {
-        dialog = create_dialog(parent, plater);
+        dialog = create_dialog(parent, plater, entry);
         if (dialog == nullptr)
             return false;
         if (cache_dialog)
@@ -817,74 +819,74 @@ bool BuiltinCalibration::open_ui(wxWindow* parent, Plater* plater, CalibrationSe
 CalibTempTower::CalibTempTower()
     : BuiltinCalibration("orca.calibration.temperature", {CalibMode::Calib_Temp_Tower}, false)
 {}
-wxDialog* CalibTempTower::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibTempTower::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new Temp_Calibration_Dlg(parent, wxID_ANY, plater);
+    return new Temp_Calibration_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibMaxVolSpeed::CalibMaxVolSpeed()
     : BuiltinCalibration("orca.calibration.max_volumetric", {CalibMode::Calib_Vol_speed_Tower}, false)
 {}
-wxDialog* CalibMaxVolSpeed::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibMaxVolSpeed::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new MaxVolumetricSpeed_Test_Dlg(parent, wxID_ANY, plater);
+    return new MaxVolumetricSpeed_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibPressureAdvance::CalibPressureAdvance()
     : BuiltinCalibration("orca.calibration.pressure_advance",
                          {CalibMode::Calib_PA_Tower, CalibMode::Calib_PA_Line, CalibMode::Calib_PA_Pattern}, false)
 {}
-wxDialog* CalibPressureAdvance::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibPressureAdvance::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new PA_Calibration_Dlg(parent, wxID_ANY, plater);
+    return new PA_Calibration_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibFlowRate::CalibFlowRate()
     : BuiltinCalibration("orca.calibration.flow_ratio", {CalibMode::Calib_Flow_Rate}, true)
 {}
-wxDialog* CalibFlowRate::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibFlowRate::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new FlowRateCalibrationDialog(parent, wxID_ANY, plater);
+    return new FlowRateCalibrationDialog(parent, wxID_ANY, plater, entry);
 }
 
 CalibRetraction::CalibRetraction()
     : BuiltinCalibration("orca.calibration.retraction", {CalibMode::Calib_Retraction_tower}, false)
 {}
-wxDialog* CalibRetraction::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibRetraction::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new Retraction_Test_Dlg(parent, wxID_ANY, plater);
+    return new Retraction_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibCornering::CalibCornering()
     : BuiltinCalibration("orca.calibration.cornering", {CalibMode::Calib_Cornering}, false)
 {}
-wxDialog* CalibCornering::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibCornering::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new Cornering_Test_Dlg(parent, wxID_ANY, plater);
+    return new Cornering_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibInputShapingFreq::CalibInputShapingFreq()
     : BuiltinCalibration("orca.calibration.input_shaping.frequency", {CalibMode::Calib_Input_shaping_freq}, false)
 {}
-wxDialog* CalibInputShapingFreq::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibInputShapingFreq::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new Input_Shaping_Freq_Test_Dlg(parent, wxID_ANY, plater);
+    return new Input_Shaping_Freq_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibInputShapingDamp::CalibInputShapingDamp()
     : BuiltinCalibration("orca.calibration.input_shaping.damping", {CalibMode::Calib_Input_shaping_damp}, false)
 {}
-wxDialog* CalibInputShapingDamp::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibInputShapingDamp::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new Input_Shaping_Damp_Test_Dlg(parent, wxID_ANY, plater);
+    return new Input_Shaping_Damp_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 CalibVFA::CalibVFA()
     : BuiltinCalibration("orca.calibration.vfa", {CalibMode::Calib_VFA_Tower}, false)
 {}
-wxDialog* CalibVFA::create_dialog(wxWindow* parent, Plater* plater) const
+wxDialog* CalibVFA::create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const
 {
-    return new VFA_Test_Dlg(parent, wxID_ANY, plater);
+    return new VFA_Test_Dlg(parent, wxID_ANY, plater, entry);
 }
 
 std::string_view PressureAdvancePrinterCalibration::id() const
@@ -915,6 +917,163 @@ std::string_view FlowRatePrinterCalibration::provider() const
 CalibrationWizard* FlowRatePrinterCalibration::create_page(wxWindow* parent) const
 {
     return new FlowRateWizard(parent);
+}
+
+std::string_view HardwareDeviceCalibration::id() const
+{
+    return "orca.calibration.device.hardware";
+}
+
+std::string_view HardwareDeviceCalibration::provider() const
+{
+    return kBuiltinCalibrationProvider;
+}
+
+wxDialog* HardwareDeviceCalibration::create_dialog(wxWindow* parent) const
+{
+    (void) parent;
+    return new CalibrationDialog();
+}
+
+void HardwareDeviceCalibration::update_dialog(wxDialog& dialog, MachineObject* machine) const
+{
+    auto* calibration = dynamic_cast<CalibrationDialog*>(&dialog);
+    if (calibration == nullptr)
+        return;
+    calibration->update_machine_obj(machine);
+    calibration->update_cali(machine);
+}
+
+bool HardwareDeviceCalibration::show_dialog(wxDialog& dialog, MachineObject* machine, const AmsCalibrationContext* ams) const
+{
+    (void) machine;
+    (void) ams;
+    auto* calibration = dynamic_cast<CalibrationDialog*>(&dialog);
+    if (calibration == nullptr)
+        return false;
+    calibration->ShowModal();
+    return true;
+}
+
+std::string_view ExtrusionDeviceCalibration::id() const
+{
+    return "orca.calibration.device.extrusion";
+}
+
+std::string_view ExtrusionDeviceCalibration::provider() const
+{
+    return kBuiltinCalibrationProvider;
+}
+
+wxDialog* ExtrusionDeviceCalibration::create_dialog(wxWindow* parent) const
+{
+    return new ExtrusionCalibration(parent, wxID_ANY);
+}
+
+void ExtrusionDeviceCalibration::update_dialog(wxDialog& dialog, MachineObject* machine) const
+{
+    auto* calibration = dynamic_cast<ExtrusionCalibration*>(&dialog);
+    if (calibration == nullptr)
+        return;
+    calibration->update_machine_obj(machine);
+    calibration->update();
+}
+
+bool ExtrusionDeviceCalibration::show_dialog(wxDialog& dialog, MachineObject* machine, const AmsCalibrationContext* ams) const
+{
+    auto* calibration = dynamic_cast<ExtrusionCalibration*>(&dialog);
+    if (calibration == nullptr || machine == nullptr || ams == nullptr)
+        return false;
+    calibration->obj      = machine;
+    calibration->ams_id   = ams->ams_id;
+    calibration->tray_id  = ams->tray_id;
+    if (ams->ams_filament_id.has_value())
+        calibration->ams_filament_id = *ams->ams_filament_id;
+    try {
+        calibration->SetPosition(ams->screen_position);
+        calibration->Popup();
+    } catch (...) {
+        return false;
+    }
+    return true;
+}
+
+CalibrationRegistry make_builtin_calibration_registry()
+{
+    CalibrationRegistry registry;
+
+    const auto add = [&registry](CalibrationEntry entry) {
+        // Built-ins are hand-maintained: a duplicate id is a programming error, and the registry's
+        // refusal keeps the first registration visible instead of replacing it.
+        const bool added = registry.add(std::move(entry));
+        assert(added && "duplicate calibration registry entry");
+        (void) added;
+    };
+
+    const auto add_wizard = [&add](std::shared_ptr<BuiltinCalibration> calibration, const char* menu_label, const char* tooltip,
+                                   const char* menubar_tooltip, const char* submenu, CalibrationSessionLifetime lifetime) {
+        // The entry owns its metadata; the built-in labels are static, but the registry does not rely
+        // on that.
+        const auto own = [](const char* text) { return text != nullptr ? std::string(text) : std::string(); };
+
+        CalibrationEntry entry;
+        entry.id              = std::string(calibration->id());
+        entry.provider        = kBuiltinCalibrationProvider;
+        entry.menu_label      = own(menu_label);
+        entry.tooltip         = own(tooltip);
+        entry.menubar_tooltip = own(menubar_tooltip);
+        entry.submenu         = own(submenu);
+        entry.lifetime        = lifetime;
+        entry.calibration     = std::move(calibration);
+        add(std::move(entry));
+    };
+
+    // Menu order, shared by the top bar and the native menu bar. The two UIs are populated from this
+    // list, so a reorder here reorders both.
+    add_wizard(std::make_shared<CalibTempTower>(), L("Temperature"), L("Temperature Calibration"), L("Temperature"), nullptr,
+               CalibrationSessionLifetime::Cached);
+    add_wizard(std::make_shared<CalibMaxVolSpeed>(), L("Max flowrate"), L("Max flowrate"), nullptr, nullptr,
+               CalibrationSessionLifetime::Cached);
+    add_wizard(std::make_shared<CalibPressureAdvance>(), L("Pressure advance"), L("Pressure advance"), nullptr, nullptr,
+               CalibrationSessionLifetime::Cached);
+    add_wizard(std::make_shared<CalibFlowRate>(), L("Flow ratio"), L("Flow Rate Calibration"), nullptr, nullptr,
+               CalibrationSessionLifetime::Cached);
+    add_wizard(std::make_shared<CalibRetraction>(), L("Retraction"), L("Retraction"), nullptr, nullptr,
+               CalibrationSessionLifetime::Cached);
+    add_wizard(std::make_shared<CalibCornering>(), L("Cornering"), L("Cornering calibration"), nullptr, nullptr,
+               CalibrationSessionLifetime::Fresh);
+    add_wizard(std::make_shared<CalibInputShapingFreq>(), L("Input Shaping Frequency"), L("Input Shaping Frequency"), nullptr,
+               L("Input Shaping"), CalibrationSessionLifetime::Fresh);
+    add_wizard(std::make_shared<CalibInputShapingDamp>(), L("Input Shaping Damping/zeta factor"),
+               L("Input Shaping Damping/zeta factor"), nullptr, L("Input Shaping"), CalibrationSessionLifetime::Fresh);
+    add_wizard(std::make_shared<CalibVFA>(), L("VFA"), L("VFA"), nullptr, nullptr, CalibrationSessionLifetime::Cached);
+
+    // Printer-connected wizard pages hosted by CalibrationPanel, in the panel's original page order.
+    // They are not menu items; panel construction is their launch path.
+    const auto add_printer = [&add](std::shared_ptr<const PrinterCalibration> printer_calibration, const char* panel_label) {
+        CalibrationEntry entry;
+        entry.id                  = std::string(printer_calibration->id());
+        entry.provider            = kBuiltinCalibrationProvider;
+        entry.panel_label         = panel_label != nullptr ? panel_label : "";
+        entry.printer_calibration = std::move(printer_calibration);
+        add(std::move(entry));
+    };
+    add_printer(std::make_shared<PressureAdvancePrinterCalibration>(), L("Flow Dynamics"));
+    add_printer(std::make_shared<FlowRatePrinterCalibration>(), L("Flow ratio"));
+
+    // Printer-connected modal dialogs cached by StatusPanel, after the hosted pages.
+    const auto add_device = [&add](std::shared_ptr<DeviceCalibration> device_calibration) {
+        CalibrationEntry entry;
+        entry.id                 = std::string(device_calibration->id());
+        entry.provider           = kBuiltinCalibrationProvider;
+        entry.lifetime           = CalibrationSessionLifetime::Cached;
+        entry.device_calibration = std::move(device_calibration);
+        add(std::move(entry));
+    };
+    add_device(std::make_shared<HardwareDeviceCalibration>());
+    add_device(std::make_shared<ExtrusionDeviceCalibration>());
+
+    return registry;
 }
 
 CalibrationPrepareOutcome CalibPressureAdvance::prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const
