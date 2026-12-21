@@ -3,6 +3,8 @@
 #include <string>
 #include <vector>
 
+#include "libslic3r/Config.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -38,7 +40,11 @@ TEST_CASE("Auto Flow Dynamics gives each filament the ID of the object it prints
         info.nozzle_volume_type = NozzleVolumeType::nvtStandard;
     }
 
+    // One entry per filament in every filament setting, as construct_full_config() builds it from two presets.
     DynamicPrintConfig full_config = DynamicPrintConfig::full_print_config();
+    for (const std::string& key : Preset::filament_options())
+        if (auto* opt = dynamic_cast<ConfigOptionVectorBase*>(full_config.optptr(key)); opt != nullptr && !opt->empty())
+            opt->resize(calib_infos.size());
     full_config.option<ConfigOptionStrings>("filament_colour", true)->values = {"#FF0000", "#00FF00"};
     full_config.option<ConfigOptionInts>("filament_map", true)->values       = {0, 0};
     CalibUtils::set_for_auto_pa_model_and_config(calib_infos, full_config, model);
