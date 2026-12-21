@@ -34,6 +34,7 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "libslic3r/Geometry.hpp"
 #include <math.h>
+#include <optional>
 #include <tuple>
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Config.hpp"
