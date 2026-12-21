@@ -3255,11 +3255,6 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
 
     const auto frame_start = std::chrono::steady_clock::now();
 
-#if ENABLE_ENVIRONMENT_MAP
-    if (wxGetApp().is_editor())
-        wxGetApp().plater()->init_environment_texture();
-#endif // ENABLE_ENVIRONMENT_MAP
-
     const Size& cnv_size = get_canvas_size();
     // Probably due to different order of events on Linux/GTK2, when one switched from 3D scene
     // to preview, this was called before canvas had its final size. It reported zero width
@@ -10743,6 +10738,21 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
         if (static_light.has_value())
             shader->set_uniform("static_light_dir", *static_light);
 
+        // Realistic view's environment map, reflected in world space so it stays fixed in the scene.
+        // Set on every use, as the program is shared.
+        const unsigned int env_map_id = (realistic_mode && !studio && shader->get_name() == "phong") ?
+                                            wxGetApp().plater()->get_realistic_env_map_id() : 0;
+        shader->set_uniform("use_env_map", env_map_id != 0);
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE5));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, env_map_id));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+            shader->set_uniform("env_map", 5);
+            const Camera&  camera   = wxGetApp().plater()->get_camera();
+            const Matrix3d view_rot = camera.get_view_matrix().matrix().block<3, 3>(0, 0);
+            shader->set_uniform("env_view_to_world", Matrix3d(view_rot.transpose()));
+            shader->set_uniform("env_ortho", camera.get_type() == Camera::EType::Ortho);
+        }
         std::vector<GLVolume*>* outlined_volumes = wxGetApp().show_outline() ? &m_outlined_volumes : nullptr;
         switch (type)
         {
@@ -10831,7 +10841,13 @@ void GLCanvas3D::_render_objects(GLVolumeCollection::ERenderType type, bool with
             glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
             glsafe(::glActiveTexture(GL_TEXTURE0));
         }
+        if (env_map_id != 0) {
+            glsafe(::glActiveTexture(GL_TEXTURE5));
+            glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+            glsafe(::glActiveTexture(GL_TEXTURE0));
+        }
         shader->set_uniform("use_static_light", false);
+        shader->set_uniform("use_env_map", false);
 
         shader->stop_using();
     }
@@ -12024,7 +12040,8 @@ void GLCanvas3D::_render_plate_switcher()
     const unsigned version = plater->plate_toolbar_image_version();
     if (m_plate_switcher_version != version || m_plate_switcher_items.size() != size_t(plate_count)) {
         // Only the current plate is edited here; the others are redrawn when their thumbnails go invalid.
-        for (int i = 0; i < plate_count && !plater->is_gcode_3mf(); ++i)
+        // Not while a project loads: the scene is incomplete, and load_project() invalidates them all at its end.
+        for (int i = 0; i < plate_count && !plater->is_gcode_3mf() && !plater->is_loading_project(); ++i)
             plater->update_plate_thumbnails(i, i == plate_list.get_curr_plate_index());
         m_plate_switcher_items.clear();
         for (int i = 0; i < plate_count; ++i) {

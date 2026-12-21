@@ -61,13 +61,6 @@ static bool printer_has_multi_nozzle_extruder()
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
 }
 
-bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts)
-{
-    // Skip nil entries: a nullable-int nil is INT_MAX (> 1) and would otherwise falsely pass the gate.
-    return std::any_of(max_nozzle_counts.begin(), max_nozzle_counts.end(),
-                       [](int v) { return v > 1 && v != ConfigOptionIntsNullable::nil_value(); });
-}
-
 NozzleInventory nozzle_inventory(const PresetBundle &preset_bundle)
 {
     NozzleInventory inventory;

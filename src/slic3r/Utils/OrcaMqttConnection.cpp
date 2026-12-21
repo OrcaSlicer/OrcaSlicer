@@ -89,12 +89,6 @@ thread_local const void* t_worker_of = nullptr;
 
 std::atomic<int> g_live_sessions{0};
 
-// Deadline for the connect, TLS and WebSocket handshakes and the CONNACK.
-constexpr std::chrono::seconds kSetupTimeout{10};
-
-// The least time a broker is given to answer a PINGREQ.
-constexpr std::chrono::seconds kMinPingRespTimeout{5};
-
 // The longest stop() waits for queued requests to be sent.
 constexpr std::chrono::seconds kStopFlushTimeout{1};
 
@@ -192,6 +186,7 @@ struct OrcaMqttConnection::Session
     explicit Session(OrcaMqttConnection& owner_)
         : owner(owner_)
         , config(owner_.current_config)
+        , timing(owner_.timing)
         , resolver(io)
         , ping_timer(io)
         , pingresp_timer(io)
@@ -246,7 +241,7 @@ struct OrcaMqttConnection::Session
             endpoints = std::move(found);
             with_ws([this](auto& stream) {
                 auto& lowest = beast::get_lowest_layer(stream);
-                lowest.expires_after(kSetupTimeout);
+                lowest.expires_after(timing.setup_timeout);
                 lowest.async_connect(endpoints, [this](const boost::system::error_code& connect_error, const tcp::endpoint&) { on_connect(connect_error); });
             });
         });
@@ -290,9 +285,9 @@ struct OrcaMqttConnection::Session
     }
 
     // One PINGREQ every half keepalive, as long as the session lasts.
-    std::chrono::seconds ping_interval() const
+    std::chrono::milliseconds ping_interval() const
     {
-        return std::chrono::seconds(std::max(1, std::clamp(config.keepalive_seconds, 0, 65535) / 2));
+        return std::max(1, std::clamp(config.keepalive_seconds, 0, 65535) / 2) * timing.keepalive_second;
     }
 
     void on_upgrade(const boost::system::error_code& ec)
@@ -318,7 +313,7 @@ struct OrcaMqttConnection::Session
         if (config.keepalive_seconds > 0) {
             handle_events(mqtt.set_pingreq_send_interval(ping_interval()));
             // A broker that stays silent past this is gone, though the socket looks open.
-            mqtt.set_pingresp_recv_timeout(std::max<std::chrono::milliseconds>(ping_interval(), kMinPingRespTimeout));
+            mqtt.set_pingresp_recv_timeout(std::max(ping_interval(), timing.min_pingresp_timeout));
         }
         handle_events(mqtt.send(am::v3_1_1::connect_packet{
             true, // clean session
@@ -630,6 +625,7 @@ struct OrcaMqttConnection::Session
 
     OrcaMqttConnection& owner;
     const Config        config;
+    const Timing        timing;
     Endpoint            endpoint;
     std::string         host_header;
     std::string         token;
@@ -723,7 +719,7 @@ bool OrcaMqttConnection::start(const Config& config, MessageHandler on_message, 
     // Wait without holding lifecycle_mutex so a concurrent stop() can cancel the
     // attempt and signal completion instead of blocking until the timeout.
     std::unique_lock<std::mutex> lock(mutex);
-    if (!state_cv.wait_for(lock, std::chrono::seconds(10), [this] { return initial_completed; })) {
+    if (!state_cv.wait_for(lock, timing.start_wait, [this] { return initial_completed; })) {
         initial_completed = true;
         initial_result    = false;
     }

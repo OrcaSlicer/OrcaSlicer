@@ -17,6 +17,10 @@ namespace Slic3r {
 class PythonRunScope;
 class PythonSession;
 
+// How long a stop reaches a session's threads and tasks while it is idle, and how long a run or session's end waits for
+// the work it started once a stop came.
+inline constexpr std::chrono::seconds kPythonStopWindow{5};
+
 // A Python script a person or an agent starts (script_run, a .py in the Run Script dialog or
 // --run), or a plugin's script_run: code run on the plugin interpreter without being packaged
 // as a plugin.
@@ -41,6 +45,8 @@ struct PythonRunRequest
     std::function<bool()> cancelled;
     // Called once, from another thread, at the run's first stop or time-out, to cancel its tool calls in flight.
     std::function<void()> stop_calls;
+    // How long the run's end waits for the work it started once stopped; only the tests set another value.
+    std::chrono::milliseconds stop_window{kPythonStopWindow};
 };
 
 struct PythonRunOutcome
@@ -87,6 +93,8 @@ struct PythonSessionRequest
     // A stop closes every window of the run, as a run's stop does, instead of only its message boxes and modal
     // windows, which a session's stop ends so the code waiting in them can be interrupted.
     bool stop_closes_ui = false;
+    // As PythonRunRequest::stop_window; also how long a stop reaches the threads and tasks of an idle session.
+    std::chrono::milliseconds stop_window{kPythonStopWindow};
     // Output events as the code prints, each work and each stretch between works capped at 256 KiB with a note;
     // false: one Output event at the session's end, capped at 256 KiB as a run's output is.
     bool stream_output = true;
@@ -106,7 +114,7 @@ struct PythonSessionRequest
 // folder's helpers) once at its end. A Cell or Console work echoes the value of a trailing bare expression and binds it
 // to `_`; a File work runs as run_python_code() runs its code, and when the session goes on afterwards it reports once
 // the waited threads it started have ended. Stop interrupts what runs now and the session's threads and tasks, and
-// for five seconds after it, while the session is idle, its threads and tasks; the session goes on.
+// for the stop window after it, while the session is idle, its threads and tasks; the session goes on.
 void host_python_session(const PythonSessionRequest& request, PythonSession& session);
 
 // Installs a file run's PEP 723 dependencies; false with `error` when that fails. plugin_loader::install_packages

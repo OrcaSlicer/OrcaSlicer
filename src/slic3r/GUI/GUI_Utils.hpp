@@ -580,6 +580,10 @@ bool is_debugger_present();
 /// </summary>
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size);
 
+// Moves the window inside the work area of its parent's display. A window bigger than the work area keeps
+// its top left corner, and its title bar, on screen.
+void clamp_to_work_area(wxTopLevelWindow& window);
+
 
 }}
 

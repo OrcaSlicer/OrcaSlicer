@@ -294,7 +294,7 @@ public:
     // the user picks another segment, whose index is then in "selected". Labels are UTF-8, e.g. from _u8L().
     // The track is drawn in ImGuiCol_FrameBg, the selected segment in ImGuiCol_Button / ImGuiCol_ButtonHovered,
     // and ImGuiStyleVar_FramePadding sets the padding around each label
-    bool multi_switch(const char* id, const std::vector<std::string>& labels, int& selected);
+    bool multi_switch(const char* id, const std::vector<std::string>& labels, int& selected, const float min_btn_width = -1.f);
 
     // set font
     const std::vector<std::string> get_fonts_names() const { return m_fonts_names; }
@@ -499,6 +499,7 @@ public:
 
     //BBS
     static void on_change_color_mode(bool is_dark);
+    static bool is_dark_mode(); // ORCA allow helper files call m_is_dark_mode without calling wxGetApp().dark_mode()
     static void push_toolbar_style(const float scale);
     static void pop_toolbar_style();
     static void push_menu_style(const float scale);
@@ -515,6 +516,8 @@ public:
     static void pop_combo_style();
     static void push_radio_style(const float scale);
     static void pop_radio_style();
+    static void push_multi_switch_style(const float scale);
+    static void pop_multi_switch_style();
 
     //BBS
     static int TOOLBAR_WINDOW_FLAGS;

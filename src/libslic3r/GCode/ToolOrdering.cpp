@@ -1551,57 +1551,6 @@ static std::vector<FlushMatrix> prepare_flush_matrices(const PrintConfig& print_
     return nozzle_flush_mtx;
 }
 
-// Groups each tool's nozzles into runs of the same diameter and flow type, or uses the nozzles the printer
-// reports installed on the tool (extruder_nozzle_stats) when it reports any.
-// full_config supplies default_nozzle_volume_type, which is not a static PrintConfig member.
-static std::vector<MultiNozzleUtils::NozzleGroupInfo> build_nozzle_groups(const MachineTopology& topology, const PrintConfig& print_config, const ConfigBase& full_config)
-{
-    std::vector<MultiNozzleUtils::NozzleGroupInfo> nozzle_groups;
-    auto extruder_nozzle_counts = get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values);
-    for (size_t idx = 0; idx < topology.tools.size(); ++idx) {
-        std::vector<std::pair<const MachineTopology::Nozzle*, int>> kinds;
-        for (const MachineTopology::Nozzle& nozzle : topology.nozzles) {
-            if (nozzle.tool != int(idx))
-                continue;
-            if (!kinds.empty() && kinds.back().first->diameter == nozzle.diameter && kinds.back().first->flow_type == nozzle.flow_type)
-                ++kinds.back().second;
-            else
-                kinds.emplace_back(&nozzle, 1);
-        }
-        if (kinds.empty())
-            continue;
-        if (idx >= extruder_nozzle_counts.size() || extruder_nozzle_counts[idx].empty()) {
-            // No rack synced or set: use the printer's per-slot defaults when they differ by slot (H3C: eight
-            // Standard hotends and one TPU285), so each filament can only land on a hotend that prints it.
-            // A profile with one default per extruder keeps the topology's nozzles.
-            const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(full_config, int(idx));
-            const bool mixed = !slots.empty() && int(slots.size()) == topology.tools[idx].nozzle_positions &&
-                std::any_of(slots.begin(), slots.end(), [&slots](NozzleVolumeType t) { return t != slots.front(); });
-            if (mixed) {
-                const std::string diameter = format_diameter_to_str(kinds.front().first->diameter);
-                std::map<NozzleVolumeType, int> counts;
-                for (NozzleVolumeType t : slots)
-                    ++counts[t];
-                for (const auto& [volume_type, count] : counts)
-                    nozzle_groups.emplace_back(diameter, volume_type, int(idx), count);
-            } else {
-                for (const auto& [nozzle, count] : kinds)
-                    nozzle_groups.emplace_back(format_diameter_to_str(nozzle->diameter), nozzle->flow_type, int(idx), count);
-            }
-        } else {
-            std::string diameter = format_diameter_to_str(kinds.front().first->diameter);
-            NozzleVolumeType vt = kinds.front().first->flow_type;
-            if (vt == nvtHybrid) {
-                for (auto& [volume_type, count] : extruder_nozzle_counts[idx])
-                    nozzle_groups.emplace_back(diameter, volume_type, int(idx), count);
-            } else {
-                nozzle_groups.emplace_back(diameter, vt, int(idx), extruder_nozzle_counts[idx][vt]);
-            }
-        }
-    }
-    return nozzle_groups;
-}
-
 static std::vector<FilamentUsageType> get_filament_usage_types(const Print& print)
 {
     // Grouping sees the physical filaments of a mixed slot, never the slot.
@@ -1653,7 +1602,6 @@ static FilamentGroupContext build_filament_group_context(
     bool         has_multiple_nozzle = topology.has_nozzle_rack();
 
     auto nozzle_flush_mtx = prepare_flush_matrices(print_config);
-    auto nozzle_groups    = build_nozzle_groups(topology, print_config, print->full_print_config());
 
     std::vector<std::set<int>> ext_unprintable_filaments;
     collect_unprintable_limits(physical_unprintables, geometric_unprintables, extruder_nums, ext_unprintable_filaments);
@@ -1733,12 +1681,7 @@ static FilamentGroupContext build_filament_group_context(
     else
         context.group_info.filament_volume_map = std::vector<int>(filament_nums, (int)(NozzleVolumeType::nvtHybrid));
 
-    // Prefer the per-slot rack (type and diameter per physical slot) when a project or printer sync
-    // provided it; otherwise the per-type groups above.
-    {
-        std::vector<MultiNozzleUtils::NozzleInfo> per_slot = MultiNozzleUtils::build_nozzle_list_from_extruder_nozzles(print_config);
-        context.nozzle_info.nozzle_list = per_slot.empty() ? build_nozzle_list(nozzle_groups) : std::move(per_slot);
-    }
+    context.nozzle_info.nozzle_list = MultiNozzleUtils::build_nozzle_list(topology);
 
     // Multi nozzle diameter mode keeps every nozzle and restricts each filament to its chosen
     // diameter in the solver. With the mode off only nozzles of the printer's diameter are usable.
