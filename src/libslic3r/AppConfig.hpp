@@ -12,6 +12,7 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/UpdateHandoff.hpp"
 #include "calib.hpp"
 
 #define ENV_DEV_HOST		"0"
@@ -48,6 +49,9 @@
 #define SETTING_OPENGL_PHONG_SMOOTH_NORMALS "opengl_phong_smooth_normals"
 #define SETTING_OPENGL_REALISTIC_PREVIEW "opengl_realistic_preview"
 #define SETTING_OPENGL_REALISTIC_GLOSS "opengl_realistic_gloss"
+// "disable" or the file name of an environment map, one of Ops::env_map_files()
+#define SETTING_OPENGL_REALISTIC_ENV_MAP "opengl_realistic_env_map"
+#define SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED "disable"
 #define SETTING_OPENGL_OUTLINE_PERSISTENT "opengl_outline_persistent"
 #define SETTING_OPENGL_OUTLINE_COLOR "opengl_outline_color"
 #define SETTING_OPENGL_SELECTION_OUTLINE_COLOR "opengl_selection_outline_color"
@@ -382,6 +386,22 @@ public:
 
 	// Get the Orca profile update url.
 	std::string 		profile_update_url() const;
+
+	// Update channel the user picked: "stable" or "prerelease". Empty means stable.
+	std::string 		update_channel() const { return this->get("update_channel"); }
+	void 				set_update_channel(const std::string& channel) { this->set("update_channel", channel); }
+
+	// Identity of the build that is installed: the artifact digest it came from and
+	// the channel it came from. Empty until the first in-app update.
+	std::string 		installed_artifact(const std::string& install_root) const
+							{ return this->get(install_identity_key(install_root)); }
+	// Both values are keyed by install root: two copies of the application share one
+	// config file, and one must not be read as the other. The artifact lives under
+	// install_identity_key(root), the channel under that key plus ".channel".
+	std::string 		installed_channel(const std::string& install_root) const;
+	void 				set_installed_build(const std::string& install_root, const std::string& channel, const std::string& artifact);
+	// Moves a build recorded before the identity was keyed by install root into this root's slot.
+	void 				migrate_installed_artifact(const std::string& install_root);
 
 	// Returns the original Slic3r version found in the ini file before it was overwritten
 	// by the current version

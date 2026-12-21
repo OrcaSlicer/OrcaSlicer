@@ -303,17 +303,17 @@ the camera at `iso` and fitted to it.
 | # | Step | Parts after | Also checked |
 |---|---|---|---|
 | 0 | start | part 0 `mesh_volume` 8000 · part 1 1000, both type part | the object's `bbox` is x 90–115, y 90–115, z 0–25 |
-| 1 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked | as after 0 | |
+| 1 | Mesh Boolean opened, `{imgui_name: "Union"}` clicked | as after 0 | |
 | 2 | a click at `{object: 0, part: 0, spot: "front"}`, then at `{object: 0, part: 1, spot: "top"}`: Union's one list takes each part clicked | as after 0 | the panel's texts hold "Cube" and "Generic-Cube", the parts' names, in that order |
 | 3 | `{imgui_name: "btn"}`, then idle | one part, type part, its name ending ` - union`, `mesh_volume` 8875 to 1 | the object's `bbox` as after 0, to 0.01 mm since MCUT shifts the cutter by a few micrometres before it cuts: the result is expressed in the source part's frame, so it does not move; `gizmo()` none: with one part left the selection is neither of the gizmo's modes (`GLGizmoMeshBoolean::target_for`), and the manager closes it (`GLGizmosManager::refresh_on_off_state`) |
 | 4 | `undo` | as after 0 | the operation is one undo step |
 | 5 | `redo` | as after 3 | |
 | 6 | a new project, then the same cube and part again, selected, the camera at `iso` | as after 0 | the `bbox` as after 0 |
-| 7 | Mesh Boolean opened, `{imgui: "Intersection", index: 0}` clicked, "Delete input" left off, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::apply_part_result`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
+| 7 | Mesh Boolean opened, `{imgui_name: "Intersection"}` clicked, "Delete input" left off, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | part 0 type part, its name ending ` - intersection`, `mesh_volume` 125 to 1 · part 1 the tool as it was, 1000 | the object's `bbox` is x 105–115, y 105–115, z 0–10, to 0.01: the intersection and its tool are left 15 mm above the bed, and the object is put back on it, since it was not sinking before (`ensure_on_bed` in `GLGizmoMeshBoolean::apply_part_result`); `gizmo()` MeshBoolean: two parts are left, so it stays open |
 | 8 | `undo` | as after 0 | the `bbox` as after 0 |
 | 9 | `redo` | as after 7 | |
 | 10 | a new project, the same cube and part, then `object_transform {object: 0, translate: [0, 0, -5], drop_to_bed: false}`, selected, the camera at `iso` | as after 0 | the object's `bbox` is x 90–115, y 90–115, z -5–20: it is sunk 5 mm into the bed |
-| 11 | Mesh Boolean opened, `{imgui: "Union", index: 0}` clicked, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | as after 3 | the `bbox` as after 10, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
+| 11 | Mesh Boolean opened, `{imgui_name: "Union"}` clicked, the parts clicked into the list as in 2, then `{imgui_name: "btn"}`, then idle | as after 3 | the `bbox` as after 10, to 0.01: the object was sinking and still is, so it is not moved; `gizmo()` none |
 | 12 | as 10 | as after 0 | the `bbox` as after 10 |
 | 13 | as 7: an Intersection with "Delete input" left off | as after 7 | the `bbox` as after 7: the intersection and its tool are left 10 mm above the bed, so the object is no longer sinking, and it is put on the bed |
 
@@ -326,7 +326,7 @@ the camera at `iso` and fitted to them.
 |---|---|---|---|
 | 0 | start | A, B: one part each, `mesh_volume` 8000 | |
 | 1 | `part_boolean {objects: [0, 1]}` | as after 0 | reply `gizmo` "MeshBoolean", `objects` A and B; `gizmo()` MeshBoolean; `selected()` objects [0, 1] |
-| 2 | `{imgui: "Union", index: 0}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
+| 2 | `{imgui_name: "Union"}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
 | 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 1 | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
 | 4 | `undo` | as after 0 | the operation is one undo step |
 | 5 | `redo` | as after 3 | |

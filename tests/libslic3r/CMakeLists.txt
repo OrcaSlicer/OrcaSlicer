@@ -60,6 +60,7 @@ add_executable(${_TEST_NAME}_tests
     test_exclusion_volumes.cpp
     test_fill_corner_smoothing.cpp
     test_filament_mixer.cpp
+    test_lane_feeds.cpp
     test_fill_plane_path.cpp
     test_adaptive_infill_field.cpp
     test_geometry.cpp
@@ -79,6 +80,7 @@ add_executable(${_TEST_NAME}_tests
     test_mutable_priority_queue.cpp
     test_minimum_spanning_tree.cpp
     test_nozzle_volume_type.cpp
+    test_multi_nozzle_diameter.cpp
     test_obj.cpp
     test_painted_modifier.cpp
     test_step.cpp
@@ -96,6 +98,9 @@ add_executable(${_TEST_NAME}_tests
     test_miniz_extension.cpp
     test_timeutils.cpp
     test_semver.cpp
+    test_update_channel.cpp
+    test_update_handoff.cpp
+    test_update_helper.cpp
     test_voronoi.cpp
     test_wipe_tower_estimate.cpp
     test_wipe_tower.cpp
