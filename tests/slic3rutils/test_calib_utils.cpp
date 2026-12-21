@@ -23,7 +23,8 @@ TEST_CASE("Auto Flow Dynamics gives each filament the ID of the object it prints
     REQUIRE(model.objects.size() >= 3);
 
     Preset print_preset(Preset::TYPE_PRINT, "print");
-    print_preset.config = DynamicPrintConfig::full_print_config();
+    // a print preset holds print settings only; set_for_auto_pa_model_and_config() applies it over the full config
+    print_preset.config.apply_only(DynamicPrintConfig::full_print_config(), Preset::print_options(), true);
     Preset filament_on_object_0(Preset::TYPE_FILAMENT, "filament A");
     filament_on_object_0.filament_id = "GFA00";
     Preset filament_on_object_2(Preset::TYPE_FILAMENT, "filament B");
