@@ -6090,14 +6090,14 @@ void PrintConfigDef::init_fff_params()
     def = this->add("smooth_speed_discontinuity_area", coBool);
     def->label = L("Smooth speed discontinuity area");
     def->category = L("Quality");
-    def->tooltip  = L("Add the speed transition between discontinuity area.");
+    def->tooltip  = L("Changes the wall speed gradually next to an overhang wall.");
     def->mode     = comAdvanced;
-    def->set_default_value(new ConfigOptionBool(true));
+    def->set_default_value(new ConfigOptionBool(false));
 
     def           = this->add("smooth_coefficient", coFloat);
     def->label    = L("Smooth coefficient");
     def->category = L("Quality");
-    def->tooltip  = L("The smaller the number, the longer the speed transition path. 0 means not apply.");
+    def->tooltip  = L("How fast the speed ramps up. Smaller values give a longer ramp. 0 turns it off.");
     def->mode     = comAdvanced;
     def->min      = 0;
     def->set_default_value(new ConfigOptionFloat(80));

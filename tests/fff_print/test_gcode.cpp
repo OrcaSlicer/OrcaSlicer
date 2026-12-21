@@ -956,3 +956,98 @@ TEST_CASE("Resonance avoidance keeps outer walls within their volumetric speed l
         CHECK_THAT(speed, Catch::Matchers::WithinAbs(expected_speed, 0.5));
     }
 }
+
+namespace {
+
+// The speed discontinuity ramp applies the slower group's speed as a cap that rises to the faster
+// group's own speed across the junction. Two stacked cubes offset in X give the step to ramp across:
+// the upper one overhangs the lower by half its width, so its walls run from supported to overhang
+// inside a single loop. Only the overhang settings may lower a wall speed here, so any difference
+// between the two exports is the ramp's doing.
+std::string discontinuity_gcode(bool smoothing)
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"layer_height", layer_height},
+        {"initial_layer_print_height", layer_height},
+        {"wall_loops", "2"},
+        {"detect_overhang_wall", "1"},
+        {"enable_overhang_speed", "1"},
+        {"enable_overhang_bridge_fan", "0"},
+        {"slowdown_for_curled_perimeters", "0"},
+        {"zaa_enabled", "0"},
+        {"outer_wall_speed", "200"},
+        {"inner_wall_speed", "300"},
+        {"overhang_1_4_speed", "0"},
+        {"overhang_2_4_speed", "50"},
+        {"overhang_3_4_speed", "30"},
+        {"overhang_4_4_speed", "10"},
+        {"bridge_speed", "50"},
+        {"slow_down_for_layer_cooling", "0"},
+        {"slow_down_layers", "0"},
+        {"enable_arc_fitting", "0"},
+        {"smooth_speed_discontinuity_area", smoothing ? "1" : "0"},
+        {"smooth_coefficient", "80"},
+    });
+    TriangleMesh part = make_cube(20., 20., 5.);
+    TriangleMesh top  = make_cube(20., 20., 5.);
+    top.translate(10.f, 0.f, 5.f);
+    part.merge(top);
+    return Test::slice({part}, config);
+}
+
+// Each extruding move over 1mm of `role`: where it runs and at what speed (mm/s).
+struct WallMove
+{
+    double x0, y0, x1, y1, speed;
+};
+
+std::vector<WallMove> role_moves(const std::string &gcode, std::string_view role)
+{
+    std::vector<WallMove> moves;
+    bool in_role = false;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view comment = line.comment();
+        if (comment.find("TYPE:") != std::string_view::npos)
+            in_role = comment.substr(comment.find("TYPE:") + 5) == role;
+        if (in_role && line.extruding(self) && line.dist_XY(self) > 1.)
+            moves.push_back({self.x(), self.y(), line.new_X(self), line.new_Y(self), line.new_F(self) / Test::MM_PER_MIN});
+    });
+    return moves;
+}
+
+} // namespace
+
+TEST_CASE("The speed discontinuity ramp only lowers a wall's speed, and never an overhang wall's", "[GCode]")
+{
+    const std::string off = discontinuity_gcode(false);
+    const std::string on  = discontinuity_gcode(true);
+
+    for (const std::string role : {"Outer wall", "Inner wall", "Overhang wall"}) {
+        INFO(role);
+        const std::vector<WallMove> before = role_moves(off, role);
+        const std::vector<WallMove> after  = role_moves(on, role);
+        REQUIRE_FALSE(before.empty());
+        // The ramp caps speeds along the paths that are already there: same moves, same places.
+        REQUIRE(after.size() == before.size());
+
+        bool slowed = false;
+        for (size_t i = 0; i < after.size(); ++i) {
+            CHECK_THAT(after[i].x0, Catch::Matchers::WithinAbs(before[i].x0, 0.01));
+            CHECK_THAT(after[i].y0, Catch::Matchers::WithinAbs(before[i].y0, 0.01));
+            CHECK_THAT(after[i].x1, Catch::Matchers::WithinAbs(before[i].x1, 0.01));
+            CHECK_THAT(after[i].y1, Catch::Matchers::WithinAbs(before[i].y1, 0.01));
+            if (role == "Overhang wall") {
+                // Overhang walls keep the speed they print at with the ramp off.
+                CHECK_THAT(after[i].speed, Catch::Matchers::WithinAbs(before[i].speed, 1e-3));
+            } else {
+                // Never faster than without the ramp...
+                CHECK(after[i].speed <= before[i].speed + 1e-3);
+                slowed = slowed || after[i].speed < before[i].speed - 1e-3;
+            }
+        }
+        if (role != "Overhang wall")
+            CHECK(slowed); // ...and the ramp has to slow something down to earn its place.
+    }
+}

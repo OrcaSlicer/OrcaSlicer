@@ -580,12 +580,11 @@ protected:
     std::string extrude_path(const ExtrusionPath& path, const std::string& description = "", double speed = -1.);
 
     // BBS: smooth speed of discontinuity areas, ported from Bambu Studio.
-    // Ramps the wall speed across the step between adjacent speed groups, so
-    // enable_arc_fitting stays available (unlike extrusion rate smoothing).
+    // Marks the paths next to a speed step with the ramp as an upper limit, which
+    // _extrude_piece() applies to the speeds it computes, so the ramp can only lower
+    // a speed (unlike extrusion rate smoothing, which also disables arc fitting).
     void            smooth_speed_discontinuity_area(ExtrusionPaths &paths);
-    std::vector<ExtrusionPaths> merge_same_speed_paths(const ExtrusionPaths &paths);
-    ExtrusionPaths  set_speed_transition(std::vector<ExtrusionPaths> &paths);
-    void            split_and_mapping_speed(double other_path_v, double final_v, ExtrusionPaths &this_path, double max_smooth_length, ExtrusionPaths &interpolated_paths, bool split_from_left = true);
+    std::vector<std::vector<size_t>> merge_same_speed_paths(ExtrusionPaths &paths);
     // Nominal speed of a wall path, kept in sync with the speed resolution in _extrude_piece().
     double          get_path_speed(const ExtrusionPath &path);
     double          mapping_speed(double dist);

@@ -185,6 +185,12 @@ public:
     // Height of the extrusion, used for visualization purposes.
     float height;
     double smooth_speed = 0;
+    // BBS: smooth speed discontinuity ramp (ported from Bambu Studio): the speed the ramp
+    // starts from at a junction with a slower group of paths, and that junction's distance
+    // from this end of the path. A zero base means no ramp at that end.
+    struct SmoothRamp { double base = 0.; double distance = 0.; };
+    SmoothRamp smooth_ramp_start;
+    SmoothRamp smooth_ramp_end;
     bool z_contoured = false;
 
     ExtrusionPath() : mm3_per_mm(-1), width(-1), height(-1), m_role(erNone), m_no_extrusion(false) {}
@@ -199,6 +205,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -212,6 +220,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -225,6 +235,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -238,6 +250,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -252,6 +266,8 @@ public:
         this->width = rhs.width;
         this->height = rhs.height;
         this->smooth_speed = rhs.smooth_speed;
+        this->smooth_ramp_start = rhs.smooth_ramp_start;
+        this->smooth_ramp_end = rhs.smooth_ramp_end;
         this->z_contoured = rhs.z_contoured;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
@@ -266,6 +282,8 @@ public:
         this->width = rhs.width;
         this->height = rhs.height;
         this->smooth_speed = rhs.smooth_speed;
+        this->smooth_ramp_start = rhs.smooth_ramp_start;
+        this->smooth_ramp_end = rhs.smooth_ramp_end;
         this->z_contoured = rhs.z_contoured;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
