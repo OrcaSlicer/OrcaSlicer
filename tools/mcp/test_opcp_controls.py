@@ -347,22 +347,22 @@ def console(orca):
     press(orca, {"label": "Console"})
     check("console (feature in progress): Console opens \"G-code Console\"",
           checks.reached(lambda: console_text(orca) is not None, "the console opens"), other_windows(orca))
-    for line, payload, result, reason, output, shown in (
-            ("M115", {"param": "M115\n"}, 0, None, ["FIRMWARE_NAME:Klipper FIRMWARE_VERSION:v0.12.0-sim"],
-             "FIRMWARE_NAME:Klipper FIRMWARE_VERSION:v0.12.0-sim"),
-            ("M999", {"param": "M999\n"}, 0, None, ["// Unknown command:\"M999\""], "// Unknown command:\"M999\""),
-            ("G1 X10", {"param": "G1 X10\n"}, -4, "Must home axis first", None, "Must home axis first")):
+    for line, payload, result, reason, shown in (
+            ("M115", {"param": "M115\n"}, 0, None, None),
+            ("M999", {"param": "M999\n"}, 0, None, None),
+            ("G1 X10", {"param": "G1 X10\n"}, -4, "Must home axis first", "Must home axis first")):
         name = f"console {line}"
         since = mark(P1T6)
         orca.call("widget_set_value", target={"name": "console_input"}, value=line, submit=False)
         orca.call("widget_click", target={"label": "Send", "within": CONSOLE})
-        request = one_request(name, since, "print.gcode_line", payload, result, reason)
-        if request is not None and output is not None:
-            t.equal(f"{name}: answered with output {output}", (reply_to(request) or {}).get("output"), output)
-        wait_check(t, f"{name}: the console shows \"> {line}\" and then {shown!r}",
-                   lambda: f"> {line}\n" in (console_text(orca) or "")
-                   and shown in (console_text(orca) or "").split(f"> {line}\n", 1)[-1],
+        one_request(name, since, "print.gcode_line", payload, result, reason)
+        wait_check(t, f"{name}: the console shows \"> {line}\"",
+                   lambda line=line: f"> {line}\n" in (console_text(orca) or ""),
                    seen=lambda: console_text(orca))
+        if shown is not None:
+            wait_check(t, f"{name}: the console shows the refusal {shown!r}",
+                       lambda line=line, shown=shown: shown in (console_text(orca) or "").split(f"> {line}\n", 1)[-1],
+                       seen=lambda: console_text(orca))
     escape(orca, CONSOLE)
 
 

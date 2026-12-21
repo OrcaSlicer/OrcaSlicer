@@ -373,10 +373,11 @@ answers its command "unsupported command" ([Replies and refusals](#replies-and-r
   ([`print.motors_off`](../OPCP/opcp/05-commands.md#printmotors_off)).
 - **Console** opens the *G-code Console*. What the user types or pastes goes as one `print.gcode_line`,
   each non-blank line ended with `\n`, so a pasted script runs whole. The window shows each line sent after
-  a `>`, then the reply's `output` lines, a note when the Printer left output out or is still running the
-  script, or the Printer's reason for refusing it; the console raises no separate refusal notice. It
-  keeps the last 2000 lines, takes input only while the Printer is connected, and closes when another
-  printer is selected ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
+  a `>`, and the Printer's reason when it refuses the command; a successful reply is a plain ack and
+  reports no output or end of the script, so nothing more appears for an accepted script. The console
+  raises no separate refusal notice. It keeps the last 2000 lines, takes input only while the Printer is
+  connected, and closes when another printer is selected
+  ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
 
 ### Replies and refusals
 
@@ -869,7 +870,9 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
    keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it
    (see [Timers and retries](#timers-and-retries)). A start that was never queued was never sent, so the
    wait cannot start the job twice. The job is reported as sent once the request is published; the reply
-   is not read, and the job's progress comes from status.
+   is not read, and the job's progress comes from status. A second start sent while an earlier one still
+   waits in the firmware is left to the firmware, which runs the first and refuses the second
+   ([Reply](../OPCP/opcp/07-files-and-print-jobs.md#reply)).
 
 The file uploaded is the sliced project the print dialog exports for the plate, holding that plate's
 G-code under the plate's own number, so the start names `Metadata/plate_<N>.gcode` for plate N. Its name
@@ -1336,8 +1339,9 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 - The *Storage* tab shows the newest 5000 entries of a folder. It uses batch `files.metadata` and
   `files.delete` requests only on a LAN session; over the Cloud it sends one request per file, since a full
   batch can be larger than the 32 KiB the Cloud accepts for a command.
-- A console script still running when its reply comes shows no more output: how it ends shows only in
-  status.
+- A console script shows no output and no end on the wire: the reply to an accepted script is a plain
+  ack, so the console shows only the lines sent and an immediate refusal. Afterwards status shows what
+  the script changed, and a fault in `print_error` and `hms`.
 - A Cloud relay session that drops and comes back does not start the status afresh as a new LAN session
   does. The agent asks for a full snapshot again, but the diffs that arrive before it merge into the last
   session's document, so a field they leave out keeps its earlier value until the snapshot comes. The

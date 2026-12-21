@@ -340,9 +340,9 @@ reads `sent()` and `answer()` from its own mark, and waits 30 s for its state.
    chamber target 0. Chamber 45, answering OK to "If the chamber temperature exceeds 40℃, …" when it asks: `{ctt_val: 45}`, answered 0; `ctt` 45, chamber target 45, and within 60 s the current above
    24 *(fix in progress, S10)*.
 6. Jog unhomed: X −10, the ring's outer left, opens "Confirm" (*Go Home*, *Close*); *Close*: `sent()` holds no
-   `print.xyz_ctrl` and no `print.home`. Again, *Go Home*: `print.home` `{axes: "xyz"}`, answered 0 once homed;
-   `/status` `home_state`, sampled every 0.1 s, reads `"homing"` and then `"idle"`; `printer_status` `homed_axes`
-   `"xyz"` and `home_state` `"idle"`; the summary's position `[150, 150, 0]`.
+   `print.xyz_ctrl` and no `print.home`. Again, *Go Home*: `print.home` `{axes: "xyz"}`, answered 0 as soon as it was
+   sent to the firmware; `/status` `home_state`, sampled every 0.1 s, reads `"homing"` and then `"idle"`;
+   `printer_status` `homed_axes` `"xyz"` and `home_state` `"idle"`; the summary's position `[150, 150, 0]`.
 7. Jog: X −10: `print.xyz_ctrl` `{axis: "X", dir: -1, distance: 10}`, answered 0, x 140. Y +10, the outer top:
    `{axis: "Y", dir: 1, distance: 10}` *(fix in progress: no Y/Z flip)*, answered 0, y 160. Z bed-up "10": `{axis:
    "Z", dir: -1, distance: 10}`, answered -19 "move to -10.0 mm is past the axis's range"; the app tells "The printer
@@ -371,11 +371,10 @@ reads `sent()` and `answer()` from its own mark, and waits 30 s for its state.
     nozzle and bed targets 0, `ctt` 0, `fan_gear` 1710592, `homed_axes` `""`; `printer_status` targets 0, `fans`
     `{part: 0, aux: 10, chamber: 10}`, `homed_axes` `""`, `state` `IDLE`.
 14. Console *(feature in progress)*: *Console* in the Control header opens the window "G-code Console"; a line is
-    typed in its `console_input` and sent with *Send*, and its `console_output` shows "> <line>" and then what came
-    back. `M115`: `print.gcode_line` `{param: "M115\n"}`, answered 0 with `output`
-    `["FIRMWARE_NAME:Klipper FIRMWARE_VERSION:v0.12.0-sim"]`, which the console shows. `M999`: `output`
-    `["// Unknown command:\"M999\""]`, shown. `G1 X10` on the unhomed printer: answered -4 "Must home axis first",
-    which the console shows as "The printer refused the command: Must home axis first".
+    typed in its `console_input` and sent with *Send*, and its `console_output` shows "> <line>". `M115`:
+    `print.gcode_line` `{param: "M115\n"}`, answered 0; the reply is a plain ack, so the console shows no
+    output. `M999`: `{param: "M999\n"}`, answered 0, no output. `G1 X10` on the unhomed printer: answered -4
+    "Must home axis first", which the console shows as "The printer refused the command: Must home axis first".
 
 **Not checked:**
 - The printer's own cold refusal ("nozzle too cold to extrude"): the app's check, at the same 170 °C, sends nothing
