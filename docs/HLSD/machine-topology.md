@@ -85,7 +85,7 @@ command line, is described from its settings alone. Bambu's device sync keeps fi
 
 `filament_map` is the plan: which tool prints each filament. `filament_map_assigns_tools()` says whether it holds,
 whoever filled it in: the slicer's grouping, the user, or the printer through its agent. It does on a printer family
-whose slicer groups filaments onto its nozzles (Bambu today, `is_BBL_printer()`), on one tool with a nozzle rack,
+whose slicer groups filaments onto its nozzles (`Machine::groups_filaments_onto_nozzles()`), on one tool with a nozzle rack,
 and on any printer whose agent reports `takes_filament_mapping`. Where it does not, filament n prints on tool n.
 
 `Print::filament_map_assigns_tools()` asks it for the print, and everything that needs the tool of a filament reads
@@ -153,10 +153,10 @@ lanes. Then:
 ## For machine traits
 
 In the topology, the grouping and the readers of `filament_map`, the vendor is an input in two places only: the
-`vendor_groups_filaments` input of `filament_map_assigns_tools()`, and `Print::is_dynamic_group_reorder()`. The
-Bambu G-code dialect keeps its own vendor checks. A machine-traits object that knows whether a printer family groups
-filaments onto its nozzles passes that trait in, and can hold the topology itself. `flushes_per_toolhead()` sits
-beside the tower's own answer to whether it purges, which stays per tower type.
+`groups_filaments_onto_nozzles` input of `filament_map_assigns_tools()`, which the `Machine` trait of that name
+answers by printer family, and `Print::is_dynamic_group_reorder()`. The Bambu G-code dialect keeps its own vendor
+checks. `flushes_per_toolhead()` sits beside the tower's own answer to
+whether it purges, which stays per tower type.
 
 ## What stays outside it
 
