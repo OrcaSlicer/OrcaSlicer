@@ -1081,7 +1081,9 @@ public:
     // extruder variant, which picks the filament's variant of the same variant string.
     bool has_multi_variant_filament() const;
     // Counts the config slots of a printer: one per (extruder x nozzle volume type) as described by
-    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched.
+    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched. A Hybrid
+    // extruder the stats give no types takes those of its default_nozzle_volume_type, and a Hybrid one-tool
+    // rack takes those of the nozzles the topology lists as installed.
     // Fills nozzle_volume_types with each extruder's volume types in ascending enum order.
     int get_extruder_nozzle_volume_count(int extruder_count, std::vector<std::vector<NozzleVolumeType>>& nozzle_volume_types) const;
     int get_index_for_extruder(int extruder_or_filament_id, std::string id_name, ExtruderType extruder_type, NozzleVolumeType nozzle_volume_type, std::string variant_name, unsigned int stride = 1) const;
@@ -1979,6 +1981,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString,              machine_start_gcode))
     ((ConfigOptionStrings,             filament_start_gcode))
     ((ConfigOptionBool,                single_extruder_multi_material))
+    ((ConfigOptionString,              lane_feeds))
     ((ConfigOptionBool,                manual_filament_change))
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers
     ((ConfigOptionBool,                is_imex))
@@ -3009,6 +3012,23 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+
+// One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
+// entry that names none.
+struct LaneFeed
+{
+    int toolhead = 0;
+    int position = 0;
+};
+// The lanes of a lane_feeds text, each entry a toolhead as in "1,1,2,3,4" or a toolhead and a position on it as in
+// "1:3", given the position count of each toolhead; empty when the text is blank, has more than MAXIMUM_EXTRUDER_NUMBER
+// entries, or an entry names no toolhead of the printer, no position of the toolhead, or a position on a toolhead that
+// holds one nozzle.
+std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead);
+// The toolhead (1-based) of each lane of a list of plain entries, so "1,1,2,3,4" is {1,1,2,3,4}; empty when the text
+// is blank, has more than MAXIMUM_EXTRUDER_NUMBER entries, an entry is not an integer in 1..toolhead_count, or an entry
+// names a position.
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 
 } // namespace Slic3r
 

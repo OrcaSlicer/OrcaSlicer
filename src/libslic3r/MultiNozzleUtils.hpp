@@ -25,6 +25,7 @@
 
 namespace Slic3r {
 struct FilamentInfo; // Slic3r::FilamentInfo (ProjectTask.hpp) — consumed by StaticNozzleGroupResult / the 3mf reader
+struct MachineTopology;
 namespace MultiNozzleUtils {
 
 // Information about a single logical nozzle.
@@ -282,16 +283,12 @@ FilamentChangeSimResult simulate_filament_change_time(
 void normalize_nozzle_map_per_layer(std::vector<std::vector<int>>&                layer_filament_nozzle_maps,
                                     const std::vector<std::vector<unsigned int>>& layer_filaments);
 std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> info);
-
-// The nozzle list from the per-slot rack keys (extruder_nozzle_count / _volume_type / _diameter / _slot),
-// one entry per physical slot so group_id == index == physical slot; empty slots are placeholders with
-// installed == false. Returns an empty list unless the keys were explicitly provided and are
-// consistent (slot ids present, or a diameter for each of at least two nozzles), so printers without
-// per-slot data keep the per-type grouping. Ported from BambuStudio.
-std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfig &print_config);
-// The nozzle sizes the given filaments (0-based) were set to that no installed hotend of the per-slot
-// rack has, smallest first. Empty when the config holds no per-slot rack.
-std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
+// Lists a topology's nozzles in topology order up to each tool's last installed one, so group_id is the index and
+// extruder_id the tool, with installed false for an empty position.
+std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology);
+// The nozzle sizes the given filaments (0-based) were set to that no installed nozzle of the topology has, smallest
+// first.
+std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
 // One hotend a rack printer reports, as the rack sync places it.
 struct ReportedRackHotend
 {
