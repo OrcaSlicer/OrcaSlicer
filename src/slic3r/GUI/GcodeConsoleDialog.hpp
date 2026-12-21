@@ -17,12 +17,12 @@ class MachineObject;
 
 namespace GUI {
 
-// The Device tab's G-code console for an OPCP printer: a log of what was sent and what the printer
-// answered, and an input whose text goes to the printer as one print.gcode_line when the person
+// The Device tab's G-code console for an OPCP printer: a log of the lines sent and the printer's
+// refusals, and an input whose text goes to the printer as one print.gcode_line when the person
 // presses Enter or Send (OPCP 05, print.gcode_line). The input takes several lines, as a pasted
 // script, and sends them together. The window belongs to one printer and closes once another one is
-// selected; it reads the log the printer's MachineObject keeps, so replies that arrive while it is
-// closed show when it opens again.
+// selected; it reads the log the printer's MachineObject keeps, so a refusal that arrives while it is
+// closed shows when it opens again.
 class GcodeConsoleDialog : public DPIDialog
 {
 public:

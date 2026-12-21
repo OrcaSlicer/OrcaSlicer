@@ -32,7 +32,7 @@ constexpr int kRefreshMs = 250;
 } // namespace
 
 GcodeConsoleDialog::GcodeConsoleDialog(wxWindow* parent, MachineObject& printer)
-    // TRN The title of a window in which the user sends G-code commands to a printer and reads its answers.
+    // TRN The title of a window in which the user sends G-code commands to a printer.
     : DPIDialog(parent ? parent : static_cast<wxWindow*>(wxGetApp().mainframe), wxID_ANY, _L("G-code Console"), wxDefaultPosition,
                 wxDefaultSize, wxCAPTION | wxCLOSE_BOX | wxRESIZE_BORDER)
     , m_dev_id(printer.get_dev_id())

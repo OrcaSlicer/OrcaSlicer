@@ -2240,7 +2240,7 @@ TEST_CASE("A Bambu printer error report tracks the status message with the same 
     CHECK(rejected.printer.m_opcp_error_message == "kept detail");
 }
 
-TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies", "[DeviceManager][Errors][integration]")
+TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies, while unknown OPCP fields are ignored", "[DeviceManager][Errors][integration]")
 {
     const json legacy_negative_errno = {{"command", "ipcam_timelapse"},
                                         {"sequence_id", "20010"},
@@ -2261,11 +2261,6 @@ TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies",
                                         {"sequence_id", "20003"},
                                         {"result", "fail"},
                                         {"errno", 0}};
-    const json legacy_running_fail   = {{"command", "get_version"},
-                                        {"sequence_id", "20003"},
-                                        {"result", "fail"},
-                                        {"errno", 5},
-                                        {"running", true}};
     const json legacy_no_sequence    = {{"command", "upgrade_confirm"},
                                         {"result", "success"},
                                         {"errno", 0},
@@ -2284,45 +2279,45 @@ TEST_CASE("Bambu legacy or inconsistent replies are not routed as OPCP replies",
                                         {"sequence_id", "20014"},
                                         {"result", 0},
                                         {"err_code", 50384898}};
-    const json opcp_running_success  = {{"command", "ipcam_timelapse"},
-                                        {"sequence_id", "20010"},
-                                        {"result", 0},
-                                        {"running", true}};
-    const json opcp_running_failure  = {{"command", "get_version"},
-                                        {"sequence_id", "20003"},
-                                        {"result", -19},
-                                        {"running", true}};
-    const json opcp_bad_err_code     = {{"command", "set_ctt"},
-                                        {"sequence_id", "20014"},
-                                        {"result", 0},
-                                        {"err_code", "50384898"}};
-    const json opcp_bad_running      = {{"command", "get_version"},
-                                        {"sequence_id", "20003"},
-                                        {"result", 0},
-                                        {"running", "yes"}};
-    const json opcp_status           = {{"command", "push_status"},
-                                        {"sequence_id", "31000"},
-                                        {"result", 0}};
-    const json opcp_no_sequence      = {{"command", "get_version"},
-                                        {"result", 0}};
+    const json opcp_extra_running_success = {{"command", "ipcam_timelapse"},
+                                             {"sequence_id", "20010"},
+                                             {"result", 0},
+                                             {"running", true}};
+    const json opcp_extra_running_failure = {{"command", "get_version"},
+                                             {"sequence_id", "20003"},
+                                             {"result", -19},
+                                             {"running", true}};
+    const json opcp_extra_running_wrong   = {{"command", "get_version"},
+                                             {"sequence_id", "20003"},
+                                             {"result", 0},
+                                             {"running", "yes"}};
+    const json opcp_bad_err_code          = {{"command", "set_ctt"},
+                                             {"sequence_id", "20014"},
+                                             {"result", 0},
+                                             {"err_code", "50384898"}};
+    const json opcp_status                = {{"command", "push_status"},
+                                             {"sequence_id", "31000"},
+                                             {"result", 0}};
+    const json opcp_no_sequence           = {{"command", "get_version"},
+                                             {"result", 0}};
 
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_negative_errno));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_missing_errno));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_uppercase));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_success_errno));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_fail_zero));
-    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_running_fail));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, legacy_no_sequence));
-    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_running_failure));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_bad_err_code));
-    CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_bad_running));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_status));
     CHECK_FALSE(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_no_sequence));
     CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_success));
     CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_failure));
     CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_pushall));
     CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_success_err_code));
-    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_running_success));
+    // running was removed from OPCP replies; unknown fields are ignored.
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_extra_running_success));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_extra_running_failure));
+    CHECK(should_route_agent_command_reply(BBL_PRINTER_AGENT_ID, opcp_extra_running_wrong));
 
     // Non-Bambu replies always reach the handler, so malformed OPCP still reports.
     CHECK(should_route_agent_command_reply("integration-agent", legacy_negative_errno));
@@ -3552,14 +3547,14 @@ TEST_CASE("An OPCP timelapse storage check and deletion are answered by their se
     CHECK_FALSE(object.timelapse_storage_is_enough);
     CHECK(object.timelapse_storage_file_count == 6);
 
-    // An early reply that says the deletion still runs ends the wait for it.
+    // A reply while the deletion still runs ends the wait for it.
     REQUIRE(object.command_ipcam_delete_oldest_timelapse("", 250) == 0);
     const json deletion = rig.agent->published_message.at("camera");
     CHECK(deletion.at("command") == "ipcam_delete_oldest_timelapse");
     CHECK(deletion.at("total_layer") == 250);
     CHECK_FALSE(deletion.contains("storage"));
     CHECK_FALSE(object.timelapse_delete_done);
-    reply("ipcam_delete_oldest_timelapse", deletion.at("sequence_id").get<std::string>(), R"("result":0,"running":true,"reason":"deleting")");
+    reply("ipcam_delete_oldest_timelapse", deletion.at("sequence_id").get<std::string>(), R"("result":0,"reason":"deleting")");
     CHECK(object.timelapse_delete_done);
 
     // A failed check is no answer: the print goes ahead.
@@ -5258,7 +5253,7 @@ TEST_CASE("A control the printer answers \"unsupported command\" hides for the s
     CHECK_FALSE(bambu.object->offers_command("print.gcode_line"));
 }
 
-TEST_CASE("The console logs what it sent and what the printer answered, oldest first", "[DeviceManager][OPCP]")
+TEST_CASE("The console logs what it sent and a refusal, and ignores removed reply fields", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
@@ -5280,22 +5275,17 @@ TEST_CASE("The console logs what it sent and what the printer answered, oldest f
 
     const std::string first = send();
     CHECK(lines() == std::vector<std::pair<Kind, std::string>>{{Kind::Sent, "M105"}, {Kind::Sent, "G28"}});
-    reply(first, R"("result":0,"output":["T:25.0 /0.0 B:25.1 /0.0","ok"],"output_truncated":true)");
-    CHECK(object.console_lines_logged == 5);
-    CHECK(object.console_log[2].kind == Kind::Output);
-    CHECK(object.console_log[2].text == "T:25.0 /0.0 B:25.1 /0.0");
-    CHECK(object.console_log[3].text == "ok");
-    CHECK(object.console_log[4].kind == Kind::Note);
+    // OPCP no longer defines output, output_truncated or running in the reply; unknown fields are ignored.
+    reply(first, R"("result":0,"output":["T:25.0 /0.0 B:25.1 /0.0","ok"],"output_truncated":true,"running":true)");
+    CHECK(lines() == std::vector<std::pair<Kind, std::string>>{{Kind::Sent, "M105"}, {Kind::Sent, "G28"}});
     // The request is answered: a second reply to it, and a reply to another client's script, log nothing.
     reply(first, R"("result":0,"output":["again"])");
     reply("31", R"("result":0,"output":["theirs"])");
-    CHECK(object.console_lines_logged == 5);
+    CHECK(object.console_lines_logged == 2);
 
-    // A script still running at the reply time notes so, after the output it printed.
     const std::string second = send();
-    reply(second, R"("result":0,"running":true,"reason":"accepted; still running","output":[])");
-    CHECK(object.console_lines_logged == 8);
-    CHECK(object.console_log.back().kind == Kind::Note);
+    reply(second, R"("result":0,"reason":"accepted")");
+    CHECK(object.console_lines_logged == 4);
 
     // A refusal shows in the log with the printer's reason, not as a notification.
     object.last_command_refusal.clear();

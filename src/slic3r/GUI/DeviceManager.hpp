@@ -701,13 +701,13 @@ public:
     bool is_calibration_running();
     bool is_calibration_done();
 
-    // The console's log: what it sent, and the output, notes and refusals the replies brought, oldest
-    // first. It keeps the latest kConsoleLogLines lines; console_lines_logged counts every line ever
-    // logged, so the console window can tell which lines it has yet to show.
+    // The console's log: what it sent and the refusals the replies brought, oldest first. It keeps
+    // the latest kConsoleLogLines lines; console_lines_logged counts every line ever logged, so the
+    // console window can tell which lines it has yet to show.
     struct ConsoleLine
     {
-        enum class Kind { Sent, Output, Note, Error };
-        Kind        kind = Kind::Output;
+        enum class Kind { Sent, Error };
+        Kind        kind = Kind::Sent;
         std::string text;
     };
     static constexpr std::size_t kConsoleLogLines = 2000;
@@ -734,8 +734,8 @@ public:
     void parse_opcp_camera_reply(nlohmann::json& camera);
     void parse_opcp_upgrade_reply(nlohmann::json& upgrade);
     void parse_opcp_virtual_slots(const nlohmann::json& print);
-    // A print.gcode_line reply to the console's request: its output, notes and refusal go to the log.
-    void parse_opcp_console_reply(const nlohmann::json& print, int sequence_id);
+    // A print.gcode_line reply to the console's request: a refusal goes to the log.
+    void parse_opcp_console_reply(const nlohmann::json& print);
     void log_console(ConsoleLine::Kind kind, const std::string& text);
 
     /* printing status */
