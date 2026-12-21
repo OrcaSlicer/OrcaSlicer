@@ -2625,18 +2625,6 @@ void PrintConfigDef::init_fff_params()
     def->nullable = true;
     def->set_default_value(new ConfigOptionFloatsOrPercentsNullable{FloatOrPercent(0, false)});
 
-    def = this->add("overhang_totally_speed", coFloats);
-    def->label = L("100%");
-    def->category = L("Speed");
-    def->full_label = L("Fully unsupported overhang wall speed");
-    def->tooltip = L("Speed of an overhang wall that has no overlap with the layer below. "
-                     "0 prints it at the external bridge speed.");
-    def->sidetext = L("mm/s");
-    def->min = 0;
-    def->mode = comAdvanced;
-    def->nullable = true;
-    def->set_default_value(new ConfigOptionFloatsNullable{0});
-
     def = this->add("bridge_speed", coFloats);
     def->label = L("External");
     def->category = L("Speed");
@@ -6882,23 +6870,6 @@ void PrintConfigDef::init_fff_params()
     def->tooltip = L("This detects the overhang percentage relative to line width and uses a different speed to print. For 100% overhang, bridging speed is used.");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionBool(true));
-
-    def = this->add("smooth_speed_discontinuity_area", coBool);
-    def->label = L("Smooth speed next to overhang walls");
-    def->category = L("Quality");
-    def->tooltip = L("Ramp the speed of a wall down to the speed of the overhang wall it meets, instead of changing "
-                     "it at once.");
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionBool(false));
-
-    def = this->add("smooth_coefficient", coFloat);
-    def->label = L("Smooth coefficient");
-    def->category = L("Quality");
-    def->tooltip = L("How fast the speed ramps up away from an overhang wall. The smaller the number, the longer "
-                     "the ramp. 0 turns the ramp off.");
-    def->min = 0;
-    def->mode = comAdvanced;
-    def->set_default_value(new ConfigOptionFloat(80));
 
     def = this->add("unsupported_wall_last", coBool);
     def->label = L("Print unsupported walls last");
@@ -11213,7 +11184,7 @@ void PrintConfigDef::handle_legacy(t_config_option_key &opt_key, std::string &va
         "z_hop_type", "z_lift_type", "bed_temperature_difference","long_retraction_when_cut",
         "retraction_distance_when_cut",
         "internal_bridge_support_thickness", "top_area_threshold", "reduce_wall_solid_infill","filament_load_time","filament_unload_time",
-        "silent_mode",
+        "smooth_coefficient", "overhang_totally_speed", "silent_mode",
         "overhang_speed_classic",
         "anisotropic_surfaces", // superseded by top_surface_fill_order / bottom_surface_fill_order
         // Belt printer keys retired before the first release: the global-mode and
@@ -11316,7 +11287,6 @@ std::set<std::string> print_options_with_variant = {
     "overhang_2_4_speed",
     "overhang_3_4_speed",
     "overhang_4_4_speed",
-    "overhang_totally_speed",
     "slowdown_for_curled_perimeters",
     "allow_overhang_speedup",
     "bridge_speed",

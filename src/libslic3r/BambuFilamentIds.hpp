@@ -1,5 +1,4 @@
-#ifndef slic3r_BambuFilamentIds_hpp_
-#define slic3r_BambuFilamentIds_hpp_
+#pragma once
 
 #include <string>
 #include <unordered_map>
@@ -20,5 +19,3 @@ const BambuFilamentIdMap &bambu_filament_id_map();
 std::string bambu_filament_id(const std::string &orca_filament_id);
 
 } // namespace Slic3r
-
-#endif // slic3r_BambuFilamentIds_hpp_
