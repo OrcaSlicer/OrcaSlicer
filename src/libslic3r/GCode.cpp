@@ -8745,8 +8745,6 @@ std::vector<std::vector<size_t>> GCode::merge_same_speed_paths(ExtrusionPaths &p
 // they print at with the feature off.
 void GCode::smooth_speed_discontinuity_area(ExtrusionPaths &paths)
 {
-    // SMOOTHDBG: temporary instrumentation (before the early return).
-    BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG mark_enter paths=" << paths.size() << " coeff=" << m_smooth_coefficient;
     if (paths.size() <= 1 || m_smooth_coefficient <= 0)
         return;
 
@@ -8754,14 +8752,6 @@ void GCode::smooth_speed_discontinuity_area(ExtrusionPaths &paths)
     const std::vector<std::vector<size_t>> groups = merge_same_speed_paths(paths);
 
     auto group_speed = [&paths](const std::vector<size_t> &group) { return paths[group.front()].smooth_speed; };
-
-    // SMOOTHDBG: temporary instrumentation.
-    {
-        std::string dbg;
-        for (const auto &g : groups)
-            dbg += "[" + std::to_string((int) paths[g.front()].role()) + ":" + std::to_string(group_speed(g)) + "x" + std::to_string(g.size()) + "]";
-        BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG mark paths=" << paths.size() << " coeff=" << m_smooth_coefficient << " groups=" << dbg;
-    }
 
     // Step 2: at every step between two groups, the faster group gets the ramp up from the
     // slower group's speed on the side of the junction, running until the parabola reaches
@@ -8771,20 +8761,15 @@ void GCode::smooth_speed_discontinuity_area(ExtrusionPaths &paths)
         const double right_speed  = group_speed(groups[group_idx + 1]);
         const bool   left_faster  = need_smooth_speed(paths[groups[group_idx + 1].front()], paths[groups[group_idx].front()]);
         const bool   right_faster = need_smooth_speed(paths[groups[group_idx].front()], paths[groups[group_idx + 1].front()]);
-        BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG junction " << group_idx << " left=" << left_speed << " right=" << right_speed
-                                << " left_faster=" << left_faster << " right_faster=" << right_faster;
         if (!left_faster && !right_faster)
             continue;
 
         const std::vector<size_t> &faster = left_faster ? groups[group_idx] : groups[group_idx + 1];
         const double               base   = left_faster ? right_speed : left_speed;
         // Bambu: overhang paths keep their speed, so no ramp starts from one of them either.
-        if (base <= 0 || paths[faster.front()].role() == erOverhangPerimeter) {
-            BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG skip base=" << base << " faster_role=" << (int) paths[faster.front()].role();
+        if (base <= 0 || paths[faster.front()].role() == erOverhangPerimeter)
             continue;
-        }
         const double ramp_length = get_speed_coor_x(group_speed(faster)) - get_speed_coor_x(base);
-        BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG ramp_length=" << ramp_length << " faster_group_size=" << faster.size();
         double       distance    = 0.; // from the junction to the near end of the path being visited
         if (left_faster) {
             // The junction sits at the end of the faster group: walk it backwards.
@@ -9030,12 +9015,6 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     // per-point overhang slowdown still applies and the geometry does not change.
     const bool smooth_discontinuity = m_config.detect_overhang_wall.value && m_config.smooth_speed_discontinuity_area.value
                                        && loop_ref.is_set_speed_discontinuity_area();
-    // SMOOTHDBG: temporary instrumentation.
-    if (loop_ref.is_set_speed_discontinuity_area())
-        BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG gate=" << smooth_discontinuity << " detect=" << m_config.detect_overhang_wall.value
-                                << " cfg=" << m_config.smooth_speed_discontinuity_area.value
-                                << " coeff=" << m_config.smooth_coefficient.value << " role_gate=" << loop_ref.is_set_speed_discontinuity_area();
-
     if (!enable_seam_slope) {
         // BBS: smooth speed of discontinuity areas
         if (smooth_discontinuity) {
@@ -10215,11 +10194,6 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
     // It only ever lowers a speed, so Orca's own overhang slowdown stands and no wall
     // move prints faster than with the feature off.
     if (path.smooth_ramp_start.base > 0. || path.smooth_ramp_end.base > 0.) {
-        // SMOOTHDBG: temporary instrumentation.
-        BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG cap role=" << (int) path.role() << " base_start=" << path.smooth_ramp_start.base
-                                << " dist_start=" << path.smooth_ramp_start.distance << " base_end=" << path.smooth_ramp_end.base
-                                << " dist_end=" << path.smooth_ramp_end.distance << " speed=" << speed
-                                << " pts=" << new_points.size() << " coeff=" << m_smooth_coefficient;
         const Points3 &vertices = path.polyline.points;
         if (vertices.size() >= 2) {
             if (new_points.empty())
@@ -10255,12 +10229,9 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                 if (path.smooth_ramp_end.base > 0.)
                     point.speed = std::min(point.speed, float(mapping_speed(get_speed_coor_x(path.smooth_ramp_end.base) +
                                                                           path.smooth_ramp_end.distance + total_mm - along)));
-                if (point.speed < before)
-                    BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG capped_point along=" << along << " " << before << "->" << point.speed;
                 capped = capped || point.speed < before;
             }
             // A capped path prints point by point, like a path whose overhang speeds vary.
-            BOOST_LOG_TRIVIAL(error) << "SMOOTHDBG cap_done capped=" << capped << " total_mm=" << total_mm << " npts=" << new_points.size();
             if (capped)
                 requires_segmented_extrusion = true;
         }

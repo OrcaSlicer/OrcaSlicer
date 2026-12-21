@@ -1240,6 +1240,9 @@ std::string discontinuity_gcode(bool smoothing)
         {"slow_down_for_layer_cooling", "0"},
         {"slow_down_layers", "0"},
         {"enable_arc_fitting", "0"},
+        // The default 2 mm3/s crushes both wall speeds below the overhang speed the ramp
+        // starts from, so the cap could never bind; real filament profiles sit far above it.
+        {"filament_max_volumetric_speed", "1000"},
         {"smooth_speed_discontinuity_area", smoothing ? "1" : "0"},
         {"smooth_coefficient", "80"},
     });
