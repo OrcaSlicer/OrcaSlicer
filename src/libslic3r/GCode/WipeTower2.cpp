@@ -2438,25 +2438,32 @@ int WipeTower2::first_toolchange_to_nonsoluble_nonsupport(
         // Rank a filament: 2 = the most used type, 1 = a compatible (bonding) type, 0 = otherwise.
         auto rank = [&](int tool) -> int {
             const FilamentParameters &f = m_filpar[tool];
-            if (f.is_soluble) return -1;
+            if (f.is_soluble || f.is_support) return -1;
             if (f.material == m_most_used_filament_type) return 2;
             return MaterialType::bonds(f.material, m_most_used_filament_type) ? 1 : 0;
         };
-        // Orca: with nothing better on the layer, keep the first toolchange so the finish-layer saving and the
-        // minimal-purge clamp still apply to it (depth and wipe volume accounting, see save_on_last_wipe()).
+        // As below, a filament changed to finishes the layer, and the one loaded at its start only when it
+        // suits the tower better than all of them.
         int best_rank = 0, best_idx = 0;
-        // The filament already loaded at the start of the layer can finish it before any toolchange.
-        if (int r = rank(tool_changes.front().old_tool); r > best_rank) {
-            best_rank = r;
-            best_idx  = -1;
-        }
         for (size_t idx = 0; idx < tool_changes.size(); ++idx)
             if (int r = rank(tool_changes[idx].new_tool); r > best_rank) {
                 best_rank = r;
                 best_idx  = int(idx);
             }
-        return best_idx;
+        return rank(tool_changes.front().old_tool) > best_rank ? -1 : best_idx;
     }
+
+    auto is_wall_filament = [this](size_t tool) {
+        return !m_filpar[tool].is_soluble && !m_filpar[tool].is_support;
+    };
+    for (size_t idx = 0; idx < tool_changes.size(); ++idx)
+        if (is_wall_filament(tool_changes[idx].new_tool))
+            return idx;
+    if (is_wall_filament(tool_changes.front().old_tool))
+        return -1;
+    // Only support/soluble filaments on this layer: keep the first toolchange so the
+    // finish-layer saving and the minimal-purge clamp still apply to it (Orca depth
+    // and wipe volume accounting, see save_on_last_wipe()).
     return 0;
 }
 
