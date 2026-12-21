@@ -84,6 +84,9 @@ esac
 if [ "$(uname -s)" = Linux ] && [ -z "${DISPLAY:-}" ] && [ -z "${wayland_display}" ]; then
     if command -v xvfb-run >/dev/null 2>&1; then
         ctest_cmd=(xvfb-run -a ctest)
+        # wxWidgets asks the desktop portal for the color scheme as it starts, which under xvfb-run
+        # waits for the 25 s D-Bus timeout.
+        export DBUS_SESSION_BUS_ADDRESS=disabled:
     else
         excluded_labels+="|RequiresDisplay"
         skipped="the tests labelled RequiresDisplay were NOT run: no DISPLAY or usable WAYLAND_DISPLAY and no xvfb-run. Install xvfb (and xauth) or provide a display to run them."
