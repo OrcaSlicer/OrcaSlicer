@@ -88,11 +88,7 @@ static std::string get_humidity_level_img_path(int humidity_percent)
 // its dryer's readings and state in that zone; other AMS keep the AMS-level values.
 static const DevAms::DevAmsZone* s_dry_zone(const DevAms* ams)
 {
-    if (!ams) return nullptr;
-    for (const auto& kv : ams->GetZones()) {
-        if (kv.second.SupportDrying()) return &kv.second;
-    }
-    return nullptr;
+    return ams ? ams->FindDryZone() : nullptr;
 }
 static std::optional<int> s_dry_zone_id(const DevAms* ams)
 {

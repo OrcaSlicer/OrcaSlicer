@@ -5,10 +5,15 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 
 #include <wx/app.h>
 
 #include <algorithm>
+#include <map>
+#include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -125,6 +130,37 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
         model.tools.push_back(std::move(tool));
     }
 
+    // The rack's hotend positions (H3C / P3C direct-connected rack), one entry per dock the printer reports.
+    if (DevNozzleSystem* nozzle_sys = obj->GetNozzleSystem()) {
+        const std::shared_ptr<DevNozzleRack> rack = nozzle_sys->GetNozzleRack();
+        if (rack && rack->IsDirectConnectedRack()) {
+            constexpr int kMaxRackNozzles = 64;
+            int count = std::min(std::max(0, rack->GetTotalRackNozzleCount()), kMaxRackNozzles);
+            const auto consider = [&count](const std::map<int, DevNozzle>& nozzles) {
+                for (const auto& [id, nozzle] : nozzles)
+                    if (const auto addr = nozzle.GetAddrId(); addr && *addr >= 0 && *addr < kMaxRackNozzles)
+                        count = std::max(count, *addr + 1);
+            };
+            consider(nozzle_sys->GetExtNozzles());
+            consider(nozzle_sys->GetRackNozzles());
+            const std::optional<int> mounted = nozzle_sys->GetMountedNozzleAddrId(MAIN_EXTRUDER_ID);
+            for (int addr = 0; addr < count; ++addr) {
+                AMSTopologyNozzle nozzle;
+                nozzle.addr_id = addr;
+                nozzle.tool = MAIN_EXTRUDER_ID;
+                nozzle.mounted = mounted.has_value() && *mounted == addr;
+                if (const auto dev_nozzle = nozzle_sys->GetNozzleByAddrId(addr)) {
+                    nozzle.installed = !dev_nozzle->IsEmpty();
+                    if (dev_nozzle->GetNozzleDiameter() > 0)
+                        nozzle.diameter = dev_nozzle->GetNozzleDiameterStr();
+                    if (dev_nozzle->GetNozzleFlowType() != NozzleFlowType::NONE_FLOWTYPE)
+                        nozzle.flow = dev_nozzle->GetNozzleFlowTypeStr();
+                }
+                model.nozzles.push_back(std::move(nozzle));
+            }
+        }
+    }
+
     // Units: every topology entry plus every unit currently in status, present or absent.
     std::set<int> unit_ids;
     if (fila) {
@@ -163,7 +199,7 @@ AMSTopologyModel build_ams_topology(MachineObject* obj)
                 unit.feeds = info.feeds;
             unit.routed_tool = info.routed_tool;
             unit.has_humidity = info.ams_type == AMSModel::GENERIC_AMS || info.ams_type == AMSModel::N3F_AMS ||
-                                info.ams_type == AMSModel::N3S_AMS;
+                                info.ams_type == AMSModel::N3S_AMS || is_rack_ams_model(info.ams_type);
             unit.humidity_display_idx = unit.has_humidity ? info.get_humidity_display_idx() : 0;
             unit.humidity_raw = info.ams_type == AMSModel::GENERIC_AMS ? -1 : info.humidity_raw;
             unit.support_drying = info.support_drying();

@@ -268,9 +268,13 @@ public:
     // OPCP unit's lane may reach one tool (lane_feeds) or every tool in feeds (switch).
     int                      lane_count = 0;
     std::vector<std::vector<int>> lane_tools;
+    // The addr_id each lane feeds on its tool, one per lane, with -1 for a lane that reaches every
+    // nozzle of its tool; mirrors MachineTopology::MaterialUnit::lane_nozzles.
+    std::vector<int>         lane_nozzles;
     std::vector<int>         feeds;
     std::optional<int>       routed_tool;
     std::string              display_name;
+    bool                     drying_supported = false;
 
     // Orca: switch inlet (POS_IN_A/POS_IN_B) carried from the AMS-level DevAms::GetSwitcherPos(); empty on
     // printers without a Filament Track Switch. Drives inlet-aware panel placement (routes_to_main_extruder).
@@ -287,6 +291,7 @@ public:
             current_action == other.current_action &&
             curreent_filamentstep == other.curreent_filamentstep &&
             ams_humidity == other.ams_humidity &&
+            humidity_raw == other.humidity_raw &&
             left_dray_time == other.left_dray_time &&
             current_temperature == other.current_temperature &&
             ams_type == other.ams_type &&
@@ -294,9 +299,11 @@ public:
             switch_pos == other.switch_pos && // Orca: refresh placement when the switch inlet changes
             lane_count == other.lane_count &&
             lane_tools == other.lane_tools &&
+            lane_nozzles == other.lane_nozzles &&
             feeds == other.feeds &&
             routed_tool == other.routed_tool &&
-            display_name == other.display_name)
+            display_name == other.display_name &&
+            drying_supported == other.drying_supported)
         {
             return true;
         }
@@ -321,7 +328,8 @@ public:
     std::vector<int> can_tools(const Caninfo& can) const;
     bool             is_shared() const;
 
-    bool support_drying() const { return (ams_type == AMSModel::N3S_AMS) || (ams_type == AMSModel::N3F_AMS); };
+    bool support_drying() const { return drying_supported || ams_type == AMSModel::N3S_AMS || ams_type == AMSModel::N3F_AMS; };
+    int  lane_nozzle(int slot_id) const { return slot_id >= 0 && slot_id < static_cast<int>(lane_nozzles.size()) ? lane_nozzles[static_cast<std::size_t>(slot_id)] : -1; }
     bool support_humidity() const { return  1 <= get_humidity_display_idx() && get_humidity_display_idx() <= 5; }
     Caninfo get_caninfo(const std::string& can_id, bool& found) const;
     // The position a slot is drawn at, found by its id; -1 when the unit has no such slot. A slot's

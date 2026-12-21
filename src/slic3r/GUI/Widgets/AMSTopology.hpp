@@ -57,6 +57,17 @@ struct AMSTopologyTool
     bool        loaded_external = false;
 };
 
+// A hotend position on a direct-connected rack (H3C): addr_id is its dock minus one.
+struct AMSTopologyNozzle
+{
+    int      addr_id = -1;
+    int      tool = -1; // tool the rack belongs to
+    bool     installed = false;
+    bool     mounted = false; // the hotend is on the toolhead now
+    wxString diameter;
+    wxString flow;
+};
+
 struct AMSTopologyExternal
 {
     int      tool{-1}; // tool the holder feeds, -1 when its id does not name a reported tool
@@ -70,6 +81,7 @@ struct AMSTopologyModel
 {
     std::vector<AMSTopologyTool>     tools;
     std::vector<AMSTopologyUnit>     units;
+    std::vector<AMSTopologyNozzle>   nozzles;
     std::vector<AMSTopologyExternal> externals;
 
     const AMSTopologyTool*     tool(int id) const;

@@ -87,7 +87,6 @@ namespace GUI {
 // Previous definitions
 class MessageDialog;
 class wgtDeviceNozzleRack;
-class wgtDeviceRackFilament;
 
 enum CameraRecordingStatus {
     RECORDING_NONE,
@@ -611,11 +610,6 @@ protected:
 
     AMSControl*     m_ams_control;
     StaticBox*      m_ams_control_box;
-    wgtDeviceRackFilament* m_h3c_fila_panel{ nullptr }; // native Filament view (H3C)
-    bool            m_h3c_direct_rack{ false };
-    wxPanel*        m_h3c_fila_btns{ nullptr };        // Load / Unload row under the Filament view
-    Button*         m_h3c_btn_load{ nullptr };
-    Button*         m_h3c_btn_unload{ nullptr };
     wxStaticBitmap *m_ams_extruder_img;
     wxStaticBitmap* m_bitmap_extruder_img;
 
@@ -852,13 +846,7 @@ protected:
     void on_ams_load(SimpleEvent &event);
     void update_load_with_temp();
     void on_ams_load_curr();
-    // the Filament view's picked position drives the same load / unload flow
-    void        h3c_run_with_selection(bool load);
-    void        h3c_update_fila_buttons();
     void        h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info);
-    std::string m_h3c_sel_ams;
-    std::string m_h3c_sel_can;
-    bool        m_h3c_use_sel{ false };
     void on_ams_load_vams(wxCommandEvent& event);
     void on_ams_switch(SimpleEvent &event);
     void on_ams_unload(SimpleEvent &event);

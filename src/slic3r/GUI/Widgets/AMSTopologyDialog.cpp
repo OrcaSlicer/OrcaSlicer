@@ -87,6 +87,10 @@ struct Metrics
     int holderW{0};
     int holderH{0};
     int holderGap{0};
+    int nozzleW{0};
+    int nozzleH{0};
+    int nozzleGap{0};
+    int nozzleSectionGap{0};
     int arrowW{0};
     int wireGap{0};
 };
@@ -103,6 +107,9 @@ struct Geom
     Metrics metrics;
     std::vector<UnitGeom> units;
     std::vector<ToolGeom> tools;
+    int nozzles_heading_y{0};
+    int nozzles_x{0};
+    std::vector<wxRect>   nozzles;
     std::vector<wxRect>   loose_holders;
     std::vector<int>      loose_external;
 };
@@ -631,6 +638,10 @@ protected:
         m.holderW = FromDIP(76);
         m.holderH = FromDIP(6) + m.badgeSize + FromDIP(2) + FromDIP(16) + FromDIP(4) + m.laneH + FromDIP(4);
         m.holderGap = FromDIP(4);
+        m.nozzleW = FromDIP(64);
+        m.nozzleH = FromDIP(54);
+        m.nozzleGap = FromDIP(6);
+        m.nozzleSectionGap = FromDIP(18);
         m.arrowW = FromDIP(24);
         m.wireGap = FromDIP(std::clamp(44 + wire_source_count() * 14, 64, 220));
         return m;
@@ -670,16 +681,19 @@ protected:
             toolsW += tool_width(t);
         if (!m_model.tools.empty())
             toolsW += (static_cast<int>(m_model.tools.size()) - 1) * m.toolGap;
+        const int nozzle_count = static_cast<int>(m_model.nozzles.size());
+        const int nozzlesW = nozzle_count > 0 ? nozzle_count * m.nozzleW + (nozzle_count - 1) * m.nozzleGap : 0;
         const int looseW = holder_row_width(static_cast<int>(loose.size()));
 
         const int baseClientW = std::max(1, static_cast<int>(std::floor(GetClientSize().x / m_zoom)));
         const int baseClientH = std::max(1, static_cast<int>(std::floor(GetClientSize().y / m_zoom)));
         const int minBaseW = static_cast<int>(std::ceil(FromDIP(640) / m_zoom));
         const int clientW = std::max(baseClientW, minBaseW);
-        g.W = std::max(clientW, std::max({unitsW, toolsW, looseW}) + m.pad * 2);
+        g.W = std::max(clientW, std::max({unitsW, toolsW, nozzlesW, looseW}) + m.pad * 2);
 
         const bool has_units = !m_model.units.empty();
         const bool has_tools = !m_model.tools.empty();
+        const bool has_nozzles = nozzle_count > 0;
         const bool has_loose = !loose.empty();
         const bool has_tool_holders = std::any_of(m_model.tools.begin(), m_model.tools.end(),
                                                   [&](const AMSTopologyTool& t) { return !external_indices_for_tool(t.id).empty(); });
@@ -691,6 +705,11 @@ protected:
             if (has_units)
                 blockH += m.wireGap;
             blockH += rowH;
+        }
+        if (has_nozzles) {
+            if (has_units || has_tools)
+                blockH += m.nozzleSectionGap;
+            blockH += m.headingH + m.headingGap + m.nozzleH;
         }
         if (has_loose)
             blockH += FromDIP(14) + m.holderH + FromDIP(4);
@@ -768,6 +787,19 @@ protected:
                 tx += tool_width(t) + m.toolGap;
             }
             y += rowH;
+        }
+        if (has_nozzles) {
+            if (has_units || has_tools)
+                y += m.nozzleSectionGap;
+            g.nozzles_heading_y = y;
+            y += m.headingH + m.headingGap;
+            g.nozzles_x = std::max(m.pad, (g.W - nozzlesW) / 2);
+            int nx = g.nozzles_x;
+            for (int i = 0; i < nozzle_count; ++i) {
+                g.nozzles.emplace_back(nx, y, m.nozzleW, m.nozzleH);
+                nx += m.nozzleW + m.nozzleGap;
+            }
+            y += m.nozzleH;
         }
         if (has_loose) {
             y += FromDIP(14);
@@ -1116,13 +1148,15 @@ protected:
             const wxSize head_size = dc.GetTextExtent(head);
             dc.DrawText(head, text_x, header_top + (m.headerH - head_size.y) / 2);
 
-            const wxString state = !unit.present ? _L("not connected") : (!unit.has_topology ? _L("no topology") : wxString());
+            const bool has_humidity = unit.has_humidity && unit.humidity_display_idx >= 1 && unit.humidity_display_idx <= 5;
             const wxString dryer = unit.dryer ? _L_CONTEXT("dryer", "AMS unit feature") : wxString();
+            const bool has_status = has_humidity || !dryer.empty();
+            const wxString state = !unit.present ? _L("not connected") : (!unit.has_topology && !has_status ? _L("no topology") : wxString());
             const int center_x = ug.card.x + ug.card.width / 2;
             const int row_y = header_top + m.headerH;
             if (!state.empty()) {
                 draw_pill(dc, state, center_x, row_y + (m.statusH - FromDIP(20)) / 2, pal.muted, pal, FromDIP(20));
-            } else if (unit.has_humidity && unit.humidity_display_idx >= 1 && unit.humidity_display_idx <= 5) {
+            } else if (has_humidity) {
                 draw_humidity_pill(dc, unit, center_x, row_y + (m.statusH - FromDIP(26)) / 2, pal, dark);
             } else if (!dryer.empty()) {
                 draw_pill(dc, dryer, center_x, row_y + (m.statusH - FromDIP(20)) / 2, pal.accent, pal, FromDIP(20));
@@ -1211,6 +1245,42 @@ protected:
             for (std::size_t hi = 0; hi < tg.holders.size() && hi < tg.holder_external.size(); ++hi)
                 draw_holder(tg.holders[hi], tg.holder_external[hi]);
         }
+        if (!m_model.nozzles.empty()) {
+            draw_section_heading(dc, _L("Nozzles"), g.nozzles_x, g.nozzles_heading_y, pal);
+            for (std::size_t ni = 0; ni < m_model.nozzles.size() && ni < g.nozzles.size(); ++ni) {
+                const AMSTopologyNozzle& nozzle = m_model.nozzles[ni];
+                const wxRect& r = g.nozzles[ni];
+                dc.SetPen(wxPen(nozzle.mounted ? pal.accent : (nozzle.installed ? pal.border : pal.muted),
+                                nozzle.mounted ? FromDIP(2) : FromDIP(1),
+                                nozzle.installed ? wxPENSTYLE_SOLID : wxPENSTYLE_SHORT_DASH));
+                dc.SetBrush(wxBrush(pal.tile_bg));
+                dc.DrawRoundedRectangle(r, FromDIP(6));
+
+                dc.SetFont(Label::Body_10);
+                dc.SetTextForeground(nozzle.mounted ? pal.accent : pal.text);
+                const wxString num = wxString::Format("%d", nozzle.addr_id + 1);
+                dc.DrawText(num, r.x + FromDIP(6), r.y + FromDIP(4));
+                if (nozzle.mounted) {
+                    dc.SetPen(*wxTRANSPARENT_PEN);
+                    dc.SetBrush(wxBrush(pal.accent));
+                    dc.DrawCircle(r.GetRight() - FromDIP(7), r.y + FromDIP(9), FromDIP(3));
+                }
+                const int text_w = std::max(FromDIP(4), r.width - FromDIP(8));
+                const bool has_flow = nozzle.installed && !nozzle.flow.empty();
+                const wxString primary = !nozzle.installed ? _L("Empty") : (nozzle.diameter.empty() ? wxString("--") : nozzle.diameter);
+                const wxString shown = short_text(dc, primary, text_w);
+                const wxSize ps = dc.GetTextExtent(shown);
+                dc.SetTextForeground(nozzle.installed ? pal.text : pal.muted);
+                dc.DrawText(shown, r.x + (r.width - ps.x) / 2, r.y + (has_flow ? FromDIP(19) : (r.height - ps.y) / 2 + FromDIP(4)));
+                if (has_flow) {
+                    dc.SetFont(Label::Body_9);
+                    const wxString flow = short_text(dc, nozzle.flow, text_w);
+                    const wxSize fs = dc.GetTextExtent(flow);
+                    dc.SetTextForeground(pal.muted);
+                    dc.DrawText(flow, r.x + (r.width - fs.x) / 2, r.y + FromDIP(35));
+                }
+            }
+        }
         for (std::size_t hi = 0; hi < g.loose_holders.size() && hi < g.loose_external.size(); ++hi)
             draw_holder(g.loose_holders[hi], g.loose_external[hi]);
 
@@ -1247,6 +1317,13 @@ protected:
                     select_external(tg.holder_external[hi]);
                     return;
                 }
+            }
+        }
+        for (std::size_t ni = 0; ni < g.nozzles.size() && ni < m_model.nozzles.size(); ++ni) {
+            if (g.nozzles[ni].Contains(pt)) {
+                if (m_model.nozzles[ni].tool >= 0)
+                    select_tool(m_model.nozzles[ni].tool);
+                return;
             }
         }
         for (std::size_t hi = 0; hi < g.loose_holders.size() && hi < g.loose_external.size(); ++hi) {

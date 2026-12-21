@@ -253,7 +253,12 @@ The device-control widgets follow the same device-reported counts.
   holders, each centered over its tool. There are no per-tool pages, copied shared boxes,
   focused-unit switching or tool-switch buttons above the panel.
 - `AMSinfo` carries the unit's `lane_count`, per-lane reach (`lane_tools`, from `DevAms::GetLaneTools`
-  or the manifest's `lane_feeds`/`feeds`), `routed_tool` and `display_name`. Each unit and external
+  or the manifest's `lane_feeds`/`feeds`), per-lane nozzle target (`lane_nozzles`, mirroring
+  `MachineTopology::MaterialUnit::lane_nozzles`; from the manifest/`DevTopologyUnit` or, for a rack
+  AMS, the nozzle bound to each lane by `DevNozzleSystem::GetBindAmsSlot` and the dock `addr_id`),
+  `routed_tool`, `display_name` and whether the unit dries. A rack AMS uses the compact map too, its
+  lanes tag the hotend they feed (`H1`, …) and its humidity/dryer chip opens `AMSDryCtrWin`; there is
+  no separate H3C Filament view. Each unit and external
   holder is drawn once; every lane of every unit shows its material and reach state, and a shared
   unit's lane group fans its wire out to the tools it reaches. Selecting a lane sets the target tool
   when it reaches one tool, and a multi-tool lane keeps the selected target; clicking a tool tile
@@ -267,17 +272,20 @@ The device-control widgets follow the same device-reported counts.
 - A **Topology** button in the AMS options row opens `AMSTopologyDialog` for every connected
   printer. `build_ams_topology` in `AMSTopology.cpp` builds its read-only snapshot from the shared
   device model: tools from `DevExtderSystem`, units from the manifest topology plus `GetAmsList()`,
-  per-lane reach from `DevAms`/`DevTopologyUnit`, and external holders from `vt_slot`. Every reported
+  per-lane reach from `DevAms`/`DevTopologyUnit`, rack nozzles from `DevNozzleSystem` (for a
+  direct-connected rack, one tile per dock with its diameter, flow type and mounted state), and
+  external holders from `vt_slot`. Every reported
   holder keeps its own slot id, including extra holders such as the H3C's 247..255; a holder whose id
   names no tool feeds the printer's only tool, and one that cannot be tied to a tool is drawn below
   the tools without a wire. OPCP supplies
   the extra lane and switch fields; Bambu and generic agents show the same map with what they report,
   including absent topology units and unconfigured lanes. The dialog draws units above feeding tools
-  below, and each external spool holder beside its tool with a dotted (solid while loaded) connector
-  and arrowhead into it, using the AMS panel's card language: rounded bordered units with the AMS
-  badge and a humidity/dryer pill, panel-sized material tiles with teal selection and loaded-lane
-  wire colour, spool-badge external holder cards, and compact toolhead icon/label cells with the
-  active-tool dot. Icons are rasterized supersampled and drawn through the canvas graphics context
+  below, rack nozzles under the tools, and each external spool holder beside its tool with a dotted
+  (solid while loaded) connector and arrowhead into it, using the AMS panel's card language: rounded
+  bordered units with the AMS badge and a humidity/dryer pill, panel-sized material tiles with teal
+  selection and loaded-lane wire colour, spool-badge external holder cards, nozzle tiles with the
+  position number and mounted marker, and compact toolhead icon/label cells with the active-tool dot.
+  Icons are rasterized supersampled and drawn through the canvas graphics context
   at their logical size, so zooming keeps them sharp. Opening the map selects the current tool's
   loaded lane (or the tool itself when nothing is loaded), and routes feeding other tools are dimmed
   while a tool is selected. Each source group gets its own horizontal

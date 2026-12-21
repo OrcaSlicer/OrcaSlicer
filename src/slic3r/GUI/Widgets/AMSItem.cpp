@@ -10,6 +10,7 @@
 
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 
@@ -124,7 +125,7 @@ bool use_generic_ams_layout(AMSModel model)
     return model == AMSModel::GENERIC_AMS && !is_bbl_agent_selected_printer();
 }
 
-#define AMS_RACK_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(264))
+#define AMS_RACK_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(300))
 
 // Rack AMS (ZMULTI) slot rows, top to bottom. Follows Bambu Studio's AMS_PREVIEW_SLOT_GRID
 // ({1,3,5,7} over {0,2,4,6,8} for 9 slots) and generalises it to the reported slot count.
@@ -151,6 +152,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
     this->left_dray_time = ams->GetLeftDryTime();
     this->current_temperature = ams->GetCurrentTemperature();
     this->ams_type = AMSModel(ams->GetAmsType());
+    this->drying_supported = ams->SupportDrying();
 
     nozzle_id = ams->GetExtruderId();
     switch_pos = ams->GetSwitcherPos(); // Orca: carry the switch inlet for inlet-aware panel placement
@@ -182,6 +184,35 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
         if (tools.empty() && !unbound_opcp && nozzle_id >= 0)
             tools.insert(nozzle_id);
         lane_tools[static_cast<size_t>(slot)].assign(tools.begin(), tools.end());
+    }
+    lane_nozzles.clear();
+    const auto& stored_nozzles = ams->GetLaneNozzles();
+    if (!stored_nozzles.empty()) {
+        lane_nozzles.assign(static_cast<size_t>(lane_count), -1);
+        for (int slot = 0; slot < lane_count && slot < static_cast<int>(stored_nozzles.size()); ++slot)
+            lane_nozzles[static_cast<size_t>(slot)] = stored_nozzles[static_cast<size_t>(slot)];
+    } else if (ams->IsRackAms() && ams->IsRackConnected() && obj && obj->GetNozzleSystem()) {
+        int ams_id_int = -1;
+        try { ams_id_int = std::stoi(ams_id); } catch (...) {}
+        if (ams_id_int >= 0) {
+            const std::vector<int> derived = obj->GetNozzleSystem()->GetRackLaneNozzles(ams_id_int, lane_count);
+            if (!derived.empty())
+                lane_nozzles = derived;
+        }
+    }
+    if (is_rack_ams_model(ams_type)) {
+        // Rack units report humidity, temperature and drying per zone; the compact card shows the drying zone's.
+        const DevAms::DevAmsZone* zone = ams->FindDryZone();
+        if (!zone)
+            zone = ams->FindEnvZone();
+        if (zone) {
+            if (humidity_raw < 0 && zone->humidity_percent >= 0)
+                humidity_raw = zone->humidity_percent;
+            if (left_dray_time <= 0 && zone->left_dry_time > 0)
+                left_dray_time = zone->left_dry_time;
+            if (current_temperature == INVALID_AMS_TEMPERATURE && zone->current_temperature != INVALID_AMS_TEMPERATURE)
+                current_temperature = zone->current_temperature;
+        }
     }
     cans.clear();
     // An OPCP unit lists only its configured slots, which may be any of its lanes (OPCP 06, Trays):
@@ -305,6 +336,8 @@ void AMSinfo::parse_ext_info(MachineObject* obj, DevAmsTray tray) {
     lane_count = 1;
     const std::vector<int> target = this->nozzle_id >= 0 ? std::vector<int>{this->nozzle_id} : std::vector<int>{};
     lane_tools.assign(1, target);
+    lane_nozzles.clear();
+    drying_supported = false;
     feeds = target;
 
     if (tray.is_tray_info_ready()) {
@@ -381,7 +414,7 @@ int AMSinfo::get_humidity_display_idx() const
             return ams_humidity;
         }
     }
-    else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS)
+    else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS || is_rack_ams_model(ams_type))
     {
         if (humidity_raw < 20)
         {
@@ -3127,8 +3160,10 @@ void AmsItem::create(wxWindow *parent)
         }
         m_can_count = m_info.cans.size();
 
+        m_humidity = new AMSHumidity(this, wxID_ANY, m_info);
         m_panel_road = new AMSRoadUpPart(this, wxID_ANY, m_info, m_ams_model);
         sizer_item->Add(sizer_can, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+        sizer_item->Add(m_humidity, 0, wxALIGN_CENTER_HORIZONTAL | wxTOP, FromDIP(2));
         sizer_item->Add(m_panel_road, 1, wxEXPAND);
         SetSizer(sizer_item);
     }
@@ -3444,7 +3479,16 @@ void AmsItem::apply_lane_states()
             continue;
         const int pos = m_info.can_position(can_id);
         const Caninfo* can = pos >= 0 ? &m_info.cans[static_cast<size_t>(pos)] : &lib->m_info;
-        const std::string tag = shared ? std::string(tool_reach_text(m_info.can_tools(*can), ",").ToUTF8()) : std::string();
+        int slot = -1;
+        try { slot = std::stoi(can->can_id); } catch (...) {}
+        const int nozzle = m_info.lane_nozzle(slot);
+        std::string tag;
+        if (shared) {
+            tag = std::string(tool_reach_text(m_info.can_tools(*can), ",").ToUTF8());
+        } else if (nozzle >= 0) {
+            // TRN %d is a hotend's position number on its toolhead, e.g. H1.
+            tag = std::string(wxString::Format(_L("H%d"), nozzle + 1).ToUTF8());
+        }
         lib->set_reach_tag(tag);
     }
 }

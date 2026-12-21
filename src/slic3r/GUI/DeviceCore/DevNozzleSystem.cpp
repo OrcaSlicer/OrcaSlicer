@@ -726,9 +726,12 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
 
             // fields ported from Bambu Studio DevNozzleSystemParser::ParseV2_0
             if (njon.contains("addr_id") && njon["addr_id"].is_number_integer()) {
-                nozzle_obj.m_addr_id = njon["addr_id"].get<int>();
-                if (hc_bits_opt.has_value()) {
-                    nozzle_obj.m_hc_state = DevUtil::get_flag_bits(hc_bits_opt.value(), nozzle_obj.m_addr_id.value()) != 0;
+                const int addr_id = njon["addr_id"].get<int>();
+                if (addr_id >= 0 && addr_id < 64) {
+                    nozzle_obj.m_addr_id = addr_id;
+                    if (hc_bits_opt.has_value()) {
+                        nozzle_obj.m_hc_state = DevUtil::get_flag_bits(hc_bits_opt.value(), addr_id) != 0;
+                    }
                 }
             }
             if (njon.contains("stat") && njon["stat"].is_number_integer() && direct_rack) {
@@ -829,5 +832,33 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     const int vt_id = 255 - addr;
     if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
     return std::nullopt;
+}
+
+std::vector<int> DevNozzleSystem::GetRackLaneNozzles(int ams_id, int lane_count) const
+{
+    if (lane_count <= 0 || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack())
+        return {};
+    std::vector<int> nozzles(static_cast<std::size_t>(lane_count), -1);
+    const auto bind = [&](const DevNozzle& nozzle) {
+        const auto addr = nozzle.GetAddrId();
+        if (!addr || *addr < 0 || *addr >= 64)
+            return;
+        const auto slot = GetBindAmsSlot(nozzle);
+        if (!slot || slot->first != ams_id || slot->second < 0 || slot->second >= lane_count)
+            return;
+        int& target = nozzles[static_cast<std::size_t>(slot->second)];
+        if (target < 0)
+            target = *addr;
+    };
+    for (const auto& [id, nozzle] : m_ext_nozzles)
+        bind(nozzle);
+    for (const auto& [id, nozzle] : m_nozzle_rack->GetRackNozzles())
+        bind(nozzle);
+    for (int slot = 0; slot < std::min(lane_count, 64); ++slot) {
+        int& target = nozzles[static_cast<std::size_t>(slot)];
+        if (target < 0)
+            target = slot;
+    }
+    return nozzles;
 }
 };

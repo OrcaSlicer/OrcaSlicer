@@ -263,11 +263,12 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 obj = dev->get_selected_machine();
             }
 
-            // An OPCP unit opens the drying window when its manifest gives it a dryer, whatever it looks like.
-            const DevAms* dev_ams    = obj && obj->is_opcp() ? obj->GetFilaSystem()->GetAmsById(info->ams_id) : nullptr;
-            const bool    opcp_dryer = dev_ams && dev_ams->IsSupportRemoteDry(obj);
+            // A unit the printer can dry (an OPCP unit whose manifest gives it a dryer, or a Bambu
+            // AMS 2 Pro / AMS HT / rack AMS with a drying zone) opens the drying window.
+            DevAms*    dev_ams    = obj && obj->GetFilaSystem() ? obj->GetFilaSystem()->GetAmsById(info->ams_id) : nullptr;
+            const bool remote_dry = dev_ams && dev_ams->IsSupportRemoteDry(obj);
 
-            if (info->ams_type == AMSModel::GENERIC_AMS && !opcp_dryer)
+            if (info->ams_type == AMSModel::GENERIC_AMS && !remote_dry)
             {
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
                 wxPoint popup_pos(img_pos.x - m_Humidity_tip_popup.GetSize().GetWidth() + FromDIP(150), img_pos.y - FromDIP(80));
@@ -276,7 +277,7 @@ AMSControl::AMSControl(wxWindow *parent, wxWindowID id, const wxPoint &pos, cons
                 int humidity_value = info->humidity_display_idx;
                 if (humidity_value > 0 && humidity_value <= 5) { m_Humidity_tip_popup.set_humidity_level(humidity_value); }
                 m_Humidity_tip_popup.Popup();
-            } else if (opcp_dryer || (obj && obj->is_support_remote_dry && (info->ams_type == AMSModel::N3F_AMS || info->ams_type == AMSModel::N3S_AMS))){
+            } else if (remote_dry) {
                 m_ams_dry_ctr_win->set_ams_id(info->ams_id);
 
                 wxPoint img_pos = ClientToScreen(wxPoint(0, 0));
@@ -1353,15 +1354,6 @@ void AMSControl::enable_ams_setting(bool en)
 void AMSControl::show_vams_kn_value(bool show)
 {
     //m_vams_lib->show_kn_value(show);
-}
-
-// same dialog as the AMS 2 Pro / AMS HT humidity button; only opens it, sends nothing
-void AMSControl::ShowAmsDryControl(const std::string& ams_id)
-{
-    if (!m_ams_dry_ctr_win || m_ams_dry_ctr_win->IsShown()) return;
-    m_ams_dry_ctr_win->set_ams_id(ams_id);
-    m_ams_dry_ctr_win->CenterOnParent();
-    m_ams_dry_ctr_win->ShowModal();
 }
 
 void AMSControl::UpdateAmsDryControl(MachineObject* obj)

@@ -2577,30 +2577,6 @@ wxBoxSizer *StatusBasePanel::create_ams_group(wxWindow *parent)
     //m_ams_control->SetMinSize(wxSize(FromDIP(510), FromDIP(286)));
     m_ams_control->SetDoubleBuffered(true);
     sizer_box->Add(m_ams_control, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(10));
-    // native Filament view for a direct-connected rack, shown instead of AMSControl
-    m_h3c_fila_panel = new wgtDeviceRackFilament(m_ams_control_box);
-    m_h3c_fila_panel->Hide();
-    sizer_box->Add(m_h3c_fila_panel, 0, wxALIGN_CENTER_HORIZONTAL | wxALL, FromDIP(10));
-    // Load / Unload for the position picked in the Filament view (same rules as AMSControl's buttons)
-    m_h3c_fila_btns = new wxPanel(m_ams_control_box);
-    m_h3c_fila_btns->SetBackgroundColour(*wxWHITE);
-    {
-        auto h3c_btn_sizer = new wxBoxSizer(wxHORIZONTAL);
-        m_h3c_btn_unload   = new Button(m_h3c_fila_btns, _L("Unload"));
-        m_h3c_btn_unload->SetStyle(ButtonStyle::Regular, ButtonType::Choice);
-        m_h3c_btn_unload->EnableTooltipEvenDisabled();
-        m_h3c_btn_load = new Button(m_h3c_fila_btns, _L("Load"));
-        m_h3c_btn_load->SetStyle(ButtonStyle::Confirm, ButtonType::Choice);
-        m_h3c_btn_load->EnableTooltipEvenDisabled();
-        m_h3c_btn_load->Enable(false);
-        m_h3c_btn_unload->Enable(false);
-        h3c_btn_sizer->AddStretchSpacer(1);
-        h3c_btn_sizer->Add(m_h3c_btn_unload, 0, wxRIGHT, FromDIP(8));
-        h3c_btn_sizer->Add(m_h3c_btn_load, 0, 0, 0);
-        m_h3c_fila_btns->SetSizer(h3c_btn_sizer);
-    }
-    m_h3c_fila_btns->Hide();
-    sizer_box->Add(m_h3c_fila_btns, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
 
     m_ams_control_box->SetBackgroundColour(*wxWHITE);
     m_ams_control_box->SetSizer(sizer_box);
@@ -2784,20 +2760,8 @@ void StatusBasePanel::expand_filament_loading(wxMouseEvent& e)
 
 void StatusBasePanel::show_ams_group(bool show)
 {
-    // on a direct-connected rack (H3C) the native Filament view takes AMSControl's place
-    const bool show_h3c  = show && m_h3c_direct_rack;
-    const bool show_ctrl = show && !show_h3c;
-    if (m_h3c_fila_panel && m_h3c_fila_panel->IsShown() != show_h3c) {
-        m_h3c_fila_panel->Show(show_h3c);
-        if (m_h3c_fila_btns) { m_h3c_fila_btns->Show(show_h3c); }
-        m_ams_control_box->Layout();
-        m_ams_control_box->Fit();
-        Layout();
-        if (MonitorPanel* monitor = MonitorPanel::if_built())
-            monitor->Layout();
-    }
-    if (m_ams_control->IsShown() != show_ctrl) {
-        m_ams_control->Show(show_ctrl);
+    if (m_ams_control->IsShown() != show) {
+        m_ams_control->Show(show);
         m_ams_control->Layout();
         m_ams_control->Fit();
         Layout();
@@ -3152,17 +3116,6 @@ void StatusPanel::wire_controls()
     Bind(EVT_AMS_EXTRUSION_CALI, &StatusPanel::on_filament_extrusion_cali, this);
     Bind(EVT_AMS_LOAD, &StatusPanel::on_ams_load, this);
     Bind(EVT_AMS_UNLOAD, &StatusPanel::on_ams_unload, this);
-    // Filament view buttons; they act only when pressed
-    if (m_h3c_btn_load) { m_h3c_btn_load->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { h3c_run_with_selection(true); }); }
-    if (m_h3c_btn_unload) { m_h3c_btn_unload->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { h3c_run_with_selection(false); }); }
-    if (m_h3c_fila_panel) { m_h3c_fila_panel->SetSelectionChanged([this]() { h3c_update_fila_buttons(); }); }
-    if (m_h3c_fila_panel) { // the dryer box opens Orca's dryer dialog for that AMS; nothing is sent until Start or Stop there
-        m_h3c_fila_panel->SetDryerClicked([this](const std::string& ams_id) {
-            if (!obj || !obj->GetFilaSystem()) return;
-            DevAms* ams = obj->GetFilaSystem()->GetAmsById(ams_id);
-            if (ams && ams->IsSupportRemoteDry(obj)) { m_ams_control->ShowAmsDryControl(ams_id); }
-        });
-    }
     Bind(EVT_AMS_SWITCH, &StatusPanel::on_ams_switch, this);
     Bind(EVT_AMS_FILAMENT_BACKUP, &StatusPanel::on_ams_filament_backup, this);
     Bind(EVT_AMS_SETTINGS, &StatusPanel::on_ams_setting_click, this);
@@ -4405,13 +4358,6 @@ void StatusPanel::update_ams(MachineObject *obj)
         ams_mode = AMSModel::AMS_LITE; // STUDIO-14066
     }
 
-    // decide which filament view the AMS box shows before show_ams_group runs
-    {
-        DevNozzleSystem* h3c_sys  = obj ? obj->GetNozzleSystem() : nullptr;
-        auto             h3c_rack = h3c_sys ? h3c_sys->GetNozzleRack() : nullptr;
-        m_h3c_direct_rack         = h3c_rack && h3c_rack->IsDirectConnectedRack();
-    }
-
     if (!obj || !obj->is_connected()) {
         last_tray_exist_bits  = -1;
         last_ams_exist_bits   = -1;
@@ -4476,7 +4422,6 @@ void StatusPanel::update_ams(MachineObject *obj)
     m_ams_control->UpdateAms(obj->get_printer_series_str(), obj->printer_type, ams_info, ext_info, *obj->GetExtderSystem(), obj->get_dev_id(), obj, false);
 
     m_ams_control->UpdateAmsDryControl(obj);
-    if (m_h3c_direct_rack && m_h3c_fila_panel) { m_h3c_fila_panel->UpdateByObj(obj); h3c_update_fila_buttons(); }
 
     last_tray_exist_bits  = obj->tray_exist_bits;
     last_ams_exist_bits   = obj->ams_exist_bits;
@@ -4572,7 +4517,7 @@ void StatusPanel::update_ams(MachineObject *obj)
 }
 
 
-// the enable rules of AMSControl's Load / Unload, shared with the Filament view's buttons
+// the enable rules of AMSControl's Load / Unload
 void StatusPanel::h3c_compute_load_errors(const std::string& ams_id, const std::string& slot_id, wxString& load_error_info, wxString& unload_error_info)
 {
     load_error_info.clear();
@@ -4676,40 +4621,6 @@ void StatusPanel::update_ams_control_state(std::string ams_id, std::string slot_
     h3c_compute_load_errors(ams_id, slot_id, load_error_info, unload_error_info); // body moved, unchanged
     m_ams_control->EnableLoadFilamentBtn(load_error_info.empty(), ams_id, slot_id, load_error_info);
     m_ams_control->EnableUnLoadFilamentBtn(unload_error_info.empty(), ams_id, slot_id,unload_error_info);
-    h3c_update_fila_buttons();
-}
-
-void StatusPanel::h3c_update_fila_buttons()
-{
-    if (!obj || !m_h3c_direct_rack || !m_h3c_fila_panel || !m_h3c_btn_load || !m_h3c_btn_unload) return;
-    std::string ams_id, slot_id;
-    m_h3c_fila_panel->GetSelection(ams_id, slot_id);
-    wxString load_err, unload_err;
-    h3c_compute_load_errors(ams_id, slot_id, load_err, unload_err);
-    if (m_h3c_btn_load->IsEnabled() != load_err.empty()) { m_h3c_btn_load->Enable(load_err.empty()); }
-    if (m_h3c_btn_unload->IsEnabled() != unload_err.empty()) { m_h3c_btn_unload->Enable(unload_err.empty()); }
-    m_h3c_btn_load->SetToolTip(load_err);
-    m_h3c_btn_unload->SetToolTip(unload_err);
-}
-
-void StatusPanel::h3c_run_with_selection(bool load) // only ever called from a button press
-{
-    if (!obj || !m_h3c_fila_panel) return;
-    std::string ams_id, slot_id;
-    if (!m_h3c_fila_panel->GetSelection(ams_id, slot_id)) return;
-    wxString load_err, unload_err;
-    h3c_compute_load_errors(ams_id, slot_id, load_err, unload_err);
-    if (!(load ? load_err : unload_err).empty()) { h3c_update_fila_buttons(); return; }
-    m_h3c_sel_ams = ams_id;
-    m_h3c_sel_can = slot_id;
-    m_h3c_use_sel = true;
-    if (load) {
-        on_ams_load_curr();
-    } else {
-        SimpleEvent evt(EVT_AMS_UNLOAD);
-        on_ams_unload(evt);
-    }
-    m_h3c_use_sel = false;
 }
 
 void StatusPanel::update_cali(MachineObject *obj)
@@ -5495,7 +5406,6 @@ void StatusPanel::on_ams_load_curr()
     if (obj) {
         std::string                            curr_ams_id = m_ams_control->GetCurentAms();
         std::string                            curr_can_id = m_ams_control->GetCurrentCan(curr_ams_id);
-        if (m_h3c_use_sel) { curr_ams_id = m_h3c_sel_ams; curr_can_id = m_h3c_sel_can; }
 
         std::optional<int> extruder_id = std::nullopt;
         if (obj->GetFilaSwitch() && obj->GetFilaSwitch()->IsInstalled()) {
@@ -5672,7 +5582,6 @@ void StatusPanel::on_ams_unload(SimpleEvent &event)
     if (obj) {
         std::string curr_ams_id = m_ams_control->GetCurentAms();
         std::string curr_can_id = m_ams_control->GetCurrentCan(curr_ams_id);
-        if (m_h3c_use_sel) { curr_ams_id = m_h3c_sel_ams; curr_can_id = m_h3c_sel_can; }
 
         if (obj->is_enable_np) {
             try {

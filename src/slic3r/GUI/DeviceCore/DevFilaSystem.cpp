@@ -616,6 +616,19 @@ void DevFilaSystemParser::ParseTopology(const json& topology, DevFilaSystem* sys
                 if (!usable)
                     unit.lane_feeds.clear();
             }
+            if (const auto nozzles_it = entry.find("lane_nozzles"); nozzles_it != entry.end() && nozzles_it->is_array()) {
+                std::vector<int> lane_nozzles;
+                lane_nozzles.reserve(unit.lane_count);
+                bool usable = static_cast<int>(nozzles_it->size()) == unit.lane_count;
+                for (const json& nozzle : *nozzles_it) {
+                    if (!nozzle.is_number_integer()) { usable = false; break; }
+                    const int addr_id = nozzle.get<int>();
+                    if (addr_id < -1) { usable = false; break; }
+                    lane_nozzles.push_back(addr_id);
+                }
+                if (usable && std::any_of(lane_nozzles.begin(), lane_nozzles.end(), [](int addr_id) { return addr_id >= 0; }))
+                    unit.lane_nozzles = std::move(lane_nozzles);
+            }
             units[unit.ams_id] = std::move(unit);
         }
     }
@@ -1364,6 +1377,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 curr_ams->SetAmsType(DevAms::AMS);
                 curr_ams->m_display_name        = unit ? (!unit->unit_name.empty() ? unit->unit_name : unit->model) : std::string();
                 curr_ams->m_lane_tools          = unit ? unit->lane_feeds : std::vector<int>{};
+                curr_ams->m_lane_nozzles        = unit ? unit->lane_nozzles : std::vector<int>{};
                 curr_ams->m_routed_tool         = routed_tool;
                 curr_ams->m_exist               = true;
                 curr_ams->m_binded_extruder_set = binded_extruder_set;
@@ -1734,6 +1748,14 @@ const DevAms::DevAmsZone* DevAms::FindZoneBySlot(int slot_id) const
 {
     for (const auto& [id, zone] : m_zones) {
         if (zone.zone_slots.count(slot_id)) { return &zone; }
+    }
+    return nullptr;
+}
+
+const DevAms::DevAmsZone* DevAms::FindDryZone() const
+{
+    for (const auto& [id, zone] : m_zones) {
+        if (zone.SupportDrying()) { return &zone; }
     }
     return nullptr;
 }

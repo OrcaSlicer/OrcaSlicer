@@ -278,6 +278,10 @@ public:
     // tools are unknown, as for a unit an OPCP printer has not described yet.
     std::optional<int> GetSlotTool(int slot_id) const;
 
+    // The nozzle each lane feeds as its tool's addr_id, one entry per lane, -1 for a lane that
+    // reaches every nozzle of its tool; empty when no lane names a nozzle.
+    const std::vector<int>& GetLaneNozzles() const { return m_lane_nozzles; }
+
     // For a unit behind a switch on an OPCP printer, the tool the switch routes it to now (tool_now).
     std::optional<int> GetRoutedTool() const { return m_routed_tool; }
 
@@ -346,6 +350,7 @@ public:
     };
     const std::map<int, DevAmsZone>& GetZones() const { return m_zones; }
     const DevAmsZone* FindZoneBySlot(int slot_id) const;
+    const DevAmsZone* FindDryZone() const; // the first drying zone
     const DevAmsZone* FindEnvZone() const; // the first non-drying zone (the ambient sensor)
 
 private:
@@ -360,6 +365,7 @@ private:
     std::set<int> m_binded_extruder_set;
     std::optional<DevFilaSwitch::SwitchPos> m_binded_switcher_pos;
     std::vector<int>   m_lane_tools;  // one tool per lane, from an OPCP manifest's lane_feeds; empty otherwise
+    std::vector<int>   m_lane_nozzles; // one nozzle addr_id per lane, from an OPCP manifest's lane_nozzles; empty otherwise
     std::optional<int> m_routed_tool; // an OPCP switched unit's tool_now
     std::string        m_serial;      // an OPCP unit's topology sn
     bool          m_exist = false;
@@ -397,6 +403,9 @@ struct DevTopologyUnit
     int              lane_count = 0;
     std::vector<int> feeds;      // the tools the unit reaches
     std::vector<int> lane_feeds; // a tool per lane when the lanes go to different tools, else empty
+    // The addr_id each lane feeds on its tool, one entry per lane, with -1 for a lane that reaches every
+    // nozzle of its tool; empty when no lane names a nozzle.
+    std::vector<int> lane_nozzles;
     // A unit that dries its filament, with the drying temperatures it takes in °C.
     bool             dryer        = false;
     int              dry_temp_min = 0;
