@@ -1,5 +1,6 @@
 #include "libslic3r/calib.hpp"
 #include "slic3r/GUI/Widgets/StateColor.hpp"
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <wx/dcclient.h>
 #include <wx/dc.h>
 #include <wx/debug.h>

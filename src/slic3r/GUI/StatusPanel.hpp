@@ -8,6 +8,7 @@
 #include "CameraPopup.hpp"
 #include "GUI.hpp"
 #include "ThermalPreconditioningDialog.hpp"
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <string>
 #include <vector>
 #include <set>

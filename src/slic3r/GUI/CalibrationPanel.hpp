@@ -7,6 +7,7 @@
 #include "Lazy.hpp"
 #include "SelectMachinePop.hpp"
 #include "Widgets/SideTools.hpp"
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <wx/string.h>
 #include "libslic3r/calib.hpp"
 #include <wx/panel.h>
