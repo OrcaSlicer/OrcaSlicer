@@ -391,6 +391,7 @@ std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, c
 {
     const auto*  variants   = config.option<ConfigOptionStrings>("filament_extruder_variant");
     const auto*  self_index = config.option<ConfigOptionInts>("filament_self_index");
+    const auto*  chosen     = config.option<ConfigOptionStrings>("filament_diameter_map");
     const size_t entries    = variants != nullptr && !variants->empty() ? variants->size() : 1;
     auto diameter_of = [&nozzle_diameter](int extruder) {
         if (nozzle_diameter.empty())
@@ -400,6 +401,11 @@ std::vector<double> variant_nozzle_diameters(const DynamicPrintConfig& config, c
     std::vector<double> diameters;
     for (size_t entry = 0; entry < entries; ++entry) {
         const int filament = self_index != nullptr && entry < self_index->size() ? self_index->values[entry] - 1 : 0;
+        // A diameter chosen for the filament wins, as for its line widths (nozzle_diameter_for_filament()).
+        if (const double diameter = chosen == nullptr || filament < 0 ? 0. : chosen_nozzle_diameter(chosen->values, size_t(filament)); diameter > 0.) {
+            diameters.push_back(diameter);
+            continue;
+        }
         int       extruder = filament >= 0 && size_t(filament) < filament_map.size() ? filament_map[size_t(filament)] - 1 : 0;
         if (uses != nullptr && variants != nullptr && entry < variants->size())
             if (auto it = uses->find(filament); it != uses->end())
