@@ -300,17 +300,30 @@ void seedExtruderNozzleStats(PresetBundle *preset_bundle)
         NozzleVolumeType type = nvtStandard;
         if (nozzle_volume_type && eid < (int) nozzle_volume_type->values.size())
             type = NozzleVolumeType(nozzle_volume_type->values[eid]);
-        if (type == nvtHybrid && eid < int(defaults.size()) && !defaults[eid].empty()) {
-            bool clear = true;
-            for (const auto &[flow, count] : defaults[eid]) {
-                setExtruderNozzleCount(preset_bundle, eid, flow, count, clear);
-                clear = false;
+        if (type == nvtHybrid) {
+            // A Hybrid extruder whose profile gives its positions different flow types starts with those.
+            const std::vector<NozzleVolumeType> slots = get_default_nozzle_volume_slots(preset_bundle->printers.get_edited_preset().config, eid);
+            if (std::any_of(slots.begin(), slots.end(), [&slots](NozzleVolumeType t) { return t != slots.front(); })) {
+                std::map<NozzleVolumeType, int> counts;
+                for (NozzleVolumeType t : slots)
+                    ++counts[t == nvtHybrid ? nvtStandard : t];
+                bool first = true;
+                for (const auto &[t, count] : counts) {
+                    setExtruderNozzleCount(preset_bundle, eid, t, count, first);
+                    first = false;
+                }
+                continue;
             }
-            continue;
-        }
-        // A fresh seed has no per-type breakdown to draw on, so a Hybrid extruder starts as all-Standard.
-        if (type == nvtHybrid)
+            if (eid < int(defaults.size()) && !defaults[eid].empty()) {
+                bool clear = true;
+                for (const auto &[flow, count] : defaults[eid]) {
+                    setExtruderNozzleCount(preset_bundle, eid, flow, count, clear);
+                    clear = false;
+                }
+                continue;
+            }
             type = nvtStandard;
+        }
         int count = 1;
         if (max_nozzle_count && eid < (int) max_nozzle_count->values.size() &&
             max_nozzle_count->values[eid] != ConfigOptionIntsNullable::nil_value())

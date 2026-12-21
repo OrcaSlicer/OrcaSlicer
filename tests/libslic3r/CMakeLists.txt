@@ -61,6 +61,7 @@ add_executable(${_TEST_NAME}_tests
     test_exclusion_volumes.cpp
     test_fill_corner_smoothing.cpp
     test_filament_mixer.cpp
+    test_lane_feeds.cpp
     test_fill_plane_path.cpp
     test_adaptive_infill_field.cpp
     test_geometry.cpp
