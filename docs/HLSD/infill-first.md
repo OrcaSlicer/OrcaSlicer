@@ -58,7 +58,8 @@ filament's extrusions. When a region's walls and infill use different filaments,
 does not decide which goes down first: the layer's filament order does, and that order, set by
 `toolchange_ordering`, reads neither setting. The Default ordering starts each layer with the last
 filament used, so the order can change from one layer to the next. Cyclic keeps one order on every
-layer, and on the first layer only with `toolchange_cyclic_first_layer`.
+layer, and on the first layer only with `toolchange_cyclic_first_layer`. See
+[toolchange-ordering.md](toolchange-ordering.md).
 
 ## Tool changes
 
