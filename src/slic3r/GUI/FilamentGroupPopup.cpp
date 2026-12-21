@@ -7,6 +7,7 @@
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include <algorithm>
 #include <map>
 #include <string>
 #include <boost/log/trivial.hpp>
@@ -524,7 +525,15 @@ bool filament_group_popup_available() { return should_pop_up(); }
 
 void FilamentGroupPopup::PopupBelow(wxWindow *anchor, Plater *plater, PartPlate *partplate, bool slice_all)
 {
-    const auto place = [this, anchor] { Position(anchor->ClientToScreen(wxPoint(0, 0)), wxSize(0, anchor->GetSize().y)); };
+    // Under the anchor, moved left only as far as it takes to stay a margin inside the window.
+    const auto place = [this, anchor] {
+        const wxWindow *frame  = wxGetTopLevelParent(anchor);
+        const int       margin = FromDIP(5);
+        const int       left   = frame->ClientToScreen(wxPoint(0, 0)).x + margin;
+        const int       right  = frame->ClientToScreen(wxPoint(frame->GetClientSize().x, 0)).x - margin;
+        const wxPoint   pos    = anchor->ClientToScreen(wxPoint(0, 0));
+        Position(wxPoint(std::max(left, std::min(pos.x, right - GetSize().x)), pos.y), wxSize(0, anchor->GetSize().y));
+    };
     // Placed before it is shown, as GTK shows a popup the first time where it was last placed, and again after,
     // as Init() in tryPopup() can resize it.
     place();
