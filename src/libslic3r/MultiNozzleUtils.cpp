@@ -26,6 +26,19 @@
 
 namespace Slic3r { namespace MultiNozzleUtils {
 // ==================== tool function implementations ====================
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map)
+{
+    std::vector<std::string> keys = filament_diameter_map;
+    for (std::string &key : keys) {
+        if (key.empty() || key.find(';') != std::string::npos)
+            continue;
+        const double diameter = string_to_double_decimal_point(key);
+        if (diameter > 0.)
+            key = format_diameter_to_str(diameter);
+    }
+    return keys;
+}
+
 std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
 {
     std::vector<double> missing;
@@ -328,6 +341,9 @@ bool LayeredNozzleGroupResult::are_filaments_same_extruder(int filament_id1, int
     std::optional<NozzleInfo> nozzle_info2 = get_nozzle_for_filament(filament_id2, layer_id);
 
     if (!nozzle_info1 || !nozzle_info2) return false;
+
+    if (_handle_nozzle_as_extruder)
+        return nozzle_info1->group_id == nozzle_info2->group_id;
 
     return nozzle_info1->extruder_id == nozzle_info2->extruder_id;
 }

@@ -131,6 +131,7 @@ private:
     std::vector<std::vector<unsigned int>> _layer_filament_sequences;   // per-layer filament print order
     std::vector<int>                       _default_filament_nozzle_map; // global filament -> nozzle map
     std::vector<unsigned int>              _used_filaments;              // all used filament indices
+    bool                                   _handle_nozzle_as_extruder{ false };
     std::vector<NozzleInfo>                _nozzle_list;                 // global nozzle list
 
 public:
@@ -158,6 +159,10 @@ public:
         const std::vector<std::map<NozzleVolumeType, int>>& nozzle_count,
         float                                               diameter);
 
+    // Single-extruder multi-nozzle printers (H3C): every nozzle is its own extruder, so two filaments
+    // share an extruder only when they share a nozzle.
+    void set_handle_nozzle_as_extruder(bool value) { _handle_nozzle_as_extruder = value; }
+    bool is_handle_nozzle_as_extruder() const { return _handle_nozzle_as_extruder; }
     bool are_filaments_same_extruder(int filament_id1, int filament_id2, int layer_id = -1) const;
     bool are_filaments_same_nozzle(int filament_id1, int filament_id2, int layer_id = -1) const;
     int get_extruder_count() const override;
@@ -289,6 +294,10 @@ std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology);
 // The nozzle sizes the given filaments (0-based) were set to that no installed nozzle of the topology has, smallest
 // first.
 std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids);
+// The filament_diameter_map entries in the format of NozzleInfo::diameter (format_diameter_to_str), so the
+// grouping can compare them with the nozzle list: the filament list and the printer sync store "0.60",
+// the nozzle list holds "0.6". Empty entries (no size chosen) and multi-size entries ("0.4;0.6") stay as is.
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map);
 // One hotend a rack printer reports, as the rack sync places it.
 struct ReportedRackHotend
 {
