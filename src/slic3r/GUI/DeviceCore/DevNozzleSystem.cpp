@@ -640,6 +640,34 @@ std::vector<float> DevNozzleSystem::GetOpcpNozzleDiameters() const
     return result;
 }
 
+void DevNozzleSystemParser::ParseAdditive(const json& nozzle_json, DevNozzleSystem* system)
+{
+    if (!system || !nozzle_json.is_object())
+        return;
+
+    if (const auto state_it = nozzle_json.find("state");
+        state_it != nozzle_json.end() && state_it->is_number_integer()) {
+        const int state = state_it->get<int>();
+        system->m_state_0_4 = DevUtil::get_flag_bits(state, 0, 4);
+        int new_reading_idx = DevUtil::get_flag_bits(state, 8, 4);
+        int new_reading_count = DevUtil::get_flag_bits(state, 4, 4);
+        if (system->m_reading_count != new_reading_count || system->m_reading_idx != new_reading_idx)
+        {
+            system->m_reading_idx = new_reading_idx;
+            system->m_reading_count = new_reading_count;
+            if (system->m_reading_count == 0)
+            {
+                system->m_nozzle_rack->SendReadingFinished();
+            }
+        }
+    }
+
+    if (const auto it = nozzle_json.find("src_id"); it != nozzle_json.end() && it->is_number_integer())
+        system->m_replace_nozzle_src = std::make_optional(it->get<int>());
+    if (const auto it = nozzle_json.find("tar_id"); it != nozzle_json.end() && it->is_number_integer())
+        system->m_replace_nozzle_tar = std::make_optional(it->get<int>());
+}
+
 void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* system)
 {
     // holder first, so the rack type is known before nozzle stat bits are decoded (as Studio does)
@@ -651,6 +679,45 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
     if (device_json.contains("nozzle"))
     {
         const json& nozzle_json = device_json["nozzle"];
+        if (!nozzle_json.is_object())
+            return;
+        const auto info_it = nozzle_json.find("info");
+        if (info_it == nozzle_json.end() || !info_it->is_array())
+            return;
+        for (const auto& entry : *info_it) {
+            if (!entry.is_object())
+                return;
+            const auto id_it = entry.find("id");
+            const auto diameter_it = entry.find("diameter");
+            const auto type_it = entry.find("type");
+            if (id_it == entry.end() || !id_it->is_number_integer() ||
+                diameter_it == entry.end() || !diameter_it->is_number() ||
+                type_it == entry.end() || !type_it->is_string())
+                return;
+            if (const auto it = entry.find("stat"); it != entry.end() && !it->is_number_integer())
+                return;
+            if (const auto it = entry.find("p_t"); it != entry.end() && !it->is_number_integer())
+                return;
+            if (const auto it = entry.find("color_m"); it != entry.end() && !it->is_string())
+                return;
+            if (const auto it = entry.find("fila_id"); it != entry.end() && !it->is_string())
+                return;
+            if (const auto it = entry.find("wear"); it != entry.end() && !it->is_number())
+                return;
+        }
+        if (const auto state_it = nozzle_json.find("state");
+            state_it != nozzle_json.end() && !state_it->is_number_integer())
+            return;
+        if (const auto src_it = nozzle_json.find("src_id");
+            src_it != nozzle_json.end() && !src_it->is_number_integer())
+            return;
+        if (const auto tar_it = nozzle_json.find("tar_id");
+            tar_it != nozzle_json.end() && !tar_it->is_number_integer())
+            return;
+        if (const auto exist_it = nozzle_json.find("exist");
+            exist_it != nozzle_json.end() && !exist_it->is_number_integer())
+            return;
+
         std::optional<int> hc_bits_opt;
         if (nozzle_json.contains("hc") && nozzle_json["hc"].is_number_integer()) {
             hc_bits_opt = nozzle_json["hc"].get<int>();
@@ -661,33 +728,8 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
             system->m_extder_exist = DevUtil::get_flag_bits(nozzle_json["exist"].get<int>(), 0, 16);
         }
 
-        if (nozzle_json.contains("state"))
-        {
-            system->m_state_0_4 = DevUtil::get_flag_bits(nozzle_json["state"].get<int>(), 0, 4);
-            int new_reading_idx = DevUtil::get_flag_bits(nozzle_json["state"].get<int>(), 8, 4);
-            int new_reading_count = DevUtil::get_flag_bits(nozzle_json["state"].get<int>(), 4, 4);
-            if (system->m_reading_count != new_reading_count || system->m_reading_idx != new_reading_idx)
-            {
-                system->m_reading_idx = new_reading_idx;
-                system->m_reading_count = new_reading_count;
-                if (system->m_reading_count == 0)
-                {
-                    system->m_nozzle_rack->SendReadingFinished();
-                }
-            }
-        }
-
-        // replace-nozzle state: a rack nozzle standing in for the toolhead position.
-        // Absent for every non-rack printer's "nozzle" block => both stay std::nullopt (inert).
-        if (nozzle_json.contains("src_id"))
-        {
-            system->m_replace_nozzle_src = std::make_optional(nozzle_json["src_id"].get<int>());
-        }
-
-        if (nozzle_json.contains("tar_id"))
-        {
-            system->m_replace_nozzle_tar = std::make_optional(nozzle_json["tar_id"].get<int>());
-        }
+        // Additive state and replace-nozzle fields.
+        ParseAdditive(nozzle_json, system);
 
         // The "exist" mask has one bit per hotend id. A hotend pulled from its dock is still listed in
         // "info", so only its bit says it is gone (from Bambu Studio's ParseV2_0). The mask can be wider

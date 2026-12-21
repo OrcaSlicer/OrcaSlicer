@@ -79,7 +79,7 @@ std::optional<DevExtder> DevFilaSwitch::GetOutB_Extruder() const
 
 void DevFilaSwitch::ParseFilaSwitchInfo(const nlohmann::json &print_jj)
 {
-    if (print_jj.contains("aux")) {
+    if (print_jj.is_object() && print_jj.contains("aux") && print_jj["aux"].is_string()) {
         const auto &info_bits = DevJsonValParser::GetVal<std::string>(print_jj, "aux");
         if (m_is_installed != (DevUtil::get_flag_bits(info_bits, 29, 1) == 1)) {
             m_is_installed = (DevUtil::get_flag_bits(info_bits, 29, 1) == 1);
@@ -87,55 +87,77 @@ void DevFilaSwitch::ParseFilaSwitchInfo(const nlohmann::json &print_jj)
         };
     }
 
-    if (print_jj.contains("device") && print_jj["device"].contains("fila_switch")) {
-        const auto &fila_switch_jj = print_jj["device"]["fila_switch"];
-        if (fila_switch_jj.contains("in")) {
-            const auto &in_vec = DevJsonValParser::GetVal<std::vector<int>>(fila_switch_jj, "in");
-            if (in_vec.size() == 2) {
-                if (in_vec[0] != -1) {
-                    DevAmsSlotId slot_id;
-                    slot_id.first  = DevUtil::get_flag_bits(in_vec[0], 8, 8);
-                    slot_id.second = DevUtil::get_flag_bits(in_vec[0], 0, 8);
-                    m_in_b_slot    = slot_id;
-                } else {
-                    m_in_b_slot = std::nullopt;
-                };
+    ParseFilaSwitchDeviceInfo(print_jj);
+}
 
-                if (in_vec[1] != -1) {
-                    DevAmsSlotId slot_id;
-                    slot_id.first  = DevUtil::get_flag_bits(in_vec[1], 8, 8);
-                    slot_id.second = DevUtil::get_flag_bits(in_vec[1], 0, 8);
-                    m_in_a_slot    = slot_id;
-                } else {
-                    m_in_a_slot.reset();
-                };
+void DevFilaSwitch::ParseFilaSwitchDeviceInfo(const nlohmann::json &print_jj)
+{
+    if (!print_jj.is_object() || !print_jj.contains("device") || !print_jj["device"].is_object())
+        return;
+    const auto &device_jj = print_jj["device"];
+    if (!device_jj.contains("fila_switch") || !device_jj["fila_switch"].is_object())
+        return;
+    const auto &fila_switch_jj = device_jj["fila_switch"];
+    const auto has_int_array = [&fila_switch_jj](const char *key) {
+        const auto it = fila_switch_jj.find(key);
+        if (it == fila_switch_jj.end() || !it->is_array())
+            return false;
+        for (const auto &value : *it) {
+            if (!value.is_number_integer())
+                return false;
+        }
+        return true;
+    };
+
+    if (fila_switch_jj.contains("in") && has_int_array("in")) {
+        const auto &in_vec = DevJsonValParser::GetVal<std::vector<int>>(fila_switch_jj, "in");
+        if (in_vec.size() == 2) {
+            if (in_vec[0] != -1) {
+                DevAmsSlotId slot_id;
+                slot_id.first  = DevUtil::get_flag_bits(in_vec[0], 8, 8);
+                slot_id.second = DevUtil::get_flag_bits(in_vec[0], 0, 8);
+                m_in_b_slot    = slot_id;
+            } else {
+                m_in_b_slot = std::nullopt;
+            };
+
+            if (in_vec[1] != -1) {
+                DevAmsSlotId slot_id;
+                slot_id.first  = DevUtil::get_flag_bits(in_vec[1], 8, 8);
+                slot_id.second = DevUtil::get_flag_bits(in_vec[1], 0, 8);
+                m_in_a_slot    = slot_id;
+            } else {
+                m_in_a_slot.reset();
+            };
+        }
+    }
+
+    if (fila_switch_jj.contains("out") && has_int_array("out")) {
+        const auto &out_vec = DevJsonValParser::GetVal<std::vector<int>>(fila_switch_jj, "out");
+        if (out_vec.size() == 2) {
+            if (out_vec[0] != 0xE) {
+                m_out_b_extruder_id = out_vec[0];
+            } else {
+                m_out_b_extruder_id.reset();
+            }
+
+            if (out_vec[1] != 0xE) {
+                m_out_a_extruder_id = out_vec[1];
+            } else {
+                m_out_a_extruder_id.reset();
             }
         }
+    }
 
-        if (fila_switch_jj.contains("out")) {
-            const auto &out_vec = DevJsonValParser::GetVal<std::vector<int>>(fila_switch_jj, "out");
-            if (out_vec.size() == 2) {
-                if (out_vec[0] != 0xE) {
-                    m_out_b_extruder_id = out_vec[0];
-                } else {
-                    m_out_b_extruder_id.reset();
-                }
+    if (const auto stat_it = fila_switch_jj.find("stat");
+        stat_it != fila_switch_jj.end() && stat_it->is_number_integer())
+        m_cali_status = DevJsonValParser::GetVal<CaliStatus>(fila_switch_jj, "stat");
 
-                if (out_vec[1] != 0xE) {
-                    m_out_a_extruder_id = out_vec[1];
-                } else {
-                    m_out_a_extruder_id.reset();
-                }
-            }
-        }
-
-        if (fila_switch_jj.contains("stat")) { m_cali_status = DevJsonValParser::GetVal<CaliStatus>(fila_switch_jj, "stat"); }
-
-        if (fila_switch_jj.contains("info")) {
-            const auto &info_bits = DevJsonValParser::GetVal<int>(fila_switch_jj, "info");
-            m_in_b_has_filament   = DevUtil::get_flag_bits(info_bits, 0, 1);
-            m_in_a_has_filament   = DevUtil::get_flag_bits(info_bits, 0, 1);
-        }
+    if (const auto info_it = fila_switch_jj.find("info");
+        info_it != fila_switch_jj.end() && info_it->is_number_integer()) {
+        const auto &info_bits = DevJsonValParser::GetVal<int>(fila_switch_jj, "info");
+        m_in_b_has_filament   = DevUtil::get_flag_bits(info_bits, 0, 1);
+        m_in_a_has_filament   = DevUtil::get_flag_bits(info_bits, 0, 1);
     }
 }
 

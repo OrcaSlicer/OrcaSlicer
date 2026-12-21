@@ -1,6 +1,7 @@
 #pragma once
 #include "DevDefs.h"
 #include <optional>
+#include <nlohmann/json.hpp>
 
 namespace Slic3r
 {
@@ -61,6 +62,7 @@ public:
 
     void Reset();
     void ParseFilaSwitchInfo(const nlohmann::json& print_jj);
+    void ParseFilaSwitchDeviceInfo(const nlohmann::json& print_jj);
 
 private:
     MachineObject* m_owner;

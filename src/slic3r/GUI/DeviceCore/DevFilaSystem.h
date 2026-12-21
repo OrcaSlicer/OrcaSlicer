@@ -561,7 +561,15 @@ public:
     // An OPCP printer's units and slots (OPCP 06); ParseV1_0 reads every other printer's.
     static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
 
+    // Legacy additive fields OPCP parsing leaves alone: outer ams masks and per-unit zone_info and
+    // dry fan bits. Updates only units that already exist.
+    static void ParseAdditive(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
+
 private:
+    static void ParseAmsBits(const nlohmann::json& ams_json, MachineObject* obj);
+    static void ParseAmsTrayBits(const nlohmann::json& ams_json, MachineObject* obj);
+    static void ParseDryFanStatus(const std::string& info, DevAms* curr_ams);
+    static void ParseUnitZones(const nlohmann::json& unit_json, DevAms* curr_ams);
     static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id, int lane_count);
 };
 

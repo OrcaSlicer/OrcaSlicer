@@ -168,6 +168,8 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        // An OPCP printer's nozzles that no tool holds, such as the spares in a rack, by their OPCP id
        // (OPCP 04, Nozzle status). OPCP gives no place for a spare, so they stay out of the rack.
        const std::map<int, DevNozzle>& GetOpcpSpareNozzles() const { return m_opcp_spares; }
+       // The validated entries of the last accepted device.nozzle, by OPCP id.
+       const std::map<int, nlohmann::json>& GetOpcpNozzles() const { return m_opcp_nozzles; }
        // The distinct diameters of the nozzles an OPCP printer lists, mounted or spare, smallest first.
        std::vector<float>              GetOpcpNozzleDiameters() const;
 
@@ -246,6 +248,8 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
    public:
        static void  ParseV1_0(const nlohmann::json& nozzletype_json, const nlohmann::json& diameter_json, DevNozzleSystem* system, std::optional<int> flag_e3d);
        static void  ParseV2_0(const nlohmann::json& device_json, DevNozzleSystem* system);
+       // Additive device.nozzle fields: state and replace-nozzle ids only.
+       static void  ParseAdditive(const nlohmann::json& nozzle_json, DevNozzleSystem* system);
 
        // Reads an OPCP printer's device.nozzle (OPCP 04, Nozzle status): every nozzle it knows,
        // mounted or spare, by an id that says nothing about where the nozzle is. ParseV2_0 indexes

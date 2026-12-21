@@ -2511,13 +2511,14 @@ TEST_CASE("An OPCP printer's print_percent and print_remain_time give the job's 
     CHECK(object.mc_print_percent == 27);
     CHECK(object.mc_left_time == 28 * 60);
 
-    // Bambu's names mean nothing in an OPCP report, and gcode_state is the only stage.
+    // mc_percent and mc_remaining_time stay separate from OPCP's progress fields; the additive
+    // legacy stage, sub-stage and error code fields are still parsed.
     rig.report(1, R"("mc_percent":90,"mc_remaining_time":5,"mc_print_stage":2,"mc_print_sub_stage":3,"mc_print_error_code":7)");
     CHECK(object.mc_print_percent == 27);
     CHECK(object.mc_left_time == 28 * 60);
-    CHECK(object.mc_print_stage == 0);
-    CHECK(object.mc_print_sub_stage == 0);
-    CHECK(object.mc_print_error_code == 0);
+    CHECK(object.mc_print_stage == 2);
+    CHECK(object.mc_print_sub_stage == 3);
+    CHECK(object.mc_print_error_code == 7);
 }
 
 TEST_CASE("Each job a printer starts is counted, also one that prints the same file again", "[DeviceManager][OPCP]")
@@ -5353,14 +5354,15 @@ TEST_CASE("Only a Bambu printer's slots are checked against its filament presets
     CHECK_FALSE(DevFilaBlacklist::preset_extruder_index(BBL_PRINTER_AGENT_ID, two_nozzles, -1).has_value());
 }
 
-TEST_CASE("An OPCP printer's update state offers a forced update and no consistency repair", "[DeviceManager][OPCP]")
+TEST_CASE("An OPCP printer's update state offers a forced update and reads consistency_request additively", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
     rig.report(0, R"("upgrade_state":{"status":"IDLE","new_version_state":1,"force_upgrade":true,"consistency_request":true})");
     CHECK(object.upgrade_new_version);
     CHECK(object.upgrade_force_upgrade);
-    CHECK_FALSE(object.upgrade_consistency_request);
+    // consistency_request is parsed additively when present.
+    CHECK(object.upgrade_consistency_request);
 }
 
 TEST_CASE("An OPCP printer's calibration flags are levels, an older true counting as 1", "[DeviceManager][OPCP]")

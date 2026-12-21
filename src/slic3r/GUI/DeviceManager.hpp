@@ -719,7 +719,7 @@ public:
     void parse_opcp_printer_state(const nlohmann::json& print);
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
-    bool parse_opcp_message(nlohmann::json& j_pre, bool key_field_only);
+    bool parse_opcp_message(nlohmann::json& j_pre, bool key_field_only, nlohmann::json* accepted_message = nullptr);
     OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
     void parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
@@ -878,6 +878,8 @@ public:
     bool is_support_internal_timelapse { false };// fun[28], support timelapse without SD card
     bool m_support_mqtt_homing { false };// fun[32]
     bool is_support_brtc{false};                 // fun[31], support tcp and upload protocol
+    // Additive named capability storage stays separate from legacy outbound BRTC routing.
+    bool m_additive_support_brtc{false};
     bool is_support_ext_change_assist{false};
     bool is_support_partskip{false};
     bool is_support_skip_objects{false}; // OPCP manifest support_skip_objects
@@ -1266,6 +1268,7 @@ public:
     int cloud_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int local_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int parse_json(std::string tunnel, std::string payload, bool key_filed_only = false);
+    int parse_additional(const nlohmann::json& jj, const nlohmann::json& j, bool key_field_only = false);
     // A printer's report or reply: an OPCP printer's goes to parse_opcp_json, every other one to parse_json.
     int parse_report(std::string tunnel, std::string payload, bool key_field_only = false);
     int parse_opcp_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
@@ -1377,6 +1380,21 @@ public:
 
 private:
     int command_with_dialog(int cmd_result);
+    // Shared with legacy parse_json()/parse_new_info() so parse_additional() does not duplicate them.
+    void parse_status_additional(const nlohmann::json& jj, bool key_field_only);
+    void parse_filament_mapping(const nlohmann::json& print);
+    void parse_upgrade_state_additional(const nlohmann::json& jj, bool new_info_fields_enabled);
+    void parse_ipcam_additional(const nlohmann::json& ipcam);
+    bool parse_xcam_cfg_detectors(const nlohmann::json& xcam, bool update_values = true);
+    void parse_xcam_cfg_additive(const nlohmann::json& additive, bool& valid_xcam_cfg);
+    bool new_info_fields_enabled_from_additive(const nlohmann::json& jj) const;
+    std::optional<long long> json_integer_value(const nlohmann::json& value) const;
+    void parse_device_additional(const nlohmann::json& device);
+    void parse_fun_legacy(const std::string& fun);
+    void parse_aux_legacy(const std::string& aux);
+    void parse_stat_legacy(const std::string& stat);
+    void parse_new_info_additional(const nlohmann::json& jj);
+    void parse_project_prepare_ack(const nlohmann::json& jj);
     // Sends one info.delete_print_history request and records its pending state.
     int send_print_history_delete_request(int sequence_id, const nlohmann::json& request);
     // Sends one extrusion_cali_get; an OPCP printer's reply is then awaited by its sequence id.

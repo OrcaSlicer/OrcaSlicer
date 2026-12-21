@@ -9,6 +9,7 @@
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceCore/DevUtil.h"
 
 #include <algorithm>
 #include <array>
@@ -23,6 +24,7 @@
 #include <boost/nowide/fstream.hpp>
 #include <exception>
 #include <functional>
+#include <limits>
 #include <map>
 #include <mutex>
 #include <nlohmann/json.hpp>
@@ -33,6 +35,7 @@
 #include <openssl/pemerr.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <ctime>
@@ -126,6 +129,212 @@ std::string rewrite_filament_ids(std::string text, const std::unordered_map<std:
     } catch (const std::exception&) {
         return text;                                        // not JSON: forward as received
     }
+}
+
+// Legacy Bambu bitfields are decoded here into named additive fields under print.bambu_additive,
+// leaving the original fields untouched for the legacy parser. MachineObject::parse_additional()
+// reads the names and never decodes raw cfg/fun/fun2/aux/stat/flag3/xcam.cfg bitfields.
+std::optional<std::string> nonempty_string_field(const json& object, const char* key)
+{
+    if (!object.is_object())
+        return std::nullopt;
+    const auto it = object.find(key);
+    if (it == object.end() || !it->is_string())
+        return std::nullopt;
+    const std::string& value = it->get_ref<const std::string&>();
+    if (value.empty())
+        return std::nullopt;
+    return value;
+}
+
+bool is_unsigned_hex(std::string_view text)
+{
+    if (text.empty())
+        return false;
+    std::size_t pos = 0;
+    if (text.size() >= 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X'))
+        pos = 2;
+    if (pos == text.size())
+        return false;
+    for (; pos < text.size(); ++pos) {
+        if (!std::isxdigit(static_cast<unsigned char>(text[pos])))
+            return false;
+    }
+    return true;
+}
+
+std::optional<unsigned long long> parse_hex_bitfield_field(const json& object, const char* key, int max_bits)
+{
+    const auto text = nonempty_string_field(object, key);
+    if (!text || !is_unsigned_hex(*text))
+        return std::nullopt;
+    std::size_t pos = 0;
+    if (text->size() >= 2 && (*text)[0] == '0' && ((*text)[1] == 'x' || (*text)[1] == 'X'))
+        pos = 2;
+    unsigned long long value = 0;
+    for (; pos < text->size(); ++pos) {
+        const unsigned char c = static_cast<unsigned char>((*text)[pos]);
+        const int digit = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c - 'A' + 10;
+        if (value > (std::numeric_limits<unsigned long long>::max() >> 4))
+            return std::nullopt;
+        value = (value << 4) | static_cast<unsigned long long>(digit);
+        if (max_bits < 64 && value >= (1ULL << max_bits))
+            return std::nullopt;
+    }
+    return value;
+}
+
+std::optional<long long> bounded_integer_field(const json& object, const char* key, long long min_value, long long max_value)
+{
+    if (!object.is_object())
+        return std::nullopt;
+    const auto it = object.find(key);
+    if (it == object.end() || !it->is_number_integer())
+        return std::nullopt;
+    try {
+        const long long value = it->get<long long>();
+        if (value < min_value || value > max_value)
+            return std::nullopt;
+        return value;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+int bit_value(unsigned long long value, int start, int count = 1)
+{
+    return static_cast<int>((value >> start) & ((1ULL << count) - 1ULL));
+}
+
+const char* sensitivity_name(int level)
+{
+    switch (level) {
+    case 0: return "low";
+    case 1: return "medium";
+    case 2: return "high";
+    default: return nullptr;
+    }
+}
+
+void set_sensitivity_or_invalidate(json& additive, const char* key, int level)
+{
+    if (const char* name = sensitivity_name(level))
+        additive[key] = name;
+    else
+        additive[key] = nullptr;
+}
+
+void add_bambu_additive_fields(json& j)
+{
+    if (!j.is_object())
+        return;
+    const auto print_it = j.find("print");
+    if (print_it == j.end() || !print_it->is_object())
+        return;
+    json& print = *print_it;
+    json additive = json::object();
+
+    // Named validity indicators merge through reconstruction like the legacy check_enable_np keys.
+    if (print.contains("cfg"))
+        additive["has_cfg"] = true;
+    if (print.contains("fun"))
+        additive["has_fun"] = true;
+    if (print.contains("aux"))
+        additive["has_aux"] = true;
+    if (print.contains("stat"))
+        additive["has_stat"] = true;
+
+    const long long int_max = std::numeric_limits<int>::max();
+    if (const auto cfg_bits = parse_hex_bitfield_field(print, "cfg", 64); cfg_bits) {
+        additive["installed_upgrade_kit"] = bit_value(*cfg_bits, 25) != 0;
+        additive["xcam_save_remote_print_file_to_storage"] = bit_value(*cfg_bits, 19) != 0;
+        const int door_open_check = bit_value(*cfg_bits, 20, 2);
+        if (door_open_check >= 0 && door_open_check <= 2)
+            additive["xcam_door_open_check"] = door_open_check;
+        const int idle_heating = bit_value(*cfg_bits, 32, 2);
+        if (idle_heating >= 0 && idle_heating <= 2)
+            additive["idle_heating_protect_detection"] = idle_heating;
+        const int smart_blob = bit_value(*cfg_bits, 43, 2);
+        if (smart_blob >= 0 && smart_blob <= 2)
+            additive["smart_nozzle_blob_detection"] = smart_blob;
+    }
+
+    if (const auto fun_bits = parse_hex_bitfield_field(print, "fun", 64); fun_bits) {
+        additive["is_support_spaghetti_detection"] = bit_value(*fun_bits, 42) != 0;
+        additive["is_support_purgechutepileup_detection"] = bit_value(*fun_bits, 43) != 0;
+        additive["is_support_nozzleclumping_detection"] = bit_value(*fun_bits, 44) != 0;
+        additive["is_support_airprinting_detection"] = bit_value(*fun_bits, 45) != 0;
+        additive["is_support_idelheadingprotect_detection"] = bit_value(*fun_bits, 62) != 0;
+        additive["is_support_upgrade_kit"] = bit_value(*fun_bits, 14) != 0;
+        additive["is_220V_voltage"] = bit_value(*fun_bits, 2) != 0;
+        additive["is_support_internal_timelapse"] = bit_value(*fun_bits, 28) != 0;
+        additive["is_support_new_auto_cali_method"] = bit_value(*fun_bits, 40) != 0;
+        additive["is_support_ext_change_assist"] = bit_value(*fun_bits, 48) != 0;
+        additive["support_mqtt_homing"] = bit_value(*fun_bits, 32) != 0;
+        additive["is_support_brtc"] = bit_value(*fun_bits, 31) != 0;
+        additive["support_mqtt_axis_control"] = bit_value(*fun_bits, 38) != 0;
+        additive["support_mqtt_bet_ctrl"] = bit_value(*fun_bits, 39) != 0;
+        additive["is_support_partskip"] = bit_value(*fun_bits, 49) != 0;
+    }
+
+    if (const auto fun2 = nonempty_string_field(print, "fun2"); fun2 && is_unsigned_hex(*fun2)) {
+        additive["is_support_print_with_emmc"] = DevUtil::get_flag_bits_no_border(*fun2, 0) == 1;
+        additive["is_support_pa_mode"] = DevUtil::get_flag_bits_no_border(*fun2, 3) == 1;
+        additive["firmware_support_print_tpu_left"] = DevUtil::get_flag_bits_no_border(*fun2, 7) == 1;
+        additive["is_support_check_track_switch_match_slice_printer"] = DevUtil::get_flag_bits_no_border(*fun2, 19) == 1;
+        additive["is_support_filament_manual_multi_color"] = DevUtil::get_flag_bits_no_border(*fun2, 23) == 1;
+    }
+
+    if (const auto aux_bits = parse_hex_bitfield_field(print, "aux", 64); aux_bits) {
+        additive["has_timelapse_kit"] = bit_value(*aux_bits, 26, 1) == 1;
+    }
+
+    if (const auto stat_bits = parse_hex_bitfield_field(print, "stat", 64); stat_bits) {
+        additive["camera_recording"] = bit_value(*stat_bits, 7) != 0;
+        additive["lamp_close_recheck"] = bit_value(*stat_bits, 36, 1) == 1;
+    }
+
+    if (const auto flag3 = bounded_integer_field(print, "flag3", 0, int_max); flag3) {
+        const auto bits = static_cast<unsigned long long>(*flag3);
+        additive["is_support_ext_change_assist_old"] = bit_value(bits, 16) != 0;
+        additive["is_support_filament_32_colors"] = bit_value(bits, 17) != 0;
+    }
+
+    bool xcam_invalidated = false;
+    if (const auto xcam_it = print.find("xcam"); xcam_it != print.end()) {
+        if (!xcam_it->is_object()) {
+            xcam_invalidated = true;
+        } else if (xcam_it->contains("cfg")) {
+            if (const auto xcam_cfg = bounded_integer_field(*xcam_it, "cfg", 0, int_max); xcam_cfg) {
+                const auto bits = static_cast<unsigned long long>(*xcam_cfg);
+                additive["xcam_cfg_valid"] = true;
+                additive["xcam_spaghetti_detection"] = bit_value(bits, 7) != 0;
+                set_sensitivity_or_invalidate(additive, "xcam_spaghetti_detection_sensitivity", bit_value(bits, 8, 2));
+                additive["xcam_purgechutepileup_detection"] = bit_value(bits, 10) != 0;
+                set_sensitivity_or_invalidate(additive, "xcam_purgechutepileup_detection_sensitivity", bit_value(bits, 11, 2));
+                additive["xcam_nozzleclumping_detection"] = bit_value(bits, 13) != 0;
+                set_sensitivity_or_invalidate(additive, "xcam_nozzleclumping_detection_sensitivity", bit_value(bits, 14, 2));
+                additive["xcam_airprinting_detection"] = bit_value(bits, 16) != 0;
+                set_sensitivity_or_invalidate(additive, "xcam_airprinting_detection_sensitivity", bit_value(bits, 17, 2));
+            } else {
+                xcam_invalidated = true;
+            }
+        }
+    }
+    if (xcam_invalidated) {
+        additive["xcam_cfg_valid"] = false;
+        additive["xcam_spaghetti_detection"] = false;
+        additive["xcam_spaghetti_detection_sensitivity"] = nullptr;
+        additive["xcam_purgechutepileup_detection"] = false;
+        additive["xcam_purgechutepileup_detection_sensitivity"] = nullptr;
+        additive["xcam_nozzleclumping_detection"] = false;
+        additive["xcam_nozzleclumping_detection_sensitivity"] = nullptr;
+        additive["xcam_airprinting_detection"] = false;
+        additive["xcam_airprinting_detection_sensitivity"] = nullptr;
+    }
+
+    if (!additive.empty())
+        print["bambu_additive"] = std::move(additive);
 }
 
 // Wraps an inbound message callback so every Bambu id it delivers arrives already translated.
@@ -649,7 +858,27 @@ std::string BBLPrinterAgent::bambu_filament_id(const std::string& orca_filament_
 
 std::string BBLPrinterAgent::to_orca_payload(std::string json_text)
 {
-    return rewrite_filament_ids(std::move(json_text), bambu_filament_id_map().to_orca);
+    const auto& map = bambu_filament_id_map().to_orca;
+    const bool has_filament_id_key = !map.empty() &&
+        std::any_of(filament_id_keys.begin(), filament_id_keys.end(),
+                    [&json_text](std::string_view key) { return json_text.find(key) != std::string::npos; });
+    static constexpr std::array<std::string_view, 7> additive_source_keys{
+        "\"cfg\"", "\"fun\"", "\"fun2\"", "\"aux\"", "\"stat\"", "\"flag3\"", "\"xcam\""};
+    const bool has_additive_source = std::any_of(
+        additive_source_keys.begin(), additive_source_keys.end(),
+        [&json_text](std::string_view key) { return json_text.find(key) != std::string::npos; });
+    if (!has_filament_id_key && !has_additive_source)
+        return json_text;
+    try {
+        json j = json::parse(json_text);
+        if (has_filament_id_key)
+            rewrite_filament_ids(j, map);
+        if (has_additive_source)
+            add_bambu_additive_fields(j);
+        return j.dump();
+    } catch (const std::exception&) {
+        return json_text;                                   // not JSON: forward as received
+    }
 }
 
 std::string BBLPrinterAgent::from_orca_payload(std::string json_text)

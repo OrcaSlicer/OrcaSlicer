@@ -8,6 +8,7 @@
 #include <string>
 #include <ctime>
 #include <exception>
+#include <optional>
 
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -198,6 +199,48 @@ void DevPrintOptionsParser::ParseDetectionV2_0(DevPrintOptions *opts, std::strin
     if (time(nullptr) - opts->m_filament_tangle_detection.detect_hold_start > HOLD_TIME_3SEC) {
         opts->m_filament_tangle_detection.current_detect_value = DevUtil::get_flag_bits(print_json, 23);
     }
+}
+
+namespace {
+std::optional<int> bounded_additive_int(const nlohmann::json& additive, const char* key, int min_value, int max_value)
+{
+    const auto it = additive.find(key);
+    if (it == additive.end() || !it->is_number_integer())
+        return std::nullopt;
+    long long raw = 0;
+    if (it->is_number_unsigned()) {
+        try {
+            const unsigned long long value = it->get<unsigned long long>();
+            if (value > static_cast<unsigned long long>(max_value))
+                return std::nullopt;
+            raw = static_cast<long long>(value);
+        } catch (...) {
+            return std::nullopt;
+        }
+    } else {
+        try {
+            raw = it->get<long long>();
+        } catch (...) {
+            return std::nullopt;
+        }
+    }
+    if (raw < min_value || raw > max_value)
+        return std::nullopt;
+    return static_cast<int>(raw);
+}
+} // namespace
+
+void DevPrintOptionsParser::ParseAdditiveNamedFields(DevPrintOptions *opts, const nlohmann::json& additive) {
+    if (!opts || !additive.is_object())
+        return;
+    const auto apply_detection = [&additive](PrintOptionData& option, const char* key) {
+        if (time(nullptr) - option.detect_hold_start <= HOLD_TIME_3SEC)
+            return;
+        if (const auto value = bounded_additive_int(additive, key, 0, 2))
+            option.current_detect_value = *value;
+    };
+    apply_detection(opts->m_idel_heating_protect_detection, "idle_heating_protect_detection");
+    apply_detection(opts->m_smart_nozzle_blob_detection, "smart_nozzle_blob_detection");
 }
 
 void DevPrintOptionsParser::ParseDetectionV2_1(DevPrintOptions *opts, std::string cfg) {
