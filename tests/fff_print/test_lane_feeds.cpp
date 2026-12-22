@@ -6,8 +6,10 @@
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/Flow.hpp"
 #include "libslic3r/GCode/ToolOrdering.hpp"
 #include "libslic3r/LaneLayout.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ObjectID.hpp"
@@ -295,6 +297,21 @@ TEST_CASE("A lane_feeds changed together with the filament of the model sets the
     print.apply(model, config);
 
     CHECK(print.config().filament_map.values == std::vector<int>{ 1, 2, 2, 3, 4 });
+}
+
+TEST_CASE("Crossed lanes print each filament with the nozzle of the toolhead its lane feeds", "[LaneFeeds]")
+{
+    const auto [filament, nozzle_diameter] = GENERATE(table<int, double>({ { 1, 0.6 }, { 2, 0.4 } }));
+    CAPTURE(filament);
+    DynamicPrintConfig config = lane_printer_config("2,1", 2, 2);
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.6");
+    Print print;
+    Model model;
+    init_box_on_filament(print, model, config, filament);
+    print.process();
+
+    const LayerRegion *walls = print.objects().front()->layers().front()->regions().front();
+    CHECK_THAT(walls->flow(frExternalPerimeter).nozzle_diameter(), Catch::Matchers::WithinAbs(nozzle_diameter, 1e-4));
 }
 
 namespace {
@@ -684,6 +701,16 @@ const std::vector<FilamentBox> boxes_on_all_filaments{ { 1, 10 }, { 2, 8 }, { 3,
 // All five filaments print on every layer.
 const std::vector<FilamentBox> boxes_of_one_height_on_all_filaments{ { 1, 8 }, { 2, 8 }, { 3, 8 }, { 4, 8 }, { 5, 8 } };
 
+// Checks that the print the advice is for flushes and swaps lanes as the changes in its G-code do. Filament f
+// feeds the 1-based toolhead toolhead_of[f].
+void check_current_layout_cost(const LaneLayoutAdvice &advice, const std::vector<FilamentChange> &emitted, const std::vector<int> &toolhead_of)
+{
+    // Each emitted length is rounded for the G-code.
+    CHECK_THAT(advice.current.flushed_length,
+               Catch::Matchers::WithinAbs(lane_swap_flushed_length(emitted, toolhead_of), 0.01 * double(emitted.size())));
+    CHECK(advice.current.lane_swaps == lane_swaps_of(filaments_of(emitted), toolhead_of));
+}
+
 // Slices the boxes again with each filament on the toolhead of the lane the advice gives it, and checks
 // that the print flushes and swaps lanes as the advice promised. lane_toolheads: the 1-based toolhead of
 // each lane.
@@ -787,27 +814,61 @@ TEST_CASE("Each layer starts with the filament the previous layer ended on when 
 
 TEST_CASE("The lane layout advice of a print flushes and swaps lanes as its G-code does", "[LaneFeeds][LaneLayout]")
 {
+    const std::string tower = GENERATE(as<std::string>{}, "no", "type1", "type2");
+    CAPTURE(tower);
     DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
-    config.set_key_value("flush_multiplier", new ConfigOptionFloats(toolhead_count, 1.5));
+    // Toolhead 1 flushes 80.7 mm3 for the lane swap 1 -> 2, less than the smallest purge of a Type 1 tower, and 114 mm3 for 2 -> 1.
+    config.set_key_value("flush_multiplier", new ConfigOptionFloats(toolhead_count, 0.9));
     config.set_key_value("grab_length", new ConfigOptionFloats(toolhead_count, 5.));
+    if (tower != "no")
+        config.set_deserialize_strict({ { "enable_prime_tower", "1" }, { "wipe_tower_type", tower }, { "wipe_tower_x", "20" }, { "wipe_tower_y", "20" } });
 
     Print print;
     Model model;
     const std::vector<FilamentChange> emitted = filament_changes(slice_boxes(print, model, config, boxes_on_all_filaments));
+    REQUIRE(print.has_wipe_tower() == (tower != "no"));
 
     const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
     REQUIRE(advice);
-    // Each emitted length is rounded for the G-code.
-    CHECK_THAT(advice->current.flushed_length,
-               Catch::Matchers::WithinAbs(lane_swap_flushed_length(emitted, two_lanes_on_toolhead_1_values),
-                                          0.01 * double(emitted.size())));
-    CHECK(advice->current.lane_swaps == lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values));
+    check_current_layout_cost(*advice, emitted, two_lanes_on_toolhead_1_values);
 
     // Filaments 1 and 2 share toolhead 1 on the layers of the two tallest boxes, so the advice moves
     // one of them off it, and printing with the toolheads it gives the filaments flushes what it promised.
     CHECK(advice->moves_filaments());
     CHECK(advice->best.flushed_length < advice->current.flushed_length);
     check_advised_layout_cost(*advice, config, two_lanes_on_toolhead_1_values, boxes_on_all_filaments);
+}
+
+TEST_CASE("The lane layout advice of a print with a sub-layer mix swaps lanes as its G-code does", "[LaneFeeds][LaneLayout]")
+{
+    // Slot 4 mixes filaments 1 and 2, which every layer after the first prints in that order.
+    const std::vector<int>         toolhead_of{ 1, 1, 2, 2 };
+    const std::vector<FilamentBox> boxes{ { 4, 10 }, { 3, 10 } };
+    DynamicPrintConfig             config = lane_printer_config("1,1,2,2", 2, 4);
+    config.set_deserialize_strict({ { "filament_is_mixed", "0,0,0,1" }, { "filament_mixed_components", ";;;1,2" }, { "enable_mixed_color_sublayer", "1" } });
+
+    Print print;
+    Model model;
+    const std::vector<FilamentChange> emitted = filament_changes(slice_boxes(print, model, config, boxes));
+
+    const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
+    REQUIRE(advice);
+    check_current_layout_cost(*advice, emitted, toolhead_of);
+    check_advised_layout_cost(*advice, config, toolhead_of, boxes);
+}
+
+TEST_CASE("The lane layout advice leaves a mixed slot out of the lanes", "[LaneFeeds][LaneLayout]")
+{
+    // Slot 5 mixes filaments 1 and 2, so lane 5 is free for one of them.
+    DynamicPrintConfig config = lane_printer_config(two_lanes_on_toolhead_1);
+    config.set_deserialize_strict({ { "filament_is_mixed", "0,0,0,0,1" }, { "filament_mixed_components", ";;;;1,2" } });
+    Print print;
+    Model model;
+    init_boxes(print, model, config, { { 5, 10 } });
+    print.process();
+
+    REQUIRE(print.lane_layout_advice());
+    CHECK(print.lane_layout_advice()->lane_of_filament == std::vector<int>{ 0, 4, 2, 3, 4 });
 }
 
 TEST_CASE("Eight toolheads fed by twenty lanes in mixed order flush as the change rule says and as the lane layout advice promises",
@@ -1069,11 +1130,7 @@ TEST_CASE("The lane layout advice of a print with cyclic ordering and reduced pu
 
     const std::optional<LaneLayoutAdvice> &advice = print.lane_layout_advice();
     REQUIRE(advice);
-    // Each emitted length is rounded for the G-code.
-    CHECK_THAT(advice->current.flushed_length,
-               Catch::Matchers::WithinAbs(lane_swap_flushed_length(emitted, two_lanes_on_toolhead_1_values),
-                                          0.01 * double(emitted.size())));
-    CHECK(advice->current.lane_swaps == lane_swaps_of(filaments_of(emitted), two_lanes_on_toolhead_1_values));
+    check_current_layout_cost(*advice, emitted, two_lanes_on_toolhead_1_values);
     // The advised layout is sliced with the same cyclic settings.
     check_advised_layout_cost(*advice, config, two_lanes_on_toolhead_1_values, boxes_on_all_filaments);
 }

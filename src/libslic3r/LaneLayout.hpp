@@ -10,6 +10,9 @@ namespace Slic3r {
 class Print;
 class PrintConfig;
 
+// mm3. A Type 1 prime tower purges at least this much for a filament change that needs a purge.
+inline constexpr float g_min_purge_volume = 100.f;
+
 // What a print flushes on a printer whose toolheads are fed from several lanes (lane_feeds).
 struct LaneLayoutCost
 {
@@ -24,11 +27,13 @@ struct LaneLayoutCost
 struct LaneFlushSettings
 {
     size_t              filament_count{ 0 };
+    size_t              mixed_slot_count{ 0 }; // the last filaments, which no lane holds
     size_t              toolhead_count{ 0 };
     std::vector<double> flush_volumes_matrix; // mm3, one filament x filament block per toolhead
     std::vector<double> flush_multiplier;     // per toolhead
     std::vector<double> grab_length;          // mm, per toolhead
     std::vector<double> filament_diameter;    // mm, per filament
+    double              min_purge_volume{ 0. }; // mm3, the least a change flushes when it flushes at all
 };
 
 LaneFlushSettings lane_flush_settings(const PrintConfig &config);
@@ -42,9 +47,9 @@ double lane_flush_volume(const LaneFlushSettings &settings, size_t toolhead, siz
 double lane_flush_volume_from_unknown_filament(const PrintConfig &config, size_t toolhead, size_t to);
 
 // The cost of printing the 0-based filaments of filament_sequence in that order when filament f
-// feeds the 1-based toolhead toolhead_of_filament[f]. Follows the flush volume GCode::set_extruder
-// passes to the filament change G-code, except for the first filament of each toolhead, which is
-// loaded rather than swapped and costs nothing.
+// feeds the 1-based toolhead toolhead_of_filament[f]. Follows the flush volume GCode::set_extruder, or
+// WipeTowerIntegration::append_tcr with a Type 1 tower, passes to the filament change G-code, except for
+// the first filament of each toolhead, which is loaded rather than swapped and costs nothing.
 LaneLayoutCost lane_layout_cost(const std::vector<unsigned int> &filament_sequence, const std::vector<int> &toolhead_of_filament,
                                 const LaneFlushSettings &settings);
 
@@ -53,7 +58,8 @@ struct LaneLayoutAdvice
     LaneLayoutCost current;
     LaneLayoutCost best;
     // The 0-based lane to load each filament in for the best cost. Every filament keeps its own
-    // lane when no other layout flushes less.
+    // lane when no other layout flushes less. A filament no lane holds, such as a mixed slot, has its
+    // own number.
     std::vector<int> lane_of_filament;
     // Whether the toolheads have nozzles of different sizes, which the costs do not take into account.
     bool nozzle_sizes_differ = false;

@@ -9187,7 +9187,17 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
         to_delete_filament_id = num_filaments;
 
     // The flush matrix is used to deduce the number of extruders in the wipe tower generator.
-    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id);
+    resize_flush_volumes_matrix(this->project_config, num_filaments, get_printer_extruder_count(), to_delete_filament_id,
+                                &this->printers.get_edited_preset().config);
+}
+
+void PresetBundle::update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds)
+{
+    if (!previous_lane_feeds.empty() || configured_lane_feeds(this->printers.get_edited_preset().config).empty())
+        return;
+    std::vector<double> &multipliers = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
+    if (!multipliers.empty() && std::all_of(multipliers.begin() + 1, multipliers.end(), [](double multiplier) { return multiplier == 1.; }))
+        std::fill(multipliers.begin() + 1, multipliers.end(), multipliers.front());
 }
 
 // Rewrite a preset-name-list field (compatible_printers / compatible_prints) so references to a

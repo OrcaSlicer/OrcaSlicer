@@ -3282,6 +3282,75 @@ TEST_CASE("A tool changer keeps a shorter filament list", "[Preset][Bundle]")
     CHECK(bundle.filament_presets.size() == 1);
 }
 
+TEST_CASE("A new toolhead gets the first one's flush multiplier only where the lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")
+{
+    const auto [lane_feeds, single_extruder_multi_material, added_multiplier] = GENERATE(table<std::string, bool, double>({
+        { "1,1,2,3,4", false, 0.3 },
+        { "", false, 1. },
+        { "1,1,2,3,4", true, 1. },
+    }));
+    const bool in_project = GENERATE(true, false);
+    CAPTURE(lane_feeds, single_extruder_multi_material, in_project);
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 4, single_extruder_multi_material);
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.set_deserialize_strict("lane_feeds", lane_feeds);
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = {0.3};
+
+    // The project settings do not hold lane_feeds, the full config of a print does.
+    DynamicPrintConfig full_config = printer_config;
+    full_config.apply(bundle.project_config);
+    if (in_project)
+        bundle.update_multi_material_filament_presets();
+    else
+        resize_flush_volumes_matrix(full_config, 1, 4);
+
+    check_double_vector((in_project ? bundle.project_config : full_config).option<ConfigOptionFloats>("flush_multiplier")->values,
+                        {0.3, added_multiplier, added_multiplier, added_multiplier});
+}
+
+TEST_CASE("Lanes that start to pick the toolheads share the first flush multiplier unless another one was set", "[Preset][Bundle][LaneFeeds]")
+{
+    const std::vector<double> added{0.3, 1., 1.};
+    const auto [previous_lane_feeds, lane_feeds, multipliers, expected] =
+        GENERATE_COPY(table<std::vector<int>, std::string, std::vector<double>, std::vector<double>>({
+            { {}, "1,1,2,3", added, {0.3, 0.3, 0.3} },
+            { {}, "1,1,2,3", {0.3, 1., 0.8}, {0.3, 1., 0.8} },
+            // The lanes picked the toolheads before, so the user can have set these multipliers.
+            { {1, 2, 2, 3}, "1,1,2,3", added, added },
+            { {}, "", added, added },
+        }));
+    CAPTURE(previous_lane_feeds, lane_feeds, multipliers);
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 3, false);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("lane_feeds", lane_feeds);
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = multipliers;
+
+    bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
+
+    CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values == expected);
+}
+
+TEST_CASE("A project opens with its own flush multipliers on a printer whose lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")
+{
+    DynamicPrintConfig config = published_pla_file_config();
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4,0.4"},
+                                   {"single_extruder_multi_material", "0"},
+                                   {"lane_feeds", "1,1,2,3"},
+                                   {"flush_multiplier", "0.3,1,1"},
+                                   {"flush_volumes_matrix", "0,0,0"}});
+    // The GUI normalizes the config before load; mirror that so only the production path runs.
+    Preset::normalize(config);
+
+    PresetBundle bundle;
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    REQUIRE(bundle.printers.get_edited_preset().config.opt_string("lane_feeds") == "1,1,2,3");
+    check_double_vector(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.3, 1., 1.});
+}
+
 // Slot count is managed independently of the tools on a non-SEMM multi-tool printer: the same
 // add/delete APIs the sidebar uses must keep every per-slot array aligned whether the list sits
 // below or above the extruder count.

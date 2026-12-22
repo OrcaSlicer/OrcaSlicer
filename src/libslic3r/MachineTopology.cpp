@@ -175,7 +175,7 @@ bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *rep
     for (size_t i = 0; i < tool_count; ++i)
         if (nozzle_positions(config, i) > 1)
             return true;
-    return tool_count > 1 && !config.single_extruder_multi_material.value;
+    return tool_count > 1 && !config.single_extruder_multi_material.value && !config.is_imex.value;
 }
 
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported)

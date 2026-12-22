@@ -687,6 +687,17 @@ TEST_CASE("lane_feeds is read on a rack, and on two or more toolheads without si
     CHECK(t.material_units.empty() == !has_unit);
 }
 
+TEST_CASE("The lane_feeds of an IDEX or IQEX printer does not pick its tools", "[MachineTopology]")
+{
+    const PrintConfig config = printer_config({{"nozzle_diameter", "0.4,0.4"},
+                                               {"single_extruder_multi_material", "0"},
+                                               {"is_imex", "1"},
+                                               {"lane_feeds", "1,1,2"}});
+
+    CHECK(configured_lane_feeds(config).empty());
+    CHECK_FALSE(filament_map_assigns_tools(describe(config), false, false));
+}
+
 TEST_CASE("A list of plain entries on a one-toolhead rack gives lanes that name no nozzle", "[MachineTopology]")
 {
     DynamicPrintConfig config = h3c_config();

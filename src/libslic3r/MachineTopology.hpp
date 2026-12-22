@@ -107,7 +107,7 @@ struct ReportedCapabilities
 MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds);
 
 // Whether the topology reads lane_feeds, which it does with no report when a toolhead holds more than one nozzle or the
-// printer has two or more toolheads and no single extruder multi-material.
+// printer has two or more toolheads and neither single extruder multi-material nor IDEX/IQEX mode.
 bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *reported);
 
 // Describes the printer that config configures. full_config is the print's full config, which holds the keys the static

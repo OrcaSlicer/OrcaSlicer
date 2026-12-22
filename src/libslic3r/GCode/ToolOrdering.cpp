@@ -2856,9 +2856,10 @@ void ToolOrdering::resolve_mixed_filaments(const PrintConfig &config)
     }
 }
 
-void ToolOrdering::enforce_mixed_component_order()
+// Reorders the extruders of each layer so that the components of a mixed group print in the group's order.
+static void order_mixed_components(std::vector<LayerTools> &layer_tools)
 {
-    for (LayerTools &lt : m_layer_tools) {
+    for (LayerTools &lt : layer_tools) {
         if (lt.mixed_sub_layer_groups.empty())
             continue;
 
@@ -2940,6 +2941,11 @@ void ToolOrdering::enforce_mixed_component_order()
 
         lt.extruders = ordered;
     }
+}
+
+void ToolOrdering::enforce_mixed_component_order()
+{
+    order_mixed_components(m_layer_tools);
 }
 
 // Declared in ToolOrdering.hpp (exposed for unit testing).
@@ -3295,9 +3301,18 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
         reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, custom_sequence, &filament_sequences);
         sort_layers_by_toolhead(filament_sequences, toolhead_sorted_layers, filament_maps, used_filaments, cyclic_order);
 
+        // The mixed groups of every layer, for order_mixed_components(). Empty when no layer has one.
+        std::vector<LayerTools> mixed_layers;
+        if (std::any_of(m_layer_tools.begin(), m_layer_tools.end(), [](const LayerTools &lt) { return !lt.mixed_sub_layer_groups.empty(); }))
+            for (const LayerTools &lt : m_layer_tools) {
+                mixed_layers.emplace_back(lt.print_z);
+                for (const LayerTools::MixedSubLayerGroup &group : lt.mixed_sub_layer_groups)
+                    mixed_layers.back().mixed_sub_layer_groups.push_back({ group.mixed_slot_0based, group.components_0based });
+            }
         // The same ordering for other toolheads of the filaments, which the lane layout advice compares.
         m_filament_sequence_on_toolheads = [print_config, filament_lists, layer_filaments, nozzle_flush_mtx, used_filaments, filament_maps,
-                                            custom_sequence, toolhead_sorted_layers, cyclic_order](const std::vector<int> &toolhead_of_filament) {
+                                            custom_sequence, toolhead_sorted_layers, cyclic_order,
+                                            mixed_layers = std::move(mixed_layers)](const std::vector<int> &toolhead_of_filament) {
             std::vector<int> filament_extruders = filament_maps; // 0-based
             for (size_t filament = 0; filament < std::min(filament_extruders.size(), toolhead_of_filament.size()); ++filament)
                 filament_extruders[filament] = toolhead_of_filament[filament] - 1;
@@ -3305,6 +3320,12 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
             reorder_filaments_for_multi_nozzle_extruder(filament_lists, build_group_result_from_map(*print_config, filament_extruders, used_filaments),
                                                         layer_filaments, nozzle_flush_mtx, custom_sequence, &sequences);
             sort_layers_by_toolhead(sequences, toolhead_sorted_layers, filament_extruders, used_filaments, cyclic_order);
+            std::vector<LayerTools> ordered_layers = mixed_layers;
+            for (size_t layer = 0; layer < ordered_layers.size(); ++layer)
+                ordered_layers[layer].extruders = std::move(sequences[layer]);
+            order_mixed_components(ordered_layers);
+            for (size_t layer = 0; layer < ordered_layers.size(); ++layer)
+                sequences[layer] = std::move(ordered_layers[layer].extruders);
             std::vector<unsigned int> filament_sequence;
             for (const std::vector<unsigned int> &layer_sequence : sequences)
                 filament_sequence.insert(filament_sequence.end(), layer_sequence.begin(), layer_sequence.end());

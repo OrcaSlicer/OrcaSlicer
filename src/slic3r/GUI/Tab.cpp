@@ -2648,10 +2648,12 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         update_wiping_button_visibility();
 
 
-    // All three decide whether a toolhead is fed by several lanes.
-    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds") {
+    // All four decide whether a toolhead is fed by several lanes.
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds" || opt_key == "is_imex") {
         wxGetApp().sidebar().show_SEMM_buttons();
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
+        // update() only marks the lines to show, this shows or hides them on the open page.
+        wxGetApp().get_tab(Preset::TYPE_PRINT)->update_visibility();
     }
 
     if(opt_key == "purge_in_prime_tower")
@@ -6613,6 +6615,10 @@ if (is_marlin_flavor)
             if (!optgroup_sh)
                 return;
 
+            // The plater's config still has the lanes from before the edit.
+            if (opt_key == "lane_feeds" && !m_publish_host)
+                m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
+
             // optgroup->get_value() return int for def.type == coInt,
             // Thus, there should be boost::any_cast<int> !
             // Otherwise, boost::any_cast<size_t> causes an "unhandled unknown exception"
@@ -8319,6 +8325,11 @@ bool Tab::select_preset(
 
         // check if there is something in the cache to move to the new selected preset
         apply_config_from_cache();
+
+        // The plater's config still has the lanes of the previous printer. Comes before update_selections(), so that the
+        // flush multipliers remembered for the new printer are used as they are.
+        if (printer_tab)
+            m_preset_bundle->update_flush_multipliers_on_lane_change(configured_lane_feeds(*wxGetApp().plater()->config()));
 
         // Orca: update presets for the selected printer
         if (m_type == Preset::TYPE_PRINTER && wxGetApp().app_config->get_bool("remember_printer_config")) {

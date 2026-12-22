@@ -105,7 +105,8 @@ number of groups. A count that does not divide the values counts as no custom se
 - A dedicated prime tower filament (`wipe_tower_filament`) joins every layer with a prime tower
   partition, and the layers are ordered again.
 - After each reorder, `enforce_mixed_component_order` keeps the component filaments of a mixed
-  colour in their order within the layer.
+  colour in their order within the layer. The orders that the lane layout advice compares keep it
+  too.
 - Printing by object builds one ordering for each object.
 
 ## Walls, infill and flushing

@@ -53,7 +53,7 @@ public:
         , m_lane_toolheads(lane_toolheads)
         , m_settings(settings)
         , m_current_sequence(filament_sequence_on(lane_toolheads))
-        , m_filaments_with_lane(std::min(lane_toolheads.size(), settings.filament_count))
+        , m_filaments_with_lane(std::min(lane_toolheads.size(), settings.filament_count - settings.mixed_slot_count))
     {
         m_printed = m_current_sequence;
         std::sort(m_printed.begin(), m_printed.end());
@@ -232,8 +232,10 @@ private:
 
 LaneFlushSettings lane_flush_settings(const PrintConfig &config)
 {
+    const std::vector<unsigned char> &is_mixed = config.filament_is_mixed.values;
     LaneFlushSettings settings;
     settings.filament_count       = config.filament_colour.values.size();
+    settings.mixed_slot_count     = std::count(is_mixed.begin(), is_mixed.begin() + std::min(settings.filament_count, is_mixed.size()), true);
     settings.toolhead_count       = config.nozzle_diameter.values.size();
     settings.flush_volumes_matrix = config.flush_volumes_matrix.values;
     settings.flush_multiplier     = config.flush_multiplier.values;
@@ -292,8 +294,10 @@ LaneLayoutCost lane_layout_cost(const std::vector<unsigned int> &filament_sequen
         if (previous == -1)
             continue;
 
-        const double volume   = std::max(0., lane_flush_volume(settings, toolhead, size_t(previous), filament) -
+        double       volume   = std::max(0., lane_flush_volume(settings, toolhead, size_t(previous), filament) -
                                                  value_at(settings.grab_length, toolhead, 0.) * 2.4);
+        if (volume >= EPSILON)
+            volume = std::max(volume, settings.min_purge_volume);
         const double diameter = value_at(settings.filament_diameter, filament, 1.75);
         cost.flushed_length  += volume / (M_PI / 4. * diameter * diameter);
         if (previous != int(filament))
@@ -325,10 +329,13 @@ std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
     if (lane_toolheads.empty())
         return std::nullopt;
 
+    LaneFlushSettings flush_settings = lane_flush_settings(config);
+    if (print.has_wipe_tower() && print.wipe_tower_type() == WipeTowerType::Type1)
+        flush_settings.min_purge_volume = g_min_purge_volume;
     const ToolOrdering             &tool_ordering = print.get_tool_ordering();
     std::optional<LaneLayoutAdvice> advice        = best_lane_layout(
         [&tool_ordering](const std::vector<int> &toolhead_of_filament) { return tool_ordering.filament_sequence_on_toolheads(toolhead_of_filament); },
-        lane_toolheads, lane_flush_settings(config));
+        lane_toolheads, flush_settings);
     const std::vector<double> &nozzle_diameters = config.nozzle_diameter.values;
     if (advice)
         advice->nozzle_sizes_differ = std::adjacent_find(nozzle_diameters.begin(), nozzle_diameters.end(), std::not_equal_to<>()) !=
