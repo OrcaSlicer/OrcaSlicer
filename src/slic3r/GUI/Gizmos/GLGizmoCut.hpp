@@ -59,6 +59,7 @@ class GLGizmoCut3D : public GLGizmoBase
         ResizeCorner1,
         ResizeCorner2,
         ResizeCorner3,
+        MoveArea,          // slides the cut area across the plane
         // ---- end of bounded cut ----
         Count,
     };
@@ -81,7 +82,11 @@ class GLGizmoCut3D : public GLGizmoBase
     Vec2d m_ar_rect_max{ Vec2d::Zero() };
     bool  m_rect_fit_pending{ false };        // fit the area to the cross-section when the cut is next planned
     bool  m_bounded_rebuild_pending{ false }; // the infinite cut must be made again (the plane moved)
-    bool  m_rect_input_snapshot_taken{ false };
+    bool  m_area_resize_mode{ false };        // the Resize button is on: crop handles show, the move handle hides
+    bool  m_move_area_started{ false };
+    Vec2d m_move_area_start{ Vec2d::Zero() }; // where the move drag began, in the plane's own X/Y
+    Vec2d m_move_rect_min{ Vec2d::Zero() };   // the area when the move drag began
+    Vec2d m_move_rect_max{ Vec2d::Zero() };
     bool  m_area_straddles_live{ false };     // a cut face crosses the area's edge, as the clipper sees it now
     GLModel m_cut_area_outline;               // unit square outline
     // ---- end of bounded cut ----
@@ -382,6 +387,12 @@ protected:
     // ---- Bounded cut ----
     bool               is_bounded_cut() const { return m_bounded_plane && CutMode(m_mode) == CutMode::cutPlanar; }
     static bool        is_resize_grabber(int id) { return id >= ResizeXPos && id <= ResizeCorner3; }
+    static bool        is_move_area_grabber(int id) { return id == MoveArea; }
+    bool               mouse_ray_on_plane(const Linef3& ray, Vec2d& p) const; // the ray meeting the plane, in the plane's own X/Y
+    Vec2d              move_area_grabber_pos() const;
+    void               dragging_grabber_move_area(const GLGizmoBase::UpdateData& data);
+    void               set_area_resize_mode(bool on);
+    void               render_cut_area_dimming();
     CutRect            cut_rect() const { return { m_rect_min, m_rect_max }; }
     Transform3d        cut_rect_matrix() const; // unit square centred at the origin -> the cut area in world coordinates
     std::vector<Vec3d> cut_rect_world() const;
@@ -394,7 +405,6 @@ protected:
     void               set_cut_rect(const Vec2d& min, const Vec2d& max, bool archive = true);
     void               fit_cut_rect();
     void               render_cut_area_input();
-    void               render_cut_area_size_input(const wxString& label, int axis);
     void               render_cut_area_grabbers(const Transform3d& view_matrix);
     // ---- end of bounded cut ----
     void init_input_window_data(CutConnectors &connectors);
