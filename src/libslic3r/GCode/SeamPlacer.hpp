@@ -8,7 +8,6 @@
 #include <unordered_map>
 #include <utility>
 #include <vector>
-#include <algorithm>
 #include <memory>
 #include <atomic>
 #include <string>
@@ -51,8 +50,6 @@ struct Perimeter {
   size_t end_index{}; //exclusive (one-past-the-end)
   size_t seam_index{};
   float flow_width{};
-  // Print region of the loop, -1 for the placeholder of an empty layer.
-  int region_id{-1};
   // Enforced candidates span the painted ranges exactly, their ends included, instead of reaching flow_width
   // around the paint.
   bool exact_enforced_ends = false;
@@ -117,19 +114,6 @@ struct PrintObjectSeamData
     Slic3r::deque<SeamPlacerImpl::Perimeter> perimeters;
     std::vector<SeamPlacerImpl::SeamCandidate> points;
     std::unique_ptr<SeamCandidatesTree> points_tree;
-    // Multi nozzle diameter: this layer was swallowed by a merged band, its walls are extruded by the band top
-    // above it. It owns no perimeter to align a seam string against, only the placeholder of an empty layer.
-    bool merged_out { false };
-    // Print regions swallowed on this layer. A band suppresses the complete layer region, so this is region based
-    // rather than tested against the band outline, which a seam on the wall centerline may lie just outside of.
-    std::vector<int> merged_out_region_ids;
-
-    // True when this region emits no wall on the layer because its extrusion belongs to a band top.
-    bool swallowed_in_region(int region_id) const
-    {
-      return this->merged_out ||
-             std::find(merged_out_region_ids.begin(), merged_out_region_ids.end(), region_id) != merged_out_region_ids.end();
-    }
   };
   // Map of PrintObjects (PO) -> vector of layers of PO -> vector of perimeter
   std::vector<LayerSeams> layers;
@@ -205,9 +189,7 @@ private:
       const size_t layer_idx, const float max_distance,
       const SeamPlacerImpl::SeamComparator &comparator,
       const SeamContour::Resolver *contours = nullptr,
-      std::pair<size_t, size_t> previous = {},
-      // Multi nozzle diameter: only loops of this print region continue the string, -1 for any.
-      int region_id = -1) const;
+      std::pair<size_t, size_t> previous = {}) const;
 };
 
 } // namespace Slic3r
