@@ -12,6 +12,7 @@
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <string>
 
@@ -77,6 +78,33 @@ TEST_CASE("A hotend pulled from its dock is the only tool reported lost", "[DevN
     }
 }
 
+// The same dock, but its "hc" bit is clear as well: the holder isn't connected, so the hotend that "exist"
+// leaves out wasn't detached from it.
+TEST_CASE("A hotend missing from a holder that is not connected is not reported lost", "[DevNozzleSystem][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    // hc 1: position 0 connected, position 1 not. exist 0: neither hotend is present.
+    const json device = json::parse(R"({
+        "holder": { "info2": 2, "stat": 0 },
+        "nozzle": {
+            "exist": 0, "hc": 1,
+            "info": [
+                {"addr_id": 0, "id": 16, "diameter": 0.4, "type": "HS01"},
+                {"addr_id": 1, "id": 17, "diameter": 0.4, "type": "HS01"}
+            ]
+        }
+    })");
+    DevNozzleSystemParser::ParseV2_0(device, obj.GetNozzleSystem());
+
+    const DevNozzle* connected     = rack_nozzle_at(*obj.GetNozzleSystem(), 0);
+    const DevNozzle* not_connected = rack_nozzle_at(*obj.GetNozzleSystem(), 1);
+    REQUIRE(connected != nullptr);
+    REQUIRE(not_connected != nullptr);
+    CHECK(connected->IsToolLostInHolder());
+    CHECK_FALSE(not_connected->IsToolLostInHolder());
+}
+
 TEST_CASE("The reported tool type names a hotend, a cutter or a pen", "[DevNozzleSystem][H3C]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
@@ -123,10 +151,13 @@ TEST_CASE("Docking calibration is read per rack position from holder info2", "[D
     CHECK_FALSE(rack->IsHotendDockingCalibrated(-1));
 }
 
-// The AMS 3H's "info" is as an H3C sends it: type 6, extruder 0. Hotend 2 has nothing loaded, so its
-// "snow" names an external spool and only the slot number ties AMS slot 2 to it.
-TEST_CASE("Each AMS 3H slot and external spool finds the hotend it feeds", "[DevNozzleSystem][H3C]")
+// "info" is as an H3C sends it for its AMS 3H (type 6) and a P3C for its AMS-3P (type 7), both with extruder 0.
+// Hotend 2 has nothing loaded, so its "snow" names no slot and only the slot number ties AMS slot 2 to it.
+TEST_CASE("Each rack AMS slot and external spool finds the hotend it feeds", "[DevNozzleSystem][H3C][P3C]")
 {
+    const auto [ams_id, info] = GENERATE(table<int, std::string>({{32, "240002006"}, {33, "140001007"}}));
+    CAPTURE(ams_id, info);
+
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
 
     const json device = json::parse(R"({
@@ -139,13 +170,15 @@ TEST_CASE("Each AMS 3H slot and external spool finds the hotend it feeds", "[Dev
             ]
         }
     })");
-    const json print = json::parse(R"({
+    json print = json::parse(R"({
         "ams": {
-            "ams_exist_bits": "100000000",
+            "ams_exist_bits": "0",
             "tray_exist_bits": "0",
-            "ams": [ {"id": "32", "info": "240002006", "tray": [ {"id": "0"}, {"id": "1"} ]} ]
+            "ams": [ {"tray": [ {"id": "0"}, {"id": "1"} ]} ]
         }
     })");
+    print["ams"]["ams"][0]["id"]   = std::to_string(ams_id);
+    print["ams"]["ams"][0]["info"] = info;
     DevNozzleSystemParser::ParseV2_0(device, obj.GetNozzleSystem());
     DevFilaSystemParser::ParseV1_0(print, &obj, obj.GetFilaSystem().get(), false);
     // one external spool per rack position; the rack's size comes from their count
@@ -153,10 +186,18 @@ TEST_CASE("Each AMS 3H slot and external spool finds the hotend it feeds", "[Dev
 
     const DevNozzleSystem& system = *obj.GetNozzleSystem();
     REQUIRE(system.GetNozzleRack()->IsDirectConnectedRack());
-    REQUIRE(obj.GetFilaSystem()->GetAmsById("32") != nullptr);
+    const DevAms* ams = obj.GetFilaSystem()->GetAmsById(std::to_string(ams_id));
+    REQUIRE(ams != nullptr);
+    CHECK(ams->IsRackConnected());
+    CHECK_FALSE(ams->CanAutoRetract());
 
-    CHECK(system.GetAddrIdByBindSlot({32, 0}) == 0);
-    CHECK(system.GetAddrIdByBindSlot({32, 1}) == 1);
-    CHECK_FALSE(system.GetAddrIdByBindSlot({32, 5}).has_value()); // no hotend 6 on this rack
+    CHECK(system.GetAddrIdByBindSlot({ams_id, 0}) == 0);
+    CHECK(system.GetAddrIdByBindSlot({ams_id, 1}) == 1);
+    CHECK_FALSE(system.GetAddrIdByBindSlot({ams_id, 5}).has_value()); // no hotend 6 on this rack
     CHECK(system.GetAddrIdByBindSlot({254, 0}) == 1);             // external spool of hotend 2
+
+    // and back: an unloaded hotend belongs to the rack AMS slot with its number, not to its external spool
+    const DevNozzle* hotend_2 = rack_nozzle_at(system, 1);
+    REQUIRE(hotend_2 != nullptr);
+    CHECK(system.GetBindAmsSlot(*hotend_2) == DevAmsSlotId{ams_id, 1});
 }

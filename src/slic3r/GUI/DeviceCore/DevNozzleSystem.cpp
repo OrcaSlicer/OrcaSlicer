@@ -743,10 +743,8 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     return std::nullopt;
 }
 
-// The other direction: slot n of a rack AMS (AMS 3H, AMS-3P) and external spool 255 - n feed hotend n; any
-// other AMS feeds the hotend that lists it in bind_ams. The hotend may be in the rack or on the toolhead.
-// By AMS type, as Bambu Studio's DevAmsTray::get_nozzle_addr_id(): an H3C reports extruder 0, not 0xE, in
-// its AMS 3H's "info", so IsRackConnected() is false for it.
+// The other direction: slot n of the rack's own AMS and external spool 255 - n feed hotend n; any other AMS
+// feeds the hotend that lists it in bind_ams. The hotend may be in the rack or on the toolhead.
 std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
 {
     if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
@@ -762,7 +760,7 @@ std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot
 
     const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
     if (!ams) { return std::nullopt; }
-    if (ams->IsRackAms()) { return existing(slot.second); }
+    if (ams->IsRackConnected()) { return existing(slot.second); }
 
     for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
         const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);

@@ -2078,9 +2078,9 @@ bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj
         // The mapped slot is already the one in the feed path: nothing to swap.
         if (slot_now->first == fila.get_ams_id() && slot_now->second == fila.get_slot_id()) continue;
 
-        // Only AMS 3H filament is stuck: an external AMS pulls its own filament back out.
+        // Filament from an AMS that pulls it back out is not stuck.
         const DevAms* occupant_ams = fila_sys ? fila_sys->GetAmsById(std::to_string(slot_now->first)) : nullptr;
-        if (!occupant_ams || !occupant_ams->IsRackAms()) continue;
+        if (!occupant_ams || occupant_ams->CanAutoRetract()) continue;
 
         warning_msg = wxString::Format(_L("Hotend %d is loaded with %s filament and cannot unload automatically. "
                                           "Please pull it out manually."),
@@ -2118,10 +2118,10 @@ bool SelectMachineDialog::CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxSt
         const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
         if (!addr_opt.has_value()) continue; // cannot resolve the hotend
 
-        if (ams->IsRackAms())
-            sources_by_hotend[addr_opt.value()].rack_ams = ams;
-        else if (ams->GetAmsType() == DevAmsType::AMS || ams->GetAmsType() == DevAmsType::N3F || ams->GetAmsType() == DevAmsType::N3S)
+        if (ams->CanAutoRetract())
             sources_by_hotend[addr_opt.value()].has_ext_ams = true;
+        else
+            sources_by_hotend[addr_opt.value()].rack_ams = ams;
     }
 
     for (const auto& [addr_id, sources] : sources_by_hotend) {
