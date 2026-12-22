@@ -16,6 +16,7 @@
 #include <boost/asio/ip/address_v4.hpp>
 #include <boost/asio/error.hpp>
 #include <boost/filesystem/operations.hpp>
+#include <cstring>
 #include <ctime>
 #include <chrono>
 #include <string>
@@ -139,7 +140,7 @@ bool try_parse_json_int(const json& value, int& out)
     return false;
 }
 
-std::string sanitize_flashforge_filename(const std::string& filename, const std::string& fallback_extension = {})
+std::string sanitize_flashforge_filename(const std::string& filename, const std::string& fallback_extension = {}, bool local_api = false)
 {
     std::string basename = fs::path(filename).filename().string();
     if (basename.empty()) {
@@ -150,7 +151,9 @@ std::string sanitize_flashforge_filename(const std::string& filename, const std:
 
     for (char& ch : basename) {
         const bool is_ascii_alnum = (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
-        if (!is_ascii_alnum && ch != '.' && ch != '_' && ch != '-') {
+        // Local API accepts the same names as FlashPrint/Orca-Flashforge: everything except <>[]:/\|?*" and control chars
+        const bool is_allowed = local_api && static_cast<unsigned char>(ch) >= 0x20 && !std::strchr("<>[]:/\\|?*\"", ch);
+        if (!is_ascii_alnum && !is_allowed && ch != '.' && ch != '_' && ch != '-') {
             ch = '_';
         }
     }
@@ -553,6 +556,7 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
     auto        leveling_before_print = upload_data.extended_info["levelingBeforePrint"] == "1";
     auto        time_lapse_video      = upload_data.extended_info["timeLapseVideo"] == "1";
     auto        use_material_station  = upload_data.extended_info["useMatlStation"] == "1";
+    auto        flow_calibration      = upload_data.extended_info["flowCalibration"] == "1";
 
     if (auto it = upload_data.extended_info.find("materialMappings"); it != upload_data.extended_info.end())
         material_map_json = it->second;
@@ -562,7 +566,7 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
 
     auto        url      = make_http_url("uploadGcode");
     const std::string fallback_extension = upload_data.source_path.extension().string().empty() ? (upload_data.use_3mf ? ".3mf" : ".gcode") : upload_data.source_path.extension().string();
-    auto        filename = sanitize_flashforge_filename(upload_data.upload_path.string(), fallback_extension);
+    auto        filename = sanitize_flashforge_filename(upload_data.upload_path.string(), fallback_extension, true);
     std::string file_size;
     try {
         file_size = std::to_string(fs::file_size(upload_data.source_path));
@@ -576,7 +580,7 @@ bool Flashforge::upload_local_api(PrintHostUpload upload_data, ProgressFn progre
         .header("fileSize", file_size)
         .header("printNow", upload_data.post_action == PrintHostPostUploadAction::StartPrint ? "true" : "false")
         .header("levelingBeforePrint", leveling_before_print ? "true" : "false")
-        .header("flowCalibration", "false")
+        .header("flowCalibration", flow_calibration ? "true" : "false")
         .header("firstLayerInspection", "false")
         .header("timeLapseVideo", time_lapse_video ? "true" : "false")
         .header("useMatlStation", use_material_station ? "true" : "false")

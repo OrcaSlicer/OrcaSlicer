@@ -20,6 +20,7 @@
 #include "slic3r/Utils/BBLNetworkPlugin.hpp"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "libslic3r/SavedPrinters.hpp"
+#include "libslic3r/PresetBundle.hpp"
 
 
 #include <algorithm>
@@ -237,8 +238,18 @@ CameraStreamMode MediaPlayCtrl::current_mode() const
     return agent ? agent->get_camera_stream_mode() : CameraStreamMode::none;
 }
 
+void MediaPlayCtrl::update_idle_image()
+{
+    if (wxGetApp().preset_bundle && wxGetApp().preset_bundle->is_bbl_vendor())
+        m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_bambu.png"));
+    else
+        m_media_ctrl->SetIdleImage(from_u8(resources_dir() + "/images/live_stream_default.png"));
+}
+
 void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
 {
+    update_idle_image();
+
     const CameraStreamMode mode = current_mode();
     const std::string machine = obj ? obj->get_dev_id() : "";
     const bool bambu_cloud = obj && obj->printer_agent_id == BBL_PRINTER_AGENT_ID && !obj->is_lan_mode_printer();
@@ -1028,6 +1039,8 @@ void MediaPlayCtrl::on_show_hide(wxShowEvent &evt)
     m_failed_retry = 0;
     if (!IsShownOnScreen())
         Stop();
+    else
+        update_idle_image(); // before the first refresh, which waits for the printer to connect
 }
 
 void MediaPlayCtrl::media_proc()

@@ -41,10 +41,12 @@ class PrinterWebViewHandler;
 
 class PrinterWebView : public wxPanel, public LazyInstance<PrinterWebView> {
 public:
-    PrinterWebView(wxWindow *parent);
+    PrinterWebView(wxWindow *parent, bool agent_view = false);
     virtual ~PrinterWebView();
 
     void load_url(wxString& url, wxString apikey = "", const DynamicPrintConfig* config = nullptr);
+    void load_agent_url(const wxString& url);
+    void clear_agent_page();
     void UpdateState();
     void OnClose(wxCloseEvent& evt);
     void OnError(wxWebViewEvent& evt);
@@ -77,6 +79,9 @@ private:
     std::unique_ptr<PrinterWebViewHandler> m_handler;
     std::unique_ptr<DynamicPrintConfig> m_config;
     bool m_reset_on_show{false};
+    bool m_agent_view{false};
+    bool m_agent_loading{false};
+    bool m_agent_attempted{false};
 
     // DECLARE_EVENT_TABLE()
 };

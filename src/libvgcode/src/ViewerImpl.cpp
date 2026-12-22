@@ -979,6 +979,7 @@ void ViewerImpl::shutdown()
     m_segment_template.shutdown();
 #ifndef ENABLE_OPENGL_ES
     m_path_renderer.shutdown();
+    m_reduced_path_renderer.shutdown();
 #endif
     if (m_options_shader_id != 0) {
         glsafe(glDeleteProgram(m_options_shader_id));
@@ -1045,9 +1046,16 @@ void ViewerImpl::reset()
     m_texture_data.reset();
 #else
     m_path_renderer.reset();
+    m_reduced_path_renderer.reset();
     m_path_range = {};
-    m_enabled_segments_count = m_enabled_options_count = 0;
+    m_reduced_layers_range = {};
+    m_enabled_segments_count = 0;
+    m_enabled_options_count = 0;
+    m_enabled_segments_reduced_count = 0;
+    m_enabled_segments_reduced_translucent_count = 0;
+    m_enabled_options_reduced_count = 0;
     m_paths_dirty = true;
+    m_reduced_paths_dirty = true;
     m_settings_used_for_ranges = std::nullopt;
     m_translucent_targets.release();
 #endif // ENABLE_OPENGL_ES
@@ -1253,6 +1261,7 @@ void ViewerImpl::load(GCodeInputData&& gcode_data)
 
     if (!m_layers.empty())
         m_layers.set_view_range(0, static_cast<uint32_t>(m_layers.count()) - 1);
+    m_layers.set_closed_layers(gcode_data.layers_closed);
 
     std::sort(m_options.begin(), m_options.end());
     m_options.erase(std::unique(m_options.begin(), m_options.end()), m_options.end());
@@ -1292,6 +1301,18 @@ void ViewerImpl::update_enabled_entities()
 
     std::vector<uint32_t> enabled_segments;
     std::vector<uint32_t> enabled_options;
+#ifndef ENABLE_OPENGL_ES
+    // the reduced set is filled by the same walk, so switching to it costs no rebuild. Whatever the
+    // mode leaves out, the layers at the bottom and top of the visible range are kept whole: they
+    // are the surfaces the range cuts open
+    const EReducedDetailMode reduced_mode = m_settings.reduced_detail_mode;
+    const bool build_reduced = reduced_mode != EReducedDetailMode::Off;
+    const bool hide_infill = m_settings.reduced_detail_hide_infill;
+    std::vector<uint32_t> enabled_segments_reduced;
+    std::vector<uint32_t> enabled_options_reduced;
+    const Interval& layers_range = m_layers.get_view_range();
+    const Interval whole_layers = build_reduced ? get_reduced_detail_whole_layers() : Interval{ 0, 0 };
+#endif // ENABLE_OPENGL_ES
     Interval range = m_view_range.get_visible();
 
     // when top layer only visualization is enabled, we need to render
@@ -1313,8 +1334,11 @@ void ViewerImpl::update_enabled_entities()
 
 #ifndef ENABLE_OPENGL_ES
     m_path_range = range;
-    if (!m_paths_dirty) {
+    const bool rebuild_full = m_paths_dirty;
+    const bool rebuild_reduced = m_paths_dirty || m_reduced_paths_dirty || (build_reduced && m_reduced_layers_range != layers_range);
+    if (!rebuild_full && !rebuild_reduced) {
         m_enabled_translucent_segments_count = m_path_renderer.translucent_count(range);
+        m_enabled_segments_reduced_translucent_count = build_reduced ? m_reduced_path_renderer.translucent_count(range) : 0;
         m_settings.update_enabled_entities = false;
         return;
     }
@@ -1345,10 +1369,25 @@ void ViewerImpl::update_enabled_entities()
         else
             continue;
 
-        if (v.is_option())
-            enabled_options.push_back(static_cast<uint32_t>(i));
-        else
-            enabled_segments.push_back(static_cast<uint32_t>(i));
+#ifndef ENABLE_OPENGL_ES
+        if (rebuild_full) {
+#endif
+            if (v.is_option())
+                enabled_options.push_back(static_cast<uint32_t>(i));
+            else
+                enabled_segments.push_back(static_cast<uint32_t>(i));
+#ifndef ENABLE_OPENGL_ES
+        }
+#endif
+
+#ifndef ENABLE_OPENGL_ES
+        if (build_reduced && rebuild_reduced) {
+            const bool end_layer = (v.layer_id >= layers_range[0] && v.layer_id <= whole_layers[0]) ||
+                                   (v.layer_id >= whole_layers[1] && v.layer_id <= layers_range[1]);
+            if (keep_in_reduced_set(reduced_mode, hide_infill, v, end_layer))
+                (v.is_option() ? enabled_options_reduced : enabled_segments_reduced).push_back(static_cast<uint32_t>(i));
+        }
+#endif // ENABLE_OPENGL_ES
     }
 
     // ORCA: so that each pass of render() draws only its own segments, in print order
@@ -1359,14 +1398,30 @@ void ViewerImpl::update_enabled_entities()
         m_enabled_translucent_segments_count += m_texture_data.get_enabled_translucent_segments_count(i);
     m_texture_data.set_enabled_options(enabled_options);
 #else
-    m_enabled_segments_count = enabled_segments.size();
-    m_enabled_options_count = enabled_options.size();
-    m_path_renderer.load(build_path_layers(m_vertices, m_vertices_colors, enabled_segments, enabled_options),
-                         m_vertices, m_vertices_colors, m_travels_radius, m_wipes_radius);
-    m_paths_dirty = false;
+    if (rebuild_full) {
+        m_enabled_segments_count = enabled_segments.size();
+        m_enabled_options_count = enabled_options.size();
+        m_path_renderer.load(build_path_layers(m_vertices, m_vertices_colors, enabled_segments, enabled_options),
+                             m_vertices, m_vertices_colors, m_travels_radius, m_wipes_radius);
+        m_paths_dirty = false;
+    }
+    if (rebuild_reduced) {
+        if (build_reduced) {
+            m_enabled_segments_reduced_count = enabled_segments_reduced.size();
+            m_enabled_options_reduced_count = enabled_options_reduced.size();
+            m_reduced_path_renderer.load(build_path_layers(m_vertices, m_vertices_colors, enabled_segments_reduced, enabled_options_reduced),
+                                         m_vertices, m_vertices_colors, m_travels_radius, m_wipes_radius);
+            m_reduced_layers_range = layers_range;
+        } else {
+            m_enabled_segments_reduced_count = 0;
+            m_enabled_options_reduced_count = 0;
+            m_reduced_path_renderer.reset();
+            m_reduced_layers_range = {};
+        }
+        m_reduced_paths_dirty = false;
+    }
     m_enabled_translucent_segments_count = m_path_renderer.translucent_count(m_path_range);
-    m_settings.update_enabled_entities = false;
-    return;
+    m_enabled_segments_reduced_translucent_count = build_reduced ? m_reduced_path_renderer.translucent_count(m_path_range) : 0;
 #endif // ENABLE_OPENGL_ES
 
     m_settings.update_enabled_entities = false;
@@ -1576,6 +1631,29 @@ void ViewerImpl::set_dim_previous_layers_brightness(float value)
     m_settings.dim_previous_layers_brightness = value;
 }
 
+// Both decide which vertices land in the reduced set, so the sets are rebuilt.
+void ViewerImpl::set_reduced_detail_mode(EReducedDetailMode mode)
+{
+    if (m_settings.reduced_detail_mode == mode)
+        return;
+    m_settings.reduced_detail_mode = mode;
+#ifndef ENABLE_OPENGL_ES
+    m_reduced_paths_dirty = true;
+#endif
+    m_settings.update_enabled_entities = true;
+}
+
+void ViewerImpl::set_reduced_detail_hide_infill(bool value)
+{
+    if (m_settings.reduced_detail_hide_infill == value)
+        return;
+    m_settings.reduced_detail_hide_infill = value;
+#ifndef ENABLE_OPENGL_ES
+    m_reduced_paths_dirty = true;
+#endif
+    m_settings.update_enabled_entities = true;
+}
+
 std::vector<ETimeMode> ViewerImpl::get_time_modes() const
 {
     std::vector<ETimeMode> ret;
@@ -1698,6 +1776,57 @@ float ViewerImpl::get_estimated_time_at(size_t id) const
     for (size_t i = first; i <= id; ++i)
         time += m_vertices[i].times[mode];
     return time;
+}
+
+std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
+{
+    switch (m_settings.view_type)
+    {
+    case EViewType::Height:                   return v.height;
+    case EViewType::Width:                    return v.width;
+    case EViewType::Speed:                    return v.feedrate;
+    case EViewType::ActualSpeed:              return v.actual_feedrate;
+    case EViewType::FanSpeed:                 return v.fan_speed;
+    case EViewType::Temperature:              return v.temperature;
+    case EViewType::PressureAdvance:          return v.pressure_advance;
+    case EViewType::Acceleration:             return v.acceleration;
+    case EViewType::Jerk:                     return v.jerk;
+    case EViewType::VolumetricFlowRate:       return v.volumetric_rate();
+    case EViewType::ActualVolumetricFlowRate: return v.actual_volumetric_rate();
+    case EViewType::LayerTimeLinear:
+    case EViewType::LayerTimeLogarithmic:     return m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
+    default:                                  return std::nullopt;
+    }
+}
+
+// The extrusion of the role that stands for the layers, or the vertex count. A view that grades
+// by a value takes the length-weighted median of it over the role's extrusions in up to
+// VERTEX_SAMPLE_LAYERS of the interval's layers that have the role, spread evenly over them, so
+// that neither the ramp a wall starts on nor one odd layer sets the colour, or, where none of
+// those has the role inside the box, in the first other layer that has; any other view takes the
+// first extrusion found, see sample_role_layers(). A layer's vertices lie between its first and
+// last ids, with those of other layers among them in a print by object. Only the extrusions that
+// end inside the box count, so that one object's walls can be told from another's on the same
+// layers.
+size_t ViewerImpl::find_extrusion_vertex(const Interval& layers, EGCodeExtrusionRole role, const XYBox& box) const
+{
+    if (m_layers.empty() || layers[0] > layers[1])
+        return m_vertices.size();
+    const Interval range = { layers[0], std::min(layers[1], m_layers.count() - 1) };
+    std::vector<std::pair<float, float>> samples;
+    std::vector<size_t> ids;
+    const auto value_of = [this](const PathVertex& v) { return get_vertex_value(v); };
+    const auto has_role = [this, role](size_t layer_id) { return m_layers.layer_has_role(layer_id, role); };
+    const auto sample_layer = [&](size_t layer_id) {
+        return collect_role_samples(m_vertices, m_layers.get_layer_vertex_range(layer_id),
+            static_cast<uint32_t>(layer_id), role, box, value_of, samples, ids);
+    };
+    const auto has_samples = [&samples]() { return !samples.empty(); };
+    const std::optional<size_t> first = sample_role_layers(range, VERTEX_SAMPLE_LAYERS, has_role, sample_layer,
+        has_samples);
+    if (first.has_value())
+        return *first;
+    return samples.empty() ? m_vertices.size() : ids[weighted_median_index(samples)];
 }
 
 Color ViewerImpl::get_vertex_color(const PathVertex& v) const
@@ -1929,7 +2058,7 @@ size_t ViewerImpl::get_used_cpu_memory() const
         ret += STDVEC_MEMSIZE(times, float);
     ret += STDVEC_MEMSIZE(m_layer_first_vertex, uint32_t);
 #ifndef ENABLE_OPENGL_ES
-    ret += m_path_renderer.cpu_bytes();
+    ret += m_path_renderer.cpu_bytes() + m_reduced_path_renderer.cpu_bytes();
 #endif
     ret += m_valid_lines_bitset.size_in_bytes_cpu();
     ret += m_height_range.size_in_bytes_cpu();
@@ -1966,7 +2095,7 @@ size_t ViewerImpl::get_used_gpu_memory() const
 #ifdef ENABLE_OPENGL_ES
     ret += m_texture_data.get_used_gpu_memory();
 #else
-    ret += m_path_renderer.gpu_bytes();
+    ret += m_path_renderer.gpu_bytes() + m_reduced_path_renderer.gpu_bytes();
     ret += m_translucent_targets.size_in_bytes();
 #endif // ENABLE_OPENGL_ES
     return ret;
@@ -2175,7 +2304,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 {
     const bool opaque_fast = !translucent && use_opaque_segments();
 #ifndef ENABLE_OPENGL_ES
-    if (m_paths_dirty)
+    if (m_paths_dirty || m_reduced_paths_dirty)
         update_enabled_entities();
 #endif
     // ORCA: realistic view. The shadow caster pass draws depth only, as does the first order independent pass.
@@ -2194,7 +2323,8 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
 #ifdef ENABLE_OPENGL_ES
     if (m_texture_data.get_enabled_segments_count() == 0)
 #else
-    if (m_enabled_segments_count == 0)
+    const ActiveSet segments = active_segments();
+    if (segments.count == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
@@ -2325,7 +2455,7 @@ void ViewerImpl::render_segments(const Mat4x4& view_matrix, const Mat4x4& projec
         glsafe(glGetIntegerv(GL_TEXTURE_BINDING_BUFFER, &curr_bound_texture[i]));
     }
     glsafe(glEnable(GL_CULL_FACE));
-    m_path_renderer.render(shader_id, m_vertices, m_path_range, reverse_order, translucent, m_rendering_shadow_casters);
+    active_path_renderer().render(shader_id, m_vertices, m_path_range, reverse_order, translucent, m_rendering_shadow_casters);
 #endif // ENABLE_OPENGL_ES
 
     if (curr_cull_face) glsafe(glEnable(GL_CULL_FACE));
@@ -2360,7 +2490,8 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
 #ifdef ENABLE_OPENGL_ES
     if (m_texture_data.get_enabled_options_count() == 0)
 #else
-    if (m_enabled_options_count == 0)
+    const ActiveSet options = active_options();
+    if (options.count == 0)
 #endif // ENABLE_OPENGL_ES
         return;
 
@@ -2408,7 +2539,7 @@ void ViewerImpl::render_options(const Mat4x4& view_matrix, const Mat4x4& project
         glsafe(glActiveTexture(GL_TEXTURE0 + i));
         glsafe(glGetIntegerv(GL_TEXTURE_BINDING_BUFFER, &curr_bound_texture[i]));
     }
-    m_path_renderer.render(m_options_shader_id, m_vertices, m_path_range, false, false, false, &m_option_template);
+    active_path_renderer().render(m_options_shader_id, m_vertices, m_path_range, false, false, false, &m_option_template);
 #endif // ENABLE_OPENGL_ES
 
     if (!curr_cull_face)
@@ -2509,7 +2640,11 @@ size_t ViewerImpl::TranslucentTargets::size_in_bytes() const
 void ViewerImpl::render_translucent(const Mat4x4& view_matrix, const Mat4x4& projection_matrix)
 {
     apply_pending_updates();
+#ifdef ENABLE_OPENGL_ES
     if (m_enabled_translucent_segments_count == 0)
+#else
+    if (active_segments().translucent_count == 0)
+#endif // ENABLE_OPENGL_ES
         return;
 
     const Mat4x4 inv_view_matrix = inverse(view_matrix);

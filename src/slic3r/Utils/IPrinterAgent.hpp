@@ -32,7 +32,6 @@ struct AgentInfo {
     std::string name;       ///< Human-readable agent name, e.g. "Orca", "Bambu Lab"
     std::string version;    ///< Agent version string, e.g. "1.0.0"
     std::string description; ///< Brief description of the agent's capabilities, e.g. "Orca printer agent"
-    bool        native_device_tab = true; ///< False when the native Device and Calibration tabs don't apply to the agent's printers
 };
 
 struct PrinterConnectionParams
@@ -492,6 +491,14 @@ public:
      * Only meaningful when get_camera_stream_mode() returns an HTTP, HTTPS, or RTSP mode.
      */
     virtual std::string get_camera_url() const { return {}; }
+
+    /**
+     * Get the web interface URL of the printer with the given device id, for opening its own page.
+     *
+     * Returns a URL for the given printer, or an empty string when no web interface is available.
+     * The default returns an empty string.
+     */
+    virtual std::string get_printer_web_url(const std::string& dev_id) const { (void) dev_id; return {}; }
 };
 
 } // namespace Slic3r

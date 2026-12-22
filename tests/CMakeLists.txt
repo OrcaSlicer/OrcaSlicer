@@ -20,7 +20,8 @@ file(TO_NATIVE_PATH "${PROFILES_DIR}" PROFILES_DIR)
 include(CTest)
 include(Catch)
 
-set(CATCH_EXTRA_ARGS "" CACHE STRING "Extra arguments for catch2 test suites.") # Unknown if this still works and/or should be replaced with something else.
+set(CATCH_EXTRA_ARGS "" CACHE STRING "Extra arguments ctest passes to every Catch2 test case, as a command line.")
+separate_arguments(CATCH_EXTRA_ARGS_LIST NATIVE_COMMAND "${CATCH_EXTRA_ARGS}")
 
 add_library(test_common INTERFACE)
 target_compile_definitions(test_common INTERFACE TEST_DATA_DIR=R"\(${TEST_DATA_DIR}\)" PROFILES_DIR=R"\(${PROFILES_DIR}\)" CATCH_CONFIG_FAST_COMPILE)
@@ -83,8 +84,9 @@ function(orcaslicer_copy_test_dlls)
     endif()
 endfunction()
 
-# Register Catch2 tags as CTest labels so `ctest -L`/`-LE` can filter by tag.
-# Additional Catch options (such as TEST_PREFIX for reused sources) pass through.
+# Register Catch2 tags as CTest labels so `ctest -L`/`-LE` can filter by tag. A case or section
+# that runs no assertion fails. Additional Catch options (such as TEST_PREFIX for reused sources)
+# pass through.
 function(orcaslicer_discover_tests TARGET)
     if (APPLE)
         # Tests are CLI tools. Inheriting the GUI app's bundle setting makes Xcode
@@ -94,14 +96,15 @@ function(orcaslicer_discover_tests TARGET)
     if (APPLE AND CMAKE_GENERATOR STREQUAL "Xcode")
         # Xcode signs after post-build scripts. Discovering an unsigned arm64 executable
         # there is killed by macOS; CTest discovery runs after signing has completed.
-        catch_discover_tests(${TARGET} ADD_TAGS_AS_LABELS DISCOVERY_MODE PRE_TEST ${ARGN})
+        catch_discover_tests(${TARGET} ADD_TAGS_AS_LABELS DISCOVERY_MODE PRE_TEST ${ARGN} EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST})
     else()
-        catch_discover_tests(${TARGET} ADD_TAGS_AS_LABELS ${ARGN})
+        catch_discover_tests(${TARGET} ADD_TAGS_AS_LABELS ${ARGN} EXTRA_ARGS --warn NoAssertions ${CATCH_EXTRA_ARGS_LIST})
     endif()
 endfunction()
 
 add_subdirectory(libnest2d)
 add_subdirectory(libslic3r)
+add_subdirectory(automation)
 add_subdirectory(slic3rutils)
 add_subdirectory(porca_unit)
 add_subdirectory(fff_print)

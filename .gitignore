@@ -55,7 +55,6 @@ __pycache__/
 /.test/
 docs/superpowers/
 ctest_results.xml
-
 # Local Porca app bundles, saved projects, device data and generated test presets.
 /artifacts/
 /mockups/
@@ -74,3 +73,7 @@ ctest_results.xml
 # Local machine-specific agent instructions.
 AGENTS.local.md
 CLAUDE.local.md
+
+.superpowers/
+docs/sf-plan/
+compile_commands.json

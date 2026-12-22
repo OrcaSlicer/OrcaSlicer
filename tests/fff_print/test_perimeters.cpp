@@ -20,6 +20,7 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Polygon.hpp"
@@ -130,6 +131,68 @@ double max_difference(const std::vector<double> &a, const std::vector<double> &b
 }
 
 } // namespace
+
+// Overhang walls print at the bridge and overhang speeds, so regions that differ in them can't share their walls.
+TEST_CASE("Regions with different overhang wall speeds get walls of their own", "[Perimeters]")
+{
+    const std::string option = GENERATE(as<std::string>{}, "bridge_speed", "bridge_volumetric_flow", "enable_overhang_speed",
+                                        "overhang_2_4_speed", "slowdown_for_curled_perimeters");
+    CAPTURE(option);
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model);
+    const PrintRegionConfig &config = print.objects().front()->printing_region(0).config();
+    PrintRegionConfig changed = config;
+    if (option == "bridge_speed")
+        for (double &value : changed.bridge_speed.values)
+            value += 10.;
+    else if (option == "bridge_volumetric_flow")
+        for (FloatOrPercent &value : changed.bridge_volumetric_flow.values)
+            value.value += 10.;
+    else if (option == "enable_overhang_speed")
+        for (unsigned char &value : changed.enable_overhang_speed.values)
+            value = ! value;
+    else if (option == "overhang_2_4_speed")
+        for (FloatOrPercent &value : changed.overhang_2_4_speed.values)
+            value.value += 10.;
+    else
+        for (unsigned char &value : changed.slowdown_for_curled_perimeters.values)
+            value = ! value;
+    CHECK(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(config)));
+    CHECK_FALSE(Layer::is_perimeter_compatible(print, PrintRegion(config), PrintRegion(changed)));
+}
+
+// The area every layer of the object keeps clear of the walls for gap fill and concentric infill.
+static double no_overlap_fill_area(const Print &print)
+{
+    double sum = 0.;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions())
+            sum += area(region->fill_no_overlap_expolygons);
+    return sum;
+}
+
+TEST_CASE("Generating the walls again leaves the no-overlap fill area of a fresh slice", "[Perimeters][Regression]")
+{
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({ { "wall_loops", 2 }, { "gcode_comments", 1 } });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+    print.process();
+
+    // Only the walls are generated again.
+    config.set_deserialize_strict({ { "wall_loops", 3 } });
+    print.apply(model, config);
+    print.process();
+
+    Print fresh;
+    Model fresh_model;
+    init_print({ cube(20) }, fresh, fresh_model, config);
+    fresh.process();
+    REQUIRE(no_overlap_fill_area(fresh) > 0.);
+    CHECK_THAT(no_overlap_fill_area(print), Catch::Matchers::WithinRel(no_overlap_fill_area(fresh), 1e-6));
+}
 
 // The expansion only retypes area as top solid infill, so it can do nothing where there is no top
 // fill to begin with: zero top shell layers retypes the top surfaces as internal, and a top surface
@@ -274,6 +337,167 @@ TEST_CASE("Only one wall on the first layer needs a bottom shell", "[Perimeters]
     CHECK(one_wall < plain);
     // No bottom shell: the option is inert, down to the same walls an unchecked box gives.
     CHECK_THAT(one_wall_no_shell, Catch::Matchers::WithinAbs(plain_no_shell, 1.0));
+}
+
+namespace {
+
+// A 40x40x5 base with a 10x10x10 post in each corner. The inner walls of the base's top layer run along the
+// ledge between two posts, so every vertex of a loop sits inside the posts, which keep rising, while the side
+// between two posts runs over the top surface.
+Print &base_with_corner_posts(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    ModelObject *object = model.add_object();
+    object->name = "base_with_corner_posts.stl";
+    object->add_volume(make_cube(40., 40., 5.), ModelVolumeType::MODEL_PART, false);
+    for (const double x : { 0., 30. })
+        for (const double y : { 0., 30. }) {
+            TriangleMesh post = make_cube(10., 10., 10.);
+            post.translate(float(x), float(y), 0.f);
+            object->add_volume(std::move(post), ModelVolumeType::MODEL_PART, false);
+        }
+    object->add_instance();
+    object->ensure_on_bed();
+
+    print.auto_assign_extruders(object);
+    print.apply(model, config);
+    print.validate();
+    print.set_status_silent();
+    print.process();
+    return print;
+}
+
+const Layer *layer_at(const Print &print, double print_z)
+{
+    for (const Layer *layer : print.objects().front()->layers())
+        if (std::abs(layer->print_z - print_z) < 1e-4)
+            return layer;
+    return nullptr;
+}
+
+// Length of the top surface fill on a layer.
+double top_fill_length(const Layer &layer)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (is_top_surface(entity->role()))
+                len += entity->length();
+    return unscale<double>(len);
+}
+
+// Length of the inner-wall centerline lying inside the top surface fill on a layer.
+double inner_wall_over_top_fill(const Layer &layer)
+{
+    double over = 0.;
+    for (const LayerRegion *region : layer.regions()) {
+        Polygons top_fill;
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (is_top_surface(entity->role()))
+                append(top_fill, entity->polygons_covered_by_width());
+        if (top_fill.empty())
+            continue;
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (is_internal_perimeter(entity->role()))
+                over += total_length(intersection_pl(entity->as_polylines(), top_fill));
+    }
+    return unscale<double>(over);
+}
+
+// Length of the inner walls on a layer.
+double inner_wall_length(const Layer &layer)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (is_internal_perimeter(entity->role()))
+                len += entity->length();
+    return unscale<double>(len);
+}
+
+// Length of the inner-wall centerline inside the given area on a layer.
+double inner_wall_length_inside(const Layer &layer, const ExPolygons &area)
+{
+    double len = 0.;
+    for (const LayerRegion *region : layer.regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (is_internal_perimeter(entity->role()))
+                len += total_length(intersection_pl(entity->as_polylines(), area));
+    return unscale<double>(len);
+}
+
+} // namespace
+
+// A wall runs over the top surface wherever any part of it is over that surface, which a per-vertex test does
+// not see when the wall crosses the top between two vertices that both sit over the geometry that keeps
+// rising. The inner walls of a base between its corner posts are exactly that: the top fill covers them, so
+// the perimeter generator has to give them up rather than print the fill over them.
+TEST_CASE("Only one wall on top surfaces keeps the top fill off inner walls that cross it between their vertices", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "only_one_wall_top",     true },
+        { "top_surface_expansion", 2.0 },
+    });
+    Print print;
+    Model model;
+    base_with_corner_posts(print, model, config);
+
+    const Layer *ledge = layer_at(print, ledge_z);
+    REQUIRE(ledge != nullptr);
+    // The ledge layer has a top fill to keep clear, and the layer below still has the inner walls, so the
+    // check below is about which walls survive the ledge and not about the shape lacking either.
+    REQUIRE(top_fill_length(*ledge) > 0.);
+    const Layer *below = layer_at(print, ledge_z - 0.2);
+    REQUIRE(below != nullptr);
+    REQUIRE(inner_wall_length(*below) > 0.);
+
+    CHECK(inner_wall_over_top_fill(*ledge) < 1.0);
+}
+
+// Arachne cuts its inner walls at the top surface instead of dropping them, so the walls under the posts stay. Each
+// post sits on two outer sides of the base, each carrying both inner walls of wall_loops 3: 4 x 2 x 2 x 10mm, of
+// which the cut at the inner sides of the posts may take some, but not half.
+TEST_CASE("Only one wall on top surfaces keeps the Arachne inner walls under the geometry that keeps rising", "[Perimeters]")
+{
+    DynamicPrintConfig config = base_config("arachne");
+    config.set_deserialize_strict({
+        { "only_one_wall_top",     true },
+        { "top_surface_expansion", 2.0 },
+    });
+    Print print;
+    Model model;
+    base_with_corner_posts(print, model, config);
+
+    const Layer *ledge = layer_at(print, ledge_z);
+    REQUIRE(ledge != nullptr);
+    REQUIRE(ledge->upper_layer != nullptr);
+    CHECK(inner_wall_length_inside(*ledge, ledge->upper_layer->lslices) > 0.5 * 4 * 2 * 2 * 10.);
+}
+
+// With the precise outer wall off and equal wall spacings, the first inner wall lies exactly on the edge of the band
+// next to the outer wall that split_top_surfaces() counts as not top, while the top fill covers it. A ledge along the
+// whole outer wall gives that wall no other crossing to be caught by.
+TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall beside the outer wall", "[Perimeters]")
+{
+    const char *wall_generator = GENERATE("classic", "arachne");
+    CAPTURE(wall_generator);
+
+    DynamicPrintConfig config = base_config(wall_generator);
+    config.set_deserialize_strict({
+        { "only_one_wall_top",     true },
+        { "top_surface_expansion", 2.0 },
+        { "precise_outer_wall",    false },
+    });
+    Print print;
+    init_and_process_print({ step_with_ledge() }, print, config);
+
+    const Layer *ledge = layer_at(print, ledge_z);
+    REQUIRE(ledge != nullptr);
+    REQUIRE(top_fill_length(*ledge) > 0.);
+    CHECK(inner_wall_over_top_fill(*ledge) < 1.0);
 }
 
 namespace {

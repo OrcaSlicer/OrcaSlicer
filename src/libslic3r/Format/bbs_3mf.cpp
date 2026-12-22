@@ -94,6 +94,10 @@
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
 #include <boost/foreach.hpp>
+#include <boost/thread/condition_variable.hpp>
+#include <boost/thread/mutex.hpp>
+#include <boost/thread/thread.hpp>
+#include <boost/format.hpp>
 #include <openssl/md5.h>
 #include <string>
 #include <vector>
@@ -355,6 +359,7 @@ static constexpr const char* OFFSET_ATTR = "offset";
 static constexpr const char* PRINTABLE_ATTR = "printable";
 static constexpr const char* AUTO_DROP_ATTR = "auto_drop";
 static constexpr const char* PORCA_PRODUCTION_ID_ATTR = "porca_production_id";
+static constexpr const char* IMPORTED_PARTS_HIDDEN_KEY = "orca:imported_parts_hidden";
 static constexpr const char* INSTANCESCOUNT_ATTR = "instances_count";
 static constexpr const char* CUSTOM_SUPPORTS_ATTR = "paint_supports";
 static constexpr const char* CUSTOM_FUZZY_SKIN_ATTR  = "paint_fuzzy_skin";
@@ -367,6 +372,7 @@ static constexpr const char* TEXTURE_DISPLACEMENT_ATTRS[Slic3r::TEXTURE_DISPLACE
     "paint_texture_4", "paint_texture_5", "paint_texture_6", "paint_texture_7" };
 static constexpr const char* TEXTURE_DISPLACEMENT_KEY = "texture_displacement";
 static constexpr const char* TEXTURE_DISPLACEMENT_DIR = "Metadata/texture_displacement/";
+static constexpr const char* PAINTED_MODIFIER_ATTR = "paint_modifier";
 // BBS
 static constexpr const char* FACE_PROPERTY_ATTR = "face_property";
 
@@ -382,6 +388,7 @@ static constexpr const char* FIRST_LAYER_PRINT_SEQUENCE_ATTR = "first_layer_prin
 static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_ATTR = "other_layers_print_sequence";
 static constexpr const char* OTHER_LAYERS_PRINT_SEQUENCE_NUMS_ATTR = "other_layers_print_sequence_nums";
 static constexpr const char* SPIRAL_VASE_MODE = "spiral_mode";
+static constexpr const char* SKIRT_START_ANGLE_ATTR = "skirt_start_angle";
 static constexpr const char* IMEX_PARALLEL_MODE_ATTR = "imex_parallel_mode";
 static constexpr const char* NONPLANAR_TOP_SURFACES_ATTR = "use_nonplanar_layers";
 // The same attribute before the feature was renamed IMEX. Plate metadata is matched by exact
@@ -433,6 +440,10 @@ static constexpr const char* PART_TYPE_KEY = "part_type";
 static constexpr const char* PRECISE_SEAM_TYPE_KEY = "precise_seam_type";
 // Preserve dormant settings without turning an older reader's modifier into an active override.
 static constexpr char PRECISE_SEAM_CONFIG_PREFIX[] = "precise_seam_config:";
+// Painted modifiers are stored as modifiers with prefixed settings, so older readers load them as inert modifiers.
+static constexpr const char* PAINTED_MODIFIER_DEPTH_KEY = "painted_modifier_depth";
+static constexpr const char* PAINTED_MODIFIER_HOST_KEY = "painted_modifier_host";
+static constexpr char PAINTED_MODIFIER_CONFIG_PREFIX[] = "painted_modifier_config:";
 static constexpr const char* MATRIX_KEY = "matrix";
 static constexpr const char* SOURCE_FILE_KEY = "source_file";
 static constexpr const char* SOURCE_OBJECT_ID_KEY = "source_object_id";
@@ -465,6 +476,7 @@ static constexpr const char *LINE_GAP_ATTR    = "line_gap";
 static constexpr const char *LINE_HEIGHT_ATTR = "line_height";
 static constexpr const char *BOLDNESS_ATTR    = "boldness";
 static constexpr const char *SKEW_ATTR        = "skew";
+static constexpr const char *ARC_RADIUS_ATTR  = "arc_radius";
 static constexpr const char *PER_GLYPH_ATTR   = "per_glyph";
 static constexpr const char *HORIZONTAL_ALIGN_ATTR  = "horizontal";
 static constexpr const char *VERTICAL_ALIGN_ATTR    = "vertical";
@@ -864,6 +876,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             // One per texture displacement layer slot, indexed like `triangles` but stored only as far as the
             // slot's last painted triangle: empty when the slot has no paint, which is nearly every file.
             std::vector<std::string> texture_displacement[TEXTURE_DISPLACEMENT_MAX_LAYERS];
+            std::vector<std::string> painted_modifier;
             // BBS
             std::vector<std::string> face_properties;
 
@@ -886,6 +899,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 fuzzy_skin.clear();
                 for (std::vector<std::string> &slot : texture_displacement)
                     slot.clear();
+                painted_modifier.clear();
             }
         };
 
@@ -1175,6 +1189,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         bool m_has_porca_stage_metadata = false;
         bool m_has_porca_layout_metadata = false;
         bool m_has_porca_setup_metadata = false;
+        bool m_keep_original_names = false;
         // backup & restore
         bool m_load_restore = false;
         std::string m_backup_path;
@@ -1517,6 +1532,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         m_has_porca_stage_metadata = false;
         m_has_porca_layout_metadata = false;
         m_has_porca_setup_metadata = false;
+        // Project part metadata remains authoritative; the opt-in only fills missing CAD labels.
+        m_keep_original_names = (strategy & LoadStrategy::KeepOriginalNames) && !m_load_config;
         m_model = &model;
         m_unit_factor = 1.0f;
         m_curr_object = nullptr;
@@ -2299,6 +2316,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             ObjectMetadata::VolumeMetadataList volumes;
             ObjectMetadata::VolumeMetadataList* volumes_ptr = nullptr;
+            bool imported_parts_hidden = false;
 
             // 2.4.x stored auto_drop on build items, shared by all instances of an object; any "off" wins
             const bool legacy_auto_drop = !m_items_auto_drop_off.count(object.first.second);
@@ -2313,6 +2331,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 for (const Metadata& metadata : obj_metadata->second.metadata) {
                     if (metadata.key == "name")
                         model_object->name = metadata.value;
+                    // This is model presentation state, never a print configuration option.
+                    else if (metadata.key == IMPORTED_PARTS_HIDDEN_KEY)
+                        imported_parts_hidden = metadata.value == "1";
                     //BBS: add module name
                     else if (metadata.key == "module")
                         model_object->module_name = metadata.value;
@@ -2360,6 +2381,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             ScopeGuard restore_parent([&] { config_substitutions.project_parent = nullptr; });
             if (!_generate_volumes_new(*model_object, object_id_list, *volumes_ptr, config_substitutions))
                 return false;
+            // add_volume reveals edited objects, so restore persisted presentation after creation.
+            model_object->imported_parts_hidden = imported_parts_hidden;
 
             // Apply cut information for object if any was loaded
             // m_cut_object_ids are indexed by a 1 based model object index.
@@ -2869,8 +2892,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             const std::string& temp_path = model.get_backup_path();
 
             std::string dest_file = temp_path + std::string("/") + "_temp_3.config";;
-            std::string dest_zip_file = encode_path(dest_file.c_str());
-            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_zip_file.c_str(), 0);
+            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_file.c_str(), 0);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", extract  %1% from 3mf %2%, ret %3%\n") % dest_file % stat.m_filename % res;
             if (res == 0) {
                 add_error("Error while extract project config file to file");
@@ -2906,8 +2928,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else
                 return;*/
             std::string dest_file = m_backup_path + std::string("/") + "_temp_2.config";;
-            std::string dest_zip_file = encode_path(dest_file.c_str());
-            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_zip_file.c_str(), 0);
+            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_file.c_str(), 0);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", extract  %1% from 3mf %2%, ret %3%\n") % dest_file % stat.m_filename % res;
             if (res == 0) {
                 add_error("Error while extract auxiliary file to file");
@@ -3032,8 +3053,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     boost::filesystem::create_directories(parent_full_path);
             }
             dest_file = dir.string() + std::string("/") + dest_file;
-            std::string dest_zip_file = encode_path(dest_file.c_str());
-            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_zip_file.c_str(), 0);
+            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_file.c_str(), 0);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", extract  %1% from 3mf %2%, ret %3%\n") % dest_file % stat.m_filename % res;
             if (res == 0) {
                 add_error("Error while extract auxiliary file to file");
@@ -3056,8 +3076,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             // BBS: use backup path
             //aux directory from model
             boost::filesystem::path dest_path = boost::filesystem::path(m_backup_path + "/" + src_file);
-            std::string dest_zip_file = encode_path(dest_path.string().c_str());
-            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_zip_file.c_str(), 0);
+            mz_bool res = mz_zip_reader_extract_to_file(&archive, stat.m_file_index, dest_path.string().c_str(), 0);
             BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(", extract  %1% from 3mf %2%, ret %3%\n") % dest_path % stat.m_filename % res;
             if (res == 0) {
                 add_error("Error while extract file to temp directory");
@@ -4131,6 +4150,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     mask.resize(m_curr_object->geometry.triangles.size());
                     mask.back() = paint;
                 }
+            m_curr_object->geometry.painted_modifier.push_back(bbs_get_attribute_value_string(attributes, num_attributes, PAINTED_MODIFIER_ATTR));
             // BBS
             m_curr_object->geometry.face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
         }
@@ -4855,6 +4875,13 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             else if (key == NONPLANAR_TOP_SURFACES_ATTR) {
                 m_curr_plater->config.set_deserialize_strict(NONPLANAR_TOP_SURFACES_ATTR, value);
             }
+            else if (key == SKIRT_START_ANGLE_ATTR) {
+                // plate override of the skirt start point, ignored when it is not a valid angle
+                size_t parsed = 0;
+                const double skirt_start_angle = string_to_double_decimal_point(value, &parsed);
+                if (parsed > 0 && skirt_start_angle >= -180. && skirt_start_angle <= 180.)
+                    m_curr_plater->config.set_key_value("skirt_start_angle", new ConfigOptionFloat(skirt_start_angle));
+            }
             else if (key == IMEX_PARALLEL_MODE_ATTR || key == IXEX_PARALLEL_MODE_ATTR_LEGACY) {
                 m_curr_plater->config.set_key_value("imex_parallel_mode", new ConfigOptionString(value));
             }
@@ -5408,6 +5435,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
         //unsigned int geo_tri_count = (unsigned int)geometry.triangles.size();
         unsigned int renamed_volumes_count = 0;
+        // Painted modifiers and the index of their host volume, resolved once all volumes exist.
+        std::vector<std::pair<ModelVolume*, int>> painted_modifier_hosts;
 
         for (unsigned int index = 0; index < sub_objects.size(); index++)
         {
@@ -5559,8 +5588,9 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             if (shared_volume) {
                 const TriangleMesh& trangle_mesh = volume->mesh();
                 Vec3d shift = trangle_mesh.get_init_shift();
+                // The shift is in mesh coordinates, so it goes through the component's rotation and scale, as on the mesh's first use.
                 if (!shift.isApprox(Vec3d::Zero()))
-                    volume->translate(shift);
+                    volume->translate(comp_transformatino.get_matrix_no_offset() * shift);
             }
 
             // recreate custom supports, seam and mmu segmentation from previously loaded attribute
@@ -5569,6 +5599,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 volume->seam_facets.reserve(triangles_count);
                 volume->mmu_segmentation_facets.reserve(triangles_count);
                 volume->fuzzy_skin_facets.reserve(triangles_count);
+                volume->painted_modifier_facets.reserve(triangles_count);
                 for (size_t i=0; i<triangles_count; ++i) {
                     assert(i < sub_object->geometry.custom_supports.size());
                     assert(i < sub_object->geometry.custom_seam.size());
@@ -5582,6 +5613,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                         volume->mmu_segmentation_facets.set_triangle_from_string(i, sub_object->geometry.mmu_segmentation[i]);
                     if (!sub_object->geometry.fuzzy_skin[i].empty())
                         volume->fuzzy_skin_facets.set_triangle_from_string(i, sub_object->geometry.fuzzy_skin[i]);
+                    if (!sub_object->geometry.painted_modifier[i].empty())
+                        volume->painted_modifier_facets.set_triangle_from_string(i, sub_object->geometry.painted_modifier[i]);
                 }
                 volume->supported_facets.shrink_to_fit();
                 volume->seam_facets.shrink_to_fit();
@@ -5601,6 +5634,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     facets.shrink_to_fit();
                     facets.touch();
                 }
+                volume->painted_modifier_facets.shrink_to_fit();
+                volume->painted_modifier_facets.touch();
             }
 
             volume->set_type(volume_data->part_type);
@@ -5612,6 +5647,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
 
             // Apply the seam mode after all base-type metadata, regardless of XML key order.
             ModelVolumeType precise_seam_type = ModelVolumeType::INVALID;
+            std::optional<float> painted_modifier_depth;
+            int painted_modifier_host = -1;
             // apply the remaining volume's metadata
             for (const Metadata& metadata : volume_data->metadata) {
                 if (metadata.key == NAME_KEY)
@@ -5625,8 +5662,12 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     volume->set_type(ModelVolume::type_from_string(metadata.value));
                 else if (metadata.key == PRECISE_SEAM_TYPE_KEY)
                     precise_seam_type = ModelVolume::type_from_string(metadata.value);
-                else if (boost::starts_with(metadata.key, PRECISE_SEAM_CONFIG_PREFIX))
+                else if (boost::starts_with(metadata.key, PRECISE_SEAM_CONFIG_PREFIX) || boost::starts_with(metadata.key, PAINTED_MODIFIER_CONFIG_PREFIX))
                     continue; // Restore dormant settings only after the final volume type is known.
+                else if (metadata.key == PAINTED_MODIFIER_DEPTH_KEY)
+                    painted_modifier_depth = float(::atof(metadata.value.c_str()));
+                else if (metadata.key == PAINTED_MODIFIER_HOST_KEY)
+                    painted_modifier_host = ::atoi(metadata.value.c_str());
                 else if (metadata.key == SOURCE_FILE_KEY)
                     volume->source.input_file = metadata.value;
                 else if (metadata.key == SOURCE_OBJECT_ID_KEY)
@@ -5653,6 +5694,17 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             // Ignore seam metadata on other base types; legacy inline seam types still load above.
             if (volume->is_modifier() && is_precise_seam(precise_seam_type))
                 volume->set_type(precise_seam_type);
+            else if (volume->is_modifier() && painted_modifier_depth) {
+                volume->set_type(ModelVolumeType::PAINTED_MODIFIER);
+                volume->painted_modifier_depth = std::max(0.f, *painted_modifier_depth);
+                painted_modifier_hosts.emplace_back(volume, painted_modifier_host);
+                for (const Metadata& metadata : volume_data->metadata)
+                    if (boost::starts_with(metadata.key, PAINTED_MODIFIER_CONFIG_PREFIX)) {
+                        const std::string key = metadata.key.substr(sizeof(PAINTED_MODIFIER_CONFIG_PREFIX) - 1);
+                        if (!key.empty())
+                            volume->config.set_deserialize(key, metadata.value, config_substitutions);
+                    }
+            }
 
             // Unknown seam modes must remain inert modifiers, even when dormant settings are present.
             if (volume->is_precise_seam()) {
@@ -5666,6 +5718,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
             }
 
             // this may happen for 3mf saved by 3rd part softwares
+            if (volume->name.empty() && m_keep_original_names)
+                volume->name = sub_object->name;
             if (volume->name.empty()) {
                 volume->name = object.name;
                 if (renamed_volumes_count > 0)
@@ -5673,6 +5727,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                 ++renamed_volumes_count;
             }
         }
+
+        for (auto [volume, host_idx] : painted_modifier_hosts)
+            if (host_idx >= 0 && host_idx < int(object.volumes.size()) && object.volumes[host_idx]->is_model_part())
+                volume->painted_modifier_host = object.volumes[host_idx]->id();
+        object.sync_painted_modifiers();
 
         return true;
     }
@@ -6113,6 +6172,7 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     mask.resize(current_object->geometry.triangles.size());
                     mask.back() = paint;
                 }
+            current_object->geometry.painted_modifier.push_back(bbs_get_attribute_value_string(attributes, num_attributes, PAINTED_MODIFIER_ATTR));
             // BBS
             current_object->geometry.face_properties.push_back(bbs_get_attribute_value_string(attributes, num_attributes, FACE_PROPERTY_ATTR));
         }
@@ -7143,11 +7203,11 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
         auto end = nocomp_exts + sizeof(nocomp_exts) / sizeof(nocomp_exts[0]);
         bool nocomp = std::find_if(nocomp_exts, end, [&path_in_zip](auto & ext) { return boost::algorithm::ends_with(path_in_zip, ext); }) != end;
 #if WRITE_ZIP_LANGUAGE_ENCODING
-        bool result = mz_zip_writer_add_file(&archive, path_in_zip.c_str(), encode_path(src_file_path.c_str()).c_str(), NULL, 0, nocomp ? MZ_NO_COMPRESSION : MZ_DEFAULT_LEVEL);
+        bool result = mz_zip_writer_add_file(&archive, path_in_zip.c_str(), src_file_path.c_str(), NULL, 0, nocomp ? MZ_NO_COMPRESSION : MZ_DEFAULT_LEVEL);
 #else
         std::string native_path = encode_path(path_in_zip.c_str());
         std::string extra = ZipUnicodePathExtraField::encode(path_in_zip, native_path);
-        bool result = mz_zip_writer_add_file_ex(&archive, native_path.c_str(), encode_path(src_file_path.c_str()).c_str(), NULL, 0, nocomp ? MZ_ZIP_FLAG_ASCII_FILENAME : MZ_DEFAULT_COMPRESSION,
+        bool result = mz_zip_writer_add_file_ex(&archive, native_path.c_str(), src_file_path.c_str(), NULL, 0, nocomp ? MZ_ZIP_FLAG_ASCII_FILENAME : MZ_DEFAULT_COMPRESSION,
                 extra.c_str(), extra.length(), extra.c_str(), extra.length());
 #endif
         if (!result) {
@@ -7613,7 +7673,8 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                                     && (shared_volume->seam_facets.equals(volume->seam_facets))
                                     && (shared_volume->mmu_segmentation_facets.equals(volume->mmu_segmentation_facets))
                                     && (shared_volume->fuzzy_skin_facets.equals(volume->fuzzy_skin_facets))
-                                    && same_texture_paint)
+                                    && same_texture_paint
+                                    && (shared_volume->painted_modifier_facets.equals(volume->painted_modifier_facets)))
                                 {
                                     auto data = iter->second.first;
                                     const_cast<_BBS_3MF_Exporter *>(this)->m_volume_paths.insert({volume, {data->sub_path, data->volumes_objectID.find(iter->second.second)->second}});
@@ -8043,6 +8104,15 @@ void PlateData::parse_filament_info(GCodeProcessorResult *result)
                     output_buffer += TEXTURE_DISPLACEMENT_ATTRS[slot];
                     output_buffer += "=\"";
                     output_buffer += texture_paint;
+                    output_buffer += "\"";
+                }
+
+                std::string painted_modifier_data_string = volume->painted_modifier_facets.get_triangle_as_string(i);
+                if (!painted_modifier_data_string.empty()) {
+                    output_buffer += " ";
+                    output_buffer += PAINTED_MODIFIER_ATTR;
+                    output_buffer += "=\"";
+                    output_buffer += painted_modifier_data_string;
                     output_buffer += "\"";
                 }
 
@@ -8564,6 +8634,9 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"module\" " << VALUE_ATTR << "=\"" << xml_escape(obj->module_name) << "\"/>\n";
 
                 // stores object's config data
+                if (obj->imported_parts_hidden)
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << IMPORTED_PARTS_HIDDEN_KEY
+                           << "\" " << VALUE_ATTR << "=\"1\"/>\n";
                 for (const std::string& key : obj->config.keys()) {
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << key << "\" " << VALUE_ATTR << "=\"" << obj->config.opt_serialize(key) << "\"/>\n";
                 }
@@ -8583,11 +8656,20 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                             stream << ID_ATTR << "=\"" << volume_id << "\" ";
 
                             // Older slicers must recognize the base type even when they ignore seam metadata.
-                            const ModelVolumeType stored_type = volume->is_precise_seam() ? ModelVolumeType::PARAMETER_MODIFIER : volume->type();
+                            const ModelVolumeType stored_type = volume->is_precise_seam() || volume->is_painted_modifier() ? ModelVolumeType::PARAMETER_MODIFIER : volume->type();
                             stream << SUBTYPE_ATTR << "=\"" << ModelVolume::type_to_string(stored_type) << "\">\n";
                             if (volume->is_precise_seam())
                                 stream << "      <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PRECISE_SEAM_TYPE_KEY << "\" " << VALUE_ATTR << "=\"" <<
                                     ModelVolume::type_to_string(volume->type()) << "\"/>\n";
+                            if (volume->is_painted_modifier()) {
+                                stream << "      <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PAINTED_MODIFIER_DEPTH_KEY << "\" " << VALUE_ATTR << "=\"" <<
+                                    volume->painted_modifier_depth << "\"/>\n";
+                                const ModelVolumePtrs &obj_volumes = obj_metadata.second.object->volumes;
+                                const ModelVolume     *host        = obj_metadata.second.object->painted_modifier_host(*volume);
+                                if (auto host_it = std::find(obj_volumes.begin(), obj_volumes.end(), host); host_it != obj_volumes.end())
+                                    stream << "      <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << PAINTED_MODIFIER_HOST_KEY << "\" " << VALUE_ATTR << "=\"" <<
+                                        (host_it - obj_volumes.begin()) << "\"/>\n";
+                            }
                             //stream << "    <" << PART_TAG << " " << ID_ATTR << "=\"" << it->second << "\" " << SUBTYPE_ATTR << "=\"" << ModelVolume::type_to_string(volume->type()) << "\">\n";
 
                             // stores volume's name
@@ -8638,8 +8720,8 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                             // stores volume's config data
                             for (const std::string& key : volume->config.keys()) {
                                 // Seam settings are inactive but must survive changing the helper back into a part/modifier.
-                                const bool dormant = volume->is_precise_seam();
-                                const std::string stored_key = dormant ? PRECISE_SEAM_CONFIG_PREFIX + key : key;
+                                const std::string stored_key = volume->is_precise_seam()     ? PRECISE_SEAM_CONFIG_PREFIX + key :
+                                                               volume->is_painted_modifier() ? PAINTED_MODIFIER_CONFIG_PREFIX + key : key;
                                 const std::string value = volume->config.opt_serialize(key);
                                 // Config serialization is C-style, not XML: escape active settings too, including tabs.
                                 stream << "      <" << METADATA_TAG << " "<< KEY_ATTR << "=\"" << stored_key << "\" " << VALUE_ATTR << "=\"" << xml_escape_double_quotes_attribute_value(value) << "\"/>\n";
@@ -8751,6 +8833,10 @@ bool _BBS_3MF_Exporter::_add_model_config_file_to_archive(mz_zip_archive& archiv
                     stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << NONPLANAR_TOP_SURFACES_ATTR
                            << "\" " << VALUE_ATTR << "=\"" << (nonplanar->value ? "1" : "0") << "\"/>\n";
 
+                // plate override of the skirt start point, written with a decimal point in every locale
+                auto* skirt_start_angle_opt = plate_data->config.option<ConfigOptionFloat>("skirt_start_angle");
+                if (skirt_start_angle_opt)
+                    stream << "    <" << METADATA_TAG << " " << KEY_ATTR << "=\"" << SKIRT_START_ANGLE_ATTR << "\" " << VALUE_ATTR << "=\"" << float_to_string_decimal_point(skirt_start_angle_opt->value) << "\"/>\n";
                 {
                     // Mode names are user supplied free text, so the value has to be escaped for an
                     // attribute. xml_escape_double_quotes_attribute_value() is used rather than
@@ -9482,6 +9568,9 @@ public:
     void set_post_callback(std::function<void(int)> c) {
         boost::lock_guard lock(m_mutex);
         m_post_callback = c;
+        // Tasks queued while there was no callback were never announced.
+        if (m_post_callback && !m_ui_tasks.empty())
+            m_post_callback(0);
     }
 
     void run_ui_tasks() {
@@ -9763,14 +9852,14 @@ public:
                     continue;
             }
             m_tasks.pop_front();
-            auto callback = m_post_callback;
             lock.unlock();
             process_task(t);
             lock.lock();
             if (t.type > None) {
                 m_ui_tasks.push_back(t);
-                if (m_ui_tasks.size() == 1 && callback)
-                    callback(0);
+                // Read it again: the main window may have cleared it while process_task() ran.
+                if (m_ui_tasks.size() == 1 && m_post_callback)
+                    m_post_callback(0);
             }
         }
     }
@@ -9808,6 +9897,7 @@ private:
     size_t m_task_seq = 0;
     // param 0: should call run_ui_tasks
     // param 1: should backup current project
+    // Param 0 is called with m_mutex held, so the callback must only post to the main window, never call back in here.
     std::function<void(int)> m_post_callback;
     long m_interval = 1 * 60;
     boost::system_time m_next_backup;
@@ -10199,6 +10289,8 @@ void TextConfigurationSerialization::to_xml(std::stringstream &stream, const Tex
         stream << BOLDNESS_ATTR << "=\"" << *fp.boldness << "\" ";
     if (fp.skew.has_value())
         stream << SKEW_ATTR << "=\"" << *fp.skew << "\" ";
+    if (fp.arc_radius.has_value())
+        stream << ARC_RADIUS_ATTR << "=\"" << *fp.arc_radius << "\" ";
     if (fp.per_glyph)
         stream << PER_GLYPH_ATTR << "=\"" << 1 << "\" ";
     stream << HORIZONTAL_ALIGN_ATTR << "=\"" << bimap_cvt(horizontal_align_to_name, fp.align.first, dafault_type) << "\" ";
@@ -10273,6 +10365,9 @@ std::optional<TextConfiguration> TextConfigurationSerialization::read(const char
     float skew = bbs_get_attribute_value_float(attributes, num_attributes, SKEW_ATTR);
     if (std::fabs(skew) > std::numeric_limits<float>::epsilon())
         fp.skew = skew;
+    float arc_radius = bbs_get_attribute_value_float(attributes, num_attributes, ARC_RADIUS_ATTR);
+    if (std::isfinite(arc_radius) && std::fabs(arc_radius) > std::numeric_limits<float>::epsilon())
+        fp.arc_radius = arc_radius;
     int per_glyph = bbs_get_attribute_value_int(attributes, num_attributes, PER_GLYPH_ATTR);
     if (per_glyph == 1) fp.per_glyph = true;
 

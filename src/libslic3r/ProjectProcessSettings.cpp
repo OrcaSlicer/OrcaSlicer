@@ -203,7 +203,8 @@ constexpr const char* printer_change_kept[] = {
     "bottom_color_penetration_layers", "ensure_vertical_shell_thickness", "interface_shells", "infill_complete_top",
     "top_bottom_infill_wall_overlap",
     // Infill
-    "sparse_infill_density", "sparse_infill_pattern", "sparse_infill_smooth_factor", "internal_solid_infill_pattern",
+    "sparse_infill_density", "sparse_infill_pattern", "sparse_infill_strategy", "sparse_infill_smooth_factor",
+    "internal_solid_infill_pattern",
     "infill_direction", "solid_infill_direction", "align_infill_direction_to_model", "symmetric_infill_y_axis",
     "infill_shift_step", "infill_overhang_angle", "infill_anchor", "infill_anchor_max", "infill_combination",
     "infill_combination_max_layer_height", "infill_wall_overlap", "infill_lock_depth", "minimum_sparse_infill_area",
@@ -218,7 +219,7 @@ constexpr const char* printer_change_kept[] = {
     // Layers and shape
     "layer_height", "precise_z_height", "slicing_mode", "slice_closing_radius", "hole_to_polyhole",
     "hole_to_polyhole_max_edges", "hole_to_polyhole_threshold", "hole_to_polyhole_twisted", "zaa_enabled", "zaa_min_z",
-    "zaa_minimize_perimeter_height", "zaa_dont_alternate_fill_direction",
+    "zaa_minimize_perimeter_height", "zaa_dont_alternate_fill_direction", "range_spiral_mode",
     // Seams
     "seam_position", "seam_gap", "staggered_inner_seams", "seam_slope_type", "seam_slope_conditional",
     "seam_slope_entire_loop", "seam_slope_inner_walls", "seam_slope_min_length", "seam_slope_start_height",
@@ -266,8 +267,8 @@ constexpr const char* printer_change_reset[] = {
     "brim_flow_ratio", "scarf_joint_flow_ratio", "ironing_flow", "support_ironing_flow",
     "small_area_infill_flow_compensation", "ironing_spacing", "support_ironing_spacing",
     // Speed, acceleration and wipes
-    "accel_to_decel_enable", "accel_to_decel_factor", "slow_down_layers", "ironing_speed", "scarf_joint_speed",
-    "wipe_speed", "role_based_wipe_speed", "wipe_on_loops", "wipe_before_external_loop", "wipe_inward",
+    "enable_volumetric_speeds", "accel_to_decel_enable", "accel_to_decel_factor", "slow_down_layers", "ironing_speed", "scarf_joint_speed",
+    "wipe_speed", "role_based_wipe_speed", "wipe_on_loops", "wipe_before_external_loop", "retract_after_outer_wall", "wipe_inward",
     "wipe_inward_distance",
     // Dimensional compensation
     "xy_hole_compensation", "xy_contour_compensation",

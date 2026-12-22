@@ -14,7 +14,7 @@
 #include "Button.hpp"
 #include "Label.hpp"
 #include "HyperLink.hpp" // ORCA
-#include "../GUI/Tabbook.hpp"
+#include "../Tabbook.hpp"
 #include "../DeviceManager.hpp"
 #include "../wxExtensions.hpp"
 

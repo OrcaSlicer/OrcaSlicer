@@ -464,7 +464,7 @@ bool ProjectTabs::activate(std::size_t index)
 #ifdef SLIC3R_CAD
     if (outgoing.design && outgoing.design->get()) {
         std::string reason;
-        if (outgoing.design->get()->mcp_busy(false, reason)) return false;
+        if (outgoing.design->get()->mcp_busy(false, false, reason)) return false;
         outgoing.design->get()->sync_recipe_to_model();
         outgoing.design->get()->on_tab_hidden();
         outgoing.design->Hide();
@@ -608,7 +608,7 @@ try {
     plater->init_notification_manager();
     m_frame.create_preset_tabs();
     app.load_current_presets(false, false);
-    plater->new_project(true, true, incoming->untitled, false);
+    plater->new_project(Ops::Prompts::Skip, true, incoming->untitled, false);
     plater->sidebar().obj_list()->set_min_height();
     capture(*incoming);
     auto* result = incoming.get();

@@ -7,7 +7,7 @@ set(SLIC3R_APP_KEY "OrcaSlicer")
 if(NOT DEFINED BBL_INTERNAL_TESTING)
 set(BBL_INTERNAL_TESTING "0")
 endif()
-set(SoftFever_VERSION "2.5.0")
+set(SoftFever_VERSION "2.6.0-dev")
 # Porca's own release version. Release tags are "porca-v${PORCA_VERSION}", and the
 # in-app update check compares them with this value. SoftFever_VERSION stays the
 # inherited Orca version because project, preset and G-code compatibility use it.

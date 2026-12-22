@@ -192,15 +192,19 @@ TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][
     const char *wall_generator = GENERATE("classic", "arachne");
     const char *relative_e = GENERATE("0", "1");
     const char *reduce_crossing_wall = GENERATE("0", "1");
-    const char *minimum_travel = GENERATE("5", "1", "0");
+    // Retract after outer wall ignores the threshold when leaving the outer wall, so
+    // with a 5 mm threshold it must retract at every transition, like a zero threshold.
+    const auto [minimum_travel, retract_after_outer_wall] = GENERATE(table<const char *, bool>({
+        {"5", false}, {"1", false}, {"0", false}, {"5", true}
+    }));
     const bool wipe_on_loops = GENERATE(false, true);
     const auto split = GENERATE(table<const char *, const char *>({
         {"0%", "50%"}, {"25%", "25%"}, {"100%", "0%"}, {"0%", "100%"}, {"0%", "0%"}
     }));
     const char *before_percent = std::get<0>(split);
     const char *after_percent = std::get<1>(split);
-    CAPTURE(wall_generator, relative_e, reduce_crossing_wall, minimum_travel, wipe_on_loops,
-            before_percent, after_percent);
+    CAPTURE(wall_generator, relative_e, reduce_crossing_wall, minimum_travel, retract_after_outer_wall,
+            wipe_on_loops, before_percent, after_percent);
     DynamicPrintConfig config = wipe_config(
         wall_generator, true, "50%", "10%", wipe_on_loops, "3", "inner-outer-inner wall");
     config.set_deserialize_strict({
@@ -208,6 +212,7 @@ TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][
         {"use_relative_e_distances", relative_e},
         {"reduce_crossing_wall", reduce_crossing_wall},
         {"retraction_minimum_travel", minimum_travel},
+        {"retract_after_outer_wall", retract_after_outer_wall ? "1" : "0"},
         {"retract_when_changing_layer", "0"},
         {"use_firmware_retraction", "0"},
         {"retract_before_wipe", before_percent},
@@ -306,7 +311,7 @@ TEST_CASE("Inward wipe preserves retraction splits and minimum travel", "[Wipe][
         REQUIRE(transitions == 5);
         REQUIRE(same_layer_transitions >= 4);
         REQUIRE(outer_wipes == std::count(regular_wipes.begin(), regular_wipes.end(), true));
-        if (std::stod(minimum_travel) == 0.)
+        if (std::stod(minimum_travel) == 0. || retract_after_outer_wall)
             REQUIRE(outer_wipes == transitions);
         else
             REQUIRE(outer_wipes < transitions);
@@ -791,4 +796,89 @@ TEST_CASE("Inward wipe remains valid after wipe on loops moves the nozzle", "[Wi
                      Catch::Matchers::WithinAbs(trajectory_length(inward_trajectories[i]), 0.01));
     }
     REQUIRE(start_changed);
+}
+
+TEST_CASE("A wipe retracts the full length on a first layer with Hilbert curve bottom surfaces", "[Wipe][RetractionSplit][Regression]")
+{
+    DynamicPrintConfig config = wipe_config("classic", false);
+    config.set_deserialize_strict({
+        {"gcode_flavor", "marlin2"},
+        {"use_relative_e_distances", "1"},
+        {"bottom_surface_pattern", "hilbertcurve"},
+        {"retraction_minimum_travel", "0"},
+        {"retraction_length", "0.8"},
+        {"retract_before_wipe", "0%"},
+        {"retract_after_wipe", "50%"},
+        {"retraction_speed", "25.5"},
+        {"role_based_wipe_speed", "0"},
+        {"wipe_speed", "100"},
+        {"wipe_distance", "2"},
+    });
+    // Two cubes, so each layer travels between them and retracts with a wipe.
+    const std::string output = slice({make_cube(10., 10., 1.), make_cube(10., 10., 1.)}, config);
+    const auto &start_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start);
+    bool wipe_seen = false;
+    double retracted = 0.;
+    size_t wipes = 0;
+    size_t first_layer_wipes = 0;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (line.comment().find(start_tag) == 0) {
+            wipe_seen = true;
+        } else if (line.retracting(self)) {
+            retracted -= line.dist_E(self);
+        } else if (line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            if (wipe_seen) {
+                CAPTURE(self.z());
+                // The 50% left for after the wipe counts too.
+                CHECK_THAT(retracted, Catch::Matchers::WithinAbs(0.8, 0.0001));
+                ++wipes;
+                if (self.z() < 0.2 + EPSILON)
+                    ++first_layer_wipes;
+            }
+            retracted = 0.;
+            wipe_seen = false;
+        }
+    });
+    REQUIRE(first_layer_wipes > 0);
+    REQUIRE(wipes > first_layer_wipes);
+}
+
+TEST_CASE("A toolchange retracts on a first layer with Hilbert curve bottom surfaces", "[Wipe][Regression]")
+{
+    // Without a wipe or a prime tower, GCode::set_extruder() retracts for the toolchange.
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "gcode_flavor",              "marlin2" },
+        { "use_relative_e_distances",  1 },
+        { "bottom_surface_pattern",    "hilbertcurve" },
+        { "wipe",                      0 },
+        { "retraction_length",         0.8 },
+        { "retract_length_toolchange", 5 },
+        { "enable_prime_tower",        0 },
+        { "skirt_loops",               0 },
+        { "brim_type",                 "no_brim" },
+    });
+    // The second cube prints with the second filament, so the first layer changes filaments.
+    const std::string gcode = slice_with_object_overrides({ make_cube(10., 10., 1.), make_cube(10., 10., 1.) }, config,
+                                                          { {}, { { "extruder", "2" } } });
+    double retracted = 0.;
+    bool   extruded  = false;
+    bool   changed   = false;
+    GCodeReader parser;
+    parser.apply_config(config);
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view cmd = line.cmd();
+        if (extruded && cmd.size() > 1 && cmd[0] == 'T') {
+            changed = true;
+            self.quit_parsing();
+        } else if (line.retracting(self)) {
+            retracted -= line.dist_E(self);
+        } else if (line.extruding(self) && line.dist_XY(self) > EPSILON) {
+            extruded  = true;
+            retracted = 0.;
+        }
+    });
+    REQUIRE(changed);
+    CHECK_THAT(retracted, Catch::Matchers::WithinAbs(5., 1e-4));
 }

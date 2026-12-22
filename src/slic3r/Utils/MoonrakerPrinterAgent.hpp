@@ -19,7 +19,12 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; class Http; }
+namespace Slic3r {
+class AppConfig;
+class Http;
+class ICloudServiceAgent;
+class PresetBundle;
+}
 
 namespace Slic3r {
 
@@ -51,6 +56,8 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
+    // Uses the connected printer's host, scheme and port, if configured.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -86,6 +93,7 @@ protected:
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         std::string model_id;
@@ -129,6 +137,7 @@ protected:
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username, const std::string& password, bool use_ssl, const std::string& port);
+    void init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle);
     virtual bool fetch_device_info(const std::string& base_url, const std::string& api_key, MoonrakerDeviceInfo& info, std::string& error) const;
     virtual bool query_printer_status(const std::string& base_url, const std::string& api_key, nlohmann::json& status, std::string& error) const;
     virtual bool fetch_json(const std::string& base_url, const std::string& path, const std::string& api_key,
@@ -281,7 +290,7 @@ private:
     // wait on connect_cv while holding state_mutex or payload_mutex. device_info is
     // written with connect_mutex and state_mutex both held, so command snapshots
     // read it under state_mutex alone. Transport I/O stays outside all three.
-    std::mutex             connect_mutex;
+    mutable std::mutex     connect_mutex; // Also read by the const get_printer_web_url()
     std::condition_variable connect_cv;
     struct ConnectionRequest {
         std::string dev_id;

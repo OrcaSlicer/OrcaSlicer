@@ -1,4 +1,0 @@
-/* Share the generated app palette; globalapi.js selects this from the host theme. */
-@import url("../../homepage/css/dark.css");
-
-#EmptyArea img { content: url("../img/null2.png"); }

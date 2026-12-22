@@ -311,31 +311,10 @@ function CheckCssLinkExist( LinkPath )
 
 /*------Dark Mode------*/
 
-function SwitchDarkMode( DarkCssPath )
-{		
-	ExecuteDarkMode( DarkCssPath );
-    setInterval("ExecuteDarkMode('"+DarkCssPath+"')",1000);	
-}
-
-function ExecuteDarkMode( DarkCssPath )
-{
-    let nMode=0;
-	let bDarkMode=navigator.userAgent.match(  RegExp('dark','i') );	
-	if( bDarkMode!=null )
-		nMode=1;
-	
-	document.documentElement.setAttribute("data-porca-theme", nMode ? "dark" : "light");
-	let nNow=CheckCssLinkExist(DarkCssPath);
-	if( nMode==0 )
-	{
-		if(nNow>0)
-			RemoveCssLink(DarkCssPath);
-	}
-	else
-	{
-		if(nNow==0)
-			AddCssLink(DarkCssPath);
-	}	
-}
-
-SwitchDarkMode("css/dark.css");
+// SwitchDarkMode() and css/dark.css are gone. The homepage follows the app theme through
+// data-orca-theme, which WebViewHostDialog stamps and global.css styles.
+// Stamp data-porca-theme from the user agent as a fallback when data-orca-theme is absent.
+document.documentElement.setAttribute(
+	"data-porca-theme",
+	/dark/i.test(navigator.userAgent || "") ? "dark" : "light"
+);
