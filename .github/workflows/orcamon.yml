@@ -1,17 +1,22 @@
 # orcamon, OrcaSlicer's issue bot: https://github.com/OrcaSlicer/orcamon
 #
 # It holds only what must live in OrcaSlicer: the triggers, where each job runs, its permissions and the
-# secret. Everything else is the orcamon action's (OrcaSlicer/orcamon). The jobs are defined here, so
+# secrets. Everything else is the orcamon action's (OrcaSlicer/orcamon). The jobs are defined here, so
 # the runner group's lock (only this file, on main, may use the orcamon runners) stays as it is.
 #
 # To try the bot on an issue: Actions > orcamon > Run workflow, with the issue's number. "Dry run" is on
 # by default: the bot posts nothing, and the run's summary shows the comment it would post, with a link
-# to a preview of its screenshots and recording.
+# to a preview of its screenshots and recording. "Check scope with Haiku first" is on by default too:
+# an issue Haiku finds isn't an app bug gets no run; untick it to run the bot anyway.
 #
 # Repository variables:
-#   ORCAMON_DRY_RUN       every run is a dry run until this is set to false
-#   ORCAMON_OSES          the OSes that have orcamon runners: Linux, macOS, Windows (default Linux)
-#   ORCAMON_ALLOW_TRIAGE  true: the triage role may use /bot orcamon too (default: write and above)
+#   ORCAMON_DRY_RUN         every run is a dry run until this is set to false
+#   ORCAMON_OSES            the OSes that have orcamon runners: Linux, macOS, Windows (default Linux)
+#   ORCAMON_ALLOW_TRIAGE    true: the triage role may use /bot orcamon too (default: write and above)
+#
+# Repository secrets:
+#   ORCAMON_READER_APP_ID, ORCAMON_READER_APP_PRIVATE_KEY   orcamon's GitHub App, which can only read: the
+#                           bot looks things up on GitHub with its token (without them, it does without)
 name: orcamon
 
 on:
@@ -29,6 +34,10 @@ on:
         required: false
       dry_run:
         description: "Dry run: post nothing, and show the comment in the run's summary"
+        type: boolean
+        default: true
+      gate:
+        description: Check scope with Haiku first (untick to run the bot whatever Haiku says)
         type: boolean
         default: true
 
@@ -68,10 +77,26 @@ jobs:
       actions: read   # the issue's conversation, from the last run's artifact
       issues: write   # the comment, labels and reactions
     timeout-minutes: 90
+    env:
+      ORCAMON_READER_APP_ID: ${{ secrets.ORCAMON_READER_APP_ID }}
     steps:
+      # For the bot's lookups on GitHub: a token of orcamon's App, which can only read this repository's
+      # code, issues and pull requests, and expires within the hour. The App's key stays in this step.
+      # Without the secrets, or if minting fails, the bot runs without the lookups.
+      - id: reader
+        if: env.ORCAMON_READER_APP_ID != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          app-id: ${{ secrets.ORCAMON_READER_APP_ID }}
+          private-key: ${{ secrets.ORCAMON_READER_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: read
+          permission-pull-requests: read
       - uses: OrcaSlicer/orcamon@main
         with:
           job: work
           claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
+          read-token: ${{ steps.reader.outputs.token }}
           dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
           allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
