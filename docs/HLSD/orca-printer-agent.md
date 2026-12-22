@@ -1081,10 +1081,12 @@ reports: `ipcam.flip_h`, `flip_v` and `rotation` are read per printer, a full sn
 by `rotation` and then mirrors it, so a camera mounted upside down is shown upright; the embedded browser
 that draws a `http_snapshot` camera turns and mirrors its pictures the same way, applying a later
 orientation change while it plays. A printer selected through
-the Cloud shows the frames as sent, since its orientation travels in the checkpoint's `camera` object, which
-is not read ([L-SLICER-22](#l-slicer-22)). At 90 and 270 a stream's picture is upright but keeps the
-stream's landscape window, because the box the decoder fits into is the unturned frame; a snapshot picture
-is laid out turned, so it fills the view.
+the Cloud reads its orientation from the Cloud status checkpoint's `camera` object (`flip_h`, `flip_v` and
+`rotation`, read when the printer list or its status is fetched); missing fields read as their defaults and
+a rotation other than 90, 180 or 270 as 0. A checkpoint without a `camera` object clears the stored
+orientation, as does signing out. Its WebRTC frames are turned by the same view as the LAN's.
+At 90 and 270 a stream's picture is upright but keeps the stream's landscape window, because the box the
+decoder fits into is the unturned frame; a snapshot picture is laid out turned, so it fills the view.
 
 The print options show a *Print Status Snapshot* switch while status carries `ipcam.cap_pic`, and turn it
 on only after the user confirms that the pictures are uploaded to the cloud
@@ -1293,12 +1295,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | For a printer preset that does not use the Bambu device tab, the native *Device* page, the printer picker and printing through the Orca agent exist only while the preference *Use printer agents instead of print hosts* is on. It is off by default; the *Device* tab then asks for a print-host connection ([Agent registration and selection](printer-agent.md#agent-registration-and-selection)). | With default preferences the user never reaches the printer picker, so a Printer that is not already stored is neither listed nor connectable. | Nothing on the wire. Tell users to turn the preference on. |
-
-### L-SLICER-22
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| On the LAN the agent reads `ipcam.flip_h`, `flip_v` and `rotation` and the view applies them. A printer selected through the Cloud carries its orientation only in the status checkpoint's `camera` object, which is not read, so its frames play as sent. | A cloud camera mounted upside down plays upside down, while Mainsail and Fluidd show it upright. | Report the orientation in `ipcam` and in the checkpoint's `camera` object, and do not turn the frames on the Printer: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
 
 ## Limits to know
 

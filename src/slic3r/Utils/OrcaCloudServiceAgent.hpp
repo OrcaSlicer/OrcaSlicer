@@ -348,6 +348,9 @@ public:
     // holds of it; nullopt when the Cloud did not say. A printer that did not is asked about again, as its
     // OrcaSonar may have been updated since. Blocking: call from a worker thread.
     std::optional<bool> printer_serves_files(const std::string& dev_id);
+    // The camera orientation of `dev_id`'s status checkpoint, from its `camera` object (OPCP 08,
+    // Camera orientation): false when the Cloud has reported none.
+    virtual bool printer_camera_orientation(const std::string& dev_id, bool& flip_horizontal, bool& flip_vertical, int& rotation);
     int get_design_staffpick(int offset, int limit, std::function<void(std::string)> callback) override;
     int start_publish(PublishParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, std::string* out) override;
     int get_model_publish_url(std::string* url) override;
@@ -642,12 +645,19 @@ private:
 
     // Takes the capabilities of a printer from its entry in the Cloud's printer list.
     void note_printer_capabilities(const nlohmann::json& printer);
+    // Takes the camera orientation of a printer from its entry in the Cloud's printer list, or
+    // clears it when the reported status has no camera object.
+    void note_printer_camera_orientation(const nlohmann::json& printer);
     struct CloudPrinter
     {
         std::shared_ptr<CloudPrinterConnection> connection;
         bool                                    serves_files = false;
         // When serves_files was last read.
         std::optional<std::chrono::steady_clock::time_point> read_at;
+        bool                                     flip_horizontal = false;
+        bool                                     flip_vertical   = false;
+        int                                      rotation        = 0;
+        bool                                     camera_orientation_known = false;
     };
     std::map<std::string, CloudPrinter> cloud_printers; // by printer id
     std::mutex                          cloud_printers_mutex;

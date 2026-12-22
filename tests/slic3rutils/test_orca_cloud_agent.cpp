@@ -1397,6 +1397,93 @@ TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer list takes presence from t
     CHECK(by_id.count("printer-no-role") == 0);
 }
 
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation comes from its status checkpoint", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-turned", "name": "Turned", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"connection": {"state": "online"}, "camera": {"flip_h": true, "flip_v": false, "rotation": 270}}}},
+            {"id": "printer-defaults", "name": "Defaults", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"camera": {"rotation": 45}}}}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    CHECK(http_code == 200);
+
+    bool flip_horizontal = false;
+    bool flip_vertical   = true;
+    int  rotation        = 0;
+    REQUIRE(agent->printer_camera_orientation("printer-turned", flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 270);
+
+    // A missing field is its default, and a rotation other than a quarter turn is read as 0.
+    REQUIRE(agent->printer_camera_orientation("printer-defaults", flip_horizontal, flip_vertical, rotation));
+    CHECK_FALSE(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 0);
+
+    // An unknown printer has no orientation to report.
+    CHECK_FALSE(agent->printer_camera_orientation("printer-unknown", flip_horizontal, flip_vertical, rotation));
+}
+
+TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer's camera orientation clears when its checkpoint or session loses it", "[OrcaCloudServiceAgent]")
+{
+    sign_in("A");
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-1", "name": "P", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"camera": {"flip_h": true, "flip_v": true, "rotation": 90}}}}
+        ]
+    })");
+
+    unsigned int http_code = 0;
+    std::string  body;
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+    int  rotation        = 0;
+    REQUIRE(agent->printer_camera_orientation("printer-1", flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK(flip_vertical);
+    CHECK(rotation == 90);
+
+    // A later checkpoint with no camera object clears the stored orientation.
+    server.set_reply("200 OK", R"({
+        "data": [
+            {"id": "printer-1", "name": "P", "access_role": "owner",
+             "relay": {"connector_online": true},
+             "status_snapshot": {"status": {"connection": {"state": "online"}}}}
+        ]
+    })");
+    REQUIRE(agent->get_user_print_info(&http_code, &body) == BAMBU_NETWORK_SUCCESS);
+    CHECK_FALSE(agent->printer_camera_orientation("printer-1", flip_horizontal, flip_vertical, rotation));
+
+    // The printer's own status endpoint also fills the orientation.
+    server.set_reply("200 OK", R"({
+        "id": "printer-2", "access_role": "owner",
+        "connectors": [{"revoked_time": null, "capabilities": {"webrtc_files": true}}],
+        "status_snapshot": {"status": {"camera": {"flip_h": false, "flip_v": true, "rotation": 180}}}
+    })");
+    REQUIRE(agent->printer_serves_files("printer-2") == true);
+    REQUIRE(agent->printer_camera_orientation("printer-2", flip_horizontal, flip_vertical, rotation));
+    CHECK_FALSE(flip_horizontal);
+    CHECK(flip_vertical);
+    CHECK(rotation == 180);
+
+    // Signing out forgets the orientation with the account's printer state.
+    agent->clear_session();
+    CHECK_FALSE(agent->printer_camera_orientation("printer-2", flip_horizontal, flip_vertical, rotation));
+}
+
 TEST_CASE_METHOD(HealthCheckFixture, "A cloud printer is recognized by its model id and never by its model's name", "[OrcaCloudServiceAgent]")
 {
     sign_in("A");

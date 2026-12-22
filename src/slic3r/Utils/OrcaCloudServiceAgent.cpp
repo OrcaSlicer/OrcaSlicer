@@ -2801,6 +2801,7 @@ void OrcaCloudServiceAgent::clear_session(bool all_backends)
             if (printer.connection)
                 printer.connection->close();
             printer.read_at.reset();
+            printer.camera_orientation_known = false;
         }
     }
     clear_user_secret(all_backends);
@@ -3488,6 +3489,7 @@ int OrcaCloudServiceAgent::get_user_print_info(unsigned int* http_code, std::str
                 continue;
 
             note_printer_capabilities(printer);
+            note_printer_camera_orientation(printer);
             device["dev_id"]   = printer.value("id", "");
             device["dev_name"] = printer.value("name", "");
             // The device list calls this field a name, but it holds the model id.
@@ -3647,6 +3649,78 @@ void OrcaCloudServiceAgent::note_printer_capabilities(const nlohmann::json& prin
         known.connection->set_serves_files(serves_files);
 }
 
+void OrcaCloudServiceAgent::note_printer_camera_orientation(const nlohmann::json& printer)
+{
+    if (!printer.is_object())
+        return;
+    const std::string dev_id = get_json_string_field(printer, "id");
+    if (dev_id.empty())
+        return;
+
+    bool status_present = false;
+    const auto find_camera = [](const nlohmann::json& object) -> const nlohmann::json* {
+        if (!object.is_object())
+            return nullptr;
+        const auto camera_it = object.find("camera");
+        return camera_it != object.end() && camera_it->is_object() ? &*camera_it : nullptr;
+    };
+    const nlohmann::json* camera = nullptr;
+    if (const auto snapshot_it = printer.find("status_snapshot"); snapshot_it != printer.end() && snapshot_it->is_object()) {
+        const auto status_it = snapshot_it->find("status");
+        if (status_it != snapshot_it->end() && status_it->is_object()) {
+            status_present = true;
+            camera          = find_camera(*status_it);
+        }
+    }
+    if (!status_present) {
+        if (const auto status_it = printer.find("status"); status_it != printer.end() && status_it->is_object()) {
+            status_present = true;
+            camera          = find_camera(*status_it);
+        }
+    }
+    if (!status_present)
+        camera = find_camera(printer);
+    if (!status_present && !camera)
+        return;
+
+    bool flip_horizontal = false;
+    bool flip_vertical   = false;
+    int  rotation        = 0;
+    if (camera) {
+        if (const auto it = camera->find("flip_h"); it != camera->end() && it->is_boolean())
+            flip_horizontal = it->get<bool>();
+        if (const auto it = camera->find("flip_v"); it != camera->end() && it->is_boolean())
+            flip_vertical = it->get<bool>();
+        if (const auto it = camera->find("rotation"); it != camera->end() && it->is_number_integer())
+            rotation = it->get<int>();
+        if (rotation != 90 && rotation != 180 && rotation != 270)
+            rotation = 0;
+    }
+
+    std::lock_guard<std::mutex> lock(cloud_printers_mutex);
+    CloudPrinter&                known = cloud_printers[dev_id];
+    known.camera_orientation_known     = camera != nullptr;
+    if (camera) {
+        known.flip_horizontal = flip_horizontal;
+        known.flip_vertical   = flip_vertical;
+        known.rotation        = rotation;
+    }
+}
+
+bool OrcaCloudServiceAgent::printer_camera_orientation(const std::string& dev_id, bool& flip_horizontal, bool& flip_vertical, int& rotation)
+{
+    if (dev_id.empty())
+        return false;
+    std::lock_guard<std::mutex> lock(cloud_printers_mutex);
+    const auto                   it = cloud_printers.find(dev_id);
+    if (it == cloud_printers.end() || !it->second.camera_orientation_known)
+        return false;
+    flip_horizontal = it->second.flip_horizontal;
+    flip_vertical   = it->second.flip_vertical;
+    rotation         = it->second.rotation;
+    return true;
+}
+
 std::optional<bool> OrcaCloudServiceAgent::printer_serves_files(const std::string& dev_id)
 {
     const auto known = [&]() -> std::optional<bool> {
@@ -3670,6 +3744,7 @@ std::optional<bool> OrcaCloudServiceAgent::printer_serves_files(const std::strin
         return std::nullopt;
     }
     note_printer_capabilities(printer);
+    note_printer_camera_orientation(printer);
     return known();
 }
 

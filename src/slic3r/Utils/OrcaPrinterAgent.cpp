@@ -4084,13 +4084,25 @@ std::string OrcaPrinterAgent::get_camera_url() const
 
 bool OrcaPrinterAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const
 {
-    std::lock_guard<std::mutex> lock(state_mutex);
-    if (m_current_connection != LAN || !m_camera_orientation_known)
-        return false;
-    flip_horizontal = m_camera_flip_horizontal;
-    flip_vertical   = m_camera_flip_vertical;
-    rotation        = m_camera_rotation;
-    return true;
+    std::shared_ptr<ICloudServiceAgent> cloud_agent;
+    std::string                          cloud_dev_id;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        if (m_current_connection == LAN) {
+            if (!m_camera_orientation_known)
+                return false;
+            flip_horizontal = m_camera_flip_horizontal;
+            flip_vertical   = m_camera_flip_vertical;
+            rotation        = m_camera_rotation;
+            return true;
+        }
+        if (m_current_connection != CLOUD)
+            return false;
+        cloud_agent  = m_cloud_agent;
+        cloud_dev_id = selected_machine;
+    }
+    auto* cloud = dynamic_cast<OrcaCloudServiceAgent*>(cloud_agent.get());
+    return cloud && cloud->printer_camera_orientation(cloud_dev_id, flip_horizontal, flip_vertical, rotation);
 }
 
 } // namespace Slic3r
