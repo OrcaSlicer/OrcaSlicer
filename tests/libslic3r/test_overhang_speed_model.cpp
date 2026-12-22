@@ -292,6 +292,9 @@ TEST_CASE("Slicing stops at an overhang speed curve that does not read, naming t
         {"10,50%;90,40%", "Table row 3: The last overhang must be 100%. [90,40%]"},
         {"10,50%; abc ", "Table row 3: Each point must be an overhang and a speed separated by a comma. [abc]"},
         {"10,50%;100,40", "Table row 3: All speeds must be in % or all in mm/s. [100,40]"},
+        // A saved point at 0% is that first row.
+        {"0,50;100,40", "Table row 1: The first point is the wall speed at 0% overhang and cannot be changed. [0,50]"},
+        {"0,50;100,x", "Table row 2: Enter a finite number in each cell. [100,x]"},
     }));
     INFO(value);
     OverhangSpeedCurves curves;
@@ -342,6 +345,7 @@ TEST_CASE("An overhang speed model rewrites a saved value that slicing rejects b
     const auto [value, expected] = GENERATE(table<std::string, std::string>({
         {"10,50;100,25%", "10,50;100,25"},  // a point in the other unit
         {"10,50,7;100,25", "10,50;100,25"}, // a third field
+        {"0,50;10,40;100,25", "10,40;100,25"}, // the point at 0%
     }));
     INFO(value);
     const OverhangSpeedModel model(value, 200.);
@@ -457,6 +461,65 @@ TEST_CASE("Overhang speed model rows convert between percent and mm/s through th
     CHECK(model.value() == "10,90%;100,12.5%");
 }
 
+TEST_CASE("Switching the unit of an overhang speed model there and back keeps its points", "[OverhangSpeedModel]")
+{
+    // Rounded to two decimals in the other unit, these speeds would come back as others, such as 50 as 50.01.
+    const auto [value, wall_speed] = GENERATE(table<std::string, double>({
+        {"10,50;50,100.01;100,25", 300.},
+        {"10,50.01%;50,33.33%;100,12.34%", 20.},
+    }));
+    INFO(value);
+    OverhangSpeedModel model(value, wall_speed);
+    const OverhangSpeedUnit unit = model.unit();
+    const OverhangSpeedUnit other = unit == OverhangSpeedUnit::Percent ? OverhangSpeedUnit::MillimetersPerSecond :
+                                                                         OverhangSpeedUnit::Percent;
+    const Rows before = model.rows();
+    Rows rows = before;
+    REQUIRE(model.convert_rows(rows, other));
+    model.accept_rows(rows);
+    SECTION("unchanged") {
+        const Rows converted = rows;
+        REQUIRE(model.convert_rows(rows, unit));
+        CHECK(rows == before);
+        model.accept_rows(rows);
+        CHECK_FALSE(model.is_modified());
+        CHECK(model.value() == value);
+        REQUIRE(model.convert_rows(rows, other));
+        CHECK(rows == converted);
+    }
+    SECTION("a changed point converts, the others keep their speeds") {
+        rows[2].second = "15";
+        REQUIRE(model.convert_rows(rows, unit));
+        REQUIRE(rows.size() == before.size());
+        CHECK(rows[1] == before[1]);
+        CHECK(rows[2].second == (unit == OverhangSpeedUnit::Percent ? "75" : "45"));
+        CHECK(rows[3] == before[3]);
+    }
+}
+
+TEST_CASE("Switching the unit there and back keeps the speed of an overhang typed with a decimal comma",
+          "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,50;100,25", 300.);
+    Rows rows{{"0", "300"}, {" 12,5", "100.01"}, {"100", "25"}};
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::Percent));
+    // Accepted rows have a decimal point.
+    model.accept_rows(rows);
+    rows = model.rows();
+    REQUIRE(rows[1].first == "12.5");
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(rows[1].second == "100.01");
+}
+
+TEST_CASE("Switching the unit converts the first row of an overhang speed table without the point at 0 percent",
+          "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,90%;100,50%", 200.);
+    Rows rows{{"10", "90"}, {"100", "50"}};
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(rows == Rows{{"10", "180"}, {"100", "100"}});
+}
+
 TEST_CASE("The point at 0 percent stays the wall speed when rows convert at a wall speed with more decimals",
           "[OverhangSpeedModel]")
 {
@@ -514,6 +577,100 @@ TEST_CASE("Overhang speed model defaults and seeds are valid curves in the model
         int row = -2;
         CHECK(validate(*model, model->default_rows(), row) == nullptr);
         CHECK(validate(*model, model->seed_rows(), row) == nullptr);
+    }
+}
+
+TEST_CASE("An empty overhang speed model takes the unit of its defaults", "[OverhangSpeedModel]")
+{
+    // So that resetting it saves the defaults as they are. With no known wall speed they start flat.
+    const auto [defaults, wall_speed, start] = GENERATE(table<std::string, double, std::string>({
+        {"10,90;100,50", 200., "200"},
+        {"10,90;100,50", 0., "90"},
+        {"10,90%;100,50%", 200., "100"},
+    }));
+    INFO(defaults << " at " << wall_speed);
+    OverhangSpeedModel model("", wall_speed, defaults);
+    CHECK_FALSE(model.is_modified());
+    CHECK(model.value().empty());
+    const Rows rows = model.default_rows();
+    REQUIRE(rows.size() == 3);
+    CHECK(rows.front() == CurveModel::Row{"0", start});
+    int row = -2;
+    CHECK(validate(model, rows, row) == nullptr);
+    model.accept_rows(rows);
+    CHECK(model.value() == defaults);
+}
+
+TEST_CASE("The saved text of an overhang speed model pastes into its table", "[OverhangSpeedModel]")
+{
+    // The saved text leaves out the point at 0%. Speeds without % are in the unit of the table.
+    const auto [value, wall_speed, text, expected] = GENERATE(table<std::string, double, std::string, Rows>({
+        {"", 200., "10,90%;100,50%", {{"0", "100"}, {"10", "90"}, {"100", "50"}}},
+        {"", 200., "10,90;100,50", {{"0", "100"}, {"10", "90"}, {"100", "50"}}},
+        {"", 200., "0,100;10,90;100,50", {{"0", "100"}, {"10", "90"}, {"100", "50"}}},
+        {"", 200., "100,50 %", {{"0", "100"}, {"100", "50"}}},
+        {"50,9;100,5", 200., "10,180;\n100,100;\n", {{"0", "200"}, {"10", "180"}, {"100", "100"}}},
+        {"50,9;100,5", 200., "overhang,speed\n10,180\n100,100\n", {{"0", "200"}, {"10", "180"}, {"100", "100"}}},
+        {"50,9;100,5", 200., "0,100%;10,90%;100,50%", {{"0", "200"}, {"10", "180"}, {"100", "100"}}},
+        {"50,9;100,5", 0., "10,180;100,100", {{"0", "9"}, {"10", "180"}, {"100", "100"}}},
+    }));
+    INFO(text);
+    const OverhangSpeedModel model(value, wall_speed);
+    Rows rows;
+    int line = -1;
+    const char* error = model.read_csv(text, rows, line);
+    INFO((error == nullptr ? "" : error));
+    REQUIRE(error == nullptr);
+    CHECK(rows == expected);
+}
+
+TEST_CASE("A text that does not paste into an overhang speed table names its line", "[OverhangSpeedModel]")
+{
+    const auto [wall_speed, text, message, expected_line] =
+        GENERATE(table<double, std::string, std::string, int>({
+            {200., "10,180\n5,100\n100,50", "Overhangs must strictly increase.", 2},
+            {200., "0,150\n100,50", "The first point is the wall speed at 0% overhang and cannot be changed.", 1},
+            {200., "10,180\n90,50", "The last overhang must be 100%.", 2},
+            {0., "10,180\n100,50%", "Enter a finite number in each cell.", 2},
+        }));
+    INFO(text);
+    const OverhangSpeedModel model("50,9;100,5", wall_speed);
+    Rows rows;
+    int line = -1;
+    const char* error = model.read_csv(text, rows, line);
+    REQUIRE(error != nullptr);
+    CHECK(std::string(error) == message);
+    CHECK(line == expected_line);
+    CHECK(rows.empty());
+}
+
+TEST_CASE("The overhang speed model's flag fills an empty model and empties one it filled", "[OverhangSpeedModel]")
+{
+    const std::string ranges = "10,90;100,50", own = "10,80;100,40";
+    std::string start;
+    SECTION("off again before a save empties the model") {
+        CHECK(overhang_speed_model_for_flag("", true, ranges, start, "") == ranges);
+        CHECK(start == ranges);
+        // The five speeds changed meanwhile.
+        CHECK(overhang_speed_model_for_flag(ranges, false, own, start, "").empty());
+        CHECK(start.empty());
+    }
+    SECTION("off keeps a model saved while the flag was on") {
+        REQUIRE(overhang_speed_model_for_flag("", true, ranges, start, "") == ranges);
+        CHECK(overhang_speed_model_for_flag(ranges, false, ranges, start, ranges) == ranges);
+        CHECK(start.empty());
+    }
+    SECTION("off empties the filled curve where another one is saved") {
+        REQUIRE(overhang_speed_model_for_flag("", true, ranges, start, own) == ranges);
+        CHECK(overhang_speed_model_for_flag(ranges, false, ranges, start, own).empty());
+    }
+    SECTION("off empties the curve of the five speeds an undo brought back") {
+        CHECK(overhang_speed_model_for_flag(ranges, false, ranges, start, "").empty());
+    }
+    SECTION("a model of its own stays") {
+        CHECK(overhang_speed_model_for_flag(own, true, ranges, start, "") == own);
+        CHECK(start.empty());
+        CHECK(overhang_speed_model_for_flag(own, false, ranges, start, "") == own);
     }
 }
 

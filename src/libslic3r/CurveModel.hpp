@@ -100,6 +100,11 @@ public:
     virtual const char* empty_message() const { return nullptr; }
     virtual const char* validate_view(const CurveView& view) const;
 
+protected:
+    // Completes the points read_csv() read, at least one, before it validates them. A model may rewrite their texts
+    // and add points in front.
+    virtual void complete_points(Rows&) const {}
+
 private:
     bool insert_beside_point(Rows& rows, int& row) const;
 
