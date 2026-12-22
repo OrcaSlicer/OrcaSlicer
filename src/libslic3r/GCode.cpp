@@ -490,10 +490,17 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             coordf_t current_z        = gcodegen.layer() ? gcodegen.layer()->print_z : gcodegen.writer().get_position().z();
             const auto& tool_ordering = gcodegen.m_print->tool_ordering();
             const auto& cfg           = gcodegen.config();
-            const int heater          = imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(extruder_id));
+            // Filaments that one toolhead changes between share its heater.
+            const bool              per_toolhead = gcodegen.m_print->flushes_per_toolhead();
+            const std::vector<int> &filament_map = cfg.filament_map.values;
+            auto heater_of = [&](unsigned int filament_id) {
+                return per_toolhead && filament_id < filament_map.size() ? filament_map[filament_id] - 1 :
+                                                                           imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(filament_id));
+            };
+            const int heater          = heater_of(extruder_id);
             is_last_use               = tool_ordering.is_last_extrusion_layer(current_z, extruder_id);
             for (unsigned int f : tool_ordering.all_extruders())
-                if (is_last_use && imex_physical_heater_for(cfg.is_imex.value, cfg.physical_extruder_map, int(f)) == heater)
+                if (is_last_use && heater_of(f) == heater)
                     is_last_use = tool_ordering.is_last_extrusion_layer(current_z, f);
         }
 
@@ -1101,7 +1108,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Logical nozzle grouping for this print (null on paths that don't populate it).
         auto group_result = gcodegen.m_print->get_layered_nozzle_group_result();
 
-        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() && (gcodegen.config().nozzle_diameter.size() > 1);
+        // nozzle_diameter has one entry per toolhead. A hotend rack changes nozzles on one toolhead, so it counts too.
+        bool is_nozzle_change = !tcr.nozzle_change_result.gcode.empty() &&
+                                (gcodegen.config().nozzle_diameter.size() > 1 || gcodegen.config().handle_hotend_as_extruder.value);
 
         std::string gcode;
 
@@ -1200,8 +1209,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         const LiftType auto_lift_type = lift_type_in_place(
             ZHopType(gcodegen.config().z_hop_types.get_at(gcodegen.get_filament_config_index((int)gcodegen.writer().filament()->id()))));
 
-        // BBS: should be placed before toolchange parsing
-        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && !is_nozzle_change, false, auto_lift_type, true);
+        // BBS: should be placed before toolchange parsing. A nozzle change rams and retracts on its own, so the
+        // model retract stays short, unless the change only cools (idle travel) or switches the heater off: then
+        // the filament stays retracted through it.
+        const bool nc_cools_only = tcr.nozzle_change_result.zero_flush_idle_cooling || tcr.nozzle_change_result.heater_off_only;
+        std::string toolchange_retract_str = gcodegen.retract(tcr.is_tool_change && (!is_nozzle_change || nc_cools_only), false, auto_lift_type, true);
         check_add_eol(toolchange_retract_str);
 
         //BBS: if needed, write the gcode_label_objects_end then priming tower, if the retract, didn't did it.
@@ -1218,6 +1230,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // add nozzle change gcode into change filament gcode
         std::string nozzle_change_gcode_trans;
         if (is_nozzle_change) {
+            // Idle travel cooling and heater-off changes run with the part fan at full speed.
+            if (nc_cools_only)
+                nozzle_change_gcode_trans += "M106 S255\n";
+            // A heater-off change has no moves of its own.
+            if (!tcr.nozzle_change_result.heater_off_only) {
             // move to start_pos before nozzle change
             // Orca: travel_to() lifts to the object layer height to clear the print. That lift is
             // needed when arriving from the model, but is a wasted full-height Z bounce when the
@@ -1236,13 +1253,19 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 check_add_eol(nc_z_descend);
                 nozzle_change_gcode_trans += nc_z_descend;
             }
-            nozzle_change_gcode_trans += gcodegen.unretract();
+            // Idle travel cooling extrudes nothing, so the filament stays retracted.
+            if (!tcr.nozzle_change_result.zero_flush_idle_cooling)
+                nozzle_change_gcode_trans += gcodegen.unretract();
+            }
             nozzle_change_gcode_trans += transform_gcode(tcr.nozzle_change_result.gcode, tcr.nozzle_change_result.start_pos, wipe_tower_offset, wipe_tower_rotation);
+            if (!tcr.nozzle_change_result.heater_off_only) {
             gcodegen.set_last_pos(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(tcr.nozzle_change_result.end_pos) + plate_origin_2d));
             gcodegen.m_wipe.reset_path();
             for (const Vec2f& wipe_pt : tcr.nozzle_change_result.wipe_path)
                 gcodegen.m_wipe.path.points.emplace_back(wipe_tower_point_to_object_point(gcodegen, transform_wt_pt(wipe_pt) + plate_origin_2d));
-            nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false, auto_lift_type, true);
+            if (!tcr.nozzle_change_result.zero_flush_idle_cooling)
+                nozzle_change_gcode_trans += gcodegen.retract(tcr.is_tool_change, false, auto_lift_type, true);
+            }
             end_filament_gcode_str = nozzle_change_gcode_trans + end_filament_gcode_str;
         }
 
@@ -1573,8 +1596,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             extra_unretract = gcodegen.m_config.filament_tower_interface_pre_extrusion_length.get_at(tcr.new_tool);
         else if (is_petg_pre_extrusion)
             extra_unretract = 2.f;
-        std::string toolchange_unretract_str = (extra_unretract > 0.f) ? gcodegen.unretract(extra_unretract) : gcodegen.unretract();
-        check_add_eol(toolchange_unretract_str);
+        // With the prime tower's diagonal side scrape the E deretract has to wait until after the scrape, while
+        // the Z unlift still comes first, so the scrape starts at the layer Z with the filament retracted.
+        std::string toolchange_unretract_str, side_scrape_unlift_str, side_scrape_deretract_str;
+        if (tcr.side_scrape) {
+            side_scrape_unlift_str    = gcodegen.writer().unlift();
+            side_scrape_deretract_str = gcodegen.unretract(extra_unretract, /*include_unlift=*/false);
+        } else {
+            toolchange_unretract_str = (extra_unretract > 0.f) ? gcodegen.unretract(extra_unretract) : gcodegen.unretract();
+            check_add_eol(toolchange_unretract_str);
+        }
 
         gcodegen.placeholder_parser().set("current_extruder", new_filament_id);
         gcodegen.placeholder_parser().set("current_filament_id", new_filament_id);
@@ -1613,7 +1644,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
             check_add_eol(start_filament_gcode_str);
         }
 
-        start_filament_gcode_str = start_filament_gcode_str + wipe_next_start_point_str + toolchange_unretract_str;
+        // With the side scrape, filament_start only carries the Z unlift; the E deretract comes through the
+        // [wipe_tower_deretract_gcode] placeholder after the scrape.
+        start_filament_gcode_str = start_filament_gcode_str + wipe_next_start_point_str +
+                                   (tcr.side_scrape ? side_scrape_unlift_str : toolchange_unretract_str);
 
         // Orca: the custom change_filament_gcode lifts to the object layer height and the unretract
         // de-hops back to it, so every tower extrusion emitted after it (purge moves, and the wall
@@ -1630,6 +1664,23 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
         config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
         config.set_key_value("filament_start_gcode", new ConfigOptionString(start_filament_gcode_str));
+        config.set_key_value("wipe_tower_deretract_gcode", new ConfigOptionString(tcr.side_scrape ? side_scrape_deretract_str : std::string()));
+        // The two side scrape Z placeholders. The tower computed the scrape against the Z it planned this layer
+        // at, which wipe_tower_no_sparse_layers replaces by a compacted, lower Z.
+        double scrape_z_top = tcr.print_z;
+        double scrape_z_low = tcr.side_scrape_z_low;
+        if (tcr.side_scrape) {
+            if (m_sparse_layers_skipped && m_layer_idx >= 0 && size_t(m_layer_idx) < m_compacted_tower_z.size()) {
+                // Compacted tower: descend the requested depth below the printed tower top, but stay above the
+                // brim chamfer flare at the tower base.
+                scrape_z_top = m_compacted_tower_z[m_layer_idx];
+                scrape_z_low = std::max(scrape_z_top - double(tcr.side_scrape_depth),
+                                        compacted_tower_base_z() + double(tcr.side_scrape_min_height_above_base));
+            }
+            scrape_z_low = std::min(scrape_z_low, scrape_z_top);
+        }
+        config.set_key_value("wipe_tower_scrape_z_top", new ConfigOptionString(float_to_string_decimal_point(scrape_z_top, 3)));
+        config.set_key_value("wipe_tower_scrape_z_low", new ConfigOptionString(float_to_string_decimal_point(scrape_z_low, 3)));
         std::string tcr_gcode, tcr_escaped_gcode = gcodegen.placeholder_parser_process("tcr_rotated_gcode", tcr_rotated_gcode, new_filament_id, &config);
         unescape_string_cstyle(tcr_escaped_gcode, tcr_gcode);
         gcode += tcr_gcode;
@@ -1664,6 +1715,16 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (position_before_toolchange)
             gcodegen.synchronize_toolchange_position(*position_before_toolchange, gcode);
         return gcode;
+    }
+
+    double WipeTowerIntegration::compacted_tower_base_z() const
+    {
+        // compute_compacted_wipe_tower_z() holds the tower's base z (z_offset) until the first layer that really
+        // prints a tower, so the first larger entry is that layer's print z.
+        for (float z : m_compacted_tower_z)
+            if (z > m_compacted_tower_base_z + float(EPSILON))
+                return z;
+        return m_compacted_tower_base_z;
     }
 
     std::string WipeTowerIntegration::append_tcr2(GCode                             &gcodegen,
@@ -1761,6 +1822,19 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 gcode += gcodegen.writer().unretract();
         }
 
+        // Orca: retract and lift for the tower's travel between its tool change and the layer finish like for
+        // any travel, with the filament that crosses and at the tower Z, but without a wipe: the wipe path is on
+        // the object. A change without ramming that follows retracts that filament further, so it stays retracted.
+        std::string crossing_retraction;
+        std::string crossing_deretraction;
+        const auto retract_for_crossing = [&gcodegen, &crossing_retraction, &crossing_deretraction](bool deretract) {
+            gcodegen.m_wipe.reset_path();
+            crossing_retraction   = gcodegen.retract(false, false, LiftType::NormalLift, true);
+            crossing_deretraction = deretract ? gcodegen.unretract() : gcodegen.writer().unlift();
+        };
+        if (tcr.crossing_needs_retraction && tcr.is_finish_first)
+            retract_for_crossing(is_ramming || !needs_toolchange);
+
         std::string toolchange_gcode_str;
         std::string deretraction_str;
         std::string restore_layer_z_str;
@@ -1824,6 +1898,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 deretraction_str += gcodegen.unretract();
             }
         }
+        if (tcr.crossing_needs_retraction && !tcr.is_finish_first)
+            retract_for_crossing(true);
 
         if (toolchange_temp_override > 0) {
             // new_extruder_id is the incoming filament id; resolve its per-variant config column.
@@ -1947,6 +2023,8 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         config.set_key_value("change_filament_gcode", new ConfigOptionString(toolchange_gcode_str));
         config.set_key_value("deretraction_from_wipe_tower_generator", new ConfigOptionString(deretraction_str));
         config.set_key_value("restore_layer_z_before_toolchange", new ConfigOptionString(restore_layer_z_str));
+        config.set_key_value("wipe_tower_crossing_retraction", new ConfigOptionString(crossing_retraction));
+        config.set_key_value("wipe_tower_crossing_deretraction", new ConfigOptionString(crossing_deretraction));
         config.set_key_value("layer_num", new ConfigOptionInt(gcodegen.m_layer_index));
         config.set_key_value("layer_z", new ConfigOptionFloat(tcr.print_z));
         config.set_key_value("toolchange_z", new ConfigOptionFloat(z));
@@ -2116,6 +2194,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
                 }
             }
         } else {
+            // A layer the tower dropped (see is_empty_wipe_tower_gcode()) has nothing to emit.
+            if (m_tool_changes[m_layer_idx].empty())
+                return gcode;
             // Calculate where the wipe tower layer will be printed. -1 means that print z will not change,
             // resulting in a wipe tower with sparse layers.
             double wipe_tower_z  = -1;
@@ -2149,6 +2230,10 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
     {
         assert(m_layer_idx >= 0);
         if (m_layer_idx >= (int) m_tool_changes.size())
+            return true;
+        // Mixed nozzle sizes: the tower drops layers whose filler nozzle cannot lay down the base layer height
+        // (WipeTower::plan_tower_ladder()). Such a layer carries no result, and its tool changes go without it.
+        if (m_tool_changes[m_layer_idx].empty())
             return true;
 
         bool   ignore_sparse = wipe_tower_layer_is_combined_away(m_tool_changes[m_layer_idx]);
@@ -3791,6 +3876,10 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
     this->placeholder_parser().set("initial_filament_id", (int) initial_extruder_id);
     this->placeholder_parser().set("initial_no_support_filament_id", (int) initial_non_support_extruder_id);
     this->placeholder_parser().set("initial_nozzle_id", first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_extruder_id, extruder_id));
+    // Rack nozzle the first non-support filament starts on (H3C start G-code reads its diameter).
+    this->placeholder_parser().set("initial_no_support_nozzle_id",
+        first_nozzle_id_for_gcode_placeholder(group_result, (int) initial_non_support_extruder_id,
+                                              (int) get_extruder_id(initial_non_support_extruder_id)));
     this->placeholder_parser().set("nozzle_diameter_at_nozzle_id", new ConfigOptionFloats(get_nozzle_diameters_by_nozzle_id(group_result.get())));
     this->placeholder_parser().set("nozzle_volume_types", new ConfigOptionStrings(get_nozzle_volume_types_by_nozzle_id(group_result.get())));
     //Orca: set the key for compatibilty, scalar values for the initial extruder (variant-aware)
@@ -5930,6 +6019,11 @@ namespace Skirt {
 
 } // namespace Skirt
 
+static bool labels_objects_with_m486(GCodeFlavor flavor)
+{
+    return flavor == gcfMarlinLegacy || flavor == gcfMarlinFirmware || flavor == gcfRepRapFirmware;
+}
+
 // Orca: Klipper can't parse object names with spaces and other spetical characters
 std::string sanitize_instance_name(const std::string& name) {
     // Replace sequences of non-word characters with an underscore
@@ -5946,7 +6040,7 @@ std::string sanitize_instance_name(const std::string& name) {
     return result;
 }
 
-inline std::string get_instance_name(const PrintObject *object, size_t inst_id) {
+std::string get_instance_name(const PrintObject *object, size_t inst_id) {
     auto obj_name = sanitize_instance_name(object->model_object()->name);
     auto name = obj_name + "_id_" + std::to_string(object->get_id()) + "_copy_" + std::to_string(inst_id);
     return sanitize_instance_name(name);
@@ -7777,7 +7871,7 @@ LayerResult GCode::process_layer(
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
                         }
-                        else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        else if (labels_objects_with_m486(gflavor)) {
                             std::string str = std::string("M486 S") + std::to_string(inst.unique_id) + "\n";
                             m_writer.set_object_start_str(str);
                         }
@@ -7894,6 +7988,8 @@ LayerResult GCode::process_layer(
                         return false;
                     };
                     {
+                        // Orca: first the waves, which the walls around them hold on to.
+                        gcode += this->extrude_infill(print, by_region_specific, false, true);
                         // Print perimeters of regions that has is_infill_first == false
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional && printer_structure == PrinterStructure::psI3
@@ -7934,7 +8030,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -8009,7 +8105,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_start_str(std::string("EXCLUDE_OBJECT_START NAME=") +
                                                           instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_start_str(std::string("M486 S") + std::to_string(inst.unique_id) + "\n");
                         }
                     }
@@ -8196,6 +8292,7 @@ LayerResult GCode::process_layer(
                         // Orca resolves infill-first per region inside extrude_perimeters()
                         // (unlike BBS, which branches on a single global flag), so mirror the
                         // main instance loop's ordering exactly.
+                        gcode += this->extrude_infill(print, by_region_specific, false, true);
                         gcode += this->extrude_perimeters(print, by_region_specific, first_layer, false);
                         if (!has_wipe_tower && need_insert_timelapse_gcode_for_traditional
                             && printer_structure == PrinterStructure::psI3
@@ -8238,7 +8335,7 @@ LayerResult GCode::process_layer(
                         if (gflavor == gcfKlipper) {
                             m_writer.set_object_end_str(std::string("EXCLUDE_OBJECT_END NAME=") +
                                                         instance_name(inst) + "\n");
-                        } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                        } else if (labels_objects_with_m486(gflavor)) {
                             m_writer.set_object_end_str(std::string("M486 S-1\n"));
                         }
                     }
@@ -9088,9 +9185,8 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.perimeters.empty()) {
             m_config.apply(print.get_print_region(&region - &by_region.front()).config());
-            // BBS: for first layer, we always print wall firstly to get better bed adhesive force
-            // This behaviour is same with cura
-            const bool should_print = is_first_layer ? !is_infill_first
+            // BBS: walls first on the first layer for bed adhesion, unless the user asks otherwise
+            const bool should_print = is_first_layer && !m_config.first_layer_infill_first ? !is_infill_first
                 : (m_config.is_infill_first == is_infill_first);
             if (!should_print) continue;
 
@@ -9147,18 +9243,25 @@ std::string GCode::extrude_perimeters(const Print &print, const std::vector<Obje
 }
 
 // Chain the paths hierarchically by a greedy algorithm to minimize a travel distance.
-std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing)
+// Orca: waves selects the fills to print before the walls, which are left out otherwise.
+std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectByExtruder::Island::Region> &by_region, bool ironing, bool waves)
 {
     std::string                                   gcode;
     std::vector<const ExtrusionEntity*>           extrusions;
     std::vector<std::unique_ptr<ExtrusionEntity>> reversed;
     const char*                                   extrusion_name = ironing ? "ironing" : "infill";
+    // Orca: waves print at a share of the external bridge speed, also with volumetric speeds.
+    auto wave_speed = [this](const ExtrusionEntity &entity) {
+        const ExtrusionPath *path = dynamic_cast<const ExtrusionPath*>(&entity);
+        return path == nullptr ? -1. : NOZZLE_CONFIG(wave_bridge_speed).get_abs_value(FEATURE_SPEED(bridge, this->extrusion_mm3_per_mm(*path, false)));
+    };
     for (const ObjectByExtruder::Island::Region &region : by_region)
         if (! region.infills.empty()) {
             extrusions.clear();
             extrusions.reserve(region.infills.size());
             for (const ExtrusionEntity *ee : region.infills)
-                if ((ee->role() == erIroning) == ironing)
+                if ((ee->role() == erIroning) == ironing &&
+                    (ee->is_collection() && static_cast<const ExtrusionEntityCollection*>(ee)->print_before_walls) == waves)
                     extrusions.emplace_back(ee);
             if (! extrusions.empty()) {
                 m_config.apply(print.get_print_region(&region - &by_region.front()).config());
@@ -9174,8 +9277,13 @@ std::string GCode::extrude_infill(const Print &print, const std::vector<ObjectBy
                         ExtrusionEntityCollection chained = own_copy ? std::move(static_cast<ExtrusionEntityCollection&>(*own_copy)) : ExtrusionEntityCollection(*eec);
                         if (!chained.no_sort)
                             chain_and_reorder_extrusion_entities(chained.entities, m_last_pos.to_point());
-                        for (ExtrusionEntity *ee : chained.entities)
-                            gcode += this->extrude_entity(*ee, extrusion_name);
+                        for (ExtrusionEntity *ee : chained.entities) {
+                            gcode += this->extrude_entity(*ee, extrusion_name, waves ? wave_speed(*ee) : -1.);
+                            // Orca: a wipe would drag the nozzle back along a soft line that hangs in the air, after each line of a
+                            // bridge printed in a fixed order.
+                            if (ee->role() == erBridgeInfill && ! ee->can_reverse())
+                                m_wipe.reset_path();
+                        }
                     } else
                         gcode += this->extrude_entity(*fill, extrusion_name);
                 }
@@ -11362,8 +11470,11 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
             && a < (int)pem.size() && b < (int)pem.size()
             && pem[a] == pem[b];
     };
+    // Ooze prevention does not cool a toolhead that only changes between filaments of its own.
+    const bool toolhead_changes_filament_only = m_writer.filament() != nullptr && m_print != nullptr && m_print->flushes_per_toolhead()
+        && int(m_writer.filament()->extruder_id()) == new_extruder_id;
     if (m_ooze_prevention.enable && m_writer.filament() != nullptr
-        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id))
+        && !same_physical_extruder(m_writer.filament()->id(), (int)new_filament_id) && !toolhead_changes_filament_only)
         gcode += m_ooze_prevention.pre_toolchange(*this);
 
     // BBS
@@ -11773,11 +11884,11 @@ void GCode::assign_object_label_ids(Print &print)
 std::string GCode::set_object_info(Print *print) {
     const auto gflavor = print->config().gcode_flavor.value;
     if (print->is_BBL_printer() ||
-        (gflavor != gcfKlipper && gflavor != gcfMarlinLegacy && gflavor != gcfMarlinFirmware && gflavor != gcfRepRapFirmware))
+        (gflavor != gcfKlipper && !labels_objects_with_m486(gflavor)))
         return "";
     std::ostringstream gcode;
-    // Orca: check if we are in pa calib mode
-    if (print->calib_mode() == CalibMode::Calib_PA_Pattern) {
+    // Only Klipper understands EXCLUDE_OBJECT_DEFINE.
+    if (print->calib_mode() == CalibMode::Calib_PA_Pattern && gflavor == gcfKlipper) {
         BoundingBoxf bbox_bed(print->config().printable_area.values);
         bbox_bed.offset(-25.0);
         Polygon polygon_bed;
@@ -11803,7 +11914,7 @@ std::string GCode::set_object_info(Print *print) {
                 if (gflavor == gcfKlipper) {
                     gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
                           << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
-                } else if (gflavor == gcfMarlinLegacy || gflavor == gcfMarlinFirmware || gflavor == gcfRepRapFirmware) {
+                } else if (labels_objects_with_m486(gflavor)) {
                     gcode << "M486 S" << std::to_string(inst.unique_id);
                     if (gflavor == gcfRepRapFirmware)
                         gcode << " A"

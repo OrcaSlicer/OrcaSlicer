@@ -26,6 +26,10 @@ void track_window_states(bool on);
 // window_set minimized it.
 const char* window_state(const wxTopLevelWindow& window);
 
+// Whether every top-level window wx shows is on screen or minimized. Under X11 wx counts a window as shown before
+// the window manager maps it.
+bool shown_windows_on_screen();
+
 // The window's size as the window system shows it, in the units window_list reports: wx's size, less
 // the margins GTK draws a client-side decorated window's shadow in on Wayland, which the compositor and a
 // window screenshot leave out.

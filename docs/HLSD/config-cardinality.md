@@ -232,8 +232,9 @@ cardinality changes behavior for every config that sets it.
   `extruder_variant_list`, or `Print::update_filament_maps_to_config()`, which
   pads `filament_volume_map` with Standard.
 - An extra key is not sized at load, only at `Print::apply()`.
-- `[ProfileCardinalityGate]` starts checking the key's length in every vendor's
-  profiles.
+- `[ProfileCardinalityGate]` starts checking the key's length in the BBL,
+  Snapmaker, Prusa, Creality and Voron profiles. Run it with
+  `ORCA_CORPUS_VENDORS` set to the other vendors that use the key.
 - Diff `[ProfileCorpus]` output from before and after the change with
   `ORCA_CORPUS_VENDORS` set to the vendors that use the key.
 
@@ -246,16 +247,20 @@ cardinality changes behavior for every config that sets it.
   short and empty arrays through `Print::apply()`.
 - `[ProfileCardinalityGate]` fails when a shipped profile sets a per-N option to
   a length that contradicts its counts (`cardinality_contradictions()`). An
-  option still at its schema default does not count. For every printer of every
-  vendor, it resolves the full config with the selected process and filament,
-  the filament copied into as many slots as the printer has extruders and into
-  one more. Other filament and process profiles are not checked. It runs with
-  the libslic3r unit tests, which a pull request that changes only profiles
-  does not run, so a bad length in such a change first fails the build of the
-  main branch after the merge, or the nightly build.
+  option still at its schema default does not count. It installs every printer
+  of BBL, Snapmaker, Prusa, Creality and Voron and resolves each one's full
+  config with the built-in default process and the filament the bundle selects
+  for it, the filament copied into as many slots as the printer has extruders
+  and into one more. Other filament and process profiles, and other vendors,
+  are not checked: some vendors write per-extruder lists whose length does not
+  match their nozzle count. It runs with the libslic3r unit tests, which a pull
+  request that changes only profiles does not run, so a bad length in such a
+  change first fails the build of the main branch after the merge, or the
+  nightly build. On a profile pull request, `scripts/orca_profile_tool.py check` judges the length of
+  each per-variant list a printer, process or filament writes, for every vendor.
 - Two hidden tests support larger changes. `[ProfileCorpus]` writes every
   resolved config to a file (`ORCA_CORPUS_OUT`, a temporary file when unset)
   for diffing two builds, and `[ProfileCardinalityInvariant]` checks every
   resolved config after `enforce_cardinality()`. Both resolve BBL, Snapmaker,
   Prusa, Creality and Voron unless `ORCA_CORPUS_VENDORS` lists others.
-  `ORCA_CORPUS_VENDORS` also narrows the gate.
+  `ORCA_CORPUS_VENDORS` also chooses the gate's vendors.
