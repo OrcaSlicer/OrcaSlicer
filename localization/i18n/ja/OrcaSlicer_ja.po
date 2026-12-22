@@ -5996,11 +5996,11 @@ msgstr "この設定を使用するには、「オーバーハング減速」を
 
 # AI Translated
 msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
-msgstr "エキスパートモードで表示される「オーバーハング速度モデル」を無効にすると、この設定を使用できます。"
+msgstr "この設定を使用するには、エキスパートモードで表示される「オーバーハング速度モデル」を無効にしてください。"
 
 # AI Translated
 msgid "Enable the overhang speed model to edit it."
-msgstr "「オーバーハング速度モデル」を有効にすると編集できます。"
+msgstr "編集するには、「オーバーハング速度モデル」を有効にしてください。"
 
 # AI Translated
 msgid "This setting is available in object settings rather than global print settings."
@@ -40403,7 +40403,6 @@ msgid "This nozzle variant has no wall speed, so its points cannot be converted.
 msgstr "このノズルのバリエーションには壁の速度がないため、点を変換できません。"
 
 # AI Translated
-# Needs human review: Fragment-like English; check the sentence reads right under the note header.
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
@@ -40477,7 +40476,7 @@ msgstr "オーバーハングは100%以下にしてください。"
 
 # AI Translated
 msgid "Overhangs must strictly increase."
-msgstr "オーバーハングは単調に増加させてください。"
+msgstr "オーバーハングは必ず前の値より大きくしてください。"
 
 # AI Translated
 msgid "Speeds must be greater than 0."

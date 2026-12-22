@@ -5788,11 +5788,11 @@ msgstr "Увімкніть «Сповільнюватись для нависа�
 
 # AI Translated
 msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
-msgstr "Щоб використовувати цей параметр, вимкніть модель швидкості нависань (її показано в експертному режимі)."
+msgstr "Вимкніть модель швидкості нависань (її показано в експертному режимі), щоб використовувати цей параметр."
 
 # AI Translated
 msgid "Enable the overhang speed model to edit it."
-msgstr "Щоб редагувати, увімкніть модель швидкості нависань."
+msgstr "Увімкніть модель швидкості нависань, щоб змінити її."
 
 # AI Translated
 msgid "This setting is available in object settings rather than global print settings."
@@ -39795,7 +39795,7 @@ msgstr "Останнє нависання має бути 100%."
 
 # AI Translated
 msgid "Each point must be an overhang and a speed separated by a comma."
-msgstr "Кожна точка — це нависання і швидкість через кому."
+msgstr "Кожна точка має складатися з нависання та швидкості, розділених комою."
 
 # AI Translated
 #, no-c-format, no-boost-format

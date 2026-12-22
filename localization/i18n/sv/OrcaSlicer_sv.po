@@ -41437,7 +41437,7 @@ msgstr "Den här nozzelvarianten har ingen vägghastighet, så dess punkter kan 
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Upp till %1%%% (streckat) läses en felaktighet vid beredningen även som överhäng på helt stödda väggar: en hastighet som ställs in där saktar också ner de väggarna."
+msgstr "Upp till %1%%% (skrafferat område) läses onoggrannhet vid beredningen även som överhäng på helt stödda väggar: en hastighet som ställs in där saktar också ner de väggarna."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."

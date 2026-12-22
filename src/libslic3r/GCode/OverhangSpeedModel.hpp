@@ -2,6 +2,7 @@
 
 #include <array>
 #include <cstddef>
+#include <functional>
 #include <map>
 #include <string>
 #include <utility>
@@ -12,6 +13,7 @@
 namespace Slic3r {
 
 class DynamicPrintConfig;
+class ModelConfig;
 
 enum class OverhangSpeedUnit {
     // Percent of the speed the wall prints at without the overhang.
@@ -32,7 +34,7 @@ struct OverhangSpeedCurve
 };
 
 // Reads a saved value. Returns nullptr on success, a blank value included, otherwise the message of the first error,
-// with point set to the zero-based index of the entry it refers to, or -1.
+// with point set to the zero-based index of the entry it refers to, or -1, and curve unchanged.
 const char* read_overhang_speed_curve(const std::string& value, OverhangSpeedCurve& curve, int& point);
 
 // The message for a saved value that does not read, translated, with the row of the editor's table and the entry it
@@ -106,6 +108,13 @@ std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const
 // settings as they were. The model saved stays.
 std::string overhang_speed_model_for_flag(const std::string& model, bool on, const std::string& ranges,
                                           std::string& start, const std::string& saved);
+
+// Edits the overhang speed models that an object overrides those of the process with, or a part or a height range those
+// of its object, and tells whether the override changed. Strings have no nil entry, so an override holds the models of
+// all variants: edit gets those the object has, and the process's for the others. An override that ends up equal to the
+// process's models is dropped, because it would not follow them.
+bool edit_overhang_speed_model_override(ModelConfig& object, const ConfigOptionStrings& process,
+                                        const std::function<void(std::vector<std::string>&)>& edit);
 
 // The editing rules of one nozzle variant's curve. Its rows start with the point at 0% overhang, which shows the wall
 // speed: 100 in %, wall_speed in mm/s. That point is locked and is not saved.

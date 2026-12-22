@@ -17543,7 +17543,7 @@ msgstr "Mô hình tốc độ phần nhô"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Đường cong tốc độ thành theo phần nhô, tức phần không được đỡ của độ rộng đường thành, từ 0% đến 100%. Đường cong bắt đầu ở tốc độ thành tại 0% và đi qua các điểm một cách mượt mà, không vượt quá chúng. Tốc độ tính bằng mm/s hoặc bằng % của tốc độ thành, là tốc độ thành ngoài hoặc thành trong sau khi áp dụng giới hạn thể tích và giới hạn đường nối khớp vát. Tốc độ cao hơn tốc độ thành chỉ in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\". Các điểm được chỉnh sửa trên đồ thị hoặc trong bảng ở trình chỉnh sửa mà nút này mở ra."
+msgstr "Đường cong tốc độ thành theo phần nhô, tức phần không được đỡ của độ rộng đường thành, từ 0% đến 100%. Đường cong bắt đầu ở tốc độ thành tại 0% và đi qua các điểm một cách mượt mà, không vượt quá chúng. Tốc độ tính bằng mm/s hoặc bằng % của tốc độ thành, là tốc độ thành ngoài hoặc thành trong sau khi áp dụng giới hạn tốc độ thể tích và giới hạn đường nối khớp vát. Tốc độ cao hơn tốc độ thành chỉ in nhanh hơn khi bật \"Cho phép tốc độ phần nhô cao hơn tốc độ thành\". Các điểm được chỉnh sửa trên đồ thị hoặc trong bảng ở trình chỉnh sửa mà nút này mở ra."
 
 # AI Translated
 msgid ""
@@ -39980,11 +39980,10 @@ msgid "This nozzle variant has no wall speed, so its points cannot be converted.
 msgstr "Biến thể đầu phun này không có tốc độ thành nên không thể quy đổi các điểm."
 
 # AI Translated
-# Needs human review: Check 'gạch chéo' reads as hatched area on the graph.
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Đến %1%%% (gạch chéo), sai số khi slice cũng bị đọc thành phần nhô trên các thành được đỡ hoàn toàn: tốc độ đặt ở đó cũng làm chậm các thành này."
+msgstr "Đến %1%%% (vùng gạch chéo), sai số khi slice cũng bị đọc thành phần nhô trên các thành được đỡ hoàn toàn: tốc độ đặt ở đó cũng làm chậm các thành này."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -40054,7 +40053,7 @@ msgstr "Phần nhô không được vượt quá 100%."
 
 # AI Translated
 msgid "Overhangs must strictly increase."
-msgstr "Phần nhô phải tăng dần."
+msgstr "Phần nhô phải tăng nghiêm ngặt."
 
 # AI Translated
 msgid "Speeds must be greater than 0."

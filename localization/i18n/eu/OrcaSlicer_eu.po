@@ -16551,7 +16551,7 @@ msgstr "Irtenguneetako abiaduraren modeloa"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Hormaren abiaduraren kurba irtengunearen arabera; irtengunea horma-lerroaren zabaleraren euskarririk gabeko zatia da, 0% eta 100% artean. Kurba hormaren abiaduran hasten da 0%-an, eta bere puntuetatik leun igarotzen da, haiek gainditu gabe. Abiadurak mm/s-tan edo hormaren abiaduraren %-tan adierazten dira; hori kanpoko edo barruko hormaren abiadura da, muga bolumetrikoak eta alaka-junturaren mugak aplikatu ondoren. Hormaren abiadura baino abiadura handiagoetan azkarrago inprimatzeko, \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta egon behar da. Puntuak grafiko batean edo taula batean editatzen dira, botoiak irekitzen duen editorean."
+msgstr "Hormaren abiaduraren kurba irtengunearen arabera; irtengunea horma-lerroaren zabaleraren euskarririk gabeko zatia da, %0 eta %100 artean. Kurba hormaren abiaduran hasten da %0an, eta bere puntuetatik leun igarotzen da, haiek gainditu gabe. Abiadurak mm/s-tan edo hormaren abiaduraren %-tan adierazten dira; hori kanpoko edo barruko hormaren abiadura da, muga bolumetrikoak eta alaka-junturaren mugak aplikatu ondoren. Hormaren abiadura baino abiadura handiagoetan azkarrago inprimatzeko, \"Baimendu hormaren abiaduratik gorako irtengune-abiadurak\" gaituta egon behar da. Puntuak grafiko batean edo taula batean editatzen dira, botoiak irekitzen duen editorean."
 
 # AI Translated
 msgid ""
@@ -38554,7 +38554,7 @@ msgstr "Irtenguneetako abiaduraren modeloa"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "Drag points on the graph or edit them in the table. 0% overhang is a fully supported wall, 100% a wall over nothing."
-msgstr "Arrastatu puntuak grafikoan edo editatu itzazu taulan. 0%-ko irtengunea guztiz euskarria duen horma da, 100%-ekoa ezeren gainean inprimatutako horma."
+msgstr "Arrastatu puntuak grafikoan edo editatu itzazu taulan. %0ko irtengunea guztiz euskarria duen horma da, %100ekoa ezeren gainean inprimatutako horma."
 
 # AI Translated
 msgid "Load the curve of the parent preset's five overhang speeds, at the wall and bridge speeds of these settings."
@@ -38580,7 +38580,7 @@ msgstr "Pita-aldaera honek ez du hormaren abiadurarik; beraz, ezin dira bere pun
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Irtengunea %1%%% edo gutxiago denean (marratuta), xerratzearen zehaztasun-falta irtengune gisa ere irakurtzen da guztiz euskarridun hormetan: han ezarritako abiadurak horma horiek ere moteltzen ditu."
+msgstr "Irtengunea %%%1% edo gutxiago denean (eremu marratua), xerratzearen zehaztasun-falta irtengune gisa ere irakurtzen da guztiz euskarridun hormetan: han ezarritako abiadurak horma horiek ere moteltzen ditu."
 
 # AI Translated
 # Needs human review: Check technical wording and concise UI phrasing.
@@ -38654,7 +38654,7 @@ msgstr "Fluxu-konpentsazioaren modeloa: %s"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "Overhangs must be at most 100%."
-msgstr "Irtenguneak ezin du 100% baino handiagoa izan."
+msgstr "Irtenguneak ezin du %100 baino handiagoa izan."
 
 # AI Translated
 msgid "Overhangs must strictly increase."
@@ -38667,16 +38667,16 @@ msgstr "Abiadurak 0 baino handiagoak izan behar dira."
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "Speeds must be at most 1000%."
-msgstr "Abiadurak gehienez 1000% izan behar dute."
+msgstr "Abiadurek gehienez %1000 izan behar dute."
 
 # AI Translated
 msgid "Speeds must be at most 2000 mm/s."
-msgstr "Abiadurak gehienez 2000 mm/s izan behar dute."
+msgstr "Abiadurek gehienez 2000 mm/s izan behar dute."
 
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "The last overhang must be 100%."
-msgstr "Azken irtenguneak 100% izan behar du."
+msgstr "Azken irtenguneak %100 izan behar du."
 
 # AI Translated
 msgid "Each point must be an overhang and a speed separated by a comma."
@@ -38685,7 +38685,7 @@ msgstr "Puntu bakoitzak irtengune bat eta abiadura bat izan behar ditu, komaz be
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "All speeds must be in % or all in mm/s."
-msgstr "Abiadura guztiak % izan behar dute, edo guztiak mm/s."
+msgstr "Abiadura guztiek % izan behar dute, edo guztiak mm/s."
 
 # AI Translated
 #. TRN %s is the reason the overhang speed model is invalid.
@@ -38716,7 +38716,7 @@ msgstr "%1% objektuaren irtenguneetako abiaduraren modeloa: %2%"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "The first point is the wall speed at 0% overhang and cannot be changed."
-msgstr "Lehen puntua hormaren abiadura da 0%-ko irtengunean, eta ezin da aldatu."
+msgstr "Lehen puntua hormaren abiadura da %0ko irtengunean, eta ezin da aldatu."
 
 # AI Translated
 msgid "The model is empty. The overhang speeds of the five ranges apply."

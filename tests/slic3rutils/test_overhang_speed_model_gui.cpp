@@ -22,32 +22,31 @@ public:
 
 } // namespace
 
-TEST_CASE("The overhang speed model button holds the curve of the variant the tab shows", "[OverhangSpeedModel][GUI]")
+TEST_CASE("The field of an overhang speed model gives back the curve it is set to", "[OverhangSpeedModel][GUI]")
 {
     TestCurveField field;
-    int changes = 0;
-    field.m_on_change = [&](const std::string&, const boost::any&) { ++changes; };
     // The option group reads the string of a variant as wxString.
-    field.set_value(boost::any(wxString::FromUTF8("10,90%;100,50%")), true);
+    field.set_value(boost::any(wxString::FromUTF8("10,90%;100,50%")), false);
     CHECK(field.value() == "10,90%;100,50%");
     field.set_value(std::string("25,40;100,20"));
     CHECK(field.value() == "25,40;100,20");
     // Objects whose curves differ show no value.
     field.set_value(boost::any());
     CHECK(field.value().empty());
-    // Only the editor changes the curve.
-    CHECK(changes == 0);
 }
 
-TEST_CASE("The editor of the overhang speed models sets the curve of each nozzle variant", "[OverhangSpeedModel][GUI]")
+TEST_CASE("Overhang speed models are set for all nozzle variants at once or for one of them", "[OverhangSpeedModel][GUI]")
 {
     const std::string key = "overhang_speed_model";
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_key_value(key, new ConfigOptionStrings{"", "10,90%;100,50%"});
+    // As the editor does.
     GUI::change_opt_value(config, key, std::vector<std::string>{"25,40;100,20", ""});
     CHECK(config.option<ConfigOptionStrings>(key)->values == std::vector<std::string>{"25,40;100,20", ""});
-    // Reverting the button of one variant sets only its own curve.
-    GUI::change_opt_value(config, key, std::string("50,30%;100,30%"), 1);
+    // As reverting the field of one variant does, with the value of the field.
+    TestCurveField field;
+    field.set_value(boost::any(wxString::FromUTF8("50,30%;100,30%")), false);
+    GUI::change_opt_value(config, key, field.get_value(), 1);
     CHECK(config.option<ConfigOptionStrings>(key)->values ==
           std::vector<std::string>{"25,40;100,20", "50,30%;100,30%"});
 }

@@ -39532,7 +39532,6 @@ msgid "This nozzle variant has no wall speed, so its points cannot be converted.
 msgstr "이 노즐 변형에는 벽 속도가 없어 점을 변환할 수 없습니다."
 
 # AI Translated
-# Needs human review: Fragment-like English; check the sentence reads right under the note header.
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
@@ -39606,7 +39605,7 @@ msgstr "오버행은 100% 이하여야 합니다."
 
 # AI Translated
 msgid "Overhangs must strictly increase."
-msgstr "오버행은 계속 증가해야 합니다."
+msgstr "오버행은 이전 값보다 커야 합니다."
 
 # AI Translated
 msgid "Speeds must be greater than 0."
