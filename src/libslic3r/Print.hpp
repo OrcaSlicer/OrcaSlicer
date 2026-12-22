@@ -1278,11 +1278,16 @@ public:
 
     // What the printer reports loaded at each rack hotend (the hotend's own filament, a lane or spool that feeds it, or
     // the trays of a unit bound to it), which the Auto For Match mode matches filaments against. Two-phase like
-    // set_extruder_filament_info().
+    // set_extruder_filament_info(). Kept by hotend, each hotend's entries in the order given (the filament feeding it
+    // first), so the same spools listed from another hotend first, as after a hotend change, are no change.
     const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo>& get_nozzle_loaded_filament_info() const { return m_nozzle_loaded_filament_info; }
-    void set_nozzle_loaded_filament_info(const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo>& info)
+    void set_nozzle_loaded_filament_info(std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> info)
     {
-        m_pending_nozzle_loaded_filament_info = info;
+        std::stable_sort(info.begin(), info.end(), [](const FilamentGroupUtils::NozzleLoadedFilamentInfo &lhs,
+                                                      const FilamentGroupUtils::NozzleLoadedFilamentInfo &rhs) {
+            return lhs.nozzle_id < rhs.nozzle_id;
+        });
+        m_pending_nozzle_loaded_filament_info = std::move(info);
         m_nozzle_loaded_filament_info_pending = true;
     }
 

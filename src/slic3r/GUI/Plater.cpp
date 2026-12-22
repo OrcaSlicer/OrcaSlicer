@@ -12169,6 +12169,17 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
 
     Print::ApplyStatus invalidated;
     const auto& preset_bundle = wxGetApp().preset_bundle;
+    // What the printer reports loaded at each rack hotend feeds Auto For Match on a hotend rack and nothing else, so any
+    // other printer or mode gets an empty list and a spool change doesn't invalidate its slice. Set before the extruder
+    // count check, which a rack on one toolhead doesn't pass, and before Print::apply, which compares it.
+    {
+        std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> nozzle_loaded;
+        const PartPlate *plate = background_process.get_current_plate();
+        if (plate != nullptr && is_single_ext_multi_nozzle(preset_bundle->printers.get_edited_preset().config) &&
+            plate->get_real_filament_map_mode(preset_bundle->project_config) == FilamentMapMode::fmmAutoForMatch)
+            nozzle_loaded = get_nozzle_loaded_filament_info();
+        background_process.fff_print()->set_nozzle_loaded_filament_info(nozzle_loaded);
+    }
     if (preset_bundle->get_printer_extruder_count() > 1) {
         PartPlate* cur_plate = background_process.get_current_plate();
         std::vector<int> f_maps = cur_plate->get_real_filament_maps(preset_bundle->project_config);
@@ -12179,7 +12190,6 @@ unsigned int Plater::priv::update_background_process(bool force_validation, bool
         // Set the device filament info before Print::apply: it compares the payload and invalidates the
         // grouping steps when the AMS material inventory changed, so apply must see it in the same pass.
         background_process.fff_print()->set_extruder_filament_info(get_extruder_filament_info());
-        background_process.fff_print()->set_nozzle_loaded_filament_info(get_nozzle_loaded_filament_info());
         invalidated = background_process.apply(this->model, preset_bundle->full_config(false, f_maps, f_volume_maps));
     }
     else

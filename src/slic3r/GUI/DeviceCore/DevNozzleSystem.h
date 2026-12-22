@@ -197,9 +197,10 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
             DevAmsSlotId slot;              // AMS id and tray, or the external spool's id and 0
             bool         own_place = false; // a tray of a unit bound to this hotend alone, which takes a place of its own
         };
-        // The slots that can feed each hotend of a direct-connected rack, as Bambu Studio collects them for its
-        // loaded-filament matching: the slot feeding it now, its lane on the rack's own AMS, every tray of a unit
-        // bound to it, and its external spool (255 - addr_id). Empty without a direct-connected rack.
+        // The slots each hotend of a direct-connected rack can print from without the filament being loaded by hand:
+        // the slot feeding it now, its lane on the rack's own AMS, every tray of a unit bound to it, and its external
+        // spool (255 - addr_id). Auto For Match puts a filament on a hotend that can already reach a matching spool,
+        // so these are the spools it matches against. In address order; empty without a direct-connected rack.
         std::vector<RackHotendSlot> GetRackHotendSlots() const;
 
        int GetReadingIdx() const { return m_reading_idx; }

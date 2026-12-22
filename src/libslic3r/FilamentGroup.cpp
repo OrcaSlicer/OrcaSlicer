@@ -7,6 +7,7 @@
 #include "PortableRandom.hpp"
 #include "libslic3r.h"
 #include "Exception.hpp"
+#include "I18N.hpp"
 #include <queue>
 #include <cstdint>
 #include <cstddef>
@@ -31,6 +32,11 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <string>
+
+// Marks a message for translation and translates it, as in ToolOrdering.cpp.
+#ifndef _L
+#define _L(s) Slic3r::I18N::translate(s)
+#endif
 
 namespace Slic3r
 {
@@ -1689,21 +1695,14 @@ namespace Slic3r
             return selected.empty() || selected == nozzle.diameter;
         };
 
-        // 3. Hard limits: a filament links to a loaded filament only when the type, the support flag, the
-        //    unprintable limits, the nozzle diameter and the nozzle flow type all allow it.
-        auto can_match = [&ctx, &used_filaments, &loaded_nozzles, &diameter_matches](int used_filament_idx, int loaded_idx) {
-            int         filament_id = used_filaments[used_filament_idx];
-            const auto &model       = ctx.model_info.filament_info[filament_id];
-            const auto &loaded      = *loaded_nozzles[loaded_idx].filament;
-            const auto &nozzle      = loaded_nozzles[loaded_idx].nozzle;
-
-            if (model.type != loaded.type || model.is_support != loaded.is_support)
-                return false;
-
+        // 3. Whether a nozzle can print a filament at all: the nozzle diameter its preset works at, the filament
+        //    diameter the nozzle takes (2.85 mm only on a TPU285 hotend), the extruder's unprintable filaments and the
+        //    flow type. The matching and the placing of unmatched filaments both use it, so a new limit goes here once.
+        auto nozzle_prints = [&ctx, &diameter_matches](int filament_id, const MultiNozzleUtils::NozzleInfo &nozzle) {
             if (!diameter_matches(filament_id, nozzle))
                 return false;
 
-            if (!filament_diameter_matches_nozzle_volume(model, nozzle.volume_type))
+            if (!filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament_id], nozzle.volume_type))
                 return false;
 
             if (nozzle.extruder_id >= 0 && nozzle.extruder_id < static_cast<int>(ctx.model_info.unprintable_filaments.size()) &&
@@ -1719,6 +1718,18 @@ namespace Slic3r
             if (volume_iter != ctx.model_info.unprintable_volumes.end() && volume_iter->second.count(nozzle.volume_type) != 0) return false;
 
             return true;
+        };
+
+        // A filament links to a loaded filament of the same type and support flag, on a nozzle that prints it.
+        auto can_match = [&ctx, &used_filaments, &loaded_nozzles, &nozzle_prints](int used_filament_idx, int loaded_idx) {
+            int         filament_id = used_filaments[used_filament_idx];
+            const auto &model       = ctx.model_info.filament_info[filament_id];
+            const auto &loaded      = *loaded_nozzles[loaded_idx].filament;
+
+            if (model.type != loaded.type || model.is_support != loaded.is_support)
+                return false;
+
+            return nozzle_prints(filament_id, loaded_nozzles[loaded_idx].nozzle);
         };
 
         // 4. The cost matrix and the forbidden links: an incompatible pair is forbidden, a compatible one costs its
@@ -1761,7 +1772,7 @@ namespace Slic3r
 
         // 5. Turn the matching into a nozzle group_id per filament. Each real nozzle takes filaments up to its
         //    capacity; a filament matched to a full nozzle goes the way of an unmatched one.
-        auto build_match_result = [&ctx, &used_filaments, &loaded_nozzles, &diameter_matches, &cost_matrix, &nozzle_secondary_tray_penalty](const std::vector<int> &match) {
+        auto build_match_result = [&ctx, &used_filaments, &loaded_nozzles, &nozzle_prints, &cost_matrix, &nozzle_secondary_tray_penalty](const std::vector<int> &match) {
             std::vector<int> group(ctx.group_info.total_filament_num, ctx.machine_info.master_extruder_id);
             std::unordered_map<int, int> remaining_capacity;
 
@@ -1784,25 +1795,10 @@ namespace Slic3r
                 return group_id;
             };
 
-            // 5.3 Where a filament with no loaded match may go: it has no colour to aim for, but the unprintable,
-            //     diameter and flow-type limits still hold.
-            auto can_place_unloaded = [&ctx, &diameter_matches](int filament_id, const MultiNozzleUtils::NozzleInfo& nozzle) {
-                if (!nozzle.installed)
-                    return false;
-                if (!diameter_matches(filament_id, nozzle))
-                    return false;
-                if (!filament_diameter_matches_nozzle_volume(ctx.model_info.filament_info[filament_id], nozzle.volume_type))
-                    return false;
-                if (nozzle.extruder_id >= 0 && nozzle.extruder_id < static_cast<int>(ctx.model_info.unprintable_filaments.size()) &&
-                    ctx.model_info.unprintable_filaments[nozzle.extruder_id].count(filament_id) != 0)
-                    return false;
-                if (filament_id >= 0 && filament_id < static_cast<int>(ctx.group_info.filament_volume_map.size())) {
-                    NozzleVolumeType expected_volume = static_cast<NozzleVolumeType>(ctx.group_info.filament_volume_map[filament_id]);
-                    if (expected_volume != nvtHybrid && expected_volume != nozzle.volume_type) return false;
-                }
-                auto volume_iter = ctx.model_info.unprintable_volumes.find(filament_id);
-                if (volume_iter != ctx.model_info.unprintable_volumes.end() && volume_iter->second.count(nozzle.volume_type) != 0) return false;
-                return true;
+            // 5.3 Where a filament with no loaded match may go: it has no colour to aim for, but an installed nozzle
+            //     still has to print it.
+            auto can_place_unloaded = [&nozzle_prints](int filament_id, const MultiNozzleUtils::NozzleInfo& nozzle) {
+                return nozzle.installed && nozzle_prints(filament_id, nozzle);
             };
 
             auto is_fixed_nozzle = [&ctx](const MultiNozzleUtils::NozzleInfo& nozzle) {
@@ -1838,7 +1834,7 @@ namespace Slic3r
                 if (virtual_nozzle_source)
                     return append_virtual_nozzle(*virtual_nozzle_source);
 
-                throw Slic3r::RuntimeError("Nozzle assignment error: no compatible nozzle is available for the unmatched filament. Please check the nozzle setup or regroup.");
+                throw Slic3r::RuntimeError(_L("Nozzle assignment error: no compatible nozzle is available for the unmatched filament. Please check the nozzle setup or regroup."));
             };
 
             // 5.5 Apply the matching. On a one-filament nozzle the filament already in the hotend goes first; the
