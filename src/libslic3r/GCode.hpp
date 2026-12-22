@@ -34,6 +34,7 @@
 #include "GCode/TimelapsePosPicker.hpp"
 #include "libslic3r_version.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <limits>
 #include <cstdio>
@@ -131,8 +132,9 @@ public:
     {
         // Precomputed rather than accumulated while emitting, so that the clearance validator and
         // the emitter cannot disagree about where the compacted tower sits on any given layer.
+        m_compacted_tower_base_z = float(print_config.z_offset.value);
         if (m_sparse_layers_skipped)
-            m_compacted_tower_z = compute_compacted_wipe_tower_z(tool_changes, float(print_config.z_offset.value));
+            m_compacted_tower_z = compute_compacted_wipe_tower_z(tool_changes, m_compacted_tower_base_z);
         // initialize with the extruder offset of master extruder id
         m_extruder_offsets.resize(print_config.filament_map.size(), print_config.extruder_offset.get_at(print_config.master_extruder_id.value - 1));
         const auto& filament_map = print_config.filament_map.values; // 1 based idx
@@ -202,6 +204,9 @@ private:
     const bool                                                   m_sparse_layers_skipped;
     // Print z of the compacted tower per planned layer. Empty when the tower is not compacted.
     std::vector<float>                                           m_compacted_tower_z;
+    // Print z of the compacted tower's first printed layer, the floor of a side scrape on a compacted tower.
+    double                                                       compacted_tower_base_z() const;
+    float                                                        m_compacted_tower_base_z = 0.f;
 };
 
 class ColorPrintColors
@@ -325,7 +330,12 @@ public:
     bool            needs_retraction(const Polyline& travel, ExtrusionRole role, LiftType& lift_type);
     std::string     retract(bool toolchange = false, bool is_last_retraction = false, LiftType lift_type = LiftType::NormalLift, bool apply_instantly = false, ExtrusionRole role = erNone);
     // extra_retract forwards a PETG pre-extrusion over-extrusion; default 0 -> identical to the plain deretract.
-    std::string     unretract(float extra_retract = 0.f) { return m_writer.unlift() + m_writer.unretract(extra_retract); }
+    // include_unlift = false leaves the Z where it is, for the prime tower's side scrape, which deretracts
+    // only after the scrape.
+    std::string     unretract(float extra_retract = 0.f, bool include_unlift = true)
+    {
+        return (include_unlift ? m_writer.unlift() : std::string()) + m_writer.unretract(extra_retract);
+    }
     std::string     set_extruder(unsigned int extruder_id, double print_z, bool by_object=false, int toolchange_temp_override = -1, bool defer_temp_wait = false);
     // Sets the pressure advance of the filament's extruder variant, if enabled for it.
     // tool addresses one IMEX carriage explicitly. -1 means no carriage: it omits the tool
@@ -677,7 +687,7 @@ protected:
 		const size_t                     				 single_object_instance_idx);
 
     std::string     extrude_perimeters(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool is_first_layer, bool is_infill_first, bool unsupported_loops_only = false);
-    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing);
+    std::string     extrude_infill(const Print& print, const std::vector<ObjectByExtruder::Island::Region>& by_region, bool ironing, bool waves = false);
     std::string     extrude_support(const ExtrusionEntityCollection& support_fills, const ExtrusionRole support_extrusion_role);
 
     // Farthest-point timelapse: find the extrusion point farthest from camera (0,0)

@@ -149,6 +149,7 @@ class StreamAgent : public ConnectAgent
 {
 public:
     using ConnectAgent::ConnectAgent;
+    using MoonrakerPrinterAgent::reports_filament_level;
     using MoonrakerPrinterAgent::start_status_stream;
     using MoonrakerPrinterAgent::stop_status_stream;
     using MoonrakerPrinterAgent::ws_timings;
@@ -937,6 +938,28 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     CHECK(f.stops_within(3s));
 }
 
+TEST_CASE("Status reports keep the filament level display on once a slot reported a level", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const bool reports_level = GENERATE(false, true);
+    CAPTURE(reports_level);
+
+    std::promise<std::string> first_report;
+    std::once_flag reported;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.reports_filament_level.store(reports_level);
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        std::call_once(reported, [&] { first_report.set_value(payload); });
+    });
+    f.start();
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
+    // MachineObject sets the display from home_flag bit 7 on every report, so a clear bit hides the levels.
+    CHECK((((print.at("home_flag").get<int>() >> 7) & 0x1) == 1) == reports_level);
+    CHECK(f.stops_within(3s));
+}
+
 TEST_CASE("The status stream keeps re-reading the printer's free space", "[MoonrakerPrinterAgent][StatusStream]")
 {
     std::mutex mutex;
@@ -1387,6 +1410,19 @@ TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", 
     // Its status only exists once the agent asks for it.
     CHECK(creality.needs_status_pull_before_ready());
     CHECK_FALSE(moonraker.needs_status_pull_before_ready());
+}
+
+TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent creality("");
+    CHECK(creality.ams_unit_name(0) == "CFS 1");
+    CHECK(creality.ams_unit_name(1) == "CFS 2");
+
+    // An agent that has found no box it can command hides the slot refresh button, which would
+    // only answer "not supported".
+    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK_FALSE(creality.supports_ams_slot_refresh());
+    CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
 }
 
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")

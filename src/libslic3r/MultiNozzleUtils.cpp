@@ -3,6 +3,7 @@
 #include "PrintConfig.hpp"
 #include "Config.hpp"
 #include "Utils.hpp"
+#include "MachineTopology.hpp"
 #include "ProjectTask.hpp" // Slic3r::FilamentInfo (StaticNozzleGroupResult / load_nozzle_infos_with_compatibility)
 #include <algorithm>
 #include <cmath>
@@ -25,86 +26,121 @@
 
 namespace Slic3r { namespace MultiNozzleUtils {
 // ==================== tool function implementations ====================
-std::vector<NozzleInfo> build_nozzle_list_from_extruder_nozzles(const PrintConfig &print_config)
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map)
 {
-    std::vector<NozzleInfo> ret;
-    // Orca: only a hotend-rack printer (H3C) slices with the per-slot rack. Another printer picked after an
-    // H3C slice keeps the rack keys in its full config and must not get the rack's nozzles.
-    if (!print_config.handle_hotend_as_extruder.value)
-        return ret;
-
-    const std::vector<int>    &counts = print_config.extruder_nozzle_count.values;
-    const std::vector<int>    &vtypes = print_config.extruder_nozzle_volume_type.values;
-    const std::vector<double> &diams  = print_config.extruder_nozzle_diameter.values;
-    const std::vector<int>    &slots  = print_config.extruder_nozzle_slot.values;
-    if (counts.empty())
-        return ret;
-
-    int total = 0;
-    for (int c : counts)
-        total += std::max(0, c);
-    // The flat volume-type list must cover exactly the summed nozzle count.
-    if (total <= 0 || int(vtypes.size()) != total)
-        return ret;
-
-    const bool has_per_slot_diameter = int(diams.size()) == total;
-    const bool has_slot_id           = int(slots.size()) == total;
-    // Orca: the per-slot keys default to a one-nozzle rack, which every printer would match. Use them
-    // only when a project or a printer sync actually wrote them.
-    if (!has_slot_id && !(has_per_slot_diameter && total >= 2))
-        return ret;
-
-    const bool single_ext_multi_nozzle = is_single_ext_multi_nozzle(print_config);
-
-    // The list spans every physical slot, so group_id == index == physical slot.
-    int list_size = total;
-    if (has_slot_id)
-        for (int s : slots)
-            list_size = std::max(list_size, s + 1);
-
-    const std::vector<double> &extruder_diameters = print_config.nozzle_diameter.values;
-    const std::string default_diameter = extruder_diameters.empty() ? std::string() : format_diameter_to_str(extruder_diameters.front());
-
-    // Empty placeholders first, so filament_nozzle_map values index the list directly.
-    ret.resize(size_t(list_size));
-    for (int i = 0; i < list_size; ++i) {
-        ret[i].diameter    = default_diameter;
-        ret[i].volume_type = nvtStandard;
-        ret[i].group_id    = i;
-        ret[i].extruder_id = 0;
-        ret[i].installed   = false;
+    std::vector<std::string> keys = filament_diameter_map;
+    for (std::string &key : keys) {
+        if (key.empty() || key.find(';') != std::string::npos)
+            continue;
+        const double diameter = string_to_double_decimal_point(key);
+        if (diameter > 0.)
+            key = format_diameter_to_str(diameter);
     }
-
-    int    dense = 0;
-    size_t vi    = 0;
-    for (size_t e = 0; e < counts.size(); ++e) {
-        const std::string ext_diameter = e < extruder_diameters.size() ? format_diameter_to_str(extruder_diameters[e]) : default_diameter;
-        for (int s = 0; s < counts[e]; ++s, ++vi, ++dense) {
-            const int idx = has_slot_id ? slots[vi] : dense;
-            if (idx < 0 || idx >= list_size)
-                return {}; // inconsistent slot id: the caller falls back
-            NozzleInfo &info = ret[size_t(idx)];
-            info.diameter    = has_per_slot_diameter ? format_diameter_to_str(diams[vi]) : ext_diameter;
-            info.volume_type = NozzleVolumeType(vtypes[vi]);
-            info.group_id    = idx;
-            info.extruder_id = single_ext_multi_nozzle ? 0 : int(e);
-            info.installed   = true;
-        }
-    }
-    return ret;
+    return keys;
 }
 
-std::vector<double> missing_rack_nozzle_diameters(const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
+std::vector<int> rack_hotend_capacities(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list)
+{
+    // build_nozzle_list() keeps the topology's order and ends each tool at its last installed nozzle, so the n-th entry
+    // of a tool in the list is the n-th nozzle of that tool in the topology.
+    std::vector<int> capacities(nozzle_list.size(), 0);
+    std::map<int, int> entries_of_tool;
+    for (size_t i = 0; i < nozzle_list.size(); ++i) {
+        const NozzleInfo &nozzle = nozzle_list[i];
+        const int         nth    = entries_of_tool[nozzle.extruder_id]++;
+        if (!nozzle.installed)
+            continue;
+        int addr_id = nth;
+        int seen    = 0;
+        for (const MachineTopology::Nozzle &position : topology.nozzles)
+            if (position.tool == nozzle.extruder_id && seen++ == nth) {
+                addr_id = position.addr_id;
+                break;
+            }
+        capacities[i] = std::max(1, topology.lanes_feeding(nozzle.extruder_id, addr_id));
+    }
+    return capacities;
+}
+
+std::vector<int> add_virtual_rack_hotends(const MachineTopology           &topology,
+                                          std::vector<NozzleInfo>         &nozzle_list,
+                                          const std::vector<unsigned int> &used_filaments,
+                                          const std::vector<std::string>  &selected_nozzle_diameters,
+                                          const std::string               &default_diameter)
+{
+    const std::vector<int> real_capacities = rack_hotend_capacities(topology, nozzle_list);
+    auto nozzle_capacity = [&real_capacities](const NozzleInfo &nozzle) {
+        if (!nozzle.installed)
+            return 0;
+        // The appended virtual hotends come after the real ones and hold one filament each.
+        return nozzle.group_id >= 0 && size_t(nozzle.group_id) < real_capacities.size() ? real_capacities[size_t(nozzle.group_id)] : 1;
+    };
+    auto append_virtual_nozzle = [&nozzle_list](NozzleInfo virtual_nozzle) {
+        virtual_nozzle.group_id  = int(nozzle_list.size());
+        virtual_nozzle.installed = true;
+        nozzle_list.emplace_back(std::move(virtual_nozzle));
+    };
+
+    // Filaments given a size need room on hotends of that size; pad each size's shortfall from one of its real
+    // hotends (a Standard one if there is one).
+    std::map<std::string, int>        size_demand;
+    std::map<std::string, int>        size_supply;
+    std::map<std::string, NozzleInfo> size_source;
+    int                               unsized = 0;
+    for (unsigned int fil : used_filaments) {
+        const std::string &diameter = fil < selected_nozzle_diameters.size() ? selected_nozzle_diameters[fil] : std::string();
+        if (diameter.empty() || diameter.find(';') != std::string::npos)
+            ++unsized;
+        else
+            ++size_demand[format_diameter_to_str(string_to_double_decimal_point(diameter))];
+    }
+    for (const NozzleInfo &nozzle : nozzle_list) {
+        const int capacity = nozzle_capacity(nozzle);
+        if (capacity <= 0)
+            continue;
+        size_supply[nozzle.diameter] += capacity;
+        auto it = size_source.find(nozzle.diameter);
+        if (it == size_source.end() || (it->second.volume_type != NozzleVolumeType::nvtStandard && nozzle.volume_type == NozzleVolumeType::nvtStandard))
+            size_source[nozzle.diameter] = nozzle;
+    }
+    for (const auto &[diameter, demand] : size_demand) {
+        // No installed hotend of that size: nothing to copy, and the assignment reports it.
+        const auto source = size_source.find(diameter);
+        if (source == size_source.end())
+            continue;
+        for (int supplied = size_supply[diameter]; supplied < demand; ++supplied)
+            append_virtual_nozzle(source->second);
+    }
+    // The rest, unsized filaments included, take Standard hotends of the printer's own size.
+    auto usable = [&nozzle_list, &nozzle_capacity]() {
+        int count = 0;
+        for (const NozzleInfo &nozzle : nozzle_list)
+            count += nozzle_capacity(nozzle);
+        return count;
+    };
+    if (unsized > 0 && usable() < int(used_filaments.size())) {
+        NozzleInfo virtual_nozzle;
+        virtual_nozzle.diameter    = default_diameter;
+        virtual_nozzle.volume_type = NozzleVolumeType::nvtStandard;
+        virtual_nozzle.extruder_id = 0;
+        while (usable() < int(used_filaments.size()))
+            append_virtual_nozzle(virtual_nozzle);
+    }
+
+    std::vector<int> capacities(nozzle_list.size(), 0);
+    for (const NozzleInfo &nozzle : nozzle_list)
+        if (nozzle.group_id >= 0 && nozzle.group_id < int(nozzle_list.size()))
+            capacities[size_t(nozzle.group_id)] = nozzle_capacity(nozzle);
+    return capacities;
+}
+
+std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
 {
     std::vector<double> missing;
-    const std::vector<NozzleInfo> rack = build_nozzle_list_from_extruder_nozzles(print_config);
     std::vector<double> installed;
-    for (const NozzleInfo &nozzle : rack)
+    for (const MachineTopology::Nozzle &nozzle : topology.nozzles)
         if (nozzle.installed)
-            installed.emplace_back(string_to_double_decimal_point(nozzle.diameter));
-    // Without a per-slot rack every hotend has the printer's nozzle size, so other sizes are missing.
-    if (rack.empty())
-        installed.assign(print_config.nozzle_diameter.values.begin(), print_config.nozzle_diameter.values.end());
+            installed.emplace_back(nozzle.diameter);
     const std::vector<std::string> &selected = print_config.filament_diameter_map.values;
     for (unsigned int filament_id : filament_ids) {
         if (filament_id >= selected.size() || selected[filament_id].empty() || selected[filament_id].find(';') != std::string::npos)
@@ -171,6 +207,32 @@ std::vector<NozzleInfo> build_nozzle_list(std::vector<NozzleGroupInfo> nozzle_gr
         }
     }
     return ret;
+}
+
+std::vector<NozzleInfo> build_nozzle_list(const MachineTopology &topology)
+{
+    const std::vector<MachineTopology::Nozzle> &nozzles = topology.nozzles;
+    std::vector<NozzleInfo>                     list;
+    list.reserve(nozzles.size());
+    for (size_t first = 0; first < nozzles.size();) {
+        // A tool's entries end at its last installed nozzle, or at its first nozzle when none is installed.
+        size_t next = first;
+        size_t last = first;
+        for (; next < nozzles.size() && nozzles[next].tool == nozzles[first].tool; ++next)
+            if (nozzles[next].installed)
+                last = next;
+        for (size_t n = first; n <= last; ++n) {
+            NozzleInfo info;
+            info.diameter    = format_diameter_to_str(nozzles[n].diameter);
+            info.volume_type = nozzles[n].flow_type;
+            info.extruder_id = nozzles[n].tool;
+            info.group_id    = int(list.size());
+            info.installed   = nozzles[n].installed;
+            list.emplace_back(std::move(info));
+        }
+        first = next;
+    }
+    return list;
 }
 
 std::vector<NozzleInfo> build_nozzle_list(double diameter, const std::vector<int>& filament_nozzle_map, const std::vector<int>& filament_volume_map, const std::vector<int>& filament_map)
@@ -374,6 +436,9 @@ bool LayeredNozzleGroupResult::are_filaments_same_extruder(int filament_id1, int
     std::optional<NozzleInfo> nozzle_info2 = get_nozzle_for_filament(filament_id2, layer_id);
 
     if (!nozzle_info1 || !nozzle_info2) return false;
+
+    if (_handle_nozzle_as_extruder)
+        return nozzle_info1->group_id == nozzle_info2->group_id;
 
     return nozzle_info1->extruder_id == nozzle_info2->extruder_id;
 }
