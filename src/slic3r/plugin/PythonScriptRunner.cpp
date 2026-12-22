@@ -919,10 +919,6 @@ json strict_json(const py::handle& value, int depth = 0)
     throw std::invalid_argument("result holds a " + std::string(Py_TYPE(value.ptr())->tp_name) + ", which is not JSON");
 }
 
-// How long a stop reaches a session's threads and tasks while it is idle, and how long a run or session's end waits for
-// the work it started once a stop came.
-constexpr std::chrono::seconds kStopWindow{5};
-
 // Interrupts what a run or session runs when it is stopped, cancelled or out of time. What it interrupts depends on the
 // phase: in Body (a work's code runs) and Exit (atexit functions, the namespace's finalizers, the folder's teardown) the
 // hosting thread and the interrupt targets; in Threads (the hosting thread waits in C++ for the work it started) and
@@ -930,7 +926,7 @@ constexpr std::chrono::seconds kStopWindow{5};
 // The phase is set, and read before an interrupt, under the GIL, so no interrupt lands after the phase that allowed it.
 //
 // A session's stop() reaches what runs from then until the next work starts, and while the session is idle only for
-// kStopWindow; a cancel or a time-out reaches everything until the end, and ends the session.
+// its stop_window; a cancel or a time-out reaches everything until the end, and ends the session.
 //
 // Lock order: the GIL before this object's mutex, and this mutex before the scope's.
 class Watcher
@@ -945,6 +941,7 @@ public:
         std::chrono::milliseconds budget{0};
         std::function<void()>     stop_calls;
         bool                      stop_closes_ui = false;
+        std::chrono::milliseconds stop_window{kPythonStopWindow};
     };
 
     Watcher(Config config, PythonSession& session, unsigned long thread_ident, PyObject* interrupt, std::shared_ptr<PythonRunScope> scope)
@@ -986,11 +983,11 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         m_floor = floor;
     }
-    // With the GIL held, as the teardown starts: a stop older than kStopWindow no longer reaches it.
+    // With the GIL held, as the teardown starts: a stop older than the stop window no longer reaches it.
     void begin_teardown()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        if (m_stops_seen > m_floor && std::chrono::steady_clock::now() - m_last_stop >= kStopWindow)
+        if (m_stops_seen > m_floor && std::chrono::steady_clock::now() - m_last_stop >= m_config.stop_window)
             m_floor = m_stops_seen;
     }
     // What reaches what runs now: the end (a cancel or a time-out) when one came, else Stopped when a stop came since the
@@ -1084,7 +1081,7 @@ private:
             {
                 std::lock_guard<std::mutex> again(m_mutex);
                 reaches = m_end != Reason::None ||
-                          (m_stops_seen > m_floor && (phase != Phase::Idle || now - m_last_stop < kStopWindow));
+                          (m_stops_seen > m_floor && (phase != Phase::Idle || now - m_last_stop < m_config.stop_window));
             }
             bool sent = false;
             if (reaches && (phase == Phase::Body || phase == Phase::Exit)) {
@@ -1322,8 +1319,8 @@ void host_python_session(const PythonSessionRequest& request, PythonSession& ses
     {
         ScopedPluginAuditContext audit(request.identity);
         scope->allow_folder_reads();
-        Watcher watcher(Watcher::Config{request.cancelled, request.budget, request.stop_calls, request.stop_closes_ui}, session, ident,
-                        interrupt.ptr(), scope);
+        Watcher watcher(Watcher::Config{request.cancelled, request.budget, request.stop_calls, request.stop_closes_ui, request.stop_window},
+                        session, ident, interrupt.ptr(), scope);
         py::dict                             ns;
         bool                                 entered = false;
         py::object                           main_thread;
@@ -1546,12 +1543,12 @@ void host_python_session(const PythonSessionRequest& request, PythonSession& ses
             failure.reset();
 
             // A File work in a session that goes on reports once the waited work it started is done, as `python file.py`
-            // ends; a stop interrupts that work and gives it kStopWindow. When the session ends, its teardown waits.
+            // ends; a stop interrupts that work and gives it the stop window. When the session ends, its teardown waits.
             if (is_file && !session.end_requested()) {
                 watcher.set_phase(Watcher::Phase::Threads);
                 py::gil_scoped_release release;
                 while (!scope->quiet() && !session.end_requested()) {
-                    if (const auto since = watcher.since_stop(); since && *since >= kStopWindow)
+                    if (const auto since = watcher.since_stop(); since && *since >= request.stop_window)
                         break;
                     std::this_thread::sleep_for(std::chrono::milliseconds(50));
                 }
@@ -1605,14 +1602,14 @@ void host_python_session(const PythonSessionRequest& request, PythonSession& ses
         // Like `python file.py`, the session ends once the work it started is done: its non-daemon threads, its window
         // callbacks and the pool tasks it submitted. It waits here, without the GIL, on what it counted, never through
         // Thread.join(), whose interrupted wait marks a live thread stopped. A stop interrupts that work and gives it
-        // kStopWindow; then the session stops waiting and closes its admission anyway.
+        // the stop window; then the session stops waiting and closes its admission anyway.
         scope->mark_ending();
         uninterrupted([&] { watcher.begin_teardown(); });
         watcher.set_phase(Watcher::Phase::Threads);
         {
             py::gil_scoped_release release;
             while (!scope->close_admission_if_quiet()) {
-                if (const auto since = watcher.since_stop(); since && *since >= kStopWindow) {
+                if (const auto since = watcher.since_stop(); since && *since >= request.stop_window) {
                     scope->close_admission();
                     break;
                 }
@@ -1706,6 +1703,7 @@ PythonRunOutcome run_python_code(const PythonRunRequest& request)
     hosted.cancelled      = request.cancelled;
     hosted.stop_calls     = request.stop_calls;
     hosted.stop_closes_ui = true;
+    hosted.stop_window    = request.stop_window;
     hosted.stream_output  = false;
     hosted.quote_source   = false;
     hosted.report_cells   = false;

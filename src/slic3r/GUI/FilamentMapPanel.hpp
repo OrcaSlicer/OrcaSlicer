@@ -34,10 +34,6 @@ struct NozzleInventory
 // The inventory of the printer being edited and the project.
 NozzleInventory nozzle_inventory(const PresetBundle& preset_bundle);
 
-// Whether one of the extruders can hold several nozzles. Only such an extruder keeps an inventory worth checking: a
-// plain multi-extruder printer has none, and checking it would refuse every grouping whenever its counts are stale.
-bool has_multi_nozzle_extruder(const std::vector<int>& max_nozzle_counts);
-
 // An extruder (0-based) that a manual filament grouping gives filaments and that has no nozzle of the volume type
 // they need.
 struct NozzleShortage
