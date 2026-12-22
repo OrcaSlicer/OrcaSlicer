@@ -6,7 +6,6 @@
 #include <limits>
 #include <optional>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 #include <memory>
@@ -169,8 +168,8 @@ public:
   // change the Print: the caller issues the warning where a print step is active (G-code export).
   const std::string &precise_seam_warning() const { return m_precise_seam_warning; }
 
-  // Outer walls whose seam was already placed, collected by place_seam() in print order.
-  using PlacedOuterWalls = std::unordered_set<const SeamPlacerImpl::Perimeter*>;
+  // Outer walls whose seam was already placed, and whether the last wall printed on each runs counter-clockwise.
+  using PlacedOuterWalls = std::unordered_map<const SeamPlacerImpl::Perimeter*, bool>;
 
   void place_seam(const Layer *layer, ExtrusionLoop &loop, const Point &last_pos, float& overhang,
                   PlacedOuterWalls &placed_outer_walls) const;

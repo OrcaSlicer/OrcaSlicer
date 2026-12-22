@@ -2615,8 +2615,11 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
   overhang = layer_perimeters.points[seam_index].unsupported_dist;
 
   const Perimeter *outer_wall = &layer_perimeters.points[closest_perimeter_point_index].perimeter;
-  if (is_outer_wall(loop))
-    placed_outer_walls.insert(outer_wall);
+  const bool is_ccw = loop.is_counter_clockwise();
+  const auto placed_outer_wall = placed_outer_walls.find(outer_wall);
+  const bool follows_direction = placed_outer_wall != placed_outer_walls.end() && placed_outer_wall->second == is_ccw;
+  if (placed_outer_wall != placed_outer_walls.end() || is_outer_wall(loop))
+    placed_outer_walls[outer_wall] = is_ccw;
 
   if (loop.role() == ExtrusionRole::erPerimeter) { //Hopefully inner perimeter
     const SeamCandidate &perimeter_point = layer_perimeters.points[seam_index];
@@ -2665,8 +2668,9 @@ void SeamPlacer::place_seam(const Layer *layer, ExtrusionLoop &loop,
       // Whole laps end where they started; dropping them keeps the walk below one lap. The walk measures in XY.
       const float lap = static_cast<float>(unscale<double>(loop.polygon().length()));
       depth = std::fmod(depth, lap);
-      // Each wall has to start ahead of the previous one, so walls printed before their outer wall shift backwards.
-      if (placed_outer_walls.count(outer_wall) == 0)
+      // Each wall has to start ahead of the previous one, in the direction that one was printed. So walls printed
+      // before their outer wall, or right after a wall of the opposite direction, shift backwards.
+      if (!follows_direction)
         depth = lap - depth;
 
       while (depth > 0.0f) {
