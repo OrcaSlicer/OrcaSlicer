@@ -5880,13 +5880,12 @@ msgid "Enable slowing down for overhangs to use this setting."
 msgstr "Włącz zwalnianie przy nawisach, aby użyć tego ustawienia."
 
 # AI Translated
-# Needs human review: 'shown in Expert mode' rendered as 'widoczny w trybie eksperckim'; check against the mode name used in the UI.
 msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
-msgstr "Aby użyć tego ustawienia, wyłącz model szybkości nawisów (widoczny w trybie eksperckim)."
+msgstr "Wyłącz model szybkości nawisów (widoczny w trybie „Eksperckie”), aby użyć tego ustawienia."
 
 # AI Translated
 msgid "Enable the overhang speed model to edit it."
-msgstr "Aby edytować, włącz model szybkości nawisów."
+msgstr "Włącz model szybkości nawisów, aby go edytować."
 
 # AI Translated
 msgid "This setting is available in object settings rather than global print settings."

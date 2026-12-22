@@ -4700,6 +4700,13 @@ TEST_CASE("Slicing names the extruder of the nozzle variant whose overhang speed
               "Overhang speed model, extruder 2 (Direct Drive Standard): Table row 3: " + unread_model_message +
                   " [90,40%]");
     }
+    SECTION("none where the variant does not use its model") {
+        models = {"10,80%;100,50%", "10,50%;90,40%"};
+        const std::string unused = GENERATE(as<std::string>{}, "enable_overhang_speed_model", "enable_overhang_speed");
+        INFO("off: " << unused);
+        config.set_deserialize_strict(unused, "1,0");
+        CHECK(speed_model_validation(config, {}, print).string.empty());
+    }
     SECTION("an object's") {
         models = {"10,80%;100,50%", "100,50%"};
         CHECK(speed_model_validation(config, {{}, {{"overhang_speed_model", "90,40%;100,50%"}}}, print).string ==
@@ -4725,9 +4732,13 @@ TEST_CASE("Overhang speed model speeds below 1mm/s print at 1mm/s", "[ExtrusionP
     std::vector<std::string> stopped;
     for (const std::string &command : gcode_commands(gcode)) {
         std::istringstream words(command);
-        for (std::string word; words >> word;)
-            if (word.size() > 1 && word[0] == 'F' && std::stod(word.substr(1)) < 0.5)
+        for (std::string word; words >> word;) {
+            // A word of a firmware command can start with F too.
+            const bool feed_rate = word.size() > 1 && word[0] == 'F' &&
+                                   word.find_first_not_of("0123456789.", 1) == std::string::npos;
+            if (feed_rate && std::stod(word.substr(1)) < 0.5)
                 stopped.push_back(command);
+        }
     }
     CHECK(stopped.empty());
 }

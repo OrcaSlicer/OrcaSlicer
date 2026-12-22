@@ -4353,34 +4353,6 @@ static DynamicPrintConfig object_print_config(const DynamicPrintConfig& process,
     return config;
 }
 
-// Edits the overhang speed models of each object and tells whether any changed. Strings have no nil entry, so an object
-// that overrides the models holds those of all variants: edit gets the object's own, or the process's where it has
-// none, and an object whose models end up those of the process drops the override.
-static bool edit_object_overhang_speed_models(
-    const std::map<ObjectBase*, ModelConfig*>& objects, const ConfigOptionStrings& process,
-    const std::function<void(const ModelConfig&, std::vector<std::string>&)>& edit)
-{
-    bool changed = false;
-    for (const auto& entry : objects) {
-        ModelConfig* config = entry.second;
-        const auto* own = dynamic_cast<const ConfigOptionStrings*>(config->option("overhang_speed_model"));
-        std::vector<std::string> models = process.values;
-        for (size_t column = 0; own != nullptr && column < std::min(own->size(), models.size()); ++column)
-            models[column] = own->values[column];
-        const std::vector<std::string> before = models;
-        edit(*config, models);
-        // Models that already were those of the process still drop their override: it would not follow the process.
-        if (models == before && (own == nullptr || models != process.values))
-            continue;
-        changed = true;
-        if (models == process.values)
-            config->erase("overhang_speed_model");
-        else
-            config->set_key_value("overhang_speed_model", new ConfigOptionStrings(models));
-    }
-    return changed;
-}
-
 void TabPrintModel::load_overhang_speed_models(const std::vector<std::string>& models)
 {
     const auto* shown = m_config->option<ConfigOptionStrings>("overhang_speed_model");
@@ -4389,12 +4361,13 @@ void TabPrintModel::load_overhang_speed_models(const std::vector<std::string>& m
         return;
     wxGetApp().plater()->take_snapshot(std::string("Change Option overhang_speed_model"));
     // The models the editor changed go to every object, which keeps its own others.
-    const auto take = [&models, shown](const ModelConfig&, std::vector<std::string>& own) {
+    const auto take = [&models, shown](std::vector<std::string>& own) {
         for (size_t column = 0; column < std::min(own.size(), models.size()); ++column)
             if (column >= shown->size() || models[column] != shown->values[column])
                 own[column] = models[column];
     };
-    edit_object_overhang_speed_models(m_object_configs, *process, take);
+    for (const auto& object : m_object_configs)
+        edit_overhang_speed_model_override(*object.second, *process, take);
     update_model_config();
     // As an edit in a field: the tab updates, the plates are to be sliced again and the object list shows the change.
     TabPrint::on_value_change("overhang_speed_model", boost::any(models));
@@ -4428,7 +4401,14 @@ void TabPrintModel::fill_overhang_speed_model(size_t column, bool on)
             model = saved;
         models[column] = std::move(model);
     };
-    if (edit_object_overhang_speed_models(m_object_configs, *process_models, fill))
+    bool changed = false;
+    for (const auto& object : m_object_configs) {
+        ModelConfig& own = *object.second;
+        if (edit_overhang_speed_model_override(own, *process_models,
+                                               [&](std::vector<std::string>& models) { fill(own, models); }))
+            changed = true;
+    }
+    if (changed)
         update_model_config();
 }
 

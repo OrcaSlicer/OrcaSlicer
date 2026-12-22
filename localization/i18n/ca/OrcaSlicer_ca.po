@@ -17006,7 +17006,7 @@ msgstr "Model de velocitat de voladís"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Corba de la velocitat del perímetre segons el voladís, la fracció sense suport de l'amplada de línia del perímetre, de 0% a 100%. Comença a la velocitat del perímetre al 0% i passa suaument pels seus punts sense sobrepassar-los. Les velocitats són en mm/s o en % de la velocitat del perímetre, exterior o interior, després dels límits volumètrics i de la unió en bisell. Les velocitats superiors a la del perímetre només imprimeixen més de pressa amb Permetre velocitats de voladís superiors a la velocitat del perímetre activat. Els punts s'editen en un gràfic o en una taula, a l'editor que obre el botó."
+msgstr "Corba de la velocitat del perímetre segons el voladís, la fracció sense suport de l'amplada de línia del perímetre, de 0% a 100%. Comença a la velocitat del perímetre al 0% i passa suaument pels seus punts sense sobrepassar-los. Les velocitats són en mm/s o en % de la velocitat del perímetre, exterior o interior, després dels límits volumètrics i de la unió en bisell. Les velocitats superiors a la del perímetre només imprimeixen més de pressa amb \"Permetre velocitats de voladís superiors a la velocitat del perímetre\" activat. Els punts s'editen en un gràfic o en una taula, a l'editor que obre el botó."
 
 # AI Translated
 msgid ""
@@ -39346,7 +39346,7 @@ msgstr "Aquesta variant de broquet no té velocitat de perímetre, de manera que
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Fins a %1%%% (ratllat), la imprecisió del laminat també es llegeix com a voladís en perímetres totalment suportats: una velocitat definida allà també alenteix aquests perímetres."
+msgstr "Fins a %1%%% (zona ratllada), la imprecisió del laminat també es llegeix com a voladís en perímetres totalment suportats: una velocitat definida allà també alenteix aquests perímetres."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."

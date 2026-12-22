@@ -39071,7 +39071,7 @@ msgstr "Šis purkštuko variantas neturi sienelės greičio, todėl jo taškų n
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Iki %1%%% (brūkšniuota) sluoksniavimo netikslumas net visiškai atremtose sienelėse nuskaitomas kaip iškyša: ten nustatytas greitis sulėtina ir tas sienelės."
+msgstr "Iki %1%%% (užbrūkšniuota sritis) sluoksniavimo netikslumas net visiškai atremtose sienelėse nuskaitomas kaip iškyša: ten nustatytas greitis sulėtina ir tas sieneles."
 
 # AI Translated
 # Needs human review: Check technical wording and concise UI phrasing.

@@ -208,8 +208,8 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
 
 - `tests/libslic3r/test_overhang_speed_model.cpp`: reading and validating strings, sampling within the
   tolerance and between the points, the cache, the editor's model (anchor, units, conversion, drag
-  bounds, defaults, seeds, pasted strings, undo and redo), the curve of the five speeds and the contour error, the
-  flag's fill, and the options.
+  bounds, defaults, seeds, pasted strings, undo and redo), the curve of the five speeds and the contour
+  error, the flag's fill, the models of an object, and the options.
 - `tests/libslic3r/test_config_variant_expansion.cpp`: the curves of each variant through the variant
   remaps of presets and objects.
 - `tests/fff_print/test_extrusion_processor.cpp`: wall speeds under the model, the drawn curve from 0%,

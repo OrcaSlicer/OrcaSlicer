@@ -5638,11 +5638,11 @@ msgstr "Включите «Замедляться на нависаниях», �
 
 # AI Translated
 msgid "Disable the overhang speed model, shown in Expert mode, to use this setting."
-msgstr "Чтобы использовать этот параметр, отключите модель скоростей на нависаниях (она показана в экспертном режиме)."
+msgstr "Отключите модель скоростей на нависаниях (она показана в экспертном режиме), чтобы использовать этот параметр."
 
 # AI Translated
 msgid "Enable the overhang speed model to edit it."
-msgstr "Чтобы редактировать, включите модель скоростей на нависаниях."
+msgstr "Включите модель скоростей на нависаниях, чтобы изменить её."
 
 # AI Translated
 msgid "This setting is available in object settings rather than global print settings."
@@ -16362,7 +16362,7 @@ msgstr "Модель скоростей на нависаниях"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Кривая зависимости скорости периметра от нависания — доли ширины линии периметра без опоры, от 0% до 100%. В точке 0% она начинается со скорости периметра и плавно проходит через свои точки, не выходя за их значения. Скорости задаются в мм/с или в % от скорости периметра: внешнего или внутреннего, с учётом объёмных ограничений и ограничений косого шва. Скорость выше скорости периметра применяется, только если включена опция «Разрешать скорость на нависаниях выше скорости периметров». Точки редактируются на графике или в таблице в редакторе, который открывается кнопкой."
+msgstr "Кривая зависимости скорости периметра от нависания — доли ширины линии периметра без опоры, от 0% до 100%. В точке 0% она начинается со скорости периметра и плавно проходит через свои точки, не выходя за их значения. Скорости задаются в мм/с или в % от скорости периметра: внешнего или внутреннего, с учётом ограничений объёмного расхода и косого шва. Скорость выше скорости периметра применяется, только если включена опция «Разрешать скорость на нависаниях выше скорости периметров». Точки редактируются на графике или в таблице в редакторе, который открывается кнопкой."
 
 # AI Translated
 msgid ""
@@ -38691,7 +38691,7 @@ msgstr "Последнее нависание должно быть 100%."
 
 # AI Translated
 msgid "Each point must be an overhang and a speed separated by a comma."
-msgstr "Каждая точка — это нависание и скорость через запятую."
+msgstr "Каждая точка должна состоять из нависания и скорости, разделённых запятой."
 
 # AI Translated
 #, no-c-format, no-boost-format

@@ -44001,11 +44001,10 @@ msgid "This nozzle variant has no wall speed, so its points cannot be converted.
 msgstr "Esta variante de boquilla non ten velocidade de perímetro, polo que os seus puntos non se poden converter."
 
 # AI Translated
-# Needs human review: wording of "hatched" (raiado) for the graph area
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Ata o %1%%% (raiado), a imprecisión do laminado tamén se le como voadizo nos perímetros totalmente apoiados: unha velocidade fixada aí tamén reduce a velocidade deses perímetros."
+msgstr "Ata o %1%%% (zona raiada), a imprecisión do laminado tamén se le como voadizo nos perímetros totalmente apoiados: unha velocidade fixada aí tamén reduce a velocidade deses perímetros."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."

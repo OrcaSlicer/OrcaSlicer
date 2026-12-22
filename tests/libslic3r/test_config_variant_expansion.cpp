@@ -6,6 +6,7 @@
 #include <utility>
 #include <cmath>
 
+#include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_vector.hpp>
@@ -936,6 +937,29 @@ TEST_CASE("A process's overhang speed models stay with their nozzle variants on 
     // system process's.
     CHECK(process.option<ConfigOptionStrings>("overhang_speed_model")->values ==
           std::vector<std::string>({"30,60%;100,20%", "10,90%;100,50%", "5,180;100,40", "40,50%;100,10%"}));
+}
+
+TEST_CASE("An empty overhang speed model gives way to one of the same nozzle variant, then to the system process's",
+          "[Config][VariantExpansion]")
+{
+    // The models of the High Flow columns of the two extruders, and the one the new printer's High Flow nozzle gets.
+    const auto [first, second, expected] = GENERATE(table<std::string, std::string, std::string>({
+        {"10,90%;100,50%", "20,70%;100,30%", "10,90%;100,50%"},
+        {"", "20,70%;100,30%", "20,70%;100,30%"},
+        {"", "", "30,60%;100,20%"},
+    }));
+    CAPTURE(first, second);
+    DynamicPrintConfig process = process_with_models(two_extruder_ids, two_extruder_variants,
+                                                     {"5,180;100,40", first, "5,180;100,40", second});
+    DynamicPrintConfig system_process =
+        process_with_models({1}, {"Direct Drive High Flow"}, {"30,60%;100,20%"});
+    std::set<std::string>    keys{"print_extruder_id", "print_extruder_variant", "overhang_speed_model"};
+    std::vector<std::string> extruder_variants{"Direct Drive High Flow"};
+
+    REQUIRE(process.update_values_from_multi_to_multi(system_process, keys, "print_extruder_id",
+                                                      "print_extruder_variant", extruder_variants) == 0);
+
+    CHECK(process.option<ConfigOptionStrings>("overhang_speed_model")->values == std::vector<std::string>{expected});
 }
 
 TEST_CASE("get_index_for_extruder returns -1 when no variant column matches the extruder", "[Config]")

@@ -39081,7 +39081,7 @@ msgstr "Hız (%)"
 
 # AI Translated
 msgid "Overhang Speed Model"
-msgstr "Çıkıntı Hızı Modeli"
+msgstr "Çıkıntı hızı modeli"
 
 # AI Translated
 #, no-c-format, no-boost-format
@@ -39112,7 +39112,7 @@ msgstr "Bu nozul varyantının duvar hızı yok, bu yüzden noktaları dönüşt
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Çıkıntı %1%%% değerine kadarken (taralı), dilimleme hatası tam desteklenen duvarlarda da çıkıntı gibi okunur: burada ayarlanan hız bu duvarları da yavaşlatır."
+msgstr "%%%1% değerine kadar (taralı bölge), dilimleme hatası tam desteklenen duvarlarda da çıkıntı olarak algılanır: bu aralıkta ayarlanan bir hız bu duvarları da yavaşlatır."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39182,7 +39182,7 @@ msgstr "Çıkıntılar en fazla %100 olmalıdır."
 
 # AI Translated
 msgid "Overhangs must strictly increase."
-msgstr "Çıkıntılar kesinlikle artmalıdır."
+msgstr "Her çıkıntı bir öncekinden büyük olmalıdır."
 
 # AI Translated
 msgid "Speeds must be greater than 0."

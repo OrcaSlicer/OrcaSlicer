@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <map>
 #include <string>
@@ -417,6 +418,23 @@ std::string overhang_speed_model_for_flag(const std::string& model, bool on, con
     start.clear();
     if (model == saved) return model;
     return (!from.empty() && model == from) || (saved.empty() && model == ranges) ? std::string() : model;
+}
+
+bool edit_overhang_speed_model_override(ModelConfig& object, const ConfigOptionStrings& process,
+                                        const std::function<void(std::vector<std::string>&)>& edit)
+{
+    const auto* own = dynamic_cast<const ConfigOptionStrings*>(object.option("overhang_speed_model"));
+    std::vector<std::string> models = process.values;
+    for (size_t column = 0; own != nullptr && column < std::min(own->size(), models.size()); ++column)
+        models[column] = own->values[column];
+    const std::vector<std::string> before = models;
+    edit(models);
+    if (models == before && (own == nullptr || models != process.values)) return false;
+    if (models == process.values)
+        object.erase("overhang_speed_model");
+    else
+        object.set_key_value("overhang_speed_model", new ConfigOptionStrings(models));
+    return true;
 }
 
 OverhangSpeedModel::OverhangSpeedModel(const std::string& value, double wall_speed, const std::string& defaults)

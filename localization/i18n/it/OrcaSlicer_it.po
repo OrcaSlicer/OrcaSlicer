@@ -16822,7 +16822,7 @@ msgstr "Modello di velocità sulle sporgenze"
 # AI Translated
 #, no-c-format, no-boost-format
 msgid "A curve of wall speed against overhang, the unsupported fraction of the wall line width, from 0% to 100%. It starts at the wall speed at 0% and passes smoothly through its points without overshooting them. Speeds are in mm/s or in % of the wall speed, the outer or inner wall speed after volumetric and scarf-seam limits. Speeds above the wall speed print faster only with Allow overhang speeds above wall speed enabled. The points are edited on a graph or in a table in the editor that the button opens."
-msgstr "Curva della velocità della parete in funzione della sporgenza, la frazione non supportata della larghezza della linea della parete, da 0% a 100%. Parte dalla velocità della parete a 0% e passa in modo continuo per i suoi punti senza superarli. Le velocità sono in mm/s o in % della velocità della parete, esterna o interna, dopo i limiti volumetrici e della cucitura obliqua. Le velocità superiori alla velocità della parete stampano più veloci solo con Consenti velocità sulle sporgenze superiori alla velocità della parete attivo. I punti si modificano in un grafico o in una tabella, nell'editor aperto dal pulsante."
+msgstr "Curva della velocità della parete in funzione della sporgenza, la frazione non supportata della larghezza della linea della parete, da 0% a 100%. Parte dalla velocità della parete a 0% e passa in modo continuo per i suoi punti senza superarli. Le velocità sono in mm/s o in % della velocità della parete, esterna o interna, dopo i limiti volumetrici e della cucitura obliqua. Le velocità superiori alla velocità della parete stampano più veloci solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" attivo. I punti si modificano in un grafico o in una tabella, nell'editor aperto dal pulsante."
 
 # AI Translated
 msgid ""
@@ -39050,7 +39050,7 @@ msgstr "Questa variante dell'ugello non ha una velocità della parete, quindi i 
 #. TRN %1% is an overhang in percent, such as 3.2. The percent sign follows it.
 #, boost-format
 msgid "Up to %1%%% (hatched), slicing inaccuracy also reads as overhang on fully supported walls: a speed set there slows those walls too."
-msgstr "Fino a %1%%% (tratteggiato), l'imprecisione dell'elaborazione viene letta come sporgenza anche sulle pareti completamente supportate: una velocità impostata lì rallenta anche quelle pareti."
+msgstr "Fino a %1%%% (area tratteggiata), l'imprecisione dell'elaborazione viene letta come sporgenza anche sulle pareti completamente supportate: una velocità impostata lì rallenta anche quelle pareti."
 
 # AI Translated
 msgid "CSV must contain exactly two columns per line."
@@ -39120,7 +39120,7 @@ msgstr "Le sporgenze devono essere al massimo 100%."
 
 # AI Translated
 msgid "Overhangs must strictly increase."
-msgstr "Le sporgenze devono aumentare in modo stretto."
+msgstr "Le sporgenze devono crescere strettamente."
 
 # AI Translated
 msgid "Speeds must be greater than 0."
