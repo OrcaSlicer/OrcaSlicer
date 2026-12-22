@@ -2751,8 +2751,6 @@ void GUI_App::init_app_config()
         const boost::filesystem::path data_dir_path(default_data_dir());
         migrate_flatpak_legacy_datadir(data_dir_path);
         set_data_dir(data_dir_path.string());
-        // With an error_code: this runs before logging is set up, so an unwritable data
-        // directory must surface as a clear error rather than a thrown filesystem_error.
         boost::system::error_code data_dir_ec;
         boost::filesystem::create_directories(data_dir_path, data_dir_ec);
         if (data_dir_ec)
@@ -2779,8 +2777,6 @@ void GUI_App::init_app_config()
             //BBS create folder if not exists
             boost::filesystem::path data_dir_path(data_dir);
             set_data_dir(data_dir);
-            // With an error_code: this runs before logging is set up, so an unwritable data
-            // directory must surface as a clear error rather than a thrown filesystem_error.
             boost::system::error_code data_dir_ec;
             boost::filesystem::create_directories(data_dir_path, data_dir_ec);
             if (data_dir_ec)
