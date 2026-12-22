@@ -1830,6 +1830,25 @@ TEST_CASE("layer G-codes are edited on the layer slider as its menus edit them",
     CHECK(hand_over().empty());
     CHECK_FALSE(edit({{"clear", true}}));
 
+    // The codes of the moves slider run inside layers and take no tick; only clear removes them.
+    CustomGCode::Info stored;
+    stored.gcodes.push_back({0.6, CustomGCode::PausePrint, 1, "", "", CustomGCode::LayerPosition{12.5, 1., 2.}});
+    slider.SetTicksValues(stored);
+    CHECK(slider.GetTicks().empty());
+    CHECK(slider.GetTicksValues().gcodes == stored.gcodes);
+    REQUIRE(edit({{"add", {{{"layer", 5}, {"type", "pause"}}, {{"layer", 3}, {"type", "pause"}}}}}));
+    codes = hand_over();
+    REQUIRE(codes.size() == 3);
+    CHECK_FALSE(codes[0].position);
+    CHECK(codes[1] == stored.gcodes.front());
+    CHECK_THAT(codes[2].print_z, WithinAbs(1.0, 1e-9));
+    REQUIRE(edit({{"remove", {{{"layer", 3}}}}}));
+    codes = hand_over();
+    REQUIRE(codes.size() == 2);
+    CHECK(codes[0] == stored.gcodes.front());
+    REQUIRE(edit({{"clear", true}}));
+    CHECK(hand_over().empty());
+
     // On one filament the menus offer no filament change.
     slider.SetExtruderColors({"#FFFFFF"});
     refused({{"add", {{{"layer", 4}, {"type", "change_filament"}, {"filament", 1}}}}}, "change_filament needs two or more filaments", 1);

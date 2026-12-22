@@ -541,6 +541,13 @@ void Preview::update_layers_slider_mode()
 
     IMSlider *m_layers_slider = m_canvas->get_gcode_viewer().get_layers_slider();
     m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder, can_change_color);
+
+    // A filament change inside a layer needs a layer that prints with one filament, support and prime tower included.
+    const DynamicPrintConfig &print_config = wxGetApp().preset_bundle->prints.get_edited_preset().config;
+    const bool tower_filament = print_config.opt_bool("enable_prime_tower") && print_config.opt_int("wipe_tower_filament") > 0;
+    const bool one_filament   = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_extruders().size() <= 1;
+    m_canvas->get_gcode_viewer().get_moves_slider()->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder,
+                                                                            can_change_color && one_filament && !tower_filament);
 }
 
 void Preview::update_layers_slider(const std::vector<double>& layers_z, bool keep_z_range)
@@ -575,6 +582,8 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
 
     // first of all update extruder colors to avoid crash, when we are switching printer preset from MM to SM
     m_layers_slider->SetExtruderColors(plater->get_extruder_colors_from_plater_config(wxGetApp().is_editor() ? nullptr : m_gcode_result));
+    IMSlider *moves_slider = m_canvas->get_gcode_viewer().get_moves_slider();
+    moves_slider->SetExtruderColors(m_layers_slider->GetExtruderColors());
     m_layers_slider->SetSliderValues(layers_z);
     assert(m_layers_slider->GetMinValue() == 0);
     m_layers_slider->SetMaxValue(layers_z.empty() ? 0 : layers_z.size() - 1);
@@ -597,6 +606,7 @@ void Preview::update_layers_slider(const std::vector<double>& layers_z, bool kee
     auto curr_print_seq = curr_plate->get_real_print_seq();
     bool sequential_print = (curr_print_seq == PrintSequence::ByObject);
     m_layers_slider->SetDrawMode(sequential_print);
+    moves_slider->SetDrawMode(sequential_print);
     
     m_layers_slider->SetTicksValues(ticks_info_from_curr_plate);
 

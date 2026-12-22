@@ -538,6 +538,8 @@ public:
     void show_layer_range(std::optional<int> low, int high);
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
+    // Hands the codes edited on the moves slider to the layers slider, which keeps all the codes of the plate.
+    void take_moves_slider_codes();
     void update_layers_slider_mode();
 
     const libvgcode::Interval& get_gcode_view_full_range() const { return m_viewer.get_view_full_range(); }
@@ -662,6 +664,13 @@ private:
     void render_legend(float &legend_height, int canvas_width, int canvas_height, int right_margin);
     void render_legend_color_arr_recommen(float window_padding);
     void render_slider(int canvas_width, int canvas_height);
+
+    // The codes inside the layers of the moves slider: their marks, layers and places.
+    void show_codes_on_moves_slider();
+    uint32_t first_layer_on_moves_slider() const;
+    // Index of the layer printed at this height, when the moves slider has its moves.
+    std::optional<uint32_t> layer_on_moves_slider(const std::vector<double>& layers_zs, double print_z) const;
+    std::vector<libvgcode::CodePlace> layer_code_places(uint32_t layer) const;
 };
 
 } // namespace GUI

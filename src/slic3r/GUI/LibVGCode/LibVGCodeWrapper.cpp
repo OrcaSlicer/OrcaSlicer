@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <utility>
 #include <cassert>
@@ -293,6 +294,49 @@ std::vector<uint8_t> LayersClosedByInfill::finish(size_t layers_count) const
         ret[i] = static_cast<uint8_t>((from_above ? 1 : 0) | (from_below ? 2 : 0));
     }
     return ret;
+}
+
+std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)>& vertex_at, size_t vertices_count,
+    uint32_t layer_id, const Slic3r::Vec2d& plate_origin)
+{
+    // the first vertex of the layer
+    size_t first = 0;
+    for (size_t count = vertices_count; count > 0;) {
+        const size_t half = count / 2;
+        if (vertex_at(first + half).layer_id < layer_id) {
+            first += half + 1;
+            count -= half + 1;
+        }
+        else
+            count = half;
+    }
+
+    std::vector<CodePlace> places;
+    if (first == vertices_count || vertex_at(first).layer_id != layer_id)
+        return places;
+
+    double length = 0.0;
+    size_t vertex = first;
+    const auto add_place = [&](const Vec3& point) {
+        places.push_back({ vertex, { length, point[0] - plate_origin.x(), point[1] - plate_origin.y() } });
+    };
+    for (size_t id = std::max<size_t>(first, 1); id < vertices_count; ++id) {
+        const PathVertex& v = vertex_at(id);
+        if (v.layer_id != layer_id)
+            break;
+        // what CustomGCode::LayerPosition::length leaves out
+        if (!v.is_extrusion() || v.role == EGCodeExtrusionRole::WipeTower || v.role == EGCodeExtrusionRole::Custom)
+            continue;
+        const Vec3&  from    = vertex_at(id - 1).position;
+        const double segment = std::hypot(double(v.position[0]) - from[0], double(v.position[1]) - from[1]);
+        if (segment == 0.0)
+            continue;
+        add_place(from);
+        length += segment;
+        vertex  = id;
+    }
+    add_place(vertex_at(vertex).position);
+    return places;
 }
 
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,

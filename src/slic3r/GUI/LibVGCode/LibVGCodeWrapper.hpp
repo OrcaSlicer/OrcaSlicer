@@ -14,11 +14,13 @@
 #include <vector>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <utility>
 
 #include "../../src/libvgcode/include/Types.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Point.hpp"
@@ -26,10 +28,6 @@
 
 namespace Slic3r {
 class Print;
-
-namespace CustomGCode {
-struct Item;
-}  // namespace CustomGCode
 } // namespace Slic3r
 
 namespace libvgcode {
@@ -99,6 +97,18 @@ private:
     std::map<int, std::pair<uint32_t, uint32_t>> m_sparse_span;
     bool m_labelled{ false };
 };
+
+// A place inside a layer where a code can run, and the vertex it runs after.
+struct CodePlace
+{
+    size_t                             vertex{ 0 };
+    Slic3r::CustomGCode::LayerPosition position{ 0.0, 0.0, 0.0 };
+};
+
+// The places of a layer in printing order: before each of its extrusions and after the last one. The layer ids of the
+// vertices must not decrease.
+extern std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)>& vertex_at, size_t vertices_count,
+    uint32_t layer_id, const Slic3r::Vec2d& plate_origin);
 
 // mapping from Slic3r::GCodeProcessorResult to libvgcode::GCodeInputData
 extern GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,

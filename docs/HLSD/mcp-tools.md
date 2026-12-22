@@ -208,7 +208,7 @@ preset. Staying in the test project, `settings_set {reset_all: true, values}` wi
 test's settings and sets a measured value in one call. `plate_set_settings` applies the dialog's OK only when a value
 changes, so a call that changes nothing leaves the project clean; the plate tab's `skirt_start_angle` is not among its
 keys. In `plate_list`'s `layer_gcode`, a code's `z` is rounded to the G-code's 0.001 mm, and its `layer` is left out for
-a code above the top layer.
+a code above the top layer; `inside_layer` marks a code of the moves slider, which runs in the middle of its layer.
 
 ### Presets and settings
 
@@ -968,7 +968,8 @@ set as it is):
   slice valid, and a pause on a printer with no `machine_pause_gcode` is a warning. When the slider next loads the
   plate it drops the codes it cannot keep: the filament changes once the objects print with different filaments, and
   every code once the plate prints by object. `plate_list`'s `layer_gcode` can also hold `color_change`, an old
-  project's colour change, which no call adds.
+  project's colour change, and codes inside a layer, placed on the moves slider: no call adds either, and of the
+  codes inside layers `clear` alone removes any.
 - **Work in the background.** `plate_slice`, `project_export` of G-code, `object_arrange`,
   `object_auto_orient`, `object_fix`, `script_run`, `replay_run`, `recording_encode` and `plugin_refresh`
   wait for their work within the reply budget, then reply with a job. A slice or export holds the project

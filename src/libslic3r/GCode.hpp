@@ -988,6 +988,22 @@ protected:
     bool m_need_change_layer_lift_z = false;
     int m_start_gcode_filament = -1;
     std::string m_filament_instances_code;
+    // The labels opening and closing the object being printed, for the printer to exclude it. Empty between objects.
+    std::pair<std::string, std::string> m_object_labels;
+    std::pair<std::string, std::string> exclude_object_labels(const InstanceToPrint &instance);
+
+    // The codes still to run inside the layer being printed, and how far the layer has got.
+    struct InLayerCodes
+    {
+        const LayerTools *layer_tools { nullptr }; // null when no code is left
+        size_t            next { 0 };              // index in layer_tools->in_layer_codes
+        size_t            extruder { 0 };          // index in layer_tools->extruders of the filament printing
+        double            length { 0. };           // extruded on the layer, mm (see CustomGCode::LayerPosition)
+    } m_in_layer;
+    // Distance along the path, mm, at which the next code inside the layer runs. Nothing when that comes after the path.
+    std::optional<double> distance_to_in_layer_code(const ExtrusionPath &path) const;
+    // mid_path: the code interrupts a path.
+    std::string emit_in_layer_code(bool mid_path);
 
     // Object layer id of the layer being generated; keys the per-filament config-slot
     // resolvers. Distinct from m_layer_index (an export progress counter starting at -1).
@@ -1031,6 +1047,8 @@ protected:
     double      calc_max_volumetric_speed(const double layer_height, const double line_width, const std::string co_str);
     std::string _extrude(const ExtrusionPath &path, const std::string &path_description = "", double speed = -1);
     ExtrusionPaths belt_cut_at_band_edges(const ExtrusionPath &path, std::vector<std::vector<double>> &uncut_line_lengths) const;
+    // _extrude() of a path that no code inside the layer interrupts.
+    std::string _extrude_uninterrupted(const ExtrusionPath &path, const std::string &path_description, double speed);
     // _extrude() of a path that stays in one band above the belt (see belt_cut_at_band_edges()).
     std::string _extrude_piece(const ExtrusionPath &path, const std::string &path_description, double speed);
     // First point of the path in the slicing frame, for the per-point first-layer test.

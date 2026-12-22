@@ -854,6 +854,11 @@ TEST_CASE("a plate's layer G-codes read back by height, on the layer the Preview
     CHECK(out[2] == json{{"z", 10.2}, {"type", "custom"}, {"gcode", "M104 S215"}});
     // Without an up-to-date slice there are no layer numbers.
     CHECK_FALSE(layer_gcode_json(codes, {})[0].contains("layer"));
+
+    // A code of the moves slider comes after the code before its layer.
+    codes.gcodes.insert(codes.gcodes.begin(), {double(5.2f), CustomGCode::Custom, 1, "", "M300", CustomGCode::LayerPosition{3., 0., 0.}});
+    CHECK(layer_gcode_json(codes, zs)[1] == out[1]);
+    CHECK(layer_gcode_json(codes, zs)[2] == json{{"z", 5.2}, {"layer", 26}, {"type", "custom"}, {"gcode", "M300"}, {"inside_layer", true}});
 }
 
 namespace {
