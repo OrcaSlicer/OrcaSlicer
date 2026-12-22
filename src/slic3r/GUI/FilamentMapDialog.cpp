@@ -52,6 +52,14 @@ static std::vector<int> get_applied_map(DynamicConfig& proj_config, const Plater
     return plater_ref->get_global_filament_map();
 }
 
+static std::vector<int> get_applied_nozzle_map(DynamicConfig& proj_config, const PartPlate* partplate_ref)
+{
+    std::vector<int> maps = partplate_ref->get_filament_nozzle_maps();
+    if (maps.empty())
+        maps = proj_config.option<ConfigOptionInts>("filament_nozzle_map")->values;
+    return maps;
+}
+
 static std::vector<int> get_applied_volume_map(DynamicConfig& proj_config, const Plater* plater_ref, const PartPlate* partplate_ref, const bool sync_plate)
 {
     if (sync_plate)
@@ -144,7 +152,7 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
     applied_maps.resize(filament_colors.size(), 1);
     applied_volume_maps.resize(filament_colors.size(), 0);
 
-    if (!force_pop_up && applied_mode != fmmManual)
+    if (!force_pop_up && applied_mode != fmmManual && applied_mode != fmmNozzleManual)
         return true;
 
     std::vector<int> filament_lists;
@@ -167,7 +175,8 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
         applied_mode,
         plater_ref->get_machine_sync_status(),
         false,
-        false
+        false,
+        get_applied_nozzle_map(full_config, partplate_ref)
     );
     auto ret = map_dlg.ShowModal();
 
@@ -175,23 +184,28 @@ bool try_pop_up_before_slice(bool is_slice_all, Plater* plater_ref, PartPlate* p
         FilamentMapMode new_mode = map_dlg.get_mode();
         std::vector<int> new_maps = map_dlg.get_filament_maps();
         std::vector<int> new_volume_maps = map_dlg.get_filament_volume_maps();
+        std::vector<int> new_nozzle_maps = map_dlg.get_filament_nozzle_maps();
         if (sync_plate) {
             if (is_slice_all) {
                 auto plate_list = plater_ref->get_partplate_list().get_plate_list();
                 for (int i = 0; i < plate_list.size(); ++i) {
                     plate_list[i]->set_filament_map_mode(new_mode);
-                    if (new_mode == fmmManual) {
+                    if (new_mode == fmmManual || new_mode == fmmNozzleManual) {
                         plate_list[i]->set_filament_maps(new_maps);
                         plate_list[i]->set_filament_volume_maps(new_volume_maps);
                     }
+                    if (new_mode == fmmNozzleManual)
+                        plate_list[i]->set_filament_nozzle_maps(new_nozzle_maps);
                 }
             }
             else {
                 partplate_ref->set_filament_map_mode(new_mode);
-                if (new_mode == fmmManual) {
+                if (new_mode == fmmManual || new_mode == fmmNozzleManual) {
                     partplate_ref->set_filament_maps(new_maps);
                     partplate_ref->set_filament_volume_maps(new_volume_maps);
                 }
+                if (new_mode == fmmNozzleManual)
+                    partplate_ref->set_filament_nozzle_maps(new_nozzle_maps);
             }
         }
         else {
@@ -220,12 +234,14 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
                                      const FilamentMapMode           mode,
                                      bool                            machine_synced,
                                      bool                            show_default,
-                                     bool                            with_checkbox)
+                                     bool                            with_checkbox,
+                                     const std::vector<int>         &filament_nozzle_map)
     : wxDialog(parent, wxID_ANY, _L("Filament grouping"), wxDefaultPosition, wxDefaultSize,wxDEFAULT_DIALOG_STYLE)
     , m_filament_color(filament_color)
     , m_filament_type(filament_type)
     , m_filament_map(filament_map)
     , m_filament_volume_map(filament_volume_map)
+    , m_filament_nozzle_map(filament_nozzle_map)
 {
     SetBackgroundColour(*wxWHITE);
 
@@ -278,10 +294,14 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
         mode == fmmAutoForMatch && !auto_match_available ? fmmAutoForFlush :
         mode;
 
-    m_manual_map_panel                = new FilamentMapManualPanel(this, m_filament_color, m_filament_type, filaments, filament_map, filament_volume_map);
-    // A manual grouping can point filaments at a nozzle volume the extruder does not physically
-    // carry; the panel's validation timer reports that here so OK is gated on a printable map.
-    m_manual_map_panel->Bind(wxEVT_INVALID_MANUAL_MAP, [this](wxCommandEvent &event) {
+    if (selected_printer_has_one_tool_rack())
+        m_rack_map_panel = new FilamentMapRackPanel(this, m_filament_color, m_filament_type, filaments, filament_nozzle_map,
+                                                    filament_volume_map, selected_printer_rack_hotends());
+    else
+        m_manual_map_panel = new FilamentMapManualPanel(this, m_filament_color, m_filament_type, filaments, filament_map, filament_volume_map);
+    // A manual grouping can point filaments at a nozzle the printer does not carry or cannot use for them; the
+    // panel reports that here so OK is gated on a printable map.
+    manual_page()->Bind(wxEVT_INVALID_MANUAL_MAP, [this](wxCommandEvent &event) {
         if (m_page_type != PageType::ptManual) {
             if (!m_ok_btn->IsEnabled()) { m_ok_btn->Enable(); }
             return;
@@ -298,7 +318,7 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
     else
         m_default_map_panel = nullptr;
 
-    panel_sizer->Add(m_manual_map_panel, 0, wxEXPAND);
+    panel_sizer->Add(manual_page(), 0, wxEXPAND);
     panel_sizer->Add(m_auto_map_panel, 0, wxEXPAND);
     if (show_default) panel_sizer->Add(m_default_map_panel, 0, wxEXPAND);
     main_sizer->Add(panel_sizer, 0, wxEXPAND);
@@ -370,7 +390,7 @@ FilamentMapDialog::FilamentMapDialog(wxWindow                       *parent,
 FilamentMapMode FilamentMapDialog::get_mode()
 {
     if (m_page_type == PageType::ptAuto) return m_auto_map_panel->GetMode();
-    if (m_page_type == PageType::ptManual) return fmmManual;
+    if (m_page_type == PageType::ptManual) return m_rack_map_panel ? fmmNozzleManual : fmmManual;
     return fmmDefault;
 }
 
@@ -404,7 +424,11 @@ void FilamentMapDialog::on_checkbox(wxCommandEvent &event)
 
 void FilamentMapDialog::on_ok(wxCommandEvent &event)
 {
-    if (m_page_type == PageType::ptManual) {
+    if (m_page_type == PageType::ptManual && m_rack_map_panel) {
+        m_filament_map        = m_rack_map_panel->GetFilamentMaps();
+        m_filament_nozzle_map = m_rack_map_panel->GetFilamentNozzleMaps();
+        m_filament_volume_map = m_rack_map_panel->GetFilamentVolumeMaps();
+    } else if (m_page_type == PageType::ptManual) {
         m_filament_map        = m_manual_map_panel->GetFilamentMaps();
         m_filament_volume_map = m_manual_map_panel->GetFilamentVolumeMaps();
     }
@@ -422,7 +446,7 @@ void FilamentMapDialog::update_panel_status(PageType page)
             p->Select(false);
         }
     }
-    std::vector<wxPanel*>panel_list = { m_default_map_panel,m_manual_map_panel,m_auto_map_panel };
+    std::vector<wxPanel*>panel_list = { m_default_map_panel,manual_page(),m_auto_map_panel };
     for (auto p : panel_list) {
         if (p && p->IsShown()) {
             p->Hide();
@@ -437,7 +461,7 @@ void FilamentMapDialog::update_panel_status(PageType page)
     }
     if (page == PageType::ptManual) {
         m_manual_btn->Select(true);
-        m_manual_map_panel->Show();
+        manual_page()->Show();
     }
     if (page == PageType::ptAuto) {
         m_auto_btn->Select(true);

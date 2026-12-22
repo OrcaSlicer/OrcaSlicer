@@ -304,27 +304,33 @@ void FilamentGroupPopup::tryPopup(Plater* plater,PartPlate* partplate,bool slice
 FilamentMapMode FilamentGroupPopup::GetFilamentMapMode() const
 {
     const auto& proj_config = wxGetApp().preset_bundle->project_config;
-    if (m_sync_plate)
-        return partplate_ref->get_real_filament_map_mode(proj_config);
-
-    return plater_ref->get_global_filament_map_mode();
+    const FilamentMapMode mode = m_sync_plate ? partplate_ref->get_real_filament_map_mode(proj_config) :
+                                                plater_ref->get_global_filament_map_mode();
+    // The Custom button stands for both kinds of custom map.
+    return mode == fmmNozzleManual ? fmmManual : mode;
 }
 
-void FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode mode)
+void FilamentGroupPopup::SetFilamentMapMode(const FilamentMapMode shown_mode)
 {
+    // The Custom button keeps a custom map of either kind, and starts the printer's kind otherwise.
+    const auto mode_for = [shown_mode](FilamentMapMode current) {
+        if (shown_mode != fmmManual)
+            return shown_mode;
+        return current == fmmManual || current == fmmNozzleManual ? current : selected_printer_custom_map_mode();
+    };
     if (m_sync_plate) {
         if (m_slice_all) {
             auto plate_list = plater_ref->get_partplate_list().get_plate_list();
             for (int i = 0; i < plate_list.size(); ++i) {
-                plate_list[i]->set_filament_map_mode(mode);
+                plate_list[i]->set_filament_map_mode(mode_for(plate_list[i]->get_filament_map_mode()));
             }
         }
         else {
-            partplate_ref->set_filament_map_mode(mode);
+            partplate_ref->set_filament_map_mode(mode_for(partplate_ref->get_filament_map_mode()));
         }
         return;
     }
-    plater_ref->set_global_filament_map_mode(mode);
+    plater_ref->set_global_filament_map_mode(mode_for(plater_ref->get_global_filament_map_mode()));
 }
 
 
