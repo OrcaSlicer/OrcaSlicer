@@ -293,18 +293,23 @@ namespace Slic3r
     void ExtderSystemParser::ParseV2_0(const nlohmann::json& extruder_json, DevExtderSystem* system)
     {
         system->m_total_extder_count = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 0, 4);
+        // The switch the PC asked for has ended once the extruder changed, or once this report ends or fails it. The
+        // state of this report counts, not the last one's, so a failed switch unlocks the selector on its first report.
+        const bool was_switching = system->m_switch_extder_state == ES_SWITCHING;
+        system->m_switch_extder_state = (DevExtderSwitchState)DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 12, 3);
+        const bool switch_ended = (was_switching && system->m_switch_extder_state != ES_SWITCHING) ||
+                                  system->m_switch_extder_state == ES_SWITCHING_FAILED;
         if (system->m_current_extder_id != DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 4, 4))
         {
             system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
             system->m_current_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 4, 4);
         }
-        else if (system->m_switch_extder_state == ES_SWITCHING_FAILED)
+        else if (switch_ended)
         {
             system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
         }
 
         system->m_target_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 8, 4);
-        system->m_switch_extder_state = (DevExtderSwitchState)DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 12, 3);
         system->m_current_loading_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 15, 4);
         system->m_current_busy_for_loading = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 19);
 
@@ -349,5 +354,35 @@ namespace Slic3r
             extder_obj.m_current_nozzle_id = njon["hnow"].get<int>();
             system->m_extders.push_back(extder_obj);
         }
+    }
+
+    DevAgentToolheads DevAgentToolheads::Parse(const nlohmann::json& print_json)
+    {
+        DevAgentToolheads toolheads;
+        if (!print_json.is_object() || !print_json.contains("toolheads") || !print_json["toolheads"].is_object()) {
+            return toolheads;
+        }
+        const nlohmann::json& report = print_json["toolheads"];
+        const auto number = [](const nlohmann::json& object, const char* key, int fallback) {
+            return object.contains(key) && object[key].is_number_integer() ? object[key].get<int>() : fallback;
+        };
+        if (report.contains("list") && report["list"].is_array()) {
+            for (const auto& item : report["list"]) {
+                if (!item.is_object() || !item.contains("id") || !item["id"].is_number_integer()) {
+                    continue;
+                }
+                toolheads.list.push_back({item["id"].get<int>(), number(item, "temp", 0), number(item, "target", 0)});
+            }
+        }
+        toolheads.active_id = number(report, "active", toolheads.list.empty() ? -1 : toolheads.list.front().id);
+        const int state = number(report, "switch_state", ES_IDLE);
+        toolheads.switch_state = state >= ES_IDLE && state <= ES_SWITCHING_FAILED ? static_cast<DevExtderSwitchState>(state) : ES_IDLE;
+        return toolheads;
+    }
+
+    bool DevAgentToolheads::SwitchEnded(const DevAgentToolheads& before, const DevAgentToolheads& after)
+    {
+        return before.active_id != after.active_id || (before.switch_state == ES_SWITCHING && after.switch_state != ES_SWITCHING) ||
+               after.switch_state == ES_SWITCHING_FAILED;
     }
 }

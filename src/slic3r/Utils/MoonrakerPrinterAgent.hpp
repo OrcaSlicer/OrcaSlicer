@@ -4,6 +4,7 @@
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 
 #include <functional>
 #include <future>
@@ -15,6 +16,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 #include <vector>
@@ -26,6 +28,28 @@ class PresetBundle;
 }
 
 namespace Slic3r {
+
+// The Device tab's toolhead switch (T<n>): the status report shows the toolhead switching while the G-code runs, and
+// the toolhead selector unlocks once it ends, whether it worked or not. Thread-safe.
+class MoonrakerToolSelectTracker
+{
+public:
+    // A switch to toolhead `target` starts; returns the request to finish
+    uint64_t start(int target);
+    // The request ended; a request another one has superseded changes nothing
+    void finish(uint64_t request, bool success);
+    // ES_SWITCHING while the latest request runs, ES_SWITCHING_FAILED once after it failed, ES_IDLE otherwise
+    DevExtderSwitchState next_state();
+    // The toolhead of the latest request, or -1 before any
+    int target() const;
+
+private:
+    mutable std::mutex m_mutex;
+    uint64_t           m_latest  = 0;
+    bool               m_running = false;
+    bool               m_failed  = false;
+    int                m_target  = -1;
+};
 
 class MoonrakerPrinterAgent : public IPrinterAgent
 {
@@ -80,10 +104,14 @@ public:
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
 
-    // The camera found at connection: the first enabled webcam Moonraker lists
-    CameraStreamMode get_camera_stream_mode() const override;
-    std::string      get_camera_url() const override;
-    CameraOrientation get_camera_orientation() const override;
+    // The cameras found at connection: every enabled webcam Moonraker lists that the player can open. The getters
+    // below describe the selected one, the first unless the user picked another.
+    CameraStreamMode        get_camera_stream_mode() const override;
+    std::string             get_camera_url() const override;
+    CameraOrientation       get_camera_orientation() const override;
+    std::vector<CameraInfo> get_cameras() const override;
+    int                     get_selected_camera_index() const override;
+    bool                    select_camera(int index) override;
 
     struct CameraSource
     {
@@ -95,6 +123,13 @@ public:
     // else its snapshot. Relative URLs are resolved against the origin of base_url, as the web frontends do. Only http,
     // https, rtsp and rtsps URLs are taken. Its flip_horizontal, flip_vertical and rotation give the orientation.
     static CameraSource pick_webcam(const nlohmann::json& webcams, const std::string& base_url);
+    // Every enabled webcam of a /server/webcams/list answer the player can open, in Moonraker's order, chosen and
+    // resolved as pick_webcam() does. A webcam without a name is "Camera N"; one without a uid is known by its name.
+    static std::vector<CameraInfo> parse_webcams(const nlohmann::json& webcams, const std::string& base_url);
+    // The most toolheads the status report lists
+    static constexpr int MAX_TOOLHEADS = 15;
+    // The cached extruder objects ("extruder", "extruder1", ...) by their index, in order, at most MAX_TOOLHEADS
+    static std::vector<std::pair<int, const nlohmann::json*>> collect_extruder_status(const nlohmann::json& status);
     // The status report MachineObject parses, from the cached Moonraker objects
     // chamber_led: the Klipper LED shown as the chamber light, or empty for none;
     // chamber_sensor: the Klipper object whose temperature is the chamber's, or empty for none
@@ -102,7 +137,8 @@ public:
                                               const std::set<std::string>& objects,
                                               bool                         has_storage,
                                               const std::string&           chamber_led    = {},
-                                              const std::string&           chamber_sensor = {});
+                                              const std::string&           chamber_sensor = {},
+                                              MoonrakerToolSelectTracker*  tool_select    = nullptr);
     // The speed factor (percent) M220 sets for a Device tab speed level (1 silent .. 4 ludicrous), and back
     static int speed_percent_for_level(int level);
     // The object among a printer's Klipper objects that reads the chamber temperature: `preferred` when the printer has
@@ -184,8 +220,12 @@ protected:
                                    MoonrakerDeviceInfo&         info,
                                    std::string&                 error,
                                    const std::function<bool()>& cancelled) const;
-    // The printer's camera, read once per connection; an override must give up once `cancelled` returns true
-    virtual CameraSource fetch_camera(const std::string& base_url, const std::string& api_key, const std::function<bool()>& cancelled) const;
+    // The printer's cameras, read once per connection; an override must give up once `cancelled` returns true
+    virtual std::vector<CameraInfo> fetch_cameras(const std::string&           base_url,
+                                                  const std::string&           api_key,
+                                                  const std::function<bool()>& cancelled) const;
+    // Takes the cameras a connection found, keeping the user's camera selected when it is among them
+    void set_cameras(std::vector<CameraInfo> found);
     // The Klipper LED (the name after "led ") the Device tab switches as the chamber light; empty for none
     virtual std::string chamber_led() const { return {}; }
     // The Klipper object (full name) that reads the chamber temperature; a sensor named otherwise is looked for when absent
@@ -199,6 +239,8 @@ protected:
 
     // State access for derived classes
     mutable std::recursive_mutex       state_mutex;
+    // The Device tab's toolhead switch, reported in the status
+    mutable MoonrakerToolSelectTracker tool_select_tracker;
 
     // Helpers
     bool        is_numeric(const std::string& value);
@@ -235,7 +277,7 @@ private:
                               std::string&                 error,
                               const std::function<bool()>& cancelled) const;
     void send_gcode_async(const std::string& dev_id, const std::string& gcode,
-                          std::function<void(bool)> on_result = {}) const;
+                          std::function<void(bool)> on_result = {}, long timeout_max_s = 10) const;
 
     void announce_printhost_device();
     void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg);
@@ -301,8 +343,11 @@ private:
     std::chrono::steady_clock::time_point job_thumbnail_retry;
     std::string        job_thumbnail_url; // guarded by payload_mutex
 
-    mutable std::mutex camera_mutex;
-    CameraSource       camera;
+    mutable std::mutex      camera_mutex;
+    std::vector<CameraInfo> cameras;               // guarded by camera_mutex, as the two below
+    int                     selected_camera_index = 0;
+    std::string             selected_camera_uid;   // the user's choice, kept across connections
+
 
     mutable std::recursive_mutex payload_mutex;
     nlohmann::json     status_cache;

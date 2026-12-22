@@ -1289,7 +1289,8 @@ int MachineObject::get_bed_temperature_limit()
 
 bool MachineObject::is_filament_installed()
 {
-    if (m_extder_system->GetTotalExtderCount() > 0) {
+    // The count comes from the report's state, the list from its entries, which can disagree
+    if (m_extder_system->GetTotalExtderCount() > 0 && m_extder_system->m_extders.size() > MAIN_EXTRUDER_ID) {
         // right//or single
         auto ext = m_extder_system->m_extders[MAIN_EXTRUDER_ID];
         if (ext.m_ext_has_filament) {
@@ -1297,7 +1298,7 @@ bool MachineObject::is_filament_installed()
         }
     }
     /*left*/
-    if (m_extder_system->GetTotalExtderCount() > 1) {
+    if (m_extder_system->GetTotalExtderCount() > 1 && m_extder_system->m_extders.size() > DEPUTY_EXTRUDER_ID) {
         auto ext = m_extder_system->m_extders[DEPUTY_EXTRUDER_ID];
         if (ext.m_ext_has_filament) {
             return true;
@@ -3753,6 +3754,14 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
                         }
 
                         ExtderSystemParser::ParseV1_0(jj, m_extder_system);
+
+                        // Orca: a printer agent other than Bambu's reports every toolhead apart from the extruder system
+                        DevAgentToolheads toolheads = DevAgentToolheads::Parse(jj);
+                        if (targ_nozzle_id_from_pc != INVALID_EXTRUDER_ID && !toolheads.list.empty() &&
+                            DevAgentToolheads::SwitchEnded(m_agent_toolheads, toolheads)) {
+                            targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
+                        }
+                        m_agent_toolheads = std::move(toolheads);
 
                         if (jj.contains("chamber_temper")) {
                             if (jj["chamber_temper"].is_number()) {

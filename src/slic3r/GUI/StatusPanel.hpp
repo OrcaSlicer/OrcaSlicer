@@ -67,6 +67,7 @@
 #include "StagedBuild.hpp"
 
 class StepIndicator;
+class ComboBox;
 
 #define COMMAND_TIMEOUT         5
 
@@ -488,6 +489,7 @@ protected:
     wxStaticBitmap *m_bitmap_static_use_time;
     wxStaticBitmap *m_bitmap_static_use_weight;
     wxStaticBitmap* m_camera_switch_button;
+    ::ComboBox*     m_camera_selector{nullptr}; // the printer's cameras, shown only for a printer with several
 
 
     wxMediaCtrl3 *  m_media_ctrl;
@@ -519,6 +521,8 @@ protected:
     std::vector<ExtruderImage *> m_extruderImage;
 
     SwitchBoard *   m_nozzle_btn_panel;
+    ::ComboBox*     m_generic_nozzle_selector{nullptr}; // in place of m_nozzle_btn_panel for the toolheads above
+    std::vector<int> m_generic_nozzle_ids;              // the toolhead of each of its items
 
     wxStaticText *  m_text_tasklist_caption;
 
@@ -536,6 +540,13 @@ protected:
     int             m_temp_nozzle_timeout{ 0 };
     TempInput*      m_tempCtrl_nozzle_deputy;
     int             m_temp_nozzle_deputy_timeout{ 0 };
+    // Every toolhead of a printer agent other than Bambu's with several, shown instead of the nozzle controls
+    wxWindow*               m_temp_ctrl_parent{nullptr};
+    wxBoxSizer*             m_toolhead_temp_sizer{nullptr};
+    std::vector<TempInput*> m_toolhead_temp_ctrls;
+    std::vector<int>        m_toolhead_temp_timeouts;
+    int                     m_toolhead_temp_input{-1}; // the toolhead whose target temperature is being typed
+    wxWindowID              m_toolhead_temp_id{wxID_ANY};
     TempInput *     m_tempCtrl_bed;
     int             m_temp_bed_timeout {0};
     TempInput *     m_tempCtrl_chamber;
@@ -863,6 +874,20 @@ protected:
 
     /* camera */
     void update_camera_state(MachineObject* obj);
+    void update_camera_selector(MachineObject* obj, bool custom_source);
+    // Switches the Device tab to the printer's camera at `index`, keeping it playing if it was
+    void select_printer_camera(int index, bool remember);
+    std::string m_camera_restored_for; // the printer whose saved camera choice has been applied
+
+    /* toolheads of a printer agent other than Bambu's */
+    // Whether obj's toolheads are listed one by one, as no Bambu printer's are
+    static bool shows_toolhead_list(const MachineObject* obj);
+    // Returns whether the layout changed
+    bool update_toolhead_temps(MachineObject* obj);
+    void update_generic_nozzle_selector(MachineObject* obj);
+    void clear_toolhead_controls();
+    void on_set_toolhead_temp(int toolhead_id);
+    void on_generic_nozzle_selected(wxCommandEvent& event);
     bool show_vcamera = false;
 
     // partskip button
