@@ -291,7 +291,8 @@ std::optional<PrinterStatus> printer_status(MachineObject* printer)
     status.printer_type      = printer->printer_type;
     status.online            = printer->is_online();
     status.state             = printer->print_status;
-    status.stage             = printer->mc_print_stage;
+    status.stage_code        = printer->stage_list_info.empty() ? 255 : printer->stage_curr;
+    status.stage             = status.stage_code;
     status.percent           = printer->mc_print_percent;
     status.remaining_seconds = printer->mc_left_time;
     status.layer             = printer->curr_layer;
@@ -310,7 +311,6 @@ std::optional<PrinterStatus> printer_status(MachineObject* printer)
     if (const DevConfig* config = printer->GetConfig(); config != nullptr && config->SupportChamberEdit())
         status.chamber.target = printer->chamber_temp_target;
 
-    status.stage_code = printer->stage_curr;
     status.print_type = printer->print_type;
     if (const DevExtderSystem* extruders = printer->GetExtderSystem()) {
         status.current_tool = extruders->GetCurrentExtderId();

@@ -112,6 +112,8 @@ struct DevPrintTaskRatingInfo;
 // Returns true when filament_id (e.g. "GFA11", "GFU00") is on the stringing-prone list for the
 // given nozzle diameter (mm), bucketed per nozzle size to mirror the printer firmware.
 bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter);
+bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter,
+                                 const NetworkAgent* agent);
 
 // The printer model filament presets are matched against for a connected machine. OrcaSonar's
 // model id is optional, so a device with no installed vendor model falls back to the selected
@@ -448,10 +450,15 @@ public:
     // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
     // device.extruder block: Bambu's multi-tool format or OPCP's.
     [[nodiscard]] bool reports_tool_block() const { return is_enable_np || is_opcp(); }
+    [[nodiscard]] bool supports_per_tool_commands() const;
+    [[nodiscard]] bool supports_addressed_ams_commands() const;
     // Whether a silent printer is sent the pushing.start probe. An OPCP printer publishes at least
     // every 10 s (OPCP 02, Keep-alive and liveness), so it never is; another printer is until it
-    // reports support_mqtt_alive.
-    [[nodiscard]] bool probed_when_silent() const { return !is_opcp() && !is_support_mqtt_alive; }
+    // reports support_mqtt_alive, in its status or its agent's features.
+    [[nodiscard]] bool probed_when_silent() const
+    {
+        return !is_opcp() && !is_support_mqtt_alive && !printer_supports_feature("support_mqtt_alive");
+    }
     // The agent this printer belongs to: its own, or for a machine saved before agent ids existed, the
     // agent that connects it now. Empty when neither is known.
     [[nodiscard]] std::string effective_printer_agent_id() const;
@@ -965,9 +972,6 @@ public:
     boost::thread* get_slice_info_thread { nullptr };
     boost::thread* get_model_task_thread { nullptr };
 
-    // Per-filament-index AMS slot mapping reported by the printer in print.mapping. Up to
-    // 32 entries, each value packs (ams_id << 8) | slot_id; 0xFFFF means unused.
-    std::vector<uint16_t> print_job_filament_mapping;
     bool any_loaded_filament_is_stringing_prone() const;
 
     /* job attr */

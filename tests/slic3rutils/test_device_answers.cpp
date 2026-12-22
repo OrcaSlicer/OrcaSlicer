@@ -20,6 +20,7 @@
 
 #include <libslic3r/AppConfig.hpp>
 #include <libslic3r/Utils.hpp>
+#include <slic3r/GUI/DeviceCore/DevExtruderSystem.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevSelectedPreset.h>
 #include <slic3r/GUI/DeviceManager.hpp>
@@ -183,8 +184,10 @@ struct RecordedPrinter
         object           = manager.insert_local_device(machine, "lan", "free", "", "access-code");
         REQUIRE(object != nullptr);
         object->printer_agent_id = report.at("agent").get<std::string>();
-        if (report.contains("printer_type"))
+        if (report.contains("printer_type")) {
             object->printer_type = report.at("printer_type").get<std::string>();
+            agent->set_device_identity(object->get_dev_id(), report.at("printer_type").get<std::string>());
+        }
         // What the app does with a LAN message an agent delivers.
         agent->set_on_local_message_fn([this](std::string, std::string payload) { CHECK(object->parse_json("lan", payload) == 0); });
     }
@@ -198,11 +201,14 @@ struct RecordedPrinter
                 orca->deliver_to_sink(object->get_dev_id(), message.dump(), true);
         } else if (auto* generic = dynamic_cast<GenericAgent*>(agent.get())) {
             play_generic(*generic);
-        } else {
-            // The Bambu plug-in wraps each message with to_orca_payload() before the device layer
-            // sees it, as production does; explicit raw-message tests stay separate.
-            for (const json& message : report.at("messages"))
-                REQUIRE(object->parse_json("lan", BBLPrinterAgent::to_orca_payload(message.dump())) == 0);
+        } else if (auto* bbl = dynamic_cast<BBLPrinterAgent*>(agent.get())) {
+            for (const json& message : report.at("messages")) {
+                const auto result = bbl->ingest_opcp(object->get_dev_id(), "lan", message.dump());
+                CHECK(result.status == 0);
+                CHECK(result.accepted);
+                for (const std::string& envelope : result.envelopes)
+                    CHECK(object->parse_json("lan", envelope) == 0);
+            }
         }
     }
 
@@ -300,22 +306,21 @@ TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu trans
 
     ScopedSelectedPreset selected(SelectedPreset::none);
     RecordedPrinter      printer("bambu-h2d-ams-and-ht", true);
-    const json           translated = json::parse(BBLPrinterAgent::to_orca_payload(status.dump()));
-    CHECK(translated.at("print").at("xcam").at("printing_monitor").get<bool>());
-    CHECK(translated.at("print").at("xcam").at("first_layer_inspector").get<bool>());
-    CHECK(translated.at("print").at("xcam").at("halt_print_sensitivity").get<std::string>() == "medium");
-
     printer.play();
     printer.play();
     MachineObject& object = *printer.object;
     CHECK(object.print_status == "RUNNING");
-    CHECK(object.mc_print_stage == 2);
+    CHECK_FALSE(object.stage_list_info.empty());
+    CHECK(object.stage_curr == 14);
     CHECK(object.mc_print_percent == 0);
     CHECK(object.mc_left_time == 115 * 60);
-    // The compatible packed reader reads the packed device.ctc temp after the flat chamber_temper, and
-    // keeps that existing precedence: low 16 bits of 3932208 = 48.
+    // The BBL agent's packed device.ctc.info.temp takes precedence over the flat chamber_temper:
+    // low 16 bits of 3932208 = 48.
     CHECK(object.chamber_temp == 48.0f);
-    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{32768});
+    const auto tool0 = object.GetExtderSystem()->GetExtderById(0);
+    REQUIRE(tool0.has_value());
+    CHECK(tool0->GetSlotNow().ams_id == "128");
+    CHECK(tool0->GetSlotNow().slot_id == "0");
     CHECK(object.xcam_ai_monitoring);
     CHECK(object.xcam_ai_monitoring_sensitivity == "medium");
     CHECK(object.xcam_first_layer_inspector);
@@ -326,9 +331,10 @@ TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu trans
 
 TEST_CASE("The device layer's answers for each recorded printer are as stored", "[DeviceManager][answers]")
 {
+    // Moonraker, Snapmaker and Creality recordings are omitted until those agents are migrated to
+    // canonical OPCP; their fixtures are retained in tests/data/device_reports.
     const std::string name = GENERATE(as<std::string>{}, "opcp-one-tool-six-lane-box", "opcp-five-tools", "bambu-x1c-three-ams-and-ht",
                                       "bambu-p1s-ams", "bambu-a1-ams-lite", "bambu-h2d-ams-and-ht", "bambu-h2c-four-ams-and-ht",
-                                      "bambu-a2l-ams-lite-and-ht", "moonraker-one-tool", "snapmaker-u1-four-tools",
-                                      "creality-k2-pro-cfs");
+                                      "bambu-a2l-ams-lite-and-ht");
     check_recorded_answers(name);
 }

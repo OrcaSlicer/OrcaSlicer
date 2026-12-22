@@ -5221,7 +5221,7 @@ void StatusPanel::on_axis_ctrl_e_up_10(wxCommandEvent &event)
     if (obj) {
         auto ext = obj->GetExtderSystem()->GetCurrentExtder();
         if (ext && ext->GetCurrentTemp() >= TEMP_THRESHOLD_ALLOW_E_CTRL)
-            if (obj->reports_tool_block()) {
+            if (obj->supports_per_tool_commands()) {
                 obj->command_extruder_control(ext->GetExtId(), -10.0f);
             } else {
                 obj->command_axis_control("E", 1.0, -10.0f, 900);
@@ -5237,7 +5237,7 @@ void StatusPanel::on_axis_ctrl_e_down_10(wxCommandEvent &event)
     if (obj) {
         auto ext = obj->GetExtderSystem()->GetCurrentExtder();
         if (ext && ext->GetCurrentTemp() >= TEMP_THRESHOLD_ALLOW_E_CTRL)
-            if (obj->reports_tool_block()) {
+            if (obj->supports_per_tool_commands()) {
                 obj->command_extruder_control(ext->GetExtId(), 10.0f);
             } else {
                 obj->command_axis_control("E", 1.0, 10.0f, 900);
@@ -5518,7 +5518,7 @@ void StatusPanel::on_ams_load_curr()
                 ;
             }
 
-            if (is_bbl_vendor && !obj->reports_tool_block() && !obj->is_enable_ams_np) {
+            if (is_bbl_vendor && !obj->supports_addressed_ams_commands() && !obj->is_enable_ams_np) {
                 // Legacy Bambu protocol loads the external spool through the fixed deputy id.
                 obj->command_ams_change_filament(true, "254", "0", old_temp, new_temp, extruder_id);
             } else if (!curr_ams_id.empty() && !curr_can_id.empty()) {
@@ -5558,16 +5558,12 @@ void StatusPanel::on_ams_load_curr()
 
         int tray_index = atoi(curr_ams_id.c_str()) * 4 + atoi(tray_it->second->id.c_str());
 
-        if (obj->is_enable_np) {
-            try {
-                if (!curr_ams_id.empty() && !curr_can_id.empty()) {
-                    obj->command_ams_change_filament(true, curr_ams_id, curr_can_id, old_temp, new_temp, extruder_id);
-                }
+        try {
+            if (!curr_ams_id.empty() && !curr_can_id.empty()) {
+                obj->command_ams_change_filament(true, curr_ams_id, curr_can_id, old_temp, new_temp, extruder_id);
             }
-            catch (...){}
-        } else {
-            obj->command_ams_change_filament(true, curr_ams_id, curr_can_id, old_temp, new_temp, extruder_id);
         }
+        catch (...) {}
     }
 }
 
@@ -5595,7 +5591,7 @@ void StatusPanel::on_ams_unload(SimpleEvent &event)
         if (obj->is_opcp()) {
             // The selected lane picks the tool to unload: the one holding it, else the one it feeds.
             obj->command_ams_change_filament(false, curr_ams_id, curr_can_id);
-        } else if (obj->is_enable_np) {
+        } else if (obj->supports_per_tool_commands()) {
             try {
                 for (auto ext : obj->GetExtderSystem()->GetExtruders()) {
                     if (ext.GetSlotNow().ams_id == curr_ams_id && ext.GetSlotNow().slot_id == curr_can_id) { obj->command_ams_change_filament(false, curr_ams_id, "255"); }

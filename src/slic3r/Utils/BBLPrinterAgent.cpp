@@ -4359,8 +4359,7 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
         for (const json& value : *stg_it)
             if (const auto id = read_int_json(value, 0, 2147483647))
                 stages.push_back(static_cast<int>(*id));
-        if (!stages.empty())
-            out["stg"] = std::move(stages);
+        out["stg"] = std::move(stages);
     }
     if (const auto value = read_int_field(raw, "stg_cur", std::numeric_limits<int>::min(),
                                           std::numeric_limits<int>::max()))
@@ -4399,16 +4398,13 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
                 }
             }
         }
-        if (!out.contains("chamber_temper") || !out.contains("ctt")) {
-            if (const auto ctc_it = raw_device->find("ctc"); ctc_it != raw_device->end() && ctc_it->is_object()) {
-                if (const auto info_it = ctc_it->find("info"); info_it != ctc_it->end() && info_it->is_object()) {
-                    if (const auto temp_it = info_it->find("temp"); temp_it != info_it->end()) {
-                        if (const auto packed = read_packed_u32(*temp_it)) {
-                            if (!out.contains("chamber_temper"))
-                                out["chamber_temper"] = static_cast<int>(*packed & 0xFFFFu);
-                            if (!out.contains("ctt"))
-                                out["ctt"] = static_cast<int>((*packed >> 16) & 0xFFFFu);
-                        }
+        if (const auto ctc_it = raw_device->find("ctc"); ctc_it != raw_device->end() && ctc_it->is_object()) {
+            if (const auto info_it = ctc_it->find("info"); info_it != ctc_it->end() && info_it->is_object()) {
+                if (const auto temp_it = info_it->find("temp"); temp_it != info_it->end()) {
+                    if (const auto packed = read_packed_u32(*temp_it)) {
+                        // The packed pair takes the legacy reader's precedence over the flat fields.
+                        out["chamber_temper"] = static_cast<int>(*packed & 0xFFFFu);
+                        out["ctt"] = static_cast<int>((*packed >> 16) & 0xFFFFu);
                     }
                 }
             }
@@ -6662,6 +6658,54 @@ bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::str
     if (feature == "firmware_support_print_tpu_left" || feature == "tpu_left") {
         PrinterPrivateTransportState state;
         return get_private_transport_state(dev_id, state) && state.firmware_support_print_tpu_left;
+    }
+    if (!m_opcp_adapter)
+        return false;
+    if (feature != "support_mqtt_alive" && feature != "support_filament_setting_inprinting" &&
+        feature != "per_tool_commands" && feature != "addressed_ams_commands")
+        return false;
+
+    const auto raw_state = m_opcp_adapter->merged_raw_state(dev_id);
+    const auto profile   = m_opcp_adapter->device_profile_print(dev_id);
+    const json* raw_print = nullptr;
+    if (raw_state) {
+        const auto print_it = raw_state->find("print");
+        if (print_it != raw_state->end() && print_it->is_object())
+            raw_print = &*print_it;
+    }
+    const json* profile_print = profile ? &*profile : nullptr;
+
+    if (feature == "support_mqtt_alive") {
+        if (raw_print) {
+            if (const auto value = raw_bool_field(*raw_print, "support_mqtt_alive"))
+                return *value;
+        }
+        if (profile_print) {
+            if (const auto value = raw_bool_field(*profile_print, "support_mqtt_alive"))
+                return *value;
+        }
+        return false;
+    }
+
+    if (feature == "support_filament_setting_inprinting") {
+        if (raw_print) {
+            if (const auto value = raw_bool_field(*raw_print, "support_filament_setting_inprinting"))
+                return *value;
+            if (const auto flag3 = read_packed_u32_field(*raw_print, "flag3"))
+                return bit_value(*flag3, 3) != 0;
+        }
+        return false;
+    }
+
+    const bool per_tool_commands = raw_print && raw_print->contains("cfg") && raw_print->contains("fun") &&
+                                   raw_print->contains("aux") && raw_print->contains("stat");
+    if (feature == "per_tool_commands")
+        return per_tool_commands;
+    if (per_tool_commands)
+        return true;
+    if (raw_print) {
+        if (const auto flag3 = read_packed_u32_field(*raw_print, "flag3"))
+            return bit_value(*flag3, 9) != 0;
     }
     return false;
 }

@@ -226,14 +226,21 @@ uint32_t parse_decimal_uint32(const std::string& text)
 
 } // namespace
 
-bool Slic3r::is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter)
+bool Slic3r::is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter,
+                                         const NetworkAgent* agent)
 {
     if (filament_id.empty()) return false;
     const auto* set = pick_stringing_set(nozzle_diameter);
     if (!set) return false;
+    if (!agent)
+        agent = wxTheApp != nullptr ? GUI::wxGetApp().getAgent() : nullptr;
     // filament_id is one of our content-addressed OF ids; the table above is keyed by the printer's own.
-    auto* agent = Slic3r::GUI::wxGetApp().getAgent();
     return set->count(agent ? agent->from_orca_filament_id(filament_id) : filament_id) > 0;
+}
+
+bool Slic3r::is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter)
+{
+    return is_stringing_prone_filament(filament_id, nozzle_diameter, nullptr);
 }
 
 wxString Slic3r::get_stage_string(int stage)
@@ -1059,27 +1066,18 @@ std::string MachineObject::get_filament_display_type(const std::string& ams_id, 
 
 bool MachineObject::any_loaded_filament_is_stringing_prone() const
 {
-    if (print_job_filament_mapping.empty()) return false;
+    if (!m_extder_system) return false;
 
-    std::vector<float> nozzle_diameters;
-    if (m_extder_system) {
-        for (const auto& ext : m_extder_system->GetExtruders()) {
-            const float d = ext.GetNozzleDiameter();
-            if (d > 0.f) nozzle_diameters.push_back(d);
-        }
-    }
-    if (nozzle_diameters.empty()) return false;
-
-    for (uint16_t v : print_job_filament_mapping) {
-        if (v == 0xFFFF) continue;
-        const int ams_id  = (v >> 8) & 0xFF;
-        const int slot_id = v & 0xFF;
-        const std::string fid = this->get_filament_id(std::to_string(ams_id), std::to_string(slot_id));
-        if (fid.empty()) continue;
-        for (float d : nozzle_diameters) {
-            if (Slic3r::is_stringing_prone_filament(fid, d))
-                return true;
-        }
+    for (const auto& ext : m_extder_system->GetExtruders()) {
+        const float d = ext.GetNozzleDiameter();
+        if (d <= 0.f) continue;
+        const DevAmsSlotInfo& now = ext.GetSlotNow();
+        if (now.ams_id.empty() || now.slot_id.empty() || now.slot_id == "255") continue;
+        if (!contains_tray(now.ams_id, now.slot_id)) continue;
+        const DevAmsTray tray = get_tray(now.ams_id, now.slot_id);
+        if (tray.is_slot_placeholder || tray.is_empty) continue;
+        if (Slic3r::is_stringing_prone_filament(tray.setting_id, d, get_agent()))
+            return true;
     }
     return false;
 }
@@ -1856,9 +1854,9 @@ int MachineObject::command_go_home()
 
 bool MachineObject::offers_part_skip() const
 {
-    if (!is_opcp())
-        return is_support_partskip;
-    return is_support_skip_objects && boost::iends_with(m_gcode_file, ".gcode.3mf");
+    if (!is_support_skip_objects)
+        return false;
+    return !is_opcp() || boost::iends_with(m_gcode_file, ".gcode.3mf");
 }
 
 int MachineObject::command_task_partskip(std::vector<int> part_ids)
@@ -6759,6 +6757,26 @@ bool MachineObject::is_opcp() const
     return effective_printer_agent_id() == ORCA_PRINTER_AGENT_ID;
 }
 
+bool MachineObject::supports_per_tool_commands() const
+{
+    const std::string agent_id = effective_printer_agent_id();
+    if (agent_id == ORCA_PRINTER_AGENT_ID)
+        return true;
+    if (agent_id == BBL_PRINTER_AGENT_ID)
+        return printer_supports_feature("per_tool_commands");
+    return reports_tool_block();
+}
+
+bool MachineObject::supports_addressed_ams_commands() const
+{
+    const std::string agent_id = effective_printer_agent_id();
+    if (agent_id == ORCA_PRINTER_AGENT_ID)
+        return true;
+    if (agent_id == BBL_PRINTER_AGENT_ID)
+        return printer_supports_feature("addressed_ams_commands");
+    return reports_tool_block();
+}
+
 bool MachineObject::print_error_is_fault() const
 {
     constexpr uint32_t opcp_cancel_code = 0x0300400C;
@@ -6797,7 +6815,9 @@ bool MachineObject::offers_tool_switch() const
 
 bool MachineObject::allows_slot_edit_while_printing() const
 {
-    return is_opcp() ? printer_supports_command("print.ams_filament_setting") : is_support_filament_setting_inprinting;
+    return is_opcp() ? printer_supports_command("print.ams_filament_setting")
+                     : is_support_filament_setting_inprinting ||
+                           printer_supports_feature("support_filament_setting_inprinting");
 }
 
 std::vector<DevFirmwareVersionInfo> MachineObject::visible_extra_modules() const

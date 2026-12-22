@@ -18,7 +18,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "probed_when_silent": false,
-   "reports_tool_block": false,
+   "reports_tool_block": true,
    "selects_pa_entry": true,
    "shows_chamber_temp": false,
    "supports_extrusion_cali": true
@@ -108,7 +108,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "probed_when_silent": false,
-   "reports_tool_block": false,
+   "reports_tool_block": true,
    "selects_pa_entry": true,
    "shows_chamber_temp": false,
    "supports_extrusion_cali": true
@@ -194,7 +194,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "probed_when_silent": false,
-   "reports_tool_block": false,
+   "reports_tool_block": true,
    "selects_pa_entry": true,
    "shows_chamber_temp": false,
    "supports_extrusion_cali": true
@@ -281,7 +281,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "probed_when_silent": false,
-   "reports_tool_block": false,
+   "reports_tool_block": true,
    "selects_pa_entry": true,
    "shows_chamber_temp": false,
    "supports_extrusion_cali": true
@@ -371,7 +371,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "probed_when_silent": false,
-   "reports_tool_block": false,
+   "reports_tool_block": true,
    "selects_pa_entry": true,
    "shows_chamber_temp": false,
    "supports_extrusion_cali": true
@@ -461,7 +461,7 @@
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
    "probed_when_silent": false,
-   "reports_tool_block": false,
+   "reports_tool_block": true,
    "selects_pa_entry": true,
    "shows_chamber_temp": false,
    "supports_extrusion_cali": true

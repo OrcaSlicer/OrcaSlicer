@@ -748,7 +748,7 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
             int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio (rack AMS: 28+slot / 37+slot)
             if (is_virtual_tray()) {
                 tray_id = ams_id;
-                if (obj->is_bbl_agent_printer() && !obj->is_enable_np) {
+                if (obj->is_bbl_agent_printer() && !obj->supports_per_tool_commands()) {
                     tray_id = VIRTUAL_TRAY_DEPUTY_ID;
                 }
             }
@@ -1011,7 +1011,7 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         }
 
         auto vt_tray = ams_id;
-        if (obj->is_bbl_agent_printer() && !obj->is_enable_np) {
+        if (obj->is_bbl_agent_printer() && !obj->supports_per_tool_commands()) {
             vt_tray = VIRTUAL_TRAY_DEPUTY_ID;
         }
 

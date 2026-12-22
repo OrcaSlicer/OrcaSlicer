@@ -2268,7 +2268,7 @@ bool SelectMachineDialog::CheckWarningSmartNozzleBlobAuto(MachineObject* obj_)
     for (const auto& fila : m_filaments) {
         if (fila.filament_id.empty()) continue;
         for (double d : opt_nozzle_diameters->values) {
-            if (Slic3r::is_stringing_prone_filament(fila.filament_id, static_cast<float>(d)))
+            if (Slic3r::is_stringing_prone_filament(fila.filament_id, static_cast<float>(d), obj_->get_agent()))
                 return false;
         }
     }

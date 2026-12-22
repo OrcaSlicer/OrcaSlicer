@@ -238,7 +238,6 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
    private:
        MachineObject* m_owner = nullptr;
 
-       int m_extder_exist = 0;  //0- none exist 1-exist, unused
        int m_state_0_4 = 0;     //0-idle 1-refreshing
 
        std::optional<int> m_replace_nozzle_src; // replace nozzle source position (device-reported)

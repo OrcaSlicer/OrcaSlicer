@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <wx/panel.h>
 #include "slic3r/GUI/SelectMachine.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
 #include <map>
 #include <wx/simplebook.h>
@@ -480,7 +481,7 @@ void FanControlNew::command_control_fan()
 
     if (m_obj) {
         // An OPCP printer sets every fan with print.set_fan, as Bambu's multi-tool printers do.
-        if (m_obj->is_enable_np || m_obj->is_opcp()) {
+        if (m_obj->supports_per_tool_commands()) {
             m_obj->GetFan()->command_control_fan_new(m_part_id, m_current_speed * 10);
         } else {
             int speed = floor(m_current_speed * float(25.5));

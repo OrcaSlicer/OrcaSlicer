@@ -379,7 +379,7 @@ DevAmsType DevAms::GetDryPresetType() const { return m_opcp_dry_range ? N3F : Ge
 
 bool DevAms::CanStopDrying(const MachineObject* obj) const
 {
-    if (!m_dry_status)
+    if (!m_dry_status || !IsSupportRemoteDry(obj))
         return false;
     if (obj && obj->is_opcp())
         return *m_dry_status == DryStatus::Checking || *m_dry_status == DryStatus::Drying || *m_dry_status == DryStatus::Error;

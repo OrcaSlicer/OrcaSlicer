@@ -1830,7 +1830,8 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
 
     ConnectedPrinter p("RUNNING");
     p.printer.printer_type     = "test-model";
-    p.printer.mc_print_stage   = 2;
+    p.printer.stage_list_info  = {14};
+    p.printer.stage_curr       = 14;
     p.printer.mc_print_percent = 42;
     p.printer.mc_left_time     = 600;
     p.printer.curr_layer       = 3;
@@ -1845,7 +1846,8 @@ TEST_CASE("The printer's status is read from the machine, publishes nothing and 
     // No preset bundle and no printer file names the model, so it is unknown.
     CHECK(reply.at("model").is_null());
     CHECK(reply.at("state") == "RUNNING");
-    CHECK(reply.at("stage") == 2);
+    CHECK(reply.at("stage") == 14);
+    CHECK(reply.at("stage_code") == 14);
     CHECK(reply.at("percent") == 42);
     CHECK(reply.at("remaining_seconds") == 600);
     CHECK(reply.at("layer") == 3);
@@ -2469,14 +2471,13 @@ TEST_CASE("An OPCP printer's print_percent and print_remain_time give the job's 
     CHECK(object.mc_print_percent == 27);
     CHECK(object.mc_left_time == 28 * 60);
 
-    // mc_percent and mc_remaining_time stay separate from OPCP's progress fields; the additive
-    // legacy stage, sub-stage and error code fields are still parsed.
-    rig.report(1, R"("mc_percent":90,"mc_remaining_time":5,"mc_print_stage":2,"mc_print_sub_stage":3,"mc_print_error_code":7)");
+    // mc_percent and mc_remaining_time stay separate from OPCP's progress fields; the legacy stage
+    // fields map to the canonical stage list and current stage.
+    rig.report(1, R"("mc_percent":90,"mc_remaining_time":5,"stg":[14],"stg_cur":14)");
     CHECK(object.mc_print_percent == 27);
     CHECK(object.mc_left_time == 28 * 60);
-    CHECK(object.mc_print_stage == 2);
-    CHECK(object.mc_print_sub_stage == 3);
-    CHECK(object.mc_print_error_code == 7);
+    CHECK(object.stage_list_info == std::vector<int>{14});
+    CHECK(object.stage_curr == 14);
 }
 
 TEST_CASE("Each job a printer starts is counted, also one that prints the same file again", "[DeviceManager][OPCP]")
@@ -4322,7 +4323,7 @@ TEST_CASE("An OPCP printer offers to skip objects of a sliced project it prints,
     StatusRig other(MOONRAKER_PRINTER_AGENT_ID);
     other.object->m_gcode_file = "Parts.gcode.3mf";
     CHECK_FALSE(other.object->offers_part_skip());
-    other.object->is_support_partskip = true;
+    other.object->is_support_skip_objects = true;
     other.object->m_gcode_file = "legacy.gcode";
     CHECK(other.object->offers_part_skip());
 }
@@ -7668,12 +7669,10 @@ TEST_CASE("key_field_only keeps partial status fields and defers detailed parsin
     StatusRig      rig;
     MachineObject& object = *rig.object;
     object.m_gcode_file = "auto_cali_for_user.gcode";
-    object.print_job_filament_mapping.clear();
     const std::string payload = R"({"print":{"command":"push_status","msg":0,"gcode_state":"FINISH",
-        "gcode_file":"auto_cali_for_user.gcode","mapping":[5],"stg_cur":66,
+        "gcode_file":"auto_cali_for_user.gcode","stg_cur":66,
         "upgrade_state":{"status":"DOWNLOADING"},"print_options":{"sound_enable":true},"chamber_temper":40}})";
     REQUIRE(object.parse_json("lan", payload, true) == 0);
-    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{5});
     CHECK(object.stage_curr == 66);
     CHECK(object.upgrade_status == "DOWNLOADING");
     CHECK_FALSE(object.xcam_allow_prompt_sound);
@@ -7907,10 +7906,9 @@ TEST_CASE("Direct GUI report entry keeps key_field_only semantics",
     MachineObject& object = *rig.object;
     object.curr_layer = 0;
     const std::string payload = R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE",
-        "print_percent":42,"mapping":[5],"stg_cur":66,"upgrade_state":{"status":"DOWNLOADING"},
+        "print_percent":42,"stg_cur":66,"upgrade_state":{"status":"DOWNLOADING"},
         "chamber_temper":40,"layer_num":12}})";
     REQUIRE(object.parse_json("cloud", payload, true) == 0);
-    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{5});
     CHECK(object.stage_curr == 66);
     CHECK(object.upgrade_status == "DOWNLOADING");
     CHECK_FALSE(object.chamber_temp == 40.0f);
