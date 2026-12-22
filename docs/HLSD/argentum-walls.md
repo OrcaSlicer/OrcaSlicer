@@ -1,8 +1,10 @@
-# Square corners in Arachne walls
+# Argentum walls
+
+Argentum is the Arachne wall generator with lines that turn square round sharp inner corners. Everything else, settings included, is shared: code that asks for Arachne's behavior asks `is_arachne_based()`. Arachne itself is left as it is, so its prints do not change.
 
 Arachne places its lines by the distance to the outline. Near a sharp inner corner that is the distance to the corner's point, so lines go round it in arcs, and the place where plates meet measures thicker than the plates: 41 % for a crossing of two equal ones. That extra thickness gets lines of its own, which close into tiny loops or leave a dot of infill.
 
-For walls, `SkeletalTrapezoidation::squareCorners()` measures the distance to the two sides of such a corner, extended past it, instead of to its point. Lines then turn square, and the crossing is as thick as its plates. Line widths, transitions and joins are computed from the skeleton as for any other shape.
+For Argentum, `SkeletalTrapezoidation::squareCorners()` measures the distance to the two sides of such a corner, extended past it, instead of to its point. Lines then turn square, and the crossing is as thick as its plates. Line widths, transitions and joins are computed from the skeleton as for any other shape.
 
 ## How
 
@@ -22,4 +24,4 @@ A corner stays round when any of these holds:
 
 Moved nodes get distances some nanometers apart, because walking up the graph never ends on a ring of nodes that are all as far from the outline.
 
-`WallToolPathsParams::square_corners` turns this on. `make_paths_params()` sets it for walls; fills that use Arachne build their own parameters and keep round corners.
+`WallToolPathsParams::square_corners` turns this on. `make_paths_params()` sets it for Argentum; fills that use Arachne build their own parameters and keep round corners.

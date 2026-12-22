@@ -75,7 +75,7 @@ WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfi
         input_params.wall_distribution_count = print_object_config.wall_distribution_count.value;
 
         input_params.is_top_or_bottom_layer = false; // Set to default value
-        input_params.square_corners         = true;
+        input_params.square_corners         = print_object_config.wall_generator.value == PerimeterGeneratorType::Argentum;
 
         if (const auto& wall_maximum_resolution_opt = print_object_config.wall_maximum_resolution)
             input_params.wall_maximum_resolution = scaled<coord_t>(wall_maximum_resolution_opt.value);

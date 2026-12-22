@@ -10467,7 +10467,7 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
             // slicing by 0.0025mm (see params_base.resolution in PrintObjectSlice.cpp). Slicing skips that at the
             // finest resolutions, where the 0.0025mm still counts as a small margin, as the tooltip says.
             double wall_error = m_config.resolution.value;
-            if (m_config.wall_generator.value == PerimeterGeneratorType::Arachne)
+            if (is_arachne_based(m_config.wall_generator.value))
                 wall_error = std::max(wall_error, m_config.wall_maximum_deviation.value);
             const double contour_error = wall_error + 0.0025;
 

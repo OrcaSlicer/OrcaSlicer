@@ -3339,7 +3339,7 @@ ExPolygons PerimeterGenerator::printable_slices(const ExPolygons &slices) const
 {
     double min_width = *std::min_element(print_config->nozzle_diameter.values.begin(),
                                          print_config->nozzle_diameter.values.end()) / 3.;
-    if (object_config->wall_generator.value == PerimeterGeneratorType::Arachne) {
+    if (is_arachne_based(object_config->wall_generator.value)) {
         const double min_feature_size = Arachne::make_paths_params(layer_id, *object_config, *print_config).min_feature_size;
         // Spiral vase can put a classic layer under an Arachne one, so there both limits apply.
         min_width = print_config->spiral_mode ? std::min(min_width, min_feature_size) : min_feature_size;

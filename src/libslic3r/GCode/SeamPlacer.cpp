@@ -605,7 +605,7 @@ LayerShiftMeasurement layer_shift_measurement(const PrintObject *po, size_t laye
   if (config.raft_layers.value == 0 && config.elefant_foot_compensation.value > 0. && int(layer_idx) < foot_layers)
     measurement.elephant_foot = config.elefant_foot_compensation.value * (1. - double(layer_idx) / double(foot_layers));
   // As LayerRegion::make_perimeters() chooses the generator.
-  measurement.arachne = config.wall_generator.value == PerimeterGeneratorType::Arachne && !po->print()->config().spiral_mode.value;
+  measurement.arachne = is_arachne_based(config.wall_generator.value) && !po->print()->config().spiral_mode.value;
   // Without a modifier region on the layer no loop is processed.
   if (!precise_seam_modifier_near(global_model_info, layer))
     return measurement;

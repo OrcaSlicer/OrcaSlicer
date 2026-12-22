@@ -534,8 +534,15 @@ enum class PerimeterGeneratorType
     Classic,
     // Perimeter generator with variable extrusion width based on the paper
     // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling" ported from Cura.
-    Arachne
+    Arachne,
+    // Arachne with lines that turn square round sharp inner corners.
+    Argentum
 };
+
+inline bool is_arachne_based(PerimeterGeneratorType type)
+{
+    return type == PerimeterGeneratorType::Arachne || type == PerimeterGeneratorType::Argentum;
+}
 
 enum class ToolChangeOrderingType
 {

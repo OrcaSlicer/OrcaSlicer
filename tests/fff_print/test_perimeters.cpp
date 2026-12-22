@@ -2662,6 +2662,36 @@ TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters]
     }
 }
 
+TEST_CASE("Argentum walls cross without the tiny loops of Arachne (#4897)", "[Perimeters]")
+{
+    // Two plates of 2 mm. Four lines of 0.5 mm fill them, and the crossing would take more.
+    const auto tiny_walls = [](const char *wall_generator) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "nozzle_diameter",       "0.4" },
+            { "line_width",            0.5 },
+            { "outer_wall_line_width", 0.5 },
+            { "inner_wall_line_width", 0.5 },
+        });
+        TriangleMesh along = make_cube(30., 2., 2.);
+        along.translate(0.f, 14.f, 0.f);
+        TriangleMesh across = make_cube(2., 30., 2.);
+        across.translate(14.f, 0.f, 0.f);
+        Print print;
+        Model model;
+        object_of_parts(print, model, config, { std::move(along), std::move(across) });
+
+        size_t tiny = 0;
+        for (const Layer *layer : print.objects().front()->layers())
+            for (const LayerRegion *region : layer->regions())
+                for (const ExtrusionEntity *wall : region->perimeters.flatten().entities)
+                    tiny += wall->length() < scaled<double>(3.);
+        return tiny;
+    };
+    CHECK(tiny_walls("arachne") > 0);
+    CHECK(tiny_walls("argentum") == 0);
+}
+
 // The small support perimeter speed changes only the speed of supports, so a modifier that sets it and nothing else
 // leaves the walls of the part shared.
 TEST_CASE("A modifier that changes only the small support perimeter speed leaves the walls shared", "[Perimeters]")
