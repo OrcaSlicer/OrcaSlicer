@@ -18,6 +18,7 @@
 
 #include "calibration_plugin_test_utils.hpp"
 #include "mcp_test_utils.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -1950,6 +1951,68 @@ TEST_CASE("plugin calibration automation lists the registry entries with their f
     CHECK(std::none_of(disabled_items.begin(), disabled_items.end(),
                        [&id](const json& entry) { return entry.at("id") == id; }));
 
+    REQUIRE(manager.unload_plugin(plugin_key));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+}
+
+TEST_CASE("plugin calibration automation lists only project calibrations and refuses printer-only ids", "[Mcp]")
+{
+    using namespace Slic3r::TestCalibrationPlugins;
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + Slic3r::PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("mcp-plugin-calibration-printer-entry");
+    PluginManager& manager = PluginManager::instance();
+
+    const std::string plugin_key = "Mcp_Plugin_Calibration_Printer";
+    const ScopedPluginCalibrationEntries cleanup(plugin_key);
+    write_plugin_file(data_dir_guard, plugin_key,
+                      mixed_calibration_plugin_source("desktop_probe", "Desktop MCP", "printer_probe", "Printer MCP"));
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_plugin_and_wait(manager, plugin_key, error));
+    INFO("load error: " << error);
+    CHECK(error.empty());
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+
+    const std::string desktop_id = "plugin:" + plugin_key + "/desktop_probe";
+    const std::string printer_id = "plugin:" + plugin_key + "/printer_probe";
+    const NativeCommand* list = NativeCommands::find("calibration_plugin_list");
+    REQUIRE(list != nullptr);
+    PluginCalibrationContext ctx;
+    const ToolResult result = list->run(json::object(), ctx);
+    REQUIRE_FALSE(result.is_error);
+    REQUIRE(result.data.contains("calibrations"));
+    const json& items = result.data.at("calibrations");
+    const auto desktop_item = std::find_if(items.begin(), items.end(),
+                                           [&desktop_id](const json& item) { return item.at("id") == desktop_id; });
+    CHECK(desktop_item != items.end());
+    CHECK(std::none_of(items.begin(), items.end(),
+                       [&printer_id](const json& item) { return item.at("id") == printer_id; }));
+
+    const NativeCommand* prepare = NativeCommands::find("calibration_plugin_prepare");
+    REQUIRE(prepare != nullptr);
+    json printer_args{{"id", printer_id}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_skipping_gate(*prepare, printer_args, ctx),
+               Catch::Matchers::ContainsSubstring("not a plugin calibration"));
+
+    // With the project capability disabled, only the hosted printer entry remains; listing stays
+    // safe and still omits it.
+    REQUIRE(manager.set_capability_enabled(
+        PluginCapabilityId{PluginCapabilityType::Calibration, "desktop_probe", plugin_key}, false));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+    CHECK(Slic3r::GUI::calibration_registry().find(desktop_id) == nullptr);
+    CHECK(Slic3r::GUI::calibration_registry().find(printer_id) != nullptr);
+    const ToolResult printer_only = list->run(json::object(), ctx);
+    REQUIRE_FALSE(printer_only.is_error);
+    REQUIRE(printer_only.data.contains("calibrations"));
+    CHECK(std::none_of(printer_only.data.at("calibrations").begin(), printer_only.data.at("calibrations").end(),
+                       [&printer_id](const json& item) { return item.at("id") == printer_id; }));
+
+    REQUIRE(manager.set_capability_enabled(
+        PluginCapabilityId{PluginCapabilityType::Calibration, "desktop_probe", plugin_key}, true));
     REQUIRE(manager.unload_plugin(plugin_key));
     Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
 }

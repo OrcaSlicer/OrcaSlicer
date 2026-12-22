@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -31,6 +32,45 @@ struct PluginCalibrationEntry
     std::string label;
     nlohmann::json defaults;
 };
+
+// Identity of one printer-calibration plugin registration. The registration token is unique per
+// registry entry creation: disabling and re-enabling the same capability instance removes and adds
+// the entry with a new token, so a retained page cannot dispatch to the new registration.
+struct PrinterCalibrationPluginTarget
+{
+    std::string   id;
+    std::string   plugin_key;
+    std::string   capability_name;
+    std::uint64_t instance_id{0};
+    std::uint64_t registration_token{0};
+};
+
+inline constexpr std::size_t kPrinterCalibrationMaxMessageBytes  = 1024 * 1024;
+inline constexpr std::size_t kPrinterCalibrationMaxResponseBytes = 1024 * 1024;
+// Raw webview script envelope headroom above the 1 MiB message payload (JSON wrapper + escaping).
+inline constexpr std::size_t kPrinterCalibrationMaxEnvelopeBytes = kPrinterCalibrationMaxMessageBytes + 64 * 1024;
+// WebView2's NavigateToString takes at most 2 MB including the host's injected bridge script and
+// printer snapshot, so the plugin-supplied HTML itself is limited to a conservative 1 MiB.
+inline constexpr std::size_t kPrinterCalibrationMaxUiBytes = 1024 * 1024;
+
+// Validates the message depth and encoded size before any caller copies or converts it. Returns
+// false with a user-facing error for an excessively nested or larger-than-1-MiB message.
+bool validate_printer_calibration_message(const nlohmann::json& message, std::string& error);
+
+// Resolves the exact registered printer calibration target and returns its HTML through a
+// short-lived capability hook lease and runtime lease. UI thread only. Returns false with a
+// user-facing error when the registration was replaced, the plugin is unavailable, or it has no UI.
+bool load_printer_calibration_ui(const PrinterCalibrationPluginTarget& target, std::string& html, std::string& error);
+
+// Dispatches one JSON message to the printer capability's on_message(message, printer) through a
+// short-lived capability hook lease and runtime lease, verifying the exact registration token and
+// capability instance. UI thread only. The response is bounded by
+// kPrinterCalibrationMaxResponseBytes.
+bool dispatch_printer_calibration_message(const PrinterCalibrationPluginTarget& target,
+                                          const nlohmann::json& message,
+                                          const nlohmann::json& printer,
+                                          nlohmann::json& response,
+                                          std::string& error);
 
 // The enabled plugin calibrations, read from the shared CalibrationRegistry. This is the same set the
 // Calibration menu shows; defaults are resolved through each entry's adapter.

@@ -97,6 +97,124 @@ class ProbePackage(orca.base):
 )PY";
 }
 
+// A minimal printer-hosted calibration plugin fixture. get_ui_body and on_message_body are raw
+// Python method bodies whose first line is indented by the caller helper; continuation lines carry
+// their own eight spaces. An empty on_message_body omits the optional override.
+inline std::string printer_calibration_plugin_source(
+    const std::string& capability_name = "printer_probe",
+    const std::string& label           = "Printer probe",
+    const std::string& get_ui_body     = "return \"<html>printer probe</html>\"",
+    const std::string& on_message_body = "return {\"echo\": message}",
+    const std::string& extra_methods   = "")
+{
+    std::string source = R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Printer Calibration Probe"
+# description = "Minimal printer calibration capability fixture"
+# author = "tests"
+# version = "1.0.0"
+# ///
+import orca
+
+
+class PrinterProbe(orca.calibration.PrinterCalibrationCapabilityBase):
+    def get_name(self):
+        return )PY" + python_string(capability_name) + R"PY(
+
+    def get_label(self):
+        return )PY" + python_string(label) + R"PY(
+
+    def get_ui(self):
+        )PY" + get_ui_body + R"PY(
+)PY";
+    if (!on_message_body.empty())
+        source += "    def on_message(self, message, printer):\n        " + on_message_body + "\n";
+    source += extra_methods;
+    source += R"PY(
+
+@orca.plugin
+class PrinterProbePackage(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(PrinterProbe)
+)PY";
+    return source;
+}
+
+// A mixed plugin registering one desktop and one printer-hosted calibration capability. The
+// printer class overrides get_default_config so the inherited config hooks can be exercised on a
+// materialized capability.
+inline std::string mixed_calibration_plugin_source(
+    const std::string& desktop_name     = "desktop_probe",
+    const std::string& desktop_label    = "Desktop probe",
+    const std::string& printer_name     = "printer_probe",
+    const std::string& printer_label    = "Printer probe",
+    const std::string& printer_ui_body  = "return \"<html>printer probe</html>\"",
+    const std::string& printer_on_message_body = "return {\"echo\": message}")
+{
+    return std::string(R"PY(# /// script
+# requires-python = ">=3.12"
+#
+# [tool.orcaslicer.plugin]
+# name = "Mixed Calibration Probe"
+# description = "Desktop and printer calibration capability fixture"
+# author = "tests"
+# version = "1.0.0"
+# ///
+import orca
+
+
+class DesktopProbe(orca.calibration.CalibrationCapabilityBase):
+    def get_name(self):
+        return )PY") + python_string(desktop_name) + R"PY(
+
+    def get_label(self):
+        return )PY" + python_string(desktop_label) + R"PY(
+
+    def get_default_params(self):
+        params = orca.calibration.CalibParams()
+        params.start = 220.0
+        params.end = 190.0
+        params.step = 5.0
+        params.mode = "temperature"
+        return params
+
+    def check_params(self, params):
+        return "" if params.start > params.end else "start must be above end"
+
+    def get_ui(self):
+        return "<html>desktop probe</html>"
+
+    def prepare(self, params, host):
+        return host.temperature(params)
+
+
+class PrinterProbe(orca.calibration.PrinterCalibrationCapabilityBase):
+    def get_name(self):
+        return )PY" + python_string(printer_name) + R"PY(
+
+    def get_label(self):
+        return )PY" + python_string(printer_label) + R"PY(
+
+    def get_ui(self):
+        )PY" + printer_ui_body + R"PY(
+
+    def get_default_config(self):
+        return {"mode": "fast"}
+
+    def on_message(self, message, printer):
+        )PY" + printer_on_message_body + R"PY(
+
+
+@orca.plugin
+class MixedProbePackage(orca.base):
+    def register_capabilities(self):
+        orca.register_capability(DesktopProbe)
+        orca.register_capability(PrinterProbe)
+)PY";
+}
+
 inline void write_plugin_file(const ScopedDataDir& data_dir, const std::string& plugin_key, const std::string& source)
 {
     const auto plugin_dir = data_dir.plugins_dir() / plugin_key;

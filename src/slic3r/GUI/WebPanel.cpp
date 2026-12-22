@@ -82,12 +82,34 @@ void WebPanel::load_page_html()
 
 void WebPanel::on_script_message(wxWebViewEvent& event)
 {
-    const nlohmann::json payload = nlohmann::json::parse(event.GetString().utf8_string(), nullptr, false);
-    if (!payload.is_object() || payload.value("channel", std::string()) != "orca")
+    const wxString   message = event.GetString();
+    const std::size_t limit  = max_raw_page_message_bytes();
+    if (limit != 0 && message.length() > limit) {
+        BOOST_LOG_TRIVIAL(warning) << "WebPanel dropped an oversized window.orca script message";
+        return;
+    }
+    const std::string raw = message.utf8_string();
+    if (limit != 0 && raw.size() > limit) {
+        BOOST_LOG_TRIVIAL(warning) << "WebPanel dropped an oversized window.orca script message (" << raw.size()
+                                   << " bytes, limit " << limit << ")";
+        return;
+    }
+    const nlohmann::json payload = nlohmann::json::parse(raw, nullptr, false);
+    if (!payload.is_object())
         return;
 
-    const std::string kind = payload.value("kind", std::string());
-    if (!on_page_message(kind, payload.contains("data") ? payload["data"] : nlohmann::json()))
+    const auto channel = payload.find("channel");
+    if (channel == payload.end() || !channel->is_string() || *channel != "orca")
+        return;
+
+    const auto kind_it = payload.find("kind");
+    if (kind_it == payload.end() || !kind_it->is_string())
+        return;
+
+    static const nlohmann::json missing_data = nullptr;
+    const auto               data_it = payload.find("data");
+    const std::string        kind    = kind_it->get<std::string>();
+    if (!on_page_message(kind, data_it != payload.end() ? *data_it : missing_data))
         BOOST_LOG_TRIVIAL(warning) << "WebPanel ignored a window.orca '" << kind << "' call; this host does not support it";
 }
 
@@ -105,9 +127,9 @@ void WebPanel::apply_theme()
     WebView::RunScript(m_browser, wxString::FromUTF8(WebViewHostDialog::theme_apply_script()));
 }
 
-void WebPanel::post_to_page(const std::string& json)
+bool WebPanel::post_to_page(const std::string& json)
 {
-    WebView::RunScript(m_browser, wxString::Format(
+    return WebView::RunScript(m_browser, wxString::Format(
         "(function dispatch(payload, attempts) {\n"
         "  if (typeof window.__orcaDispatch === 'function') { window.__orcaDispatch(payload); return; }\n"
         "  if (attempts < 100) window.setTimeout(function() { dispatch(payload, attempts + 1); }, 25);\n"

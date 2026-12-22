@@ -6,6 +6,7 @@
 #include <wx/panel.h>
 #include <wx/webview.h>
 
+#include <cstddef>
 #include <optional>
 #include <string>
 
@@ -27,9 +28,14 @@ public:
 protected:
     wxWebView* browser() const { return m_browser; }
 
-    // Delivers an already serialised JSON value to the page's window.orca.onMessage handlers,
-    // waiting briefly for the bridge while the page is still loading. Main thread only.
-    void post_to_page(const std::string& json);
+    // Submits an already serialised JSON value to the page's window.orca.onMessage handlers,
+    // waiting briefly for the bridge while the page is still loading. Main thread only. Returns
+    // whether the host script submission succeeded, not that the page executed or received it.
+    bool post_to_page(const std::string& json);
+
+    // Optional raw-size guard applied before the page's script message envelope is parsed. 0 means
+    // no limit (the shared default for existing pages); subclasses with stricter contracts override.
+    virtual std::size_t max_raw_page_message_bytes() const { return 0; }
 
     // The plugin HTML to show once the bootstrap page has loaded, and again when WebKit reloads it;
     // std::nullopt leaves it blank.

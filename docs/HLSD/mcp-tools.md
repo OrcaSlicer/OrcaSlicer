@@ -190,8 +190,8 @@ its refusal names what is missing.
 | Command | What it does | Variants and main arguments |
 |---|---|---|
 | `calibration_generate_test` | Generate a Calibration menu test: a new project with the test model, and the presets changed as the test needs | `test`: temperature, max_volumetric, pressure_advance, flow_ratio, retraction, vfa, cornering, input_shaping_freq, input_shaping_damp; the test's values (`start`, `end`, `step`, `method`, `test_model` and others); `filament_slot` (a physical filament, default 1); `discard_changes`, `preset_changes`: keep, discard |
-| `calibration_plugin_list` | List enabled plugin calibrations from the calibration registry: provider, ID, label and defaults; runs as a non-inline Inspect job and invokes plugin metadata callbacks |  |
-| `calibration_plugin_prepare` | Prepare a plugin calibration without its dialog, replacing the project; parameters are overlaid on the entry's defaults from `calibration_plugin_list` and unknown fields are refused | `id`, `parameters`; `provider`, `discard_changes` |
+| `calibration_plugin_list` | List enabled desktop project plugin calibrations from the calibration registry: provider, ID, label and defaults; runs as a non-inline Inspect job and invokes plugin metadata callbacks |  |
+| `calibration_plugin_prepare` | Prepare a desktop project plugin calibration without its dialog, replacing the project; parameters are overlaid on the entry's defaults from `calibration_plugin_list` and unknown fields are refused | `id`, `parameters`; `provider`, `discard_changes` |
 | `plate_get_settings` | A plate's own settings, as Plate Settings sets them: plate type, print sequence, spiral mode, the first layer's and the other layers' filament order, and the filament grouping | `plate`, `keys` |
 | `plate_set_settings` | Change them, as the dialog's OK does | `plate`, `values` |
 | `plate_list` | The plates, each with its name, lock, object count, settings, origin and size |  |
@@ -211,8 +211,10 @@ test's settings and sets a measured value in one call. `calibration_plugin_list`
 Calibration menu uses, so an entry whose plugin has just gone away can remain listed with neutral defaults until
 reconciliation removes it. `calibration_plugin_prepare` resolves the currently registered entry, so an enabled
 capability that has not been registered is refused; a supplied `provider` must match the ID's provider (a `plugin:`
-prefix is accepted). Both commands invoke plugin Python and are `open_world`; a replay flags both as running a
-program, and preparation also as changing presets and replacing the project. `plate_set_settings` applies the
+prefix is accepted). Both commands cover desktop project plugin calibrations only: hosted printer calibration pages
+are neither listed nor prepared, and have no automation commands or physical printer actions. Both commands invoke
+plugin Python and are `open_world`; a replay flags both as running a program, and preparation also as changing
+presets and replacing the project. `plate_set_settings` applies the
 dialog's OK only when a value changes, so a call that changes nothing leaves the project clean; the plate tab's
 `skirt_start_angle` is not among its keys. In `plate_list`'s `layer_gcode`, a code's `z` is rounded to the G-code's
 0.001 mm, and its `layer` is left out for a code above the top layer.

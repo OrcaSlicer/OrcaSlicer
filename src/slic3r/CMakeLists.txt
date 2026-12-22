@@ -134,6 +134,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CalibrationPluginDialog.hpp
     GUI/PluginCalibrationBridge.cpp
     GUI/PluginCalibrationBridge.hpp
+    GUI/PrinterCalibrationPluginWizard.cpp
+    GUI/PrinterCalibrationPluginWizard.hpp
     GUI/PluginPermissionValidation.cpp
     GUI/PluginPermissionValidation.hpp
     GUI/PluginsDialog.cpp

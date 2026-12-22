@@ -586,6 +586,88 @@ bool CalibrationPluginCapability::open_ui(wxWindow* parent,
     return GUI::show_plugin_calibration_dialog_host(parent, *plater, selected);
 }
 
+// ── PrinterCalibrationPluginCapability ─────────────────────────────────────────────────────
+
+std::string_view PrinterCalibrationPluginCapability::id() const
+{
+    const std::string& plugin_key      = audit_plugin_key();
+    const std::string& capability_name = name();
+    std::lock_guard<std::mutex> lock(m_id_mutex);
+    if (m_id_plugin_key != plugin_key || m_id_capability_name != capability_name) {
+        m_id_plugin_key      = plugin_key;
+        m_id_capability_name = capability_name;
+        if (!plugin_key.empty() && !capability_name.empty())
+            m_id = "plugin:" + plugin_key + "/" + capability_name;
+        else
+            m_id.clear();
+    }
+    return m_id;
+}
+
+std::string_view PrinterCalibrationPluginCapability::provider() const { return audit_plugin_key(); }
+
+std::string PrinterCalibrationPluginCapability::label() const
+{
+    try {
+        std::string text = get_label();
+        return text.empty() ? name() : text;
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' get_label() failed: " << error.what();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' get_label() failed";
+    }
+    return name();
+}
+
+std::string PrinterCalibrationPluginCapability::ui_html() const
+{
+    try {
+        std::string html = get_ui();
+        if (html.size() > GUI::kPrinterCalibrationMaxUiBytes) {
+            BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' UI is larger than 1 MiB; refusing it";
+            return {};
+        }
+        return html;
+    } catch (const std::exception& error) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' get_ui() failed: " << error.what();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' get_ui() failed";
+    }
+    return {};
+}
+
+bool PrinterCalibrationPluginCapability::handle_message(const nlohmann::json& message, const nlohmann::json& printer,
+                                                        nlohmann::json& response, std::string& error) const
+{
+    response = nullptr;
+    error.clear();
+    if (!GUI::validate_printer_calibration_message(message, error))
+        return false;
+    try {
+        nlohmann::json result = on_message(message, printer);
+        const std::string response_encoded = result.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+        if (response_encoded.size() > GUI::kPrinterCalibrationMaxResponseBytes) {
+            BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id()
+                                     << "' on_message() response is larger than 1 MiB; refusing it";
+            error = _u8L("The printer calibration plugin response is larger than 1 MiB.");
+            return false;
+        }
+        response = std::move(result);
+        return true;
+    } catch (const JsonSizeLimitExceeded& exception) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id()
+                                 << "' on_message() response is larger than 1 MiB; refusing it: " << exception.what();
+        error = _u8L("The printer calibration plugin response is larger than 1 MiB.");
+        return false;
+    } catch (const std::exception& exception) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' on_message() failed: " << exception.what();
+    } catch (...) {
+        BOOST_LOG_TRIVIAL(error) << "Printer calibration plugin '" << id() << "' on_message() failed";
+    }
+    error = _u8L("The printer calibration plugin failed. See the log for details.");
+    return false;
+}
+
 // ── Python bindings ────────────────────────────────────────────────────────────────────────
 
 void CalibrationHost::RegisterBindings(py::module_& module)
@@ -718,6 +800,43 @@ void CalibrationPluginCapability::RegisterBindings(py::module_& module)
              "host.temperature(params), or host.new_project(name) followed by host.add_model(path). Raise to\n"
              "report an error; return normally after a successful operation. The host reports the outcome of\n"
              "the operation it ran.");
+
+    // Protocol identifiers in these docstrings (printer_calibration.*, window.orca*, onPrinter)
+    // are literal wire values and must not be translated.
+    py::class_<PrinterCalibrationPluginCapability, PluginCapabilityInterface, PyPrinterCalibrationPluginCapabilityTrampoline,
+               std::shared_ptr<PrinterCalibrationPluginCapability>>(
+        calibration, "PrinterCalibrationCapabilityBase",
+        "Base for a printer-hosted calibration capability: one persistent page in the Calibration panel.\n\n"
+        "get_name() is required and must be stable and unique among the plugin's calibration capabilities; the host\n"
+        "combines it with the plugin key into the durable identity plugin:<plugin-key>/<capability-name>. get_label()\n"
+        "and get_ui() are required. get_ui() returns the page's HTML document (at most 1 MiB). The host injects\n"
+        "window.orcaPrinterCalibration = {api: 1, printer: <snapshot>} before the page script. The page sends messages\n"
+        "with window.orca.postMessage({\"type\": \"printer_calibration.message\", \"data\": <json>}); the host calls\n"
+        "on_message(data, printer) with the JSON-compatible message and sanitized printer snapshot dict, then replies\n"
+        "with {type: \"printer_calibration.response\", data: <json>} or {type: \"printer_calibration.error\", message: ...}.\n"
+        "Printer updates are pushed as {type: \"printer_calibration.printer\", printer: <snapshot>} to window.orca.onMessage\n"
+        "and window.orcaPrinterCalibration.onPrinter(callback). Messages and responses are limited to 1 MiB. This host\n"
+        "provides printer state snapshots only; v1 does not expose physical printer commands or calibration job start.")
+        .def(py::init<>())
+        .def("get_type", &PrinterCalibrationPluginCapability::get_type, "Return PluginType.Calibration.")
+        .def("get_label", &PrinterCalibrationPluginCapability::get_label,
+             "Required. Return the printer calibration page's display label for the Calibration panel tab.\n"
+             "Presentation only; the identity is get_name() plus the plugin key.")
+        .def("get_ui", &PrinterCalibrationPluginCapability::get_ui,
+             "Required. Return the page as an HTML document string, called when the page is first shown. On reload,\n"
+             "some webviews restore the existing document and the host re-syncs the printer snapshot instead of calling\n"
+             "get_ui() again. Use window.orcaPrinterCalibration.printer and onPrinter() for the selected printer snapshot,\n"
+             "and window.orca.postMessage({\"type\": \"printer_calibration.message\", \"data\": ...}) for messages. At most 1 MiB.")
+        .def("on_message",
+             [](const PrinterCalibrationPluginCapability&, py::object, py::object) -> py::object {
+                 return py::none();
+             },
+             py::arg("message"), py::arg("printer"),
+             "Optional. Called on the UI thread when the page posts a printer_calibration.message. Receives the\n"
+             "JSON-compatible message data and the sanitized selected-printer snapshot dict. Return a JSON-compatible\n"
+             "response; None is sent to the page as a null response. The response is limited to 1 MiB. The default\n"
+             "returns None. Do not keep the printer snapshot; it is a copy and contains no printer name, serial,\n"
+             "filename or credentials.");
 }
 
 } // namespace Slic3r

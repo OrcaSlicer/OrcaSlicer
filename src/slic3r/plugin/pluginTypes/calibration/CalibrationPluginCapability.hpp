@@ -9,6 +9,7 @@
 #include <libslic3r/calib.hpp>
 #include <memory>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <slic3r/GUI/Operations/Outcome.hpp>
 #include <string>
 #include <string_view>
@@ -137,6 +138,41 @@ private:
 
     mutable std::mutex  m_last_error_mutex;
     mutable std::string m_last_error;
+};
+
+// A printer-hosted calibration capability: one persistent HTML page in the calibration panel. The
+// page receives a sanitized snapshot of the selected printer; on_message() is the only plugin call
+// the page can make. The class shares PluginCapabilityType::Calibration with the desktop base but
+// has no project preparation, parameter or dialog contract.
+class PrinterCalibrationPluginCapability : public PluginCapabilityInterface
+{
+public:
+    PluginCapabilityType get_type() const override { return PluginCapabilityType::Calibration; }
+
+    std::string_view id() const;
+    std::string_view provider() const;
+
+    std::string label() const;
+    std::string ui_html() const;
+    // Validates and bounds the message and response, logs Python failures with their traceback and
+    // fills error with a user-facing message on refusal. Returns true with response set on success.
+    bool handle_message(const nlohmann::json& message, const nlohmann::json& printer, nlohmann::json& response,
+                        std::string& error) const;
+
+    virtual std::string  get_label() const = 0;
+    virtual std::string  get_ui() const    = 0;
+    virtual nlohmann::json on_message(const nlohmann::json& message, const nlohmann::json& printer) const
+    {
+        (void) message;
+        (void) printer;
+        return nullptr;
+    }
+
+private:
+    mutable std::mutex  m_id_mutex;
+    mutable std::string m_id;
+    mutable std::string m_id_plugin_key;
+    mutable std::string m_id_capability_name;
 };
 
 } // namespace Slic3r

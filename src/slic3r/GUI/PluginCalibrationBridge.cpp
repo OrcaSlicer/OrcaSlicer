@@ -2,6 +2,7 @@
 
 #include "CalibrationPluginDialog.hpp"
 #include "CalibrationRegistry.hpp"
+#include "PrinterCalibrationPluginWizard.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
 #include "MainFrame.hpp"
@@ -15,6 +16,7 @@
 #include "slic3r/plugin/PythonInterpreter.hpp"
 #include "slic3r/plugin/PythonPluginInterface.hpp"
 #include "slic3r/plugin/host/PluginHostUi.hpp"
+#include "slic3r/plugin/PluginJsonPy.hpp"
 #include "slic3r/plugin/pluginTypes/calibration/CalibrationPluginCapability.hpp"
 #include "slic3r/plugin/pluginTypes/calibration/CalibrationPluginParameters.hpp"
 
@@ -30,6 +32,7 @@
 #include <wx/thread.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -65,6 +68,85 @@ std::string plugin_calibration_unavailable_error()
     return _u8L("The calibration plugin is unavailable, disabled, or was replaced. Open the calibration again.");
 }
 
+bool json_depth_within(const nlohmann::json& value, int remaining)
+{
+    if (remaining <= 0)
+        return false;
+    if (value.is_array()) {
+        for (const nlohmann::json& item : value)
+            if (!json_depth_within(item, remaining - 1))
+                return false;
+    } else if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it)
+            if (!json_depth_within(it.value(), remaining - 1))
+                return false;
+    }
+    return true;
+}
+
+bool json_numbers_finite(const nlohmann::json& value)
+{
+    if (value.is_number_float())
+        return std::isfinite(value.get<double>());
+    if (value.is_array()) {
+        for (const nlohmann::json& item : value)
+            if (!json_numbers_finite(item))
+                return false;
+    } else if (value.is_object()) {
+        for (auto it = value.begin(); it != value.end(); ++it)
+            if (!json_numbers_finite(it.value()))
+                return false;
+    }
+    return true;
+}
+
+bool json_min_encoded_size_within(const nlohmann::json& value, std::size_t limit, std::size_t& used)
+{
+    const auto add = [limit, &used](std::size_t bytes) {
+        if (bytes > limit || used > limit - bytes)
+            return false;
+        used += bytes;
+        return true;
+    };
+    switch (value.type()) {
+    case nlohmann::json::value_t::null: return add(4);
+    case nlohmann::json::value_t::boolean: return add(value.get<bool>() ? 4 : 5);
+    case nlohmann::json::value_t::number_integer:
+    case nlohmann::json::value_t::number_unsigned:
+    case nlohmann::json::value_t::number_float: return add(1);
+    case nlohmann::json::value_t::string: return add(value.get_ref<const std::string&>().size() + 2);
+    case nlohmann::json::value_t::array: {
+        if (!add(2))
+            return false;
+        bool first = true;
+        for (const nlohmann::json& item : value) {
+            if (!first && !add(1))
+                return false;
+            first = false;
+            if (!json_min_encoded_size_within(item, limit, used))
+                return false;
+        }
+        return true;
+    }
+    case nlohmann::json::value_t::object: {
+        if (!add(2))
+            return false;
+        bool first = true;
+        for (auto it = value.begin(); it != value.end(); ++it) {
+            if (!first && !add(1))
+                return false;
+            first = false;
+            if (!add(it.key().size() + 3)) // quotes and colon
+                return false;
+            if (!json_min_encoded_size_within(it.value(), limit, used))
+                return false;
+        }
+        return true;
+    }
+    default: return false;
+    }
+}
+
 // A short-lived lease protecting one Python metadata or preparation hook from plugin teardown.
 // The lease is acquired under PluginManager's lock with a capability instance check and released
 // after the hook returns; no Python is called while that lock is held.
@@ -72,8 +154,7 @@ class ScopedCapabilityHook
 {
 public:
     ScopedCapabilityHook() = default;
-    ScopedCapabilityHook(PluginManager::CapabilityHookLease lease, std::shared_ptr<CalibrationPluginCapability> capability)
-        : m_lease(std::move(lease)), m_capability(std::move(capability))
+    explicit ScopedCapabilityHook(PluginManager::CapabilityHookLease lease) : m_lease(std::move(lease))
     {
         if (PythonInterpreter::instance().is_initialized())
             m_runtime_lease.emplace(PythonInterpreter::instance().acquire_runtime_lease());
@@ -83,28 +164,27 @@ public:
     ScopedCapabilityHook(const ScopedCapabilityHook&)            = delete;
     ScopedCapabilityHook& operator=(const ScopedCapabilityHook&) = delete;
     ScopedCapabilityHook(ScopedCapabilityHook&& other) noexcept
-        : m_lease(std::move(other.m_lease)), m_capability(std::move(other.m_capability)),
-          m_runtime_lease(std::move(other.m_runtime_lease))
+        : m_lease(std::move(other.m_lease)), m_runtime_lease(std::move(other.m_runtime_lease))
     {
         other.m_lease.reset();
-        other.m_capability.reset();
     }
     ScopedCapabilityHook& operator=(ScopedCapabilityHook&& other) noexcept
     {
         if (this != &other) {
             release();
             m_lease         = std::move(other.m_lease);
-            m_capability    = std::move(other.m_capability);
             m_runtime_lease = std::move(other.m_runtime_lease);
             other.m_lease.reset();
-            other.m_capability.reset();
         }
         return *this;
     }
 
-    explicit operator bool() const { return m_capability != nullptr; }
-    CalibrationPluginCapability* operator->() const { return m_capability.get(); }
-    const std::shared_ptr<CalibrationPluginCapability>& capability() const { return m_capability; }
+    explicit operator bool() const { return m_lease && m_lease->capability != nullptr; }
+
+    template<class T> std::shared_ptr<T> as() const
+    {
+        return m_lease ? std::dynamic_pointer_cast<T>(m_lease->capability) : nullptr;
+    }
 
 private:
     void release()
@@ -113,12 +193,10 @@ private:
             PluginManager::instance().end_capability_hook(*m_lease);
             m_lease.reset();
         }
-        m_capability.reset();
         m_runtime_lease.reset();
     }
 
     std::optional<PluginManager::CapabilityHookLease> m_lease;
-    std::shared_ptr<CalibrationPluginCapability>      m_capability;
     std::optional<PythonRuntimeLease>                 m_runtime_lease;
 };
 
@@ -136,13 +214,12 @@ std::optional<ScopedCapabilityHook> begin_target_hook(const PluginCalibrationTar
         error = plugin_calibration_unavailable_error();
         return std::nullopt;
     }
-    auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(lease->capability);
-    if (!capability) {
-        PluginManager::instance().end_capability_hook(*lease);
+    ScopedCapabilityHook hook(std::move(*lease));
+    if (!hook.as<CalibrationPluginCapability>()) {
         error = plugin_calibration_unavailable_error();
         return std::nullopt;
     }
-    return ScopedCapabilityHook(std::move(*lease), std::move(capability));
+    return hook;
 }
 
 class PluginCalibrationAdapter;
@@ -183,7 +260,8 @@ public:
     {
         std::string error;
         if (const auto hook = begin_target_hook(target(), error))
-            return hook->capability()->default_params(mode, printer, bowden);
+            if (const auto capability = hook->as<CalibrationPluginCapability>())
+                return capability->default_params(mode, printer, bowden);
         return Calib_Params{};
     }
 
@@ -191,7 +269,8 @@ public:
     {
         std::string error;
         if (const auto hook = begin_target_hook(target(), error))
-            return hook->capability()->check(params, printer);
+            if (const auto capability = hook->as<CalibrationPluginCapability>())
+                return capability->check(params, printer);
         // An entry that outlives its capability must not validate anything as acceptable.
         return CalibParamsError::Range;
     }
@@ -221,17 +300,133 @@ private:
     std::string    m_id;
 };
 
-bool is_plugin_calibration_entry(const CalibrationEntryHandle& entry)
+std::uint64_t next_printer_calibration_registration_token()
 {
-    return entry != nullptr && dynamic_cast<const PluginCalibrationAdapter*>(entry->calibration.get()) != nullptr;
+    static std::atomic<std::uint64_t> next{1};
+    return next.fetch_add(1, std::memory_order_relaxed);
 }
 
+// The PrinterCalibration a printer calibration plugin entry holds. Like the desktop adapter it
+// stores only identity, plus a unique per-registration token so a disabled/re-enabled or replaced
+// registration cannot be addressed by a retained page. create_page() builds a host-owned wizard
+// that resolves the exact capability only when it needs Python; no Python object is stored here.
+class PluginPrinterCalibrationAdapter final : public PrinterCalibration
+{
+public:
+    PluginPrinterCalibrationAdapter(std::string plugin_key, std::string capability_name, std::uint64_t instance_id)
+        : m_plugin_key(std::move(plugin_key)), m_capability_name(std::move(capability_name)), m_instance_id(instance_id),
+          m_registration_token(next_printer_calibration_registration_token()),
+          m_id("plugin:" + m_plugin_key + "/" + m_capability_name)
+    {}
+
+    std::string_view id() const override { return m_id; }
+    std::string_view provider() const override { return m_plugin_key; }
+
+    CalibrationWizard* create_page(wxWindow* parent) const override
+    {
+        return new PrinterCalibrationPluginWizard(parent, target());
+    }
+
+    PrinterCalibrationPluginTarget target() const
+    {
+        PrinterCalibrationPluginTarget result;
+        result.id                 = m_id;
+        result.plugin_key         = m_plugin_key;
+        result.capability_name    = m_capability_name;
+        result.instance_id        = m_instance_id;
+        result.registration_token = m_registration_token;
+        return result;
+    }
+
+    const std::string& plugin_key() const { return m_plugin_key; }
+    const std::string& capability_name() const { return m_capability_name; }
+    std::uint64_t      instance_id() const { return m_instance_id; }
+    std::uint64_t      registration_token() const { return m_registration_token; }
+
+private:
+    std::string   m_plugin_key;
+    std::string   m_capability_name;
+    std::uint64_t m_instance_id{0};
+    std::uint64_t m_registration_token{0};
+    std::string   m_id;
+};
+
+bool is_plugin_project_calibration_entry(const CalibrationEntryHandle& entry)
+{
+    return entry != nullptr && entry->calibration != nullptr &&
+           dynamic_cast<const PluginCalibrationAdapter*>(entry->calibration.get()) != nullptr;
+}
+
+bool is_plugin_printer_calibration_entry(const CalibrationEntryHandle& entry)
+{
+    return entry != nullptr && entry->printer_calibration != nullptr &&
+           dynamic_cast<const PluginPrinterCalibrationAdapter*>(entry->printer_calibration.get()) != nullptr;
+}
+
+bool is_plugin_calibration_entry(const CalibrationEntryHandle& entry)
+{
+    return is_plugin_project_calibration_entry(entry) || is_plugin_printer_calibration_entry(entry);
+}
+
+std::string printer_calibration_unavailable_error()
+{
+    return _u8L("The printer calibration plugin is unavailable, disabled, or was replaced. Open the calibration tab again.");
+}
+
+bool resolve_registered_printer_target(const PrinterCalibrationPluginTarget& target, std::string& error)
+{
+    error.clear();
+    if (target.id.empty() || target.plugin_key.empty() || target.capability_name.empty() || target.instance_id == 0 ||
+        target.registration_token == 0) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    const CalibrationEntryHandle entry = calibration_registry().find(target.id);
+    const auto* adapter = entry != nullptr ? dynamic_cast<const PluginPrinterCalibrationAdapter*>(entry->printer_calibration.get()) :
+                                             nullptr;
+    if (adapter == nullptr) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    if (adapter->plugin_key() != target.plugin_key || adapter->capability_name() != target.capability_name ||
+        adapter->instance_id() != target.instance_id || adapter->registration_token() != target.registration_token) {
+        error = _u8L("The printer calibration registration changed. Reopen the calibration tab.");
+        return false;
+    }
+    return true;
+}
+
+std::optional<ScopedCapabilityHook> begin_printer_capability_hook(const PrinterCalibrationPluginTarget& target, std::string& error)
+{
+    error.clear();
+    if (target.instance_id == 0 || target.plugin_key.empty() || target.capability_name.empty()) {
+        error = printer_calibration_unavailable_error();
+        return std::nullopt;
+    }
+    auto lease = PluginManager::instance().begin_capability_hook(
+        PluginCapabilityId{PluginCapabilityType::Calibration, target.capability_name, target.plugin_key},
+        target.instance_id);
+    if (!lease) {
+        error = printer_calibration_unavailable_error();
+        return std::nullopt;
+    }
+    ScopedCapabilityHook hook(std::move(*lease));
+    if (!hook.as<PrinterCalibrationPluginCapability>()) {
+        error = printer_calibration_unavailable_error();
+        return std::nullopt;
+    }
+    return hook;
+}
 
 bool target_from_entry(const CalibrationEntryHandle& entry, PluginCalibrationTarget& target, std::string& error)
 {
     error.clear();
-    if (entry == nullptr || entry->calibration == nullptr) {
+    if (entry == nullptr) {
         error = _u8L("The selected calibration is not registered.");
+        return false;
+    }
+    if (entry->calibration == nullptr) {
+        error = _u8L("The selected calibration is not a plugin calibration.");
         return false;
     }
     const auto* adapter = dynamic_cast<const PluginCalibrationAdapter*>(entry->calibration.get());
@@ -421,7 +616,10 @@ bool prepare_calibration_parameters(const std::shared_ptr<CalibrationRun>& run,
         return false;
     }
     if (const auto hook = begin_target_hook(run->target, error)) {
-        params = hook->capability()->default_params(CalibMode::Calib_None, DynamicPrintConfig{}, false);
+        const auto capability = hook->as<CalibrationPluginCapability>();
+        if (!capability)
+            return false;
+        params = capability->default_params(CalibMode::Calib_None, DynamicPrintConfig{}, false);
     } else {
         return false;
     }
@@ -437,7 +635,10 @@ bool prepare_calibration_parameters(const std::shared_ptr<CalibrationRun>& run,
     }
     std::string plugin_error;
     if (const auto hook = begin_target_hook(run->target, error)) {
-        plugin_error = hook->capability()->check_message(params);
+        const auto capability = hook->as<CalibrationPluginCapability>();
+        if (!capability)
+            return false;
+        plugin_error = capability->check_message(params);
     } else {
         return false;
     }
@@ -572,15 +773,107 @@ bool start_plugin_calibration_target(std::uintptr_t plater_identity, const Plugi
 
 } // namespace
 
+bool validate_printer_calibration_message(const nlohmann::json& message, std::string& error)
+{
+    error.clear();
+    if (!json_depth_within(message, kMaxJsonConversionDepth)) {
+        error = _u8L("The printer calibration message is nested too deeply.");
+        return false;
+    }
+    if (!json_numbers_finite(message)) {
+        error = _u8L("Printer calibration messages must contain finite numbers.");
+        return false;
+    }
+    std::size_t min_encoded = 0;
+    if (!json_min_encoded_size_within(message, kPrinterCalibrationMaxMessageBytes, min_encoded)) {
+        error = _u8L("Printer calibration messages must be no larger than 1 MiB.");
+        return false;
+    }
+    const std::string encoded = message.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+    if (encoded.size() > kPrinterCalibrationMaxMessageBytes) {
+        error = _u8L("Printer calibration messages must be no larger than 1 MiB.");
+        return false;
+    }
+    return true;
+}
+
+bool load_printer_calibration_ui(const PrinterCalibrationPluginTarget& target, std::string& html, std::string& error)
+{
+    html.clear();
+    error.clear();
+    if (!wxIsMainThread()) {
+        error = _u8L("Printer calibration pages can only be loaded on the UI thread.");
+        return false;
+    }
+    if (PluginManager::instance().is_shutting_down()) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    if (!resolve_registered_printer_target(target, error))
+        return false;
+    auto hook = begin_printer_capability_hook(target, error);
+    if (!hook)
+        return false;
+    const auto capability = hook->as<PrinterCalibrationPluginCapability>();
+    if (!capability) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    if (PluginManager::instance().is_shutting_down()) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    html = capability->ui_html();
+    if (html.empty()) {
+        error = _u8L("The printer calibration plugin supplies no usable UI.");
+        return false;
+    }
+    return true;
+}
+
+bool dispatch_printer_calibration_message(const PrinterCalibrationPluginTarget& target,
+                                          const nlohmann::json& message,
+                                          const nlohmann::json& printer,
+                                          nlohmann::json& response,
+                                          std::string& error)
+{
+    response = nullptr;
+    error.clear();
+    if (!wxIsMainThread()) {
+        error = _u8L("Printer calibration messages can only be dispatched on the UI thread.");
+        return false;
+    }
+    if (PluginManager::instance().is_shutting_down()) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    if (!resolve_registered_printer_target(target, error))
+        return false;
+    auto hook = begin_printer_capability_hook(target, error);
+    if (!hook)
+        return false;
+    const auto capability = hook->as<PrinterCalibrationPluginCapability>();
+    if (!capability) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    if (PluginManager::instance().is_shutting_down()) {
+        error = printer_calibration_unavailable_error();
+        return false;
+    }
+    return capability->handle_message(message, printer, response, error);
+}
+
 std::vector<PluginCalibrationEntry> list_plugin_calibrations()
 {
     // The registry is the single source for both the menu and automation. Asking each entry's adapter
     // for defaults resolves the live capability, so a plugin that has just gone away yields empty
-    // defaults instead of a dangling Python object.
+    // defaults instead of a dangling Python object. Only desktop project entries are listed; hosted
+    // printer calibration entries have no project defaults and must not be dereferenced here.
     std::vector<PluginCalibrationEntry> entries;
     const DynamicPrintConfig&           printer = edited_printer_config();
     for (const CalibrationEntryHandle& stored : calibration_registry().entries()) {
-        if (!is_plugin_calibration_entry(stored))
+        if (!is_plugin_project_calibration_entry(stored) || stored->calibration == nullptr)
             continue;
         try {
             PluginCalibrationEntry entry;
@@ -617,36 +910,47 @@ void reconcile_plugin_calibrations(const std::string& plugin_key)
         return;
     }
 
+    enum class DesiredKind { Desktop, Printer };
     struct DesiredEntry
     {
         std::string   id;
         std::string   name;
         std::string   label;
         std::uint64_t instance_id{0};
+        DesiredKind   kind{DesiredKind::Desktop};
     };
 
     std::vector<DesiredEntry> desired;
     for (const auto& base :
          PluginManager::instance().get_plugin_capabilities(plugin_key, PluginCapabilityType::Calibration, /*only_enabled=*/true)) {
-        auto capability = std::dynamic_pointer_cast<CalibrationPluginCapability>(base);
-        if (!capability)
+        if (!base || (base->type() != PluginCapabilityType::Calibration))
             continue;
         try {
             const auto lease = PluginManager::instance().begin_capability_hook(
-                PluginCapabilityId{PluginCapabilityType::Calibration, capability->name(), base->audit_plugin_key()},
-                capability->instance_id());
+                PluginCapabilityId{PluginCapabilityType::Calibration, base->name(), base->audit_plugin_key()},
+                base->instance_id());
             if (!lease)
                 continue;
-            ScopedCapabilityHook hook(std::move(*lease), capability);
+            ScopedCapabilityHook hook(std::move(*lease));
             if (!hook)
                 continue;
-            // The label is Python text. Copy it once here; the registry owns the string and the menu
-            // shows it verbatim. The hook lease keeps an unload from tearing the call down underneath it.
-            DesiredEntry                         entry;
-            entry.id          = std::string(hook->id());
-            entry.name        = hook->name();
-            entry.label       = hook->label();
-            entry.instance_id = hook->instance_id();
+
+            DesiredEntry entry;
+            entry.name        = base->name();
+            entry.instance_id = base->instance_id();
+            if (const auto desktop = hook.as<CalibrationPluginCapability>()) {
+                // The label is Python text. Copy it once here; the registry owns the string and the menu
+                // shows it verbatim. The hook lease keeps an unload from tearing the call down underneath it.
+                entry.kind  = DesiredKind::Desktop;
+                entry.id    = std::string(desktop->id());
+                entry.label = desktop->label();
+            } else if (const auto printer = hook.as<PrinterCalibrationPluginCapability>()) {
+                entry.kind  = DesiredKind::Printer;
+                entry.id    = std::string(printer->id());
+                entry.label = printer->label();
+            } else {
+                continue;
+            }
             if (!entry.id.empty())
                 desired.push_back(std::move(entry));
         } catch (const std::exception& error) {
@@ -660,25 +964,41 @@ void reconcile_plugin_calibrations(const std::string& plugin_key)
     CalibrationRegistry& registry = calibration_registry();
 
     // Remove entries this plugin no longer offers, including all of them after an unload or disable,
-    // or an entry whose capability instance was replaced. A still-current entry is left untouched so
-    // reconciliation does not churn the registry.
+    // or an entry whose capability instance or facet was replaced. A still-current entry is left
+    // untouched so reconciliation does not churn the registry.
     for (const CalibrationEntryHandle& entry : registry.entries()) {
         if (!is_plugin_calibration_entry(entry) || entry->provider != plugin_key)
             continue;
         const auto desired_it = std::find_if(desired.begin(), desired.end(),
                                              [&entry](const DesiredEntry& item) { return item.id == entry->id; });
-        const auto* adapter = dynamic_cast<const PluginCalibrationAdapter*>(entry->calibration.get());
-        const bool still_offered = desired_it != desired.end() && adapter != nullptr &&
-                                   adapter->instance_id() == desired_it->instance_id;
+        bool still_offered = false;
+        if (desired_it != desired.end()) {
+            if (desired_it->kind == DesiredKind::Desktop) {
+                const auto* adapter = dynamic_cast<const PluginCalibrationAdapter*>(entry->calibration.get());
+                still_offered = adapter != nullptr && adapter->instance_id() == desired_it->instance_id;
+            } else {
+                const auto* adapter = dynamic_cast<const PluginPrinterCalibrationAdapter*>(entry->printer_calibration.get());
+                still_offered = adapter != nullptr && adapter->instance_id() == desired_it->instance_id;
+            }
+        }
         if (!still_offered)
             registry.remove(entry->id);
     }
 
     for (const DesiredEntry& item : desired) {
         if (const CalibrationEntryHandle existing = registry.find(item.id); existing != nullptr) {
-            const auto* existing_adapter = dynamic_cast<const PluginCalibrationAdapter*>(existing->calibration.get());
-            if (existing->provider != plugin_key || existing_adapter == nullptr ||
-                existing_adapter->instance_id() != item.instance_id)
+            bool matches = false;
+            if (existing->provider == plugin_key) {
+                if (item.kind == DesiredKind::Desktop) {
+                    const auto* existing_adapter = dynamic_cast<const PluginCalibrationAdapter*>(existing->calibration.get());
+                    matches = existing_adapter != nullptr && existing_adapter->instance_id() == item.instance_id;
+                } else {
+                    const auto* existing_adapter =
+                        dynamic_cast<const PluginPrinterCalibrationAdapter*>(existing->printer_calibration.get());
+                    matches = existing_adapter != nullptr && existing_adapter->instance_id() == item.instance_id;
+                }
+            }
+            if (!matches)
                 BOOST_LOG_TRIVIAL(error) << "Calibration plugin entry '" << item.id << "' is already registered by provider '"
                                          << existing->provider << "'";
             continue;
@@ -687,14 +1007,21 @@ void reconcile_plugin_calibrations(const std::string& plugin_key)
         CalibrationEntry entry;
         entry.id                 = item.id;
         entry.provider           = plugin_key;
-        entry.menu_label         = item.label;
-        // The provider supplies both strings already localized: the plugin's own label and the
-        // host's generic tooltip. `translate_metadata` keeps the menu from translating either again.
-        entry.tooltip            = _u8L("Plugin calibration");
-        entry.menu_group         = "plugin";
         entry.translate_metadata = false;
         entry.lifetime           = CalibrationSessionLifetime::Fresh;
-        entry.calibration        = std::make_shared<PluginCalibrationAdapter>(plugin_key, item.name, item.instance_id);
+        if (item.kind == DesiredKind::Printer) {
+            entry.panel_label         = item.label.empty() ? item.name : item.label;
+            // Printer calibration plugin entries are hosted panel pages only: no menu metadata and no
+            // ProjectCalibration facet. The literal label is shown verbatim by the panel.
+            entry.printer_calibration = std::make_shared<PluginPrinterCalibrationAdapter>(plugin_key, item.name, item.instance_id);
+        } else {
+            entry.menu_label = item.label;
+            // The provider supplies both strings already localized: the plugin's own label and the
+            // host's generic tooltip. `translate_metadata` keeps the menu from translating either again.
+            entry.tooltip    = _u8L("Plugin calibration");
+            entry.menu_group = "plugin";
+            entry.calibration = std::make_shared<PluginCalibrationAdapter>(plugin_key, item.name, item.instance_id);
+        }
         if (!registry.add(std::move(entry)))
             BOOST_LOG_TRIVIAL(error) << "Could not register calibration plugin entry '" << item.id << "'";
     }
@@ -874,9 +1201,17 @@ bool show_plugin_calibration_target(wxWindow* parent, Plater& plater, const Plug
         std::string label;
         nlohmann::json defaults;
         {
-            html     = hook->capability()->ui_html();
-            label    = hook->capability()->label();
-            defaults = calibration_params_to_json(hook->capability()->default_params(CalibMode::Calib_None, edited_printer_config(), false));
+            const auto capability = hook->as<CalibrationPluginCapability>();
+            if (!capability) {
+                hook.reset();
+                MessageDialog(parent, _L("The calibration plugin is unavailable, disabled, or was replaced. Open the calibration again."),
+                              _L("Calibration"), wxOK | wxICON_ERROR)
+                    .ShowModal();
+                return false;
+            }
+            html     = capability->ui_html();
+            label    = capability->label();
+            defaults = calibration_params_to_json(capability->default_params(CalibMode::Calib_None, edited_printer_config(), false));
         }
         // The dialog owns only copied data; do not retain the Python instance across its modal loop.
         hook.reset();

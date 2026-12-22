@@ -587,8 +587,8 @@ void bind_python_api(pybind11::module_& m)
         "on_load(), on_unload() and on_lifecycle_event() hooks, and the capability's config. Subclass one of\n"
         "the typed bases rather than this class: orca.script.ScriptPluginCapabilityBase,\n"
         "orca.pages.PagesPluginCapabilityBase, orca.printer_agent.PrinterAgentBase,\n"
-        "orca.slicing.SlicingPipelineCapabilityBase, orca.resource_texture.ResourceTexturePluginCapabilityBase or\n"
-        "orca.calibration.CalibrationCapabilityBase.")
+        "orca.slicing.SlicingPipelineCapabilityBase, orca.resource_texture.ResourceTexturePluginCapabilityBase,\n"
+        "orca.calibration.CalibrationCapabilityBase or orca.calibration.PrinterCalibrationCapabilityBase.")
         .def(py::init<>())
         .def("get_name", &PluginCapabilityInterface::get_name,
              "Required. Return this capability's name. The host reads it once when the plugin loads, shows it\n"

@@ -412,6 +412,7 @@ src/slic3r/GUI/OAuthDialog.cpp
 src/slic3r/GUI/PluginPickerDialog.cpp
 src/slic3r/GUI/CalibrationPluginDialog.cpp
 src/slic3r/GUI/PluginCalibrationBridge.cpp
+src/slic3r/GUI/PrinterCalibrationPluginWizard.cpp
 src/slic3r/GUI/PluginPermissionValidation.cpp
 src/slic3r/GUI/PluginsConfigDialog.cpp
 src/slic3r/GUI/PluginsDialog.cpp
