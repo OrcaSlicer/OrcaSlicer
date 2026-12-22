@@ -5266,7 +5266,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                    set_cursor(Standard);
                 }
                 else if (keyCode == WXK_CONTROL)
-                    m_dirty = true;
+                    // Ctrl changes only the picking pass's hover, which overlay frames update and the scene cache key tracks.
+                    _set_overlay_as_dirty();
                 else if (m_selection_edit.kind != SelectionEdit::None && keyCode == m_selection_edit.key)
                     finish_selection_edit();
             }
@@ -5290,8 +5291,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                        set_cursor(Cross);
                     }
                 }
-                else if (keyCode == WXK_CONTROL)
-                    m_dirty = true;
+                else if (keyCode == WXK_CONTROL && !m_key_down.repeat)
+                    _set_overlay_as_dirty();
             }
         }
         else return;
