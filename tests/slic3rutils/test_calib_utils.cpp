@@ -1,7 +1,22 @@
+// Same include order as test_dev_extruder_system.cpp: Windows.h first on Windows, and wx/timer.h before
+// DeviceManager.hpp.
+#ifdef WIN32
+    #ifndef WIN32_LEAN_AND_MEAN
+        #define WIN32_LEAN_AND_MEAN
+    #endif
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <Windows.h>
+#endif
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <string>
 #include <vector>
+
+#include <wx/string.h>
+#include <wx/timer.h>
 
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/ProjectStrategy.hpp"
@@ -9,7 +24,12 @@
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Utils.hpp"
+#include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
+#include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 #include "slic3r/Utils/CalibUtils.hpp"
+
+#include <nlohmann/json.hpp>
 
 using namespace Slic3r;
 using namespace Slic3r::GUI;
@@ -54,4 +74,35 @@ TEST_CASE("Auto Flow Dynamics gives each filament the ID of the object it prints
     CHECK(model.objects[0]->config.opt_int("extruder") == 1);
     CHECK(model.objects[2]->config.opt_int("extruder") == 2);
     CHECK_FALSE(model.objects[1]->printable);
+}
+
+// An H3C with two rack hotends of the same size and flow type, the second pulled from its dock: "info" still
+// lists both, and only "exist" (bit 16 + n for dock n) tells them apart.
+TEST_CASE("A calibration is refused for a hotend pulled from its dock", "[CalibUtils][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    DevNozzleSystemParser::ParseV2_0(nlohmann::json::parse(R"({
+        "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
+        "nozzle": {
+            "exist": 65536, "hc": 511,
+            "info": [
+                {"addr_id": 0, "id": 16, "diameter": 0.4, "type": "HS01", "stat": 160},
+                {"addr_id": 1, "id": 17, "diameter": 0.4, "type": "HS01", "stat": 160}
+            ]
+        }
+    })"), obj.GetNozzleSystem());
+    REQUIRE(obj.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+
+    CalibInfo info;
+    info.nozzle_diameter    = 0.4f;
+    info.nozzle_volume_type = NozzleVolumeType::nvtStandard;
+    wxString error;
+
+    info.nozzle_pos_id = RACK_NOZZLE_POS_BASE;
+    CHECK(CalibUtils::check_printable_status_before_cali(&obj, info, error));
+    CHECK(error.empty());
+
+    info.nozzle_pos_id = RACK_NOZZLE_POS_BASE + 1;
+    CHECK_FALSE(CalibUtils::check_printable_status_before_cali(&obj, info, error));
+    CHECK_FALSE(error.empty());
 }

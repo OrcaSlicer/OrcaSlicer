@@ -1775,6 +1775,13 @@ bool CalibUtils::check_printable_status_before_cali(const MachineObject *obj, co
         // a rack hotend is checked itself, not the one on the toolhead
         const bool      on_rack     = is_rack_nozzle_pos(cali_info.nozzle_pos_id);
         const DevNozzle rack_nozzle = on_rack ? obj->GetNozzleSystem()->GetNozzleByIdCode(cali_info.nozzle_pos_id) : DevNozzle();
+        // the printer keeps reporting a hotend pulled from its dock with its old size and flow type
+        if (on_rack && !rack_nozzle.IsNormal()) {
+            // TRN: %1% is the number of a hotend in the printer's rack.
+            error_message = format_wxstr(_L("Hotend %1% is missing from its dock or not working normally.\n"
+                                            "Please check it and restart the calibration."), rack_hotend_number(cali_info.nozzle_pos_id));
+            return false;
+        }
         const bool diameter_matches = on_rack ? is_approx(rack_nozzle.GetNozzleDiameter(), cali_info.nozzle_diameter)
                                               : obj->GetExtderSystem()->NozzleDiameterMatchesOrUnknown(extruder_id, cali_info.nozzle_diameter);
         if (!diameter_matches) {
