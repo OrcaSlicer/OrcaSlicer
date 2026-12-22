@@ -41,8 +41,6 @@
 namespace Slic3r
 {
     using namespace FilamentGroupUtils;
-    static constexpr long long ENUM_THRESHOLD = 10000;
-    static constexpr long long ENUM_EARLY_EXIT = 10000000;
     constexpr uint32_t GOLDEN_RATIO_32 = 0x9e3779b9;
 
     // The cost of matching one project filament to one printer slot, which the match-mode solver sums
@@ -253,36 +251,84 @@ namespace Slic3r
         return evaluate_score(flush, change_time + print_time, true);
     }
 
-    static long long estimate_dedup_enum_count(int k, int n, const FilamentGroupContext& ctx)
+    // The nozzles as the exhaustive search sees them. Nozzles of the same class are interchangeable: the same
+    // diameter, installed state, flow type, side, capacity and loaded filament, which fnv_hash_nozzle covers.
+    struct EnumNozzles
     {
-        if (n <= 0 || k <= 0) return 0;
+        std::vector<uint64_t> hash;     // per nozzle; 0 for a nozzle the list doesn't describe
+        std::vector<int>      klass;    // per nozzle
+        std::vector<int>      capacity; // per nozzle; -1 where no per-nozzle capacity applies
+        bool                  any_capacity = false;
+    };
 
-        long long total = 1;
-        for (int i = 0; i < n; ++i) {
-            total *= k;
-            if (total > ENUM_EARLY_EXIT) return total;
-        }
-
-        if (k <= 1) return total;
-
-        int dedup_factor = 1;
-        std::map<uint64_t, int> nozzle_type_count;
+    static EnumNozzles enum_nozzles(int k, const FilamentGroupContext& ctx)
+    {
+        EnumNozzles out;
+        out.hash.assign(k, 0);
+        out.klass.assign(k, 0);
+        out.capacity.assign(k, -1);
         for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
+            if (nozzle.group_id < 0 || nozzle.group_id >= k)
+                continue;
             auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
             int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-            const int nozzle_capacity = nozzle.group_id >= 0 && nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) ?
+            const int nozzle_capacity = nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) ?
                 ctx.nozzle_info.per_nozzle_capacity[nozzle.group_id] : -1;
-            uint64_t hash = fnv_hash_nozzle(nozzle.diameter, nozzle.installed, nozzle.volume_type, nozzle_side(nozzle), loaded_filament, nozzle_capacity);
-            nozzle_type_count[hash]++;
+            out.hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.diameter, nozzle.installed, nozzle.volume_type, nozzle_side(nozzle), loaded_filament, nozzle_capacity);
         }
-
-        for (auto& [hash, count] : nozzle_type_count) {
-            int factorial = 1;
-            for (int i = 2; i <= count; ++i) factorial *= i;
-            dedup_factor *= factorial;
+        std::map<uint64_t, int> class_of_hash;
+        for (int g = 0; g < k; ++g) {
+            out.klass[g] = class_of_hash.emplace(out.hash[g], int(class_of_hash.size())).first->second;
+            if (g < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) && ctx.nozzle_info.per_nozzle_capacity[g] >= 0) {
+                out.capacity[g]  = ctx.nozzle_info.per_nozzle_capacity[g];
+                out.any_capacity = true;
+            }
         }
+        return out;
+    }
 
-        return total / std::max(dedup_factor, 1);
+    // Calls visit(labels) for each grouping of n filaments onto k nozzles that the exhaustive search scores, with labels[i]
+    // the nozzle of filament i, in increasing order of the index sum(labels[i] * k^i). The last filament is placed first.
+    // With skip_equivalent, a nozzle that holds no filament yet is taken only if no lower-numbered nozzle of its class is
+    // empty, so of the groupings that differ only by swapping identical nozzles, only the one with the lowest index is
+    // visited. With within_capacity, a nozzle that already holds its capacity takes no more. Stops, and returns false,
+    // when visit returns false.
+    template<class Visit>
+    static bool walk_groupings(int k, int n, const EnumNozzles& nozzles, bool skip_equivalent, bool within_capacity, Visit&& visit)
+    {
+        std::vector<int> labels(n, 0);
+        std::vector<int> count(k, 0);
+        std::function<bool(int)> place = [&](int i) -> bool {
+            if (i < 0)
+                return visit(static_cast<const std::vector<int>&>(labels));
+            for (int g = 0; g < k; ++g) {
+                if (within_capacity && nozzles.capacity[g] >= 0 && count[g] >= nozzles.capacity[g])
+                    continue;
+                if (skip_equivalent && count[g] == 0) {
+                    bool lower_empty = false;
+                    for (int h = 0; h < g && !lower_empty; ++h)
+                        lower_empty = count[h] == 0 && nozzles.klass[h] == nozzles.klass[g];
+                    if (lower_empty)
+                        continue;
+                }
+                labels[i] = g;
+                ++count[g];
+                const bool go_on = place(i - 1);
+                --count[g];
+                if (!go_on)
+                    return false;
+            }
+            return true;
+        };
+        return n <= 0 || k <= 0 || place(n - 1);
+    }
+
+    // How many groupings walk_groupings visits, counted up to limit.
+    static long long count_groupings(int k, int n, const EnumNozzles& nozzles, bool skip_equivalent, bool within_capacity, long long limit)
+    {
+        long long count = 0;
+        walk_groupings(k, n, nozzles, skip_equivalent, within_capacity, [&](const std::vector<int>&) { return ++count < limit; });
+        return count;
     }
 
     double FilamentGroup::calc_one_change_budget(const std::vector<unsigned int>& used_filaments) const
@@ -316,7 +362,9 @@ namespace Slic3r
         int k,
         const std::vector<unsigned int>& used_filaments,
         const std::unordered_map<int, std::vector<int>>& unplaceable_limits,
-        int* cost)
+        bool within_capacity,
+        int* cost,
+        bool* placed_all)
     {
         static constexpr int UNPLACEABLE_LIMIT_REWARD = 10000;
         static constexpr int MAX_SIZE_LIMIT_REWARD = 5000;
@@ -338,64 +386,46 @@ namespace Slic3r
             candidates[i].assign(group_set.begin(), group_set.end());
         }
 
-        auto vector_equal = [](const std::vector<uint64_t>& a, const std::vector<uint64_t>& b) -> bool {
-            if (a.size() != b.size()) return false;
-            for (size_t i = 0; i < a.size(); i++) {
-                if (a[i] != b[i]) return false;
-            }
-            return true;
-        };
+        const EnumNozzles nozzles = enum_nozzles(k, ctx);
+        const bool skip_equivalent = m_exhaustive_search.skip_equivalent;
+
+        // Without skip_equivalent the walk visits every assignment, and a grouping that only swaps identical nozzles of
+        // one visited before is skipped here, by its nozzle classes and their filaments.
         auto vector_hash = [](const std::vector<uint64_t>& v) -> size_t {
             size_t h = 0;
             for (auto val : v) { h ^= val + GOLDEN_RATIO_32 + (h << 6) + (h >> 2); }
             return h;
         };
-        std::unordered_set<std::vector<uint64_t>, decltype(vector_hash), decltype(vector_equal)> group_set(0, vector_hash, vector_equal);
+        std::unordered_set<std::vector<uint64_t>, decltype(vector_hash)> group_set(0, vector_hash);
         std::vector<uint64_t> group_hashs;
-
-        std::vector<size_t> nozzles_hash(k);
-        for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
-            if (nozzle.group_id < k) {
-                auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
-                int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
-                const int nozzle_capacity = nozzle.group_id >= 0 && nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) ?
-                    ctx.nozzle_info.per_nozzle_capacity[nozzle.group_id] : -1;
-                nozzles_hash[nozzle.group_id] = fnv_hash_nozzle(nozzle.diameter, nozzle.installed, nozzle.volume_type, nozzle_side(nozzle), loaded_filament, nozzle_capacity);
-            }
-        }
 
         std::vector<int> best_full_map(ctx.group_info.total_filament_num, ctx.machine_info.master_extruder_id);
         double best_score = std::numeric_limits<double>::max();
         int best_prefer_level = 0;
+        int best_placeable = 0;
         int best_flush = 0;
 
-        const long long total = (long long)std::pow(k, n);
-        for (long long mask = 0; mask < total; mask++) {
-            long long num = mask;
+        walk_groupings(k, n, nozzles, skip_equivalent, within_capacity, [&](const std::vector<int>& used_labels) {
             std::unordered_map<int, std::vector<int>> nozzles_filaments;
             std::vector<int> groups_count(k, 0);
-            std::vector<int> used_labels(n, 0);
-
             for (int i = 0; i < n; i++) {
-                int g_id = num % k;
-                num /= k;
-                used_labels[i] = g_id;
-                nozzles_filaments[g_id].emplace_back(i);
-                groups_count[g_id]++;
+                nozzles_filaments[used_labels[i]].emplace_back(i);
+                groups_count[used_labels[i]]++;
             }
 
-            // Hash dedup
-            group_hashs.clear();
-            for (auto& nf : nozzles_filaments) {
-                uint64_t filament_mask = 0;
-                for (int filament : nf.second) filament_mask |= (1ULL << filament);
-                size_t gh = nozzles_hash[nf.first];
-                gh ^= (std::hash<uint64_t>{}(filament_mask) + GOLDEN_RATIO_32 + (gh << 6) + (gh >> 2));
-                group_hashs.emplace_back(gh);
+            if (!skip_equivalent) {
+                group_hashs.clear();
+                for (auto& nf : nozzles_filaments) {
+                    uint64_t filament_mask = 0;
+                    for (int filament : nf.second) filament_mask |= (1ULL << filament);
+                    size_t gh = nozzles.hash[nf.first];
+                    gh ^= (std::hash<uint64_t>{}(filament_mask) + GOLDEN_RATIO_32 + (gh << 6) + (gh >> 2));
+                    group_hashs.emplace_back(gh);
+                }
+                std::sort(group_hashs.begin(), group_hashs.end());
+                if (!group_set.insert(group_hashs).second)
+                    return true;
             }
-            std::sort(group_hashs.begin(), group_hashs.end());
-            if (group_set.find(group_hashs) != group_set.end()) continue;
-            group_set.insert(group_hashs);
 
             // Prefer level
             int prefer_level = 0;
@@ -453,13 +483,16 @@ namespace Slic3r
                 best_prefer_level = prefer_level;
                 best_full_map = full_map;
                 best_flush = flush_vol;
+                best_placeable = placeable_count;
             }
 
             MemoryedGroup mg(used_labels, score, prefer_level);
             update_memoryed_groups(mg, one_change_budget, ctx.group_info.max_gap_threshold, m_memoryed_heap);
-        }
+            return true;
+        });
 
         if (cost) *cost = best_flush;
+        if (placed_all) *placed_all = best_placeable == n;
         return best_full_map;
     }
 
@@ -1015,6 +1048,13 @@ namespace Slic3r
         m_cluster_labels = best_cluster_labels;
     }
 
+    long long FilamentGroup::count_exhaustive_groupings(bool within_capacity) const
+    {
+        const int n = (int)collect_sorted_used_filaments(ctx.model_info.layer_filaments).size();
+        const int k = (int)ctx.nozzle_info.nozzle_list.size();
+        return count_groupings(k, n, enum_nozzles(k, ctx), m_exhaustive_search.skip_equivalent, within_capacity, m_exhaustive_search.limit);
+    }
+
     std::vector<int> FilamentGroup::calc_min_flush_group(int* cost)
     {
         auto used_filaments = collect_sorted_used_filaments(ctx.model_info.layer_filaments);
@@ -1028,11 +1068,26 @@ namespace Slic3r
         m_memoryed_heap = MemoryedGroupHeap();
         std::vector<int> result;
 
-        long long estimated = estimate_dedup_enum_count(k, n, ctx);
-        if (estimated < ENUM_THRESHOLD)
-            result = calc_group_by_enum(k, used_filaments, unplaceable_limits, cost);
-        else
-            result = calc_group_by_kmedoids(k, used_filaments, unplaceable_limits, cost);
+        // The exhaustive search scores every grouping, one of each set of equivalent ones, while there are fewer than
+        // the limit; k-medoids searches the rest. On a hotend rack it first leaves out the groupings that overfill a
+        // hotend, and searches them too only when no other grouping places every filament.
+        const ExhaustiveSearch& search          = m_exhaustive_search;
+        const EnumNozzles       nozzles         = enum_nozzles(k, ctx);
+        const bool              within_capacity = search.respect_capacity && nozzles.any_capacity;
+        bool                    done            = false;
+        if (within_capacity && count_groupings(k, n, nozzles, search.skip_equivalent, true, search.limit) < search.limit) {
+            bool placed_all = false;
+            result = calc_group_by_enum(k, used_filaments, unplaceable_limits, true, cost, &placed_all);
+            done   = placed_all;
+            if (!done)
+                m_memoryed_heap = MemoryedGroupHeap();
+        }
+        if (!done) {
+            if (count_groupings(k, n, nozzles, search.skip_equivalent, false, search.limit) < search.limit)
+                result = calc_group_by_enum(k, used_filaments, unplaceable_limits, false, cost);
+            else
+                result = calc_group_by_kmedoids(k, used_filaments, unplaceable_limits, cost);
+        }
 
         change_memoryed_heaps_to_arrays(m_memoryed_heap, ctx.group_info.total_filament_num, used_filaments, m_memoryed_groups);
 

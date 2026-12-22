@@ -82,6 +82,7 @@ add_executable(${_TEST_NAME}_tests
     test_minimum_spanning_tree.cpp
     test_nozzle_volume_type.cpp
     test_multi_nozzle_diameter.cpp
+    test_filament_group_exhaustive.cpp
     test_obj.cpp
     test_painted_modifier.cpp
     test_step.cpp
