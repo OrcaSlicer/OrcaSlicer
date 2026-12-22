@@ -132,9 +132,15 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
 
 // Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
 inline bool is_global_fill_pattern(InfillPattern pattern)
@@ -1081,7 +1087,9 @@ public:
     // extruder variant, which picks the filament's variant of the same variant string.
     bool has_multi_variant_filament() const;
     // Counts the config slots of a printer: one per (extruder x nozzle volume type) as described by
-    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched.
+    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched. A Hybrid
+    // extruder the stats give no types takes those of its default_nozzle_volume_type, and a Hybrid one-tool
+    // rack takes those of the nozzles the topology lists as installed.
     // Fills nozzle_volume_types with each extruder's volume types in ascending enum order.
     int get_extruder_nozzle_volume_count(int extruder_count, std::vector<std::vector<NozzleVolumeType>>& nozzle_volume_types) const;
     int get_index_for_extruder(int extruder_or_filament_id, std::string id_name, ExtruderType extruder_type, NozzleVolumeType nozzle_volume_type, std::string variant_name, unsigned int stride = 1) const;
@@ -1601,6 +1609,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                internal_bridge_flow))
     ((ConfigOptionFloatsNullable,       bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_speed))
+    ((ConfigOptionFloatsOrPercentsNullable, wave_bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, bridge_volumetric_flow))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_volumetric_flow))
     ((ConfigOptionEnum<EnsureVerticalShellThickness>,   ensure_vertical_shell_thickness))
@@ -1613,8 +1622,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 top_surface_global_fill))
     ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
     ((ConfigOptionBool,                 bridge_global_fill))
+    ((ConfigOptionBool,                 thick_wave_bridges))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     ((ConfigOptionFloatsNullable,       outer_wall_speed))
@@ -1772,6 +1783,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<CounterboreHoleBridgingOption>, counterbore_hole_bridging))
     ((ConfigOptionEnum<WallSequence>,  wall_sequence))
     ((ConfigOptionBool,                is_infill_first))
+    ((ConfigOptionBool,                first_layer_infill_first))
     ((ConfigOptionBool,                small_area_infill_flow_compensation))
     ((ConfigOptionEnum<WallDirection>,  wall_direction))
 
@@ -3012,21 +3024,24 @@ inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
 
-// lane_feeds lists the toolhead (1-based) each lane of a filament switcher feeds, in tool number
-// order, on a multi-toolhead printer whose toolheads can be fed from more than one lane, e.g. "1,1,2,3,4".
-// Filament N prints from lane N, so the list also gives the toolhead of every filament.
-// Empty when the text is blank or an entry is not an integer in 1..toolhead_count.
+// One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
+// entry that names none.
+struct LaneFeed
+{
+    int toolhead = 0;
+    int position = 0;
+};
+// The lanes of a lane_feeds text, each entry a toolhead as in "1,1,2,3,4" or a toolhead and a position on it as in
+// "1:3", given the position count of each toolhead; empty when the text is blank, has more than MAXIMUM_EXTRUDER_NUMBER
+// entries, or an entry names no toolhead of the printer, no position of the toolhead, or a position on a toolhead that
+// holds one nozzle.
+std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead);
+// The toolhead (1-based) of each lane of a list of plain entries, so "1,1,2,3,4" is {1,1,2,3,4}; empty when the text
+// is blank, has more than MAXIMUM_EXTRUDER_NUMBER entries, an entry is not an integer in 1..toolhead_count, or an entry
+// names a position.
 std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
-// Of the filaments filament_indices, the ones each 1-based toolhead of the parsed list feeds, for the
-// toolheads that feed more than one. Only such filaments are ever flushed into each other.
+// The filaments among filament_indices that each toolhead (1-based) prints, for toolheads that print more than one.
 std::map<int, std::vector<size_t>> filaments_sharing_a_toolhead(const std::vector<int> &toolheads, const std::vector<size_t> &filament_indices);
-// The parsed lane_feeds when it applies: more than one nozzle and not single extruder multi material.
-std::vector<int> configured_lane_feeds(const ConfigBase &config);
-// Writes the configured lane_feeds of config into filament_map (slots past the list keep their value) and selects
-// the manual filament map mode in config, as the lanes fix the toolhead of each filament. Returns whether it did.
-bool apply_lane_feeds(DynamicPrintConfig &config, std::vector<int> &filament_map);
-// The same for the filament_map of config, sized to its filaments.
-bool apply_lane_feeds(DynamicPrintConfig &config);
 
 } // namespace Slic3r
 

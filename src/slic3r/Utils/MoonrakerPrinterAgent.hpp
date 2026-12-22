@@ -4,6 +4,7 @@
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
 #include "libslic3r/MachineTopology.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 
 #include <functional>
 #include <chrono>
@@ -22,6 +23,7 @@ namespace Slic3r {
 class AppConfig;
 class ICloudServiceAgent;
 class PresetBundle;
+class PresetCollection;
 }
 
 namespace Slic3r {
@@ -87,7 +89,7 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
-    // Reads the filament slots from lane_data alone. False when the printer has no lanes there.
+    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
     bool fetch_lane_filament_info();
 
     struct MoonrakerDeviceInfo
@@ -130,14 +132,24 @@ protected:
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
         int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
+        int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
     };
+
+    // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
+    // material among `filaments` when given. False when the response lists no lane.
+    static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
+    void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
 
     // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
     // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
+    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
-                           const AmsTrayData* external_spool = nullptr);
-    // Name shown for a filament unit, or empty for the AMS Lite name
+                           const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
+    // Name shown for a filament unit, or empty for the default name of its `ams_type`
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+    // A slot reported its filament level, so status reports keep the level display on
+    std::atomic<bool> reports_filament_level{false};
     // Whether the printer answers Moonraker's /server/files/directory for the gcodes root.
     // A printer that accepts uploads without implementing the directory listing cannot
     // report free space, and must not be published as having no storage at all.
