@@ -162,7 +162,8 @@ TEST_CASE("The exhaustive search counts each grouping of identical nozzles once"
         klass[0] = -1;
         CAPTURE(round, k, n);
 
-        FilamentGroup fg(grouping_context(nozzles, capacity, n, 4, unsigned(round)));
+        // At least one layer per filament, so that every filament prints.
+        FilamentGroup fg(grouping_context(nozzles, capacity, n, std::max(4, n), unsigned(round)));
         fg.set_exhaustive_search(unlimited(true, true));
         CHECK(fg.count_exhaustive_groupings(false) == brute_force_groupings(klass, capacity, n, false));
         if (!capacity.empty())
