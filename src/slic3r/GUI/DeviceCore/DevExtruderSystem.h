@@ -216,6 +216,9 @@ struct DevToolheadTemp
 
 struct DevAgentToolheads
 {
+    // The most toolheads a report lists and the Device tab shows
+    static constexpr int MAX_TOOLHEADS = 15;
+
     std::vector<DevToolheadTemp> list;
     int                          active_id    = -1;
     DevExtderSwitchState         switch_state = ES_IDLE;

@@ -204,6 +204,12 @@ void MediaPlayCtrl::SetWebMediaController(IMediaController *ctrl)
     set_active_media_controller(current_mode());
 }
 
+bool plays_agent_camera_url(CameraStreamMode mode)
+{
+    return mode == CameraStreamMode::http || mode == CameraStreamMode::https || mode == CameraStreamMode::http_snapshot ||
+           mode == CameraStreamMode::rtsp;
+}
+
 void MediaPlayCtrl::set_active_media_controller(CameraStreamMode mode)
 {
     switch (mode) {
@@ -258,8 +264,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     }
     set_active_media_controller(mode);
 
-    const bool uses_local_camera_url = mode == CameraStreamMode::http || mode == CameraStreamMode::https ||
-                                       mode == CameraStreamMode::http_snapshot || mode == CameraStreamMode::rtsp;
+    const bool uses_local_camera_url = plays_agent_camera_url(mode);
     const bool uses_webrtc = mode == CameraStreamMode::webrtc;
     const std::string machine = obj ? obj->get_dev_id() : "";
     bool changed = false;
@@ -465,7 +470,7 @@ void MediaPlayCtrl::Play()
                                        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl: the printer started its camera";
                                    else if (ret == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED)
                                        BOOST_LOG_TRIVIAL(trace) << "MediaPlayCtrl: the printer agent needs no camera start";
-                                   else if (ret != 0)
+                                   else
                                        BOOST_LOG_TRIVIAL(warning) << "MediaPlayCtrl: the printer did not start its camera: " << ret;
                                }});
             m_cond.notify_all();
@@ -635,17 +640,15 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
         m_active_media_controller->Stop();
         m_media_ctrl->EndExternalStream();
     }
-    switch (m_last_mode) {
-    case CameraStreamMode::http:
-    case CameraStreamMode::https:
-    case CameraStreamMode::http_snapshot: {
+    // The Bambu Lab path below clears m_url and reads a tunnel from its path, which an agent's camera URL has not
+    if (plays_agent_camera_url(m_last_mode)) {
         const bool snapshot = m_last_mode == CameraStreamMode::http_snapshot;
         if (m_last_state != MEDIASTATE_IDLE) {
             if (snapshot) {
                 if (m_active_media_controller)
                     m_active_media_controller->Stop();
             } else {
-                // http/https mode plays through the ffmpeg backend (m_media_ctrl), not
+                // http, https and rtsp play through the ffmpeg backend (m_media_ctrl), not
                 // the webview - tear its read thread down too, otherwise it keeps
                 // pulling and painting frames after the UI says "Video Stopped".
                 boost::unique_lock lock(m_mutex);
@@ -672,9 +675,6 @@ void MediaPlayCtrl::Stop(wxString const &msg, wxString const &msg2)
             SetStatus(msg, false);
         }
         return;
-    }
-    default:
-        break;
     }
 
     int last_state = m_last_state;
