@@ -24,11 +24,13 @@ counterclockwise. Spiral vase uses the classic generator, whatever the setting.
 All widths are spacings: the share of the area that a line fills, which is narrower than the line itself.
 
 Walls come in closed loops, so a thin part always holds the same number of walls on both sides. With a nominal
-spacing *s*, a part of thickness *T* gets *n* = round(*T* / 2*s*) walls on each side, and each is *T* / 2*n* wide.
+spacing *s*, and *m* at the maximum width, a part of thickness *T* that has no room for all the walls at *s* gets
+*n* = ceil(*T* / 2*m*) walls on each side, and each is *T* / 2*n* wide. That is the fewest walls that fill it: a wider
+wall is better than one more loop.
 
 - **Inner walls give way first.** The outer wall stays nominal wherever two inner walls of the minimum width still fit
-  between its two sides. In slightly thinner parts it leaves the room they lack, and below that it takes the whole
-  thickness.
+  between its two sides and two outer walls of the maximum width cannot fill the part. In slightly thinner parts it
+  leaves the room the inner walls lack, and below that it takes the whole thickness.
 - **Precise outer wall.** The distance that `precise_outer_wall` adds between the outer and the first inner wall
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
@@ -59,6 +61,8 @@ calm:
 - A sample next to a corner has no thickness of its own. It gets a width between those of its neighbours.
 - A stretch shorter than eight spacings takes the wall count of the longer stretch beside it, if its walls stay
   within the limits. This avoids short extra loops.
+- A short stretch that fits no neighbour takes the count closest to nominal walls instead of the fewest. At a bend it
+  may face along the next part, where wide walls would leave a pocket.
 - A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
   T junction, and counts as a corner.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the

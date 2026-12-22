@@ -59,12 +59,17 @@ struct Sharing
 
     int open_level() const { return loops + 1; }
 
-    // The walls of each side at a thickness, or open_level().
-    int level(double thickness) const
+    // The walls of each side at a thickness, or open_level(). The fewest that fill it, as wider walls are better than
+    // one more loop.
+    int level(double thickness) const { return limited(thickness, std::ceil(thickness / (2. * width.max) - EPSILON)); }
+    // The same with walls close to the nominal width.
+    int nominal_level(double thickness) const { return limited(thickness, std::round(thickness / (2. * width.nominal))); }
+
+    int limited(double thickness, double walls) const
     {
         if (thickness >= open_from)
             return open_level();
-        const int count = std::clamp(int(std::lround(thickness / (2. * width.nominal))), 1, loops);
+        const int count = std::clamp(int(walls), 1, loops);
         return count > 1 && thickness < 2. * count * width.min ? count - 1 : count;
     }
 
@@ -232,8 +237,14 @@ void merge_short_stretches(Samples &samples, const Sharing &sharing, double min_
             if (changed)
                 break;
         }
-        if (! changed)
+        if (! changed) {
+            // At a bend a short stretch may face along the next part, where wide walls would leave a pocket.
+            for (const size_t s : order)
+                for (size_t k = 0; k < stretches[s].count; ++k)
+                    if (Sample &sample = samples[(stretches[s].begin + k) % n]; sample.thickness != unknown && sample.thickness != open)
+                        sample.level = sharing.nominal_level(sample.thickness);
             return;
+        }
     }
 }
 
@@ -325,7 +336,7 @@ public:
         for (size_t i = 0; i <= area.holes.size(); ++i) {
             Samples &samples = all.emplace_back(sample_contour((i == 0 ? area.contour : area.holes[i - 1]).points, 0.5 * nominal));
             for (Sample &sample : samples) {
-                measure_thickness(sample, contours, sharing.nominal_from);
+                measure_thickness(sample, contours, std::max(sharing.open_from, sharing.nominal_from));
                 varies |= sample.thickness != unknown && sample.thickness != open;
             }
         }
@@ -479,7 +490,7 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
             // A little more than the minimum, as rounding must not remove these walls.
             const double inner_min = 1.03 * params.inner.min + params.outer_wall_clearance;
             sharing.nominal_from = 2. * (width.nominal + inner_min);
-            sharing.open_from    = std::clamp(2. * width.max, 2. * (width.min + inner_min), sharing.nominal_from);
+            sharing.open_from    = std::max(2. * width.max, 2. * (width.min + inner_min));
         } else
             sharing.open_from = sharing.nominal_from = 2. * left * width.nominal + std::min(double(params.narrow_infill), 2. * left * (width.max - width.nominal));
 

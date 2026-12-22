@@ -129,6 +129,19 @@ TEST_CASE("AKD changes the inner walls before the outer ones", "[AkdWalls]")
         CHECK_THAT(unscaled(junction.w), WithinAbs(0.5, 0.006));
 }
 
+TEST_CASE("AKD widens the walls before it adds a loop", "[AkdWalls]")
+{
+    // Two walls of up to 0.6 fill what the outer wall leaves of the first part, one of up to 0.75 a side fills the second.
+    auto [thickness, wall_count, max_width, loops] = GENERATE(table<double, size_t, double, size_t>({ { 2.9, 4, 0.6, 3 }, { 1.4, 3, 0.75, 1 } }));
+    CAPTURE(thickness);
+    AkdWallsParams params = akd_params(wall_count);
+    params.outer.max = params.inner.max = scaled<coord_t>(max_width);
+    const AkdWalls walls = generate_akd_walls(rectangle(30., thickness), params);
+
+    CHECK(walls.walls.size() == loops);
+    CHECK_THAT(extruded_area(walls) / (30. * thickness), WithinAbs(1., 0.02));
+}
+
 TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
 {
     AkdWallsParams params = akd_params(2);
