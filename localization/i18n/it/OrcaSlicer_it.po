@@ -6457,6 +6457,10 @@ msgstr "Altezza strato"
 msgid "Line Width"
 msgstr "Larghezza linea"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Sporgenza"
+
 msgid "Actual Speed"
 msgstr "Velocità effettiva"
 
@@ -39413,3 +39417,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "importazione SVG non riuscita: impossibile analizzare i dati SVG importati."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Metadati delle sporgenze"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Scrive nel G-code i dati sulle sporgenze solo per le pareti, le superfici superiori e inferiori e i ponti esterni. In questo modo è possibile usare la vista Sporgenza in Anteprima. I comandi della stampante non cambiano, ma l'elaborazione può richiedere più tempo e le dimensioni del G-code possono aumentare."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Sporgenza: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Sporgenza: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Sporgenza: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Sporgenza (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Sporgenza (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "I dati sulle sporgenze sono disponibili solo per le pareti, le superfici superiori e inferiori e i ponti esterni."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Mostra in percentuale"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Mostra in scala logaritmica"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Nascondi supporti"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Acceso: la frazione della larghezza di ogni linea priva di materiale sottostante. Per le pareti che sporgono oltre un'intera larghezza di linea, si mostra il valore massimo.\n"
+"Spento: un angolo. Le pareti esterne mostrano l'angolo della loro superficie, quelle interne l'angolo del proprio bordo esterno. Le superfici superiori e inferiori e i ponti esterni mostrano un angolo equivalente, che passa a 90° quando sono completamente privi di supporto."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Distribuisce maggiormente i colori sui valori bassi per evidenziare le sporgenze lievi, mentre quelle più accentuate condividono gli ultimi colori."

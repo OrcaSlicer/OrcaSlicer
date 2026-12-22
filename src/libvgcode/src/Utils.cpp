@@ -81,13 +81,6 @@ static bool is_hidden_in_shell(EGCodeExtrusionRole role)
            role == EGCodeExtrusionRole::GapFill;
 }
 
-static bool is_support(EGCodeExtrusionRole role)
-{
-    return role == EGCodeExtrusionRole::SupportMaterial ||
-           role == EGCodeExtrusionRole::SupportMaterialInterface ||
-           role == EGCodeExtrusionRole::SupportTransition;
-}
-
 bool keep_in_reduced_set(EReducedDetailMode mode, bool hide_infill, const PathVertex& v, bool end_layer)
 {
     if (end_layer)

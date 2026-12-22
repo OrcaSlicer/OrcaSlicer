@@ -1532,6 +1532,7 @@ static std::vector<std::string> s_Preset_print_options{
     "initial_layer_travel_jerk",
     "exclude_object",
     "exclude_object_tolerance",
+    "gcode_overhangs",
     "slow_down_layers",
     "infill_anchor",
     "infill_anchor_max",

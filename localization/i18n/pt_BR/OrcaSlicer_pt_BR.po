@@ -6127,6 +6127,10 @@ msgstr "Altura da Camada"
 msgid "Line Width"
 msgstr "Largura da Linha"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Saliência"
+
 msgid "Actual Speed"
 msgstr "Velocidade Real"
 
@@ -37447,3 +37451,77 @@ msgstr ""
 
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "falha ao importar o SVG: não foi possível analisar os dados do SVG importado."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Metadados de saliências"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Grava no G-code os dados de saliências apenas para paredes, superfícies superiores e inferiores e pontes externas. Isso permite exibir a vista Saliência na pré-visualização. Os comandos da impressora permanecem inalterados, mas o fatiamento pode demorar mais e o G-code pode ficar maior."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Saliência: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Saliência: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Saliência: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Saliência (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Saliência (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Apenas paredes, superfícies superiores e inferiores e pontes externas têm dados de saliências."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Exibir como porcentagem"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Exibir em escala logarítmica"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ocultar suportes"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Ligado: a fração da largura de cada linha que não tem material abaixo dela. Paredes que se projetam além de uma largura de linha completa exibem a fração máxima.\n"
+"Desligado: um ângulo. As paredes externas exibem o ângulo de sua superfície e as paredes internas, o ângulo da própria borda externa. As superfícies superiores e inferiores e as pontes externas exibem um ângulo equivalente, que salta para 90° assim que ficam completamente sem material abaixo."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Distribui as cores pelos valores baixos para destacar saliências leves, enquanto as mais acentuadas compartilham as últimas cores."
