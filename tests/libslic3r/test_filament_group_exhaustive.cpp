@@ -61,7 +61,7 @@ FilamentGroupContext grouping_context(const std::vector<NozzleSpec> &nozzles, co
     ctx.model_info.unprintable_filaments.resize(extruders);
 
     // Every filament prints on some layer; each layer prints two to four of them.
-    std::uniform_int_distribution<int> pick(0, filaments - 1), per_layer(2, std::min(4, filaments));
+    std::uniform_int_distribution<int> pick(0, filaments - 1), per_layer(std::min(2, filaments), std::min(4, filaments));
     for (int layer = 0; layer < layers; ++layer) {
         std::set<unsigned int> used{unsigned(layer % filaments)};
         const int count = per_layer(rng);
@@ -158,6 +158,8 @@ TEST_CASE("The exhaustive search counts each grouping of identical nozzles once"
             for (int g = 0; g < k; ++g)
                 klass[g] = klass[g] * 10 + capacity[g];
         }
+        // Nozzle 0 is on a side of its own, so it is never interchangeable with another.
+        klass[0] = -1;
         CAPTURE(round, k, n);
 
         FilamentGroup fg(grouping_context(nozzles, capacity, n, 4, unsigned(round)));
