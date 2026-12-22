@@ -1,0 +1,64 @@
+# AKD walls — High Level Design
+
+## Purpose and scope
+
+`wall_generator = akd` places walls like the classic generator, each one an offset of the area the previous wall
+left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
+without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
+extrusions. It has two settings, against the ten of Arachne:
+
+| Setting | Meaning |
+|---|---|
+| `akd_min_line_width` | The narrowest line, as a percentage of the line width of the outer or inner wall |
+| `akd_max_line_width` | The widest line, as a percentage of the same width |
+
+`AkdWalls.cpp` holds the geometry: `generate_akd_walls()` takes an outline and returns the walls, the area inside
+them and the gaps that are left. `PerimeterGenerator::process_arachne()` does the rest for both variable width
+generators: wall order, overhangs, fuzzy skin, one wall on top and bottom surfaces, precise outer wall and infill
+overlap. The walls therefore come out as `Arachne::ExtrusionLine`s, with contours clockwise and holes
+counterclockwise. Spiral vase uses the classic generator, whatever the setting.
+
+## How the space is shared
+
+All widths are spacings: the share of the area that a line fills, which is narrower than the line itself.
+
+Walls come in closed loops, so a thin part always holds the same number of walls on both sides. With a nominal
+spacing *s*, a part of thickness *T* gets *n* = round(*T* / 2*s*) walls on each side, and each is *T* / 2*n* wide.
+
+- **Inner walls give way first.** The outer wall stays nominal wherever two inner walls of the minimum width still fit
+  between its two sides. In slightly thinner parts it leaves the room they lack, and below that it takes the whole
+  thickness.
+- **Precise outer wall.** The distance that `precise_outer_wall` adds between the outer and the first inner wall
+  counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
+- **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
+  nominal. Below two lines of solid infill, the walls widen into that space as far as the maximum allows.
+- **One line.** A part too thin for two walls of the minimum width gets a single line along its medial axis, or a
+  straight one where the part is too short for that. The setting for thin walls does not apply.
+- **Limits.** The minimum also never goes below the layer height, as such a line does not hold its shape. What the
+  limits do not let the walls close goes to gap infill, under the usual gap infill settings.
+
+Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
+left.
+
+## Measuring the thickness
+
+`WidthField` cuts the contours of an area into steps of half a spacing and measures the thickness at each sample:
+the diameter of the circle that touches the contour there and another side facing it. Sides face each other up to
+an angle of 20 degrees. In a wider wedge the walls turn around the corner and leave no gap. An area with no facing
+sides takes a plain offset, with the same result as the classic generator.
+
+A thickness measured at each point alone gives walls that jump at every corner and junction. These rules keep them
+calm:
+
+- A sample next to a corner has no thickness of its own. It gets a width between those of its neighbours.
+- A stretch shorter than eight spacings takes the wall count of the longer stretch beside it, if its walls stay
+  within the limits. This avoids short extra loops.
+- A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
+  T junction, and counts as a corner.
+- Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
+  thickness between them.
+- Widths are averaged over one spacing, so a wall bends to its new position.
+
+The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`).
+Where the two sides of a loop come closer than the minimum width, an opening removes them. Corners keep a high
+miter limit through this, since a rounded tip is material lost.

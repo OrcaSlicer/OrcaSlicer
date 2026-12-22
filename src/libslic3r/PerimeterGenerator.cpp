@@ -1,4 +1,5 @@
 #include "PerimeterGenerator.hpp"
+#include "AkdWalls.hpp"
 #include "Algorithm/RegionExpansion.hpp"
 #include "Arachne/utils/ExtrusionLine.hpp"
 #include "Arachne/utils/ExtrusionJunction.hpp"
@@ -2742,8 +2743,37 @@ void bringContoursToFront(std::vector<PerimeterGeneratorArachneExtrusion>& order
 // Inner Outer Inner wall ordering mode perimeter order optimisation functions ended
 
 
+// The walls of one outline, from either variable width generator.
+struct VariableWidthWalls
+{
+    std::vector<Arachne::VariableWidthLines> walls;
+    Polygons                                 inner_contour;
+    ExPolygons                               gaps;
+};
+
+static AkdWallsParams make_akd_params(const PerimeterGenerator &generator, double tolerance)
+{
+    const auto width = [&generator](const Flow &flow) {
+        // A line narrower than the layer is high does not hold its shape.
+        const float narrowest = std::min(flow.width(), std::max(flow.height(), float(generator.object_config->akd_min_line_width.get_abs_value(flow.width()))));
+        const float widest    = float(generator.object_config->akd_max_line_width.get_abs_value(flow.width()));
+        return AkdWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
+                                      std::max(flow.scaled_spacing(), flow.with_width(widest).scaled_spacing()) };
+    };
+    AkdWallsParams params;
+    params.outer         = width(generator.ext_perimeter_flow);
+    params.inner         = width(generator.perimeter_flow);
+    if (generator.config->precise_outer_wall && generator.config->wall_sequence == WallSequence::InnerOuter)
+        params.outer_wall_clearance = (generator.ext_perimeter_flow.scaled_width() - generator.ext_perimeter_flow.scaled_spacing()) / 2;
+    params.min_feature   = scaled<coord_t>(generator.ext_perimeter_flow.nozzle_diameter() / 3.);
+    params.narrow_infill = 2 * generator.solid_infill_flow.scaled_spacing();
+    params.tolerance     = coord_t(tolerance);
+    return params;
+}
+
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
 // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling"
+// ORCA: AKD walls share all of this but the generation of the walls themselves.
 void PerimeterGenerator::process_arachne()
 {
     group_region_by_fuzzify(*this);
@@ -2796,6 +2826,32 @@ void PerimeterGenerator::process_arachne()
         bool                      has_loops = false;
         ExPolygons                infill;
         ExPolygons                no_overlap;
+        ExtrusionEntityCollection gap_fill;
+    };
+    const bool           akd        = this->object_config->wall_generator.value == PerimeterGeneratorType::AKD;
+    const AkdWallsParams akd_params = akd ? make_akd_params(*this, 0.2 * m_scaled_resolution) : AkdWallsParams();
+    const bool           has_gap_fill = akd && this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
+    // outer: whether the first wall is the outer one.
+    const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params) {
+        VariableWidthWalls out;
+        if (akd) {
+            AkdWallsParams walls_params = akd_params;
+            if (! outer) {
+                walls_params.outer                = walls_params.inner;
+                walls_params.outer_wall_clearance = 0;
+            }
+            walls_params.wall_count = size_t(std::max(count, 0));
+            AkdWalls akd_walls = generate_akd_walls(union_ex(outline), walls_params);
+            out.walls          = std::move(akd_walls.walls);
+            out.inner_contour  = to_polygons(akd_walls.inner_area);
+            out.gaps           = std::move(akd_walls.gaps);
+        } else {
+            Arachne::WallToolPaths tool_paths(outline, outer ? ext_perimeter_spacing : perimeter_spacing, perimeter_spacing, coord_t(count),
+                                              outer_wall_inset, layer_height, params);
+            out.walls         = tool_paths.getToolPaths();
+            out.inner_contour = tool_paths.getInnerContour();
+        }
+        return out;
     };
     std::vector<ArachneSurfaceResult> results(all_surfaces.size());
     tbb::parallel_for(tbb::blocked_range<size_t>(0, all_surfaces.size()), [&](const tbb::blocked_range<size_t> &range) {
@@ -2820,9 +2876,11 @@ void PerimeterGenerator::process_arachne()
                 loop_number = 0;
         
             auto apply_precise_outer_wall = config->precise_outer_wall && config->wall_sequence == WallSequence::InnerOuter;
+            // AKD keeps the inner walls away instead, as two outer walls that meet need no space between them.
+            const bool inset_outer_wall = apply_precise_outer_wall && ! akd;
             // Orca: properly adjust offset for the outer wall if precise_outer_wall is enabled.
             ExPolygons last = offset_ex(surface.expolygon.simplify_p(surface_simplify_resolution),
-                           apply_precise_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
+                           inset_outer_wall? -float(ext_perimeter_width - ext_perimeter_spacing )
                                                      : -float(ext_perimeter_width / 2. - ext_perimeter_spacing / 2.));
         
             Arachne::WallToolPathsParams input_params = Arachne::make_paths_params(this->layer_id, *object_config, *print_config);
@@ -2830,7 +2888,7 @@ void PerimeterGenerator::process_arachne()
             input_params.is_top_or_bottom_layer = (is_bottom_layer || is_topmost_layer) ? true : false;
 
             coord_t wall_0_inset = 0;
-            if (apply_precise_outer_wall)
+            if (inset_outer_wall)
                wall_0_inset = -coord_t(ext_perimeter_width / 2 - ext_perimeter_spacing / 2);
 
             //PS: One wall top surface for Arachne
@@ -2871,10 +2929,10 @@ void PerimeterGenerator::process_arachne()
             input_params_tmp.keep_last_printed_line = true;
 
             Polygons   last_p = to_polygons(last);
-            Arachne::WallToolPaths wallToolPaths(last_p, bead_width_0, perimeter_spacing, coord_t(loop_number + 1),
-                                                   wall_0_inset, layer_height, input_params_tmp);
-            std::vector<Arachne::VariableWidthLines>   perimeters = wallToolPaths.getToolPaths();
-            ExPolygons  infill_contour = union_ex(wallToolPaths.getInnerContour());
+            VariableWidthWalls first_walls = generate_walls(last_p, true, loop_number + 1, wall_0_inset, input_params_tmp);
+            std::vector<Arachne::VariableWidthLines>   perimeters = std::move(first_walls.walls);
+            ExPolygons  infill_contour = union_ex(first_walls.inner_contour);
+            ExPolygons  gaps           = std::move(first_walls.gaps);
 
             // Check if there are some remaining perimeters to generate (the number of perimeters
             // is greater than one together with enabled the single perimeter on top surface feature).
@@ -2923,13 +2981,15 @@ void PerimeterGenerator::process_arachne()
                 // Walls with the full count, as generated when the single perimeter feature is disabled. Generated on first use.
                 std::vector<Arachne::VariableWidthLines> full_perimeters;
                 Polygons                                 full_inner_contour;
+                ExPolygons                               full_gaps;
                 bool                                     full_perimeters_generated = false;
                 auto generate_full_perimeters = [&]() {
                     if (full_perimeters_generated)
                         return;
-                    Arachne::WallToolPaths full_tool_paths(last_p, bead_width_0, perimeter_spacing, coord_t(inner_loop_number + 2), wall_0_inset, layer_height, input_params_tmp);
-                    full_perimeters           = full_tool_paths.getToolPaths();
-                    full_inner_contour        = full_tool_paths.getInnerContour();
+                    VariableWidthWalls full_walls = generate_walls(last_p, true, inner_loop_number + 2, wall_0_inset, input_params_tmp);
+                    full_perimeters           = std::move(full_walls.walls);
+                    full_inner_contour        = std::move(full_walls.inner_contour);
+                    full_gaps                 = std::move(full_walls.gaps);
                     full_perimeters_generated = true;
                 };
 
@@ -2978,8 +3038,9 @@ void PerimeterGenerator::process_arachne()
                     const Polygons inner_region        = to_polygons(offset_ex(reroute_over_top ? diff_ex(infill_contour, top_expolygons)
                                                                                                 : infill_contour,
                                                                               wall_0_inset));
-                    Arachne::WallToolPaths inner_wall_tool_paths(inner_region, perimeter_spacing, perimeter_spacing, coord_t(inner_loop_number + 1), 0, layer_height, input_params);
-                    std::vector<Arachne::VariableWidthLines> inner_perimeters = inner_wall_tool_paths.getToolPaths();
+                    VariableWidthWalls inner_walls = generate_walls(inner_region, false, inner_loop_number + 1, 0, input_params);
+                    std::vector<Arachne::VariableWidthLines> inner_perimeters = std::move(inner_walls.walls);
+                    append(gaps, std::move(inner_walls.gaps));
 
                     // A wall cut for a bottom surface can reach past it; the fill takes all it leaves.
                     Polygons walls_before_bottom;
@@ -3012,7 +3073,7 @@ void PerimeterGenerator::process_arachne()
                                                       perimeter_spacing);
 
                     perimeters.insert(perimeters.end(), inner_perimeters.begin(), inner_perimeters.end());
-                    infill_contour = union_ex(top_expolygons, inner_wall_tool_paths.getInnerContour());
+                    infill_contour = union_ex(top_expolygons, inner_walls.inner_contour);
                     if (! bottom_expolygons.empty())
                         infill_contour = union_ex(infill_contour, bottom_expolygons);
                     if (! walls_before_bottom.empty()) {
@@ -3028,6 +3089,7 @@ void PerimeterGenerator::process_arachne()
                     generate_full_perimeters();
                     perimeters     = std::move(full_perimeters);
                     infill_contour = union_ex(full_inner_contour);
+                    gaps           = std::move(full_gaps);
                 }
             }
             //PS
@@ -3037,7 +3099,7 @@ void PerimeterGenerator::process_arachne()
             #ifdef ARACHNE_DEBUG
             {
                 static int iRun = 0;
-                export_perimeters_to_svg(debug_out_path("arachne-perimeters-%d-%d.svg", layer_id, iRun++), to_polygons(last), perimeters, union_ex(wallToolPaths.getInnerContour()));
+                export_perimeters_to_svg(debug_out_path("arachne-perimeters-%d-%d.svg", layer_id, iRun++), to_polygons(last), perimeters, infill_contour);
             }
     #endif
 
@@ -3266,6 +3328,7 @@ void PerimeterGenerator::process_arachne()
 
             const coord_t spacing = (perimeters.size() == 1) ? ext_perimeter_spacing2 : perimeter_spacing;
 
+            const ExPolygons unwalled = infill_contour;
             if (offset_ex(infill_contour, -float(spacing / 2.)).empty())
                 infill_contour.clear(); // Infill region is too small, so let's filter it out.
 
@@ -3321,6 +3384,20 @@ void PerimeterGenerator::process_arachne()
                     polyWithoutOverlap = union_ex(polyWithoutOverlap, bottom_expolygons);
                 result.no_overlap = std::move(polyWithoutOverlap);
             }
+
+            // ORCA: AKD leaves to gap fill what no wall may be wide enough to close.
+            if (has_gap_fill && ! perimeters.empty()) {
+                append(gaps, unwalled);
+                // Gap fill keeps to the width limits of the walls.
+                const float  narrowest = float(akd_params.inner.min);
+                const double widest    = 2. * perimeter_spacing;
+                ThickPolylines gap_lines;
+                for (const ExPolygon &gap : opening_ex(diff_ex(gaps, result.no_overlap, ApplySafetyOffset::Yes), narrowest / 2.f))
+                    gap.medial_axis(narrowest, widest, &gap_lines);
+                gap_lines.erase(std::remove_if(gap_lines.begin(), gap_lines.end(), [this](const ThickPolyline &line) {
+                    return line.length() < scale_(config->filter_out_gap_fill.value); }), gap_lines.end());
+                variable_width(gap_lines, erGapFill, this->solid_infill_flow, result.gap_fill.entities);
+            }
       }
     });
     for (size_t surface_idx = 0; surface_idx < results.size(); ++surface_idx) {
@@ -3331,6 +3408,8 @@ void PerimeterGenerator::process_arachne()
         this->fill_surfaces->append(result.infill, stInternal);
         apply_extra_perimeters(result.infill, all_surfaces[surface_idx].expolygon);
         append(*this->fill_no_overlap, std::move(result.no_overlap));
+        if (! result.gap_fill.empty())
+            this->gap_fill->append(std::move(result.gap_fill.entities));
     }
 }
 

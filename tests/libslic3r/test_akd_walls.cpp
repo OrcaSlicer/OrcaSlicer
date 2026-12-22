@@ -1,0 +1,161 @@
+#include <catch2/catch_all.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+#include "libslic3r/AkdWalls.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
+#include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
+#include "libslic3r/ClipperUtils.hpp"
+#include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
+#include "libslic3r/libslic3r.h"
+
+using namespace Slic3r;
+using Catch::Matchers::WithinAbs;
+
+namespace {
+
+// Spacings of 0.4mm lines that may be 60% to 150% as wide.
+AkdWallsParams akd_params(size_t wall_count)
+{
+    AkdWallsParams params;
+    params.outer         = { scaled<coord_t>(0.4), scaled<coord_t>(0.24), scaled<coord_t>(0.6) };
+    params.inner         = params.outer;
+    params.wall_count    = wall_count;
+    params.min_feature   = scaled<coord_t>(0.13);
+    params.narrow_infill = scaled<coord_t>(0.8);
+    params.tolerance     = scaled<coord_t>(0.002);
+    return params;
+}
+
+ExPolygons rectangle(double width, double height)
+{
+    return { ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(width, 0.), Point::new_scale(width, height), Point::new_scale(0., height) }) };
+}
+
+template<class Fn> void for_each_wall(const AkdWalls &walls, Fn &&fn)
+{
+    for (const Arachne::VariableWidthLines &depth : walls.walls)
+        for (const Arachne::ExtrusionLine &line : depth)
+            fn(line);
+}
+
+// Area extruded by the walls, in mm2.
+double extruded_area(const AkdWalls &walls)
+{
+    double area = 0.;
+    for_each_wall(walls, [&area](const Arachne::ExtrusionLine &line) {
+        for (size_t i = 1; i < line.junctions.size(); ++i)
+            area += unscaled((line.junctions[i].p - line.junctions[i - 1].p).cast<double>().norm()) *
+                    0.5 * unscaled(double(line.junctions[i].w + line.junctions[i - 1].w));
+    });
+    return area;
+}
+
+double area_mm2(const ExPolygons &expolygons)
+{
+    return area(expolygons) * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+} // namespace
+
+TEST_CASE("AKD walls keep the nominal width where there is infill between them", "[AkdWalls]")
+{
+    const AkdWalls walls = generate_akd_walls(rectangle(20., 20.), akd_params(3));
+
+    REQUIRE(walls.walls.size() == 3);
+    size_t loops = 0;
+    for_each_wall(walls, [&loops](const Arachne::ExtrusionLine &line) {
+        ++loops;
+        CHECK(line.is_closed);
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            CHECK_THAT(unscaled(junction.w), WithinAbs(0.4, 1e-6));
+    });
+    CHECK(loops == 3);
+    CHECK_THAT(area_mm2(walls.inner_area), WithinAbs((20. - 6 * 0.4) * (20. - 6 * 0.4), 0.01));
+}
+
+TEST_CASE("AKD walls fill a part of any thickness without gaps", "[AkdWalls]")
+{
+    const int    wall_count = GENERATE(2, 3, 4);
+    const double length     = 30.;
+    // From two walls of the minimum width to the last thickness that has no room for infill.
+    for (double thickness = 0.5; thickness < wall_count * 0.8 + 0.4; thickness += 0.05) {
+        CAPTURE(wall_count, thickness);
+        const AkdWalls walls = generate_akd_walls(rectangle(length, thickness), akd_params(wall_count));
+
+        CHECK_THAT(extruded_area(walls) / (length * thickness), WithinAbs(1., 0.02));
+        bool closed = true, within_limits = true;
+        for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
+            closed &= line.is_closed;
+            for (const Arachne::ExtrusionJunction &junction : line.junctions)
+                within_limits &= unscaled(junction.w) > 0.24 - 0.006 && unscaled(junction.w) < 0.6 + 0.006;
+        });
+        CHECK(closed);
+        CHECK(within_limits);
+    }
+}
+
+TEST_CASE("AKD gives the facing sides of a neck the same wall count", "[AkdWalls]")
+{
+    // The right side of the neck goes on along the block above it, the left one is on its own.
+    const ExPolygons part{ ExPolygon({ Point::new_scale(-7., -2.5), Point::new_scale(7., -2.5), Point::new_scale(7., 0.), Point::new_scale(1.9, 0.),
+                                       Point::new_scale(1.9, 8.), Point::new_scale(-5., 8.), Point::new_scale(-5., 2.), Point::new_scale(0., 2.),
+                                       Point::new_scale(0., 0.), Point::new_scale(-7., 0.) }) };
+    const AkdWalls walls = generate_akd_walls(part, akd_params(3));
+
+    CHECK_THAT((extruded_area(walls) + area_mm2(walls.inner_area)) / area_mm2(part), WithinAbs(1., 0.02));
+    CHECK(area_mm2(walls.gaps) < 0.4);
+}
+
+TEST_CASE("AKD changes the inner walls before the outer ones", "[AkdWalls]")
+{
+    // Room for four walls of 0.4 and 0.2 more.
+    const AkdWalls walls = generate_akd_walls(rectangle(30., 1.8), akd_params(3));
+
+    REQUIRE(walls.walls.size() == 2);
+    for (const Arachne::ExtrusionJunction &junction : walls.walls[0].front().junctions)
+        CHECK_THAT(unscaled(junction.w), WithinAbs(0.4, 0.006));
+    for (const Arachne::ExtrusionJunction &junction : walls.walls[1].front().junctions)
+        CHECK_THAT(unscaled(junction.w), WithinAbs(0.5, 0.006));
+}
+
+TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
+{
+    AkdWallsParams params = akd_params(2);
+    params.outer = params.inner = { scaled<coord_t>(0.4), scaled<coord_t>(0.38), scaled<coord_t>(0.42) };
+    const AkdWalls walls = generate_akd_walls(rectangle(30., 2.), params);
+
+    for_each_wall(walls, [](const Arachne::ExtrusionLine &line) {
+        for (const Arachne::ExtrusionJunction &junction : line.junctions) {
+            CHECK(unscaled(junction.w) > 0.38 - 0.006);
+            CHECK(unscaled(junction.w) < 0.42 + 0.006);
+        }
+    });
+    CHECK(area_mm2(walls.inner_area) + area_mm2(walls.gaps) > 30. * 2. * 0.1);
+}
+
+TEST_CASE("AKD prints a part too thin for two walls as a single line", "[AkdWalls]")
+{
+    const AkdWalls walls = generate_akd_walls(rectangle(30., 0.4), akd_params(3));
+
+    REQUIRE(walls.walls.size() == 1);
+    REQUIRE(walls.walls.front().size() == 1);
+    CHECK_FALSE(walls.walls.front().front().is_closed);
+    CHECK_THAT(extruded_area(walls), WithinAbs(30. * 0.4, 0.3));
+}
+
+TEST_CASE("AKD prints a line in a part too small for a loop", "[AkdWalls]")
+{
+    const ExPolygons part = GENERATE(rectangle(0.6, 0.45),
+                                     ExPolygons{ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(0.7, 0.), Point::new_scale(0.35, 0.6) }) });
+    const AkdWalls walls = generate_akd_walls(part, akd_params(3));
+
+    REQUIRE(walls.walls.size() == 1);
+    REQUIRE(walls.walls.front().size() == 1);
+    CHECK_THAT(extruded_area(walls), WithinAbs(area_mm2(part), 0.02));
+}

@@ -247,7 +247,7 @@ void partially_bridged_nut_trap(Print &print, float hole_radius, const DynamicPr
 
 TEST_CASE("A bridge in another filament is anchored on its neighbours", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     const bool thick_bridges = GENERATE(false, true);
     const bool extra_perimeters = GENERATE(false, true);
     const bool reverse_filaments = GENERATE(false, true);
@@ -313,7 +313,7 @@ TEST_CASE("A bridge in another filament is anchored on its neighbours", "[Bridge
 
 TEST_CASE("A bridge in another filament is anchored on a neighbour two walls thin", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     // A wall as thin across the middle splits the lid into two bridges, with a line of the tube between them.
     const bool divided = GENERATE(false, true);
     CAPTURE(wall_generator, divided);
@@ -392,7 +392,7 @@ TEST_CASE("A bridge in another filament is anchored on a neighbour two walls thi
 
 TEST_CASE("Regions sharing their walls keep them where a bridge of one is anchored on the other", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     // Total length and open paths of the walls on the first layer of the deck, and the strip the deck took.
@@ -428,7 +428,7 @@ TEST_CASE("Regions sharing their walls keep them where a bridge of one is anchor
 
 TEST_CASE("The anchor of a bridge in another filament replaces the outer wall of the neighbour", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     const bool  wider_deck     = GENERATE(false, true);
     CAPTURE(wall_generator, wider_deck);
 
@@ -478,7 +478,7 @@ TEST_CASE("The anchor of a bridge in another filament replaces the outer wall of
 
 TEST_CASE("A bridge in another filament takes no strip of a top surface of its neighbours", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     // The pillars end on the first layer of the deck, which leaves their tops uncovered.
@@ -506,7 +506,7 @@ TEST_CASE("A bridge in another filament takes no strip of a top surface of its n
 
 TEST_CASE("The anchor of a bridge in another filament follows the settings it is reprocessed with", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     // The first change reprocesses the walls, the second one only the infill.
     const auto change = GENERATE(std::make_pair("outer_wall_line_width", "0.6"), std::make_pair("bridge_angle", "45"));
     CAPTURE(wall_generator, change.first);
@@ -941,7 +941,7 @@ TEST_CASE("Waves print at their share of the external bridge speed", "[Bridge]")
 
 TEST_CASE("The waves of a straight ledge are straight lines", "[Bridge]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = bridge_fill_config("wave");

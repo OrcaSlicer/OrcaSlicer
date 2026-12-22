@@ -1442,6 +1442,8 @@ static std::vector<std::string> s_Preset_print_options{
     "only_one_wall_top",
     "timelapse_type",
     "wall_generator",
+    "akd_min_line_width",
+    "akd_max_line_width",
     "wall_transition_length",
     "wall_transition_filter_deviation",
     "wall_transition_angle",

@@ -829,7 +829,8 @@ CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(InputShaperType)
 
 static t_config_enum_values s_keys_map_PerimeterGeneratorType{
     { "classic", int(PerimeterGeneratorType::Classic) },
-    { "arachne", int(PerimeterGeneratorType::Arachne) }
+    { "arachne", int(PerimeterGeneratorType::Arachne) },
+    { "akd",     int(PerimeterGeneratorType::AKD) }
 };
 CONFIG_OPTION_ENUM_DEFINE_STATIC_MAPS(PerimeterGeneratorType)
 
@@ -10004,14 +10005,41 @@ void PrintConfigDef::init_fff_params()
     def = this->add("wall_generator", coEnum);
     def->label = L("Wall generator");
     def->category = L("Quality");
-    def->tooltip = L("The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width.");
+    def->tooltip = L("The classic wall generator produces walls with constant extrusion width and for very thin areas, gap-fill is used. The Arachne engine produces walls with variable extrusion width.\n\n"
+                     "The AKD engine places the walls like the classic one, and makes them narrower or wider where they would otherwise overlap or leave a gap.");
     def->enum_keys_map = &ConfigOptionEnum<PerimeterGeneratorType>::get_enum_values();
     def->enum_values.push_back("classic");
     def->enum_values.push_back("arachne");
+    def->enum_values.push_back("akd");
     def->enum_labels.push_back(L("Classic"));
     def->enum_labels.push_back(L("Arachne"));
+    def->enum_labels.push_back("AKD");
     def->mode = comAdvanced;
     def->set_default_value(new ConfigOptionEnum<PerimeterGeneratorType>(PerimeterGeneratorType::Arachne));
+
+    def = this->add("akd_min_line_width", coPercent);
+    def->label = L("Minimum line width");
+    def->category = L("Quality");
+    def->tooltip = L("The narrowest line the AKD wall generator may print where walls would overlap. "
+                     "It's expressed as a percentage of the line width of the outer or inner wall. "
+                     "Inner walls are adjusted first, and outer walls only where no inner wall fits between them.");
+    def->sidetext = "%";
+    def->mode = comAdvanced;
+    def->min = 50;
+    def->max = 100;
+    def->set_default_value(new ConfigOptionPercent(60));
+
+    def = this->add("akd_max_line_width", coPercent);
+    def->label = L("Maximum line width");
+    def->category = L("Quality");
+    def->tooltip = L("The widest line the AKD wall generator may print to close a gap between walls. "
+                     "It's expressed as a percentage of the line width of the outer or inner wall. "
+                     "Gaps that remain at this width are left to gap infill.");
+    def->sidetext = "%";
+    def->mode = comAdvanced;
+    def->min = 100;
+    def->max = 200;
+    def->set_default_value(new ConfigOptionPercent(150));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

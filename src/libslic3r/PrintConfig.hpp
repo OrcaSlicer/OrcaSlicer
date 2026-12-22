@@ -534,8 +534,12 @@ enum class PerimeterGeneratorType
     Classic,
     // Perimeter generator with variable extrusion width based on the paper
     // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling" ported from Cura.
-    Arachne
+    Arachne,
+    // Clipper offsets as in Classic, with the extrusion width fitted to the space the walls have. See docs/HLSD/akd-walls.md.
+    AKD
 };
+
+inline bool has_variable_width_walls(PerimeterGeneratorType type) { return type != PerimeterGeneratorType::Classic; }
 
 enum class ToolChangeOrderingType
 {
@@ -1540,6 +1544,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionPercent,            min_bead_width))
 
     // Orca
+    ((ConfigOptionPercent,            akd_min_line_width))
+    ((ConfigOptionPercent,            akd_max_line_width))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionBool,               wall_sharp_inner_corners))

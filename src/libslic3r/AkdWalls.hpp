@@ -1,0 +1,47 @@
+#ifndef slic3r_AkdWalls_hpp_
+#define slic3r_AkdWalls_hpp_
+
+#include <cstddef>
+#include <vector>
+
+#include "Arachne/utils/ExtrusionLine.hpp"
+#include "ExPolygon.hpp"
+#include "libslic3r.h"
+
+namespace Slic3r {
+
+// The AKD wall generator: each wall is an offset of the area the previous one left, and the offset varies along the wall
+// so that the walls fill that area. See docs/HLSD/akd-walls.md.
+// All widths are spacings, the share of the area a line fills, as for Arachne.
+struct AkdWallsParams
+{
+    struct Width { coord_t nominal, min, max; };
+
+    Width   outer;
+    Width   inner;
+    size_t  wall_count = 0;
+    // Keeps the inner walls this far from the outer one, see precise_outer_wall.
+    coord_t outer_wall_clearance = 0;
+    // The thinnest part to print.
+    coord_t min_feature = 0;
+    // An area between the walls narrower than this is closed by wider walls, if they may get that wide.
+    coord_t narrow_infill = 0;
+    // How far simplifying a wall may move it.
+    coord_t tolerance = 0;
+};
+
+struct AkdWalls
+{
+    // The walls of each depth, from the outer wall.
+    std::vector<Arachne::VariableWidthLines> walls;
+    // What is left inside the innermost walls.
+    ExPolygons                               inner_area;
+    // Where no wall fits within the width limits, except for inner_area.
+    ExPolygons                               gaps;
+};
+
+AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params);
+
+} // namespace Slic3r
+
+#endif // slic3r_AkdWalls_hpp_

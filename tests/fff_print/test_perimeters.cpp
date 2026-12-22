@@ -513,7 +513,7 @@ TEST_CASE("Generating the walls again leaves the no-overlap fill area of a fresh
 // equality checks above it would hold for an unrelated reason.
 TEST_CASE("Top surface expansion only acts where there is a top fill", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](int top_shell_layers, const char *top_surface_density, double expansion) {
@@ -558,7 +558,7 @@ TEST_CASE("Top surface expansion only acts where there is a top fill", "[Perimet
 // perimeters - is itself switched off for want of a top surface to act on.
 TEST_CASE("Top surface density does not affect a slice without a top shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](const char *top_surface_density) {
@@ -588,7 +588,7 @@ TEST_CASE("Top surface density does not affect a slice without a top shell", "[P
 // top boundary - putting that layer back between the plain and the one-wall slice.
 TEST_CASE("Only one wall on top surfaces drops inner walls only where a top fill replaces them", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto ledge_perimeters_for = [wall_generator](bool only_one_wall_top, const char *top_surface_density, double expansion) {
@@ -624,7 +624,7 @@ TEST_CASE("Only one wall on top surfaces drops inner walls only where a top fill
 // state so a profile that left it enabled cannot act behind a hidden checkbox.
 TEST_CASE("Only one wall on the first layer needs a bottom shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto first_layer_perimeters_for = [wall_generator](bool only_one_wall_first_layer, int bottom_shell_layers) {
@@ -820,7 +820,7 @@ double inner_walls_inside(const Layer &layer, const ExPolygons &area)
 // walls, and the first layer is left to only_one_wall_first_layer.
 TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom surface", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     struct Result {
@@ -860,7 +860,7 @@ TEST_CASE("Only one wall on bottom surfaces drops the inner walls over a bottom 
 // Zero bottom shell layers retype the bottom surfaces as internal, so the option has nothing to act on.
 TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto shelf_perimeters_for = [wall_generator](bool only_one_wall_bottom) {
@@ -884,7 +884,7 @@ TEST_CASE("Only one wall on bottom surfaces needs a bottom shell", "[Perimeters]
 // for a 45 degree slope at 0.2mm layers, narrower than the one wall threshold, so the slope keeps its walls.
 TEST_CASE("Only one wall on bottom surfaces leaves the walls of an overhanging slope", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto lengths_for = [wall_generator](bool only_one_wall_bottom) {
@@ -937,7 +937,7 @@ double uncovered_area(const Layer &layer, const ExPolygons &area)
 // they leave: no part of the wall's top is left without an extrusion.
 TEST_CASE("Only one wall on bottom surfaces leaves no gap where it cuts the walls", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1084,7 +1084,7 @@ TEST_CASE("Bottom surface expansion leaves the steps of an overhanging slope alo
 // the perimeter generator has to give them up rather than print the fill over them.
 TEST_CASE("Only one wall on top surfaces keeps the top fill off inner walls that cross it between their vertices", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1133,7 +1133,7 @@ TEST_CASE("Only one wall on top surfaces keeps the Arachne inner walls under the
 // whole outer wall gives that wall no other crossing to be caught by.
 TEST_CASE("Only one wall on top surfaces keeps the top fill off the inner wall beside the outer wall", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = base_config(wall_generator);
@@ -1189,7 +1189,7 @@ DynamicPrintConfig rerouted_walls_config(const char *wall_generator)
 // The strokes are too narrow for inner walls, so the top fill runs on under the letter.
 TEST_CASE("Only one wall on top surfaces leaves no inner walls round lettering", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1548,7 +1548,7 @@ std::string layer_gcode(const std::string &gcode, double print_z)
 // the outer wall first sequence would otherwise put it down before any of them.
 TEST_CASE("Unsupported wall loops are extruded after the walls that anchor them", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto slice_cone = [wall_generator](bool unsupported_wall_last, Print &print) {
@@ -1587,7 +1587,7 @@ TEST_CASE("Unsupported wall loops are extruded after the walls that anchor them"
 // bridges anchor on it instead.
 TEST_CASE("A wall loop out of reach of the layer below waits for the infill", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1623,7 +1623,7 @@ TEST_CASE("A wall loop out of reach of the layer below waits for the infill", "[
 // perimeters, then infill, then the perimeters that were waiting for it.
 TEST_CASE("Loops waiting for the infill are extruded after it", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     auto ceiling_roles = [wall_generator](bool unsupported_wall_last) {
@@ -1774,7 +1774,7 @@ double overhang_length_at(const Print &print, double print_z)
 // without which the first check would hold for want of any sensitivity to the rib.
 TEST_CASE("A lower layer sliver too thin to print does not support the wall above it", "[Perimeters]")
 {
-    const char *wall_generator   = GENERATE("classic", "arachne");
+    const char *wall_generator   = GENERATE("classic", "arachne", "akd");
     const bool  detect_thin_wall = GENERATE(true, false);
     CAPTURE(wall_generator, detect_thin_wall);
 
@@ -1852,7 +1852,7 @@ double mid_span_wall_spread(const Print &print, double print_z)
 // first layer (print_z 5.2) crosses the span unsupported; the layers above it rest on the deck.
 TEST_CASE("Fuzzy skin leaves the walls of a bridge smooth", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     Print print;
@@ -1872,7 +1872,7 @@ TEST_CASE("Fuzzy skin leaves the walls of a bridge smooth", "[Perimeters]")
 // printed on it; the layers above rest on the floating block.
 TEST_CASE("Fuzzy skin leaves the walls over an empty layer smooth", "[Perimeters]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     TriangleMesh mesh     = make_cube(20., 20., 3.);
@@ -2168,7 +2168,8 @@ std::string wall_order(const std::vector<TubeLoop> &loops)
 
 // Each side of a tube wall prints its walls in the order the wall sequence asks for, from two walls a side up to
 // four. The inner wall Arachne lays in the middle of a wall too narrow for a pair of them is an inner wall of both
-// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there.
+// sides; Classic fills that middle with gap fill instead, so it has one wall less a side there. AKD walls come in
+// pairs, narrow enough to fill it.
 TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order", "[Perimeters]")
 {
     struct TubeWall {
@@ -2177,10 +2178,11 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
         // Walls a side, a shared inner wall included.
         int    arachne_walls;
         int    classic_walls;
+        int    akd_walls;
     };
     const TubeWall tube = GENERATE(values<TubeWall>({
-        { 1.5, 3, 2, 1 }, { 2.0, 2, 2, 2 }, { 2.5, 3, 3, 2 }, { 3.0, 3, 3, 3 }, { 4.0, 4, 4, 4 } }));
-    const char       *wall_generator = GENERATE("classic", "arachne");
+        { 1.5, 3, 2, 1, 2 }, { 2.0, 2, 2, 2, 2 }, { 2.5, 3, 3, 2, 3 }, { 3.0, 3, 3, 3, 3 }, { 4.0, 4, 4, 4, 4 } }));
+    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(tube.wall, tube.wall_loops, wall_generator, wall_sequence);
 
@@ -2193,7 +2195,8 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
     // 2mm at 0.2mm layers.
     REQUIRE(layers.size() == 10);
 
-    const int walls = std::string(wall_generator) == "arachne" ? tube.arachne_walls : tube.classic_walls;
+    const int walls = std::string(wall_generator) == "arachne" ? tube.arachne_walls :
+                      std::string(wall_generator) == "akd"     ? tube.akd_walls : tube.classic_walls;
     for (size_t i = 0; i < layers.size(); ++ i) {
         for (const TubeSide side : { TubeSide::Contour, TubeSide::Hole }) {
             const bool contour_side = side == TubeSide::Contour;
@@ -2209,7 +2212,7 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
 // the contour leans on it, unless the wall sequence puts the outer walls first.
 TEST_CASE("A thin wall hole is printed before the contour unless the outer walls go first", "[Perimeters]")
 {
-    const char       *wall_generator = GENERATE("classic", "arachne");
+    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     CAPTURE(wall_generator, wall_sequence);
 
@@ -2449,7 +2452,7 @@ TEST_CASE("Walls beside a top surface keep their order by depth with only one wa
 TEST_CASE("Tube walls run in the wall direction and hole walls against it", "[Perimeters]")
 {
     const double      wall           = GENERATE(1.0, 1.5, 2.0, 3.0);
-    const char       *wall_generator = GENERATE("classic", "arachne");
+    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
     const std::string wall_direction = GENERATE("ccw", "cw");
     CAPTURE(wall, wall_generator, wall_direction);
 
@@ -2478,7 +2481,7 @@ TEST_CASE("Tube walls run in the wall direction and hole walls against it", "[Pe
 TEST_CASE("Reverse on even reverses the tube walls of every other layer", "[Perimeters]")
 {
     const double wall                  = GENERATE(1.0, 1.5, 3.0);
-    const char  *wall_generator        = GENERATE("classic", "arachne");
+    const char  *wall_generator        = GENERATE("classic", "arachne", "akd");
     const bool   reverse_internal_only = GENERATE(false, true);
     CAPTURE(wall, wall_generator, reverse_internal_only);
 
@@ -2540,7 +2543,7 @@ TEST_CASE("A brim against the outer walls makes the first layer print them first
         { "no_brim", 5., false }, { "inner_only", 5., false }, { "auto_brim", 5., false }, { "outer_only", 0., false },
         { "outer_only", 5., true }, { "outer_and_inner", 5., true }, { "leading_edge_only", 5., true } }));
     const double      wall           = GENERATE(1.0, 3.0);
-    const char       *wall_generator = GENERATE("classic", "arachne");
+    const char       *wall_generator = GENERATE("classic", "arachne", "akd");
     const std::string wall_sequence  = GENERATE("inner wall/outer wall", "inner-outer-inner wall");
     CAPTURE(brim.type, brim.width, wall, wall_generator, wall_sequence);
 
@@ -2579,7 +2582,7 @@ TEST_CASE("Changing the brim updates the wall order of the first layer", "[Perim
     const BrimChange change = GENERATE(values<BrimChange>({
         { "outer_only", 0., "outer_only", 5. }, { "outer_only", 5., "outer_only", 0. },
         { "no_brim", 5., "outer_and_inner", 5. }, { "outer_and_inner", 5., "inner_only", 5. } }));
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(change.from_type, change.from_width, change.to_type, change.to_width, wall_generator);
 
     const std::string wall_sequence = "inner wall/outer wall";
@@ -2628,7 +2631,7 @@ TriangleMesh near_square_spike()
 
 TEST_CASE("A tapering near-square spike has walls on every layer", "[Perimeters][Regression]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -2730,4 +2733,38 @@ TEST_CASE("A modifier that changes only the small support perimeter speed leaves
         CAPTURE(layer->print_z);
         CHECK(wall_groups(*layer) == 1);
     }
+}
+
+// A wedge goes through every thickness, and classic walls leave a gap wherever a whole number of them does not fit.
+TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]")
+{
+    // A 40mm long wedge from 1mm to 5mm thick.
+    std::vector<Vec3f> corners;
+    for (const float z : { 0.f, 2.f })
+        for (const Vec2f &xy : { Vec2f(0.f, 0.f), Vec2f(40.f, 0.f), Vec2f(40.f, 5.f), Vec2f(0.f, 1.f) })
+            corners.emplace_back(xy.x(), xy.y(), z);
+    const TriangleMesh wedge(its_convex_hull(corners));
+    auto gap_fill_length = [&wedge](const char *wall_generator, const char *min_width, const char *max_width) {
+        DynamicPrintConfig config = base_config(wall_generator);
+        config.set_deserialize_strict({
+            { "gap_infill_speed",       "50" },
+            { "filter_out_gap_fill",    0 },
+            { "akd_min_line_width",     min_width },
+            { "akd_max_line_width",     max_width },
+        });
+        Print print;
+        init_and_process_print({ wedge }, print, config);
+        double length = 0.;
+        for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erGapFill)
+                    length += unscaled(entity->length());
+        return length;
+    };
+
+    const double classic = gap_fill_length("classic", "60%", "150%");
+    REQUIRE(classic > 10.);
+    CHECK(gap_fill_length("akd", "60%", "150%") < 0.1 * classic);
+    // Without room to change the width, the gaps are filled as with the classic walls.
+    CHECK(gap_fill_length("akd", "100%", "100%") > 0.4 * classic);
 }

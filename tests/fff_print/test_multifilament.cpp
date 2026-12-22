@@ -555,7 +555,7 @@ TEST_CASE("Infill and surfaces left on Default print with the object filament", 
 // only their wall index tells the inner wall from the outer one.
 TEST_CASE("Overhanging inner walls print with the inner wall filament", "[MultiFilament]")
 {
-    const char *wall_generator = GENERATE("classic", "arachne");
+    const char *wall_generator = GENERATE("classic", "arachne", "akd");
     CAPTURE(wall_generator);
 
     TriangleMesh mesh = make_cube(4., 4., 5.);
