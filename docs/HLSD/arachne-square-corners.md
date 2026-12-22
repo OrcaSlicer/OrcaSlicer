@@ -15,8 +15,8 @@ Voronoi vertices that were apart can meet at one place, for example in the middl
 A corner stays round when any of these holds:
 
 - It turns by less than 40 degrees, which is a curve, or by more than 125 degrees, where a square turn makes a needle.
-- One of its sides is shorter than a line is wide.
-- The part is so thick that there is infill between the walls, beyond a few lines' width. Round lines do no harm there.
+- One of its sides is no longer than two lines are wide, as in a shallow notch, where the lines would break up. A side goes on along a curve, up to the next corner.
+- The part is so thick that there is infill between the walls. Next to infill, square lines can break up where round ones are whole.
 - Moving the nodes would put the ribs of a cell out of order.
 - Another sharp corner of the same junction stays round. Lines square on one side and round on the other leave gaps and overlaps between them.
 

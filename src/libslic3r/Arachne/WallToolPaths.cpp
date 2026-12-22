@@ -561,7 +561,7 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
         transition_filter_dist,
         allowed_filter_deviation,
         wall_transition_length,
-        m_params.square_corners ? beading_strat->getTransitionThickness(max_bead_count) / 2 + bead_width_x : 0
+        m_params.square_corners ? beading_strat->getTransitionThickness(max_bead_count) / 2 + bead_width_x / 10 : 0
     );
     wall_maker.generateToolpaths(toolpaths);
 

@@ -387,8 +387,24 @@ SkeletalTrapezoidation::Source SkeletalTrapezoidation::getSource(const VD::cell_
     const double turn = -std::atan2(cross2(in, out), in.dot(out));
     source.sharp      = turn > Geometry::deg2rad(40.);
     source.shortest_side = std::min(in.norm(), out.norm());
-    // The lines would repeat a notch smaller than one of them.
-    if (source.sharp && turn < Geometry::deg2rad(125.) && source.shortest_side > beading_strategy.getOptimalThickness(1))
+    // A side goes on along a curve, up to the next corner. In a notch no deeper than two lines, the lines would break up.
+    const double deep = beading_strategy.getOptimalThickness(2);
+    const auto   is_deep = [&corner, deep](bool forward) {
+        PolygonsPointIndex at     = corner;
+        Vec2d              last   = Vec2d::Zero();
+        double             length = 0.;
+        while (length <= deep) {
+            const PolygonsPointIndex next = forward ? at.next() : at.prev();
+            const Vec2d              side = (next.p() - at.p()).cast<double>();
+            if (next == corner || (!last.isZero() && std::abs(std::atan2(cross2(last, side), last.dot(side))) > Geometry::deg2rad(25.)))
+                return false;
+            length += side.norm();
+            last = side;
+            at   = next;
+        }
+        return true;
+    };
+    if (source.sharp && turn < Geometry::deg2rad(125.) && is_deep(false) && is_deep(true))
         source.normals = {inward_normal(before, source.start), inward_normal(source.start, after)};
     return source;
 }
