@@ -8752,6 +8752,140 @@ static std::unique_ptr<EdgeGrid::Grid> calculate_layer_edge_grid(const Layer& la
     return out;
 }
 
+// BBS: smooth speed discontinuity areas, ported from Bambu Studio.
+// A wall loop whose paths print at different speeds (a normal wall meeting an overhang
+// wall) gets a parabolic ramp (speed = factor * dist^2) across the step instead of an
+// abrupt feedrate change. The paths are not split: each path within a ramp's reach of the
+// step carries the ramp as an upper limit that _extrude_piece() applies to the speeds it
+// computes, so the ramp can only lower a speed and Orca's own per-point overhang slowdown
+// stands.
+static const double smooth_speed_step = 10; // min speed gap (mm/s) worth a ramp
+
+static bool need_smooth_speed(const ExtrusionPath &other_path, const ExtrusionPath &this_path)
+{
+    return this_path.smooth_speed - other_path.smooth_speed > smooth_speed_step;
+}
+
+// BBS: f(x)=kx^2
+double GCode::mapping_speed(double dist)
+{
+    if (dist <= 0)
+        return 0;
+    return m_smooth_coefficient * pow(dist, 2);
+}
+
+double GCode::get_speed_coor_x(double speed)
+{
+    double temp = speed / m_smooth_coefficient;
+    return sqrt(temp);
+}
+
+// The paths grouped by the speed they emit at, as indexes into `paths`: a group holds the
+// paths can_merge() accepts, and each overhang path stands alone so it is never ramped.
+std::vector<std::vector<size_t>> GCode::merge_same_speed_paths(ExtrusionPaths &paths)
+{
+    std::vector<std::vector<size_t>> paths_category_by_speed;
+
+    for (size_t path_idx = 0; path_idx < paths.size(); ++path_idx) {
+        paths[path_idx].smooth_speed = get_path_speed(paths[path_idx]);
+        const ExtrusionPath &path = paths[path_idx];
+
+        if (path.role() == erOverhangPerimeter) {
+            paths_category_by_speed.push_back({path_idx});
+            continue;
+        }
+
+        if (!paths_category_by_speed.empty() && paths[paths_category_by_speed.back().back()].can_merge(path))
+            paths_category_by_speed.back().push_back(path_idx);
+        else
+            paths_category_by_speed.push_back({path_idx});
+    }
+
+    return paths_category_by_speed;
+}
+
+// Marks the paths within a ramp's reach of each speed step with the ramp, without
+// touching the paths themselves. Overhang paths are never ramped: they keep the speed
+// they print at with the feature off.
+void GCode::smooth_speed_discontinuity_area(ExtrusionPaths &paths)
+{
+    if (paths.size() <= 1 || m_smooth_coefficient <= 0)
+        return;
+
+    // Step 1: group the paths that emit at the same speed.
+    const std::vector<std::vector<size_t>> groups = merge_same_speed_paths(paths);
+
+    auto group_speed = [&paths](const std::vector<size_t> &group) { return paths[group.front()].smooth_speed; };
+
+    // Step 2: at every step between two groups, the faster group gets the ramp up from the
+    // slower group's speed on the side of the junction, running until the parabola reaches
+    // the faster group's own speed.
+    for (size_t group_idx = 0; group_idx + 1 < groups.size(); ++group_idx) {
+        const double left_speed   = group_speed(groups[group_idx]);
+        const double right_speed  = group_speed(groups[group_idx + 1]);
+        const bool   left_faster  = need_smooth_speed(paths[groups[group_idx + 1].front()], paths[groups[group_idx].front()]);
+        const bool   right_faster = need_smooth_speed(paths[groups[group_idx].front()], paths[groups[group_idx + 1].front()]);
+        if (!left_faster && !right_faster)
+            continue;
+
+        const std::vector<size_t> &faster = left_faster ? groups[group_idx] : groups[group_idx + 1];
+        const double               base   = left_faster ? right_speed : left_speed;
+        // Bambu: overhang paths keep their speed, so no ramp starts from one of them either.
+        if (base <= 0 || paths[faster.front()].role() == erOverhangPerimeter)
+            continue;
+        const double ramp_length = get_speed_coor_x(group_speed(faster)) - get_speed_coor_x(base);
+        double       distance    = 0.; // from the junction to the near end of the path being visited
+        if (left_faster) {
+            // The junction sits at the end of the faster group: walk it backwards.
+            for (auto it = faster.rbegin(); it != faster.rend() && distance < ramp_length; ++it) {
+                ExtrusionPath &path = paths[*it];
+                path.smooth_ramp_end = {base, distance};
+                distance += unscale_(path.length());
+            }
+        } else {
+            // The junction sits at the start of the faster group: walk it forwards.
+            for (size_t path_idx : faster) {
+                if (distance >= ramp_length)
+                    break;
+                ExtrusionPath &path = paths[path_idx];
+                path.smooth_ramp_start = {base, distance};
+                distance += unscale_(path.length());
+            }
+        }
+    }
+}
+
+// BBS: nominal speed of a wall path, kept in sync with the speed resolution in
+// _extrude_piece(): role speed, volumetric fallback, first-layer override.
+// The merge step compares these, so a group only holds paths that emit alike.
+double GCode::get_path_speed(const ExtrusionPath &path)
+{
+    const bool   path_on_first_layer = this->on_first_layer(path_slicing_point(path));
+    const double _mm3_per_mm = extrusion_mm3_per_mm(path, path_on_first_layer);
+
+    double speed = 0;
+    if (path.role() == erPerimeter) {
+        speed = FEATURE_SPEED(inner_wall, _mm3_per_mm);
+    } else if (path.role() == erExternalPerimeter) {
+        speed = FEATURE_SPEED(outer_wall, _mm3_per_mm);
+    } else if (path.role() == erOverhangPerimeter || path.role() == erBridgeInfill || path.role() == erSupportTransition) {
+        speed = FEATURE_SPEED(bridge, _mm3_per_mm);
+    }
+
+    if (speed == 0 && _mm3_per_mm > 0)
+        speed = FILAMENT_CONFIG(filament_max_volumetric_speed) / _mm3_per_mm;
+
+    if (path_on_first_layer || object_layer_over_raft()) {
+        //BBS: for solid infill of first layer, speed can be higher as long as wall lines have been attached
+        if (path.role() != erBottomSurface) {
+            const bool use_first_layer_speed = is_perimeter(path.role()) || path.role() == erBrim;
+            speed = use_first_layer_speed ? FEATURE_SPEED(initial_layer, _mm3_per_mm) :
+                                            FEATURE_SPEED(initial_layer_infill, _mm3_per_mm);
+        }
+    }
+    return speed;
+}
+
 std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_ref,
                                 const std::string&                         description,
                                 double                                     speed,
@@ -8939,7 +9073,18 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
     m_outer_overhang_tag_pending = description == "perimeter" && !m_config.spiral_mode &&
                                    paths.front().role() == erOverhangPerimeter && is_outer_wall(loop_ref);
 
+    // BBS: smooth speed of discontinuity areas (ported from Bambu Studio): mark the paths
+    // next to a speed step with the ramp, which _extrude_piece() applies as an upper limit
+    // on the speeds it computes. The paths themselves are left alone, so Orca's own
+    // per-point overhang slowdown still applies and the geometry does not change.
+    const bool smooth_discontinuity = m_config.detect_overhang_wall.value && m_config.smooth_speed_discontinuity_area.value
+                                       && loop_ref.is_set_speed_discontinuity_area();
     if (!enable_seam_slope) {
+        // BBS: smooth speed of discontinuity areas
+        if (smooth_discontinuity) {
+            m_smooth_coefficient = m_config.smooth_coefficient.value;
+            smooth_speed_discontinuity_area(paths);
+        }
         for (const ExtrusionPath& path : paths) {
             gcode += this->_extrude(path, description, speed_for_path(path));
             // Orca: Adaptive PA - dont adapt PA after the first multipath extrusion is completed
@@ -8979,6 +9124,12 @@ std::string GCode::extrude_loop(const ExtrusionLoop&                       loop_
         // Calculate the sloped loop
         ExtrusionLoopSloped new_loop(paths, seam_gap, slope_min_length, slope_max_segment_length, start_slope_ratio, loop.loop_role());
         new_loop.clip_slope(seam_gap);
+
+        // BBS: smooth speed of discontinuity areas
+        if (smooth_discontinuity) {
+            m_smooth_coefficient = m_config.smooth_coefficient.value;
+            smooth_speed_discontinuity_area(new_loop.paths);
+        }
 
         // Then extrude it
         for (const ExtrusionPath* path : new_loop.get_all_paths()) {
@@ -10111,6 +10262,54 @@ std::string GCode::_extrude_piece(const ExtrusionPath &path, const std::string &
                         return (previous.overlap <= fan_overlap_threshold) != (current.overlap <= fan_overlap_threshold);
                     }) != new_points.end();
             }
+    }
+
+    // BBS: smooth speed discontinuity areas: the ramp is an upper limit on the speeds
+    // computed above, measured along the path from the junction with the slower group.
+    // It only ever lowers a speed, so Orca's own overhang slowdown stands and no wall
+    // move prints faster than with the feature off.
+    if (path.smooth_ramp_start.base > 0. || path.smooth_ramp_end.base > 0.) {
+        const Points3 &vertices = path.polyline.points;
+        if (vertices.size() >= 2) {
+            if (new_points.empty())
+                for (const Point3 &vertex : vertices)
+                    new_points.push_back({vertex, float(speed), 1.f});
+            // Distance from the path start to each vertex, in scaled units.
+            std::vector<double> offset(vertices.size(), 0.);
+            for (size_t i = 1; i < vertices.size(); ++i)
+                offset[i] = offset[i - 1] + (vertices[i] - vertices[i - 1]).cast<double>().norm();
+            const double total    = offset.back();
+            const double total_mm = unscale_(total);
+            size_t        segment = 0;
+            double        t       = 0.;
+            bool          capped  = false;
+            for (ProcessedPoint &point : new_points) {
+                // The points arrive in path order and lie on the polyline, so one walk of
+                // the vertices places all of them.
+                while (segment + 1 < vertices.size()) {
+                    const Vec2d  a    = vertices[segment].head<2>().cast<double>();
+                    const Vec2d  ab   = vertices[segment + 1].head<2>().cast<double>() - a;
+                    const double len2 = ab.squaredNorm();
+                    t = len2 > 0. ? (point.p.head<2>().cast<double>() - a).dot(ab) / len2 : 0.;
+                    if (t < 1.)
+                        break;
+                    ++segment;
+                }
+                const double along = segment + 1 < vertices.size() ?
+                        unscale_(offset[segment] + t * (offset[segment + 1] - offset[segment])) : total_mm;
+                const double before = point.speed;
+                if (path.smooth_ramp_start.base > 0.)
+                    point.speed = std::min(point.speed, float(mapping_speed(get_speed_coor_x(path.smooth_ramp_start.base) +
+                                                                          path.smooth_ramp_start.distance + along)));
+                if (path.smooth_ramp_end.base > 0.)
+                    point.speed = std::min(point.speed, float(mapping_speed(get_speed_coor_x(path.smooth_ramp_end.base) +
+                                                                          path.smooth_ramp_end.distance + total_mm - along)));
+                capped = capped || point.speed < before;
+            }
+            // A capped path prints point by point, like a path whose overhang speeds vary.
+            if (capped)
+                requires_segmented_extrusion = true;
+        }
     }
 
     double F = speed * 60;  // convert mm/sec to mm/min

@@ -186,6 +186,12 @@ public:
     // Height of the extrusion, used for visualization purposes.
     float height;
     double smooth_speed = 0;
+    // BBS: smooth speed discontinuity ramp (ported from Bambu Studio): the speed the ramp
+    // starts from at a junction with a slower group of paths, and that junction's distance
+    // from this end of the path. A zero base means no ramp at that end.
+    struct SmoothRamp { double base = 0.; double distance = 0.; };
+    SmoothRamp smooth_ramp_start;
+    SmoothRamp smooth_ramp_end;
     bool z_contoured = false;
 
     ExtrusionPath() : mm3_per_mm(-1), width(-1), height(-1), m_role(erNone), m_no_extrusion(false) {}
@@ -200,6 +206,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -213,6 +221,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -226,6 +236,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -239,6 +251,8 @@ public:
         , width(rhs.width)
         , height(rhs.height)
         , smooth_speed(rhs.smooth_speed)
+        , smooth_ramp_start(rhs.smooth_ramp_start)
+        , smooth_ramp_end(rhs.smooth_ramp_end)
         , z_contoured(rhs.z_contoured)
         , m_can_reverse(rhs.m_can_reverse)
         , m_role(rhs.m_role)
@@ -253,6 +267,8 @@ public:
         this->width = rhs.width;
         this->height = rhs.height;
         this->smooth_speed = rhs.smooth_speed;
+        this->smooth_ramp_start = rhs.smooth_ramp_start;
+        this->smooth_ramp_end = rhs.smooth_ramp_end;
         this->z_contoured = rhs.z_contoured;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
@@ -267,6 +283,8 @@ public:
         this->width = rhs.width;
         this->height = rhs.height;
         this->smooth_speed = rhs.smooth_speed;
+        this->smooth_ramp_start = rhs.smooth_ramp_start;
+        this->smooth_ramp_end = rhs.smooth_ramp_end;
         this->z_contoured = rhs.z_contoured;
         this->overhang_degree = rhs.overhang_degree;
         this->curve_degree = rhs.curve_degree;
@@ -322,6 +340,8 @@ public:
     void set_extrusion_role(ExtrusionRole extrusion_role) { m_role = extrusion_role; }
     void set_reverse() override { m_can_reverse = false; }
     bool can_reverse() const override { return m_can_reverse; }
+    // BBS: used when merging equal-speed paths for smooth speed discontinuity areas
+    bool can_merge(const ExtrusionPath& other);
 
 private:
     void _inflate_collection(const Polylines &polylines, ExtrusionEntityCollection* collection) const;
@@ -499,6 +519,7 @@ public:
     bool is_clockwise() { return this->polygon().is_clockwise(); }
     bool is_counter_clockwise() { return this->polygon().is_counter_clockwise(); }
     void reverse() override;
+    bool is_set_speed_discontinuity_area() const { return this->role() == erExternalPerimeter || this->role() == erPerimeter || this->role() == erOverhangPerimeter; }
     Point first_point() const override { return this->paths.front().polyline.points.front().to_point(); }
     const Point3& first_point3() const override { return this->paths.front().polyline.points.front(); }
     Point last_point() const override { assert(this->first_point() == this->paths.back().polyline.points.back().to_point()); return this->first_point(); }

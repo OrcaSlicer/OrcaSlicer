@@ -609,6 +609,17 @@ protected:
     std::string extrude_multi_path(const ExtrusionMultiPath& multipath, const std::string& description = "", double speed = -1.);
     std::string extrude_path(const ExtrusionPath& path, const std::string& description = "", double speed = -1.);
 
+    // BBS: smooth speed of discontinuity areas, ported from Bambu Studio.
+    // Marks the paths next to a speed step with the ramp as an upper limit, which
+    // _extrude_piece() applies to the speeds it computes, so the ramp can only lower
+    // a speed (unlike extrusion rate smoothing, which also disables arc fitting).
+    void            smooth_speed_discontinuity_area(ExtrusionPaths &paths);
+    std::vector<std::vector<size_t>> merge_same_speed_paths(ExtrusionPaths &paths);
+    // Nominal speed of a wall path, kept in sync with the speed resolution in _extrude_piece().
+    double          get_path_speed(const ExtrusionPath &path);
+    double          mapping_speed(double dist);
+    double          get_speed_coor_x(double speed);
+
     // Orca: Adaptive PA variables
     // Used for adaptive PA when extruding paths with multiple, varying flow segments.
     // This contains the sum of the mm3_per_mm values weighted by the length of each path segment.
@@ -768,6 +779,9 @@ protected:
     Vec2d                               m_origin;
     FullPrintConfig                     m_config;
     DynamicConfig                       m_calib_config;
+    // Parabola factor for the speed transition curve of smooth speed discontinuity areas:
+    // speed = m_smooth_coefficient * distance^2. 0 disables smoothing.
+    double                              m_smooth_coefficient{0.0};
     // scaled G-code resolution
     double                              m_scaled_resolution;
     GCodeWriter                         m_writer;
