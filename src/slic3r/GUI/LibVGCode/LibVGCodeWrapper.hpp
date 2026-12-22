@@ -106,9 +106,9 @@ struct CodePlace
 };
 
 // The places of a layer in printing order: before each of its extrusions and after the last one. The layer ids of the
-// vertices must not decrease.
+// vertices must not decrease. `to_plate` turns their positions into the coordinates of CustomGCode::LayerPosition.
 extern std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)>& vertex_at, size_t vertices_count,
-    uint32_t layer_id, const Slic3r::Vec2d& plate_origin);
+    uint32_t layer_id, const Slic3r::Transform3d& to_plate);
 
 // mapping from Slic3r::GCodeProcessorResult to libvgcode::GCodeInputData
 extern GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,

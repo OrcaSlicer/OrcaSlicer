@@ -14,8 +14,12 @@
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/src/Layers.hpp"
 #include "libvgcode/src/Utils.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/LibVGCode/LibVGCodeWrapper.hpp"
 
+using Slic3r::Transform3d;
+using Slic3r::Vec3d;
 using libvgcode::EGCodeExtrusionRole;
 using libvgcode::EMoveType;
 using libvgcode::Interval;
@@ -294,8 +298,19 @@ TEST_CASE("The places for a code inside a layer lie before its extrusions and af
     move_to(100.0f, 0.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
     move_to(150.0f, 0.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 2);
 
-    const auto places_of = [&vertices](uint32_t layer) {
-        return libvgcode::code_places([&vertices](std::size_t id) -> const PathVertex& { return vertices[id]; }, vertices.size(), layer, { 100.0, 0.0 });
+    Transform3d to_plate = Transform3d(Eigen::Translation3d(-100.0, 0.0, 0.0));
+    SECTION("shown as they print") {}
+    SECTION("shown upright, as a belt print is") {
+        const Transform3d view = Transform3d(Eigen::AngleAxisd(0.25 * PI, Vec3d::UnitX()));
+        for (PathVertex& v : vertices) {
+            const Vec3d shown = view * Vec3d(v.position[0], v.position[1], v.position[2]);
+            v.position = { float(shown.x()), float(shown.y()), float(shown.z()) };
+        }
+        to_plate = to_plate * view.inverse();
+    }
+
+    const auto places_of = [&vertices, &to_plate](uint32_t layer) {
+        return libvgcode::code_places([&vertices](std::size_t id) -> const PathVertex& { return vertices[id]; }, vertices.size(), layer, to_plate);
     };
     const auto check = [](const libvgcode::CodePlace& place, std::size_t vertex, double length, double x, double y) {
         CHECK(place.vertex == vertex);

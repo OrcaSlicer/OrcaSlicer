@@ -33,10 +33,14 @@ other lines than the one the user looked at, and a changed setting renumbers the
 
 The point tells the place exactly and the length tells which visit of that point is meant. The preview measures the length on
 G-code with rounded coordinates, so the two are compared with a tolerance of 0.5 mm and 0.1%. When the point is gone, because
-the object or a setting changed, the code runs at its length. When no layer prints at its height, it does not run and is kept.
+the object or a setting changed, the code runs at its length. When no layer has its height any more, it runs inside the first
+layer above it. A code above the top layer does not run and is kept.
 
 The prime tower and custom G-code are not part of the length. They change with the codes themselves, and only the paths that
 `GCode::_extrude()` prints are known on both sides.
+
+Both are in the slicer's coordinates. On a belt printer the G-code has other axes, and the preview may show the print upright, so
+`GCodeViewer` turns the positions back before it measures (`m_view_to_plate`).
 
 ### In the project
 
@@ -95,6 +99,9 @@ The plater reads the codes of the plate from the layers slider (`GetTicksValues(
 marks the slice as out of date. The slider therefore holds all the codes. It keeps those inside layers aside and marks
 their layers with an outlined label, where a code before a layer has a filled one; a click on it goes to the layer. `GCodeViewer` finds the places of a layer (`libvgcode::code_places()`), shows its codes on the moves slider and hands the
 edited ones back before the plater is told.
+
+The sliders know a layer by its print Z, which the G-code tells in a comment (`GCodeProcessorResult::layer_print_zs()`). The height
+of an extrusion would not do: with Z contouring or on a belt it differs within a layer.
 
 After a slice the codes are loaded into the sliders again. Codes above the top layer are not loaded, and the next edit removes them
 from the plate. So are filament changes when the objects no longer print with one filament.
