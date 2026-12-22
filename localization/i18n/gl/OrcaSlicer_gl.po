@@ -19943,8 +19943,14 @@ msgstr ""
 "Ademais, se «Reducir a velocidade nos perímetros curvados» está desactivado, será a velocidade de impresión dos perímetros en voadizo soportados en menos do 13%, tanto se forman parte dunha ponte como dun voadizo."
 
 # AI Translated
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "Velocidade das pontes internas. Se o valor se expresa como porcentaxe, calcularase en función de bridge_speed. O valor predeterminado é 150%."
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Velocidade das pontes internas. Se o valor se expresa como porcentaxe, calcularase en función de bridge_speed.\n"
+"\n"
+"A velocidade resultante está limitada pola \"Velocidade volumétrica máxima\" do filamento."
 
 # AI Translated
 msgid "This is the distance from the model to the outermost brim line."
@@ -23397,15 +23403,11 @@ msgstr "Lonxitude do segmento de suavizado"
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "Un valor máis baixo dá lugar a transicións máis suaves da taxa de extrusión. Porén, isto produce un ficheiro G-code moito máis grande e máis instrucións que debe procesar a impresora.\n"
 "\n"
-"O valor predeterminado de 3 funciona ben na maioría dos casos. Se a súa impresora dá tirapuxóns, aumente este valor para reducir o número de axustes realizados.\n"
-"\n"
-"Valores permitidos: 0.5-5"
+"Un valor de 3 funciona ben na maioría dos casos. Se a súa impresora dá tirapuxóns, aumente este valor para reducir o número de axustes realizados."
 
 # AI Translated
 msgid "Apply only on external features"
@@ -24056,10 +24058,10 @@ msgstr "Oco da costura"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "Para reducir a visibilidade da costura nunha extrusión en volta pechada, a volta interrómpese e acúrtase nunha cantidade indicada.\n"
-"Esta cantidade pódese indicar en milímetros ou como porcentaxe do diámetro da boquilla. O valor predeterminado deste parámetro é 10%."
+"Esta cantidade pódese indicar en milímetros ou como porcentaxe do diámetro da boquilla."
 
 # AI Translated
 msgid "Scarf joint seam (beta)"
@@ -24084,10 +24086,10 @@ msgstr "Limiar de ángulo condicional"
 # AI Translated
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "Esta opción establece o ángulo limiar para aplicar unha costura con unión en bisel condicional.\n"
-"Se o ángulo máximo dentro da volta do perímetro supera este valor (o que indica a ausencia de esquinas pronunciadas), usarase unha costura con unión en bisel. O valor predeterminado é 155°."
+"Se o ángulo máximo dentro da volta do perímetro supera este valor (o que indica a ausencia de esquinas pronunciadas), usarase unha costura con unión en bisel."
 
 # AI Translated
 msgid "Conditional overhang threshold"
@@ -24095,8 +24097,8 @@ msgstr "Limiar de voadizo condicional"
 
 # AI Translated
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "Esta opción determina o limiar de voadizo para aplicar costuras con unión en bisel. Se a parte sen apoio do perímetro é menor ca este limiar, aplicaranse costuras con unión en bisel. O limiar predeterminado é o 40% da largura do perímetro externo. Por motivos de rendemento, o grao de voadizo é estimado."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "Esta opción determina o limiar de voadizo para aplicar costuras con unión en bisel. Se a parte sen apoio do perímetro é menor ca este limiar, aplicaranse costuras con unión en bisel. O limiar é unha porcentaxe da largura do perímetro externo. Por motivos de rendemento, o grao de voadizo é estimado."
 
 # AI Translated
 msgid "Scarf joint speed"
@@ -24106,11 +24108,11 @@ msgstr "Velocidade da unión en bisel"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "Esta opción establece a velocidade de impresión das unións en bisel. Recoméndase imprimir as unións en bisel a velocidade lenta (menos de 100 mm/s). Tamén é aconsellable activar 'Suavizado da taxa de extrusión' se a velocidade establecida difire moito da velocidade dos perímetros externos ou internos.\n"
 "\n"
-"Se a velocidade indicada aquí é maior ca a dos perímetros externos ou internos, a impresora usará a máis lenta das dúas. Se se indica como porcentaxe (p. ex., 80%), a velocidade calcúlase a partir da velocidade do perímetro externo ou interno correspondente. O valor predeterminado é 100%."
+"Se a velocidade indicada aquí é maior ca a dos perímetros externos ou internos, a impresora usará a máis lenta das dúas. Se se indica como porcentaxe (p. ex., 80%), a velocidade calcúlase a partir da velocidade do perímetro externo ou interno correspondente."
 
 # AI Translated
 msgid "Scarf joint flow ratio"
@@ -24127,10 +24129,10 @@ msgstr "Altura inicial do bisel"
 # AI Translated
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "Altura inicial do bisel.\n"
-"Esta cantidade pódese indicar en milímetros ou como porcentaxe da altura de capa actual. O valor predeterminado deste parámetro é 0."
+"Esta cantidade pódese indicar en milímetros ou como porcentaxe da altura de capa actual."
 
 # AI Translated
 msgid "Scarf around entire wall"
@@ -24236,8 +24238,8 @@ msgid "Wipe speed"
 msgstr "Velocidade de limpeza"
 
 # AI Translated
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "A velocidade de limpeza determínase polo valor de velocidade indicado nesta configuración. Se o valor se expresa como porcentaxe (p. ex. 80%), calcularase a partir da velocidade de desprazamento indicada arriba. O valor predeterminado deste parámetro é 80%."
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "A velocidade de limpeza determínase polo valor de velocidade indicado nesta configuración. Se o valor se expresa como porcentaxe (p. ex. 80%), calcularase a partir da velocidade de desprazamento indicada arriba."
 
 # AI Translated
 msgid "Skirt distance"
@@ -24916,8 +24918,8 @@ msgid "Loop pattern interface"
 msgstr "Interface con patrón de voltas"
 
 # AI Translated
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "Isto cobre con voltas a capa de contacto superior dos soportes. Está desactivado de forma predeterminada."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "Isto cobre con voltas a capa de contacto superior dos soportes."
 
 # AI Translated
 msgid "Support/raft interface"
@@ -25335,8 +25337,8 @@ msgid "Support wall loops"
 msgstr "Voltas de perímetro do soporte"
 
 # AI Translated
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Esta opción indica o número de perímetros do soporte no intervalo [0,2]. 0 significa automático."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Esta opción indica o número de perímetros do soporte. 0 significa automático."
 
 # AI Translated
 msgid "Tree support with infill"
@@ -25965,11 +25967,11 @@ msgstr "Lonxitude mínima de perímetro"
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "Axuste este valor para evitar que se impriman perímetros curtos e sen pechar, o que podería aumentar o tempo de impresión. O valor é un múltiplo da largura do perímetro. Os valores máis altos eliminan máis perímetros e máis longos.\n"
 "\n"
-"NOTA: as superficies inferior e superior non se verán afectadas por este valor para evitar ocos visibles no exterior do modelo. Axuste 'Límite dun só perímetro' na configuración 'Perímetros e superficies' máis abaixo para axustar a sensibilidade do que se considera unha superficie superior. 'Límite dun só perímetro' só é visible se este axuste é superior ao valor predeterminado de 0.5 ou se están activadas as superficies superiores dun só perímetro."
+"NOTA: as superficies inferior e superior non se verán afectadas por este valor para evitar ocos visibles no exterior do modelo. Axuste 'Límite dun só perímetro' na configuración 'Perímetros e superficies' máis abaixo para axustar a sensibilidade do que se considera unha superficie superior. 'Límite dun só perímetro' só é visible se este axuste é superior a 0.5 ou se están activadas as superficies superiores dun só perímetro."
 
 # AI Translated
 msgid "Maximum wall resolution"
