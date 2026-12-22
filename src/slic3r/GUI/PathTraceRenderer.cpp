@@ -39,6 +39,7 @@
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Color.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/ExPolygon.hpp"
@@ -53,6 +54,7 @@
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/include/Viewer.hpp"
 
+#include "3DBed.hpp"
 #include "3DScene.hpp"
 #include "Camera.hpp"
 #include "GCodeViewer.hpp"
@@ -3301,11 +3303,13 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
     const QualitySettings quality = quality_settings();
 
     const bool glossy_toolpaths = wxGetApp().app_config == nullptr || wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_GLOSS);
+    const bool textured_bed = wxGetApp().app_config != nullptr && wxGetApp().app_config->get_bool(SETTING_OPENGL_REALISTIC_TEXTURED_BED);
     combine(size_t(quality.cfg_bounces));
     combine(size_t(quality.quality_preset));
     combine(quality.resolution_scale);
     combine(size_t(m_canvas._shadow_mode()));
     combine(size_t(glossy_toolpaths));
+    combine(size_t(textured_bed));
     const std::string env_map_setting = (!m_canvas.m_studio_lighting && wxGetApp().app_config != nullptr)
         ? wxGetApp().app_config->get(SETTING_OPENGL_REALISTIC_ENV_MAP)
         : std::string(SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED);
@@ -3674,6 +3678,7 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
             walk_shader->set_uniform("move_max", preview_move_max);
             walk_shader->set_uniform("clipping_plane", clip_uniform);
             walk_shader->set_uniform("bed_hidden", !source_camera.is_looking_downward());
+            walk_shader->set_uniform("textured_bed", textured_bed);
             walk_shader->set_uniform("lit_layer_moves", lit_layer_moves);
             walk_shader->set_uniform("grey_below_move", grey_below_move);
             walk_shader->set_uniform("layer_dim", layer_shading.dim_brightness);
@@ -3737,6 +3742,11 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         compute_shader->set_uniform("shadows_enabled", m_canvas._shadow_mode() != GLCanvas3D::EShadowMode::Off);
         compute_shader->set_uniform("is_preview_canvas", m_canvas.m_canvas_type == GLCanvas3D::ECanvasType::CanvasPreview);
         compute_shader->set_uniform("bed_hidden", !source_camera.is_looking_downward());
+        compute_shader->set_uniform("textured_bed", textured_bed);
+        const Vec2d bed_origin = m_canvas.m_bed.build_volume().valid()
+            ? m_canvas.m_bed.build_volume().bounding_volume2d().min
+            : Vec2d::Zero();
+        compute_shader->set_uniform("bed_surface_origin", std::array<float, 2>{ float(bed_origin.x()), float(bed_origin.y()) });
         compute_shader->set_uniform("lit_layer_moves", lit_layer_moves);
         compute_shader->set_uniform("grey_below_move", grey_below_move);
         compute_shader->set_uniform("layer_dim", layer_shading.dim_brightness);

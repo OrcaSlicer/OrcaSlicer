@@ -149,6 +149,10 @@ const bool PT_IS_PREVIEW = true;
 #endif
 // Seen from below, the rasterizer draws the bed see-through: the path tracer leaves it out.
 uniform bool bed_hidden;
+// Realistic view's textured build sheet (printbed_surface.fs): darker reflectance and procedural
+// PEI grain when seen in reflections, refracted translucent views, indirect bounces, or behind thin layers.
+uniform bool textured_bed;
+uniform vec2 bed_surface_origin;
 // The layers greyed or dimmed around the ones the sliders show, as the rasterized preview draws them
 // (libvgcode::LayerShading), by the moves of the layers, which the triangles carry. The moves of the
 // two lit layers, first and last in xy and zw, and the toolpath vertex kept_vertex keep their color.
@@ -246,11 +250,12 @@ const float OVERLAY_OPACITY = 1.5;
 const float OVERLAY_MAX_BIAS = 0.1;
 // Index of refraction of PLA, PETG, ABS and their kin.
 const float IOR = 1.5;
-// Studio environment clearcoat for camera-visible glossy surfaces in Prepare and Preview when
-// use_env_map is active (zero change when use_env_map is off or glossy_toolpaths is off in Preview):
-// crisp GGX alpha resolves narrow studio light strips/mullions (matching phong.fs ENV_BLUR),
-// slightly higher coat IOR provides clear reflection contrast, and dialed-back synthetic key/fill
-// lights prevent double-lighting and top-down overexposure.
+// Studio environment clearcoat for camera-visible smooth meshes in Prepare when use_env_map is
+// active (zero change when use_env_map is off): crisp GGX alpha resolves narrow studio light
+// strips/mullions (matching phong.fs ENV_BLUR), higher coat IOR provides clear reflection contrast,
+// and dialed-back synthetic key/fill lights prevent double-lighting and top-down overexposure.
+// Preview toolpath beads keep physical plastic IOR = 1.5 and prefilter the env map by pixel
+// footprint to prevent sub-pixel semicircular bead-flank aliasing.
 const float ENV_COAT_IOR = 1.8;
 const float ENV_COAT_ALPHA = 0.015;
 const float ENV_KEY_DIFFUSE_SCALE = 0.68;
@@ -487,6 +492,46 @@ vec3 offset_ray(vec3 p, vec3 n)
 // ---------------------------------------------------------------------------------------------
 // Lights and materials
 // ---------------------------------------------------------------------------------------------
+
+// Textured build sheet reflectance scale (SHEET_TONE = 0.7 in sRGB -> ~0.456 linear) and procedural
+// grain matching printbed_surface.fs so glossy reflections and refracted translucent views match the bed.
+const float BED_SHEET_TONE_LINEAR = 0.456;
+const float BED_GRAIN_COARSE = 0.9;
+const float BED_GRAIN_FINE = 0.375;
+const float BED_MOTTLE = 12.0;
+const float BED_GRAIN_SLOPE = 0.55;
+const float BED_GRAIN_TONE = 0.45;
+const float BED_MOTTLE_TONE = 0.10;
+const float BED_SHEEN_SPECULAR = 0.05;
+const float BED_SHEEN_SHININESS = 14.0;
+
+vec2 bed_cell_hash(vec2 cell)
+{
+    vec3 q = fract(cell.xyx * vec3(0.1239, 0.1427, 0.1061));
+    q += dot(q, q.yzx + 27.71);
+    return fract(vec2(q.x + q.y, q.y + q.z) * q.zx);
+}
+
+vec3 bed_grain_noise(vec2 p)
+{
+    vec2 i = floor(p);
+    vec2 f = p - i;
+    vec2 u  = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    vec2 du = 30.0 * f * f * (f * (f - 2.0) + 1.0);
+    vec2 ga = bed_cell_hash(i) * 2.0 - 1.0;
+    vec2 gb = bed_cell_hash(i + vec2(1.0, 0.0)) * 2.0 - 1.0;
+    vec2 gc = bed_cell_hash(i + vec2(0.0, 1.0)) * 2.0 - 1.0;
+    vec2 gd = bed_cell_hash(i + vec2(1.0, 1.0)) * 2.0 - 1.0;
+    float va = dot(ga, f);
+    float vb = dot(gb, f - vec2(1.0, 0.0));
+    float vc = dot(gc, f - vec2(0.0, 1.0));
+    float vd = dot(gd, f - vec2(1.0, 1.0));
+    float k = va - vb - vc + vd;
+    float value = va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * k;
+    vec2 grad = ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd)
+              + du * (vec2(vb - va, vc - va) + u.yx * k);
+    return vec3(value, grad);
+}
 
 vec3 env_srgb_to_linear(vec3 c)
 {
@@ -735,6 +780,17 @@ float pixel_footprint(float distance)
 {
     return camera_orthographic ? camera_orthographic_height / float(image_size.y)
                                : distance * 2.0 * camera_half_fov / float(image_size.y);
+}
+
+// Prefiltering roughness for environment-map reflections on curved Preview beads: when a pixel
+// spans a significant fraction of a bead's semicircular flank, raise the env-map mip proportionally
+// so sub-pixel normal curvature integrates smoothly instead of aliasing into grain and streaks,
+// while flat bead tops/bottoms and zoomed-in layers stay sharp.
+float bead_env_roughness(float dist, vec3 ng, float bead_height, float surf_alpha)
+{
+    float curv_mask = 1.0 - smoothstep(0.92, 0.995, abs(ng.z));
+    float subpixel = clamp(pixel_footprint(dist) / max(bead_height, 0.02), 0.0, 1.0);
+    return clamp(max(surf_alpha, curv_mask * subpixel * 0.75), 0.0, 0.95);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1905,7 +1961,10 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             // The bed, right behind the last layer.
             if (has_hit && hit.tag < -1.5) {
                 stop = true;
-                base = saunderson_inside(read_shading_vec4(hit.tri_index).rgb);
+                vec3 bed_albedo = read_shading_vec4(hit.tri_index).rgb;
+                if (textured_bed)
+                    bed_albedo *= BED_SHEET_TONE_LINEAR;
+                base = saunderson_inside(bed_albedo);
             } else if (has_hit && hit.front_face && hit.distance > LAYER_AIR_GAP) {
                 stop = true;
             } else if (has_hit && (!hit.bead || shading_is_marker(read_shading_vec4(hit.tri_index)))) {
@@ -1998,7 +2057,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
             if (chain)
                 background_throughput = throughput;
             else
-                contribute(throughput * sky_radiance(r.direction, ray_roughness), depth);
+                contribute(throughput * ((g_bed_gather && use_env_map) ? sky_irradiance(vec3(0.0, 0.0, 1.0)) : sky_radiance(r.direction, ray_roughness)), depth);
             done = true;
             continue;
         }
@@ -2016,10 +2075,34 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 aux_albedo = vec4(1.0, 1.0, 1.0, CLASS_BED);
             }
             if (!chain) {
-                // Seen in a reflection or from a bounce: shade it with the albedo of the plate.
+                // Seen in a reflection, through refracted translucent beads, or from a bounce:
+                // shade with the plate albedo, or the matching procedural build sheet when textured.
                 vec3 plate_albedo = read_shading_vec4(hit.tri_index).rgb;
-                contribute(throughput * plate_albedo * (vec3(0.22 * fill_ndl) + sky_irradiance(n)), depth);
-                queue_shadow(offset_ray(hit.position, n), l, throughput * plate_albedo * (0.70 * ndl), depth, false);
+                if (textured_bed) {
+                    if (abs(ray_roughness - 1.0) > 0.05) {
+                        vec2 bp = hit.position.xy - bed_surface_origin;
+                        float mottle = bed_grain_noise(bp / BED_MOTTLE + vec2(-5.3, 23.1)).x;
+                        vec3 coarse = bed_grain_noise(bp / BED_GRAIN_COARSE);
+                        vec3 fine   = bed_grain_noise(bp / BED_GRAIN_FINE + vec2(37.2, 11.9));
+                        float height = coarse.x + 0.5 * fine.x;
+                        vec2 slope = BED_GRAIN_SLOPE * (coarse.yz + 0.5 * fine.yz);
+                        vec3 bn = normalize(vec3(-slope, 1.0));
+                        float tone = max((1.0 + BED_MOTTLE_TONE * mottle) * (1.0 + BED_GRAIN_TONE * height), 0.1);
+                        plate_albedo *= BED_SHEET_TONE_LINEAR * (tone * tone);
+                        float b_ndl = max(dot(bn, l), 0.0);
+                        float b_fill = max(dot(bn, fill_dir), 0.0);
+                        float sheen = BED_SHEEN_SPECULAR * pow(max(dot(bn, normalize(l - r.direction)), 0.0), BED_SHEEN_SHININESS);
+                        contribute(throughput * plate_albedo * (vec3(0.22 * b_fill) + sky_irradiance(bn)), depth);
+                        queue_shadow(offset_ray(hit.position, n), l, throughput * (plate_albedo * (0.70 * b_ndl) + vec3(sheen)), depth, false);
+                    } else {
+                        plate_albedo *= BED_SHEET_TONE_LINEAR;
+                        contribute(throughput * plate_albedo * (vec3(0.22 * fill_ndl) + sky_irradiance(n)), depth);
+                        queue_shadow(offset_ray(hit.position, n), l, throughput * plate_albedo * (0.70 * ndl), depth, false);
+                    }
+                } else {
+                    contribute(throughput * plate_albedo * (vec3(0.22 * fill_ndl) + sky_irradiance(n)), depth);
+                    queue_shadow(offset_ray(hit.position, n), l, throughput * plate_albedo * (0.70 * ndl), depth, false);
+                }
                 done = true;
                 continue;
             }
@@ -2245,7 +2328,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
 
                 float h_alpha = hit.bead ? alpha : refl_alpha;
                 bool env_trans_refl = use_env_map && !matte && depth == 0 && first_wall && hit.front_face;
-                if (env_trans_refl)
+                if (env_trans_refl && !hit.bead)
                     h_alpha = min(h_alpha, ENV_COAT_ALPHA);
                 vec3 h = ns;
                 float f = 0.0;
@@ -2279,7 +2362,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     wall_front = -1.0;
                     if (depth >= max_bounces) {
                         if ((!toolpath || first_wall) && hit.front_face)
-                            contribute(throughput * sky_radiance(refl, h_alpha), depth);
+                            contribute(throughput * sky_radiance(refl, hit.bead ? bead_env_roughness(hit.distance, ng, bead_dim.y, h_alpha) : h_alpha), depth);
                         done = true;
                         continue;
                     }
@@ -2287,7 +2370,7 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                     alpha_floor = SECONDARY_ALPHA_FLOOR;
                     r.origin = offset_ray(hit.lifted_position, ng);
                     r.direction = refl;
-                    ray_roughness = -1.0;
+                    ray_roughness = hit.bead ? bead_env_roughness(hit.distance, ng, bead_dim.y, h_alpha) : -1.0;
                     continue;
                 }
 
@@ -2354,13 +2437,14 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         // Opaque filament.
         chain = false;
         wall_front = -1.0;
-        bool env_glossy = use_env_map && depth == 0 && !(toolpath && PT_IS_PREVIEW && !glossy_toolpaths);
+        bool env_spec_boost = use_env_map && depth == 0 && !(toolpath && PT_IS_PREVIEW && !glossy_toolpaths);
+        bool env_glossy = env_spec_boost && !hit.bead;
         float coat_ior = env_glossy ? ENV_COAT_IOR : IOR;
         float coat_alpha = env_glossy ? max(min(alpha, ENV_COAT_ALPHA), alpha_floor) : alpha;
         float f_v = fresnel_dielectric(dot(ns, v), coat_ior);
         float env_diffuse_scale = env_glossy ? (1.0 - f_v) / max(1.0 - fresnel_dielectric(dot(ns, v), IOR), 1e-3) : 1.0;
-        float key_diff_s = use_env_map ? ENV_KEY_DIFFUSE_SCALE : 1.0;
-        float fill_diff_s = use_env_map ? ENV_FILL_DIFFUSE_SCALE : 1.0;
+        float key_diff_s = env_glossy ? ENV_KEY_DIFFUSE_SCALE : 1.0;
+        float fill_diff_s = env_glossy ? ENV_FILL_DIFFUSE_SCALE : 1.0;
         float dir_spec_s = env_glossy ? ENV_DIRECT_SPEC_SCALE : 1.0;
         bool key_up = dot(l, ng) > 0.0;
         vec3 key_diffuse = vec3(0.0);
@@ -2433,11 +2517,12 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
         Ray next_ray = r;
         bool next_done = false;
         if (depth >= max_bounces) {
-            contribute(throughput * sky_ambient(v, ns, albedo, coat_alpha, coat_ior, 1.0), depth);
+            float amb_alpha = hit.bead ? bead_env_roughness(hit.distance, ng, triangles[hit.tri_index].c.y, coat_alpha) : coat_alpha;
+            contribute(throughput * sky_ambient(v, ns, albedo, amb_alpha, coat_ior, 1.0), depth);
             next_done = true;
         } else {
             float w_diffuse = (1.0 - f_v) * luminance(albedo);
-            float w_specular = env_glossy ? f_v * 3.0 : f_v;
+            float w_specular = env_spec_boost ? f_v * 3.0 : f_v;
             float p_specular = clamp(w_specular / max(w_specular + w_diffuse, 1e-4), 0.1, 0.9);
             vec2 u = sample_2d(vertex_dimension(step, D_BSDF));
             bool picked_specular = sample_2d(vertex_dimension(step, D_DIFFUSE)).x < p_specular;
@@ -2464,8 +2549,14 @@ void trace_path(Ray ray, out vec3 radiance, out float coverage, out vec3 bed_ter
                 }
                 next_ray.origin = entry_origin;
                 next_ray.direction = next;
-                bool sharp_spec = picked_specular && !(toolpath && PT_IS_PREVIEW && !glossy_toolpaths);
-                ray_roughness = sharp_spec ? -1.0 : (picked_specular ? alpha : 1.0);
+                if (picked_specular) {
+                    if (hit.bead)
+                        ray_roughness = bead_env_roughness(hit.distance, ng, triangles[hit.tri_index].c.y, alpha);
+                    else
+                        ray_roughness = !(toolpath && PT_IS_PREVIEW && !glossy_toolpaths) ? -1.0 : alpha;
+                } else {
+                    ray_roughness = 1.0;
+                }
             }
         }
 
@@ -2863,7 +2954,10 @@ void main()
         vec3 base = vec3(SAUNDERSON_INSIDE);
         if (has_hit && hit.tag < -1.5) {
             stop = true;
-            base = saunderson_inside(read_shading_vec4(hit.tri_index).rgb);
+            vec3 bed_albedo = read_shading_vec4(hit.tri_index).rgb;
+            if (textured_bed)
+                bed_albedo *= BED_SHEET_TONE_LINEAR;
+            base = saunderson_inside(bed_albedo);
         } else if (has_hit && hit.front_face && hit.distance > LAYER_AIR_GAP) {
             stop = true;
         } else if (has_hit && (!hit.bead || shading_is_marker(read_shading_vec4(hit.tri_index)))) {

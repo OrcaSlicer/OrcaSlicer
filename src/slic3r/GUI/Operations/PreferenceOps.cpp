@@ -937,7 +937,7 @@ void apply_preference(const std::string& key)
                 canvas->request_extra_frame();
             }
         }
-    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP) {
+    } else if (key == SETTING_OPENGL_REALISTIC_ENV_MAP || key == SETTING_OPENGL_REALISTIC_TEXTURED_BED) {
         // Shown at once, also under the open Preferences dialog, whose closing would redraw it only then.
         if (Plater* plater = wxGetApp().plater())
             if (GLCanvas3D* canvas = plater->get_current_canvas3D()) {

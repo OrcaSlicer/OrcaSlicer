@@ -102,16 +102,18 @@ scene signature, so changing the map resets progressive accumulation and interac
 
 `pathtrace.comp` uses the same world-fixed equirectangular mapping as `phong.fs` (`world +Z` at `v = 0`), converts
 texels from sRGB to linear space, and keeps the viewport background unchanged. It replaces the analytic sky dome:
-BSDF-sampled specular rays sample mip level 0 in both Prepare and glossy Preview in linear `[0, 1]` radiance,
-while diffuse bounces reuse the smooth `sky_irradiance(n)` mip to keep exposure balanced and free of fireflies or
-mottling. Near the poles, `sky_irradiance(n)` averages opposite azimuths. Transmitted/refracted translucent rays and
-the fused-bead volume fallback blend the analytic sky with `sky_irradiance(direction)` so dark studio walls do not
-crush translucency or create dropouts, while first-wall translucent reflections stay sharp and stratified.
-Camera-visible glossy surfaces use a crisp, energy-conserved studio clearcoat (`ENV_COAT_IOR = 1.8`,
-`ENV_COAT_ALPHA = 0.015`) only while a map is active (and glossy toolpaths are on in Preview), and synthetic direct
-key/fill lights are dialed back (`ENV_KEY_DIFFUSE_SCALE = 0.68`, `ENV_FILL_DIFFUSE_SCALE = 0.45`,
-`ENV_DIRECT_SPEC_SCALE = 0.35`) so studio light strips and dark studio walls stand out cleanly across Prepare and
-Preview without double-lighting or washing out top-down views, while non-glossy Preview toolpaths stay matte.
+BSDF-sampled specular rays on smooth Prepare meshes sample mip level 0 in linear `[0, 1]` radiance with a crisp,
+energy-conserved studio clearcoat (`ENV_COAT_IOR = 1.8`, `ENV_COAT_ALPHA = 0.015`) and dialed-back synthetic direct
+key/fill lights (`ENV_KEY_DIFFUSE_SCALE = 0.68`, `ENV_FILL_DIFFUSE_SCALE = 0.45`, `ENV_DIRECT_SPEC_SCALE = 0.35`) so
+studio light strips and dark studio walls stand out cleanly without double-lighting or washing out top-down views.
+Preview toolpath beads (`hit.bead`) keep physical plastic `IOR = 1.5`, their natural bead roughness, and calibrated
+direct lights, and prefilter the environment-map mip level via `bead_env_roughness()` in proportion to
+`pixel_footprint(distance) / bead_height` on curved bead flanks so sub-pixel layer ridges integrate cleanly without
+grainy aliasing or harsh vertical streaks while zoomed-in beads and flat tops stay crisp; non-glossy Preview toolpaths
+stay matte. Diffuse bounces reuse the smooth `sky_irradiance(n)` mip (averaging opposite azimuths near the poles) to
+keep exposure balanced and free of mottling. Transmitted/refracted translucent rays and the fused-bead volume fallback
+blend the analytic sky with `sky_irradiance(direction)` so dark studio walls do not crush translucency or create
+dropouts, while first-wall translucent reflections stay stratified.
 
 ## Diagnostics and limits
 
