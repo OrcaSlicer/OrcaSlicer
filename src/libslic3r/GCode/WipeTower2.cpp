@@ -1296,6 +1296,8 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
 
         unsigned int tool = tools[idx_tool];
         m_left_to_right = true;
+        // Where the head waits for the toolchange: the start of this tool's priming area.
+        const Vec2f tool_change_pos = writer.pos();
         toolchange_Change(writer, tool, m_filpar[tool].material, m_filpar[tool].first_layer_temperature, false); // Select the tool, set a speed override for soluble and flex materials.
         toolchange_Load(writer, cleaning_box); // Prime the tool.
         if (idx_tool + 1 == tools.size()) {
@@ -1334,6 +1336,9 @@ std::vector<WipeTower::ToolChangeResult> WipeTower2::prime(
         }
 
         results.emplace_back(construct_tcr(writer, true, old_tool, true, false));
+        // Orca: G-code after the toolchange resumes from here. The fallback, start_pos, is the
+        // writer's initial (0, 0) for the first tool, which sent the head off the bed.
+        results.back().tool_change_start_pos = tool_change_pos;
     }
 
     m_old_temperature = -1; // If the priming is turned off in config, the temperature changing commands will not actually appear
