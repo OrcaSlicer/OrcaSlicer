@@ -2865,8 +2865,9 @@ int MachineObject::command_get_new_opcp_pa_diameters()
 int MachineObject::publish_pa_tab_read(const PACalibExtruderInfo &calib_info)
 {
     const int sequence_id = MachineObject::m_sequence_id++;
-    // Bambu Studio PrepareFetchQueue(): the full-table fetch clears use_nozzle_diameter, use_extruder_id and use_nozzle_volume_type
-    const bool full_table   = supports_full_pa_calib_table();
+    // Bambu Studio PrepareFetchQueue(): the full-table fetch clears use_nozzle_diameter, use_extruder_id and use_nozzle_volume_type.
+    // An OPCP per-diameter read always names its diameter (OPCP 05, print.extrusion_cali_get).
+    const bool full_table   = !is_opcp() && supports_full_pa_calib_table();
     pa_calib_tab_filter_dia = full_table ? calib_info.nozzle_diameter : -1.0f;
     pa_calib_tab_filter_ext = (full_table && calib_info.use_extruder_id) ? calib_info.extruder_id : -1;
 
@@ -3795,13 +3796,13 @@ static wxString opcp_temperature_notice(uint32_t err_code, const json& reply)
     if (err_code == opcp_chamber_soften_code) {
         const std::optional<int> soft_temp = opcp_soft_temp(reply);
         if (soft_temp)
-            return wxString::Format(_L("The chamber temperature is too high, which may cause the filament to soften. Please wait until the chamber temperature drops below %d℃. You may open the front door or enable fans to cool down."), *soft_temp);
+            return GUI::format_wxstr(_L("The chamber temperature is too high, which may cause the filament to soften. Please wait until the chamber temperature drops below %d℃. You may open the front door or enable fans to cool down."), *soft_temp);
         return _L("The current chamber temperature or the target chamber temperature exceeds 45℃. In order to avoid extruder clogging, low temperature filament(PLA/PETG/TPU) is not allowed to be loaded.");
     }
     if (opcp_is_box_soften_code(err_code)) {
         const std::optional<int> soft_temp = opcp_soft_temp(reply);
         if (soft_temp)
-            return wxString::Format(_L("AMS temperature is too high, which may cause the filament to soften. Please wait until the AMS temperature drops below %d℃."), *soft_temp);
+            return GUI::format_wxstr(_L("AMS temperature is too high, which may cause the filament to soften. Please wait until the AMS temperature drops below %d℃."), *soft_temp);
         return _L("AMS temperature is too high, which may cause the filament to soften.");
     }
     if (err_code == opcp_low_temp_filament_code)
