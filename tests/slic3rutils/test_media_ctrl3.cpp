@@ -1,5 +1,6 @@
 #include <catch2/catch_test_macros.hpp>
 
+#include <slic3r/GUI/MediaPlayCtrl.h>
 #include <slic3r/GUI/wxMediaCtrl3.h>
 #include <slic3r/Utils/IPrinterAgent.hpp>
 
@@ -7,6 +8,7 @@
 #include <wx/image.h>
 
 using Slic3r::CameraOrientation;
+using Slic3r::CameraStreamMode;
 
 namespace {
 
@@ -51,4 +53,16 @@ TEST_CASE("A camera frame is turned clockwise, then mirrored, without the decode
     orientation.rotation = 180;
     image = orient_camera_frame(padded_frame(), size, orientation);
     CHECK(is_red(image, 2, 1));
+}
+
+TEST_CASE("An agent's RTSP camera stops as the URL stream it is, not as a Bambu Lab tunnel", "[MediaPlayCtrl][Camera]")
+{
+    // Stopping by the Bambu Lab path cleared the URL of the next RTSP camera, and threw on rtsp://host:8554 (no path)
+    using Slic3r::GUI::plays_agent_camera_url;
+    CHECK(plays_agent_camera_url(CameraStreamMode::rtsp));
+    CHECK(plays_agent_camera_url(CameraStreamMode::http));
+    CHECK(plays_agent_camera_url(CameraStreamMode::https));
+    CHECK(plays_agent_camera_url(CameraStreamMode::http_snapshot));
+    CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::webrtc));
+    CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::none));
 }

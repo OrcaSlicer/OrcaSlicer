@@ -1723,7 +1723,7 @@ wxBoxSizer *StatusBasePanel::create_monitoring_page()
 
     m_camera_selector = new ::ComboBox(m_panel_monitoring_title, wxID_ANY, wxEmptyString, wxDefaultPosition, wxSize(FromDIP(160), FromDIP(24)), 0,
                                        nullptr, wxCB_READONLY);
-    m_camera_selector->SetToolTip(_L("Camera"));
+    m_camera_selector->SetToolTip(_L_CONTEXT("Camera", "Printer camera"));
     m_camera_selector->Hide();
 
     bSizer_monitoring_title->Add(m_camera_selector, 0, wxALIGN_CENTER_VERTICAL | wxALL, FromDIP(5));
@@ -2775,14 +2775,18 @@ void StatusPanel::update_camera_state(MachineObject* obj)
     m_setting_button->Show(!use_webview);
 }
 
-// The names of a printer's cameras as the picker lists them, a number added to each repeated name
-static std::vector<wxString> camera_labels(const std::vector<CameraInfo>& cameras)
+// The names of a printer's cameras as the picker lists them: a camera without a name is numbered by its place, and a
+// number is added to each repeated name
+std::vector<wxString> camera_labels(const std::vector<CameraInfo>& cameras)
 {
-    std::vector<wxString>      labels;
-    std::map<std::string, int> seen;
-    for (const CameraInfo& camera : cameras) {
-        const int n = ++seen[camera.name];
-        labels.push_back(n == 1 ? wxString::FromUTF8(camera.name) : wxString::Format("%s (%d)", wxString::FromUTF8(camera.name), n));
+    std::vector<wxString>   labels;
+    std::map<wxString, int> seen;
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        // TRN %d is the camera's place in the list of a printer's cameras, from 1
+        const wxString name = cameras[i].name.empty() ? wxString::Format(_L("Camera %d"), static_cast<int>(i + 1)) :
+                                                        wxString::FromUTF8(cameras[i].name);
+        const int      n    = ++seen[name];
+        labels.push_back(n == 1 ? name : wxString::Format("%s (%d)", name, n));
     }
     return labels;
 }
@@ -3711,7 +3715,7 @@ bool StatusPanel::update_toolhead_temps(MachineObject* obj)
 {
     const bool               show      = shows_toolhead_list(obj);
     const DevAgentToolheads& toolheads = obj->GetAgentToolheads();
-    const size_t             count     = show ? std::min<size_t>(toolheads.list.size(), 15) : 0;
+    const size_t             count     = show ? std::min<size_t>(toolheads.list.size(), DevAgentToolheads::MAX_TOOLHEADS) : 0;
     bool                     relayout  = false;
 
     // Rows get lower as toolheads are added, so five still fit beside the axis controls

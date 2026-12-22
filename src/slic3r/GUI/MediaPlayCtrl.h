@@ -43,6 +43,9 @@ class MachineObject;
 
 namespace GUI {
 
+// Whether a printer agent's camera plays the URL the agent gives (HTTP, HTTPS, snapshot or RTSP), not a Bambu Lab tunnel
+bool plays_agent_camera_url(CameraStreamMode mode);
+
 class MediaPlayCtrl : public wxPanel
 {
 public:

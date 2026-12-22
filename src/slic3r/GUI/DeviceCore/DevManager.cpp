@@ -130,6 +130,7 @@ namespace Slic3r
                 continue;
             MachineObject* obj       = new MachineObject(this, m_agent, m.dev_name, m.dev_id, m.dev_ip);
             obj->printer_type        = m.printer_type;
+            obj->model_code          = m.model_code;
             obj->printer_agent_id    = m.printer_agent_id;
             obj->dev_connection_type = "lan";
             obj->bind_state          = "free";
@@ -157,6 +158,7 @@ namespace Slic3r
                     local_machine.dev_name         = m.get_dev_name();
                     local_machine.dev_ip           = m.get_dev_ip();
                     local_machine.printer_type     = m.printer_type;
+                    local_machine.model_code       = m.model_code;
                     local_machine.printer_agent_id = m.printer_agent_id;
                     local_machine.access_code      = m.get_access_code();
                     local_machine.ca_file          = m.get_ca_file();
@@ -567,6 +569,8 @@ namespace Slic3r
             obj->printer_type = _parse_printer_type(machine.printer_type);
         else if (obj->printer_agent_id == BBL_PRINTER_AGENT_ID)
             obj->printer_type = _parse_printer_type("C11");
+        if (!machine.model_code.empty())
+            obj->model_code = machine.model_code;
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
         obj->bind_sec_link = "secure";

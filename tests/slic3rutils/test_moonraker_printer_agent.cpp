@@ -53,6 +53,7 @@
 #include <boost/nowide/cstdlib.hpp>
 #include <miniz.h>
 #include <nlohmann/json.hpp>
+#include <wx/string.h>
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
@@ -62,8 +63,10 @@
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
+#include "slic3r/GUI/StatusPanel.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/SnapmakerPrinterAgent.hpp"
@@ -315,6 +318,13 @@ public:
         return m_changed.wait_for(lock, 10s, [&] { return m_script == script; });
     }
 
+    // The file metadata the printer was asked for, which lists one thumbnail for any file
+    int metadata_requests()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_metadata_requests;
+    }
+
     // The last print-start request, separate from ordinary G-code scripts.
     nlohmann::json print_start()
     {
@@ -478,6 +488,12 @@ private:
             m_print_start = nlohmann::json::parse(request.body(), nullptr, false);
             response.result(m_reject_print_start ? http::status::internal_server_error : http::status::ok);
             response.body() = m_reject_print_start ? R"({"error":{"message":"Print rejected"}})" : R"({"result":"ok"})";
+        } else if (request.target().rfind("/server/files/metadata?filename=", 0) == 0) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            ++m_metadata_requests;
+            m_changed.notify_all();
+            response.result(http::status::ok);
+            response.body() = R"({"result": {"thumbnails": [{"width": 300, "height": 300, "relative_path": ".thumbs/part.png"}]}})";
         } else if (request.target() == "/printer/gcode/script") {
             std::lock_guard<std::mutex> lock(m_mutex);
             const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
@@ -574,6 +590,7 @@ private:
     std::condition_variable m_changed;
     int m_ready         = 0;
     int m_http_requests = 0;
+    int m_metadata_requests = 0;
     int m_http_hung_up  = 0;
     int m_close_frames  = 0;
     bool m_released     = false;
@@ -1367,10 +1384,17 @@ TEST_CASE("A file that is not a 3MF is uploaded as it is, named after the job wh
     CHECK(std::distance(boost::filesystem::directory_iterator(dir.path()), boost::filesystem::directory_iterator()) == 1);
 }
 
+// The first camera of a /server/webcams/list answer, or none
+CameraInfo first_webcam(const nlohmann::json& webcams, const std::string& base_url)
+{
+    const std::vector<CameraInfo> cameras = MoonrakerPrinterAgent::parse_webcams(webcams, base_url);
+    return cameras.empty() ? CameraInfo{} : cameras.front();
+}
+
 TEST_CASE("The camera is the first enabled webcam the player can open", "[MoonrakerPrinterAgent][Camera]")
 {
     const std::string base = "http://192.0.2.10:7125";
-    const auto pick = [&](nlohmann::json webcams) { return MoonrakerPrinterAgent::pick_webcam({{"webcams", webcams}}, base); };
+    const auto pick = [&](nlohmann::json webcams) { return first_webcam({{"webcams", webcams}}, base); };
 
     SECTION("An MJPEG stream plays as a stream, resolved against the web frontend on the printer's address")
     {
@@ -1381,7 +1405,7 @@ TEST_CASE("The camera is the first enabled webcam the player can open", "[Moonra
     }
     SECTION("A frontend port other than Moonraker's is kept")
     {
-        const auto camera = MoonrakerPrinterAgent::pick_webcam(
+        const auto camera = first_webcam(
             {{"webcams", {{{"service", "mjpegstreamer"}, {"stream_url", "/webcam/?action=stream"}}}}}, "http://192.0.2.10:4408");
         CHECK(camera.url == "http://192.0.2.10:4408/webcam/?action=stream");
     }
@@ -1407,7 +1431,7 @@ TEST_CASE("The camera is the first enabled webcam the player can open", "[Moonra
     }
     SECTION("A printer behind HTTPS keeps the scheme")
     {
-        const auto camera = MoonrakerPrinterAgent::pick_webcam(
+        const auto camera = first_webcam(
             {{"webcams", {{{"service", "mjpegstreamer"}, {"stream_url", "/webcam/?action=stream"}}}}}, "https://printer.example");
         CHECK(camera.mode == CameraStreamMode::https);
         CHECK(camera.url == "https://printer.example/webcam/?action=stream");
@@ -1457,7 +1481,7 @@ TEST_CASE("The camera is the first enabled webcam the player can open", "[Moonra
     SECTION("No webcam, no camera")
     {
         CHECK(pick(nlohmann::json::array()).mode == CameraStreamMode::none);
-        CHECK(MoonrakerPrinterAgent::pick_webcam(nlohmann::json::object(), base).mode == CameraStreamMode::none);
+        CHECK(first_webcam(nlohmann::json::object(), base).mode == CameraStreamMode::none);
     }
 }
 
@@ -1479,6 +1503,14 @@ TEST_CASE("Status reports carry the layers and the time left", "[MoonrakerPrinte
 
     const nlohmann::json no_layers = MoonrakerPrinterAgent::build_print_payload({{"print_stats", {{"state", "standby"}}}}, {}, true);
     CHECK_FALSE(no_layers.at("print").contains("total_layer_num"));
+
+    // A job that has not started printing has no time left yet, so the one before's time left is not kept
+    for (const auto& [duration, progress] : {std::pair{0.0, 0.0}, std::pair{0.0, 0.1}, std::pair{30.0, 0.0}}) {
+        CAPTURE(duration, progress);
+        const nlohmann::json heating = {{"print_stats", {{"state", "printing"}, {"print_duration", duration}}},
+                                        {"virtual_sdcard", {{"progress", progress}}}};
+        CHECK(MoonrakerPrinterAgent::build_print_payload(heating, {}, true).at("print").at("mc_remaining_time") == 0);
+    }
 }
 
 TEST_CASE("Status reports show the active extruder of a printer with several", "[MoonrakerPrinterAgent][Status]")
@@ -1791,15 +1823,25 @@ TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent]
     CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
 }
 
+class CrealityUploadAgent : public CrealityPrintAgent
+{
+public:
+    using CrealityPrintAgent::CrealityPrintAgent;
+    using MoonrakerPrinterAgent::device_info;
+};
+
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
 {
     FakePrinter         printer(Behavior::AnswersPings);
-    CrealityPrintAgent  agent("");
+    CrealityUploadAgent agent("");
+    // The base URL names Moonraker's port; nothing listens there, so the upload must build its
+    // host from the printer address instead.
+    agent.device_info.dev_ip = printer.host() + ":" + printer.port();
     ScopedTemporaryDir  dir("creality-upload");
     const std::string   gcode = (dir.path() / "part.gcode").string();
     boost::filesystem::ofstream(gcode, std::ios::binary) << "G28\n";
 
-    CHECK(agent.upload_gcode(gcode, "part.gcode", "", printer.base_url(), "secret-key", nullptr, nullptr));
+    CHECK(agent.upload_gcode(gcode, "part.gcode", "", "http://127.0.0.1:1", "secret-key", nullptr, nullptr));
     CHECK(printer.last_path() == "/upload/part.gcode");
     CHECK(printer.last_auth() == "Bearer secret-key");
 }
@@ -1833,9 +1875,9 @@ TEST_CASE("Every enabled webcam the player can open is a camera", "[MoonrakerPri
     CHECK(cameras[1].url == "http://192.0.2.10/webcam2/?action=snapshot");
     CHECK(cameras[1].orientation.rotation == 90);
 
-    // A webcam without a name is numbered among the cameras, and known by that name without a uid
-    CHECK(cameras[2].name == "Camera 3");
-    CHECK(cameras[2].uid == "Camera 3");
+    // A webcam without a name has none, for the Device tab to number in the user's language, and is known by its place
+    CHECK(cameras[2].name.empty());
+    CHECK(cameras[2].uid == "webcam-3");
     CHECK(cameras[2].mode == CameraStreamMode::rtsp);
 
     // A repeated name is kept: the Device tab tells them apart
@@ -1843,10 +1885,8 @@ TEST_CASE("Every enabled webcam the player can open is a camera", "[MoonrakerPri
     CHECK(cameras[3].uid == "Side Cam");
     CHECK(cameras[3].mode == CameraStreamMode::https);
 
-    // pick_webcam() is the first of them
-    const auto first = MoonrakerPrinterAgent::pick_webcam(webcams, "http://192.0.2.10:7125");
-    CHECK(first.url == cameras[0].url);
-    CHECK(first.orientation == cameras[0].orientation);
+    // The picker numbers the unnamed camera and tells the repeated names apart
+    CHECK(Slic3r::GUI::camera_labels(cameras) == std::vector<wxString>{"DownCam", "Side Cam", "Camera 3", "Side Cam (2)"});
     CHECK(MoonrakerPrinterAgent::parse_webcams(nlohmann::json::object(), "http://h").empty());
 }
 
@@ -1918,29 +1958,33 @@ TEST_CASE("The toolhead switch is reported until it ends", "[MoonrakerPrinterAge
 {
     MoonrakerToolSelectTracker tracker;
     CHECK(tracker.next_state() == ES_IDLE);
-    CHECK(tracker.target() == -1);
 
-    const uint64_t first = tracker.start(4);
-    CHECK(tracker.target() == 4);
+    const uint64_t first = tracker.start();
     CHECK(tracker.next_state() == ES_SWITCHING);
     CHECK(tracker.next_state() == ES_SWITCHING);
     tracker.finish(first, true);
     CHECK(tracker.next_state() == ES_IDLE);
 
     // A failure is reported once, so the selector unlocks and the next report is idle again
-    const uint64_t failing = tracker.start(1);
+    const uint64_t failing = tracker.start();
     tracker.finish(failing, false);
     CHECK(tracker.next_state() == ES_SWITCHING_FAILED);
     CHECK(tracker.next_state() == ES_IDLE);
 
     // A request another one superseded changes nothing
-    const uint64_t old_request = tracker.start(2);
-    const uint64_t new_request = tracker.start(3);
+    const uint64_t old_request = tracker.start();
+    const uint64_t new_request = tracker.start();
     tracker.finish(old_request, false);
     CHECK(tracker.next_state() == ES_SWITCHING);
     tracker.finish(new_request, true);
     CHECK(tracker.next_state() == ES_IDLE);
-    CHECK(tracker.target() == 3);
+
+    // A reset ends the switch, and its request finishes nothing
+    const uint64_t forgotten = tracker.start();
+    tracker.reset();
+    CHECK(tracker.next_state() == ES_IDLE);
+    tracker.finish(forgotten, false);
+    CHECK(tracker.next_state() == ES_IDLE);
 }
 
 TEST_CASE("Status reports list every toolhead of a printer with several", "[MoonrakerPrinterAgent][Toolheads]")
@@ -1997,7 +2041,7 @@ TEST_CASE("Status reports list every toolhead of a printer with several", "[Moon
     SECTION("A switch in progress is reported")
     {
         MoonrakerToolSelectTracker tracker;
-        tracker.start(3);
+        tracker.start();
         const nlohmann::json report = MoonrakerPrinterAgent::build_print_payload(status, {}, true, {}, {}, &tracker).at("print").at("toolheads");
         CHECK(report.at("switch_state") == ES_SWITCHING);
     }
@@ -2032,7 +2076,6 @@ TEST_CASE("The toolhead selector reaches the printer as T<n>", "[MoonrakerPrinte
     CHECK(select(4) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("T4"));
     wait_for_switch();
-    CHECK(agent.tool_select_tracker.target() == 4);
 
     for (const nlohmann::json& invalid : {nlohmann::json(-1), nlohmann::json(15), nlohmann::json("1"), nlohmann::json(1.5), nlohmann::json()}) {
         CAPTURE(invalid.dump());
@@ -2056,4 +2099,157 @@ TEST_CASE("A toolhead's target temperature reaches its own heater", "[MoonrakerP
     CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=175"));
     CHECK(set_temp(4, 250) == BAMBU_NETWORK_SUCCESS);
     CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder4 TARGET=250"));
+}
+
+TEST_CASE("A bare address reaches a K2's Moonraker on its stock port, and only a K2's", "[CrealityPrintAgent]")
+{
+    const auto& port_for = CrealityPrintAgent::moonraker_port_for;
+    // The agent passes the firmware model code resolved from the saved record. A bare
+    // address is parsed as port 80.
+    CHECK(port_for("F021", "", false) == "4408");
+    CHECK(port_for("F021", "80", false) == "4408");
+    CHECK(port_for("F008", "80", false) == "4408");
+    CHECK(port_for("F012", "80", false) == "4408");
+    CHECK(port_for("F016", "", false) == "4408");
+    // An entered port is the user's.
+    CHECK(port_for("F012", "7125", false) == "7125");
+    // The K2 does not serve Moonraker over TLS: https keeps the address as entered.
+    CHECK(port_for("F012", "443", true) == "443");
+    // Other Creality printers keep the address as entered.
+    CHECK(port_for("F001", "80", false) == "80");
+    CHECK(port_for("", "80", false) == "80");
+    // A CFS-capable printer that is not a K2 keeps the entered port.
+    CHECK(port_for("F022", "80", false) == "80");
+}
+
+TEST_CASE("A saved printer's firmware model code resolves from its preset name or model id", "[CrealityPrintAgent]")
+{
+    const auto& code_for = CrealityPrint::model_code_for;
+    // Firmware codes from /info, also stored by older saved connections.
+    CHECK(code_for("F008") == "F008");
+    CHECK(code_for("F012") == "F012");
+    CHECK(code_for("F016") == "F016");
+    CHECK(code_for("F021") == "F021");
+    // The preset model name and the model id a saved printer stores.
+    CHECK(code_for("Creality K2") == "F021");
+    CHECK(code_for("Creality K2 Plus") == "F008");
+    CHECK(code_for("Creality K2 Pro") == "F012");
+    CHECK(code_for("Creality K2 SE") == "F016");
+    CHECK(code_for("creality-creality-k2") == "F021");
+    CHECK(code_for("creality-creality-k2-plus") == "F008");
+    CHECK(code_for("creality-creality-k2-pro") == "F012");
+    CHECK(code_for("creality-creality-k2-se") == "F016");
+    // Other families resolve too, so the caller decides by the code rather than by a name.
+    CHECK(code_for("Creality K1C") == "K1C");
+    CHECK(code_for("Creality K1 Max_CFS-C") == "K1 Max_CFS-C");
+    CHECK(code_for("F022") == "F022");
+    // Only a whole identifier counts.
+    CHECK(code_for("Foo K2 Pro").empty());
+    CHECK(code_for("Creality K2 Pro 0.4 nozzle").empty());
+    CHECK(code_for("").empty());
+
+    CHECK(CrealityPrint::is_k2_family_model_code("F012"));
+    CHECK_FALSE(CrealityPrint::is_k2_family_model_code("F022"));
+    CHECK_FALSE(CrealityPrint::is_k2_family_model_code("Creality K2 Pro"));
+}
+
+TEST_CASE("A toolhead switch the printer answers after the agent left it changes nothing", "[MoonrakerPrinterAgent][Command][Toolheads]")
+{
+    // The printer holds the T<n> request, then hangs up on it, which the agent reads as a failed switch
+    FakePrinter printer(Behavior::StallsHttp);
+    const nlohmann::json request = {{"print", {{"command", "select_extruder"}, {"sequence_id", "1"}, {"extruder_index", 2}}}};
+    const auto           answer  = [&] {
+        printer.release();
+        REQUIRE(printer.wait_for_http_hang_ups(1));
+        // The answer's callback runs on the request's thread after the hang-up
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    };
+
+    SECTION("Another printer's selector is not locked by the switch, nor told the switch failed")
+    {
+        CommandAgent     agent(printer, "");
+        std::atomic<int> reports{0};
+        agent.set_on_local_message_fn([&](std::string, std::string) { ++reports; });
+        CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+        REQUIRE(printer.wait_for_http_requests(1));
+        CHECK(agent.tool_select_tracker.next_state() == ES_SWITCHING);
+        const int reported = reports.load();
+
+        agent.disconnect_printer();
+        CHECK(agent.tool_select_tracker.next_state() == ES_IDLE);
+        answer();
+        CHECK(agent.tool_select_tracker.next_state() == ES_IDLE);
+        CHECK(reports.load() == reported);
+    }
+    SECTION("The answer can come after the agent is gone")
+    {
+        {
+            CommandAgent agent(printer, "");
+            CHECK(agent.send_message("printer", request.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+            REQUIRE(printer.wait_for_http_requests(1));
+        }
+        // Without the guard the callback would use the destroyed agent; an address sanitizer build reports it
+        answer();
+    }
+}
+
+namespace {
+// Follows the printed file's thumbnail as the status stream does, from status updates the test gives
+class ThumbnailAgent : public MoonrakerPrinterAgent
+{
+public:
+    explicit ThumbnailAgent(const FakePrinter& printer) : MoonrakerPrinterAgent(""), m_base_url(printer.base_url()) {}
+
+    void report(const std::string& filename, const std::string& state)
+    {
+        update_status_cache({{"print_stats", {{"filename", filename}, {"state", state}}}});
+        follow_job_thumbnail(m_base_url, "");
+    }
+
+    // The thumbnail the status report carries once the printer was asked for the file's metadata `reads` times
+    std::string thumbnail(FakePrinter& printer, int reads)
+    {
+        for (int i = 0; i < 400; ++i) {
+            follow_job_thumbnail(m_base_url, "");
+            if (const std::string url = reported_thumbnail(); printer.metadata_requests() >= reads && !url.empty())
+                return url;
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return {};
+    }
+
+    std::string reported_thumbnail() const
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        return build_print_payload_locked()["print"]["thumbnail_url"].get<std::string>();
+    }
+
+private:
+    std::string m_base_url;
+};
+} // namespace
+
+TEST_CASE("The printed file's thumbnail is read again for a new job, and forgotten with the printer", "[MoonrakerPrinterAgent][Status]")
+{
+    FakePrinter       printer(Behavior::AnswersPings);
+    ThumbnailAgent    agent(printer);
+    const std::string expected = printer.base_url() + "/server/files/gcodes/.thumbs/part.png";
+
+    agent.report("part.gcode", "printing");
+    CHECK(agent.thumbnail(printer, 1) == expected);
+    // The same job, paused and resumed, keeps its thumbnail
+    agent.report("part.gcode", "paused");
+    agent.report("part.gcode", "printing");
+    CHECK(agent.thumbnail(printer, 1) == expected);
+    CHECK(printer.metadata_requests() == 1);
+
+    // The file sliced again and printed under the same name is a new job
+    agent.report("part.gcode", "complete");
+    agent.report("part.gcode", "printing");
+    CHECK(agent.thumbnail(printer, 2) == expected);
+    CHECK(printer.metadata_requests() == 2);
+
+    // Another printer that prints a file of the same name does not show this one's thumbnail
+    agent.disconnect_printer();
+    CHECK(agent.reported_thumbnail().empty());
 }

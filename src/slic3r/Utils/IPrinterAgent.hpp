@@ -126,8 +126,8 @@ struct CameraOrientation {
 
 // One of a printer's cameras, as an agent with several lists them
 struct CameraInfo {
-    std::string       name; // shown in the camera picker
-    std::string       uid;  // stable across connections, to remember the user's choice; the name when the printer gives none
+    std::string       name; // shown in the camera picker; empty for the picker to number it
+    std::string       uid;  // stable across connections, to remember the user's choice, and never shown
     CameraStreamMode  mode = CameraStreamMode::none;
     std::string       url;
     CameraOrientation orientation;

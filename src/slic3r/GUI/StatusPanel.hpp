@@ -26,6 +26,8 @@
 #include <nlohmann/json.hpp>
 #include <boost/date_time/posix_time/ptime.hpp>
 #include <map>
+#include <wx/string.h>
+#include "slic3r/Utils/IPrinterAgent.hpp"
 #include "libslic3r/calib.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include <optional>
@@ -81,6 +83,9 @@ namespace GUI {
 class MessageDialog;
 class wgtDeviceNozzleRack;
 class wgtDeviceRackFilament;
+
+// The names of a printer's cameras as the camera picker lists them, in the order given
+std::vector<wxString> camera_labels(const std::vector<CameraInfo>& cameras);
 
 enum CameraRecordingStatus {
     RECORDING_NONE,

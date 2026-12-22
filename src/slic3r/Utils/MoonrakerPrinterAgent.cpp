@@ -295,6 +295,10 @@ MoonrakerPrinterAgent::MoonrakerPrinterAgent(std::string log_dir) : m_cloud_agen
 MoonrakerPrinterAgent::~MoonrakerPrinterAgent()
 {
     {
+        std::lock_guard<std::mutex> lock(callback_guard->mutex);
+        callback_guard->alive = false;
+    }
+    {
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
         device_info = MoonrakerDeviceInfo{};
         ++connect_generation;
@@ -348,8 +352,12 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         api_key  = device_info.api_key;
     }
 
+    wait_for_running_callback();
+    tool_select_tracker.reset();
+
     // Stop existing status stream and clear state
     stop_status_stream();
+    clear_job_thumbnail();
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         status_cache = nlohmann::json::object();
@@ -389,6 +397,8 @@ int MoonrakerPrinterAgent::disconnect_printer()
         device_info = MoonrakerDeviceInfo{};
         ++connect_generation;  // Invalidate any in-flight connection
     }
+    wait_for_running_callback();
+    tool_select_tracker.reset();
     {
         std::lock_guard<std::mutex> lock(camera_mutex);
         cameras.clear();
@@ -396,7 +406,13 @@ int MoonrakerPrinterAgent::disconnect_printer()
     }
 
     stop_status_stream();
+    clear_job_thumbnail();
     return BAMBU_NETWORK_SUCCESS;
+}
+
+void MoonrakerPrinterAgent::wait_for_running_callback() const
+{
+    std::lock_guard<std::mutex> lock(callback_guard->mutex);
 }
 
 bool MoonrakerPrinterAgent::start_discovery(bool start, bool sending)
@@ -1413,7 +1429,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
                 return BAMBU_NETWORK_ERR_INVALID_RESULT;
             }
             const int      toolhead = index.get<int>();
-            const uint64_t request  = tool_select_tracker.start(toolhead);
+            const uint64_t request  = tool_select_tracker.start();
             // Reported as switching before the G-code can end, so the Device tab sees the switch start and end
             dispatch_status(dev_id);
             send_gcode_async(
@@ -1483,6 +1499,7 @@ void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const A
     if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
         return;
 
+    device_info.model_code = saved->second.model_code;
     const auto& printer_type = saved->second.printer_type;
     device_info.model_id = printer_type;
     device_info.model_name = printer_type;
@@ -1587,6 +1604,14 @@ void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const st
     (void) dev_id;
     const std::string base_url = device_info.base_url;
     const std::string api_key  = device_info.api_key;
+    if (on_result) {
+        on_result = [this, guard = callback_guard, generation = connect_generation.load(), on_result = std::move(on_result)](bool success) {
+            std::lock_guard<std::mutex> lock(guard->mutex);
+            if (guard->alive && connect_generation.load() == generation) {
+                on_result(success);
+            }
+        };
+    }
     auto http = Http::post(join_url(base_url, "/printer/gcode/script"));
     if (!api_key.empty()) {
         http.header("X-Api-Key", api_key);
@@ -2401,7 +2426,26 @@ std::string MoonrakerPrinterAgent::thumbnail_url(const nlohmann::json& metadata,
 
 void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, const std::string& api_key)
 {
-    const auto now = std::chrono::steady_clock::now();
+    const auto  now = std::chrono::steady_clock::now();
+    std::string filename;
+    std::string state;
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        if (status_cache.contains("print_stats") && status_cache["print_stats"].is_object()) {
+            const auto& stats = status_cache["print_stats"];
+            if (stats.contains("filename") && stats["filename"].is_string()) {
+                filename = stats["filename"].get<std::string>();
+            }
+            if (stats.contains("state") && stats["state"].is_string()) {
+                state = stats["state"].get<std::string>();
+            }
+        }
+    }
+    // A new job can print a file sliced again under the same name, so its thumbnail is read again
+    if (state == "printing" && job_thumbnail_state != "printing" && job_thumbnail_state != "paused") {
+        job_thumbnail_new_job = true;
+    }
+    job_thumbnail_state = state;
     if (job_thumbnail_task.valid()) {
         if (job_thumbnail_task.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             return;
@@ -2414,13 +2458,10 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
             job_thumbnail_retry  = now + std::chrono::seconds(30);
         }
     }
-    std::string filename;
-    {
-        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("filename") &&
-            status_cache["print_stats"]["filename"].is_string()) {
-            filename = status_cache["print_stats"]["filename"].get<std::string>();
-        }
+    if (job_thumbnail_new_job) {
+        job_thumbnail_new_job = false;
+        job_thumbnail_file.clear();
+        job_thumbnail_failed.clear();
     }
     if (filename == job_thumbnail_file || (filename == job_thumbnail_failed && now < job_thumbnail_retry)) {
         return;
@@ -2434,6 +2475,18 @@ void MoonrakerPrinterAgent::follow_job_thumbnail(const std::string& base_url, co
     }
     job_thumbnail_pending = filename;
     job_thumbnail_task    = std::async(std::launch::async, [this, base_url, filename] { return fetch_job_thumbnail(base_url, filename); });
+}
+
+void MoonrakerPrinterAgent::clear_job_thumbnail()
+{
+    job_thumbnail_task = {}; // the stream waited for it as it stopped
+    job_thumbnail_pending.clear();
+    job_thumbnail_state.clear();
+    job_thumbnail_new_job = false;
+    job_thumbnail_file.clear();
+    job_thumbnail_failed.clear();
+    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    job_thumbnail_url.clear();
 }
 
 bool MoonrakerPrinterAgent::fetch_job_thumbnail(const std::string& base_url, const std::string& filename)
@@ -2526,12 +2579,11 @@ int MoonrakerPrinterAgent::speed_level_for_factor(double speed_factor)
     return best;
 }
 
-uint64_t MoonrakerToolSelectTracker::start(int target)
+uint64_t MoonrakerToolSelectTracker::start()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_running = true;
     m_failed  = false;
-    m_target  = target;
     return ++m_latest;
 }
 
@@ -2558,10 +2610,12 @@ DevExtderSwitchState MoonrakerToolSelectTracker::next_state()
     return ES_IDLE;
 }
 
-int MoonrakerToolSelectTracker::target() const
+void MoonrakerToolSelectTracker::reset()
 {
     std::lock_guard<std::mutex> lock(m_mutex);
-    return m_target;
+    m_running = false;
+    m_failed  = false;
+    ++m_latest;
 }
 
 std::vector<std::pair<int, const nlohmann::json*>> MoonrakerPrinterAgent::collect_extruder_status(const nlohmann::json& status)
@@ -2768,11 +2822,9 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         status_cache["virtual_sdcard"].contains("progress") && status_cache["virtual_sdcard"]["progress"].is_number()) {
         const double elapsed  = status_cache["print_stats"]["print_duration"].get<double>();
         const double progress = status_cache["virtual_sdcard"]["progress"].get<double>();
-        if (progress > 0.0 && progress < 1.0 && elapsed > 0.0) {
-            payload["print"]["mc_remaining_time"] = std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0));
-        } else if (progress >= 1.0) {
-            payload["print"]["mc_remaining_time"] = 0;
-        }
+        // Not yet known is sent as 0 too, so a new job does not show the time left of the one before while it heats up
+        payload["print"]["mc_remaining_time"] =
+            progress > 0.0 && progress < 1.0 && elapsed > 0.0 ? std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0)) : 0;
     }
 
     // Layers as the slicer's SET_PRINT_STATS_INFO reports them; without a total the Device tab hides the layer count
@@ -3176,15 +3228,6 @@ std::vector<CameraInfo> MoonrakerPrinterAgent::fetch_cameras(const std::string& 
     return parse_webcams(json.contains("result") ? json["result"] : json, base_url);
 }
 
-MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::pick_webcam(const nlohmann::json& webcams, const std::string& base_url)
-{
-    const std::vector<CameraInfo> found = parse_webcams(webcams, base_url);
-    if (found.empty()) {
-        return {};
-    }
-    return {found.front().mode, found.front().url, found.front().orientation};
-}
-
 std::vector<CameraInfo> MoonrakerPrinterAgent::parse_webcams(const nlohmann::json& webcams, const std::string& base_url)
 {
     std::vector<CameraInfo> found;
@@ -3257,12 +3300,9 @@ std::vector<CameraInfo> MoonrakerPrinterAgent::parse_webcams(const nlohmann::jso
             continue;
         }
         info.name = boost::algorithm::trim_copy(text(cam, "name"));
-        if (info.name.empty()) {
-            info.name = "Camera " + std::to_string(found.size() + 1);
-        }
-        info.uid = boost::algorithm::trim_copy(text(cam, "uid"));
+        info.uid  = boost::algorithm::trim_copy(text(cam, "uid"));
         if (info.uid.empty()) {
-            info.uid = info.name;
+            info.uid = info.name.empty() ? "webcam-" + std::to_string(found.size() + 1) : info.name;
         }
         found.push_back(std::move(info));
     }
