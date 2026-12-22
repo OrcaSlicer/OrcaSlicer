@@ -2670,7 +2670,9 @@ TEST_CASE("a file of a cloud printer is read on one channel and resumed where it
         file.stop_after = 400 * 1024;
         printer->serve(target, file);
         const auto change = [&](std::uint64_t offset, std::string bytes) {
-            printer->serve(target, {make_gcode(1000000), "\"2\""});
+            // An empty chunk only asks whether to go on, and can come before the first bytes.
+            if (!bytes.empty())
+                printer->serve(target, {make_gcode(1000000), "\"2\""});
             return keep(offset, std::move(bytes));
         };
         CHECK(Probe::read_cloud_file(connection, target, change) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);
