@@ -3209,10 +3209,10 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
         item = 0;
 
     // A toolhead that flushes when it changes between its own filaments orders the filaments it prints, and so does
-    // a rack printer's toolhead, which swaps hotends. Only when every used filament has a nozzle, as the reorder
-    // drops a filament without one from its layer.
-    const bool rack_printer       = print_config->handle_hotend_as_extruder.value && m_print->topology()->has_nozzle_rack();
-    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || rack_printer) &&
+    // a toolhead that swaps hotends from a rack: a hotend swap flushes from the filament the incoming hotend holds,
+    // so the order goes hotend by hotend. Only when every used filament has a nozzle, as the reorder drops a
+    // filament without one from its layer.
+    const bool orders_by_toolhead = !dynamic_reorder && (m_print->flushes_per_toolhead() || m_print->topology()->has_nozzle_rack()) &&
                                     std::all_of(used_filaments.begin(), used_filaments.end(), [&grouping_result](unsigned int filament) {
                                         return grouping_result.get_nozzle_for_filament(int(filament), -1).has_value();
                                     });
@@ -3220,10 +3220,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     // The dynamic branch produced filament_sequences itself (per-layer selector plan); only the static
     // path needs the extruder-map flush reorder here.
     if (orders_by_toolhead) {
-        // Rack printers, as ToolOrdering::execute_filament_ordering() of Bambu Studio 2.9.2: on a layer the nozzles of an
-        // extruder start with the one that printed last, and the others follow in ascending order.
-        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq,
-                                                    &filament_sequences, {}, print_config->handle_hotend_as_extruder.value);
+        reorder_filaments_for_multi_nozzle_extruder(filament_lists, grouping_result, layer_filaments, nozzle_flush_mtx, get_custom_seq, &filament_sequences);
     } else if (!dynamic_reorder) {
         reorder_filaments_for_minimum_flush_volume(
             filament_lists,

@@ -26,7 +26,6 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 #include <algorithm>
-#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstddef>
@@ -42,7 +41,6 @@
 #include <math.h>
 #include <sstream>
 #include <string>
-#include <tuple>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -1523,144 +1521,6 @@ TEST_CASE("An object's small support perimeter settings set the speed of its sup
         CHECK_THAT(feed_rate, Catch::Matchers::WithinAbs(7. * 60., 0.01));
 }
 
-namespace {
-// A 10 mm plate on a 2 mm pillar: the first layer of the plate (ending at 1.2 mm) prints its walls and its
-// bottom in mid air.
-TriangleMesh make_plate_on_pillar()
-{
-    TriangleMesh mesh = make_cube(2., 2., 1.);
-    TriangleMesh plate = make_cube(10., 10., 0.6);
-    plate.translate(-4.f, -4.f, 1.f);
-    mesh.merge(plate);
-    return mesh;
-}
-} // namespace
-
-TEST_CASE("A hotend rack printer retracts 95 % of the retraction along the wipe and the rest after it", "[GCode][Rack]")
-{
-    const bool rack_printer = GENERATE(false, true);
-    CAPTURE(rack_printer);
-    constexpr double retraction_length = 0.8;
-    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({
-        { "layer_height", "0.2" },
-        { "initial_layer_print_height", "0.2" },
-        { "wall_loops", "2" },
-        { "top_shell_layers", "0" },
-        { "bottom_shell_layers", "0" },
-        { "sparse_infill_density", "0%" },
-        { "retraction_length", "0.8" },
-        { "retraction_speed", "30" },
-        { "outer_wall_speed", "200" },
-        { "inner_wall_speed", "200" },
-        { "role_based_wipe_speed", "1" },
-        { "filament_max_volumetric_speed", "100" },
-        { "slow_down_for_layer_cooling", "0" },
-        { "retract_before_wipe", "0%" },
-        { "retract_when_changing_layer", "1" },
-        { "wipe", "1" },
-        { "wipe_distance", "2" },
-        { "z_hop", "0" },
-        { "machine_start_gcode", "" },
-        { "machine_end_gcode", "" },
-        { "handle_hotend_as_extruder", rack_printer ? "1" : "0" },
-    });
-    const std::string output = Test::slice({ make_cube(20., 20., 1.) }, config);
-
-    const std::string wipe_start = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Start, false);
-    const std::string wipe_end   = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_End, false);
-    bool   in_wipe = false;
-    bool   after_wipe = false;
-    double during = 0.;
-    double before = 0.;
-    double after = 0.;
-    std::vector<std::array<double, 3>> wipes;
-    GCodeReader parser;
-    parser.apply_config(config);
-    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        if (line.comment() == wipe_start) {
-            in_wipe = true;
-        } else if (line.comment() == wipe_end) {
-            in_wipe = false;
-            after_wipe = true;
-        } else if (line.retracting(self)) {
-            (in_wipe ? during : after_wipe ? after : before) -= line.dist_E(self);
-        } else if (line.extruding(self) && line.dist_XY(self) > EPSILON) {
-            if (after_wipe)
-                wipes.push_back({ before, during, after });
-            in_wipe = after_wipe = false;
-            before = during = after = 0.;
-        }
-    });
-
-    REQUIRE(!wipes.empty());
-    for (const std::array<double, 3> &wipe : wipes) {
-        CHECK_THAT(wipe[0] + wipe[1] + wipe[2], Catch::Matchers::WithinAbs(retraction_length, 0.0001));
-        if (rack_printer) {
-            CHECK_THAT(wipe[0], Catch::Matchers::WithinAbs(0., 0.0001));
-            CHECK_THAT(wipe[1], Catch::Matchers::WithinAbs(0.95 * retraction_length, 0.0001));
-        }
-    }
-    if (!rack_printer) {
-        // A 2 mm wipe at the 200 mm/s wall speed is too short for the whole retraction at 30 mm/s: the rest goes first.
-        const bool some_before = std::any_of(wipes.begin(), wipes.end(), [](const std::array<double, 3> &wipe) { return wipe[0] > 0.0001; });
-        CHECK(some_before);
-    }
-}
-
-TEST_CASE("A hotend rack printer prints bridges at the default acceleration and overhang walls at the outer wall acceleration", "[GCode][Rack]")
-{
-    // Rack printer profiles turn the bridge acceleration off, as Bambu Studio has none. A rack printer that sets one uses it.
-    bool        rack_printer = false;
-    std::string bridge_acceleration;
-    std::tie(rack_printer, bridge_acceleration) =
-        GENERATE(table<bool, std::string>({ { false, "50%" }, { true, "0" }, { true, "50%" } }));
-    CAPTURE(rack_printer, bridge_acceleration);
-    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({
-        { "layer_height", "0.2" },
-        { "initial_layer_print_height", "0.2" },
-        { "wall_loops", "2" },
-        { "detect_overhang_wall", "1" },
-        { "sparse_infill_density", "20%" },
-        { "default_acceleration", "5000" },
-        { "outer_wall_acceleration", "3000" },
-        { "inner_wall_acceleration", "4000" },
-        { "bridge_acceleration", bridge_acceleration },
-        { "initial_layer_acceleration", "500" },
-        { "machine_max_acceleration_extruding", "20000,20000" },
-        { "machine_max_acceleration_travel", "20000,20000" },
-        { "wipe", "0" },
-        { "machine_start_gcode", "" },
-        { "machine_end_gcode", "" },
-        { "handle_hotend_as_extruder", rack_printer ? "1" : "0" },
-    });
-    const std::string output = Test::slice({ make_plate_on_pillar() }, config);
-
-    const std::string &role_tag = GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
-    ExtrusionRole role = erNone;
-    double acceleration = 0.;
-    std::map<ExtrusionRole, std::set<int>> accelerations;
-    GCodeReader parser;
-    parser.apply_config(config);
-    parser.parse_buffer(output, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
-        if (line.comment().find(role_tag) == 0)
-            role = ExtrusionEntity::string_to_role(line.comment().substr(role_tag.size()));
-        float value = 0.f;
-        if (line.cmd_is("M204") && line.has_value('S', value))
-            acceleration = value;
-        if (line.extruding(self) && line.dist_XY(self) > EPSILON)
-            accelerations[role].insert(int(acceleration));
-    });
-
-    REQUIRE(accelerations.count(erBridgeInfill) == 1);
-    REQUIRE(accelerations.count(erOverhangPerimeter) == 1);
-    // Half the outer wall acceleration for every bridging role, or with none, Bambu Studio's rule on a rack printer.
-    const bool studio_rule = bridge_acceleration == "0";
-    CHECK(accelerations[erBridgeInfill] == std::set<int>{ studio_rule ? 5000 : 1500 });
-    CHECK(accelerations[erOverhangPerimeter] == std::set<int>{ studio_rule ? 3000 : 1500 });
-}
-
 TEST_CASE("A hotend rack printer flushes only a hotend that held another filament", "[GCode][Rack]")
 {
     // Two hotends give each filament one of its own, so a swap finds its filament already loaded. One hotend is
@@ -1698,18 +1558,17 @@ TEST_CASE("A hotend rack printer flushes only a hotend that held another filamen
     }
 }
 
-TEST_CASE("A hotend rack printer orders a layer's hotends like Bambu Studio", "[GCode][Rack]")
+TEST_CASE("A hotend rack printer prints a layer hotend by hotend", "[GCode][Rack]")
 {
-    // Four filaments on four hotends. The flush volumes are lowest from each filament to the one before it, so
-    // ordering by the least flush would go down. Bambu Studio starts a layer with the hotend that printed last and
-    // takes the others in ascending order.
+    // Four filaments on two hotends. The flush volumes are lowest between filaments of different hotends, so
+    // ordering a layer by the least flush alone goes back to a hotend it already put back on the rack.
     DynamicPrintConfig config = Test::multifilament_config(4, {
         { "enable_prime_tower", 0 },
-        { "extruder_max_nozzle_count", "4" },
-        { "flush_volumes_matrix", "0,500,500,10, 10,0,500,500, 500,10,0,500, 500,500,10,0" },
+        { "extruder_max_nozzle_count", "2" },
+        { "flush_volumes_matrix", "0,10,500,10, 10,0,10,500, 500,10,0,10, 10,500,10,0" },
         { "flush_multiplier", "1" },
         { "layer_change_gcode", "; LAYER\n" },
-        { "change_filament_gcode", "; SWAP [next_nozzle_id]\nT[next_filament_id]\n" },
+        { "change_filament_gcode", "; SWAP [next_nozzle_id] [next_filament_id]\nT[next_filament_id]\n" },
         { "machine_start_gcode", "T[initial_no_support_extruder]\n" },
     });
     config.set_key_value("handle_hotend_as_extruder", new ConfigOptionBool(true));
@@ -1721,7 +1580,7 @@ TEST_CASE("A hotend rack printer orders a layer's hotends like Bambu Studio", "[
     Test::init_print({Test::cube(10), Test::cube(10), Test::cube(10), Test::cube(10)}, print, model, config, &overrides);
     std::istringstream gcode(Test::gcode(print));
 
-    // The hotends each layer swaps to, in order.
+    // The hotend of each filament change, per layer.
     std::vector<std::vector<int>> layers;
     for (std::string line; std::getline(gcode, line);) {
         if (line == "; LAYER")
@@ -1732,12 +1591,12 @@ TEST_CASE("A hotend rack printer orders a layer's hotends like Bambu Studio", "[
     REQUIRE(layers.size() > 4);
     // The first layer's order is decided before this, for adhesion.
     for (size_t layer = 1; layer < layers.size(); ++layer) {
-        CAPTURE(layer, layers[layer - 1], layers[layer]);
-        // The hotend that printed last goes on without a swap, and the other three follow in ascending order.
-        REQUIRE(layers[layer - 1].size() > 0);
-        const int last = layers[layer - 1].back();
-        REQUIRE(layers[layer].size() == 3);
-        CHECK(std::find(layers[layer].begin(), layers[layer].end(), last) == layers[layer].end());
-        CHECK(std::is_sorted(layers[layer].begin(), layers[layer].end()));
+        CAPTURE(layer, layers[layer]);
+        // Each hotend is picked up once a layer: once the toolhead leaves a hotend, it doesn't come back to it.
+        std::vector<int> hotends = layers[layer];
+        hotends.erase(std::unique(hotends.begin(), hotends.end()), hotends.end());
+        std::vector<int> distinct = hotends;
+        std::sort(distinct.begin(), distinct.end());
+        CHECK(std::adjacent_find(distinct.begin(), distinct.end()) == distinct.end());
     }
 }
