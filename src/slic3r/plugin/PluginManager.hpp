@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <boost/log/trivial.hpp>
 #include <chrono>
+#include <cstdint>
 #include <condition_variable>
 #include <functional>
 #include <libslic3r/Config.hpp>
@@ -206,6 +207,11 @@ public:
         PluginCapabilityType type     = PluginCapabilityType::Unknown, // Unknown => all types
         bool only_enabled             = true) const;
     std::shared_ptr<PluginCapabilityInterface> get_plugin_capability(const PluginCapabilityId& id, bool only_enabled = true) const;
+    // Resolves the capability only when it is still the exact materialized instance with `instance_id`.
+    // Used by retained calibration handles so a same-named reload is never substituted.
+    std::shared_ptr<PluginCapabilityInterface> get_plugin_capability_instance(const PluginCapabilityId& id,
+                                                                              std::uint64_t               instance_id,
+                                                                              bool                        only_enabled = true) const;
 
     // Try to resolve from just capability name and type from presets.
     std::shared_ptr<PluginCapabilityInterface> get_plugin_capability(const std::string& capability_name,
@@ -235,6 +241,40 @@ public:
     bool mutate_plugin_permissions(const std::string& plugin_key, const PluginPermissionMutation& mutation,
                                    PluginPermissions* applied = nullptr);
 
+    // One active plugin calibration preparation. It holds the capability lease and is reserved
+    // under m_mutex so unload/disable cannot remove the capability while its worker can still call
+    // into Plater.
+    struct CalibrationAdmission
+    {
+        std::shared_ptr<PluginCapabilityInterface> capability;
+        std::string                                plugin_key;
+        std::string                                capability_name;
+        std::uint64_t                              instance_id{0};
+        std::shared_ptr<std::atomic<bool>>         cancel_token;
+    };
+    // `expected_instance_id` 0 accepts any instance (historical callers); a non-zero value admits
+    // only that exact materialized capability, under the same lock as the admission.
+    std::optional<CalibrationAdmission> begin_calibration_admission(const std::string& plugin_key,
+                                                                    const std::string& capability_name,
+                                                                    std::shared_ptr<std::atomic<bool>> cancel_token,
+                                                                    std::uint64_t expected_instance_id = 0);
+    void end_calibration_admission(const CalibrationAdmission& admission);
+
+    // A short-lived lease for one metadata/preparation hook call. It is acquired under the manager
+    // lock with an exact capability instance check, refuses ordinary unload/disable while held, and
+    // keeps the capability alive; callers must not invoke Python while the manager lock is held.
+    struct CapabilityHookLease
+    {
+        std::shared_ptr<PluginCapabilityInterface> capability;
+        std::string                                plugin_key;
+        std::string                                capability_name;
+        PluginCapabilityType                       type{PluginCapabilityType::Unknown};
+        std::uint64_t                              instance_id{0};
+        std::uint64_t                              lease_id{0};
+    };
+    std::optional<CapabilityHookLease> begin_capability_hook(const PluginCapabilityId& id, std::uint64_t expected_instance_id);
+    void end_capability_hook(const CapabilityHookLease& lease);
+
     void load_plugin(const std::string& plugin_key, bool skip_deps = false, std::vector<std::string> capabilities_to_enable = {});
     bool unload_plugin(const std::string& plugin_key);
     void unload_all_plugins();
@@ -258,7 +298,7 @@ public:
     // state, because approving it saves the grant that lets the retry load succeed.
     bool is_plugin_load_failed(const std::string& plugin_key) const;
 
-    void set_capability_enabled(const PluginCapabilityId& id, bool enabled);
+    bool set_capability_enabled(const PluginCapabilityId& id, bool enabled);
 
     // Sets the cloud user whose _subscribed/{user_id} directory is scanned and installed into.
     void set_cloud_user(const std::string& user_id);
@@ -348,10 +388,11 @@ private:
     // not). Unloading runs outside m_mutex (Python teardown and lifecycle callbacks can re-enter the
     // manager), so the snapshot-unload cycle retries until a pass finds nothing left to unload; the
     // final check and the erase itself run in one critical section so a concurrent load cannot make a
-    // live entry reach vector compaction and move-assignment. after_erase_locked, if given, runs right
-    // after the erase while m_mutex is still held.
-    void unload_and_erase_if(const std::function<bool(const Plugin&)>& should_remove,
-                              const std::function<void()>& after_erase_locked = {});
+    // live entry reach vector compaction and move-assignment. A refused unload (an active calibration)
+    // is reported in the returned set and left in place, while the other matching entries continue.
+    // after_erase_locked, if given, runs right after the erase while m_mutex is still held.
+    std::unordered_set<std::string> unload_and_erase_if(const std::function<bool(const Plugin&)>& should_remove,
+                                                        const std::function<void()>& after_erase_locked = {});
 
     bool cancel_plugin_load_locked(const std::string& plugin_key);
     bool is_plugin_load_cancelled_locked(const std::string& plugin_key) const;
@@ -376,6 +417,16 @@ private:
     void mark_plugin_install_state_disabled(const std::string& plugin_key);
     // Revoke permissions after a package replacement so the new package must request them again.
     void revoke_plugin_permissions(const std::string& plugin_key);
+
+    struct CapabilityHookRecord
+    {
+        std::string          plugin_key;
+        std::string          capability_name;
+        PluginCapabilityType type{PluginCapabilityType::Unknown};
+        std::uint64_t        instance_id{0};
+    };
+    bool has_capability_hook_locked(const std::string& plugin_key) const;
+    bool has_capability_hook_locked(const PluginCapabilityId& id) const;
 
     // Keep the cloud install directory in step with the signed-in agent, as every cloud install
     // must land in _subscribed/<user_id>/.
@@ -470,6 +521,9 @@ private:
 
     std::string m_cloud_user_id;
     std::atomic<bool> m_shutting_down{false};
+    std::optional<CalibrationAdmission> m_calibration_admission; // guarded by m_mutex
+    std::map<std::uint64_t, CapabilityHookRecord> m_capability_hooks; // guarded by m_mutex
+    std::uint64_t                                m_next_capability_hook_id{1};
 };
 
 // ── Async Script execution ──────────────────────────────────────────────────────────────────

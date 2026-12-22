@@ -410,6 +410,9 @@ src/slic3r/GUI/MixedFilamentDialog.cpp
 src/slic3r/GUI/ModelMall.cpp
 src/slic3r/GUI/OAuthDialog.cpp
 src/slic3r/GUI/PluginPickerDialog.cpp
+src/slic3r/GUI/CalibrationPluginDialog.cpp
+src/slic3r/GUI/PluginCalibrationBridge.cpp
+src/slic3r/GUI/PrinterCalibrationPluginWizard.cpp
 src/slic3r/GUI/PluginPermissionValidation.cpp
 src/slic3r/GUI/PluginsConfigDialog.cpp
 src/slic3r/GUI/PluginsDialog.cpp
@@ -440,6 +443,8 @@ src/slic3r/plugin/PluginHooks.cpp
 src/slic3r/plugin/PluginLoader.cpp
 src/slic3r/plugin/PluginManager.cpp
 src/slic3r/plugin/PythonPluginBridge.cpp
+src/slic3r/plugin/pluginTypes/calibration/CalibrationPluginCapability.cpp
+src/slic3r/plugin/pluginTypes/calibration/CalibrationPluginParameters.cpp
 src/libslic3r/CAD/SketchEngine.cpp
 src/libslic3r/CAD/GeometryEngine.cpp
 src/libslic3r/CAD/SheetMetal.cpp

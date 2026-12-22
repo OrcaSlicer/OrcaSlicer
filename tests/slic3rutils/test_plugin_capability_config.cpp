@@ -346,6 +346,24 @@ TEST_CASE("get_default_config supplies the value Restore defaults writes back", 
         REQUIRE(iface);
         CHECK(iface->get_default_config() == json::object());
     }
+
+    SECTION("legacy conversion keeps non-string keys, bytes and unsupported values permissive")
+    {
+        // Existing plugin APIs use the legacy permissive conversion: integer mapping keys are
+        // stringified, bytes become strings, and unsupported values fall back to str().
+        py::object cap = make_capability("PermissiveDefaultsCap",
+                                         "    def get_name(self): return 'cap_a'\n"
+                                         "    def get_default_config(self):\n"
+                                         "        class Marker:\n"
+                                         "            def __str__(self): return 'marker'\n"
+                                         "        return {'tools': {0: 'PLA'}, 'raw': b'bytes', 'unsupported': Marker()}\n",
+                                         "plugin_a", "cap_a");
+
+        auto iface = as_interface(cap);
+        REQUIRE(iface);
+        CHECK(iface->get_default_config() ==
+              json{{"tools", {{"0", "PLA"}}}, {"raw", "bytes"}, {"unsupported", "marker"}});
+    }
 }
 
 TEST_CASE("Restoring defaults overwrites only the target capability", "[PluginConfig][Python]")

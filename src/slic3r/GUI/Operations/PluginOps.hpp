@@ -126,9 +126,9 @@ struct PluginEnabled
 // Refuses: no_such_plugin; for the plugin: not_unloaded, plugin_loading (Busy), unauthorized_plugin (a cloud plugin
 //          not authorized for install and not installed), not_installable (a cloud plugin no longer available, not
 //          installed), download_failed (its error recorded on the plugin, as the window records it), plugin_error (the
-//          package downloaded has an error), manifest_not_found; for a capability: plugin_not_enabled (a plugin not
-//          loaded shows no capabilities), no_such_capability (with the plugin's), ambiguous_capability (a name two of
-//          its capabilities have, with their types).
+//          package downloaded has an error), manifest_not_found; for a capability: capability_not_changed,
+//          plugin_not_enabled (a plugin not loaded shows no capabilities), no_such_capability (with the plugin's),
+//          ambiguous_capability (a name two of its capabilities have, with their types).
 Outcome<PluginEnabled> set_plugin_enabled(const SetPluginEnabledArgs& args);
 
 // Downloads and installs the cloud plugin's package of `version`; on failure records the error on the plugin, as the

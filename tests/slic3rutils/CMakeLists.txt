@@ -2,6 +2,7 @@ get_filename_component(_TEST_NAME ${CMAKE_CURRENT_LIST_DIR} NAME)
 add_executable(${_TEST_NAME}_tests
     ${_TEST_NAME}_tests_main.cpp
     mcp_test_utils.hpp
+    calibration_plugin_test_utils.hpp
     test_bambu_filament_ids.cpp
     test_bbl_cert_dir.cpp
     test_bed_exclusion_fields.cpp
@@ -55,6 +56,7 @@ add_executable(${_TEST_NAME}_tests
     test_command_catalog.cpp
     test_option_state_registry.cpp
     test_calibration_registry.cpp
+    test_calibration_plugin_capability.cpp
     test_plugin_host_api.cpp
     # Exercise seam enums and predicates through the embedded Python host API.
     test_precise_seam_plugin.cpp

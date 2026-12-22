@@ -196,6 +196,11 @@ const std::map<std::string, ParameterClass>& classes_by_path()
         {"script_describe_api.name", source({"script_list_api"})},
         {"script_run.args", kFree},
         {"replay_run.vars", kFree},
+        // Plugin calibrations: the entry id and provider are the rows calibration_plugin_list
+        // returns, and its defaults are the field set plugin parameters are overlaid on.
+        {"calibration_plugin_prepare.id", source({"calibration_plugin_list"})},
+        {"calibration_plugin_prepare.provider", source({"calibration_plugin_list"})},
+        {"calibration_plugin_prepare.parameters", source({"calibration_plugin_list"})},
         // Settings and preferences: the keys a tool takes are those its reader lists.
         {"settings_get.keys", source({"settings_list"})},
         {"settings_set.values", source({"settings_list"})},

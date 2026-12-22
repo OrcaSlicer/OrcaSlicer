@@ -16,16 +16,22 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include "calibration_plugin_test_utils.hpp"
 #include "mcp_test_utils.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
+#include "slic3r/GUI/Mcp/AutomationRuntime.hpp"
+#include "slic3r/GUI/Mcp/AutomationRuntimePtr.hpp"
 #include "slic3r/GUI/Mcp/McpArguments.hpp"
 #include "slic3r/GUI/Mcp/McpEndpoint.hpp"
 #include "slic3r/GUI/Mcp/McpTools.hpp"
 #include "slic3r/GUI/Mcp/PythonScriptsDialog.hpp"
 #include "slic3r/GUI/NativeCommands.hpp"
 #include "slic3r/GUI/Operations/PreferenceOps.hpp"
+#include "slic3r/GUI/PluginCalibrationBridge.hpp"
+#include "slic3r/plugin/PythonInterpreter.hpp"
 
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
@@ -1828,4 +1834,268 @@ TEST_CASE("filament_sync_ams takes the sync dialog's choice, map or overwrite, a
     CHECK_THAT(argument_error(*sync, other), Catch::Matchers::ContainsSubstring("mode"));
     // Its Speed Dial action's call, with no arguments, is the person's form, which opens the sync dialog.
     CHECK(Mcp::person_form(*sync, json::object()));
+}
+
+namespace {
+
+// A command context with an automation runtime and a programmable UI gate. The plugin calibration
+// prepare handler checks the app before starting its run; skip_first_ui lets a unit test reach the
+// bridge without a main window, while keeping the run's own UI marshalling executed.
+class PluginCalibrationContext final : public ToolContext
+{
+public:
+    json run_ui(const std::function<json()>& fn) override
+    {
+        if (skip_next_ui) {
+            skip_next_ui = false;
+            return json::object();
+        }
+        return fn();
+    }
+    json observe_ui(const std::function<json()>& fn) override { return run_ui(fn); }
+    const std::string& job_id() const override { return m_job; }
+    bool cancelled() const override { return m_cancelled; }
+    AutomationRuntime& runtime() override { return *m_runtime; }
+    ToolResult call_child(const std::string& /*tool*/, const json& /*args*/) override
+    {
+        return ToolResult::error("no child calls");
+    }
+    std::set<std::string> lineage() const override { return {}; }
+    void set_journal_args(json /*args*/) override {}
+    void begin_operation() override {}
+
+    bool skip_next_ui = false;
+    bool m_cancelled  = false;
+
+private:
+    AutomationRuntimePtr m_runtime = AutomationRuntimePtr(new AutomationRuntime());
+    std::string          m_job;
+};
+
+std::string prepare_failure(const NativeCommand& command, json args, ToolContext& ctx, json* details = nullptr)
+{
+    try {
+        command.run(args, ctx);
+    } catch (const ToolFailure& failure) {
+        if (details != nullptr)
+            *details = failure.details;
+        return failure.what();
+    }
+    return {};
+}
+
+// Skips the handler's initial main-window gate once, so the call reaches the preparation bridge
+// without a built GUI application; the run's own UI closure still executes.
+std::string prepare_skipping_gate(const NativeCommand& command, json args, PluginCalibrationContext& ctx, json* details = nullptr)
+{
+    ctx.skip_next_ui = true;
+    const std::string result = prepare_failure(command, args, ctx, details);
+    ctx.skip_next_ui = false;
+    return result;
+}
+
+} // namespace
+
+TEST_CASE("plugin calibration automation lists the registry entries with their flow defaults", "[Mcp]")
+{
+    using namespace Slic3r::TestCalibrationPlugins;
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + Slic3r::PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("mcp-plugin-calibration-list");
+    PluginManager& manager = PluginManager::instance();
+
+    const std::string plugin_key = "Mcp_Plugin_Calibration_List";
+    const ScopedPluginCalibrationEntries cleanup(plugin_key);
+    write_plugin_file(
+        data_dir_guard, plugin_key,
+        calibration_plugin_source("list_flow", "MCP & Flow", "params.mode = \"flow_ratio\"", "return \"\"", "pass"));
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_plugin_and_wait(manager, plugin_key, error));
+    INFO("load error: " << error);
+    CHECK(error.empty());
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+
+    const NativeCommand* list = NativeCommands::find("calibration_plugin_list");
+    REQUIRE(list != nullptr);
+    PluginCalibrationContext ctx;
+    const ToolResult result = list->run(json::object(), ctx);
+    REQUIRE_FALSE(result.is_error);
+
+    json expected = json::array();
+    for (const Slic3r::GUI::PluginCalibrationEntry& entry : Slic3r::GUI::list_plugin_calibrations())
+        expected.push_back({{"provider", entry.provider}, {"id", entry.id}, {"label", entry.label}, {"defaults", entry.defaults}});
+    CHECK(result.data.at("calibrations") == expected);
+
+    const std::string id = "plugin:" + plugin_key + "/list_flow";
+    const auto mine = std::find_if(result.data.at("calibrations").begin(), result.data.at("calibrations").end(),
+                                   [&id](const json& entry) { return entry.at("id") == id; });
+    REQUIRE(mine != result.data.at("calibrations").end());
+    CHECK(mine->at("provider") == plugin_key);
+    CHECK(mine->at("label") == "MCP & Flow");
+    CHECK(mine->at("defaults").at("mode") == "flow_ratio");
+    CHECK(mine->at("defaults").at("is_linear") == true);
+    CHECK(mine->at("defaults").at("pass") == 1);
+    CHECK(mine->at("defaults").at("pattern") == "archimedeanchords");
+
+    // Disabling and reconciling removes the entry from the same list the menu reads.
+    REQUIRE(manager.set_capability_enabled(
+        PluginCapabilityId{PluginCapabilityType::Calibration, "list_flow", plugin_key}, false));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+    const ToolResult disabled = list->run(json::object(), ctx);
+    REQUIRE_FALSE(disabled.is_error);
+    const json& disabled_items = disabled.data.at("calibrations");
+    CHECK(std::none_of(disabled_items.begin(), disabled_items.end(),
+                       [&id](const json& entry) { return entry.at("id") == id; }));
+
+    REQUIRE(manager.unload_plugin(plugin_key));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+}
+
+TEST_CASE("plugin calibration automation lists only project calibrations and refuses printer-only ids", "[Mcp]")
+{
+    using namespace Slic3r::TestCalibrationPlugins;
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + Slic3r::PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("mcp-plugin-calibration-printer-entry");
+    PluginManager& manager = PluginManager::instance();
+
+    const std::string plugin_key = "Mcp_Plugin_Calibration_Printer";
+    const ScopedPluginCalibrationEntries cleanup(plugin_key);
+    write_plugin_file(data_dir_guard, plugin_key,
+                      mixed_calibration_plugin_source("desktop_probe", "Desktop MCP", "printer_probe", "Printer MCP"));
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_plugin_and_wait(manager, plugin_key, error));
+    INFO("load error: " << error);
+    CHECK(error.empty());
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+
+    const std::string desktop_id = "plugin:" + plugin_key + "/desktop_probe";
+    const std::string printer_id = "plugin:" + plugin_key + "/printer_probe";
+    const NativeCommand* list = NativeCommands::find("calibration_plugin_list");
+    REQUIRE(list != nullptr);
+    PluginCalibrationContext ctx;
+    const ToolResult result = list->run(json::object(), ctx);
+    REQUIRE_FALSE(result.is_error);
+    REQUIRE(result.data.contains("calibrations"));
+    const json& items = result.data.at("calibrations");
+    const auto desktop_item = std::find_if(items.begin(), items.end(),
+                                           [&desktop_id](const json& item) { return item.at("id") == desktop_id; });
+    CHECK(desktop_item != items.end());
+    CHECK(std::none_of(items.begin(), items.end(),
+                       [&printer_id](const json& item) { return item.at("id") == printer_id; }));
+
+    const NativeCommand* prepare = NativeCommands::find("calibration_plugin_prepare");
+    REQUIRE(prepare != nullptr);
+    json printer_args{{"id", printer_id}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_skipping_gate(*prepare, printer_args, ctx),
+               Catch::Matchers::ContainsSubstring("not a plugin calibration"));
+
+    // With the project capability disabled, only the hosted printer entry remains; listing stays
+    // safe and still omits it.
+    REQUIRE(manager.set_capability_enabled(
+        PluginCapabilityId{PluginCapabilityType::Calibration, "desktop_probe", plugin_key}, false));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+    CHECK(Slic3r::GUI::calibration_registry().find(desktop_id) == nullptr);
+    CHECK(Slic3r::GUI::calibration_registry().find(printer_id) != nullptr);
+    const ToolResult printer_only = list->run(json::object(), ctx);
+    REQUIRE_FALSE(printer_only.is_error);
+    REQUIRE(printer_only.data.contains("calibrations"));
+    CHECK(std::none_of(printer_only.data.at("calibrations").begin(), printer_only.data.at("calibrations").end(),
+                       [&printer_id](const json& item) { return item.at("id") == printer_id; }));
+
+    REQUIRE(manager.set_capability_enabled(
+        PluginCapabilityId{PluginCapabilityType::Calibration, "desktop_probe", plugin_key}, true));
+    REQUIRE(manager.unload_plugin(plugin_key));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+}
+
+TEST_CASE("calibration_plugin_prepare validates the id and provider before it reads the app", "[Mcp]")
+{
+    const NativeCommand* prepare = NativeCommands::find("calibration_plugin_prepare");
+    REQUIRE(prepare != nullptr);
+    PluginCalibrationContext ctx;
+
+    json missing_provider{{"id", "probe_calibration"}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_failure(*prepare, missing_provider, ctx),
+               Catch::Matchers::ContainsSubstring("provider is required when id is not a full plugin calibration id"));
+
+    for (const char* bad_id : {"plugin:", "plugin:key", "plugin:/capability", "plugin:key/"}) {
+        INFO(bad_id);
+        json args{{"id", bad_id}, {"parameters", json::object()}};
+        CHECK_THAT(prepare_failure(*prepare, args, ctx),
+                   Catch::Matchers::ContainsSubstring("id is not a valid plugin calibration id"));
+    }
+
+    json mismatch{{"id", "plugin:key/capability"}, {"provider", "other"}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_failure(*prepare, mismatch, ctx),
+               Catch::Matchers::ContainsSubstring("provider does not match the provider in the calibration id"));
+
+    // A provider written with the plugin: prefix matches the id's provider; the call then reaches the
+    // registry lookup, which reports the unregistered entry.
+    json matching_prefix{{"id", "plugin:key/capability"}, {"provider", "plugin:key"}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_skipping_gate(*prepare, matching_prefix, ctx),
+               Catch::Matchers::ContainsSubstring("not registered"));
+
+    json short_form{{"id", "capability"}, {"provider", "key"}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_skipping_gate(*prepare, short_form, ctx),
+               Catch::Matchers::ContainsSubstring("not registered"));
+}
+
+TEST_CASE("calibration_plugin_prepare reports unregistered entries, unavailable app and cancellation consistently",
+          "[Mcp]")
+{
+    using namespace Slic3r::TestCalibrationPlugins;
+    ScopedPluginManager plugin_system; // declared first: destroyed last
+    if (!plugin_system.initialized)
+        SKIP("Bundled Python interpreter unavailable: " + Slic3r::PythonInterpreter::instance().last_error());
+
+    ScopedDataDir data_dir_guard("mcp-plugin-calibration-prepare");
+    PluginManager& manager = PluginManager::instance();
+
+    const std::string plugin_key = "Mcp_Plugin_Calibration_Prepare";
+    const ScopedPluginCalibrationEntries cleanup(plugin_key);
+    write_plugin_file(
+        data_dir_guard, plugin_key,
+        calibration_plugin_source(
+            "prepare_probe", "Prepare probe",
+            "params.start = 230.0\n        params.end = 210.0\n        params.step = 5.0\n        params.mode = \"temperature\"",
+            "return \"\"", "pass"));
+    manager.discover_plugins(/*async=*/false, /*clear=*/true);
+
+    std::string error;
+    REQUIRE(load_plugin_and_wait(manager, plugin_key, error));
+    INFO("load error: " << error);
+    CHECK(error.empty());
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
+
+    const NativeCommand* prepare = NativeCommands::find("calibration_plugin_prepare");
+    REQUIRE(prepare != nullptr);
+    PluginCalibrationContext ctx;
+
+    const std::string id = "plugin:" + plugin_key + "/prepare_probe";
+    json registered{{"id", id}, {"parameters", {{"start", 232.0}, {"end", 212.0}}}};
+    CHECK_THAT(prepare_skipping_gate(*prepare, registered, ctx),
+               Catch::Matchers::ContainsSubstring("The application is not ready to prepare a calibration."));
+
+    json unregistered{{"id", "plugin:" + plugin_key + "/missing"}, {"parameters", json::object()}};
+    CHECK_THAT(prepare_skipping_gate(*prepare, unregistered, ctx),
+               Catch::Matchers::ContainsSubstring("not registered"));
+
+    json cancelled_args{{"id", id}, {"provider", plugin_key}, {"parameters", json::object()}};
+    json details;
+    ctx.m_cancelled = true;
+    CHECK(prepare_skipping_gate(*prepare, cancelled_args, ctx, &details) == "Calibration cancelled.");
+    CHECK(details.at("cancelled") == true);
+    ctx.m_cancelled = false;
+
+    REQUIRE(manager.unload_plugin(plugin_key));
+    Slic3r::GUI::reconcile_plugin_calibrations(plugin_key);
 }

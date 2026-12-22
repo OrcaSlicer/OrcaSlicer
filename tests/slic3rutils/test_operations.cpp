@@ -2144,6 +2144,7 @@ const std::map<std::string, const char*> kExceptions = {
     {"recording_stop", kSessionState},
     {"recording_encode", kSessionState},
     {"calibration_generate_test", kOneEntryPoint},
+    {"calibration_plugin_prepare", "it runs the shared plugin calibration coordinator, whose preparation is plugin-defined"},
     {"preset_save", kOneEntryPoint},
     {"preset_delete", kOneEntryPoint},
     {"object_transform", kOneEntryPoint},

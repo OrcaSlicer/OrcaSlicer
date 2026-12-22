@@ -4759,6 +4759,67 @@
   },
   {
    "completion": "immediate",
+   "description": "List enabled plugin calibrations with their provider, id, label and default parameters.",
+   "destructive": false,
+   "group": "Plates",
+   "guard": "inspect",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {},
+    "type": "object"
+   },
+   "key": "calibration_plugin_list",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": true,
+   "title": "List plugin calibrations"
+  },
+  {
+   "completion": "immediate",
+   "description": "Prepare an enabled plugin calibration without opening its UI. Replaces the project. Pass discard_changes to permit discarding unsaved project changes; modified presets must be resolved first. `id` is the id from calibration_plugin_list, or a capability name together with `provider`.",
+   "destructive": false,
+   "group": "Plates",
+   "guard": "mutate",
+   "has_own_action": false,
+   "idempotent": false,
+   "input_schema": {
+    "additionalProperties": false,
+    "properties": {
+     "discard_changes": {
+      "description": "Allow discarding unsaved project changes.",
+      "type": "boolean"
+     },
+     "id": {
+      "description": "Calibration id, or its capability name with provider.",
+      "type": "string"
+     },
+     "parameters": {
+      "description": "Plugin calibration parameters, overlaid on the entry's defaults from calibration_plugin_list.",
+      "type": "object"
+     },
+     "provider": {
+      "description": "Provider returned by calibration_plugin_list.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "parameters"
+    ],
+    "type": "object"
+   },
+   "key": "calibration_plugin_prepare",
+   "listed": true,
+   "open_world": true,
+   "operations": [],
+   "read_only": false,
+   "title": "Prepare a plugin calibration"
+  },
+  {
+   "completion": "immediate",
    "description": "Read a plate's own settings, as the Plate Settings dialog sets them: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence`; and as its filament grouping sets them on a printer with several extruders: `filament_map_mode` and `filament_map` (the extruder of each filament, 1-based). Each with value (the plate's own, null where it follows the global setting or Auto), effective (what the plate prints with) and meta (meta.offered lists the plate types or grouping modes this printer has). All of them, or those named in keys. Reply: plate, items; `unknown_keys` for the keys a plate does not have, and similar the plate keys like them.",
    "destructive": false,
    "group": "Plates",

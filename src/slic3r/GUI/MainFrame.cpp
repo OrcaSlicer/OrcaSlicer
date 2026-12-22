@@ -3225,8 +3225,8 @@ void MainFrame::add_common_view_menu_items(wxMenu* view_menu, std::function<bool
 namespace {
 
 // A registry entry's text is either a translation key the menu looks up or already-localized provider
-// text shown as-is. Literal labels are UTF-8 and may contain ampersands; doubling them keeps a label
-// from turning into a mnemonic or losing a character.
+// text shown as-is. Literal labels such as plugin labels are UTF-8 and may contain ampersands;
+// doubling them keeps a label from turning into a mnemonic or losing a character.
 wxString calibration_menu_text(const CalibrationEntry& entry, const std::string& text)
 {
     if (entry.translate_metadata)
@@ -3237,9 +3237,11 @@ wxString calibration_menu_text(const CalibrationEntry& entry, const std::string&
 }
 
 // Adds the desktop calibrations in registry order to either the top bar's Calibration menu or the
-// native menu bar's Calibration menu. Both menus share labels, order and 3D-view gating; only the
-// native menu bar may override an entry's tooltip. A change of `menu_group` starts a new block. The
-// calibration guide is an external link, not a calibration session, so it stays last.
+// native menu bar's Calibration menu. Built-in and plugin calibrations share this one path, so both
+// menus see the same labels, order, 3D-view gating and activation; only the native menu bar may
+// override an entry's tooltip. A change of `menu_group` starts a new block, which keeps plugin entries
+// separated from the built-ins. The calibration guide is an external link, not a calibration session,
+// so it stays last.
 void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     const auto  can_run = [frame]() { return frame->plater()->is_view3D_shown(); };
@@ -3283,8 +3285,8 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         nullptr, can_run, frame);
 }
 
-// Rebuilds a Calibration menu from the registry, so a runtime registration or removal is reflected
-// without restarting the application.
+// Rebuilds the platform's Calibration menu from the registry, so a runtime registration or removal and
+// a plugin load, unload, enable or disable are all reflected without restarting the application.
 void rebuild_calibration_menu(wxMenu* menu, MainFrame* frame, bool native_menubar)
 {
     while (menu->GetMenuItemCount() > 0)
@@ -5017,8 +5019,9 @@ void MainFrame::technology_changed()
 
 // Opens the calibration wizard for `calibration_id`. Single source of truth for the wizard lifecycle:
 // the Calibration menu handlers and the Speed Dial native commands both call it. The registry owns the
-// descriptor and factory; the six cached wizards reuse their dialog from m_calibration_dialogs, while
-// cornering and input shaping create and destroy a fresh dialog every time.
+// descriptor and its activation for built-ins and plugins alike; the cached built-in wizards reuse
+// their dialog from m_calibration_dialogs, while fresh wizards and plugin host dialogs are created and
+// destroyed per activation.
 void MainFrame::run_calibration(const std::string& calibration_id)
 {
     CalibrationSessionHost host;
