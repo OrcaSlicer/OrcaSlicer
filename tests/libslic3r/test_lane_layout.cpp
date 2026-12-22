@@ -53,7 +53,7 @@ FilamentSequenceOnToolheads always(const std::vector<unsigned int> &sequence)
 
 } // namespace
 
-TEST_CASE("lane_layout_cost adds up the flushes of the toolheads that change filament", "[lane_layout]")
+TEST_CASE("lane_layout_cost adds up the flushes of the toolheads that change filament", "[LaneLayout]")
 {
     // 0-based filaments. Toolhead 1 prints 0, 1, 0; toolheads 2 and 3 keep their filament.
     const std::vector<unsigned int> sequence{ 0, 2, 1, 2, 3, 0, 3 };
@@ -65,7 +65,7 @@ TEST_CASE("lane_layout_cost adds up the flushes of the toolheads that change fil
     CHECK_THAT(cost.flushed_length, Catch::Matchers::WithinAbs(volume / filament_cross_section(), 1e-6));
 }
 
-TEST_CASE("lane_layout_cost applies the multiplier and the grab length of the toolhead", "[lane_layout]")
+TEST_CASE("lane_layout_cost applies the multiplier and the grab length of the toolhead", "[LaneLayout]")
 {
     LaneFlushSettings settings = flush_settings();
     settings.flush_multiplier[0] = 2.;
@@ -77,7 +77,7 @@ TEST_CASE("lane_layout_cost applies the multiplier and the grab length of the to
     CHECK_THAT(cost.flushed_length, Catch::Matchers::WithinAbs(lane_swap / filament_cross_section(), 1e-6));
 }
 
-TEST_CASE("best_lane_layout puts filaments that alternate on different toolheads", "[lane_layout]")
+TEST_CASE("best_lane_layout puts filaments that alternate on different toolheads", "[LaneLayout]")
 {
     // Filaments 0 and 1 alternate on the shared toolhead; filament 4 is printed once.
     const std::vector<unsigned int>       sequence{ 0, 1, 0, 1, 0, 1, 2, 4 };
@@ -90,12 +90,17 @@ TEST_CASE("best_lane_layout puts filaments that alternate on different toolheads
     // Filament 0 or 1 exchanges lanes with the unprinted filament 3, on toolhead 3: no toolhead swaps
     // lanes, and with no free lane no layout that flushes nothing moves fewer filaments.
     const std::vector<int> &lane = advice->lane_of_filament;
-    CHECK((lane == std::vector<int>{ 0, 3, 2, 1, 4 } || lane == std::vector<int>{ 3, 1, 2, 0, 4 }));
+    REQUIRE(lane.size() == filament_count);
+    CHECK(two_lanes_on_toolhead_1[lane[0]] != two_lanes_on_toolhead_1[lane[1]]);
+    int moved = 0;
+    for (size_t filament = 0; filament < lane.size(); ++filament)
+        moved += lane[filament] != int(filament);
+    CHECK(moved == 2);
     CHECK(advice->best.lane_swaps == 0);
     CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(0., 1e-6));
 }
 
-TEST_CASE("best_lane_layout moves a filament to a free lane when the project has fewer filaments than lanes", "[lane_layout]")
+TEST_CASE("best_lane_layout moves a filament to a free lane when the project has fewer filaments than lanes", "[LaneLayout]")
 {
     // Three filaments on five lanes: filaments 0 and 1 alternate on the shared toolhead.
     constexpr size_t                      project_filaments = 3;
@@ -117,7 +122,7 @@ TEST_CASE("best_lane_layout moves a filament to a free lane when the project has
     CHECK(advice->best.lane_swaps == 0);
 }
 
-TEST_CASE("best_lane_layout keeps a layout that nothing beats", "[lane_layout]")
+TEST_CASE("best_lane_layout keeps a layout that nothing beats", "[LaneLayout]")
 {
     // Filaments 0 and 1, the ones of the shared toolhead, are not printed.
     const std::optional<LaneLayoutAdvice> advice = best_lane_layout(always({ 2, 3, 4, 2, 3, 4 }), two_lanes_on_toolhead_1, flush_settings());
@@ -128,7 +133,7 @@ TEST_CASE("best_lane_layout keeps a layout that nothing beats", "[lane_layout]")
     CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(advice->current.flushed_length, 1e-6));
 }
 
-TEST_CASE("best_lane_layout never gives a toolhead more filaments than it has lanes", "[lane_layout]")
+TEST_CASE("best_lane_layout never gives a toolhead more filaments than it has lanes", "[LaneLayout]")
 {
     // Toolhead 1 is fed by lane 1, toolhead 2 by lanes 2 and 3.
     const std::vector<int> lane_toolheads{ 1, 2, 2 };
@@ -149,7 +154,7 @@ TEST_CASE("best_lane_layout never gives a toolhead more filaments than it has la
     CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(147. / filament_cross_section(), 1e-6));
 }
 
-TEST_CASE("best_lane_layout keeps every filament in its lane when no toolhead swaps lanes", "[lane_layout]")
+TEST_CASE("best_lane_layout keeps every filament in its lane when no toolhead swaps lanes", "[LaneLayout]")
 {
     // Filaments 0 and 1 share toolhead 1 and only 0 prints. A change from 1 to 0 flushes the most, so
     // the first load of toolhead 1 would flush less with another filament beside 1.
@@ -165,13 +170,13 @@ TEST_CASE("best_lane_layout keeps every filament in its lane when no toolhead sw
     CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(0., 1e-6));
 }
 
-TEST_CASE("best_lane_layout gives nothing for a printed filament without a lane", "[lane_layout]")
+TEST_CASE("best_lane_layout gives nothing for a printed filament without a lane", "[LaneLayout]")
 {
     CHECK_FALSE(best_lane_layout(always({ 0, 5 }), two_lanes_on_toolhead_1, flush_settings()));
     CHECK_FALSE(best_lane_layout(always({ 0, 1 }), {}, flush_settings()));
 }
 
-TEST_CASE("best_lane_layout costs each layout with the order the filaments print in on it", "[lane_layout]")
+TEST_CASE("best_lane_layout costs each layout with the order the filaments print in on it", "[LaneLayout]")
 {
     // While filaments 0 and 1 share toolhead 1 they alternate three times before 2, 3 and 4 print
     // once; apart, all five print in turn three times, so the partner on toolhead 1 alternates too.
@@ -190,7 +195,7 @@ TEST_CASE("best_lane_layout costs each layout with the order the filaments print
     CHECK_THAT(advice->best.flushed_length, Catch::Matchers::WithinAbs(589. / filament_cross_section(), 1e-6));
 }
 
-TEST_CASE("best_lane_layout improves the layout of a printer with too many layouts to try them all", "[lane_layout]")
+TEST_CASE("best_lane_layout improves the layout of a printer with too many layouts to try them all", "[LaneLayout]")
 {
     // 8 toolheads fed by 20 lanes in mixed order: toolheads 4, 6, 7 and 8 by two, the others by three.
     const std::vector<int> lane_toolheads{ 3, 1, 3, 2, 8, 5, 1, 6, 4, 7, 2, 5, 8, 6, 4, 7, 1, 3, 2, 5 };

@@ -12,7 +12,6 @@
 #include <cstddef>
 #include <functional>
 #include <math.h>
-#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -252,14 +251,24 @@ double lane_flush_volume(const LaneFlushSettings &settings, size_t toolhead, siz
     return settings.flush_volumes_matrix[toolhead * block_size + idx] * value_at(settings.flush_multiplier, toolhead, 1.);
 }
 
-double lane_flush_volume_from_unknown_filament(const LaneFlushSettings &settings, const std::vector<int> &toolhead_of_filament, size_t toolhead, size_t to)
+double lane_flush_volume_from_unknown_filament(const PrintConfig &config, size_t toolhead, size_t to)
 {
-    if (to >= toolhead_of_filament.size())
-        return 0.;
+    const LaneFlushSettings           settings             = lane_flush_settings(config);
+    const std::vector<int>           &toolhead_of_filament = config.filament_map.values;
+    const std::vector<unsigned char> &is_mixed             = config.filament_is_mixed.values;
+    const size_t                      lane_count           = configured_lane_feeds(config).size();
+
+    size_t filament_count = std::min(toolhead_of_filament.size(), settings.filament_count);
+    // Without lane_feeds the map comes from a printer that takes a filament_mapping.
+    if (lane_count > 0)
+        filament_count = std::min(filament_count, lane_count);
+
     double volume = 0.;
-    for (size_t from = 0; from < std::min(toolhead_of_filament.size(), settings.filament_count); ++from)
-        if (from != to && toolhead_of_filament[from] == toolhead_of_filament[to])
+    for (size_t from = 0; from < filament_count; ++from) {
+        const bool mixed = from < is_mixed.size() && is_mixed[from] != 0;
+        if (from != to && !mixed && toolhead_of_filament[from] == int(toolhead) + 1)
             volume = std::max(volume, lane_flush_volume(settings, toolhead, from, to));
+    }
     return volume;
 }
 
@@ -312,16 +321,19 @@ std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print)
     const PrintConfig &config = print.config();
     if (!print.flushes_per_toolhead() || config.print_sequence.value == PrintSequence::ByObject)
         return std::nullopt;
-    const std::shared_ptr<const MachineTopology> topology       = print.topology();
-    const std::vector<int>                       lane_toolheads = toolheads_of_lanes(topology->material_units, int(topology->tools.size()));
+    const std::vector<int> lane_toolheads = configured_lane_feeds(config);
     if (lane_toolheads.empty())
         return std::nullopt;
 
-    const ToolOrdering &tool_ordering = print.get_tool_ordering();
-    return best_lane_layout([&tool_ordering](const std::vector<int> &toolhead_of_filament) {
-                                return tool_ordering.filament_sequence_on_toolheads(toolhead_of_filament);
-                            },
-                            lane_toolheads, lane_flush_settings(config));
+    const ToolOrdering             &tool_ordering = print.get_tool_ordering();
+    std::optional<LaneLayoutAdvice> advice        = best_lane_layout(
+        [&tool_ordering](const std::vector<int> &toolhead_of_filament) { return tool_ordering.filament_sequence_on_toolheads(toolhead_of_filament); },
+        lane_toolheads, lane_flush_settings(config));
+    const std::vector<double> &nozzle_diameters = config.nozzle_diameter.values;
+    if (advice)
+        advice->nozzle_sizes_differ = std::adjacent_find(nozzle_diameters.begin(), nozzle_diameters.end(), std::not_equal_to<>()) !=
+                                      nozzle_diameters.end();
+    return advice;
 }
 
 } // namespace Slic3r

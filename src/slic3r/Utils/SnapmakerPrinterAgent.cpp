@@ -260,7 +260,8 @@ std::string SnapmakerPrinterAgent::combine_filament_type(const std::string& type
 
 bool SnapmakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
 {
-    // A printer fed by AFC lists its lanes in lane_data; the stock status below knows one spool per toolhead only.
+    // A printer fed by AFC lists its lanes in lane_data. With no filament in them, the stock status below may still
+    // know the spool of each toolhead.
     if (fetch_lane_filament_info())
         return true;
 

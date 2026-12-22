@@ -1621,7 +1621,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
 
             if (old_filament_map.size() == new_filament_map.size())
             {
-                bool same_map = true;
+                // New lanes change the topology in this apply(), so the map must change with it.
+                bool same_map = print_diff_set.find("lane_feeds") == print_diff_set.end();
                 for (size_t index = 0; index < old_filament_map.size(); index++)
                 {
                     if ((old_filament_map[index] == new_filament_map[index])

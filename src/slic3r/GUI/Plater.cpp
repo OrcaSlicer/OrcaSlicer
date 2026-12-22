@@ -6580,7 +6580,8 @@ std::optional<Ops::Refusal> Sidebar::sync_ams_list(bool is_from_big_sync_btn)
     if (obj) {
         GUI::wxGetApp().sidebar().load_ams_list(obj);
         // Before the sync dialog: the slots' toolheads are known even when the dialog is cancelled.
-        update_lane_feeds_from_printer();
+        if (p->plater->is_same_printer_for_connected_and_selected(/*popup_warning=*/false))
+            update_lane_feeds_from_printer();
     }
     if (std::optional<Ops::Refusal> refusal = Ops::ams_sync_refusal(Ops::ams_sync_state(), std::nullopt)) {
         // The warning that says why, with its way to the Device page. With no printer there is none.
@@ -6662,12 +6663,13 @@ void Sidebar::update_lane_feeds_from_printer()
     if (printer_tab == nullptr || agent == nullptr)
         return;
 
-    DynamicPrintConfig printer_config  = preset_bundle.printers.get_edited_preset().config;
-    const auto        *nozzle_diameter = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
-    if (nozzle_diameter == nullptr || nozzle_diameter->size() < 2 || printer_config.opt_bool("single_extruder_multi_material") ||
-        !printer_config.has("lane_feeds"))
+    DynamicPrintConfig printer_config = preset_bundle.printers.get_edited_preset().config;
+    PrintConfig        print_config;
+    print_config.apply(printer_config, true);
+    const int toolhead_count = int(print_config.nozzle_diameter.size());
+    // The printer reports no positions, which is all the lanes of a single toolhead with a nozzle rack could list.
+    if (toolhead_count < 2 || !reads_lane_feeds(print_config, nullptr))
         return;
-    const int toolhead_count = int(nozzle_diameter->size());
 
     const std::string reported = lane_feeds_text(agent->material_units(), toolhead_count);
     if (reported.empty())
@@ -6675,7 +6677,7 @@ void Sidebar::update_lane_feeds_from_printer()
 
     const std::vector<int> reported_toolheads = parse_lane_feeds(reported, toolhead_count);
     const std::string      current            = boost::algorithm::trim_copy(printer_config.opt_string("lane_feeds"));
-    if (parse_lane_feeds(current, toolhead_count) == reported_toolheads)
+    if (configured_lane_feeds(printer_config) == reported_toolheads)
         return;
 
     // A printer with one lane per toolhead needs no list.
@@ -6685,11 +6687,14 @@ void Sidebar::update_lane_feeds_from_printer()
         return;
 
     if (!current.empty()) {
-        const wxString printer_list = wanted.empty() ? _L("no shared toolhead") : from_u8(wanted);
-        MessageDialog  dlg(this,
+        const wxString question = wanted.empty() ?
+            // TRN %1% is the list in the printer settings of the toolhead each lane feeds, like "1,1,2,3,4".
+            format_wxstr(_L("The printer reports that no toolhead is fed by several lanes.\nPrinter settings: %1%\n"
+                            "Clear the list in the printer settings?"), from_u8(current)) :
+            // TRN %1% and %2% are lists of the toolhead each lane feeds, like "1,1,2,3,4".
             format_wxstr(_L("The printer reports a different toolhead for some lanes.\nPrinter: %1%\nPrinter settings: %2%\n"
-                            "Use the list from the printer?"), printer_list, from_u8(current)),
-            _L("Toolhead each lane feeds"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
+                            "Use the list from the printer?"), from_u8(wanted), from_u8(current));
+        MessageDialog dlg(this, question, _L("Toolhead each lane feeds"), wxYES_NO | wxNO_DEFAULT | wxICON_QUESTION);
         if (dlg.ShowModal() != wxID_YES)
             return;
     }
@@ -6702,6 +6707,7 @@ void Sidebar::update_lane_feeds_from_printer()
 
     if (current.empty())
         p->plater->get_notification_manager()->push_notification(
+            // TRN "Toolhead each lane feeds" is a printer setting, %1% its new value, like "1,1,2,3,4".
             into_u8(format_wxstr(_L("Toolhead each lane feeds was read from the printer: %1%"), from_u8(wanted))));
 }
 
@@ -14122,22 +14128,28 @@ void Plater::priv::show_lane_layout_advice()
     if (!advice || !advice->moves_filaments())
         return;
 
-    wxString moves;
-    for (size_t filament = 0; filament < advice->lane_of_filament.size(); ++filament) {
-        if (advice->lane_of_filament[filament] == int(filament))
-            continue;
-        if (!moves.empty())
-            moves += ", ";
-        // TRN Part of the lane layout advice. %1% is a filament number, %2% a lane number.
-        moves += format_wxstr(_L("filament %1% in lane %2%"), filament + 1, advice->lane_of_filament[filament] + 1);
+    if (advice->nozzle_sizes_differ) {
+        notification_manager->push_notification(NotificationType::LaneLayoutAdvice,
+            NotificationManager::NotificationLevel::RegularNotificationLevel,
+            _u8L("A different lane layout would flush less, but none is suggested because the toolheads have different nozzle sizes."));
+        return;
     }
-    const auto metres = [](double length_mm) { return wxString::Format("%.1f", length_mm / 1000.); };
-    // TRN %1% and %4% are numbers of lane swaps, %2% and %5% lengths in metres, %3% a list like "filament 2 in lane 4, filament 4 in lane 2".
-    const wxString text = format_wxstr(_L("Loading the lanes differently would flush less on this plate.\n"
-                                          "Now: %1% lane swaps, %2% m flushed.\n"
-                                          "With %3%: %4% lane swaps, %5% m flushed."),
-                                       advice->current.lane_swaps, metres(advice->current.flushed_length), moves,
-                                       advice->best.lane_swaps, metres(advice->best.flushed_length));
+
+    std::string moves;
+    for (size_t filament = 0; filament < advice->lane_of_filament.size(); ++filament)
+        if (advice->lane_of_filament[filament] != int(filament))
+            moves += (moves.empty() ? "" : ", ") + std::to_string(filament + 1) + " -> " + std::to_string(advice->lane_of_filament[filament] + 1);
+
+    const auto metres = [](const LaneLayoutCost &cost) { return wxString::Format("%.1f", cost.flushed_length / 1000.); };
+    wxString   text   = _L("Loading the lanes differently would flush less on this plate.");
+    // TRN What the loaded lane layout costs. %1% is the number of lane swaps, %2% a filament length in metres.
+    text += "\n" + format_wxstr(_L_PLURAL("Now: %1% lane swap, %2% m flushed", "Now: %1% lane swaps, %2% m flushed", advice->current.lane_swaps),
+                                advice->current.lane_swaps, metres(advice->current));
+    // TRN What the suggested lane layout costs. %1% is the number of lane swaps, %2% a filament length in metres.
+    text += "\n" + format_wxstr(_L_PLURAL("New layout: %1% lane swap, %2% m flushed", "New layout: %1% lane swaps, %2% m flushed", advice->best.lane_swaps),
+                                advice->best.lane_swaps, metres(advice->best));
+    // TRN %1% lists the filaments to move, each as its number and the number of its new lane, like "2 -> 4, 4 -> 2".
+    text += "\n" + format_wxstr(_L("Filament -> lane: %1%"), moves);
     notification_manager->push_lane_layout_advice_notification(into_u8(text));
 }
 

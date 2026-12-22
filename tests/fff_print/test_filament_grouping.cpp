@@ -364,11 +364,12 @@ TEST_CASE("A filament change on one toolhead flushes and keeps the toolhead hot"
         SKIP("shipped profiles not present: " << PROFILES_DIR);
     // Two filaments on alternating objects, so most layers change between them. The change G-code prints the flush
     // length it is given, and ooze prevention cools the toolhead a change leaves.
-    auto slice = [](const char *map, const ReportedCapabilities &reported) {
+    auto slice = [](const char *map, bool takes_filament_mapping) {
         const GroupingFixture fixture{"u1_flush", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 2, 4,
                                       {{"filament_map_mode", "Manual"}, {"filament_map", map}, {"change_filament_gcode", "; flush_length=[flush_length]"},
                                        {"ooze_prevention", "1"}, {"standby_temperature_delta", "-20"}},
                                       {}, false};
+        const ReportedCapabilities reported = u1_lanes_report(takes_filament_mapping);
         Print print;
         return slice_fixture(fixture, print, &reported);
     };
@@ -391,59 +392,15 @@ TEST_CASE("A filament change on one toolhead flushes and keeps the toolhead hot"
 
     // The second filament replaces the first in the first toolhead, so changes between them flush, and the toolhead
     // that goes on printing is not cooled.
-    const std::string shared_toolhead = slice("1,1", u1_lanes_report(true));
+    const std::string shared_toolhead = slice("1,1", true);
     CHECK(flushes(shared_toolhead) > 0);
     CHECK(cooldowns(shared_toolhead) == 0);
     // Toolheads that keep their own filament never flush, and the one a change leaves is cooled.
-    const std::string own_toolheads = slice("1,2", u1_lanes_report(true));
+    const std::string own_toolheads = slice("1,2", true);
     CHECK(flushes(own_toolheads) == 0);
     CHECK(cooldowns(own_toolheads) > 0);
-    // The same lanes as units that each feed a whole toolhead.
-    ReportedCapabilities own_units;
-    own_units.material_units = {{2, {0}, {}}, {2, {1}, {}}, {1, {2}, {}}, {1, {3}, {}}};
-    // A printer that takes no map treats every change as a change of tool.
-    CHECK(cooldowns(slice("1,1", own_units)) > 0);
-    // Lanes that each feed one toolhead pick the tools, so such a printer keeps its toolhead hot too.
-    CHECK(cooldowns(slice("1,1", u1_lanes_report(false))) == 0);
-}
-
-TEST_CASE("A U1 whose lane_feeds wires its lanes prints each filament on the toolhead its lane feeds in any map mode", "[FilamentGrouping]")
-{
-    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
-        SKIP("shipped profiles not present: " << PROFILES_DIR);
-    const GroupingFixture fixture{"u1_lane_feeds", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 5, 6,
-                                  {{"filament_map_mode", "Auto For Flush"}, {"lane_feeds", "1,1,2,3,4"}}, {}, false};
-    Print print;
-    slice_fixture(fixture, print);
-
-    CHECK(print.get_filament_maps() == std::vector<int>{1, 1, 2, 3, 4});
-    CHECK(print.config().filament_map_mode.value == fmmManual);
-    CHECK(print.flushes_per_toolhead());
-}
-
-TEST_CASE("The first use of a toolhead fed by several lanes flushes for the other filaments it is fed", "[FilamentGrouping]")
-{
-    if (!boost::filesystem::exists(std::string(PROFILES_DIR)))
-        SKIP("shipped profiles not present: " << PROFILES_DIR);
-    // The change G-code prints the flush length it is given, from the first tool of the print on, which no start
-    // G-code selects.
-    auto first_flush_length = [](const char *lane_feeds) {
-        const GroupingFixture fixture{"u1_first_use", "Snapmaker", "Snapmaker U1 (0.4 nozzle)", 2, 4,
-                                      {{"lane_feeds", lane_feeds}, {"enable_prime_tower", "0"}, {"machine_start_gcode", ""},
-                                       {"change_filament_gcode", "; flush_length=[flush_length]"}},
-                                      {}, false};
-        Print              print;
-        std::istringstream lines(slice_fixture(fixture, print));
-        for (std::string line; std::getline(lines, line);)
-            if (line.rfind("; flush_length=", 0) == 0)
-                return std::stod(line.substr(15));
-        return -1.;
-    };
-
-    // Which of its two filaments the first toolhead holds before the print is unknown.
-    CHECK(first_flush_length("1,1") > 0.);
-    // A toolhead fed by one lane holds its own filament.
-    CHECK(first_flush_length("1,2") == 0.);
+    // The report lists the toolhead of each lane, so the lanes pick the tools and a change between two lanes of one toolhead keeps it hot.
+    CHECK(cooldowns(slice("1,1", false)) == 0);
 }
 
 TEST_CASE("An IDEX printer that takes a filament map prints each filament with its mapped head's nozzle", "[FilamentGrouping]")

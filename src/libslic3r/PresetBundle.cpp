@@ -43,6 +43,7 @@
 #include "PresetCacheFormat.hpp"
 #include "Time.hpp"
 #include "Zipper.hpp"
+#include "MachineTopology.hpp"
 #include "PrintConfig.hpp"
 #include "PublishSettings.hpp"
 #include "FilamentMixer.hpp"

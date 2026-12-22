@@ -2,6 +2,7 @@
 #include "Tab.hpp"
 #include "PresetHints.hpp"
 #include "libslic3r/IMEXHelpers.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/BeltTransform.hpp"
@@ -2643,17 +2644,12 @@ void Tab::on_value_change(const std::string& opt_key, const boost::any& value)
         }
     }
 
-    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds")
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" )
         update_wiping_button_visibility();
 
-    // The Flushing volumes button and the print settings follow whether a toolhead is shared by several filament slots.
-    if (opt_key == "lane_feeds") {
-        wxGetApp().sidebar().show_SEMM_buttons();
-        wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
-    }
 
-
-    if (opt_key == "single_extruder_multi_material"  ){
+    // All three decide whether a toolhead is fed by several lanes.
+    if (opt_key == "single_extruder_multi_material" || opt_key == "extruders_count" || opt_key == "lane_feeds") {
         wxGetApp().sidebar().show_SEMM_buttons();
         wxGetApp().get_tab(Preset::TYPE_PRINT)->update();
     }
@@ -7483,7 +7479,9 @@ void TabPrinter::toggle_options()
         const wxString tool_change_tower_reason = _L("Use multiple extruders with wipe tower Type 2 on a non-Bambu printer and disable single extruder multimaterial mode.");
         toggle_option("tool_change_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
         toggle_option("wait_for_temp_on_wipe_tower", !bSEMM && supports_wipe_tower_2 && extruders_count > 1, -1, tool_change_tower_reason);
-        toggle_line("lane_feeds", !bSEMM && extruders_count > 1, -1,
+        PrintConfig printer_config;
+        printer_config.apply(*m_config, true);
+        toggle_line("lane_feeds", reads_lane_feeds(printer_config, nullptr), -1,
                     _L("Use multiple extruders and disable single extruder multimaterial mode."));
     }
     if (m_active_page->title() == L("Extruder") && m_extruders_count > 0)

@@ -820,25 +820,19 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
 {
     std::vector<AmsTrayData> trays;
     int max_lane_index = 0;
-    // Taken while the lanes are read: lanes without filament are dropped from trays afterwards.
-    std::vector<int> extruder_index_of_lane;
+    // Kept because lanes without filament are dropped from trays.
+    std::vector<AmsTrayData> lanes;
     const auto source = select_moonraker_filament_data(trays, max_lane_index,
-        [this, &extruder_index_of_lane](auto& out, int& index) {
-            if (!fetch_moonraker_filament_data(out, index))
-                return false;
-            extruder_index_of_lane.assign(size_t(index) + 1, -1);
-            for (const AmsTrayData& lane : out)
-                extruder_index_of_lane[size_t(lane.slot_index)] = lane.extruder_index;
-            return true;
+        [this, &lanes](auto& out, int& index) {
+            const bool has_lanes = fetch_moonraker_filament_data(out, index);
+            lanes = out;
+            return has_lanes;
         },
         [this](auto& out, int& index) { return fetch_hh_filament_info(out, index); },
         [this](auto& out, int& index) { return fetch_creality_cfs_data(out, index); });
 
     const bool lanes_describe_printer = source == MoonrakerFilamentSource::Lanes || source == MoonrakerFilamentSource::EmptyLanes;
-    {
-        std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
-        lane_extruder_indices = lanes_describe_printer ? std::move(extruder_index_of_lane) : std::vector<int>();
-    }
+    store_lane_extruders(lanes_describe_printer ? lanes : std::vector<AmsTrayData>());
 
     switch (source) {
     case MoonrakerFilamentSource::Lanes:
@@ -874,23 +868,28 @@ bool MoonrakerPrinterAgent::fetch_lane_filament_info()
 {
     std::vector<AmsTrayData> lanes;
     int                      max_lane_index = 0;
-    const bool               has_lanes      = fetch_moonraker_filament_data(lanes, max_lane_index);
-
-    std::vector<int> extruder_index_of_lane;
-    if (has_lanes) {
-        extruder_index_of_lane.assign(size_t(max_lane_index) + 1, -1);
-        for (const AmsTrayData& lane : lanes)
-            extruder_index_of_lane[size_t(lane.slot_index)] = lane.extruder_index;
-    }
-    {
-        std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
-        lane_extruder_indices = std::move(extruder_index_of_lane);
-    }
-    if (!has_lanes)
+    if (!fetch_moonraker_filament_data(lanes, max_lane_index) ||
+        std::none_of(lanes.begin(), lanes.end(), [](const AmsTrayData& lane) { return lane.has_filament; })) {
+        store_lane_extruders({});
         return false;
+    }
 
+    store_lane_extruders(lanes);
     build_ams_payload((max_lane_index + 4) / 4, max_lane_index, lanes);
     return true;
+}
+
+void MoonrakerPrinterAgent::store_lane_extruders(const std::vector<AmsTrayData>& lanes)
+{
+    std::vector<int> extruder_index_of_lane;
+    for (const AmsTrayData& lane : lanes) {
+        const size_t lane_index = size_t(lane.slot_index);
+        if (lane_index >= extruder_index_of_lane.size())
+            extruder_index_of_lane.resize(lane_index + 1, -1);
+        extruder_index_of_lane[lane_index] = lane.extruder_index;
+    }
+    std::lock_guard<std::mutex> lock(lane_extruder_indices_mutex);
+    lane_extruder_indices = std::move(extruder_index_of_lane);
 }
 
 std::vector<MachineTopology::MaterialUnit> MoonrakerPrinterAgent::material_units() const
@@ -1097,6 +1096,20 @@ std::string MoonrakerPrinterAgent::normalize_color_value(const std::string& colo
     return normalized;
 }
 
+// An index of a lane_data entry: AFC writes "lane" as a numeric string and "extruder_index" as a number, and documents
+// both as strings. -1 when it is missing or not a number.
+static int lane_data_index(const nlohmann::json& lane, const char* key)
+{
+    const auto index = lane.find(key);
+    if (index == lane.end())
+        return -1;
+    try {
+        return std::max(-1, std::stoi(index->is_string() ? index->get<std::string>() : index->dump()));
+    } catch (const std::exception&) {
+        return -1;
+    }
+}
+
 // Fetch filament info from moonraker database
 bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
@@ -1140,7 +1153,16 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         return false;
     }
 
-    // Expected structure: { "result": { "namespace": "lane_data", "value": { "lane1": {...}, ... } } }
+    const auto* bundle = GUI::wxGetApp().preset_bundle;
+    return parse_lane_data(json, bundle ? &bundle->filaments : nullptr, trays, max_lane_index);
+}
+
+bool MoonrakerPrinterAgent::parse_lane_data(const nlohmann::json&     json,
+                                            const PresetCollection*   filaments,
+                                            std::vector<AmsTrayData>& trays,
+                                            int&                      max_lane_index)
+{
+    // Expected structure: { "result": { "namespace": "lane_data", "value": { "T0": {...}, ... } } }
     if (!json.contains("result") || !json["result"].contains("value") || !json["result"]["value"].is_object()) {
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent::fetch_moonraker_filament_data: Unexpected JSON structure or no lane_data found";
         return false;
@@ -1157,16 +1179,7 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         }
 
         // Extract lane index from the "lane" field (tool number, 0-based)
-        std::string lane_str = safe_json_string(lane_obj, "lane");
-        int lane_index = -1;
-        if (!lane_str.empty()) {
-            try {
-                lane_index = std::stoi(lane_str);
-            } catch (...) {
-                lane_index = -1;
-            }
-        }
-
+        const int lane_index = lane_data_index(lane_obj, "lane");
         if (lane_index < 0) {
             continue;
         }
@@ -1178,27 +1191,13 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         tray.bed_temp = safe_json_int(lane_obj, "bed_temp");
         tray.nozzle_temp = safe_json_int(lane_obj, "nozzle_temp");
         tray.has_filament = !tray.tray_type.empty();
-        // AFC writes extruder_index as a number; a numeric string is accepted too.
-        if (auto extruder = lane_obj.find("extruder_index"); extruder != lane_obj.end()) {
-            if (extruder->is_number_integer()) {
-                tray.extruder_index = extruder->get<int>();
-            } else if (extruder->is_string()) {
-                try {
-                    tray.extruder_index = std::stoi(extruder->get<std::string>());
-                } catch (...) {
-                    tray.extruder_index = -1;
-                }
-            }
-            if (tray.extruder_index < 0)
-                tray.extruder_index = -1;
-        }
+        tray.extruder_index = lane_data_index(lane_obj, "extruder_index");
         // A lane's filament_id goes to AMS sync as the tray id, which matches it like a Bambu tray's
         // and falls back to the material type when no compatible preset carries it. Only a string
         // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
         tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
-        auto* bundle = GUI::wxGetApp().preset_bundle;
-        if (tray.tray_info_idx.empty() && bundle)
-            tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
+        if (tray.tray_info_idx.empty() && filaments)
+            tray.tray_info_idx = filaments->filament_id_by_type(tray.tray_type);
         if (tray.tray_info_idx.empty())
             tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
 

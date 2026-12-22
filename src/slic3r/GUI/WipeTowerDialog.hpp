@@ -1,6 +1,7 @@
 #ifndef _WIPE_TOWER_DIALOG_H_
 #define _WIPE_TOWER_DIALOG_H_
 
+#include <map>
 #include <string>
 #include <vector>
 #include <wx/colour.h>
@@ -51,6 +52,16 @@ private:
 
 
 
+// The filaments each table of the Flushing volumes dialog shows on a printer whose lanes pick its toolheads, by the
+// 1-based toolhead whose volumes the table holds: a table per toolhead that feeds several filaments, as only those are
+// flushed into each other, or one of all filaments when no toolhead does. Empty on other printers, whose dialog has a
+// table of all filaments per nozzle.
+std::map<int, std::vector<size_t>> flush_tables_of_toolheads(const Slic3r::DynamicPrintConfig &printer_config, const std::vector<size_t> &physical_filaments);
+// The flush_volumes_matrix with those tables, given in the order of table_filaments, written to the blocks of their own
+// toolheads and every other value as it was.
+std::vector<double> store_toolhead_flush_tables(std::vector<double> matrix, const std::vector<std::vector<double>> &tables,
+                                                const std::map<int, std::vector<size_t>> &table_filaments, size_t filament_count, size_t nozzle_count);
+
 bool is_flush_config_modified();
 // Writes the project's flushing volumes (nozzles x slots x slots in config order, every slot) and
 // multipliers (one per nozzle) as the Flushing volumes dialog's OK does: the flushing button's
@@ -89,11 +100,9 @@ private:
 	std::vector<size_t> m_physical_indices;
 	// Config indices of the filaments each table of the dialog shows, in table order.
 	std::vector<std::vector<size_t>> m_table_indices;
-	// With a configured lane_feeds the dialog has one table per toolhead that feeds several
-	// filaments (or one table of all filaments when no toolhead does) and one multiplier, which
-	// GetFlattenMatrix and GetMultipliers copy to every nozzle block of the config.
-	bool m_shared_matrix_for_all_nozzles{ false };
-	int  m_nozzle_block_count{ 1 };
+	// The nozzle whose volumes and multiplier each table shows, 0-based.
+	std::vector<int> m_table_nozzles;
+	std::map<int, std::vector<size_t>> m_toolhead_tables; // flush_tables_of_toolheads()
 	bool m_submit_flag{ false };
 };
 

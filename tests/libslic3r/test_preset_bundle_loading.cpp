@@ -451,6 +451,27 @@ TEST_CASE("A preset bundle builds its full config before its presets load", "[Pr
     CHECK(config.option<ConfigOptionStrings>("filament_type")->values == std::vector<std::string>{ "PETG" });
 }
 
+TEST_CASE("The full config of a printer with lane_feeds sets the filament map and keeps the project's map mode", "[Preset][Bundle][LaneFeeds]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.filaments, "PLA A");
+    bundle.filament_presets.assign(5, "PLA A");
+    bundle.printers.get_edited_preset().config.set_deserialize_strict(
+        {{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2,3,4"}});
+    bundle.project_config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
+
+    std::vector<Preset> filaments(5, *bundle.filaments.find_preset("PLA A"));
+    const bool calibration = GENERATE(false, true);
+    CAPTURE(calibration);
+    const DynamicPrintConfig config = calibration
+        ? PresetBundle::construct_full_config(bundle.printers.get_edited_preset(), bundle.prints.get_edited_preset(),
+                                              bundle.project_config, filaments, false, std::nullopt)
+        : bundle.full_config_secure();
+
+    CHECK(config.option<ConfigOptionInts>("filament_map")->values == std::vector<int>{1, 1, 2, 3, 4});
+    CHECK(config.option("filament_map_mode")->getInt() == int(fmmAutoForFlush));
+}
+
 // A per-variant key that no profile in the chain sets keeps the length of the one-nozzle root. The
 // inherited printer must still have a value for every variant in its own variant list.
 TEST_CASE("An inherited printer's per-variant values cover every variant it lists", "[Preset][Bundle][Regression]")
@@ -2341,9 +2362,10 @@ TEST_CASE("Plugin capability override keys are scoped per preset type", "[Preset
         }
 }
 
-TEST_CASE("G-code precision belongs only to print presets", "[Preset]")
+TEST_CASE("G-code precision and reduced cyclic purging belong only to print presets", "[Preset]")
 {
-    const std::string key = "high_precision_gcode";
+    const std::string key = GENERATE(as<std::string>{}, "high_precision_gcode", "toolchange_cyclic_reduce_purge");
+    CAPTURE(key);
     CHECK(contains(Preset::print_options(), key));
     CHECK_FALSE(contains(Preset::printer_options(), key));
     CHECK_FALSE(contains(Preset::filament_options(), key));

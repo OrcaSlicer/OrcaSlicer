@@ -361,7 +361,6 @@
       // Set when each table of the selector shows its own filaments.
       let m_table_colours
       let m_table_numbers
-      let m_shared_multiplier = false
 
       function storeData() {
         var data = JSON.stringify({
@@ -517,7 +516,6 @@
         m_max_flush_multiplier = data.max_flush_multiplier
         m_table_colours = data.table_filament_colors
         m_table_numbers = data.table_filament_numbers
-        m_shared_multiplier = data.shared_multiplier === true
 
         updateFlushMultiplier(m_curr_extruder_id)
 
@@ -643,10 +641,7 @@
           val = m_max_flush_multiplier
           document.getElementById("multiplierInput").value = m_max_flush_multiplier;
         }
-        if (m_shared_multiplier)
-          m_flush_multipiers.fill(val)
-        else
-          m_flush_multipiers[m_curr_extruder_id] = val;
+        m_flush_multipiers[m_curr_extruder_id] = val;
         for (let i = 0; i < m_number_of_filaments; i++) {
           for (let j = 0; j < m_number_of_filaments; j++) {
             if (i === j) continue;

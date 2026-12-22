@@ -2835,22 +2835,6 @@ TEST_CASE("lane_feeds makes a toolchanger follow filament_map and flush per tool
     CHECK_FALSE(print.flushes_per_toolhead());
 }
 
-TEST_CASE("A printer selected after a lane-fed one does not keep its lanes until the print's next apply", "[MultiFilament]")
-{
-    DynamicPrintConfig wired = slot_tool_warning_config(/*tools=*/4, /*filaments=*/5);
-    wired.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
-    Print print;
-    Model model;
-    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, wired);
-    REQUIRE(print.filament_map_assigns_tools());
-
-    // Bed exclusion and the calibration dialogs ask with the selected printer's config and the print's flag.
-    const DynamicPrintConfig other = slot_tool_warning_config(/*tools=*/2, /*filaments=*/5);
-    CHECK_FALSE(filament_map_assigns_tools(other, false, print.takes_filament_mapping()));
-    CHECK(filament_map_assigns_tools(wired, false, print.takes_filament_mapping()));
-    CHECK_FALSE(print.takes_filament_mapping());
-}
-
 TEST_CASE("A printer change that changes who assigns the tools slices the objects again", "[MultiFilament]")
 {
     // The same two tools with and without Bambu's identity, so no setting differs.

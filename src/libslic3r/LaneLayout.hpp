@@ -1,5 +1,4 @@
-#ifndef slic3r_LaneLayout_hpp_
-#define slic3r_LaneLayout_hpp_
+#pragma once
 
 #include <cstddef>
 #include <functional>
@@ -37,9 +36,10 @@ LaneFlushSettings lane_flush_settings(const PrintConfig &config);
 // Flush volume (mm3, multiplier applied) of a 0-based toolhead changing between two 0-based filaments.
 double lane_flush_volume(const LaneFlushSettings &settings, size_t toolhead, size_t from, size_t to);
 // The same when what the toolhead holds from before the print is unknown: the largest one from the
-// other filaments that feed it (toolhead_of_filament as below), 0 when there are none. Firmware
-// that tracks the loaded filament ignores the value when nothing is loaded.
-double lane_flush_volume_from_unknown_filament(const LaneFlushSettings &settings, const std::vector<int> &toolhead_of_filament, size_t toolhead, size_t to);
+// other filaments filament_map puts on it, 0 when there are none. A mixed slot and a slot past the
+// lane_feeds list are never loaded, so they do not count. Firmware that tracks the loaded filament
+// ignores the value when nothing is loaded.
+double lane_flush_volume_from_unknown_filament(const PrintConfig &config, size_t toolhead, size_t to);
 
 // The cost of printing the 0-based filaments of filament_sequence in that order when filament f
 // feeds the 1-based toolhead toolhead_of_filament[f]. Follows the flush volume GCode::set_extruder
@@ -55,6 +55,8 @@ struct LaneLayoutAdvice
     // The 0-based lane to load each filament in for the best cost. Every filament keeps its own
     // lane when no other layout flushes less.
     std::vector<int> lane_of_filament;
+    // Whether the toolheads have nozzles of different sizes, which the costs do not take into account.
+    bool nozzle_sizes_differ = false;
 
     bool moves_filaments() const;
 };
@@ -71,10 +73,8 @@ using FilamentSequenceOnToolheads = std::function<std::vector<unsigned int>(cons
 std::optional<LaneLayoutAdvice> best_lane_layout(const FilamentSequenceOnToolheads &filament_sequence_on, const std::vector<int> &lane_toolheads,
                                                  const LaneFlushSettings &settings);
 
-// best_lane_layout() for a sliced print, over the lanes of its topology's material units. Nothing on a printer that
-// does not flush per toolhead, when a lane has no single toolhead, or when printing by object.
+// best_lane_layout() for a sliced print, over the lanes of its configured_lane_feeds(). Nothing on a printer that does
+// not flush per toolhead or has no such lanes, or when printing by object.
 std::optional<LaneLayoutAdvice> lane_layout_advice(const Print &print);
 
 } // namespace Slic3r
-
-#endif // slic3r_LaneLayout_hpp_
