@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <catch2/catch_all.hpp>
 
@@ -1415,4 +1416,108 @@ TEST_CASE("Without sparse layers the head goes down to the tower retracted and p
         INFO("tower extrusion at Z " << tower_z << ", printed up to Z " << printed_z);
         CHECK(tower_z < printed_z - EPSILON);
     }
+}
+
+TEST_CASE("A Type 1 toolchange with no change G-code travels to the tower before it extrudes", "[WipeTower][Regression]")
+{
+    // Neither change_filament_gcode nor a nozzle change moves the head, so the toolchange itself has
+    // to travel from the part to the tower. Without that travel the tower's first wipe line extrudes
+    // all the way from the part.
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "enable_prime_tower",        true        },
+        { "wipe_tower_type",           "type1"     },
+        { "wipe_tower_wall_type",      "rectangle" },
+        { "prime_tower_width",         40          },
+        { "prime_volume",              45          },
+        { "wipe_tower_x",              120         },
+        { "wipe_tower_y",              60          },
+        { "layer_height",              0.2         },
+        { "change_filament_gcode",     ""          },
+        { "skirt_loops",               0           },
+        { "enable_arc_fitting",        false       },
+        { "timelapse_type",            "0"         },
+        { "enable_wrapping_detection", false       },
+        { "raft_layers",               "0"         } });
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> filaments = { { { "extruder", "1" } }, { { "extruder", "2" } } };
+
+    // Both cubes are left of x = 60, the tower right of x = 120. No skirt, which would join them.
+    TriangleMesh cube_1 = make_cube(10., 10., 2.);
+    cube_1.translate(20.f, 60.f, 0.f);
+    TriangleMesh cube_2 = make_cube(10., 10., 2.);
+    cube_2.translate(40.f, 60.f, 0.f);
+
+    Print print;
+    Model model;
+    init_print({ std::move(cube_1), std::move(cube_2) }, print, model, config, &filaments, false);
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    size_t      tower_extrusions = 0;
+    size_t      crossings        = 0;
+    std::string first_crossing;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        if (!line.extruding(self) || !(line.has_x() || line.has_y()))
+            return;
+        const double from_x = self.x();
+        const double to_x   = line.has_x() ? line.x() : from_x;
+        if (to_x > 100.)
+            ++tower_extrusions;
+        if ((from_x < 60.) != (to_x < 60.) && crossings++ == 0)
+            first_crossing = std::string(line.raw());
+    });
+    REQUIRE(tower_extrusions > 0);
+    INFO("first extrusion between the parts and the tower: " << first_crossing);
+    CHECK(crossings == 0);
+}
+
+TEST_CASE("A Type 1 switch to another extruder with no change G-code travels back to the tower", "[WipeTower][Regression]")
+{
+    // A tool changer's firmware Tn docks the old head and leaves the new one beside the tower. With no
+    // change G-code the slicer must travel back to the tower before it unretracts and wipes, or the
+    // first wipe line extrudes a string from wherever Tn left the head.
+    DynamicPrintConfig config = tower_estimate_config("rectangle");
+    config.set_num_extruders(2);
+    config.set_deserialize_strict({
+        { "wipe_tower_type",           "type1" },
+        { "change_filament_gcode",     "" },
+        { "nozzle_diameter",           "0.4,0.4" },
+        { "printer_extruder_id",       "1,2" },
+        { "printer_extruder_variant",  "Direct Drive Standard,Direct Drive Standard" },
+        { "extruder_printable_height", "0,0" },
+        { "filament_map_mode",         "Manual" },
+        { "filament_map",              "1,2" },
+        { "wipe_tower_x",              "120" },
+        { "wipe_tower_y",              "120" } });
+    size_flush_to_nozzles(config);
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides = { {}, { { "extruder", "2" } } };
+    TriangleMesh second = cube(20);
+    second.translate(30.f, 0.f, 0.f);
+    Print print;
+    Model model;
+    init_print({ cube(20), std::move(second) }, print, model, config, &overrides, false);
+    print.apply(model, config);
+    const std::string gcode = Slic3r::Test::gcode(print);
+
+    size_t      toolchanges      = 0;
+    size_t      wipes_from_dock  = 0;
+    bool        after_toolchange = false;
+    std::string first_bad;
+    GCodeReader parser;
+    parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+        const std::string_view raw = line.raw();
+        if (raw.size() >= 2 && raw[0] == 'T' && std::isdigit(static_cast<unsigned char>(raw[1]))) {
+            ++toolchanges;
+            after_toolchange = true;
+            return;
+        }
+        if (!after_toolchange || !(line.has_x() || line.has_y()))
+            return;
+        after_toolchange = false;
+        if (line.extruding(self) && wipes_from_dock++ == 0)
+            first_bad = std::string(raw);
+    });
+    REQUIRE(toolchanges > 0);
+    INFO("first extruding move straight after a toolchange: " << first_bad);
+    CHECK(wipes_from_dock == 0);
 }
