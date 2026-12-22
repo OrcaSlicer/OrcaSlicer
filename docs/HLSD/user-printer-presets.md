@@ -24,7 +24,7 @@ system variant "Voron Trident 300 0.6 nozzle"
   the whole printer, and `inherits` names the system printer model it was made from (empty for a printer
   made from scratch). It has no nozzle size and is never selected, listed or matched for compatibility:
   `PrinterPresetCollection` keeps the models apart from the presets, in `m_user_models`.
-- **User variant.** An ordinary user printer preset, one per nozzle size. `inherits` names its system
+- **User variant.** An ordinary user printer preset for one nozzle size. `inherits` names its system
   variant, exactly as for a user preset without a model, so filament and process compatibility, project
   files and per-nozzle system updates behave the same. The hidden setting `user_printer_model` names the
   model it belongs to.
@@ -83,13 +83,24 @@ model or to the variant.
 
 The MCP server's `settings_set`, `preset_save` and `preset_delete` take the scope as `scope` (`nozzle`, the
 default, or `printer`), which sets the tab's. A name given to `preset_save` names what the scope saves: in
-nozzle scope the variant, whose printer is then named by that name without a trailing `"<variant> nozzle"`,
-and in printer scope the printer. So a call without `scope` saves a preset of exactly the name it gives.
+nozzle scope the variant, and in printer scope the printer. So a call without `scope` saves a preset of
+exactly the name it gives.
+
+A new name makes a new printer in printer scope. In nozzle scope it makes another variant of the same
+nozzle size in the same printer (a hardened 0.4 nozzle next to a brass one), and the Save dialog shows the
+printer next to the name, not editable, so the name cannot be taken for a printer's. It replaces an existing
+preset only when that is a variant of the same printer and size. For a printer that is not a user printer
+yet, a new name in nozzle scope names the variant, and the printer it makes is named by that name without a
+trailing `"<variant> nozzle"`.
 
 ## Nozzle sizes
 
 The variant selector of a user printer lists that printer's own variants, and changing nozzle size never
-leaves the printer for a system preset. A nozzle size is added with `add_user_printer_variant()`: the new
+leaves the printer for a system preset. A size with one variant is listed by the size, as a system printer's
+are. Several variants of one size are listed by their names without the printer's (`"0.4 nozzle"`,
+`"0.4 hardened"`); `PresetBundle::user_printer_nozzles()` gives the entries, and
+`get_printer_preset_of_variant()` takes an entry or a size, which picks the selected variant of that size,
+else the one named after the size. A nozzle size is added with `add_user_printer_variant()`: the new
 variant inherits the system variant of that size and sets nothing itself, so it starts with the printer-wide
 settings and the vendor's values for that nozzle. A size the vendor has no profile for is based on the
 nearest size (the larger of two equally near) and sets `nozzle_diameter` and `printer_variant` itself.

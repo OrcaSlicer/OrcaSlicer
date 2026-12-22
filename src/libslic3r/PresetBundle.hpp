@@ -523,6 +523,10 @@ public:
     // config, compatible_printers of user filament and process presets, the user presets named
     // "... @<printer preset>", and the filament slots. Returns the number of printer presets of the printer.
     int             rename_user_printer_model(const std::string &old_model, const std::string &new_model, AppConfig &config);
+    // Orca: the entries of a user printer's nozzle list, as {label, preset name} in the list's order. A nozzle size
+    // the printer has one preset of is listed by the size, as a system printer's are. Several presets of one size
+    // are listed by their names without the printer's ("0.4 nozzle", "0.4 hardened"), which tells them apart.
+    std::vector<std::pair<std::string, std::string>> user_printer_nozzles(const std::string &model_name) const;
     // ORCA: the variant a printer preset stands for where a nozzle is picked: its printer_variant, or its nozzle
     // diameter when it is a user preset that changed the nozzle and kept the variant of the preset it is based on.
     static std::string          printer_preset_variant(const Preset &preset);

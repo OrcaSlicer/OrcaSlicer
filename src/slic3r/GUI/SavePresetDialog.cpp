@@ -76,6 +76,9 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         m_user_printer = static_cast<TabPrinter*>(tab)->user_printer_in_scope();
     if (!m_user_printer.empty())
         preset_name = m_user_printer;
+    // Orca: a nozzle's preset is saved into the user printer it belongs to, which the dialog shows.
+    else if (const Preset *model = nozzle_scope ? m_presets->user_printer_model_of(sel_preset.config) : nullptr)
+        m_nozzle_of = model->name;
 
     // if name contains extension
     if (boost::iends_with(preset_name, ".ini")) {
@@ -92,7 +95,7 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
         values.push_back(preset.name);
     }
 
-    wxStaticText *label_top = new wxStaticText(m_parent, wxID_ANY, nozzle_scope ? _L("Save nozzle as") :
+    wxStaticText *label_top = new wxStaticText(m_parent, wxID_ANY, !m_nozzle_of.empty() ? _L("Save nozzle as") :
                                                from_u8((boost::format(_utf8(L("Save %s as"))) % into_u8(tab->title())).str()));
     label_top->SetFont(::Label::Body_14);
     label_top->SetForegroundColour(wxColour(38,46,48));
@@ -129,6 +132,16 @@ SavePresetDialog::Item::Item(Preset::Type type, const std::string &suffix, wxBox
     m_input_ctrl->SetMinSize(wxSize(SAVE_PRESET_DIALOG_INPUT_SIZE));
     m_input_ctrl->SetMaxSize(wxSize(SAVE_PRESET_DIALOG_INPUT_SIZE));
 
+    // Orca: the printer the nozzle's preset stays in, to the left of the preset's name and not editable.
+    if (!m_nozzle_of.empty()) {
+        auto *printer_ctrl = new ::TextInput(parent, from_u8(m_nozzle_of), wxEmptyString, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_READONLY);
+        printer_ctrl->SetBackgroundColor(input_bg);
+        printer_ctrl->SetMinSize(wxSize(FromDIP(140), FromDIP(28)));
+        printer_ctrl->SetMaxSize(wxSize(FromDIP(140), FromDIP(28)));
+        printer_ctrl->SetToolTip(_L("The printer this nozzle preset belongs to."));
+        printer_ctrl->Disable();
+        input_sizer_h->Add(printer_ctrl, 0, wxALIGN_CENTER | wxRIGHT, FromDIP(8));
+    }
 
     input_sizer_v->Add(m_input_ctrl, 1, wxEXPAND, 0);
     input_sizer_h->Add(input_sizer_v, 1, wxALIGN_CENTER, 0);
@@ -307,8 +320,8 @@ void SavePresetDialog::Item::update()
     std::string   saved_as = m_preset_name;
     const Preset &edited   = m_presets->get_edited_preset();
     const bool    own_printer = !m_user_printer.empty() && m_preset_name == m_user_printer;
-    const bool    new_printer = m_type == Preset::TYPE_PRINTER && !own_printer && (!m_user_printer.empty() || m_preset_name != edited.name) &&
-                                edited.printer_technology() == ptFFF;
+    const bool    new_printer = m_type == Preset::TYPE_PRINTER && !own_printer && m_nozzle_of.empty() &&
+                                (!m_user_printer.empty() || m_preset_name != edited.name) && edited.printer_technology() == ptFFF;
     if (new_printer)
         if (const auto *nozzle_diameter = edited.config.option<ConfigOptionFloats>("nozzle_diameter"); nozzle_diameter != nullptr && !nozzle_diameter->values.empty())
             saved_as = printer_variant_preset_name(m_preset_name, format_printer_variant(nozzle_diameter->values.front()));
@@ -318,6 +331,15 @@ void SavePresetDialog::Item::update()
     m_valid_type = status == PresetNameStatus::Invalid ? NoValid : status == PresetNameStatus::Warning ? Warning : Valid;
     if (m_valid_type != NoValid && new_printer && wxGetApp().preset_bundle->printers.find_user_printer_model(m_preset_name) != nullptr) {
         info_line    = from_u8((boost::format(_u8L("Printer \"%1%\" already exists.")) % m_preset_name).str());
+        m_valid_type = NoValid;
+    }
+    // Orca: a nozzle's preset replaces only another preset of its printer and nozzle size, so the printer
+    // loses no size and no other printer a preset.
+    if (const Preset *existing = m_valid_type != NoValid && !m_nozzle_of.empty() && m_preset_name != edited.name ?
+                                     m_presets->find_preset(m_preset_name, false) : nullptr;
+        existing != nullptr && (existing->user_printer_model() != m_nozzle_of ||
+                                existing->config.opt_string("printer_variant") != edited.config.opt_string("printer_variant"))) {
+        info_line    = from_u8((boost::format(_u8L("Preset \"%1%\" already exists.")) % m_preset_name).str());
         m_valid_type = NoValid;
     }
 

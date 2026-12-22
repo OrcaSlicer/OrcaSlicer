@@ -2215,9 +2215,10 @@ void register_preset_tools(CommandCatalog& catalog)
         "{reset_all: true, values}` first.\n"
         "- Type printer: a user printer keeps the settings of the machine once for all of its nozzle sizes, and each "
         "size's in a preset. `scope` says which the edits are saved to and which `name` names: nozzle (default) the "
-        "selected size's preset, printer the printer. A new name makes a new printer either way: with nozzle its preset "
-        "has that name and the printer the name without a trailing \"<size> nozzle\", with printer the preset is "
-        "\"<name> <size> nozzle\"; refused when a printer of that name exists. The reply's `saved` is the preset, with the "
+        "selected size's preset, printer the printer. A new name with printer makes a new printer, whose preset is "
+        "\"<name> <size> nozzle\"; refused when a printer of that name exists. A new name with nozzle makes, on a user "
+        "printer, another preset of that size in the same printer, and on any other printer a new printer: its preset "
+        "has that name and the printer the name without a trailing \"<size> nozzle\". The reply's `saved` is the preset, with the "
         "`printer` and the `scope`.",
         object_schema({{"type", enum_prop({"printer", "process", "filament"}, "Preset category.")},
                        {"name", prop("string", "Name to save under; with scope printer, the printer's.")},

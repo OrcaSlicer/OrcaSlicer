@@ -5799,6 +5799,34 @@ Preset *PresetBundle::get_similar_printer_preset(std::string printer_model, std:
     return printer_presets.begin()->second;
 }
 
+std::vector<std::pair<std::string, std::string>> PresetBundle::user_printer_nozzles(const std::string &model_name) const
+{
+    const std::vector<const Preset*> presets = printers.user_printer_variants(model_name);
+    std::map<std::string, int>       presets_of_size;
+    for (const Preset *preset : presets)
+        ++presets_of_size[preset->config.opt_string("printer_variant")];
+
+    std::vector<std::pair<std::string, std::string>> nozzles;
+    std::map<std::string, int>                       presets_of_label;
+    for (const Preset *preset : presets) {
+        const std::string &size  = preset->config.opt_string("printer_variant");
+        std::string        label = size;
+        if (presets_of_size[size] > 1) {
+            label = boost::starts_with(preset->name, model_name + " ") ? preset->name.substr(model_name.size() + 1) : preset->name;
+            if (!boost::starts_with(label, size))
+                label = size + " " + label;
+        }
+        ++presets_of_label[label];
+        nozzles.emplace_back(std::move(label), preset->name);
+    }
+    // Two names that shorten to one label are listed whole.
+    for (auto &[label, name] : nozzles)
+        if (presets_of_label[label] > 1)
+            label = name;
+    std::sort(nozzles.begin(), nozzles.end());
+    return nozzles;
+}
+
 // ORCA: the variant a printer preset stands for where a nozzle is picked. A user preset that changed its nozzle
 // diameter keeps the printer_variant of the preset it is based on ("0.4" on a 0.8 copy of the 0.4 preset): it stands
 // for its nozzle. A system preset, a variant naming no diameter and nozzles of several diameters stay as they are.
@@ -5831,11 +5859,24 @@ Preset *PresetBundle::get_printer_preset_of_variant(const std::string &printer_v
     const Preset      &selected      = printers.get_selected_preset();
     // Orca: a user printer's nozzle sizes are its own presets, and a pick never leaves the printer for
     // another user printer of the same system model. See docs/HLSD/user-printer-presets.md.
-    if (!selected.user_printer_model().empty() && !printer_variant.empty()) {
+    if (const std::string user_model = selected.user_printer_model(); !user_model.empty() && !printer_variant.empty()) {
+        // An entry of the printer's nozzle list names one preset.
+        for (const auto &[label, name] : this->user_printer_nozzles(user_model))
+            if (label == printer_variant)
+                return printers.find_preset(name, false, true);
+        // A size the printer has several presets of: the selected one, else the one named after the size, else
+        // the first.
+        const std::string selected_name = selected.name;
+        const std::string size_name     = printer_variant_preset_name(user_model, printer_variant);
+        Preset           *found         = nullptr;
         for (Preset &preset : printers.m_presets)
-            if (preset.user_printer_model() == selected.user_printer_model() && printer_preset_variant(preset) == printer_variant)
-                return &preset;
-        return nullptr;
+            if (preset.user_printer_model() == user_model && printer_preset_variant(preset) == printer_variant) {
+                if (preset.name == selected_name)
+                    return &preset;
+                if (found == nullptr || preset.name == size_name)
+                    found = &preset;
+            }
+        return found;
     }
     const std::string &printer_model = selected.config.opt_string("printer_model");
     const auto         is_user       = [this](const Preset &preset) { return printers.get_preset_base(preset) != &preset; };

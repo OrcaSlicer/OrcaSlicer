@@ -1949,6 +1949,10 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     if (own_variant == diameter.ToStdString() && !nozzles_apart) {
         return true;
     }
+    // Orca: a user printer's entry may name the preset itself (PresetBundle::user_printer_nozzles()).
+    for (const auto &[label, name] : wxGetApp().preset_bundle->user_printer_nozzles(printer_preset.user_printer_model()))
+        if (name == printer_preset.name && label == into_u8(diameter) && !nozzles_apart)
+            return true;
     // A named variant ("0.4 High Flow") shares its diameter with the standard profile, which selecting
     // the plain diameter switches back to, so only a preset naming no variant is kept by its diameter.
     if (printer_variant.empty() && nozzle_diameter && nozzle_diameter->size() > 0) {
@@ -1963,7 +1967,7 @@ bool Sidebar::priv::switch_diameter_to(const wxString &diameter, bool device_syn
     // sync with the connected printer selects the preset as before.
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     auto preset          = device_sync ? preset_bundle->get_similar_printer_preset({}, diameter.ToStdString()) :
-                                         preset_bundle->get_printer_preset_of_variant(diameter.ToStdString());
+                                         preset_bundle->get_printer_preset_of_variant(into_u8(diameter));
     if (preset == nullptr) {
         // ORCA add a text. this appears when user tries to change nozzle value but config doesnt have a inherited or compatible preset
         MessageDialog dlg(this->plater, _L("Configuration incompatible"), _L("Warning"), wxICON_WARNING | wxOK);
@@ -4177,6 +4181,17 @@ void Sidebar::update_presets(Preset::Type preset_type)
         auto nozzle_volumes = wxGetApp().preset_bundle->project_config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type");
         auto diameters = wxGetApp().preset_bundle->printers.diameters_of_selected_printer();
         auto diameter = printer_preset.config.opt_string("printer_variant");
+        // Orca: a user printer lists its presets, which tells several of one nozzle size apart
+        // (PresetBundle::user_printer_nozzles()).
+        const std::string user_printer = printer_preset.user_printer_model();
+        if (const auto nozzles = preset_bundle.user_printer_nozzles(user_printer); !nozzles.empty()) {
+            diameters.clear();
+            for (const auto &[label, name] : nozzles) {
+                diameters.push_back(label);
+                if (name == printer_preset.name)
+                    diameter = label;
+            }
+        }
         const bool has_flow_variant = preset_bundle.support_different_extruders();
         auto update_extruder_variant = [&printer_preset, extruders, nozzle_volumes_def, nozzle_volumes, extruder_variants,
                                         has_flow_variant](ExtruderGroup &extruder, size_t row, int index) {
@@ -4204,7 +4219,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
             combo_flow->Show(has_flow_variant && combo_flow->GetCount() > 0);
         };
 
-        auto update_extruder_diameter = [&diameters, &nozzle_diameter, &diameter](int extruder_index,ExtruderGroup & extruder) {
+        auto update_extruder_diameter = [&diameters, &nozzle_diameter, &diameter, &user_printer](int extruder_index,ExtruderGroup & extruder) {
             extruder.combo_diameter->Clear();
             if (extruder_index >= int(nozzle_diameter->values.size()))
                 return;
@@ -4221,13 +4236,15 @@ void Sidebar::update_presets(Preset::Type preset_type)
                 diameters[0] = nozzle_dia;
             }
             // Orca: Check if the actual nozzle diameter exists in the list, if not add it as a custom option
-            if (std::find(diameters.begin(), diameters.end(), nozzle_dia) == diameters.end() && !nozzle_dia.empty()) {
+            // A user printer's entry of that diameter may be named after its preset ("0.4 hardened").
+            if (std::find(diameters.begin(), diameters.end(), nozzle_dia) == diameters.end() && !nozzle_dia.empty() &&
+                (user_printer.empty() || !keep_variant)) {
                 diameters.push_back(nozzle_dia);
             }
             for (size_t i = 0; i < diameters.size(); ++i) {
                 if (diameters[i] == selected_variant)
                     select = extruder.combo_diameter->GetCount();
-                extruder.combo_diameter->Append(diameters[i], {});
+                extruder.combo_diameter->Append(from_u8(diameters[i]), {});
             }
             extruder.combo_diameter->SetSelection(select);
             extruder.diameter = nozzle_dia;
@@ -4265,7 +4282,7 @@ void Sidebar::update_presets(Preset::Type preset_type)
             // ORCA sync unified nozzle combo box
             p->combo_nozzle_dia->Clear();
             for (size_t i = 0; i < diameters.size(); ++i)
-                p->combo_nozzle_dia->Append(diameters[i], {});
+                p->combo_nozzle_dia->Append(from_u8(diameters[i]), {});
             // Prefer the variant the preset names: a mixed-nozzle machine reads "0.4+0.6", which is
             // no single extruder's diameter. A user preset that changed its nozzle, saved or not, reads that
             // nozzle, not the variant it inherited (PresetBundle::printer_preset_variant()).

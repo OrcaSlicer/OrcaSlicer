@@ -1235,7 +1235,7 @@ public:
     const std::map<std::string, Preset>& user_printer_models() const { return m_user_models; }
     const Preset*   find_user_printer_model(const std::string &name) const;
     const Preset*   user_printer_model_of(const DynamicPrintConfig &config) const override;
-    // The presets that name a user printer model, one per nozzle size, in name order.
+    // The presets that name a user printer model, in name order: one per nozzle size, or several of a size.
     std::vector<const Preset*> user_printer_variants(const std::string &model_name) const;
     // Where a user printer model of that name is stored.
     std::string     path_for_user_printer_model(const std::string &model_name) const;

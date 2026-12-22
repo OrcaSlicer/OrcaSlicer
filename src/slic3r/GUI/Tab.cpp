@@ -9076,9 +9076,13 @@ bool Tab::save_preset(std::string name /*= ""*/, bool detach, bool save_to_proje
 
     // Orca: a printer saved under a new name becomes a user printer: a model of that name holding its
     // printer-wide settings, and this nozzle size as "<name> X.X nozzle". A save under the preset's own
-    // name (Detach, a nozzle's settings) keeps the preset as it is.
+    // name (Detach, a nozzle's settings) keeps the preset as it is. A nozzle size of a user printer saved
+    // under a new name stays in that printer, as another preset of the size.
+    const bool nozzle_of_user_printer = m_type == Preset::TYPE_PRINTER && user_printer.empty() &&
+        m_presets->user_printer_model_of(m_presets->get_selected_preset().config) != nullptr;
     std::string new_printer_model;
-    if (m_type == Preset::TYPE_PRINTER && !from_input && !save_to_project && !detach && (named_in_dialog || name != curr_preset_name) &&
+    if (m_type == Preset::TYPE_PRINTER && !from_input && !save_to_project && !detach && !nozzle_of_user_printer &&
+        (named_in_dialog || name != curr_preset_name) &&
         static_cast<TabPrinter*>(this)->m_printer_technology == ptFFF) {
         const auto       *nozzle_diameter = edited_preset.config.option<ConfigOptionFloats>("nozzle_diameter");
         const std::string variant = nozzle_diameter != nullptr && !nozzle_diameter->values.empty() ?

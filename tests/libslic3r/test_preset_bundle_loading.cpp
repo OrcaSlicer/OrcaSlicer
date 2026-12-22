@@ -10205,6 +10205,52 @@ TEST_CASE("A nozzle picked on a user printer is that printer's, not another user
     // The other user printer and the system printer have a 0.8 nozzle, this printer does not.
     CHECK(bundle.get_printer_preset_of_variant("0.8") == nullptr);
 }
+TEST_CASE("Several presets of one nozzle size of a user printer are listed and picked by their names", "[Preset][Bundle]")
+{
+    using Nozzles = std::vector<std::pair<std::string, std::string>>;
+    ScopedTemporaryDir temp_dir;
+    PresetBundle       bundle;
+    add_system_printer(bundle, "Test Printer 0.4 nozzle", "0.4", "SYSTEM 0.4");
+    add_system_printer(bundle, "Test Printer 0.6 nozzle", "0.6", "SYSTEM 0.6");
+    write_user_printer_model(temp_dir.path(), "My Printer", "");
+    write_user_printer_variant(temp_dir.path(), "My Printer 0.4 nozzle", "Test Printer 0.4 nozzle", "My Printer");
+    write_user_printer_variant(temp_dir.path(), "My Printer 0.6 nozzle", "Test Printer 0.6 nozzle", "My Printer");
+    load_user_printers(bundle, temp_dir.path());
+    REQUIRE(bundle.printers.select_preset_by_name("My Printer 0.4 nozzle", true));
+
+    // One preset per size: the sizes, as a system printer lists them.
+    CHECK(bundle.user_printer_nozzles("My Printer") == Nozzles{{"0.4", "My Printer 0.4 nozzle"}, {"0.6", "My Printer 0.6 nozzle"}});
+
+    // The 0.4 nozzle saved under two more names stays in the printer.
+    bundle.printers.save_current_preset("My Printer 0.4 hardened");
+    bundle.printers.save_current_preset("Steel");
+    for (const std::string name : {"My Printer 0.4 hardened", "Steel"}) {
+        const Preset *saved = bundle.printers.find_preset(name);
+        REQUIRE(saved != nullptr);
+        CHECK(saved->user_printer_model() == "My Printer");
+        CHECK(saved->inherits() == "Test Printer 0.4 nozzle");
+        CHECK(read_json(saved->file).value("user_printer_model", "") == "My Printer");
+    }
+    CHECK(bundle.printers.diameters_of_selected_printer() == std::vector<std::string>{"0.4", "0.6"});
+    CHECK(bundle.user_printer_nozzles("My Printer") == Nozzles{{"0.4 Steel", "Steel"},
+                                                                 {"0.4 hardened", "My Printer 0.4 hardened"},
+                                                                 {"0.4 nozzle", "My Printer 0.4 nozzle"},
+                                                                 {"0.6", "My Printer 0.6 nozzle"}});
+
+    // An entry picks its preset. The size alone picks the selected preset of that size, else the one named after it.
+    REQUIRE(bundle.printers.select_preset_by_name("My Printer 0.6 nozzle", true));
+    const auto picked = [&bundle](const std::string &entry) {
+        const Preset *preset = bundle.get_printer_preset_of_variant(entry);
+        return preset != nullptr ? preset->name : std::string();
+    };
+    CHECK(picked("0.4 hardened") == "My Printer 0.4 hardened");
+    CHECK(picked("0.4 Steel") == "Steel");
+    CHECK(picked("0.4") == "My Printer 0.4 nozzle");
+    REQUIRE(bundle.printers.select_preset_by_name("Steel", true));
+    CHECK(picked("0.4") == "Steel");
+    CHECK(picked("0.6") == "My Printer 0.6 nozzle");
+}
+
 TEST_CASE("A printer-wide change saved to a user printer's model reaches every nozzle size", "[Preset][Bundle]")
 {
     ScopedTemporaryDir temp_dir;
