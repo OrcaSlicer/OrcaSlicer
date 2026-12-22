@@ -136,7 +136,8 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
             fila_item_jj["nozzle_v"] = (nozzle_info.volume_type == NozzleVolumeType::nvtHighFlow) ? "High Flow" : "Standard";
             fila_item_jj["cate"] = fila.filament_id;
-            fila_item_jj["color"] = fila.color;
+            // The printer's colours are "RRGGBBAA"; one picked by hand in the send dialog is stored as "#RRGGBBAA".
+            fila_item_jj["color"] = !fila.color.empty() && fila.color.front() == '#' ? fila.color.substr(1) : fila.color;
             filament_info_jj.push_back(fila_item_jj);
         }
     }

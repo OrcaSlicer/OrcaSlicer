@@ -208,6 +208,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
         // lookups for the direct-connected rack (H3C)
         std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
         std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
+        std::optional<int>          GetRackPositionByBindSlot(const DevAmsSlotId& slot) const; // the rack position a slot feeds, with or without a hotend
         std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
 
@@ -222,6 +223,11 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        /* replace nozzle (device reports src/tar position while a rack nozzle stands in for the toolhead) */
        std::optional<int> GetReplaceNozzleSrc() const { return m_replace_nozzle_src; }
        std::optional<int> GetReplaceNozzleTar() const { return m_replace_nozzle_tar; }
+       // Whether a nozzle mapping the printer computed holds for one print job only, so a new send asks
+       // again. True on a direct-connected rack: the mapping follows the slots and the hotends' state it
+       // was asked with (after a cancelled print a hotend stays on the toolhead). Elsewhere the mapping is
+       // kept, with any hotend picked by hand.
+       bool               IsNozzleMappingPerJob() const;
 
    private:
        void ClearNozzles();

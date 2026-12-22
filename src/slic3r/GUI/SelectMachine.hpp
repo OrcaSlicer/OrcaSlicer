@@ -607,6 +607,8 @@ public:
     bool CheckErrorSyncNozzleMappingResultV1(MachineObject* obj_);
     bool CheckErrorSyncNozzleMappingResultV0(MachineObject* obj_);
     void clear_nozzle_mapping();
+    void invalidate_rack_nozzle_mapping(MachineObject* obj_);
+    void invalidate_per_job_nozzle_mapping();
     bool use_dynamic_nozzle_map() const;
 
     // Filament Track Switch: warn when the sliced switch state doesn't match the installed
