@@ -64,7 +64,8 @@ OverhangSpeedModelDialog::OverhangSpeedModelDialog(wxWindow* parent, std::vector
                         _L("Drag points on the graph or edit them in the table. 0% overhang is a fully supported "
                            "wall, 100% a wall over nothing."),
                         speed_appearance(OverhangSpeedModel(columns[variants[selected].column].value,
-                                                            columns[variants[selected].column].wall_speed),
+                                                            columns[variants[selected].column].wall_speed,
+                                                            columns[variants[selected].column].defaults),
                                          columns[variants[selected].column].supported_limit),
                         make_model(columns[variants[selected].column]), "overhang_speed_model_editor"),
       m_columns(std::move(columns)), m_variants(std::move(variants)), m_column(m_variants[selected].column),

@@ -30,9 +30,9 @@ A variant's string holds its whole curve, as the pressure advance model does: `x
 by `;`. `x` is the overhang in %, above 0 and at most 100, strictly increasing, and the last one is
 100. `y` is the speed there: in % of the wall speed when it ends in `%`, otherwise in mm/s, one unit
 for all points, above 0 and at most 1000% or 2000 mm/s. The point at 0% is not saved: it is the wall
-speed itself, so a string holds at most 49 points, 50 with it. A blank string has no points. The
-editor rounds the points it moves, adds, converts or generates to two decimals; typed, imported and
-pasted values are kept as they are.
+speed itself, so a string holds at most 49 points, 50 with it; one that holds it does not read. A
+blank string has no points. The editor rounds the coordinates it moves, and the points it adds,
+converts or generates, to two decimals; typed, imported and pasted values are kept as they are.
 
 Strings are not nullable, so a user preset or an object keeps the whole vector of variants. The
 three functions that remap variant values to another printer's layout
@@ -103,7 +103,8 @@ ordinary walls there.
 
 Speeds above the wall speed still print faster only under the conditions of the five speeds: Allow
 overhang speeds above wall speed on, a path at the wall speed and not on a scarf joint, and the
-filament's volumetric speed as the limit. The slowdown for curled perimeters applies as with the five speeds.
+filament's volumetric speed as the limit. The slowdown for curled perimeters applies along the
+model's curve as it does along the five speeds.
 
 A string that does not read, such as one written by hand, stops slicing while the model is in use.
 `Print::validate()` reports it before slicing starts, with the row of the editor's table. It names
@@ -166,7 +167,9 @@ speeds, so the user starts from what slices now. The tab remembers that curve (`
 `TabPrintModel`, keyed by the object's `ModelConfig`), and turning the flag off while the model is
 still that curve empties it again. So does turning it off when the saved preset's model is empty
 and the model is the curve the five speeds give now, which covers an undo. Trying the check box
-therefore leaves the settings as they were.
+therefore leaves the settings as they were, and a curve saved in the preset stays. An object whose
+own flag is reset follows the process again, so its model is not filled. When the flag of an object
+turns off or is reset, a curve the tab remembers it filled gives way to the process's model.
 
 **The editor.** `OverhangSpeedModelDialog` derives from `CurveEditorDialog` (see
 [curve-editor.md](curve-editor.md)) with an `OverhangSpeedModel` for each variant:
@@ -178,8 +181,14 @@ therefore leaves the settings as they were.
 - The unit switch converts the rows through the variant's outer wall speed (`rewrite_rows()`). A
   variant without a wall speed cannot convert, and the switch is disabled. A unit switch counts as a
   modification even when the rows read the same (`CurveModel::is_modified()` is virtual for this).
+  Converted speeds are rounded, so the model keeps the ones it converted: switching back restores
+  them for the points that did not change since, and the curve reads unmodified again.
 - Reset to defaults loads `overhang_speed_default_curve()`. An empty table means that the five speeds
-  apply, and Add point inserts a flat curve at the wall speed from 0% to 100%.
+  apply, and Add point inserts a flat curve at the wall speed from 0% to 100%. An empty model opens in
+  the unit of the defaults, so that a reset saves them as they are.
+- Import and paste take the string of a variant as it is saved, besides the table's CSV
+  (`complete_points()`): the point at 0% is added when it is missing, and speeds that end with `%` are
+  converted when the editor shows mm/s. Speeds without it are in the unit shown.
 - The contour error is hatched on the graph and named in a note above it.
 
 ## Constraints
@@ -198,7 +207,8 @@ therefore leaves the settings as they were.
 
 - `tests/libslic3r/test_overhang_speed_model.cpp`: reading and validating strings, sampling within the
   tolerance and between the points, the cache, the editor's model (anchor, units, conversion, drag
-  bounds, defaults, seeds), the curve of the five speeds and the contour error, and the options.
+  bounds, defaults, seeds, pasted strings), the curve of the five speeds and the contour error, the
+  flag's fill, and the options.
 - `tests/libslic3r/test_config_variant_expansion.cpp`: the curves of each variant through the variant
   remaps of presets and objects.
 - `tests/fff_print/test_extrusion_processor.cpp`: wall speeds under the model, the drawn curve from 0%,

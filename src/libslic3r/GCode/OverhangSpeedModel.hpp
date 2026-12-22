@@ -99,6 +99,14 @@ std::string overhang_speed_curve_from_config(const DynamicPrintConfig& config, s
 std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const DynamicPrintConfig& parent,
                                          size_t column, double supported_limit);
 
+// The overhang speed model of a variant once its flag turns on or off. On, an empty model starts from ranges, the curve
+// of the five overhang speeds, which start remembers; one that does not read is left for the editor to show. Off, a
+// model that is still the curve it started from is empty again, and so is one that is the curve the ranges give now
+// where saved, the model saved, is empty (an undo brings the curve back but not start): trying the check box leaves the
+// settings as they were. The model saved stays.
+std::string overhang_speed_model_for_flag(const std::string& model, bool on, const std::string& ranges,
+                                          std::string& start, const std::string& saved);
+
 // The editing rules of one nozzle variant's curve. Its rows start with the point at 0% overhang, which shows the wall
 // speed: 100 in %, wall_speed in mm/s. That point is locked and is not saved.
 class OverhangSpeedModel : public CurveModel
@@ -107,7 +115,9 @@ public:
     // value: the saved value of the variant. wall_speed: its outer wall speed in mm/s, or 0 when unknown, which
     // places the point at 0% in mm/s and converts units. defaults: the saved value that Reset to defaults loads; when
     // blank, or in another unit with no known wall speed, it loads an empty model, which slices with the five ranges.
-    explicit OverhangSpeedModel(const std::string& value = {}, double wall_speed = 0.0, std::string defaults = {});
+    // A model of a blank value is in their unit, so that a reset saves them as they are.
+    explicit OverhangSpeedModel(const std::string& value = {}, double wall_speed = 0.0,
+                                const std::string& defaults = {});
 
     OverhangSpeedUnit unit() const { return m_unit; }
     double            wall_speed() const { return m_wall_speed; }
@@ -118,8 +128,9 @@ public:
     bool              is_modified() const override;
     // The saved value of the accepted rows: the value read while the model is not modified.
     std::string       value() const;
-    // Converts rows to the unit through the wall speed and makes it the unit of the model. Fails, changing nothing,
-    // when the wall speed is unknown or a row does not hold numbers.
+    // Converts rows to the unit through the wall speed and makes it the unit of the model. A point the last conversion
+    // gave gets back the speed it had before, which rounding would change. Fails, changing nothing, when the wall
+    // speed is unknown or a row does not hold numbers.
     bool              convert_rows(Rows& rows, OverhangSpeedUnit unit);
 
     const char* validate_points(const std::vector<double>& x, const std::vector<double>& y, int& row) const override;
@@ -139,19 +150,28 @@ public:
     // The largest speed a point may have.
     static double maximum_speed(OverhangSpeedUnit unit);
 
+protected:
+    // So that a saved value pastes: adds the point at 0% it leaves out, and reads speeds in % in either unit.
+    void complete_points(Rows& rows) const override;
+
 private:
     OverhangSpeedModel(std::pair<std::vector<std::string>, OverhangSpeedUnit> parameters, const std::string& value,
                        double wall_speed, std::string defaults);
     // The text of the speed of the point at 0%.
     std::string anchor_text() const;
+    // Converts the text of a speed to the unit, from the other one. Fails, changing nothing, when the wall speed is
+    // unknown or the text is not a number.
+    bool        convert_speed(std::string& speed, OverhangSpeedUnit unit) const;
 
     OverhangSpeedUnit m_unit;
     OverhangSpeedUnit m_initial_unit;
     double            m_wall_speed;
     std::string       m_value;
     std::string       m_defaults;
-    // In mm/s with no known wall speed, the point at 0% takes the speed of the first saved point.
+    // In mm/s with no known wall speed, the point at 0% takes the speed of the first saved point, or of the defaults.
     std::string       m_fallback_anchor;
+    // The points the last conversion gave, with the texts of the speeds it converted.
+    std::map<std::pair<double, double>, std::string> m_converted_from;
     bool              m_value_readable = true;
 };
 

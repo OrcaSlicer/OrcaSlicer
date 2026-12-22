@@ -742,7 +742,8 @@ protected:
 	// Saves the overhang speed models of all nozzle variants that the editor changed.
 	virtual void load_overhang_speed_models(const std::vector<std::string>& models);
 	// Fills the empty overhang speed model of a variant column from its five overhang speeds when on, or empties it
-	// again when off, as a dependent edit of the flag: on an object tab, each selected object by its own settings.
+	// again when off, as a dependent edit of the flag. On an object tab, each selected object by its own settings and
+	// flag; off, a curve the flag filled gives way to the process's model.
 	virtual void fill_overhang_speed_model(size_t column, bool on);
 
 	// For each variant column of the process (nullptr) or of the settings of an object, a part or a height range, the

@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -37,6 +38,19 @@ constexpr double speed_sample_tolerance   = 0.25;
 constexpr size_t maximum_kept_samples = 256;
 
 const char* finite_number_message() { return L("Enter a finite number in each cell."); }
+
+const char* wall_point_message()
+{
+    // xgettext:no-c-format, no-boost-format
+    return L("The first point is the wall speed at 0% overhang and cannot be changed.");
+}
+
+// Whether the text of an overhang is that of the point at 0%, which is the wall speed and is not saved.
+bool is_wall_point(const std::string& overhang)
+{
+    double x;
+    return CurveModel::read_number(overhang, x) && x == 0.;
+}
 
 std::string format_coordinate(double value)
 {
@@ -113,6 +127,7 @@ const char* check_points(OverhangSpeedUnit unit, const std::vector<double>& x, c
     for (size_t i = start; i < x.size(); ++i) {
         row = int(i);
         if (!std::isfinite(x[i]) || !std::isfinite(y[i])) return finite_number_message();
+        if (start == 0 && i == 0 && x[i] == 0.) return wall_point_message();
         // xgettext:no-c-format, no-boost-format
         if (x[i] > maximum_overhang) return L("Overhangs must be at most 100%.");
         if (x[i] <= previous) return L("Overhangs must strictly increase.");
@@ -138,18 +153,22 @@ const char* check_points(OverhangSpeedUnit unit, const std::vector<double>& x, c
 }
 
 // The rows the editor shows for a saved value, the point at 0% first, and the unit of the value: that of its first
-// point. A point in the other unit keeps its number, and a third field is dropped; slicing rejects such a value, so
-// the model counts it as modified and saving it from the editor gives all points the editor's unit.
-std::pair<std::vector<std::string>, OverhangSpeedUnit> editor_parameters(const std::string& value)
+// point, or for a blank value that of its defaults. A point in the other unit keeps its number, a third field is
+// dropped, and so is a saved point at 0%; slicing rejects such a value, so the model counts it as modified and saving
+// it from the editor gives all points the editor's unit.
+std::pair<std::vector<std::string>, OverhangSpeedUnit> editor_parameters(const std::string& value,
+                                                                         const std::string& defaults)
 {
     const std::vector<std::string> entries = split_entries(value);
-    if (entries.empty()) return {{}, OverhangSpeedUnit::Percent};
-    const OverhangSpeedUnit unit = split_entry(entries.front()).percent ? OverhangSpeedUnit::Percent :
-                                                                           OverhangSpeedUnit::MillimetersPerSecond;
+    if (entries.empty())
+        return {{}, defaults.empty() ? OverhangSpeedUnit::Percent : editor_parameters(defaults, {}).second};
+    const size_t first = is_wall_point(split_entry(entries.front()).x) ? 1 : 0;
+    const OverhangSpeedUnit unit = split_entry(entries[std::min(first, entries.size() - 1)]).percent ?
+                                       OverhangSpeedUnit::Percent : OverhangSpeedUnit::MillimetersPerSecond;
     // The point at 0% is filled in by the model, which knows the wall speed.
     std::vector<std::string> parameters{"0,"};
-    for (const std::string& entry : entries) {
-        const EntryText text = split_entry(entry);
+    for (size_t i = first; i < entries.size(); ++i) {
+        const EntryText text = split_entry(entries[i]);
         parameters.push_back(text.x + "," + text.y);
     }
     return {std::move(parameters), unit};
@@ -193,9 +212,11 @@ std::string overhang_speed_curve_error(const std::string& value)
     if (error == nullptr) return {};
     std::string message = _u8L(error);
     const std::vector<std::string> entries = split_entries(value);
-    // The first row of the editor's table is the point at 0%, which is not saved.
-    if (point >= 0 && point < int(entries.size()))
-        message = Slic3r::format(_u8L("Table row %d: %s"), point + 2, message) + " [" + entries[point] + "]";
+    if (point >= 0 && point < int(entries.size())) {
+        // The first row of the editor's table is the point at 0%, which a value that reads does not hold.
+        const int row = is_wall_point(split_entry(entries.front()).x) ? point + 1 : point + 2;
+        message = Slic3r::format(_u8L("Table row %d: %s"), row, message) + " [" + entries[point] + "]";
+    }
     return message;
 }
 
@@ -384,8 +405,22 @@ std::string overhang_speed_default_curve(const DynamicPrintConfig& config, const
     return overhang_speed_curve_from_config(defaults, column, supported_limit);
 }
 
-OverhangSpeedModel::OverhangSpeedModel(const std::string& value, double wall_speed, std::string defaults)
-    : OverhangSpeedModel(editor_parameters(value), value, wall_speed, std::move(defaults))
+std::string overhang_speed_model_for_flag(const std::string& model, bool on, const std::string& ranges,
+                                          std::string& start, const std::string& saved)
+{
+    if (on) {
+        if (!model.empty()) return model;
+        start = ranges;
+        return ranges;
+    }
+    const std::string from = std::move(start);
+    start.clear();
+    if (model == saved) return model;
+    return (!from.empty() && model == from) || (saved.empty() && model == ranges) ? std::string() : model;
+}
+
+OverhangSpeedModel::OverhangSpeedModel(const std::string& value, double wall_speed, const std::string& defaults)
+    : OverhangSpeedModel(editor_parameters(value, defaults), value, wall_speed, defaults)
 {}
 
 OverhangSpeedModel::OverhangSpeedModel(std::pair<std::vector<std::string>, OverhangSpeedUnit> parameters,
@@ -408,7 +443,11 @@ OverhangSpeedModel::OverhangSpeedModel(std::pair<std::vector<std::string>, Overh
       m_defaults(std::move(defaults))
 {
     const Rows initial = rows();
-    if (!initial.empty()) m_fallback_anchor = initial.front().second;
+    if (!initial.empty())
+        m_fallback_anchor = initial.front().second;
+    else if (m_unit == OverhangSpeedUnit::MillimetersPerSecond)
+        // The unit of the defaults.
+        m_fallback_anchor = OverhangSpeedModel(m_defaults, m_wall_speed).anchor_text();
     OverhangSpeedCurve curve;
     int                point = -1;
     m_value_readable = read_overhang_speed_curve(value, curve, point) == nullptr;
@@ -446,22 +485,48 @@ std::string OverhangSpeedModel::value() const
     return value;
 }
 
+bool OverhangSpeedModel::convert_speed(std::string& speed, OverhangSpeedUnit unit) const
+{
+    double value;
+    if (!std::isfinite(m_wall_speed) || m_wall_speed <= 0. || !read_number(speed, value)) return false;
+    speed = format_coordinate(unit == OverhangSpeedUnit::Percent ? value * 100. / m_wall_speed :
+                                                                   value * m_wall_speed / 100.);
+    return true;
+}
+
 bool OverhangSpeedModel::convert_rows(Rows& rows, OverhangSpeedUnit unit)
 {
     if (unit == m_unit) return true;
     if (!std::isfinite(m_wall_speed) || m_wall_speed <= 0.) return false;
     Rows converted = rows;
-    for (CurveModel::Row& row : converted) {
-        double speed;
-        if (!read_number(row.second, speed)) return false;
-        row.second = format_coordinate(unit == OverhangSpeedUnit::Percent ? speed * 100. / m_wall_speed :
-                                                                            speed * m_wall_speed / 100.);
+    std::map<std::pair<double, double>, std::string> converted_from;
+    for (Row& row : converted) {
+        const std::string speed = row.second;
+        std::pair<double, double> point;
+        const bool numbers = read_number(row.first, point.first) && read_number(row.second, point.second);
+        const auto source = numbers ? m_converted_from.find(point) : m_converted_from.end();
+        if (source != m_converted_from.end())
+            row.second = source->second;
+        else if (!convert_speed(row.second, unit))
+            return false;
+        if (numbers && read_number(row.second, point.second)) converted_from[point] = speed;
     }
     m_unit = unit;
+    m_converted_from = std::move(converted_from);
     // The rounded wall speed of the point at 0% would not convert back to the anchor exactly.
-    if (!converted.empty()) converted.front().second = anchor_text();
+    if (!converted.empty() && is_wall_point(converted.front().first)) converted.front().second = anchor_text();
     rows = std::move(converted);
     return true;
+}
+
+void OverhangSpeedModel::complete_points(Rows& rows) const
+{
+    for (Row& row : rows) {
+        if (row.second.empty() || row.second.back() != '%') continue;
+        std::string speed = boost::algorithm::trim_right_copy(row.second.substr(0, row.second.size() - 1));
+        if (m_unit == OverhangSpeedUnit::Percent || convert_speed(speed, m_unit)) row.second = std::move(speed);
+    }
+    if (!is_wall_point(rows.front().first)) rows.insert(rows.begin(), {"0", anchor_text()});
 }
 
 const char* OverhangSpeedModel::validate_points(const std::vector<double>& x, const std::vector<double>& y,
@@ -473,9 +538,7 @@ const char* OverhangSpeedModel::validate_points(const std::vector<double>& x, co
     row = 0;
     if (x.size() == 1) return L("The model must contain at least two points.");
     if (!std::isfinite(x[0]) || !std::isfinite(y[0])) return finite_number_message();
-    if (x[0] != 0. || y[0] != anchor())
-        // xgettext:no-c-format, no-boost-format
-        return L("The first point is the wall speed at 0% overhang and cannot be changed.");
+    if (x[0] != 0. || y[0] != anchor()) return wall_point_message();
     return check_points(m_unit, x, y, 1, row);
 }
 

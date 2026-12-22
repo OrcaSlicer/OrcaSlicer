@@ -4245,24 +4245,6 @@ static std::string overhang_speed_ranges(const DynamicPrintConfig& config, size_
     return overhang_speed_curve_from_config(config, column, overhang_speed_supported_limit(config, nozzle));
 }
 
-// The overhang speed model of a variant once its flag turns on or off. On, an empty model starts from the curve of the
-// ranges, which start remembers; one that does not read is left for the editor to show. Off, a model that is still the
-// curve it started from is empty again, and so is one that is the curve the ranges give now where the model saved is
-// empty (an undo brings the curve back but not start): trying the check box leaves the settings as they were.
-static std::string overhang_speed_model_for_flag(const std::string& model, bool on, const std::string& ranges,
-                                                 std::string& start, bool saved_empty)
-{
-    if (on) {
-        if (!model.empty())
-            return model;
-        start = ranges;
-        return ranges;
-    }
-    const std::string from = std::move(start);
-    start.clear();
-    return (!from.empty() && model == from) || (saved_empty && model == ranges) ? std::string() : model;
-}
-
 void TabPrint::overhang_speed_model_flag_changed()
 {
     const int column = m_extruder_switch ? int(intptr_t(m_extruder_switch->GetClientData())) : 0;
@@ -4276,12 +4258,12 @@ void TabPrint::fill_overhang_speed_model(size_t column, bool on)
     if (models == nullptr || column >= models->size())
         return;
     const auto* saved = m_presets->get_selected_preset().config.option<ConfigOptionStrings>("overhang_speed_model");
-    const bool saved_empty = saved != nullptr && !saved->empty() && saved->get_at(column).empty();
     const double nozzle = printer_nozzle_diameter(*m_preset_bundle, get_current_active_extruder());
     const std::string model = overhang_speed_model_for_flag(models->values[column], on,
                                                             overhang_speed_ranges(*m_config, column, nozzle),
                                                             m_overhang_speed_model_starts[{nullptr, column}],
-                                                            saved_empty);
+                                                            saved != nullptr && !saved->empty() ?
+                                                                saved->get_at(column) : std::string());
     if (model == models->values[column])
         return;
     DynamicPrintConfig new_conf = *m_config;
@@ -4387,7 +4369,8 @@ static bool edit_object_overhang_speed_models(
             models[column] = own->values[column];
         const std::vector<std::string> before = models;
         edit(*config, models);
-        if (models == before)
+        // Models that already were those of the process still drop their override: it would not follow the process.
+        if (models == before && (own == nullptr || models != process.values))
             continue;
         changed = true;
         if (models == process.values)
@@ -4430,12 +4413,20 @@ void TabPrintModel::fill_overhang_speed_model(size_t column, bool on)
         return;
     // Each object by its own settings and model: where the selected objects differ, the tab shows those of one of
     // them. The model an object saves is the process's, which it falls back on.
-    const bool saved_empty = process_models->values[column].empty();
+    const std::string& saved = process_models->values[column];
     const double nozzle = printer_nozzle_diameter(*m_preset_bundle, get_current_active_extruder());
     const auto fill = [&](const ModelConfig& own, std::vector<std::string>& models) {
         const std::string ranges = overhang_speed_ranges(object_print_config(process, own.get()), column, nozzle);
         std::string& start = m_overhang_speed_model_starts[{&own, column}];
-        models[column] = overhang_speed_model_for_flag(models[column], on, ranges, start, saved_empty);
+        // An object without a flag of its own, as once that is reset, follows the process: it needs no curve either.
+        const auto* flags = dynamic_cast<const ConfigOptionBoolsNullable*>(own.option("enable_overhang_speed_model"));
+        const bool own_flag = flags != nullptr && !flags->empty() &&
+                              !flags->is_nil(column < flags->size() ? column : 0);
+        std::string model = overhang_speed_model_for_flag(models[column], on && own_flag, ranges, start, saved);
+        // An object gives up the curve its flag filled for the process's model, which can have points by now.
+        if (model.empty() && !models[column].empty())
+            model = saved;
+        models[column] = std::move(model);
     };
     if (edit_object_overhang_speed_models(m_object_configs, *process_models, fill))
         update_model_config();

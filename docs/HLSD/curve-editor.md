@@ -129,7 +129,8 @@ decimal commas), quoted cells, an optional header (the model's column names, or 
 byte order mark. It also accepts the setting's own text form, `x,y;x,y;`, with or without the last
 semicolon. Two pairs on the only line, `x,y;x,y`, could also be one semicolon row of two decimal
 comma numbers; they are read as two pairs unless that one row is a valid curve of the model by
-itself. A file that does not
+itself. A model can complete the points before they are validated (`complete_points()`), as the
+overhang speed model adds the point at 0% that its saved text leaves out. A file that does not
 parse, breaks validation or has more points than the limit is rejected as a whole with the number
 of the offending line, and the current points stay. Paste (the button, or Ctrl/Cmd+V with the graph
 focused) reads the clipboard through the same parser. A click anywhere on the graph gives it the
