@@ -503,6 +503,24 @@ TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", 
     }
 }
 
+TEST_CASE("A Type 1 tower reheats for the purge without stopping the toolhead", "[WipeTower][Regression]")
+{
+    const std::string flavor = GENERATE("marlin", "klipper");
+    CAPTURE(flavor);
+    DynamicPrintConfig config = wipe_tower_toolchange_config(flavor);
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "filament_cooling_before_tower", "10,10" } });
+    const std::string tower = sliced_wipe_tower(config);
+    const std::string reheat = ";Wipe tower reheat before wipe";
+    size_t reheats = 0;
+    for (size_t pos = tower.find(reheat); pos != std::string::npos; pos = tower.find(reheat, pos + 1), ++reheats) {
+        const size_t line_start = tower.rfind('\n', pos);
+        REQUIRE(line_start != std::string::npos);
+        CHECK(tower.compare(line_start + 1, 4, "M104") == 0);
+        CHECK(tower.compare(line_start >= 4 ? line_start - 4 : 0, 4, "M400") != 0);
+    }
+    CHECK(reheats > 0);
+}
+
 TEST_CASE("The wipe tower sets Klipper's acceleration and accel_to_decel on one line", "[WipeTower]")
 {
     // On separate lines, current Klipper finds nothing it reads on the ACCEL_TO_DECEL one and 0.13
