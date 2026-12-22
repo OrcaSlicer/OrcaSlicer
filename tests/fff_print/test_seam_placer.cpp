@@ -22,6 +22,7 @@
 #include <cstddef>
 #include "libslic3r/Point.hpp"
 #include <vector>
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/ExtrusionEntity.hpp"
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/libslic3r.h"
@@ -157,12 +158,13 @@ template<typename Outline> void set_loop_on_every_layer(PrintObject &object, Out
 std::vector<Vec2d> placed_seams(const SeamPlacer &placer, const PrintObject &object)
 {
     std::vector<Vec2d> starts;
+    SeamPlacer::PlacedOuterWalls placed_outer_walls;
     for (const Layer *layer : object.layers()) {
         const auto *loop = dynamic_cast<const ExtrusionLoop *>(layer->get_region(0)->perimeters.entities.front());
         REQUIRE(loop != nullptr);
         ExtrusionLoop copy = *loop;
         float overhang = 0.0f;
-        placer.place_seam(layer, copy, Point(0, 0), overhang);
+        placer.place_seam(layer, copy, Point(0, 0), overhang, placed_outer_walls);
         starts.push_back(unscale(copy.first_point()));
     }
     return starts;
@@ -1583,9 +1585,55 @@ TEST_CASE("Staggered inner seam stays next to a seam on a hairpin corner", "[Sea
 
     ExtrusionLoop placed = inner;
     float overhang = 0.0f;
-    placer.place_seam(object.layers().front(), placed, Point(0, 0), overhang);
+    SeamPlacer::PlacedOuterWalls placed_outer_walls;
+    placer.place_seam(object.layers().front(), placed, Point(0, 0), overhang, placed_outer_walls);
     // Staggering moves the inner seam about a line width along the wall, never around the loop at random.
     CHECK_THAT((unscale(placed.first_point()) - unscale(tip)).norm(), Catch::Matchers::WithinAbs(0.0, 1.0));
+}
+
+TEST_CASE("Staggered inner seams advance in the print direction for every wall order", "[SeamPlacer][Regression]")
+{
+    const std::string wall_generator = GENERATE("classic", "arachne");
+    const std::string wall_sequence = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
+    const std::string wall_direction = GENERATE("ccw", "cw");
+    CAPTURE(wall_generator, wall_sequence, wall_direction);
+
+    Model model;
+    Print print;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({{"seam_position", "back"}, {"staggered_inner_seams", "1"}, {"wall_loops", "3"},
+                                   {"wall_generator", wall_generator}, {"wall_sequence", wall_sequence},
+                                   {"wall_direction", wall_direction}});
+    Test::init_print({TriangleMesh(its_make_cylinder(10, 1))}, print, model, config);
+    print.process();
+    const PrintObject &object = *print.get_object(0);
+    SeamPlacer placer;
+    placer.init(print, [] {});
+
+    // The first layer ignores the inner-outer-inner order.
+    const Layer *layer = object.layers()[1];
+    const Point center = get_extents(layer->lslices).center();
+    const ExtrusionEntityCollection walls = layer->get_region(0)->perimeters.flatten();
+    REQUIRE(walls.entities.size() == 3);
+
+    SeamPlacer::PlacedOuterWalls placed_outer_walls;
+    std::vector<Vec2d> starts;
+    double direction = 0.;
+    for (const ExtrusionEntity *wall : walls.entities) {
+        const auto *loop = dynamic_cast<const ExtrusionLoop *>(wall);
+        REQUIRE(loop != nullptr);
+        ExtrusionLoop placed = *loop;
+        float overhang = 0.0f;
+        placer.place_seam(layer, placed, Point(0, 0), overhang, placed_outer_walls);
+        direction = placed.is_counter_clockwise() ? 1. : -1.;
+        starts.push_back(unscale(Point(placed.first_point() - center)));
+    }
+    for (size_t i = 1; i < starts.size(); ++i) {
+        const double advance = direction * std::atan2(cross2(starts[i - 1], starts[i]), starts[i - 1].dot(starts[i])) * 10.;
+        CAPTURE(i, advance);
+        CHECK(advance > 0.1);
+        CHECK(advance < 2.);
+    }
 }
 
 TEST_CASE("Seams are picked on every loop of every object when init() places several objects at once", "[SeamPlacer]")
