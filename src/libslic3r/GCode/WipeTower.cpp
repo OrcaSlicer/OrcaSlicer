@@ -148,25 +148,32 @@ std::vector<char> fold_skipped_wipe_tower_layers(std::vector<float>       &layer
                                                  size_t                    first_layer_idx)
 {
     assert(layer_is_sparse.size() == layer_height.size() && max_layer_height.size() == layer_height.size());
-    std::vector<char> raised(layer_height.size(), 0);
-    float             skipped = 0.f; // height of the sparse layers since the last layer that printed
-    for (size_t i = 0; i < layer_height.size(); ++i) {
-        if (first_layer_idx == size_t(-1) || i <= first_layer_idx) {
-            skipped = 0.f;
-            continue;
-        }
+    const size_t      n = layer_height.size();
+    std::vector<char> resized(n, 0);
+    if (first_layer_idx == size_t(-1))
+        return resized;
+    float behind = 0.f; // how far the tower top is below the last layer that printed
+    for (size_t i = first_layer_idx + 1; i < n; ++i) {
         if (layer_is_sparse[i]) {
-            skipped += layer_height[i];
+            behind += layer_height[i];
             continue;
         }
-        const float folded = std::min(layer_height[i] + skipped, std::max(max_layer_height[i], layer_height[i]));
-        if (folded > layer_height[i] + float(EPSILON)) {
-            layer_height[i] = folded;
-            raised[i]       = 1;
+        // Rising by all of the room brings the tower level with the print.
+        const float room = behind + layer_height[i];
+        float       rise = std::min(room, std::max(max_layer_height[i], layer_height[i]));
+        float       next_room = room;
+        size_t      next      = i + 1;
+        for (; next < n && layer_is_sparse[next]; ++next)
+            next_room += layer_height[next];
+        if (next < n)
+            rise = std::min(rise, (next_room + layer_height[next]) / 2.f);
+        if (std::abs(rise - layer_height[i]) > float(EPSILON)) {
+            layer_height[i] = rise;
+            resized[i]      = 1;
         }
-        skipped = 0.f;
+        behind = room - rise;
     }
-    return raised;
+    return resized;
 }
 
 static std::vector<double> parseDoubles(const std::string &str)

@@ -204,13 +204,26 @@ TEST_CASE("A compacted tower layer takes on the height of the sparse layers it s
     const std::vector<char>  sparse {0,    1,    1,    0,      1,    1,    1,    0,      1,    0};
     const std::vector<float> caps(heights.size(), 0.3f);
 
-    const std::vector<char> raised = fold_skipped_wipe_tower_layers(heights, sparse, caps, 0);
-    CHECK(raised == std::vector<char>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0});
+    const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, 0);
+    CHECK(resized == std::vector<char>{0, 0, 0, 1, 0, 0, 0, 1, 0, 0});
     CHECK_THAT(heights[3], WithinAbs(0.292f, 1e-5f));
     CHECK_THAT(heights[7], WithinAbs(0.3f, 1e-5f));
     CHECK_THAT(heights[9], WithinAbs(0.35f, 1e-5f));
     // A sparse layer prints nothing, so it keeps its height for the plan.
     CHECK_THAT(heights[1], WithinAbs(0.1f, 1e-5f));
+}
+
+TEST_CASE("Two compacted tower layers close together share their height", "[WipeTower][NoSparseLayers]") {
+    // A 0.2 mm layer with a toolchange just 0.1 mm below the next one: printed as they come, the second
+    // purges on 0.1. The first leaves it half of the 0.3 between them, and both print 0.15.
+    std::vector<float>       heights{0.2f, 0.2f, 0.1f};
+    const std::vector<char>  sparse {0,    0,    0};
+    const std::vector<float> caps(heights.size(), 0.3f);
+
+    const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, 0);
+    CHECK(resized == std::vector<char>{0, 1, 1});
+    CHECK_THAT(heights[1], WithinAbs(0.15f, 1e-5f));
+    CHECK_THAT(heights[2], WithinAbs(0.15f, 1e-5f));
 }
 
 TEST_CASE("Nothing folds into the compacted tower's first layer", "[WipeTower][NoSparseLayers]") {
@@ -221,8 +234,8 @@ TEST_CASE("Nothing folds into the compacted tower's first layer", "[WipeTower][N
     for (const size_t first_layer_idx : { size_t(2), size_t(-1) }) {
         CAPTURE(first_layer_idx);
         std::vector<float> heights{0.2f, 0.2f, 0.2f, 0.2f};
-        const std::vector<char> raised = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
-        CHECK(raised == std::vector<char>(sparse.size(), 0));
+        const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
+        CHECK(resized == std::vector<char>(sparse.size(), 0));
         for (const float height : heights)
             CHECK_THAT(height, WithinAbs(0.2f, 1e-6f));
     }
