@@ -139,8 +139,6 @@ protected:
     void on_dpi_changed(const wxRect& suggested_rect) override;
 };
 
-// CalibrationRegistry.hpp defines the built-in calibration entries.
-
 class MainFrame : public DPIFrame
 {
 #ifdef __APPLE__
@@ -473,7 +471,6 @@ public:
     void        prebuild_pages_when_idle();
     bool        prebuild_pending() const { return m_idle.pending(); }
     bool        Show(bool show = true) override;
-    int         get_calibration_curr_tab();
     void        select_view(const std::string& direction);
     void        update_shortcut_labels();
     // A menu item's label without the key shown after it, the name automation gives the item. GetItemLabelText()
@@ -515,8 +512,8 @@ public:
     // the Calibration menu handlers and the Speed Dial native commands both call this. Cached wizards
     // reuse their dialog from m_calibration_dialogs; cornering and input shaping create and destroy a
     // fresh dialog each time. Call while the Prepare (3D) panel is shown (menu items are gated on
-    // is_view3D_shown; the speed dial ensures it first).
-    void        run_calibration(const std::string& calibration_id);
+    // is_view3D_shown; the speed dial ensures it first). Returns whether the wizard or page opened.
+    bool        run_calibration(const std::string& calibration_id);
     // Rebuilds the Calibration menu after the registry gains or loses an entry.
     void        refresh_calibration_menu();
 

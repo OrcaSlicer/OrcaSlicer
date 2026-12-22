@@ -2782,7 +2782,7 @@ StatusPanel::DeviceDialogGuard::~DeviceDialogGuard()
     else
         slot.updating = false;
     if (!slot.dispatching && !slot.updating && slot.entry != nullptr &&
-        calibration_registry().find(slot.entry->id) != slot.entry)
+        calibration_registry().find(slot.entry->id()) != slot.entry)
         panel_owner->schedule_device_dialog_retirement();
 }
 
@@ -2795,7 +2795,10 @@ StatusPanel* StatusPanel::DeviceDialogGuard::owner() const
 wxDialog* StatusPanel::ensure_device_dialog(DeviceDialogSlot& slot, const CalibrationEntryHandle& entry, wxWindow* parent,
                                             const DeviceDialogGuard& guard)
 {
-    if (entry == nullptr || entry->device_calibration == nullptr || guard.owner() == nullptr)
+    if (entry == nullptr)
+        return nullptr;
+    const auto device = entry->device_calibration();
+    if (device == nullptr || guard.owner() == nullptr)
         return nullptr;
 
     if (slot.entry != entry) {
@@ -2814,10 +2817,10 @@ wxDialog* StatusPanel::ensure_device_dialog(DeviceDialogSlot& slot, const Calibr
     }
     if (dialog == nullptr) {
         slot.entry = entry;
-        dialog = entry->device_calibration->create_dialog(parent);
+        dialog = device->create_dialog(parent);
         if (guard.owner() == nullptr)
             return nullptr;
-        if (slot.entry != entry || entry->device_calibration == nullptr)
+        if (slot.entry != entry || device == nullptr)
             return nullptr;
         if (dialog == nullptr || dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog)) {
             slot.dialog = nullptr;
@@ -2838,7 +2841,10 @@ void StatusPanel::update_device_dialog(DeviceDialogSlot& slot, MachineObject* ma
     if (machine == nullptr || slot.updating)
         return;
     const CalibrationEntryHandle entry = slot.entry;
-    if (entry == nullptr || entry->device_calibration == nullptr)
+    if (entry == nullptr)
+        return;
+    const auto device = entry->device_calibration();
+    if (device == nullptr)
         return;
     wxDialog* dialog = slot.dialog.get();
     if (dialog == nullptr || dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
@@ -2853,7 +2859,7 @@ void StatusPanel::update_device_dialog(DeviceDialogSlot& slot, MachineObject* ma
     if (slot.entry != entry || slot.dialog.get() != dialog || dialog->IsBeingDeleted() ||
         wxGetApp().IsScheduledForDestruction(dialog))
         return;
-    entry->device_calibration->update_dialog(*dialog, machine);
+    device->update_dialog(*dialog, machine);
     if (guard.owner() == nullptr)
         return;
 }
@@ -2863,7 +2869,7 @@ void StatusPanel::retire_removed_device_dialogs()
     const auto retire = [](DeviceDialogSlot& slot) {
         if (slot.dispatching || slot.updating || slot.entry == nullptr)
             return;
-        if (calibration_registry().find(slot.entry->id) == slot.entry)
+        if (calibration_registry().find(slot.entry->id()) == slot.entry)
             return;
         wxDialog* dialog = slot.dialog.get();
         if (dialog != nullptr && dialog->IsModal())
@@ -2892,7 +2898,10 @@ void StatusPanel::schedule_device_dialog_retirement()
 
 bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
 {
-    if (entry == nullptr || entry->device_calibration == nullptr || obj == nullptr)
+    if (entry == nullptr || obj == nullptr)
+        return false;
+    const auto device = entry->device_calibration();
+    if (device == nullptr)
         return false;
     DeviceDialogSlot& slot = m_hardware_calibration;
     if (slot.dispatching || slot.updating)
@@ -2919,7 +2928,7 @@ bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
         dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
         return false;
 
-    const bool shown = entry->device_calibration->show_dialog(*dialog, selected_machine, nullptr);
+    const bool shown = device->show_dialog(*dialog, selected_machine, nullptr);
     live = guard.owner();
     if (live == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
         dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
@@ -2929,7 +2938,10 @@ bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
 
 bool StatusPanel::activate_extrusion_calibration(CalibrationEntryHandle entry)
 {
-    if (entry == nullptr || entry->device_calibration == nullptr)
+    if (entry == nullptr)
+        return false;
+    const auto device = entry->device_calibration();
+    if (device == nullptr)
         return false;
     DeviceDialogSlot& slot = m_extrusion_calibration;
     if (slot.dispatching || slot.updating)
@@ -2997,7 +3009,7 @@ bool StatusPanel::activate_extrusion_calibration(CalibrationEntryHandle entry)
         dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
         return false;
 
-    const bool shown = entry->device_calibration->show_dialog(*dialog, selected_machine, &context);
+    const bool shown = device->show_dialog(*dialog, selected_machine, &context);
     live = guard.owner();
     if (live == nullptr || slot.entry != entry || slot.dialog.get() != dialog || live->obj != selected_machine ||
         dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))

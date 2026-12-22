@@ -20992,6 +20992,7 @@ void Plater::send_calibration_job_finished(wxCommandEvent & evt)
     CalibrationWizard* curr_wizard = calibration_panel != nullptr ? calibration_panel->find_active_wizard(job_target_id) : nullptr;
     if (curr_wizard != nullptr) {
         p->main_frame->request_select_tab(TAB_ID_CALIBRATION);
+        calibration_panel->select_wizard_page(curr_wizard);
         wxCommandEvent event(EVT_CALIBRATION_JOB_FINISHED);
         event.SetString(evt.GetString());
         event.SetEventObject(curr_wizard);

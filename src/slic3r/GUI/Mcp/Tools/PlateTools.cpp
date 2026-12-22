@@ -1370,9 +1370,11 @@ Calib_Params calib_params_from_args_impl(const json& args, const DynamicPrintCon
     const CalibrationEntryHandle entry = calibration_registry().find(mode);
     if (selected_entry != nullptr)
         *selected_entry = entry;
+    const std::shared_ptr<const ProjectCalibration> calibration =
+        entry != nullptr ? entry->project_calibration() : std::shared_ptr<const ProjectCalibration>{};
     Calib_Params p;
-    if (entry != nullptr && entry->calibration != nullptr)
-        p = entry->calibration->default_params(mode, printer, bowden);
+    if (calibration != nullptr)
+        p = calibration->default_params(mode, printer, bowden);
     else
         p = calib_default_params(mode, printer, bowden);
     if (mode == CalibMode::Calib_Input_shaping_freq) {
@@ -1448,8 +1450,7 @@ Calib_Params calib_params_from_args_impl(const json& args, const DynamicPrintCon
                               " firmware: " + boost::algorithm::join(types, ", "));
     }
 
-    const CalibParamsError error = entry != nullptr && entry->calibration != nullptr ? entry->calibration->check(p, printer) :
-                                                                                       check_calib_params(p, printer);
+    const CalibParamsError error = calibration != nullptr ? calibration->check(p, printer) : check_calib_params(p, printer);
     if (error != CalibParamsError::None)
         throw ToolFailure(calib_rule(error, p, printer));
     if (mode == CalibMode::Calib_Cornering && p.end > cornering_end_limits(printer).second)
@@ -1581,7 +1582,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 std::vector<std::string> warnings;
                 CalibrationEntryHandle   selected_entry;
                 Calib_Params             params = calib_params_from_args_impl(args, printer, warnings, &selected_entry);
-                if (selected_entry == nullptr || selected_entry->calibration == nullptr)
+                if (selected_entry == nullptr || selected_entry->project_calibration() == nullptr)
                     throw ToolFailure("No calibration is registered for the requested test");
                 // The dialog's filament list offers the physical filaments; a mixed slot is none of them.
                 const size_t physical = std::min(bundle.num_physical_filaments(), bundle.filament_presets.size());
@@ -1626,7 +1627,7 @@ void register_plate_tools(CommandCatalog& catalog)
                 const DynamicPrintConfig filament_before = bundle.filaments.get_edited_preset().config;
                 const DynamicPrintConfig printer_before = bundle.printers.get_edited_preset().config;
 
-                const CalibrationPrepareOutcome outcome = selected_entry->calibration->prepare(plater, params, Ops::Prompts::Skip);
+                const CalibrationPrepareOutcome outcome = selected_entry->project_calibration()->prepare(plater, params, Ops::Prompts::Skip);
 
                 json presets_changed = json::object();
                 const auto changed_preset = [&presets_changed](const char* type, const PresetCollection& presets, const DynamicPrintConfig& config_before) {

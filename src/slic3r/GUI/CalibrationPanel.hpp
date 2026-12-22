@@ -115,6 +115,8 @@ public:
     // Activates the existing active hosted page a calibration session names, without rebuilding or
     // rehosting it. A session naming a removed entry's retained page returns false.
     bool activate_hosted_page(const CalibrationSession& session);
+    // Selects the active hosted page showing `wizard`. Returns false when no active page shows it.
+    bool select_wizard_page(CalibrationWizard* wizard);
     // Returns the active wizard page with this exact job target token, only while its registration
     // entry is still current. Retired pages are never returned; null when no active page matches.
     CalibrationWizard* find_active_wizard(int token) const;

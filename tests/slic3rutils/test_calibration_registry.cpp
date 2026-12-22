@@ -34,7 +34,6 @@ using Slic3r::GUI::CalibrationRegistry;
 using Slic3r::GUI::CalibrationSession;
 using Slic3r::GUI::CalibrationSessionHost;
 using Slic3r::GUI::CalibrationSessionLifetime;
-using Slic3r::GUI::CalibrationSessionTarget;
 using Slic3r::GUI::CalibrationSubscription;
 using Slic3r::GUI::DeviceCalibration;
 using Slic3r::GUI::PrinterCalibration;
@@ -143,8 +142,8 @@ private:
 CalibrationEntry test_entry(std::string id)
 {
     CalibrationEntry entry = *Slic3r::GUI::calibration_registry().entries().front();
-    entry.id               = std::move(id);
-    entry.calibration      = std::make_shared<TestCalibration>(entry.id, entry.provider);
+    const std::string provider(entry.provider());
+    entry.workflow         = std::make_shared<TestCalibration>(std::move(id), provider);
     return entry;
 }
 
@@ -154,10 +153,8 @@ CalibrationEntry test_hosted_entry(std::string id, std::string provider = Slic3r
                                    std::string panel_label = "Hosted calibration")
 {
     CalibrationEntry entry;
-    entry.id                  = std::move(id);
-    entry.provider            = std::move(provider);
-    entry.panel_label         = std::move(panel_label);
-    entry.printer_calibration = std::make_shared<TestPrinterCalibration>(entry.id, entry.provider);
+    entry.panel_label = std::move(panel_label);
+    entry.workflow    = std::make_shared<TestPrinterCalibration>(std::move(id), std::move(provider));
     return entry;
 }
 
@@ -165,9 +162,7 @@ CalibrationEntry test_hosted_entry(std::string id, std::string provider = Slic3r
 CalibrationEntry test_device_entry(std::string id, std::string provider = Slic3r::GUI::kBuiltinCalibrationProvider)
 {
     CalibrationEntry entry;
-    entry.id                 = std::move(id);
-    entry.provider           = std::move(provider);
-    entry.device_calibration = std::make_shared<TestDeviceCalibration>(entry.id, entry.provider);
+    entry.workflow = std::make_shared<TestDeviceCalibration>(std::move(id), std::move(provider));
     return entry;
 }
 
@@ -177,7 +172,7 @@ std::vector<std::string> entry_ids(const CalibrationRegistry& registry)
     std::vector<std::string>                  ids;
     ids.reserve(entries.size());
     for (const CalibrationEntryHandle& entry : entries)
-        ids.push_back(entry->id);
+        ids.push_back(std::string(entry->id()));
     return ids;
 }
 
@@ -221,7 +216,7 @@ TEST_CASE("The calibration registry refuses a duplicate id without replacing the
     CHECK_FALSE(registry.add(test_entry("orca.calibration.test")));
 
     REQUIRE(registry.entries().size() == 1);
-    CHECK(registry.entries().front()->id == "orca.calibration.test");
+    CHECK(registry.entries().front()->id() == std::string_view("orca.calibration.test"));
 }
 
 TEST_CASE("The calibration registry accepts a new calibration with a unique id", "[CalibrationRegistry]")
@@ -233,7 +228,7 @@ TEST_CASE("The calibration registry accepts a new calibration with a unique id",
     REQUIRE(registry.entries().size() == 2);
     const CalibrationEntryHandle custom = registry.find("orca.calibration.custom");
     REQUIRE(custom != nullptr);
-    CHECK(custom->id == "orca.calibration.custom");
+    CHECK(custom->id() == std::string_view("orca.calibration.custom"));
     CHECK(registry.find("orca.calibration.other") != nullptr);
     CHECK(registry.find("orca.calibration.unknown") == nullptr);
 }
@@ -248,7 +243,7 @@ TEST_CASE("The calibration registry removes an entry by stable id", "[Calibratio
     CHECK(registry.find("orca.calibration.first") == nullptr);
     CHECK(registry.find("orca.calibration.second") != nullptr);
     REQUIRE(registry.entries().size() == 1);
-    CHECK(registry.entries().front()->id == "orca.calibration.second");
+    CHECK(registry.entries().front()->id() == std::string_view("orca.calibration.second"));
 
     CHECK_FALSE(registry.remove("orca.calibration.first"));
     CHECK_FALSE(registry.remove("orca.calibration.unknown"));
@@ -265,7 +260,7 @@ TEST_CASE("The calibration registry keeps an entry handle stable while other ent
     for (int i = 0; i < 16; ++i)
         REQUIRE(registry.add(test_entry("orca.calibration.filler." + std::to_string(i))));
     CHECK(registry.find("orca.calibration.first") == first);
-    CHECK(first->id == "orca.calibration.first");
+    CHECK(first->id() == std::string_view("orca.calibration.first"));
 
     REQUIRE(registry.add(test_entry("orca.calibration.last")));
     const CalibrationEntryHandle last = registry.find("orca.calibration.last");
@@ -273,8 +268,8 @@ TEST_CASE("The calibration registry keeps an entry handle stable while other ent
     CHECK(registry.remove("orca.calibration.filler.8"));
     CHECK(registry.find("orca.calibration.first") == first);
     CHECK(registry.find("orca.calibration.last") == last);
-    CHECK(first->id == "orca.calibration.first");
-    CHECK(last->id == "orca.calibration.last");
+    CHECK(first->id() == std::string_view("orca.calibration.first"));
+    CHECK(last->id() == std::string_view("orca.calibration.last"));
 }
 
 TEST_CASE("A removed calibration entry stays alive through a retained session", "[CalibrationRegistry]")
@@ -294,9 +289,9 @@ TEST_CASE("A removed calibration entry stays alive through a retained session", 
 
     // The retained session still owns the entry and its calibration object.
     REQUIRE(session->entry != nullptr);
-    CHECK(session->entry->id == id);
-    REQUIRE(session->entry->calibration != nullptr);
-    CHECK(session->entry->calibration->id() == std::string_view(id));
+    CHECK(session->entry->id() == std::string_view(id));
+    REQUIRE(session->entry->project_calibration() != nullptr);
+    CHECK(session->entry->project_calibration()->id() == std::string_view(id));
 
     int                  activations = 0;
     CalibrationSessionHost host;
@@ -318,7 +313,7 @@ TEST_CASE("A calibration held for dispatch survives its entry's removal", "[Cali
     calibration->set_on_supports_mode([&registry, &id] { registry.remove(id); });
 
     CalibrationEntry entry = test_entry(id);
-    entry.calibration      = calibration;
+    entry.workflow         = calibration;
     REQUIRE(registry.add(std::move(entry)));
 
     // This is the owner a dispatch holds while it calls into the calibration.
@@ -340,7 +335,7 @@ TEST_CASE("A mode lookup survives an entry removing itself from its predicate", 
     calibration->set_on_supports_mode([&registry, &id] { registry.remove(id); });
 
     CalibrationEntry entry = test_entry(id);
-    entry.calibration      = calibration;
+    entry.workflow         = calibration;
     REQUIRE(registry.add(std::move(entry)));
 
     CHECK(registry.find(CalibMode::Calib_Temp_Tower) == nullptr);
@@ -358,8 +353,8 @@ TEST_CASE("A calibration entry snapshot survives reentrant removal", "[Calibrati
 
     REQUIRE(registry.remove("orca.calibration.first"));
     REQUIRE(snapshot[0] != nullptr);
-    CHECK(snapshot[0]->id == "orca.calibration.first");
-    CHECK(snapshot[1]->id == "orca.calibration.second");
+    CHECK(snapshot[0]->id() == std::string_view("orca.calibration.first"));
+    CHECK(snapshot[1]->id() == std::string_view("orca.calibration.second"));
     CHECK(registry.entries().size() == 1);
 }
 
@@ -536,9 +531,9 @@ TEST_CASE("A calibration wizard dispatch uses its resolved registration", "[Cali
     CalibrationRegistry registry;
     CalibrationEntry entry = test_entry("orca.calibration.watched");
     int original_calls = 0;
-    auto original = std::make_shared<TestCalibration>(entry.id, entry.provider);
+    auto original = std::make_shared<TestCalibration>(std::string(entry.id()), std::string(entry.provider()));
     original->set_on_open([&](const CalibrationEntryHandle&) { ++original_calls; });
-    entry.calibration = original;
+    entry.workflow = original;
     REQUIRE(registry.add(std::move(entry)));
     const CalibrationEntryHandle resolved = registry.find("orca.calibration.watched");
     REQUIRE(resolved != nullptr);
@@ -572,11 +567,9 @@ TEST_CASE("Overlapping calibration providers keep their own defaults and checks"
     second->set_check(CalibParamsError::None);
 
     CalibrationEntry first_entry  = test_entry(std::string(first->id()));
-    first_entry.provider          = std::string(first->provider());
-    first_entry.calibration       = first;
+    first_entry.workflow          = first;
     CalibrationEntry second_entry = test_entry(std::string(second->id()));
-    second_entry.provider         = std::string(second->provider());
-    second_entry.calibration      = second;
+    second_entry.workflow         = second;
     REQUIRE(registry.add(std::move(first_entry)));
     REQUIRE(registry.add(std::move(second_entry)));
 
@@ -586,16 +579,16 @@ TEST_CASE("Overlapping calibration providers keep their own defaults and checks"
     REQUIRE(second_handle != nullptr);
     CHECK(first_handle != second_handle);
     CHECK(registry.find(mode) == first_handle);
-    REQUIRE(first_handle->calibration != nullptr);
-    REQUIRE(second_handle->calibration != nullptr);
+    REQUIRE(first_handle->project_calibration() != nullptr);
+    REQUIRE(second_handle->project_calibration() != nullptr);
 
     const DynamicPrintConfig printer;
-    const Calib_Params first_params  = first_handle->calibration->default_params(mode, printer);
-    const Calib_Params second_params = second_handle->calibration->default_params(mode, printer);
+    const Calib_Params first_params  = first_handle->project_calibration()->default_params(mode, printer);
+    const Calib_Params second_params = second_handle->project_calibration()->default_params(mode, printer);
     CHECK_THAT(first_params.start, WithinAbs(210.0, 1e-9));
     CHECK_THAT(second_params.start, WithinAbs(240.0, 1e-9));
-    CHECK(first_handle->calibration->check(first_params, printer) == CalibParamsError::Range);
-    CHECK(second_handle->calibration->check(second_params, printer) == CalibParamsError::None);
+    CHECK(first_handle->project_calibration()->check(first_params, printer) == CalibParamsError::Range);
+    CHECK(second_handle->project_calibration()->check(second_params, printer) == CalibParamsError::None);
 
     int first_opens  = 0;
     int second_opens = 0;
@@ -620,7 +613,7 @@ TEST_CASE("A calibration wizard keeps the selected entry when its open callback 
     selected->set_default_params(selected_defaults);
     selected->set_check(CalibParamsError::Range);
     CalibrationEntry selected_entry = test_entry(id);
-    selected_entry.calibration      = selected;
+    selected_entry.workflow         = selected;
     REQUIRE(registry.add(std::move(selected_entry)));
     CalibrationEntryHandle selected_handle = registry.find(id);
     REQUIRE(selected_handle != nullptr);
@@ -641,19 +634,19 @@ TEST_CASE("A calibration wizard keeps the selected entry when its open callback 
         ++selected_opens;
         REQUIRE(registry.remove(id));
         CalibrationEntry replacement_entry = test_entry(id);
-        replacement_entry.calibration      = replacement;
+        replacement_entry.workflow         = replacement;
         REQUIRE(registry.add(std::move(replacement_entry)));
         selected_handle.reset();
         CHECK(selected_handle == nullptr);
         CHECK_FALSE(weak_observed.expired());
         REQUIRE(opened != nullptr);
-        CHECK(opened->id == id);
-        REQUIRE(opened->calibration != nullptr);
-        CHECK(opened->calibration == selected);
+        CHECK(opened->id() == std::string_view(id));
+        REQUIRE(opened->project_calibration() != nullptr);
+        CHECK(opened->project_calibration() == selected);
         const DynamicPrintConfig printer;
-        const Calib_Params defaults = opened->calibration->default_params(CalibMode::Calib_Temp_Tower, printer);
+        const Calib_Params defaults = opened->project_calibration()->default_params(CalibMode::Calib_Temp_Tower, printer);
         CHECK_THAT(defaults.start, WithinAbs(210.0, 1e-9));
-        CHECK(opened->calibration->check(defaults, printer) == CalibParamsError::Range);
+        CHECK(opened->project_calibration()->check(defaults, printer) == CalibParamsError::Range);
     });
 
     CHECK(run_calibration_wizard(selected_handle, nullptr, nullptr));
@@ -663,7 +656,7 @@ TEST_CASE("A calibration wizard keeps the selected entry when its open callback 
     CHECK(weak_observed.expired());
     const CalibrationEntryHandle current = registry.find(id);
     REQUIRE(current != nullptr);
-    CHECK(current->calibration == replacement);
+    CHECK(current->project_calibration() == replacement);
 }
 
 TEST_CASE("Adding and removing a dynamic calibration leaves the built-ins unchanged", "[CalibrationRegistry]")
@@ -709,35 +702,28 @@ TEST_CASE("Pressure advance calibration accepts fine ranges through the shared i
     }
 }
 
-TEST_CASE("The calibration registry refuses an entry whose calibration identity disagrees", "[CalibrationRegistry]")
+TEST_CASE("A calibration entry reads its identity from its workflow", "[CalibrationRegistry]")
 {
-    CalibrationRegistry registry;
+    CalibrationEntry entry = test_entry("orca.calibration.test");
+    CHECK(entry.id() == std::string_view("orca.calibration.test"));
+    CHECK(entry.provider() == std::string_view(Slic3r::GUI::kBuiltinCalibrationProvider));
 
-    CalibrationEntry wrong_id = test_entry("orca.calibration.test");
-    wrong_id.calibration      = std::make_shared<TestCalibration>("orca.calibration.other", wrong_id.provider);
-    CHECK_FALSE(registry.add(wrong_id));
-    CHECK(registry.entries().empty());
-
-    CalibrationEntry wrong_provider = test_entry("orca.calibration.test");
-    wrong_provider.calibration      = std::make_shared<TestCalibration>(wrong_provider.id, "other");
-    CHECK_FALSE(registry.add(wrong_provider));
-    CHECK(registry.entries().empty());
-
-    CHECK(registry.add(test_entry("orca.calibration.test")));
-    CHECK(registry.entries().size() == 1);
+    entry.workflow = std::make_shared<TestCalibration>("orca.calibration.other", "other-provider");
+    CHECK(entry.id() == std::string_view("orca.calibration.other"));
+    CHECK(entry.provider() == std::string_view("other-provider"));
 }
 
 TEST_CASE("A desktop calibration entry needs its object", "[CalibrationRegistry]")
 {
     CalibrationRegistry registry;
     CalibrationEntry entry = test_entry("orca.calibration.test");
-    entry.calibration      = nullptr;
+    entry.workflow         = std::shared_ptr<const ProjectCalibration>{};
     CHECK_FALSE(registry.add(entry));
     CHECK(registry.entries().empty());
 
     REQUIRE(registry.add(test_entry("orca.calibration.test")));
     REQUIRE(registry.entries().size() == 1);
-    CHECK(registry.entries().front()->calibration != nullptr);
+    CHECK(registry.entries().front()->project_calibration() != nullptr);
 }
 
 TEST_CASE("Hosted calibrations keep their registration order among desktop entries", "[CalibrationRegistry]")
@@ -761,10 +747,10 @@ TEST_CASE("Hosted calibrations keep their registration order among desktop entri
     REQUIRE(hosted.size() == 2);
     CHECK(hosted[0] == registry.find("orca.calibration.test.hosted.flow"));
     CHECK(hosted[1] == registry.find("orca.calibration.test.hosted.pressure"));
-    REQUIRE(hosted[0]->printer_calibration != nullptr);
-    REQUIRE(hosted[1]->printer_calibration != nullptr);
-    CHECK(hosted[0]->printer_calibration->id() == std::string_view(hosted[0]->id));
-    CHECK(hosted[1]->printer_calibration->id() == std::string_view(hosted[1]->id));
+    REQUIRE(hosted[0]->printer_calibration() != nullptr);
+    REQUIRE(hosted[1]->printer_calibration() != nullptr);
+    CHECK(hosted[0]->printer_calibration()->id() == hosted[0]->id());
+    CHECK(hosted[1]->printer_calibration()->id() == hosted[1]->id());
 }
 
 TEST_CASE("A removed hosted calibration stays alive through a retained handle", "[CalibrationRegistry]")
@@ -775,7 +761,7 @@ TEST_CASE("A removed hosted calibration stays alive through a retained handle", 
 
     const CalibrationEntryHandle retained = registry.find("orca.calibration.test.hosted.pressure");
     REQUIRE(retained != nullptr);
-    const std::shared_ptr<const PrinterCalibration> facet = retained->printer_calibration;
+    const std::shared_ptr<const PrinterCalibration> facet = retained->printer_calibration();
     REQUIRE(facet != nullptr);
 
     REQUIRE(registry.remove("orca.calibration.test.hosted.pressure"));
@@ -783,14 +769,14 @@ TEST_CASE("A removed hosted calibration stays alive through a retained handle", 
     CHECK(registry.find("orca.calibration.test.hosted.pressure") == nullptr);
     const std::vector<CalibrationEntryHandle> hosted = registry.hosted_pages();
     REQUIRE(hosted.size() == 1);
-    CHECK(hosted[0]->id == "orca.calibration.test.hosted.flow");
+    CHECK(hosted[0]->id() == std::string_view("orca.calibration.test.hosted.flow"));
 
     // The retained handle still owns the removed entry and its printer calibration facet.
     REQUIRE(retained != nullptr);
-    CHECK(retained->id == "orca.calibration.test.hosted.pressure");
-    CHECK(retained->printer_calibration == facet);
-    REQUIRE(retained->printer_calibration != nullptr);
-    CHECK(retained->printer_calibration->id() == std::string_view(retained->id));
+    CHECK(retained->id() == std::string_view("orca.calibration.test.hosted.pressure"));
+    CHECK(retained->printer_calibration() == facet);
+    REQUIRE(retained->printer_calibration() != nullptr);
+    CHECK(retained->printer_calibration()->id() == retained->id());
 }
 
 TEST_CASE("Re-registering a removed hosted calibration notifies and creates a distinct handle", "[CalibrationRegistry]")
@@ -818,7 +804,7 @@ TEST_CASE("Re-registering a removed hosted calibration notifies and creates a di
     const std::vector<CalibrationEntryHandle> surviving_pages = registry.hosted_pages();
     REQUIRE(surviving_pages.size() == 1);
     CHECK(surviving_pages[0] == registry.find(survivor));
-    CHECK(old_handle->id == target);
+    CHECK(old_handle->id() == std::string_view(target));
     CHECK(old_handle->panel_label == "First page");
 
     REQUIRE(registry.add(test_hosted_entry(target, Slic3r::GUI::kBuiltinCalibrationProvider, "New page")));
@@ -828,7 +814,7 @@ TEST_CASE("Re-registering a removed hosted calibration notifies and creates a di
     CHECK(new_handle != old_handle);
     CHECK(new_handle->panel_label == "New page");
     CHECK(old_handle->panel_label == "First page");
-    CHECK(new_handle->printer_calibration != old_handle->printer_calibration);
+    CHECK(new_handle->printer_calibration() != old_handle->printer_calibration());
 
     // The surviving entry keeps its earlier position; the re-registered entry appends.
     const std::vector<CalibrationEntryHandle> pages = registry.hosted_pages();
@@ -856,25 +842,13 @@ TEST_CASE("A hosted calibration requires a panel label and refuses a menu label"
     CHECK(registry.entries().front()->menu_label.empty());
 }
 
-TEST_CASE("A hosted calibration requires one matching printer calibration facet", "[CalibrationRegistry]")
+TEST_CASE("A hosted calibration requires a printer calibration with an identity", "[CalibrationRegistry]")
 {
     CalibrationRegistry registry;
 
     CalibrationEntry missing_facet = test_hosted_entry("orca.calibration.test.hosted.flow");
-    missing_facet.printer_calibration = nullptr;
+    missing_facet.workflow         = std::shared_ptr<const PrinterCalibration>{};
     CHECK_FALSE(registry.add(missing_facet));
-
-    CalibrationEntry both_facets = test_entry("orca.calibration.test.hosted.hybrid");
-    both_facets.printer_calibration = std::make_shared<TestPrinterCalibration>(both_facets.id, both_facets.provider);
-    CHECK_FALSE(registry.add(both_facets));
-
-    CalibrationEntry wrong_id = test_hosted_entry("orca.calibration.test.hosted.flow");
-    wrong_id.printer_calibration = std::make_shared<TestPrinterCalibration>("orca.calibration.other", wrong_id.provider);
-    CHECK_FALSE(registry.add(wrong_id));
-
-    CalibrationEntry wrong_provider = test_hosted_entry("orca.calibration.test.hosted.flow");
-    wrong_provider.printer_calibration = std::make_shared<TestPrinterCalibration>(wrong_provider.id, "other");
-    CHECK_FALSE(registry.add(wrong_provider));
 
     CalibrationEntry empty_id = test_hosted_entry("");
     CHECK_FALSE(registry.add(empty_id));
@@ -887,7 +861,7 @@ TEST_CASE("A hosted calibration requires one matching printer calibration facet"
     CalibrationEntry matched = test_hosted_entry("orca.calibration.test.hosted.flow");
     REQUIRE(registry.add(matched));
     REQUIRE(registry.entries().size() == 1);
-    CHECK(registry.entries().front()->printer_calibration != nullptr);
+    CHECK(registry.entries().front()->printer_calibration() != nullptr);
 }
 
 TEST_CASE("A hosted calibration does not match a project mode", "[CalibrationRegistry]")
@@ -930,11 +904,11 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
         REQUIRE(entry_it != entries.end());
         const CalibrationEntryHandle& handle = *entry_it++;
         const CalibrationEntry&       entry  = *handle;
-        CHECK(entry.id == item.id);
-        CHECK(entry.provider == "orca");
-        CHECK(entry.id.rfind("orca.calibration.", 0) == 0);
-        CHECK(entry.printer_calibration == nullptr);
-        CHECK(entry.device_calibration == nullptr);
+        CHECK(entry.id() == std::string_view(item.id));
+        CHECK(entry.provider() == std::string_view("orca"));
+        CHECK(entry.id().rfind("orca.calibration.", 0) == 0);
+        CHECK(entry.printer_calibration() == nullptr);
+        CHECK(entry.device_calibration() == nullptr);
         CHECK(entry.lifetime == item.lifetime);
         CHECK(entry.menu_group.empty());
         CHECK(entry.translate_metadata);
@@ -942,27 +916,27 @@ TEST_CASE("The built-in calibration registry identifies the nine menu wizards by
 
         const std::optional<CalibrationSession> session = find_calibration_session(item.id);
         REQUIRE(session.has_value());
-        CHECK(session->target == CalibrationSessionTarget::Dialog);
         REQUIRE(session->entry != nullptr);
-        CHECK(session->entry->id == item.id);
+        CHECK(session->entry->project_calibration() != nullptr);
+        CHECK(session->entry->id() == std::string_view(item.id));
     }
 
     // The hosted printer pages follow the desktop wizards, then the device dialogs.
     for (int i = 0; i < 2; ++i) {
         REQUIRE(entry_it != entries.end());
-        CHECK((*entry_it)->printer_calibration != nullptr);
-        CHECK((*entry_it)->calibration == nullptr);
+        CHECK((*entry_it)->printer_calibration() != nullptr);
+        CHECK((*entry_it)->project_calibration() == nullptr);
         ++entry_it;
     }
     REQUIRE(entry_it != entries.end());
-    CHECK((*entry_it)->id == "orca.calibration.device.hardware");
-    CHECK((*entry_it)->device_calibration != nullptr);
-    CHECK((*entry_it)->calibration == nullptr);
+    CHECK((*entry_it)->id() == std::string_view("orca.calibration.device.hardware"));
+    CHECK((*entry_it)->device_calibration() != nullptr);
+    CHECK((*entry_it)->project_calibration() == nullptr);
     ++entry_it;
     REQUIRE(entry_it != entries.end());
-    CHECK((*entry_it)->id == "orca.calibration.device.extrusion");
-    CHECK((*entry_it)->device_calibration != nullptr);
-    CHECK((*entry_it)->calibration == nullptr);
+    CHECK((*entry_it)->id() == std::string_view("orca.calibration.device.extrusion"));
+    CHECK((*entry_it)->device_calibration() != nullptr);
+    CHECK((*entry_it)->project_calibration() == nullptr);
     ++entry_it;
     CHECK(entry_it == entries.end());
 
@@ -976,25 +950,25 @@ TEST_CASE("The built-in device calibration dialogs are ordered and expose their 
     const std::vector<CalibrationEntryHandle> devices  = registry.device_dialogs();
     REQUIRE(devices.size() == 2);
 
-    REQUIRE(devices[0]->id == "orca.calibration.device.hardware");
-    CHECK(devices[0]->provider == "orca");
-    REQUIRE(devices[0]->device_calibration != nullptr);
-    CHECK(devices[0]->device_calibration->id() == std::string_view(devices[0]->id));
-    CHECK(devices[0]->device_calibration->provider() == std::string_view(devices[0]->provider));
-    CHECK(devices[0]->calibration == nullptr);
-    CHECK(devices[0]->printer_calibration == nullptr);
+    REQUIRE(devices[0]->id() == std::string_view("orca.calibration.device.hardware"));
+    CHECK(devices[0]->provider() == std::string_view("orca"));
+    REQUIRE(devices[0]->device_calibration() != nullptr);
+    CHECK(devices[0]->device_calibration()->id() == devices[0]->id());
+    CHECK(devices[0]->device_calibration()->provider() == devices[0]->provider());
+    CHECK(devices[0]->project_calibration() == nullptr);
+    CHECK(devices[0]->printer_calibration() == nullptr);
     CHECK(devices[0]->menu_label.empty());
     CHECK(devices[0]->panel_label.empty());
     CHECK(devices[0]->lifetime == CalibrationSessionLifetime::Cached);
     CHECK(registry.find("orca.calibration.device.hardware") == devices[0]);
 
-    REQUIRE(devices[1]->id == "orca.calibration.device.extrusion");
-    CHECK(devices[1]->provider == "orca");
-    REQUIRE(devices[1]->device_calibration != nullptr);
-    CHECK(devices[1]->device_calibration->id() == std::string_view(devices[1]->id));
-    CHECK(devices[1]->device_calibration->provider() == std::string_view(devices[1]->provider));
-    CHECK(devices[1]->calibration == nullptr);
-    CHECK(devices[1]->printer_calibration == nullptr);
+    REQUIRE(devices[1]->id() == std::string_view("orca.calibration.device.extrusion"));
+    CHECK(devices[1]->provider() == std::string_view("orca"));
+    REQUIRE(devices[1]->device_calibration() != nullptr);
+    CHECK(devices[1]->device_calibration()->id() == devices[1]->id());
+    CHECK(devices[1]->device_calibration()->provider() == devices[1]->provider());
+    CHECK(devices[1]->project_calibration() == nullptr);
+    CHECK(devices[1]->printer_calibration() == nullptr);
     CHECK(devices[1]->menu_label.empty());
     CHECK(devices[1]->panel_label.empty());
     CHECK(devices[1]->lifetime == CalibrationSessionLifetime::Cached);
@@ -1007,20 +981,20 @@ TEST_CASE("The built-in calibration registry exposes the hosted printer wizard p
     const std::vector<CalibrationEntryHandle> hosted   = registry.hosted_pages();
     REQUIRE(hosted.size() == 2);
 
-    REQUIRE(hosted[0]->id == "orca.calibration.printer.pressure_advance");
-    CHECK(hosted[0]->provider == "orca");
-    REQUIRE(hosted[0]->printer_calibration != nullptr);
-    CHECK(hosted[0]->printer_calibration->id() == std::string_view(hosted[0]->id));
-    CHECK(hosted[0]->printer_calibration->provider() == std::string_view(hosted[0]->provider));
+    REQUIRE(hosted[0]->id() == std::string_view("orca.calibration.printer.pressure_advance"));
+    CHECK(hosted[0]->provider() == std::string_view("orca"));
+    REQUIRE(hosted[0]->printer_calibration() != nullptr);
+    CHECK(hosted[0]->printer_calibration()->id() == hosted[0]->id());
+    CHECK(hosted[0]->printer_calibration()->provider() == hosted[0]->provider());
     CHECK(hosted[0]->menu_label.empty());
     CHECK(hosted[0]->panel_label == "Flow Dynamics");
     CHECK(hosted[0]->translate_metadata);
 
-    CHECK(hosted[1]->id == "orca.calibration.printer.flow_rate");
-    CHECK(hosted[1]->provider == "orca");
-    REQUIRE(hosted[1]->printer_calibration != nullptr);
-    CHECK(hosted[1]->printer_calibration->id() == std::string_view(hosted[1]->id));
-    CHECK(hosted[1]->printer_calibration->provider() == std::string_view(hosted[1]->provider));
+    CHECK(hosted[1]->id() == std::string_view("orca.calibration.printer.flow_rate"));
+    CHECK(hosted[1]->provider() == std::string_view("orca"));
+    REQUIRE(hosted[1]->printer_calibration() != nullptr);
+    CHECK(hosted[1]->printer_calibration()->id() == hosted[1]->id());
+    CHECK(hosted[1]->printer_calibration()->provider() == hosted[1]->provider());
     CHECK(hosted[1]->menu_label.empty());
     CHECK(hosted[1]->panel_label == "Flow ratio");
     CHECK(hosted[1]->translate_metadata);
@@ -1043,33 +1017,23 @@ TEST_CASE("A third hosted calibration registers after the built-ins with its own
 
     const std::vector<CalibrationEntryHandle> hosted = registry.hosted_pages();
     REQUIRE(hosted.size() == 3);
-    CHECK(hosted[0]->id == "orca.calibration.printer.pressure_advance");
-    CHECK(hosted[1]->id == "orca.calibration.printer.flow_rate");
-    REQUIRE(hosted[2]->id == id);
+    CHECK(hosted[0]->id() == std::string_view("orca.calibration.printer.pressure_advance"));
+    CHECK(hosted[1]->id() == std::string_view("orca.calibration.printer.flow_rate"));
+    REQUIRE(hosted[2]->id() == std::string_view(id));
     CHECK(hosted[2] == registry.find(id));
     CHECK(hosted[2]->panel_label == "Third hosted calibration");
     CHECK_FALSE(hosted[2]->translate_metadata);
-    REQUIRE(hosted[2]->printer_calibration != nullptr);
-    CHECK(hosted[2]->printer_calibration->id() == std::string_view(id));
+    REQUIRE(hosted[2]->printer_calibration() != nullptr);
+    CHECK(hosted[2]->printer_calibration()->id() == std::string_view(id));
 }
 
-TEST_CASE("A device calibration requires one matching facet and no desktop metadata", "[CalibrationRegistry]")
+TEST_CASE("A device calibration requires a workflow object and no desktop metadata", "[CalibrationRegistry]")
 {
     CalibrationRegistry registry;
 
     CalibrationEntry no_facet = test_device_entry("orca.calibration.test.device.empty");
-    no_facet.device_calibration = nullptr;
+    no_facet.workflow         = std::shared_ptr<const DeviceCalibration>{};
     CHECK_FALSE(registry.add(no_facet));
-
-    CalibrationEntry project_and_device = test_entry("orca.calibration.test.device.hybrid.project");
-    project_and_device.device_calibration =
-        std::make_shared<TestDeviceCalibration>(project_and_device.id, project_and_device.provider);
-    CHECK_FALSE(registry.add(project_and_device));
-
-    CalibrationEntry hosted_and_device = test_hosted_entry("orca.calibration.test.device.hybrid.hosted");
-    hosted_and_device.device_calibration =
-        std::make_shared<TestDeviceCalibration>(hosted_and_device.id, hosted_and_device.provider);
-    CHECK_FALSE(registry.add(hosted_and_device));
 
     const auto metadata = [](CalibrationEntry entry, auto&& set_metadata) {
         set_metadata(entry);
@@ -1088,14 +1052,6 @@ TEST_CASE("A device calibration requires one matching facet and no desktop metad
     CHECK_FALSE(registry.add(metadata(test_device_entry("orca.calibration.test.device.meta"),
                                       [](CalibrationEntry& entry) { entry.menu_group = "Calibration"; })));
 
-    CalibrationEntry wrong_id = test_device_entry("orca.calibration.test.device.flow");
-    wrong_id.device_calibration = std::make_shared<TestDeviceCalibration>("orca.calibration.other", wrong_id.provider);
-    CHECK_FALSE(registry.add(wrong_id));
-
-    CalibrationEntry wrong_provider = test_device_entry("orca.calibration.test.device.flow");
-    wrong_provider.device_calibration = std::make_shared<TestDeviceCalibration>(wrong_provider.id, "other");
-    CHECK_FALSE(registry.add(wrong_provider));
-
     CalibrationEntry empty_id = test_device_entry("");
     CHECK_FALSE(registry.add(empty_id));
     CalibrationEntry empty_provider = test_device_entry("orca.calibration.test.device.flow", "");
@@ -1106,11 +1062,11 @@ TEST_CASE("A device calibration requires one matching facet and no desktop metad
     REQUIRE(registry.add(std::move(matched)));
     REQUIRE(registry.entries().size() == 1);
     const CalibrationEntryHandle handle = registry.entries().front();
-    REQUIRE(handle->device_calibration != nullptr);
-    CHECK(handle->calibration == nullptr);
-    CHECK(handle->printer_calibration == nullptr);
-    CHECK(handle->device_calibration->id() == std::string_view(handle->id));
-    CHECK(handle->device_calibration->provider() == std::string_view(handle->provider));
+    REQUIRE(handle->device_calibration() != nullptr);
+    CHECK(handle->project_calibration() == nullptr);
+    CHECK(handle->printer_calibration() == nullptr);
+    CHECK(handle->device_calibration()->id() == handle->id());
+    CHECK(handle->device_calibration()->provider() == handle->provider());
 }
 
 TEST_CASE("Device dialogs are discovered in registration order among all entry kinds", "[CalibrationRegistry]")
@@ -1123,8 +1079,8 @@ TEST_CASE("Device dialogs are discovered in registration order among all entry k
 
     const std::vector<CalibrationEntryHandle> devices = registry.device_dialogs();
     REQUIRE(devices.size() == 2);
-    CHECK(devices[0]->id == "orca.calibration.test.order.device.first");
-    CHECK(devices[1]->id == "orca.calibration.test.order.device.second");
+    CHECK(devices[0]->id() == std::string_view("orca.calibration.test.order.device.first"));
+    CHECK(devices[1]->id() == std::string_view("orca.calibration.test.order.device.second"));
     CHECK(devices[0] == registry.find("orca.calibration.test.order.device.first"));
     CHECK(devices[1] == registry.find("orca.calibration.test.order.device.second"));
 }
@@ -1136,7 +1092,7 @@ TEST_CASE("A removed device calibration stays alive through a retained handle an
     const std::string   id = "orca.calibration.test.device.reregister";
 
     CalibrationEntry first_entry = test_device_entry(id);
-    const std::shared_ptr<const DeviceCalibration> first_facet = first_entry.device_calibration;
+    const std::shared_ptr<const DeviceCalibration> first_facet = first_entry.device_calibration();
     REQUIRE(registry.add(std::move(first_entry)));
     const CalibrationEntryHandle first_handle = registry.find(id);
     REQUIRE(first_handle != nullptr);
@@ -1146,19 +1102,19 @@ TEST_CASE("A removed device calibration stays alive through a retained handle an
     REQUIRE(registry.remove(id));
     CHECK(registry.find(id) == nullptr);
     CHECK(registry.device_dialogs().empty());
-    REQUIRE(first_handle->device_calibration != nullptr);
-    CHECK(first_handle->device_calibration == first_facet);
-    CHECK(first_handle->id == id);
+    REQUIRE(first_handle->device_calibration() != nullptr);
+    CHECK(first_handle->device_calibration() == first_facet);
+    CHECK(first_handle->id() == std::string_view(id));
 
     CalibrationEntry second_entry = test_device_entry(id);
-    const std::shared_ptr<const DeviceCalibration> second_facet = second_entry.device_calibration;
+    const std::shared_ptr<const DeviceCalibration> second_facet = second_entry.device_calibration();
     REQUIRE(registry.add(std::move(second_entry)));
     const CalibrationEntryHandle second_handle = registry.find(id);
     REQUIRE(second_handle != nullptr);
     CHECK(second_handle != first_handle);
-    REQUIRE(second_handle->device_calibration != nullptr);
-    CHECK(second_handle->device_calibration == second_facet);
-    CHECK(second_handle->device_calibration != first_facet);
+    REQUIRE(second_handle->device_calibration() != nullptr);
+    CHECK(second_handle->device_calibration() == second_facet);
+    CHECK(second_handle->device_calibration() != first_facet);
     REQUIRE(registry.device_dialogs().size() == 1);
     CHECK(registry.device_dialogs()[0] == second_handle);
 }
@@ -1167,15 +1123,15 @@ TEST_CASE("The calibration session boundary dispatches device sessions only to t
 {
     const std::optional<CalibrationSession> hardware = find_calibration_session("orca.calibration.device.hardware");
     REQUIRE(hardware.has_value());
-    CHECK(hardware->target == CalibrationSessionTarget::DeviceDialog);
     REQUIRE(hardware->entry != nullptr);
-    CHECK(hardware->entry->id == "orca.calibration.device.hardware");
+    CHECK(hardware->entry->device_calibration() != nullptr);
+    CHECK(hardware->entry->id() == std::string_view("orca.calibration.device.hardware"));
 
     const std::optional<CalibrationSession> extrusion = find_calibration_session("orca.calibration.device.extrusion");
     REQUIRE(extrusion.has_value());
-    CHECK(extrusion->target == CalibrationSessionTarget::DeviceDialog);
     REQUIRE(extrusion->entry != nullptr);
-    CHECK(extrusion->entry->id == "orca.calibration.device.extrusion");
+    CHECK(extrusion->entry->device_calibration() != nullptr);
+    CHECK(extrusion->entry->id() == std::string_view("orca.calibration.device.extrusion"));
 
     int         dialogs_activated = 0;
     int         pages_activated   = 0;
@@ -1192,10 +1148,9 @@ TEST_CASE("The calibration session boundary dispatches device sessions only to t
     };
     host.activate_device = [&](const CalibrationSession& session) {
         ++devices_activated;
-        CHECK(session.target == CalibrationSessionTarget::DeviceDialog);
         REQUIRE(session.entry != nullptr);
-        CHECK(session.entry->id == expected_device_id);
-        CHECK(session.entry->device_calibration != nullptr);
+        CHECK(session.entry->id() == std::string_view(expected_device_id));
+        CHECK(session.entry->device_calibration() != nullptr);
         return true;
     };
 
@@ -1221,13 +1176,13 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
     const ScopedRegistryEntry cleanup(registry, id);
 
     CalibrationEntry original_entry = test_device_entry(id);
-    const std::shared_ptr<const DeviceCalibration> original_facet = original_entry.device_calibration;
+    const std::shared_ptr<const DeviceCalibration> original_facet = original_entry.device_calibration();
     REQUIRE(registry.add(std::move(original_entry)));
     const CalibrationEntryHandle original_handle = registry.find(id);
     REQUIRE(original_handle != nullptr);
 
     CalibrationEntry replacement_entry = test_device_entry(id);
-    const std::shared_ptr<const DeviceCalibration> replacement_facet = replacement_entry.device_calibration;
+    const std::shared_ptr<const DeviceCalibration> replacement_facet = replacement_entry.device_calibration();
 
     int                    outer_callbacks     = 0;
     int                    reentrant_callbacks = 0;
@@ -1253,7 +1208,7 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
             REQUIRE(registry.remove(id));
             REQUIRE(registry.add(std::move(replacement_entry)));
             CHECK(session.entry == original_handle);
-            CHECK(session.entry->device_calibration == original_facet);
+            CHECK(session.entry->device_calibration() == original_facet);
             // Reentrant dispatch resolves the replacement while the original callback is running.
             CHECK(activate_calibration_session(id, host));
         } else {
@@ -1261,7 +1216,7 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
             observed_reentrant = session.entry;
             CHECK(session.entry != original_handle);
             CHECK(session.entry == registry.find(id));
-            CHECK(session.entry->device_calibration == replacement_facet);
+            CHECK(session.entry->device_calibration() == replacement_facet);
         }
         return true;
     };
@@ -1273,16 +1228,16 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
     CHECK(page_callbacks == 0);
     REQUIRE(observed_outer != nullptr);
     CHECK(observed_outer == original_handle);
-    CHECK(observed_outer->device_calibration == original_facet);
+    CHECK(observed_outer->device_calibration() == original_facet);
     REQUIRE(observed_reentrant != nullptr);
     CHECK(observed_reentrant != original_handle);
-    CHECK(observed_reentrant->device_calibration == replacement_facet);
+    CHECK(observed_reentrant->device_calibration() == replacement_facet);
     const CalibrationEntryHandle current = registry.find(id);
     REQUIRE(current != nullptr);
     CHECK(current == observed_reentrant);
     CHECK(current != observed_outer);
-    CHECK(original_handle->id == id);
-    CHECK(original_handle->device_calibration == original_facet);
+    CHECK(original_handle->id() == std::string_view(id));
+    CHECK(original_handle->device_calibration() == original_facet);
 }
 
 TEST_CASE("Each built-in desktop calibration exposes one object with the entry's identity", "[CalibrationRegistry]")
@@ -1309,13 +1264,13 @@ TEST_CASE("Each built-in desktop calibration exposes one object with the entry's
         INFO(item.id);
         const CalibrationEntryHandle entry = registry.find(item.id);
         REQUIRE(entry != nullptr);
-        REQUIRE(entry->calibration != nullptr);
-        CHECK(entry->calibration->id() == std::string_view(item.id));
-        CHECK(entry->calibration->provider() == std::string_view(entry->provider));
-        CHECK(entry->calibration->provider() == std::string_view("orca"));
-        CHECK(entry->calibration->supports_mode(item.mode));
-        CHECK(find_calibration(item.id) == entry->calibration);
-        CHECK(find_calibration(item.mode) == entry->calibration);
+        REQUIRE(entry->project_calibration() != nullptr);
+        CHECK(entry->project_calibration()->id() == std::string_view(item.id));
+        CHECK(entry->project_calibration()->provider() == entry->provider());
+        CHECK(entry->project_calibration()->provider() == std::string_view("orca"));
+        CHECK(entry->project_calibration()->supports_mode(item.mode));
+        CHECK(find_calibration(item.id) == entry->project_calibration());
+        CHECK(find_calibration(item.mode) == entry->project_calibration());
     }
 
     CHECK(find_calibration("orca.calibration.unknown") == nullptr);
@@ -1354,11 +1309,11 @@ TEST_CASE("Each built-in desktop calibration is its concrete class with its exac
         INFO(item.id);
         const CalibrationEntryHandle entry = registry.find(item.id);
         REQUIRE(entry != nullptr);
-        REQUIRE(entry->calibration != nullptr);
-        const ProjectCalibration& calibration = *entry->calibration;
+        REQUIRE(entry->project_calibration() != nullptr);
+        const ProjectCalibration& calibration = *entry->project_calibration();
         CHECK((dynamic_cast<const Slic3r::GUI::CalibTempTower*>(&calibration) != nullptr) == item.temp_tower);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibMaxVolSpeed*>(&calibration) != nullptr) == item.max_vol_speed);
-        CHECK((dynamic_cast<const Slic3r::GUI::CalibPressureAdvance*>(&calibration) != nullptr) == item.pressure_advance);
+        CHECK((dynamic_cast<const Slic3r::GUI::CalibPressureAdvanceTest*>(&calibration) != nullptr) == item.pressure_advance);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibFlowRate*>(&calibration) != nullptr) == item.flow_rate);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibRetraction*>(&calibration) != nullptr) == item.retraction);
         CHECK((dynamic_cast<const Slic3r::GUI::CalibCornering*>(&calibration) != nullptr) == item.cornering);
@@ -1482,21 +1437,21 @@ TEST_CASE("The calibration session boundary dispatches the dialog and hosted pag
 {
     const std::optional<CalibrationSession> dialog_session = find_calibration_session("orca.calibration.temperature");
     REQUIRE(dialog_session.has_value());
-    CHECK(dialog_session->target == CalibrationSessionTarget::Dialog);
     REQUIRE(dialog_session->entry != nullptr);
-    CHECK(dialog_session->entry->id == "orca.calibration.temperature");
+    CHECK(dialog_session->entry->project_calibration() != nullptr);
+    CHECK(dialog_session->entry->id() == std::string_view("orca.calibration.temperature"));
 
     const std::optional<CalibrationSession> page_session = find_calibration_session("orca.calibration.printer.pressure_advance");
     REQUIRE(page_session.has_value());
-    CHECK(page_session->target == CalibrationSessionTarget::HostedPage);
     REQUIRE(page_session->entry != nullptr);
-    CHECK(page_session->entry->id == "orca.calibration.printer.pressure_advance");
+    CHECK(page_session->entry->printer_calibration() != nullptr);
+    CHECK(page_session->entry->id() == std::string_view("orca.calibration.printer.pressure_advance"));
 
     const std::optional<CalibrationSession> flow_page_session = find_calibration_session("orca.calibration.printer.flow_rate");
     REQUIRE(flow_page_session.has_value());
-    CHECK(flow_page_session->target == CalibrationSessionTarget::HostedPage);
     REQUIRE(flow_page_session->entry != nullptr);
-    CHECK(flow_page_session->entry->id == "orca.calibration.printer.flow_rate");
+    CHECK(flow_page_session->entry->printer_calibration() != nullptr);
+    CHECK(flow_page_session->entry->id() == std::string_view("orca.calibration.printer.flow_rate"));
 
     CHECK_FALSE(find_calibration_session("orca.calibration.unknown").has_value());
 
@@ -1507,16 +1462,16 @@ TEST_CASE("The calibration session boundary dispatches the dialog and hosted pag
     CalibrationSessionHost host;
     host.activate_dialog = [&](const CalibrationSession& session) {
         ++dialogs_activated;
-        CHECK(session.target == CalibrationSessionTarget::Dialog);
         REQUIRE(session.entry != nullptr);
-        CHECK(session.entry->id == expected_dialog_id);
+        CHECK(session.entry->project_calibration() != nullptr);
+        CHECK(session.entry->id() == std::string_view(expected_dialog_id));
         return true;
     };
     host.activate_page = [&](const CalibrationSession& session) {
         ++pages_activated;
-        CHECK(session.target == CalibrationSessionTarget::HostedPage);
         REQUIRE(session.entry != nullptr);
-        CHECK(session.entry->id == expected_page_id);
+        CHECK(session.entry->printer_calibration() != nullptr);
+        CHECK(session.entry->id() == std::string_view(expected_page_id));
         return true;
     };
 

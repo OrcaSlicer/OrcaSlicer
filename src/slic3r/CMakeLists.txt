@@ -67,15 +67,29 @@ set(SLIC3R_GUI_SOURCES
     GUI/BuildCommit.hpp
     GUI/CrealityDiscoveryDialog.cpp
     GUI/CrealityDiscoveryDialog.hpp
+    GUI/CalibCornering.cpp
+    GUI/CalibFlowRate.cpp
+    GUI/CalibInputShapingDamp.cpp
+    GUI/CalibInputShapingFreq.cpp
+    GUI/CalibMaxVolSpeed.cpp
+    GUI/CalibPressureAdvance.cpp
+    GUI/CalibRetraction.cpp
+    GUI/CalibTempTower.cpp
+    GUI/CalibVFA.cpp
     GUI/calib_dlg.cpp
     GUI/calib_dlg.hpp
     GUI/Calibration.cpp
     GUI/Calibration.hpp
+    GUI/CalibrationBuiltinBase.cpp
     GUI/CalibrationBuiltins.cpp
     GUI/CalibrationBuiltins.hpp
+    GUI/CalibrationBuiltinsHelpers.cpp
+    GUI/CalibrationBuiltinsHelpers.hpp
+    GUI/CalibrationDeviceCalibrations.cpp
     GUI/CalibrationPanel.cpp
     GUI/CalibrationPanel.hpp
     GUI/CalibrationInterface.hpp
+    GUI/CalibrationPrinterCalibrations.cpp
     GUI/CalibrationRegistry.cpp
     GUI/CalibrationRegistry.hpp
     GUI/CalibrationWizardCaliPage.cpp

@@ -69,10 +69,10 @@ protected:
     wxDialog* create_dialog(wxWindow* parent, Plater* plater, const CalibrationEntryHandle& entry) const override;
 };
 
-class CalibPressureAdvance final : public BuiltinCalibration
+class CalibPressureAdvanceTest final : public BuiltinCalibration
 {
 public:
-    CalibPressureAdvance();
+    CalibPressureAdvanceTest();
 
     CalibrationPrepareOutcome prepare(Plater& plater, const Calib_Params& params, Ops::Prompts prompts) const override;
 

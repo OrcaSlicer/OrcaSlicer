@@ -12,6 +12,7 @@
 #include <vector>
 #include <utility>
 #include <algorithm>
+#include <string>
 #include "slic3r/GUI/Widgets/SideTools.hpp"
 #include <cstddef>
 #include "slic3r/GUI/Tabbook.hpp"
@@ -548,9 +549,12 @@ void CalibrationPanel::init_tabpanel() {
     const std::vector<CalibrationEntryHandle> hosted_entries = calibration_registry().hosted_pages();
     m_hosted_pages.reserve(hosted_entries.size());
     for (const CalibrationEntryHandle& entry : hosted_entries) {
-        if (entry == nullptr || entry->printer_calibration == nullptr)
+        if (entry == nullptr)
             continue;
-        CalibrationWizard* page = entry->printer_calibration->create_page(m_tabpanel);
+        const auto printer_calibration = entry->printer_calibration();
+        if (printer_calibration == nullptr)
+            continue;
+        CalibrationWizard* page = printer_calibration->create_page(m_tabpanel);
         wxASSERT(page != nullptr);
         if (page != nullptr)
             m_hosted_pages.push_back({entry, page});
@@ -589,7 +593,7 @@ void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
     const int index = event.GetId();
     if (index < 0 || index >= int(m_hosted_pages.size()) || m_hosted_pages[index].retired ||
         m_tabpanel->GetPage(size_t(index)) != m_hosted_pages[index].page ||
-        m_hosted_pages[index].entry == nullptr || m_hosted_pages[index].entry->printer_calibration == nullptr)
+        m_hosted_pages[index].entry == nullptr || m_hosted_pages[index].entry->printer_calibration() == nullptr)
         return;
 
     const CalibrationEntryHandle requested = m_hosted_pages[index].entry;
@@ -599,18 +603,29 @@ void CalibrationPanel::on_calibration_page_requested(wxCommandEvent& event)
             return false;
         return select_hosted_page_index(index);
     };
-    if (!activate_calibration_session(requested->id, host))
+    if (!activate_calibration_session(std::string(requested->id()), host))
         return;
 }
 
 bool CalibrationPanel::activate_hosted_page(const CalibrationSession& session)
 {
-    if (m_reconciling_hosted_pages || session.target != CalibrationSessionTarget::HostedPage ||
-        session.entry == nullptr || m_tabpanel == nullptr)
+    if (m_reconciling_hosted_pages || session.entry == nullptr ||
+        session.entry->printer_calibration() == nullptr || m_tabpanel == nullptr)
         return false;
 
     for (size_t i = 0; i < m_hosted_pages.size(); ++i) {
         if (!m_hosted_pages[i].retired && m_hosted_pages[i].entry == session.entry)
+            return select_hosted_page_index(int(i));
+    }
+    return false;
+}
+
+bool CalibrationPanel::select_wizard_page(CalibrationWizard* wizard)
+{
+    if (wizard == nullptr)
+        return false;
+    for (size_t i = 0; i < m_hosted_pages.size(); ++i) {
+        if (!m_hosted_pages[i].retired && m_hosted_pages[i].page == wizard)
             return select_hosted_page_index(int(i));
     }
     return false;
@@ -623,7 +638,7 @@ CalibrationWizard* CalibrationPanel::find_active_wizard(int token) const
             continue;
         if (hosted.page->job_target_id() != token)
             continue;
-        if (calibration_registry().find(hosted.entry->id) != hosted.entry)
+        if (calibration_registry().find(hosted.entry->id()) != hosted.entry)
             continue;
         return hosted.page;
     }
@@ -768,7 +783,10 @@ void CalibrationPanel::refresh_hosted_pages()
     }
 
     for (const CalibrationEntryHandle& entry : hosted_entries) {
-        if (entry == nullptr || entry->printer_calibration == nullptr)
+        if (entry == nullptr)
+            continue;
+        const auto printer_calibration = entry->printer_calibration();
+        if (printer_calibration == nullptr)
             continue;
 
         // Append new entries by registration handle; a re-registered ID is a new handle/page.
@@ -778,10 +796,10 @@ void CalibrationPanel::refresh_hosted_pages()
             continue;
 
         // A reentrant registry mutation may have removed or replaced the snapshot handle.
-        if (calibration_registry().find(entry->id) != entry)
+        if (calibration_registry().find(entry->id()) != entry)
             continue;
 
-        CalibrationWizard* page = entry->printer_calibration->create_page(m_tabpanel);
+        CalibrationWizard* page = printer_calibration->create_page(m_tabpanel);
         wxASSERT(page != nullptr);
         if (page == nullptr)
             continue;
@@ -789,7 +807,7 @@ void CalibrationPanel::refresh_hosted_pages()
         page->Hide();
         while (!page->built())
             page->build_step();
-        if (calibration_registry().find(entry->id) != entry) {
+        if (calibration_registry().find(entry->id()) != entry) {
             retain_retired_page({entry, pending.release(), false});
             continue;
         }

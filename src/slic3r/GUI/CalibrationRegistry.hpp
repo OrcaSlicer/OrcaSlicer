@@ -10,6 +10,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 class wxDialog;
@@ -24,14 +25,19 @@ class Plater;
 // this value; a provider registering at runtime uses its own identity.
 inline constexpr const char* kBuiltinCalibrationProvider = "orca";
 
-// One calibration descriptor. An entry carries exactly one workflow facet: a ProjectCalibration or a
-// PrinterCalibration. Its id and provider must match that facet. The registry holds only calibrations,
-// not external links such as the calibration guide. Every string is owned by the entry, so an entry
-// built at runtime can release the strings it was constructed from.
+// The workflow a calibration entry represents. Every entry carries exactly one of the three
+// calibration kinds, so the registry can read its identity and dispatch its UI without separate
+// identity fields.
+using CalibrationWorkflow = std::variant<std::shared_ptr<const ProjectCalibration>,
+                                         std::shared_ptr<const PrinterCalibration>,
+                                         std::shared_ptr<const DeviceCalibration>>;
+
+// One calibration descriptor. An entry carries exactly one workflow object and reads its id and
+// provider from that object, so the two cannot disagree with the workflow. The registry holds only
+// calibrations, not external links such as the calibration guide. Every string is owned by the entry,
+// so an entry built at runtime can release the strings it was constructed from.
 struct CalibrationEntry
 {
-    std::string id;
-    std::string provider;           // stable owner identity; kBuiltinCalibrationProvider for built-ins
     std::string menu_label;         // translation key, or literal text when translate_metadata is false
     std::string panel_label;        // hosted tab label: translation key, or literal text when translate_metadata is false
     std::string tooltip;            // translation key, or literal text when translate_metadata is false
@@ -46,27 +52,29 @@ struct CalibrationEntry
     // the text verbatim as UTF-8 (the menu escapes menu ampersands itself).
     bool        translate_metadata{true};
     CalibrationSessionLifetime lifetime{CalibrationSessionLifetime::Fresh};
-    // The object that carries this entry's defaults, check, preparation and desktop UI. Null for a
-    // hosted printer page or device dialog, which are not desktop calibration requests. The registry
-    // shares ownership of this interface object only; the object and its lifetime stay with its owner.
-    std::shared_ptr<const ProjectCalibration> calibration;
-    // The object that builds this entry's persistent printer-connected page for CalibrationPanel.
-    // Null for a project calibration or device dialog.
-    std::shared_ptr<const PrinterCalibration> printer_calibration;
-    // The object that builds, updates and activates this entry's printer-connected modal dialog.
-    // Null for a project calibration or hosted printer page. Exactly one facet must be set.
-    std::shared_ptr<const DeviceCalibration> device_calibration;
+    // The workflow object this entry exposes. A project calibration carries this entry's defaults,
+    // check, preparation and desktop UI; a printer calibration builds the persistent page for
+    // CalibrationPanel; a device calibration builds, updates and activates the printer-connected modal
+    // dialog. The registry shares ownership of this interface object only; the object and its
+    // lifetime stay with its owner.
+    CalibrationWorkflow workflow;
+
+    // Stable namespaced identity and owner identity of the held workflow object. Empty when no
+    // workflow object is set.
+    std::string_view id() const;
+    std::string_view provider() const;
+    // The held workflow object when it has that kind, otherwise null.
+    std::shared_ptr<const ProjectCalibration> project_calibration() const;
+    std::shared_ptr<const PrinterCalibration> printer_calibration() const;
+    std::shared_ptr<const DeviceCalibration> device_calibration() const;
 };
 
-// One activation of a calibration. The session is short-lived and only identifies the target; the host
+// One activation of a calibration. The session is short-lived and only identifies the entry; the host
 // keeps the existing dialog or panel page, its lifetime, polling and result handling. The entry handle
-// keeps the target alive if the registry entry is removed while the session or its UI is still active.
-enum class CalibrationSessionTarget { Dialog, HostedPage, DeviceDialog };
-
+// keeps the entry alive if the registry removes it while the session or its UI is still active.
 struct CalibrationSession
 {
     CalibrationEntryHandle entry;
-    CalibrationSessionTarget target{CalibrationSessionTarget::Dialog};
 
     bool valid() const { return entry != nullptr; }
 };
@@ -129,9 +137,9 @@ public:
     CalibrationRegistry(CalibrationRegistry&&) = default;
     CalibrationRegistry& operator=(CalibrationRegistry&&) = default;
 
-    // Returns false and leaves the registry unchanged when a required field is missing, when the
-    // entry's id/provider disagree with its workflow facet, when more or fewer than one facet is
-    // set, when the metadata does not match the facet, or when the id is already registered.
+    // Returns false and leaves the registry unchanged when no workflow object is set, when its id or
+    // provider is empty, when the metadata does not match the workflow kind, or when the id is
+    // already registered.
     bool add(CalibrationEntry entry);
     // Removes the entry with `id`. Returns false when no entry has it. A handle the caller already
     // holds keeps the entry alive.

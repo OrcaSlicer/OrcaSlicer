@@ -3249,7 +3249,7 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
     bool        has_menu_item = false;
     for (const CalibrationEntryHandle& entry : calibration_registry().entries()) {
         // Only desktop project calibrations are menu items; hosted pages and device dialogs are not.
-        if (entry->calibration == nullptr)
+        if (entry->project_calibration() == nullptr)
             continue;
         if (!entry->submenu.empty()) {
             if (submenu_label != entry->submenu) {
@@ -3272,7 +3272,7 @@ void append_calibration_menu_items(wxMenu* menu, MainFrame* frame, bool native_m
         append_menu_item(
             target, wxID_ANY, calibration_menu_text(*entry, entry->menu_label),
             calibration_menu_text(*entry, shown_tooltip),
-            [frame, id = entry->id](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
+            [frame, id = std::string(entry->id())](wxCommandEvent&) { frame->run_calibration(id); }, "", nullptr, can_run, frame);
         menu_group    = entry->menu_group;
         has_menu_item = true;
     }
@@ -3334,7 +3334,7 @@ void MainFrame::retire_removed_calibration_dialogs()
 {
     for (auto it = m_calibration_dialogs.begin(); it != m_calibration_dialogs.end();) {
         const auto entry = it->first.lock();
-        if (entry && calibration_registry().find(entry->id) == entry) {
+        if (entry && calibration_registry().find(entry->id()) == entry) {
             ++it;
             continue;
         }
@@ -4672,12 +4672,6 @@ void MainFrame::request_select_tab(const wxString& id)
     wxQueueEvent(this, evt);
 }
 
-int MainFrame::get_calibration_curr_tab() {
-    if (CalibrationPanel* calibration = CalibrationPanel::if_built())
-        return calibration->get_tabpanel()->GetSelection();
-    return -1;
-}
-
 // Set a camera direction, zoom to all objects.
 void MainFrame::select_view(const std::string& direction)
 {
@@ -5019,7 +5013,7 @@ void MainFrame::technology_changed()
 // the Calibration menu handlers and the Speed Dial native commands both call it. The registry owns the
 // descriptor and factory; the six cached wizards reuse their dialog from m_calibration_dialogs, while
 // cornering and input shaping create and destroy a fresh dialog every time.
-void MainFrame::run_calibration(const std::string& calibration_id)
+bool MainFrame::run_calibration(const std::string& calibration_id)
 {
     CalibrationSessionHost host;
     host.activate_dialog = [this](const CalibrationSession& session) {
@@ -5048,7 +5042,7 @@ void MainFrame::run_calibration(const std::string& calibration_id)
         select_tab(TAB_ID_CALIBRATION);
         return panel->activate_hosted_page(session);
     };
-    activate_calibration_session(calibration_id, host);
+    return activate_calibration_session(calibration_id, host);
 }
 
 //

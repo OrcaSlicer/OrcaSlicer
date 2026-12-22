@@ -124,7 +124,6 @@ class SyncNozzleAndAmsDialog;
 class FinishSyncAmsDialog;
 
 class Plater;
-struct CalibrationPlaterAccess;
 enum class ActionButtonType : int;
 
 // Sentinel filament id meaning "use the slot the sidebar context menu was opened on"
@@ -487,6 +486,15 @@ public:
     bool is_flowrate_calib() const;
     // Clears the flow-rate test state that lives outside the project.
     void clear_calibration_state();
+    // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
+    bool _calib_select_filament(int filament_id);
+    // Makes every test object print with that filament.
+    void _calib_assign_filament(int filament_id);
+    // Sets the calibration parameters on the active plate's print, the one the background process slices.
+    void _calib_set_active_print_params(const Calib_Params& params);
+    // Marks or clears the project as the flow-rate calibration test.
+    void _calib_set_flowrate_state(bool enabled);
+    void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
     BuildVolume_Type get_build_volume_type() const;
 
@@ -1338,19 +1346,8 @@ private:
     int start_next_slice();
 
     void _calib_pa_pattern_gen_gcode();
-    // Loads the filament a calibration prints with into the filament tab, so the test edits its settings.
-    bool _calib_select_filament(int filament_id);
-    // Makes every test object print with that filament.
-    void _calib_assign_filament(int filament_id);
-    // Sets the calibration parameters on the active plate's print, the one the background process slices.
-    void _calib_set_active_print_params(const Calib_Params& params);
-    // Marks or clears the project as the flow-rate calibration test.
-    void _calib_set_flowrate_state(bool enabled);
-
-    void cut_horizontal(size_t obj_idx, size_t instance_idx, double z, ModelObjectCutAttributes attributes);
 
     void on_filament_map_mode_change();
-    friend struct CalibrationPlaterAccess;
     friend class SuppressBackgroundProcessingUpdate;
     friend class Sidebar; // select_filament_preset() runs the plater's part of a selector pick
     friend class PlaterDropTarget;

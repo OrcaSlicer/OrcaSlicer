@@ -356,7 +356,8 @@ AppActionRunResult calib_command(const std::string& id)
     if (!mf)
         return {AppActionRunResult::Level::Info, _L("Open the 3D view first.")};
     ensure_3d_view(wxGetApp().plater());
-    mf->run_calibration(id);
+    if (!mf->run_calibration(id))
+        return {AppActionRunResult::Level::Error, _L("The calibration could not be opened.")};
     return {AppActionRunResult::Level::Succeeded};
 }
 
