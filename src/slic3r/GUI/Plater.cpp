@@ -12,6 +12,7 @@
 #include <cmath>
 #include <boost/algorithm/string/join.hpp>
 #include <cassert>
+#include <cctype>
 #include <boost/algorithm/string/split.hpp>
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/predicate.hpp>
