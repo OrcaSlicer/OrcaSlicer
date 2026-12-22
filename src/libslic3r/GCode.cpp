@@ -1264,8 +1264,9 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         // Lift to the layer Z so the toolchange can't hit taller printed parts. Only a custom macro or
         // a switch to another physical extruder (whose firmware Tn may dock) can travel. The
         // compacted_below_object descent below brings Z back down once over the tower.
-        const bool tool_may_travel = !change_filament_gcode.empty()
-            || (gcodegen.writer().filament() != nullptr && gcodegen.writer().filament()->extruder_id() != unsigned(new_extruder_id));
+        const bool extruder_changes = gcodegen.writer().filament() != nullptr
+            && gcodegen.writer().filament()->extruder_id() != unsigned(new_extruder_id);
+        const bool tool_may_travel  = !change_filament_gcode.empty() || extruder_changes;
         std::string restore_layer_z_str;
         if (compacted_below_object && tool_may_travel && gcodegen.writer().get_position().z() < current_z - EPSILON) {
             restore_layer_z_str += gcodegen.writer().travel_to_z(current_z, "Restore layer Z before toolchange");
@@ -1517,9 +1518,11 @@ static std::vector<Vec2d> get_path_of_change_filament(const Print& print)
         if (position_before_toolchange)
             gcodegen.synchronize_toolchange_position(*position_before_toolchange, toolchange_gcode_str);
 
-        // A joined layer descends to the tower layer below it. With no macro and no nozzle change
-        // nothing has moved the head off the part yet, so travel over the tower before that descent.
-        if (joined_below_layer && !need_travel_after_change_filament_gcode && !is_nozzle_change) {
+        // With no change G-code, the head is still over the part, or wherever the firmware's Tn left a
+        // new extruder, so travel to the tower before the first wipe line. A joined layer needs the
+        // travel even after the tower printed its wall first, to be over the start before it descends.
+        if (!tcr.priming && !need_travel_after_change_filament_gcode &&
+            (extruder_changes || (!is_nozzle_change && (!tcr.is_finish_first || joined_below_layer)))) {
             std::string start_pos_str = gcodegen.travel_to(wipe_tower_point_to_object_point(gcodegen, tool_change_start_pos + plate_origin_2d), erMixed, "Move to start pos");
             check_add_eol(start_pos_str);
             wipe_next_start_point_str = start_pos_str;
