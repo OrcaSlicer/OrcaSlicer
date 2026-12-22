@@ -13,6 +13,7 @@ add_executable(${_TEST_NAME}_tests
 	test_exclusion_volumes.cpp
 	test_fan_mover.cpp
 	test_fill.cpp
+	test_filament_grouping.cpp
 	test_flow.cpp
 	test_small_area_infill_flow_compensation.cpp
 	test_gcode_processor.cpp
@@ -31,6 +32,7 @@ add_executable(${_TEST_NAME}_tests
 	test_perimeters.cpp
 	# Seam geometry and pipeline regressions share the existing Print fixtures.
 	test_precise_seam.cpp
+	test_pressure_equalizer.cpp
 	test_print.cpp
 	test_printobject.cpp
 	test_mixed_filament.cpp
