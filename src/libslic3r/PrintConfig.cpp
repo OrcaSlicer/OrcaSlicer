@@ -10041,6 +10041,19 @@ void PrintConfigDef::init_fff_params()
     def->max = 200;
     def->set_default_value(new ConfigOptionPercent(160));
 
+    def = this->add("akd_max_gap_fill_width", coPercent);
+    def->label = L("Maximum gap fill width");
+    def->category = L("Quality");
+    def->tooltip = L("Once all the walls fit, a strip left between the innermost walls is closed with a single line of gap infill if it is narrower than this. "
+                     "Wider strips are left to infill. It's expressed as a percentage of the nozzle diameter.\n\n"
+                     "Set it to 0 to leave these strips to infill, which may not print anything in them at a low density. "
+                     "Gaps that infill can't reach are always left to gap infill.");
+    def->sidetext = "%";
+    def->mode = comAdvanced;
+    def->min = 0;
+    def->max = 200;
+    def->set_default_value(new ConfigOptionPercent(160));
+
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");
     def->category = L("Quality");

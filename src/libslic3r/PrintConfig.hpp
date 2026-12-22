@@ -1546,6 +1546,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     // Orca
     ((ConfigOptionPercent,            akd_min_line_width))
     ((ConfigOptionPercent,            akd_max_line_width))
+    ((ConfigOptionPercent,            akd_max_gap_fill_width))
     ((ConfigOptionFloat,              wall_maximum_resolution))
     ((ConfigOptionFloat,              wall_maximum_deviation))
     ((ConfigOptionBool,               wall_sharp_inner_corners))

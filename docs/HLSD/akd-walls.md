@@ -5,12 +5,13 @@
 `wall_generator = akd` places walls like the classic generator, each one an offset of the area the previous wall
 left, and changes their width where a whole number of nominal walls does not fit. The walls then fill thin parts
 without overlapping, and without the gaps that the classic generator leaves to gap infill as many short
-extrusions. It has two settings, against the ten of Arachne:
+extrusions. It has three settings, against the ten of Arachne:
 
 | Setting | Meaning |
 |---|---|
 | `akd_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
 | `akd_max_line_width` | The widest line, as a percentage of the nozzle diameter |
+| `akd_max_gap_fill_width` | The widest strip inside the walls that gets gap infill, as a percentage of the nozzle diameter |
 
 `AkdWalls.cpp` holds the geometry: `generate_akd_walls()` takes an outline and returns the walls, the area inside
 them and the gaps that are left. `PerimeterGenerator::process_arachne()` does the rest for both variable width
@@ -38,8 +39,9 @@ spacing *s*, a part of thickness *T* gets *n* = round(*T* / 2*s*) walls on each 
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
   goes to gap infill, under the usual gap infill settings.
-- **Strips inside the walls.** A strip narrower than the widest inner wall is left to gap infill too, not to infill,
-  as sparse infill would leave it empty.
+- **Strips inside the walls.** Once all the walls fit, a strip narrower than `akd_max_gap_fill_width` goes to gap
+  infill too, as sparse infill may leave it empty or fill it with a short zigzag. At 0 only what is too narrow for any
+  infill line does. The setting is separate from the line width limits, as it trades infill density for solid walls.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.

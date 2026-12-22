@@ -2780,11 +2780,12 @@ TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]"
     CHECK(gap_fill_length("akd", "100%", "100%") > 0.4 * classic);
 }
 
-// Two walls a side leave 0.53mm in the middle of the thinner plate, too narrow for sparse infill to put a line in.
-TEST_CASE("AKD fills a strip that is too narrow for infill", "[Perimeters]")
+// Closing the strip between two walls a side takes a 0.53mm wide line in the 2mm plate and a 0.68mm one in the 2.15mm plate.
+TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap fill width", "[Perimeters]")
 {
-    auto [thickness, filled] = GENERATE(table<double, bool>({ { 2., true }, { 3., false } }));
-    CAPTURE(thickness);
+    auto [thickness, max_width, filled] = GENERATE(table<double, const char *, bool>({
+        { 2., "160%", true }, { 2., "0%", false }, { 2.15, "160%", false }, { 2.15, "200%", true }, { 3., "200%", false } }));
+    CAPTURE(thickness, max_width);
     DynamicPrintConfig config = base_config("akd");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
@@ -2793,6 +2794,7 @@ TEST_CASE("AKD fills a strip that is too narrow for infill", "[Perimeters]")
         { "wall_loops",            2 },
         { "gap_infill_speed",      "50" },
         { "filter_out_gap_fill",   0 },
+        { "akd_max_gap_fill_width", max_width },
     });
     Print print;
     init_and_process_print({ make_cube(40., thickness, 2.) }, print, config);

@@ -1865,6 +1865,7 @@ bool PrintObject::invalidate_state_by_config_options(
                 opt_key == "wall_generator"
             || opt_key == "akd_min_line_width"
             || opt_key == "akd_max_line_width"
+            || opt_key == "akd_max_gap_fill_width"
             || opt_key == "wall_transition_length"
             || opt_key == "wall_transition_filter_deviation"
             || opt_key == "wall_transition_angle"

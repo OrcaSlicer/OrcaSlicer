@@ -2772,6 +2772,14 @@ static AkdWallsParams make_akd_params(const PerimeterGenerator &generator, doubl
     return params;
 }
 
+static coord_t max_akd_gap_fill_spacing(const PerimeterGenerator &generator)
+{
+    const Flow  &flow  = generator.perimeter_flow;
+    const double width = generator.object_config->akd_max_gap_fill_width.get_abs_value(flow.nozzle_diameter());
+    // A line narrower than the layer is high has no spacing.
+    return width > flow.height() ? flow.with_width(float(width)).scaled_spacing() : 0;
+}
+
 // Thanks, Cura developers, for implementing an algorithm for generating perimeters with variable width (Arachne) that is based on the paper
 // "A framework for adaptive width control of dense contour-parallel toolpaths in fused deposition modeling"
 // ORCA: AKD walls share all of this but the generation of the walls themselves.
@@ -2831,6 +2839,8 @@ void PerimeterGenerator::process_arachne()
     };
     const bool           akd        = this->object_config->wall_generator.value == PerimeterGeneratorType::AKD;
     const AkdWallsParams akd_params = akd ? make_akd_params(*this, 0.2 * m_scaled_resolution) : AkdWallsParams();
+    // Strips between the innermost walls narrower than this get gap fill instead of infill.
+    const coord_t        max_gap_fill = akd ? max_akd_gap_fill_spacing(*this) : 0;
     const bool           has_gap_fill = akd && this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
     // outer: whether the first wall is the outer one.
     const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params) {
@@ -3360,9 +3370,9 @@ void PerimeterGenerator::process_arachne()
             // collapse too narrow infill areas
             coord_t       min_perimeter_infill_spacing = coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE));
             const bool    fill_gaps = has_gap_fill && ! perimeters.empty();
-            // ORCA: sparse infill would leave a strip that one line can close empty.
+            // ORCA: sparse infill may leave a strip that one line can close empty.
             if (fill_gaps)
-                min_perimeter_infill_spacing = std::max(min_perimeter_infill_spacing, coord_t(akd_params.inner.max));
+                min_perimeter_infill_spacing = std::max(min_perimeter_infill_spacing, max_gap_fill);
 
             ExPolygons infill_exp = offset2_ex(
                 not_filled_exp,
