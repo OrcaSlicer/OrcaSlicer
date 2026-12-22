@@ -1172,9 +1172,11 @@ void GUI_App::post_init()
     std::string log_addr = data_dir();
     if (!log_addr.empty()) {
         auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
+        boost::system::error_code log_folder_ec;
+        if (boost::filesystem::is_directory(log_folder, log_folder_ec)) {
            std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+           // An empty range when the folder cannot be listed.
+           for (auto& it : boost::filesystem::directory_iterator(log_folder, log_folder_ec)) {
                auto temp_path = it.path();
                try {
                    if (it.status().type() == boost::filesystem::regular_file) {
