@@ -1,5 +1,6 @@
 #include "FilamentGroupPopup.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "MsgDialog.hpp"
 #include "wx/dcgraph.h"
 #include "I18N.hpp"
@@ -39,12 +40,7 @@ static const wxColour LabelDisableColor = wxColour("#ACACAC");
 static const wxColour GreyColor = wxColour("#6B6B6B");
 static const wxColour BackGroundColor = wxColour("#FFFFFF");
 
-static bool should_pop_up()
-{
-    const auto &preset_bundle    = wxGetApp().preset_bundle;
-    if (!preset_bundle->is_bbl_vendor()) return false;
-    return preset_bundle->get_printer_extruder_count() > 1;
-}
+static bool should_pop_up() { return selected_printer_shows_filament_map(); }
 
 static FilamentMapMode get_prefered_map_mode()
 {

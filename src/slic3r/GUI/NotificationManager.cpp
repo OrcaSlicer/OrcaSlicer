@@ -53,6 +53,7 @@
 #include <wx/time.h>
 
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "slic3r/Utils/PrintHost.hpp"
 #include "FilamentMapDialog.hpp"
 
@@ -3716,7 +3717,7 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_before_slic
     };
 
     // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    const std::string regroup = selected_printer_assigns_tools() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 
@@ -3741,7 +3742,7 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_after_slice
     };
 
     // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+    const std::string regroup = selected_printer_assigns_tools() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 

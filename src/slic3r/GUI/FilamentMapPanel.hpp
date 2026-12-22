@@ -34,6 +34,13 @@ struct NozzleInventory
 // The inventory of the printer being edited and the project.
 NozzleInventory nozzle_inventory(const PresetBundle& preset_bundle);
 
+// Whether the filament map of the selected printer decides which tool or nozzle prints each filament, the question the
+// slicing asks. Reads the selected printer, since a print has the previous printer's settings until its next apply().
+bool selected_printer_assigns_tools();
+// Whether the selected printer gets the filament grouping popup, the filament map dialog and the plate's filament map
+// icon: its map assigns tools, and the dialog has a zone for each of its two tools.
+bool selected_printer_shows_filament_map();
+
 // An extruder (0-based) that a manual filament grouping gives filaments and that has no nozzle of the volume type
 // they need.
 struct NozzleShortage

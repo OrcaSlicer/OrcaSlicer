@@ -1,11 +1,14 @@
 #include "FilamentMapPanel.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "PartPlate.hpp"
 #include "Plater.hpp"
 #include "Widgets/MultiNozzleSync.hpp" // manuallySetNozzleCount producer for extruder_nozzle_stats
 #include <algorithm>
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <map>
@@ -59,6 +62,27 @@ static std::vector<int> max_nozzle_counts(const PresetBundle &preset_bundle)
 static bool printer_has_multi_nozzle_extruder()
 {
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
+}
+
+bool selected_printer_assigns_tools()
+{
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    Plater       *plater        = wxGetApp().plater();
+    if (preset_bundle == nullptr)
+        return false;
+    const bool groups_onto_nozzles = Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles();
+    const bool takes_mapping = plater != nullptr && plater->get_partplate_list().get_current_fff_print().takes_filament_mapping();
+    // The plate icons ask on every frame. Either flag answers without the topology, and only a printer that can hold
+    // several nozzles on a tool needs it.
+    if (groups_onto_nozzles || takes_mapping)
+        return true;
+    const DynamicPrintConfig &printer_config = preset_bundle->printers.get_edited_preset().config;
+    return has_multi_nozzle_extruder(printer_config) && filament_map_assigns_tools(printer_config, false, false);
+}
+
+bool selected_printer_shows_filament_map()
+{
+    return selected_printer_assigns_tools() && wxGetApp().preset_bundle->get_printer_extruder_count() == 2;
 }
 
 NozzleInventory nozzle_inventory(const PresetBundle &preset_bundle)
