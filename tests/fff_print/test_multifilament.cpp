@@ -2268,25 +2268,28 @@ TEST_CASE("Objects above a raft are re-sliced when a filament switch turns the p
 }
 
 // Without sparse layers the tower has its own Z, so support keeps its own layer height. Smooth
-// timelapse and clumping detection put the tower on every layer, which brings the restriction back.
+// timelapse and clumping detection put the tower on every layer, and a prime tower filament is visited
+// on every layer, which brings the restriction back.
 TEST_CASE("A prime tower without sparse layers keeps independent support layer height", "[MultiFilament]")
 {
-    const bool no_sparse = GENERATE(false, true);
-    const bool smooth    = GENERATE(false, true);
-    const bool wrapping  = GENERATE(false, true);
-    CAPTURE(no_sparse, smooth, wrapping);
+    const bool no_sparse      = GENERATE(false, true);
+    const bool smooth         = GENERATE(false, true);
+    const bool wrapping       = GENERATE(false, true);
+    const bool tower_filament = GENERATE(false, true);
+    CAPTURE(no_sparse, smooth, wrapping, tower_filament);
     const DynamicPrintConfig config = multifilament_config(2, {
         { "enable_prime_tower",               1 },
         { "independent_support_layer_height", 1 },
         { "wipe_tower_no_sparse_layers",      no_sparse },
         { "timelapse_type",                   smooth ? "1" : "0" },
         { "enable_wrapping_detection",        wrapping },
+        { "wipe_tower_filament",              tower_filament ? 1 : 0 },
         { "outer_wall_filament_id",           2 },
     });
     Print print;
     Model model;
     init_print({ cube(20) }, print, model, config);
-    const bool tower_compacted = no_sparse && !smooth && !wrapping;
+    const bool tower_compacted = no_sparse && !smooth && !wrapping && !tower_filament;
     REQUIRE(print.config().enable_prime_tower.value);
     CHECK(print.config().independent_support_layer_height.value == tower_compacted);
 }
