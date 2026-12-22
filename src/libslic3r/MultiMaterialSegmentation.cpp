@@ -1286,9 +1286,39 @@ static void cut_segmented_layers(const std::vector<ExPolygons>        &input_exp
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers in parallel - end";
 }
 
+// Keeps only connected ExPolygons of `candidates` that overlap `anchor`, so per-color Z smoothing
+// expands the existing base-filament core without conjuring disconnected base islands inside
+// purely multi-color layers that have no base filament.
+static ExPolygons filter_overlapping_islands(const ExPolygons &candidates, const ExPolygons &anchor)
+{
+    if (candidates.empty() || anchor.empty())
+        return {};
+    std::vector<BoundingBox> anchor_bbs;
+    anchor_bbs.reserve(anchor.size());
+    for (const ExPolygon &a : anchor)
+        anchor_bbs.emplace_back(get_extents(a));
+
+    ExPolygons out;
+    out.reserve(candidates.size());
+    for (const ExPolygon &cand : candidates) {
+        const BoundingBox cbb = get_extents(cand);
+        bool overlaps = false;
+        for (size_t i = 0; i < anchor.size(); ++i) {
+            if (cbb.overlap(anchor_bbs[i]) && !intersection_ex(cand, anchor[i]).empty()) {
+                overlaps = true;
+                break;
+            }
+        }
+        if (overlaps)
+            out.push_back(cand);
+    }
+    return out;
+}
+
 // Limits side-painted regions by a percentage of each island's maximum inscribed radius (with a minimum wall-line
 // thickness floor), omits internal base-filament cores on fully painted islands to avoid unnecessary toolchanges,
-// and optionally applies bidirectional variable-slope dome smoothing across layers.
+// and optionally applies bidirectional variable-slope dome smoothing across layers — independently per painted
+// color at multi-color boundaries while always preserving d_min at every seam.
 static void cut_segmented_layers_by_depth_percent(const PrintObject                       &print_object,
                                                   const std::vector<ExPolygons>           &input_expolygons,
                                                   const std::vector<LayerPaintCoverage>   &coverage,
@@ -1304,8 +1334,9 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
 
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers by depth percentage - begin";
 
-    const float depth_ratio        = std::clamp(depth_params.depth_percent, 0.f, 100.f) * 0.01f;
-    const float interlocking_scaled = depth_params.interlocking_depth > 0.f ? float(scale_(depth_params.interlocking_depth)) : 0.f;
+    const float  depth_ratio            = std::clamp(depth_params.depth_percent, 0.f, 100.f) * 0.01f;
+    const float  interlocking_scaled    = depth_params.interlocking_depth > 0.f ? float(scale_(depth_params.interlocking_depth)) : 0.f;
+    const size_t num_extruders_plus_one = segmented_regions.front().size();
 
     std::vector<LayerWallMetrics> layer_metrics(num_layers);
     std::vector<ExPolygons>       safe_inner(num_layers);
@@ -1369,14 +1400,14 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
     });
 
     // Phase 2: Optional bidirectional variable-slope dome Z-axis smoothing.
+    // Reused both for the global base core (handling base-to-paint edges, geometry steps, and fully painted bands)
+    // and independently per painted accent color (so vertically adjacent colors each dome-taper back to d_min
+    // with the base filament wedging smoothly between them).
     using LayerContributions = std::vector<std::pair<size_t, ExPolygons>>;
-    std::vector<LayerContributions> contrib_up;
-    std::vector<LayerContributions> contrib_down;
-    std::vector<ExPolygons>         smoothed_extra(num_layers);
-
-    if (depth_params.smooth_transition && num_layers > 1) {
-        contrib_up.resize(num_layers);
-        contrib_down.resize(num_layers);
+    const auto propagate_field = [&](const std::vector<ExPolygons> &field_in_safe, std::vector<ExPolygons> &out_extra) {
+        out_extra.assign(num_layers, ExPolygons{});
+        std::vector<LayerContributions> contrib_up(num_layers);
+        std::vector<LayerContributions> contrib_down(num_layers);
 
         const auto propagate_dir = [&](const int dir, std::vector<LayerContributions> &out_contribs) {
             tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
@@ -1385,20 +1416,19 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                     const int z_next = int(z0) + dir;
                     if (z_next < 0 || z_next >= int(num_layers))
                         continue;
-                    if (raw_body_in_safe[z0].empty() || safe_inner[size_t(z_next)].empty())
+                    if (field_in_safe[z0].empty() || safe_inner[size_t(z_next)].empty())
                         continue;
 
-                    // Ignore sub-2-wall jitter between adjacent sloped/curved layers.
-                    const float jump_noise_r = std::max(float(scale_(0.35f)), layer_metrics[size_t(z_next)].min_core_radius);
+                    // Ignore sub-single-wall jitter between adjacent sloped/curved layers while catching real >= 0.5 mm steps.
+                    const float jump_noise_r = float(scale_(0.22f));
                     const float dz_ref       = std::max(0.05f, float(layers[size_t(z_next)]->height));
                     const float z0_mm        = float(layers[z0]->slice_z);
 
-                    // Process each connected body-core island independently so multi-island layers
-                    // compute each island's exact dome scale without interference from sibling islands.
-                    for (const ExPolygon &src_island : raw_body_in_safe[z0]) {
-                        const ExPolygons overlap_next = raw_body_in_safe[size_t(z_next)].empty() ?
+                    // Process each connected island independently so sibling islands do not skew dome scale.
+                    for (const ExPolygon &src_island : field_in_safe[z0]) {
+                        const ExPolygons overlap_next = field_in_safe[size_t(z_next)].empty() ?
                                                             ExPolygons{} :
-                                                            intersection_ex(src_island, raw_body_in_safe[size_t(z_next)]);
+                                                            intersection_ex(src_island, field_in_safe[size_t(z_next)]);
                         ExPolygons jump = overlap_next.empty() ?
                                               ExPolygons{src_island} :
                                               diff_ex(src_island, overlap_next);
@@ -1443,7 +1473,7 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                             ExPolygons prop = intersection_ex(eroded, safe_inner[size_t(z)]);
                             if (prop.empty())
                                 break;
-                            if (!raw_body_in_safe[size_t(z)].empty() && diff_ex(prop, raw_body_in_safe[size_t(z)]).empty())
+                            if (!field_in_safe[size_t(z)].empty() && diff_ex(prop, field_in_safe[size_t(z)]).empty())
                                 break;
 
                             out_contribs[z0].emplace_back(size_t(z), std::move(prop));
@@ -1459,13 +1489,83 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
         // Gather in deterministic source-layer order.
         for (size_t z0 = 0; z0 < num_layers; ++z0) {
             for (auto &[target_z, poly] : contrib_up[z0])
-                append(smoothed_extra[target_z], std::move(poly));
+                append(out_extra[target_z], std::move(poly));
             for (auto &[target_z, poly] : contrib_down[z0])
-                append(smoothed_extra[target_z], std::move(poly));
+                append(out_extra[target_z], std::move(poly));
+        }
+    };
+
+    std::vector<ExPolygons>              smoothed_extra(num_layers);
+    std::vector<std::vector<ExPolygons>> color_smoothed_extra;
+
+    if (depth_params.smooth_transition && num_layers > 1) {
+        // Phase 2A: Global base core smoothing (base/paint transitions, geometry steps, fully painted bands).
+        propagate_field(raw_body_in_safe, smoothed_extra);
+
+        // Phase 2B: Per-color independent smoothing when multiple painted accent colors are active.
+        std::vector<std::vector<ExPolygons>> color_in_safe(num_extruders_plus_one, std::vector<ExPolygons>(num_layers));
+        std::vector<uint8_t>                 color_is_active(num_extruders_plus_one, 0);
+        tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+            for (size_t z = range.begin(); z < range.end(); ++z) {
+                throw_on_cancel_callback();
+                if (!layer_has_paint[z] || safe_inner[z].empty())
+                    continue;
+                for (size_t ext = 1; ext < num_extruders_plus_one; ++ext) {
+                    if (segmented_regions[z][ext].empty())
+                        continue;
+                    ExPolygons non_base = coverage[z].base_regions_before_cut.empty() ?
+                                              segmented_regions[z][ext] :
+                                              diff_ex(segmented_regions[z][ext], coverage[z].base_regions_before_cut);
+                    if (non_base.empty())
+                        continue;
+                    if (!raw_core[z].empty())
+                        non_base = diff_ex(non_base, raw_core[z]);
+                    if (non_base.empty())
+                        continue;
+                    ExPolygons in_safe = intersection_ex(non_base, safe_inner[z]);
+                    if (!in_safe.empty())
+                        color_in_safe[ext][z] = std::move(in_safe);
+                }
+            }
+        });
+
+        size_t active_color_count = 0;
+        for (size_t ext = 1; ext < num_extruders_plus_one; ++ext) {
+            for (size_t z = 0; z < num_layers; ++z) {
+                if (!color_in_safe[ext][z].empty()) {
+                    color_is_active[ext] = 1;
+                    ++active_color_count;
+                    break;
+                }
+            }
+        }
+
+        if (active_color_count >= 2) {
+            color_smoothed_extra.resize(num_extruders_plus_one);
+            for (size_t ext = 1; ext < num_extruders_plus_one; ++ext) {
+                if (!color_is_active[ext])
+                    continue;
+                // Complement of color `ext` inside safe_inner: wherever color `ext` is absent on a layer,
+                // the non-`ext` field extends all the way to d_min, causing color `ext` to taper smoothly
+                // down to d_min on adjacent layers where it starts or ends against another color.
+                std::vector<ExPolygons> non_color_in_safe(num_layers);
+                tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+                    for (size_t z = range.begin(); z < range.end(); ++z) {
+                        throw_on_cancel_callback();
+                        if (safe_inner[z].empty())
+                            continue;
+                        non_color_in_safe[z] = color_in_safe[ext][z].empty() ?
+                                                   safe_inner[z] :
+                                                   diff_ex(safe_inner[z], color_in_safe[ext][z]);
+                    }
+                });
+                propagate_field(non_color_in_safe, color_smoothed_extra[ext]);
+            }
         }
     }
 
-    // Phase 3: Apply the final cut mask per layer after pruning unprintable isolated core specks.
+    // Phase 3: Apply the final cut mask per layer (and per color when multi-color smoothing is active)
+    // after pruning unprintable isolated core specks.
     tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
         for (size_t z = range.begin(); z < range.end(); ++z) {
             throw_on_cancel_callback();
@@ -1475,22 +1575,41 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
             ExPolygons cut_mask = std::move(raw_core[z]);
             if (!smoothed_extra[z].empty())
                 append(cut_mask, std::move(smoothed_extra[z]));
-            if (cut_mask.empty())
-                continue;
 
             // Prune isolated unprintable core tips (e.g. final dome tip on a fully painted layer) without
             // clipping smooth bevels that are already contiguous with the layer's unpainted base region.
             ExPolygons total_base = coverage[z].base_regions_before_cut;
-            append(total_base, cut_mask);
-            total_base = opening_ex(union_ex(total_base), layer_metrics[z].min_core_radius);
-            cut_mask   = intersection_ex(total_base, safe_inner[z]);
-            if (cut_mask.empty())
+            if (!cut_mask.empty())
+                append(total_base, cut_mask);
+            if (total_base.empty())
                 continue;
+            total_base = opening_ex(union_ex(total_base), layer_metrics[z].min_core_radius);
+            if (total_base.empty())
+                continue;
+            const ExPolygons global_cut_mask = intersection_ex(total_base, safe_inner[z]);
 
-            const size_t num_extruders_plus_one = segmented_regions[z].size();
-            for (size_t extruder_idx = 1; extruder_idx < num_extruders_plus_one; ++extruder_idx)
-                if (!segmented_regions[z][extruder_idx].empty())
-                    segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], cut_mask);
+            for (size_t extruder_idx = 1; extruder_idx < num_extruders_plus_one; ++extruder_idx) {
+                if (segmented_regions[z][extruder_idx].empty())
+                    continue;
+                const bool has_per_color = extruder_idx < color_smoothed_extra.size() &&
+                                           z < color_smoothed_extra[extruder_idx].size() &&
+                                           !color_smoothed_extra[extruder_idx][z].empty();
+                if (!has_per_color) {
+                    if (!global_cut_mask.empty())
+                        segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], global_cut_mask);
+                    continue;
+                }
+
+                ExPolygons cand_base = total_base;
+                append(cand_base, color_smoothed_extra[extruder_idx][z]);
+                cand_base = opening_ex(union_ex(cand_base), layer_metrics[z].min_core_radius);
+                // Only keep base pockets connected to the layer's real base core so purely multi-color
+                // islands with zero base filament never get phantom base islands injected.
+                cand_base = filter_overlapping_islands(cand_base, total_base);
+                const ExPolygons color_cut_mask = intersection_ex(cand_base, safe_inner[z]);
+                if (!color_cut_mask.empty())
+                    segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], color_cut_mask);
+            }
         }
     });
 
