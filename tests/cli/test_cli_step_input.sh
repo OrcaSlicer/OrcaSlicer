@@ -6,7 +6,7 @@
 set -u
 
 BIN="${1:-}"
-PY="${2:-python3}"
+# $2 is the python3 every CLI test is given; this one does not need it.
 PROFILES="${3:-}"
 DATA="${4:-}"
 # 77 is the test's SKIP_RETURN_CODE.
