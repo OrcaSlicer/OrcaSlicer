@@ -18,6 +18,7 @@
 #include <wx/timer.h>
 
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleSystem.h"
 
@@ -120,4 +121,42 @@ TEST_CASE("Docking calibration is read per rack position from holder info2", "[D
     CHECK_FALSE(rack->IsHotendDockingCalibrated(1));
     CHECK(rack->IsHotendDockingCalibrated(2));
     CHECK_FALSE(rack->IsHotendDockingCalibrated(-1));
+}
+
+// The AMS 3H's "info" is as an H3C sends it: type 6, extruder 0. Hotend 2 has nothing loaded, so its
+// "snow" names an external spool and only the slot number ties AMS slot 2 to it.
+TEST_CASE("Each AMS 3H slot and external spool finds the hotend it feeds", "[DevNozzleSystem][H3C]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    const json device = json::parse(R"({
+        "holder": { "info": 1, "info2": 16355, "pos": 2, "stat": 0 },
+        "nozzle": {
+            "exist": 196608, "hc": 511,
+            "info": [
+                {"addr_id": 0, "id": 16, "diameter": 0.4, "type": "HS01", "stat": 160, "snow": 8192, "bind_ams": []},
+                {"addr_id": 1, "id": 17, "diameter": 0.6, "type": "HH01", "stat": 0, "snow": 65279}
+            ]
+        }
+    })");
+    const json print = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "100000000",
+            "tray_exist_bits": "0",
+            "ams": [ {"id": "32", "info": "240002006", "tray": [ {"id": "0"}, {"id": "1"} ]} ]
+        }
+    })");
+    DevNozzleSystemParser::ParseV2_0(device, obj.GetNozzleSystem());
+    DevFilaSystemParser::ParseV1_0(print, &obj, obj.GetFilaSystem().get(), false);
+    // one external spool per rack position; the rack's size comes from their count
+    obj.vt_slot = {obj.parse_vt_tray(json{{"id", "255"}}), obj.parse_vt_tray(json{{"id", "254"}})};
+
+    const DevNozzleSystem& system = *obj.GetNozzleSystem();
+    REQUIRE(system.GetNozzleRack()->IsDirectConnectedRack());
+    REQUIRE(obj.GetFilaSystem()->GetAmsById("32") != nullptr);
+
+    CHECK(system.GetAddrIdByBindSlot({32, 0}) == 0);
+    CHECK(system.GetAddrIdByBindSlot({32, 1}) == 1);
+    CHECK_FALSE(system.GetAddrIdByBindSlot({32, 5}).has_value()); // no hotend 6 on this rack
+    CHECK(system.GetAddrIdByBindSlot({254, 0}) == 1);             // external spool of hotend 2
 }
