@@ -47,12 +47,24 @@ struct ModelVolumeFacetsInfo {
     const bool              replace_default_extruder;
 };
 
+struct SegmentationDepthParams {
+    // Legacy absolute max width in mm (0 disables). Used only when depth_percent >= 100.
+    float max_width          = 0.f;
+    // Alternating-layer interlocking depth in mm (0 disables).
+    float interlocking_depth = 0.f;
+    // Percentage of each island's maximum inscribed radius (0..100). 100 reaches the center.
+    float depth_percent      = 100.f;
+    // Minimum number of wall lines across a painted side strip (normalized to an even integer >= 2).
+    int   min_walls          = 6;
+    // Enable variable-slope dome Z-axis smoothing between adjacent layers.
+    bool  smooth_transition  = true;
+};
+
 // Returns segmentation based on painting in segmentation gizmos.
 std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
                                                               const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
                                                               size_t                                                           num_facets_states,
-                                                              float                                                            segmentation_max_width,
-                                                              float                                                            segmentation_interlocking_depth,
+                                                              const SegmentationDepthParams                                   &depth_params,
                                                               bool                                                             segmentation_interlocking_beam,
                                                               IncludeTopAndBottomLayers                                        include_top_and_bottom_layers,
                                                               const std::function<void()>                                     &throw_on_cancel_callback);

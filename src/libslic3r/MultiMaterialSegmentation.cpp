@@ -1190,6 +1190,77 @@ static void remove_multiple_edges_in_vertex(const VD::vertex_type &vertex) {
     }
 }
 
+static int normalize_min_paint_walls(const int min_walls)
+{
+    if (min_walls < 2)
+        return 2;
+    return (min_walls % 2 != 0) ? (min_walls + 1) : min_walls;
+}
+
+struct LayerWallMetrics {
+    float min_strip_depth = 0.f; // Scaled radial thickness for min_walls (even >= 2) wall lines.
+    float min_core_radius = 0.f; // Scaled morphological opening radius to prune unprintable core tips.
+};
+
+static LayerWallMetrics compute_layer_wall_metrics(const PrintObject &print_object, const float layer_height, const int min_walls_raw)
+{
+    const int min_walls     = normalize_min_paint_walls(min_walls_raw);
+    float     max_strip_mm  = 0.f;
+    float     max_core_r_mm = 0.f;
+
+    for (size_t region_idx = 0; region_idx < print_object.num_printing_regions(); ++region_idx) {
+        const PrintRegion &region   = print_object.printing_region(region_idx);
+        const Flow         ext_flow = region.flow(print_object, frExternalPerimeter, layer_height);
+        const Flow         in_flow  = region.flow(print_object, frPerimeter, layer_height);
+        // 1 closed loop (2 lines) spans ext_width + ext_spacing across the strip thickness;
+        // each additional loop adds 2 inner wall lines (2 * in_spacing, since ext->in spacing is 0.5 * (ext_s + in_s)).
+        float strip_mm = ext_flow.width() + ext_flow.spacing() + float(min_walls - 2) * in_flow.spacing();
+        // Small safety margin so Clipper rounding does not drop the innermost perimeter loop.
+        strip_mm += 0.02f;
+        max_strip_mm  = std::max(max_strip_mm, strip_mm);
+        // Prune isolated base-filament cores narrower than a single closed external loop.
+        max_core_r_mm = std::max(max_core_r_mm, 0.5f * (ext_flow.width() + ext_flow.spacing()));
+    }
+    return {float(scale_(max_strip_mm)), float(scale_(max_core_r_mm))};
+}
+
+// Finds the largest inward offset distance d for which offset_ex(expolygons, -d) stays non-empty,
+// matching Clipper's exact inward offset semantics used when cutting the base-filament core.
+static float compute_max_inscribed_radius(const ExPolygons &expolygons, const float lower_bound = 0.f)
+{
+    if (expolygons.empty())
+        return 0.f;
+    float hi = 0.f;
+    for (const ExPolygon &ex : expolygons) {
+        const BoundingBox bb = get_extents(ex.contour);
+        if (bb.defined) {
+            const Point sz = bb.size();
+            hi = std::max(hi, 0.5f * float(std::min(sz.x(), sz.y())));
+        }
+    }
+    if (hi <= lower_bound)
+        return lower_bound;
+
+    float       lo  = std::max(0.f, lower_bound);
+    const float tol = float(scale_(0.02f));
+    for (int iter = 0; iter < 14 && (hi - lo) > tol; ++iter) {
+        const float mid = 0.5f * (lo + hi);
+        if (offset_ex(expolygons, -mid).empty())
+            hi = mid;
+        else
+            lo = mid;
+    }
+    return lo;
+}
+
+struct LayerPaintCoverage {
+    // One entry per island in input_expolygons[layer_idx]: 1 if the island's outer/hole contours
+    // expose the base filament (unpainted color 0 or explicitly painted with the island's base filament).
+    std::vector<uint8_t> island_has_surface_body;
+    // Base-filament regions on this layer before depth cutting.
+    ExPolygons           base_regions_before_cut;
+};
+
 static void cut_segmented_layers(const std::vector<ExPolygons>        &input_expolygons,
                                  std::vector<std::vector<ExPolygons>> &segmented_regions,
                                  const float                           cut_width,
@@ -1213,6 +1284,217 @@ static void cut_segmented_layers(const std::vector<ExPolygons>        &input_exp
         }
     }); // end of parallel_for
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers in parallel - end";
+}
+
+// Limits side-painted regions by a percentage of each island's maximum inscribed radius (with a minimum wall-line
+// thickness floor), omits internal base-filament cores on fully painted islands to avoid unnecessary toolchanges,
+// and optionally applies bidirectional variable-slope dome smoothing across layers.
+static void cut_segmented_layers_by_depth_percent(const PrintObject                       &print_object,
+                                                  const std::vector<ExPolygons>           &input_expolygons,
+                                                  const std::vector<LayerPaintCoverage>   &coverage,
+                                                  std::vector<std::vector<ExPolygons>>    &segmented_regions,
+                                                  const SegmentationDepthParams           &depth_params,
+                                                  const std::function<void()>             &throw_on_cancel_callback)
+{
+    const size_t                num_layers = segmented_regions.size();
+    const ConstLayerPtrsAdaptor layers     = print_object.layers();
+    assert(num_layers == input_expolygons.size() && num_layers == coverage.size() && num_layers == layers.size());
+    if (num_layers == 0)
+        return;
+
+    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers by depth percentage - begin";
+
+    const float depth_ratio        = std::clamp(depth_params.depth_percent, 0.f, 100.f) * 0.01f;
+    const float interlocking_scaled = depth_params.interlocking_depth > 0.f ? float(scale_(depth_params.interlocking_depth)) : 0.f;
+
+    std::vector<LayerWallMetrics> layer_metrics(num_layers);
+    std::vector<ExPolygons>       safe_inner(num_layers);
+    std::vector<ExPolygons>       raw_core(num_layers);
+    std::vector<ExPolygons>       raw_body_in_safe(num_layers);
+    std::vector<float>            layer_max_retreat(num_layers, 0.f);
+    std::vector<uint8_t>          layer_has_paint(num_layers, 0);
+
+    // Phase 1: Per-layer, per-island safe interior and target core computation.
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t z = range.begin(); z < range.end(); ++z) {
+            throw_on_cancel_callback();
+            layer_metrics[z] = compute_layer_wall_metrics(print_object, float(layers[z]->height), depth_params.min_walls);
+            const float d_min = layer_metrics[z].min_strip_depth;
+
+            bool has_paint = false;
+            for (size_t ext = 1; ext < segmented_regions[z].size(); ++ext) {
+                if (!segmented_regions[z][ext].empty()) {
+                    has_paint = true;
+                    break;
+                }
+            }
+            layer_has_paint[z] = has_paint ? 1 : 0;
+
+            const ExPolygons &islands = input_expolygons[z];
+            const bool        use_interlocking = (z % 2 == 0) && (interlocking_scaled > 0.f);
+
+            for (size_t island_idx = 0; island_idx < islands.size(); ++island_idx) {
+                const ExPolygon &island      = islands[island_idx];
+                ExPolygons       island_safe = (d_min > 0.f) ? offset_ex(island, -d_min) : ExPolygons{island};
+                if (island_safe.empty())
+                    continue;
+                append(safe_inner[z], island_safe);
+
+                const bool has_surface_body = island_idx < coverage[z].island_has_surface_body.size() &&
+                                              coverage[z].island_has_surface_body[island_idx] != 0;
+                if (!has_paint || !has_surface_body)
+                    continue;
+
+                const float r_max = compute_max_inscribed_radius({island}, d_min);
+                float d_target = std::max(r_max * depth_ratio, d_min);
+                if (use_interlocking)
+                    d_target = std::max(d_min, interlocking_scaled);
+                layer_max_retreat[z] = std::max(layer_max_retreat[z], std::max(0.f, d_target - d_min));
+
+                if (d_target + float(SCALED_EPSILON) < r_max)
+                    append(raw_core[z], offset_ex(island, -d_target));
+            }
+
+            if (depth_params.smooth_transition && !safe_inner[z].empty()) {
+                if (!has_paint) {
+                    raw_body_in_safe[z] = safe_inner[z];
+                } else {
+                    ExPolygons body_z = coverage[z].base_regions_before_cut;
+                    append(body_z, raw_core[z]);
+                    if (!body_z.empty())
+                        raw_body_in_safe[z] = intersection_ex(union_ex(body_z), safe_inner[z]);
+                }
+            }
+        }
+    });
+
+    // Phase 2: Optional bidirectional variable-slope dome Z-axis smoothing.
+    using LayerContributions = std::vector<std::pair<size_t, ExPolygons>>;
+    std::vector<LayerContributions> contrib_up;
+    std::vector<LayerContributions> contrib_down;
+    std::vector<ExPolygons>         smoothed_extra(num_layers);
+
+    if (depth_params.smooth_transition && num_layers > 1) {
+        contrib_up.resize(num_layers);
+        contrib_down.resize(num_layers);
+
+        const auto propagate_dir = [&](const int dir, std::vector<LayerContributions> &out_contribs) {
+            tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+                for (size_t z0 = range.begin(); z0 < range.end(); ++z0) {
+                    throw_on_cancel_callback();
+                    const int z_next = int(z0) + dir;
+                    if (z_next < 0 || z_next >= int(num_layers))
+                        continue;
+                    if (raw_body_in_safe[z0].empty() || safe_inner[size_t(z_next)].empty())
+                        continue;
+
+                    // Ignore sub-2-wall jitter between adjacent sloped/curved layers.
+                    const float jump_noise_r = std::max(float(scale_(0.35f)), layer_metrics[size_t(z_next)].min_core_radius);
+                    const float dz_ref       = std::max(0.05f, float(layers[size_t(z_next)]->height));
+                    const float z0_mm        = float(layers[z0]->slice_z);
+
+                    // Process each connected body-core island independently so multi-island layers
+                    // compute each island's exact dome scale without interference from sibling islands.
+                    for (const ExPolygon &src_island : raw_body_in_safe[z0]) {
+                        const ExPolygons overlap_next = raw_body_in_safe[size_t(z_next)].empty() ?
+                                                            ExPolygons{} :
+                                                            intersection_ex(src_island, raw_body_in_safe[size_t(z_next)]);
+                        ExPolygons jump = overlap_next.empty() ?
+                                              ExPolygons{src_island} :
+                                              diff_ex(src_island, overlap_next);
+                        if (jump.empty())
+                            continue;
+
+                        jump = opening_ex(jump, jump_noise_r);
+                        if (jump.empty())
+                            continue;
+
+                        const ExPolygons src_single{src_island};
+                        const float      r_src = compute_max_inscribed_radius(src_single);
+                        if (r_src <= float(SCALED_EPSILON))
+                            continue;
+
+                        float width_scaled = r_src;
+                        if (!overlap_next.empty()) {
+                            const float r_jump = compute_max_inscribed_radius(jump);
+                            width_scaled       = std::min(r_src, std::max(2.f * r_jump, layer_max_retreat[size_t(z_next)]));
+                        }
+                        if (width_scaled <= float(SCALED_EPSILON))
+                            continue;
+
+                        // Variable-slope quarter-ellipse dome: gentle tangent near the boundary, faster closure deep inside.
+                        // Aspect ratio 0.40 clamped to [3 * layer_height, 10 mm] balances visual smoothness vs toolchanges.
+                        const float width_mm = float(unscale<double>(width_scaled));
+                        const float dome_h   = std::clamp(0.40f * width_mm, 3.f * dz_ref, 10.f);
+
+                        for (int z = z_next; z >= 0 && z < int(num_layers); z += dir) {
+                            throw_on_cancel_callback();
+                            const float h_mm = std::abs(float(layers[size_t(z)]->slice_z) - z0_mm);
+                            if (h_mm >= dome_h)
+                                break;
+                            if (safe_inner[size_t(z)].empty())
+                                break;
+
+                            const float t       = h_mm / dome_h; // strictly in (0, 1)
+                            const float erosion = width_scaled * (1.f - std::sqrt(std::max(0.f, 1.f - t * t)));
+                            ExPolygons  eroded  = (erosion > float(SCALED_EPSILON)) ? offset_ex(src_single, -erosion) : src_single;
+                            if (eroded.empty())
+                                break;
+                            ExPolygons prop = intersection_ex(eroded, safe_inner[size_t(z)]);
+                            if (prop.empty())
+                                break;
+                            if (!raw_body_in_safe[size_t(z)].empty() && diff_ex(prop, raw_body_in_safe[size_t(z)]).empty())
+                                break;
+
+                            out_contribs[z0].emplace_back(size_t(z), std::move(prop));
+                        }
+                    }
+                }
+            });
+        };
+
+        propagate_dir(+1, contrib_up);
+        propagate_dir(-1, contrib_down);
+
+        // Gather in deterministic source-layer order.
+        for (size_t z0 = 0; z0 < num_layers; ++z0) {
+            for (auto &[target_z, poly] : contrib_up[z0])
+                append(smoothed_extra[target_z], std::move(poly));
+            for (auto &[target_z, poly] : contrib_down[z0])
+                append(smoothed_extra[target_z], std::move(poly));
+        }
+    }
+
+    // Phase 3: Apply the final cut mask per layer after pruning unprintable isolated core specks.
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t z = range.begin(); z < range.end(); ++z) {
+            throw_on_cancel_callback();
+            if (!layer_has_paint[z] || safe_inner[z].empty())
+                continue;
+
+            ExPolygons cut_mask = std::move(raw_core[z]);
+            if (!smoothed_extra[z].empty())
+                append(cut_mask, std::move(smoothed_extra[z]));
+            if (cut_mask.empty())
+                continue;
+
+            // Prune isolated unprintable core tips (e.g. final dome tip on a fully painted layer) without
+            // clipping smooth bevels that are already contiguous with the layer's unpainted base region.
+            ExPolygons total_base = coverage[z].base_regions_before_cut;
+            append(total_base, cut_mask);
+            total_base = opening_ex(union_ex(total_base), layer_metrics[z].min_core_radius);
+            cut_mask   = intersection_ex(total_base, safe_inner[z]);
+            if (cut_mask.empty())
+                continue;
+
+            const size_t num_extruders_plus_one = segmented_regions[z].size();
+            for (size_t extruder_idx = 1; extruder_idx < num_extruders_plus_one; ++extruder_idx)
+                if (!segmented_regions[z][extruder_idx].empty())
+                    segmented_regions[z][extruder_idx] = diff_ex(segmented_regions[z][extruder_idx], cut_mask);
+        }
+    });
+
+    BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - cutting segmented layers by depth percentage - end";
 }
 
 static bool is_volume_sinking(const indexed_triangle_set &its, const Transform3d &trafo)
@@ -2213,6 +2495,7 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                                                                                const std::vector<const ModelVolume *>                          &painted_volumes,
                                                                                const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
                                                                                const size_t                                                     num_facets_states,
+                                                                               std::vector<LayerPaintCoverage>                                 *coverage_out,
                                                                                const std::function<void()>                                     &throw_on_cancel_callback)
 {
     const size_t                          num_layers = input_expolygons.size();
@@ -2222,6 +2505,8 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
     std::vector<EdgeGrid::Grid>           edge_grids(num_layers);
     const ConstLayerPtrsAdaptor           layers = print_object.layers();
     assert(layers.size() == num_layers);
+    if (coverage_out != nullptr)
+        coverage_out->assign(num_layers, LayerPaintCoverage{});
 
 #ifdef MM_SEGMENTATION_DEBUG
     static int iRun = 0;
@@ -2339,9 +2624,17 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                              << std::count_if(painted_lines.begin(), painted_lines.end(), [](const std::vector<PaintedLine> &pl) { return !pl.empty(); });
 
     BOOST_LOG_TRIVIAL(debug) << "Print object segmentation - layers segmentation in parallel - begin";
-    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_expolygons, &painted_lines, &segmented_regions, &num_facets_states, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_layers), [&edge_grids, &input_expolygons, &painted_lines, &segmented_regions, &layers, coverage_out, &num_facets_states, &throw_on_cancel_callback](const tbb::blocked_range<size_t> &range) {
         for (size_t layer_idx = range.begin(); layer_idx < range.end(); ++layer_idx) {
             throw_on_cancel_callback();
+            if (painted_lines[layer_idx].empty()) {
+                if (coverage_out != nullptr) {
+                    LayerPaintCoverage &cov = (*coverage_out)[layer_idx];
+                    cov.island_has_surface_body.assign(input_expolygons[layer_idx].size(), 1);
+                    cov.base_regions_before_cut = input_expolygons[layer_idx];
+                }
+                continue;
+            }
             if (!painted_lines[layer_idx].empty()) {
 #ifdef MM_SEGMENTATION_DEBUG_PAINTED_LINES
                 export_painted_lines_to_svg(debug_out_path("0-mm-painted-lines-%d-%d.svg", layer_idx, iRun), {painted_lines[layer_idx]}, input_expolygons[layer_idx]);
@@ -2383,7 +2676,25 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                     }
                     assert(idx == color_poly.size());
                 }
+                // Precompute base filament(s) on this layer when tracking per-island surface body exposure.
+                std::vector<std::pair<int, BoundingBox>> active_region_filaments;
+                int                                      uniform_base_filament = -1;
+                if (coverage_out != nullptr) {
+                    (*coverage_out)[layer_idx].island_has_surface_body.assign(islands.size(), 0);
+                    for (const LayerRegion *lr : layers[layer_idx]->regions()) {
+                        if (lr->slices.empty())
+                            continue;
+                        const int fid = lr->region().config().outer_wall_filament_id.value;
+                        if (uniform_base_filament == -1)
+                            uniform_base_filament = fid;
+                        else if (uniform_base_filament != fid)
+                            uniform_base_filament = 0; // Multiple base filaments present on this layer.
+                        active_region_filaments.emplace_back(fid, get_extents(lr->slices.surfaces));
+                    }
+                }
+
                 std::vector<std::vector<ExPolygons>> island_regions(islands.size());
+                std::vector<ExPolygons>              island_base_regions(coverage_out != nullptr ? islands.size() : 0);
                 tbb::parallel_for(size_t(0), islands.size(), [&](size_t island_idx) {
                     const auto [first, last] = island_contours[island_idx];
                     if (first == last)
@@ -2407,7 +2718,41 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
                                 if (faces.size() > 1)
                                     faces = union_ex(faces);
                     }
+
+                    if (coverage_out != nullptr) {
+                        std::vector<int> island_base_ids;
+                        if (uniform_base_filament > 0) {
+                            island_base_ids.push_back(uniform_base_filament);
+                        } else if (!active_region_filaments.empty()) {
+                            const BoundingBox island_bb = get_extents(islands[island_idx]);
+                            for (const auto &[fid, rbb] : active_region_filaments)
+                                if (rbb.overlap(island_bb))
+                                    island_base_ids.push_back(fid);
+                            sort_remove_duplicates(island_base_ids);
+                        }
+                        auto is_body_color = [&island_base_ids](const int color) {
+                            return color == 0 || std::find(island_base_ids.begin(), island_base_ids.end(), color) != island_base_ids.end();
+                        };
+                        bool has_body_on_surface = false;
+                        for (const ColoredLines &clines : island_poly) {
+                            for (const ColoredLine &cl : clines) {
+                                if (is_body_color(cl.color)) {
+                                    has_body_on_surface = true;
+                                    break;
+                                }
+                            }
+                            if (has_body_on_surface)
+                                break;
+                        }
+                        (*coverage_out)[layer_idx].island_has_surface_body[island_idx] = has_body_on_surface ? 1 : 0;
+                        for (size_t color_idx = 0; color_idx < regions.size(); ++color_idx)
+                            if (!regions[color_idx].empty() && is_body_color(int(color_idx)))
+                                append(island_base_regions[island_idx], regions[color_idx]);
+                    }
                 });
+                if (coverage_out != nullptr)
+                    for (ExPolygons &base_ex : island_base_regions)
+                        append((*coverage_out)[layer_idx].base_regions_before_cut, std::move(base_ex));
                 for (std::vector<ExPolygons> &regions : island_regions)
                     for (size_t color_idx = 0; color_idx < regions.size(); ++color_idx)
                         append(segmented_regions[layer_idx][color_idx], std::move(regions[color_idx]));
@@ -2430,8 +2775,7 @@ static std::vector<std::vector<ExPolygons>> segment_layers_by_painted_contours(c
 std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject                                               &print_object,
                                                               const std::function<ModelVolumeFacetsInfo(const ModelVolume &)> &extract_facets_info,
                                                               const size_t                                                     num_facets_states,
-                                                              const float                                                      segmentation_max_width,
-                                                              const float                                                      segmentation_interlocking_depth,
+                                                              const SegmentationDepthParams                                   &depth_params,
                                                               const bool                                                       segmentation_interlocking_beam,
                                                               const IncludeTopAndBottomLayers                                  include_top_and_bottom_layers,
                                                               const std::function<void()>                                     &throw_on_cancel_callback)
@@ -2471,16 +2815,23 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
         layer_bboxes[layer_idx].merge(get_extents(input_expolygons[layer_idx]));
     }
 
+    const bool use_depth_percent = !segmentation_interlocking_beam && depth_params.depth_percent < 100.f;
+    std::vector<LayerPaintCoverage> paint_coverage;
+
     std::vector<const ModelVolume *> model_parts;
     for (const ModelVolume *mv : print_object.model_object()->volumes)
         if (mv->is_model_part())
             model_parts.push_back(mv);
-    std::vector<std::vector<ExPolygons>> segmented_regions = segment_layers_by_painted_contours(print_object, input_expolygons, layer_bboxes, model_parts,
-                                                                                               extract_facets_info, num_facets_states, throw_on_cancel_callback);
+    std::vector<std::vector<ExPolygons>> segmented_regions = segment_layers_by_painted_contours(
+        print_object, input_expolygons, layer_bboxes, model_parts,
+        extract_facets_info, num_facets_states, use_depth_percent ? &paint_coverage : nullptr, throw_on_cancel_callback);
     throw_on_cancel_callback();
 
-    if ((segmentation_max_width > 0.f || segmentation_interlocking_depth > 0.f) && !segmentation_interlocking_beam) {
-        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(segmentation_max_width)), float(scale_(segmentation_interlocking_depth)), throw_on_cancel_callback);
+    if (use_depth_percent) {
+        cut_segmented_layers_by_depth_percent(print_object, input_expolygons, paint_coverage, segmented_regions, depth_params, throw_on_cancel_callback);
+        throw_on_cancel_callback();
+    } else if ((depth_params.max_width > 0.f || depth_params.interlocking_depth > 0.f) && !segmentation_interlocking_beam) {
+        cut_segmented_layers(input_expolygons, segmented_regions, float(scale_(depth_params.max_width)), float(scale_(depth_params.interlocking_depth)), throw_on_cancel_callback);
         throw_on_cancel_callback();
     }
 
@@ -2509,16 +2860,22 @@ std::vector<std::vector<ExPolygons>> segmentation_by_painting(const PrintObject 
 // Returns multi-material segmentation based on painting in multi-material segmentation gizmo
 std::vector<std::vector<ExPolygons>> multi_material_segmentation_by_painting(const PrintObject &print_object, const std::function<void()> &throw_on_cancel_callback) {
     // apply_mm_segmentation() reads one entry per filament_diameter, and filament_colour can be shorter.
-    const size_t num_facets_states  = print_object.print()->config().filament_diameter.size() + 1;
-    const float  max_width          = float(print_object.config().mmu_segmented_region_max_width.value);
-    const float  interlocking_depth = float(print_object.config().mmu_segmented_region_interlocking_depth.value);
-    const bool   interlocking_beam  = print_object.config().interlocking_beam.value;
+    const size_t num_facets_states = print_object.print()->config().filament_diameter.size() + 1;
+    const PrintObjectConfig &cfg   = print_object.config();
+    const SegmentationDepthParams depth_params{
+        float(cfg.mmu_segmented_region_max_width.value),
+        float(cfg.mmu_segmented_region_interlocking_depth.value),
+        float(cfg.mmu_segmented_region_depth_percent.value),
+        cfg.mmu_segmented_region_min_walls.value,
+        cfg.mmu_segmented_region_smooth_transition.value
+    };
+    const bool interlocking_beam = cfg.interlocking_beam.value;
 
     const auto extract_facets_info = [](const ModelVolume &mv) -> ModelVolumeFacetsInfo {
         return {mv.mmu_segmentation_facets, mv.is_mm_painted(), false};
     };
 
-    return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, max_width, interlocking_depth, interlocking_beam, IncludeTopAndBottomLayers::Yes, throw_on_cancel_callback);
+    return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, depth_params, interlocking_beam, IncludeTopAndBottomLayers::Yes, throw_on_cancel_callback);
 }
 
 // Returns fuzzy skin segmentation based on painting in fuzzy skin segmentation gizmo
@@ -2537,7 +2894,8 @@ std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const P
         max_external_perimeter_width = std::max<float>(max_external_perimeter_width, region.flow(print_object, frExternalPerimeter, print_object.config().layer_height).width());
     }
 
-    return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, max_external_perimeter_width, 0.f, false, IncludeTopAndBottomLayers::No, throw_on_cancel_callback);
+    const SegmentationDepthParams depth_params{max_external_perimeter_width, 0.f, 100.f, 6, false};
+    return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, depth_params, false, IncludeTopAndBottomLayers::No, throw_on_cancel_callback);
 }
 
 // Projects the painted top / bottom surfaces of a painted modifier down / up through its slices.
@@ -2628,7 +2986,7 @@ std::vector<ExPolygons> painted_modifier_segmentation(const PrintObject         
         return {mv.painted_modifier_facets, true, false};
     };
     std::vector<std::vector<ExPolygons>> segmented = segment_layers_by_painted_contours(print_object, input_expolygons, layer_bboxes, {&painted_modifier},
-                                                                                       extract_facets_info, 2, throw_on_cancel_callback);
+                                                                                       extract_facets_info, 2, nullptr, throw_on_cancel_callback);
     if (painted_modifier.painted_modifier_depth > 0.f)
         cut_segmented_layers(input_expolygons, segmented, float(scale_(painted_modifier.painted_modifier_depth)), 0.f, throw_on_cancel_callback);
 

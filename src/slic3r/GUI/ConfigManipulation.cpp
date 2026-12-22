@@ -712,6 +712,16 @@ void ConfigManipulation::update_print_fff_config(DynamicPrintConfig* config, con
             s_mixed_sublayer_warned = false;
     }
 
+    if (config->has("mmu_segmented_region_min_walls")) {
+        const int min_walls = config->opt_int("mmu_segmented_region_min_walls");
+        const int fixed     = min_walls < 2 ? 2 : ((min_walls % 2 != 0) ? (min_walls + 1) : min_walls);
+        if (fixed != min_walls) {
+            DynamicPrintConfig new_conf = *config;
+            new_conf.set_key_value("mmu_segmented_region_min_walls", new ConfigOptionInt(fixed));
+            apply(config, &new_conf);
+        }
+    }
+
     if (config->opt_enum<SeamScarfType>("seam_slope_type") != SeamScarfType::None &&
         config->get_abs_value("seam_slope_start_height") >= layer_height) {
         const wxString     msg_text = _(L("seam_slope_start_height needs to be smaller than layer_height.\nReset to 0."));
@@ -1413,7 +1423,15 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
 
     bool use_beam_interlocking = config->opt_bool("interlocking_beam");
     const wxString beam_interlocking_reason = _L("Enable beam interlocking to use this setting.");
-    toggle_line("mmu_segmented_region_max_width", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit the maximum width of a segmented region."));
+    const auto    *paint_depth_opt          = config->option<ConfigOptionPercent>("mmu_segmented_region_depth_percent");
+    const bool     use_paint_depth_limit    = !use_beam_interlocking && paint_depth_opt != nullptr && paint_depth_opt->value < 100.;
+    toggle_line("mmu_segmented_region_depth_percent", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit paint depth."));
+    const wxString paint_depth_sub_reason = use_beam_interlocking ?
+                                                _L("Disable beam interlocking to use this setting.") :
+                                                // xgettext:no-c-format, no-boost-format
+                                                _L("Set paint depth below 100% to use this setting.");
+    toggle_line("mmu_segmented_region_min_walls", use_paint_depth_limit, -1, paint_depth_sub_reason);
+    toggle_line("mmu_segmented_region_smooth_transition", use_paint_depth_limit, -1, paint_depth_sub_reason);
     toggle_line("mmu_segmented_region_interlocking_depth", !use_beam_interlocking, -1, _L("Disable beam interlocking to edit segmented region interlocking depth."));
     toggle_line("interlocking_beam_width", use_beam_interlocking, -1, beam_interlocking_reason);
     toggle_line("interlocking_orientation", use_beam_interlocking, -1, beam_interlocking_reason);

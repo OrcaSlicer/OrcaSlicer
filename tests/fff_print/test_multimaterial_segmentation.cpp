@@ -4,9 +4,11 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <string>
+#include <vector>
 
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Layer.hpp"
@@ -23,6 +25,57 @@
 using namespace Slic3r;
 
 namespace {
+
+// Builds a closed box [0, sx] x [0, sy] x [0, sz] whose side faces are split horizontally at z_split
+// so the lower and upper halves can be painted independently.
+TriangleMesh make_z_split_box(float sx, float sy, float sz, float z_split)
+{
+    indexed_triangle_set its;
+    // 3 rings of 4 vertices: z = 0, z = z_split, z = sz
+    const float zs[3] = {0.f, z_split, sz};
+    for (int k = 0; k < 3; ++k) {
+        its.vertices.emplace_back(0.f, 0.f, zs[k]);
+        its.vertices.emplace_back(sx,  0.f, zs[k]);
+        its.vertices.emplace_back(sx,  sy,  zs[k]);
+        its.vertices.emplace_back(0.f, sy,  zs[k]);
+    }
+    // Bottom face (z = 0, normal -Z)
+    its.indices.emplace_back(0, 2, 1);
+    its.indices.emplace_back(0, 3, 2);
+    // Top face (z = sz, normal +Z)
+    its.indices.emplace_back(8, 9, 10);
+    its.indices.emplace_back(8, 10, 11);
+    // Side walls for lower band (k=0) and upper band (k=1)
+    for (int band = 0; band < 2; ++band) {
+        const int b = band * 4;
+        const int t = (band + 1) * 4;
+        for (int e = 0; e < 4; ++e) {
+            const int en = (e + 1) % 4;
+            its.indices.emplace_back(b + e, b + en, t + en);
+            its.indices.emplace_back(b + e, t + en, t + e);
+        }
+    }
+    return TriangleMesh(std::move(its));
+}
+
+double layer_filament_area_mm2(const PrintObject &object, size_t layer_idx, int filament_id)
+{
+    double area = 0.;
+    for (const LayerRegion *region : object.get_layer(int(layer_idx))->regions())
+        if (region->region().config().outer_wall_filament_id.value == filament_id)
+            for (const Surface &s : region->slices.surfaces)
+                area += s.area();
+    return area * SCALING_FACTOR * SCALING_FACTOR;
+}
+
+double layer_filament_x_span_mm(const PrintObject &object, size_t layer_idx, int filament_id)
+{
+    BoundingBox bb;
+    for (const LayerRegion *region : object.get_layer(int(layer_idx))->regions())
+        if (region->region().config().outer_wall_filament_id.value == filament_id && !region->slices.empty())
+            bb.merge(get_extents(region->slices.surfaces));
+    return bb.defined ? unscale<double>(bb.size().x()) : 0.;
+}
 
 // Paints the top face of `volume` with filament 2 and its bottom face with filament 3.
 void paint_top_and_bottom(ModelVolume &volume)
@@ -139,4 +192,206 @@ TEST_CASE("The maximum width of a segmented region limits how deep side paint re
             painted.merge(get_extents(region->slices.surfaces));
     REQUIRE(painted.defined);
     CHECK_THAT(unscale<double>(painted.size().x()), Catch::Matchers::WithinAbs(expected_depth, 0.1));
+}
+
+TEST_CASE("Paint depth percentage limits side paint penetration with a minimum wall line floor", "[MultiMaterialSegmentation]")
+{
+    // A 20x20x4 mm cube has an inscribed half-width of 10 mm and 20 layers at 0.2 mm layer height.
+    // With 0.4 mm nozzle (outer wall 0.42 mm, inner wall 0.45 mm), 2 wall lines ≈ 0.82 mm and 6 wall lines ≈ 2.45 mm.
+    const auto [depth_percent, min_walls, expected_min_mm, expected_max_mm] =
+        GENERATE(table<int, int, double, double>({
+            {100, 6, 9.85, 10.15}, // Default 100% reaches center
+            {50,  6, 4.85,  5.15}, // 50% of 10 mm = 5 mm
+            {0,   6, 2.25,  2.65}, // 0% floors at 6 wall lines (3 closed loops)
+            {0,   2, 0.70,  0.98}, // 0% floors at 2 wall lines (1 closed loop)
+            {0,   5, 2.25,  2.65}, // Odd value normalizes upward to even 6
+        }));
+    CAPTURE(depth_percent, min_walls);
+
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"mmu_segmented_region_depth_percent", std::to_string(depth_percent)},
+        {"mmu_segmented_region_min_walls", std::to_string(min_walls)},
+        {"mmu_segmented_region_smooth_transition", "0"},
+        {"gcode_comments", "1"},
+    });
+
+    Print print;
+    Model model;
+    Test::init_print({TriangleMesh(its_make_cube(20, 20, 4))}, print, model, config);
+    paint_max_x_side(*model.objects.front()->volumes.front());
+    print.apply(model, config);
+
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 20);
+
+    const double span_x = layer_filament_x_span_mm(object, 10, 2);
+    CHECK(span_x >= expected_min_mm);
+    CHECK(span_x <= expected_max_mm);
+}
+
+TEST_CASE("Paint depth percentage overrides legacy maximum width when set below 100%", "[MultiMaterialSegmentation]")
+{
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"mmu_segmented_region_max_width", "8"},
+        {"mmu_segmented_region_depth_percent", "30"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "0"},
+        {"gcode_comments", "1"},
+    });
+
+    Print print;
+    Model model;
+    Test::init_print({TriangleMesh(its_make_cube(20, 20, 4))}, print, model, config);
+    paint_max_x_side(*model.objects.front()->volumes.front());
+    print.apply(model, config);
+
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 20);
+
+    // 30% of 10 mm = 3.0 mm (not the legacy 8.0 mm).
+    CHECK_THAT(layer_filament_x_span_mm(object, 10, 2), Catch::Matchers::WithinAbs(3.0, 0.15));
+}
+
+TEST_CASE("Fully painted layers omit hidden base core without smoothing and taper smoothly to zero with dome smoothing", "[MultiMaterialSegmentation]")
+{
+    // 20x20x16 mm box split at z = 8 mm (80 layers at 0.2 mm):
+    // lower half (z < 8 mm) has all 4 side faces painted with filament 2;
+    // upper half (z > 8 mm) has only the +X side face painted with filament 2.
+    const bool smooth = GENERATE(false, true);
+    CAPTURE(smooth);
+
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "20"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", smooth ? "1" : "0"},
+        {"gcode_comments", "1"},
+    });
+
+    Print print;
+    Model model;
+    Test::init_print({make_z_split_box(20.f, 20.f, 16.f, 8.f)}, print, model, config);
+    ModelVolume &volume = *model.objects.front()->volumes.front();
+    const TriangleMesh &mesh = volume.mesh();
+    const BoundingBoxf3 bbox = mesh.bounding_box();
+    const double        z_mid = 0.5 * (bbox.min.z() + bbox.max.z());
+    const double        max_x = bbox.max.x();
+    TriangleSelector selector(mesh);
+    for (int i = 0; i < int(mesh.its.indices.size()); ++i) {
+        double min_z = 1e9, max_z = -1e9;
+        bool on_max_x = true;
+        for (int j = 0; j < 3; ++j) {
+            const Vec3f &v = mesh.its.vertices[mesh.its.indices[i][j]];
+            min_z    = std::min(min_z, double(v.z()));
+            max_z    = std::max(max_z, double(v.z()));
+            on_max_x = on_max_x && std::abs(double(v.x()) - max_x) < EPSILON;
+        }
+        if (max_z - min_z < EPSILON)
+            continue; // Skip horizontal top/bottom caps.
+        if (max_z <= z_mid + EPSILON)
+            selector.set_facet(i, EnforcerBlockerType::Extruder2); // Lower half: 100% side-painted.
+        else if (on_max_x)
+            selector.set_facet(i, EnforcerBlockerType::Extruder2); // Upper half: partially painted.
+    }
+    REQUIRE(volume.mmu_segmentation_facets.set(selector));
+    print.apply(model, config);
+
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 80);
+
+    // Upper half (partially painted) retains a large base-filament interior and ~2 mm painted band.
+    CHECK(layer_filament_area_mm2(object, 60, 1) > 300.0);
+    CHECK_THAT(layer_filament_x_span_mm(object, 60, 2), Catch::Matchers::WithinAbs(2.0, 0.2));
+
+    if (!smooth) {
+        // Without smoothing, every fully painted lower layer has zero hidden base filament.
+        CHECK(layer_filament_area_mm2(object, 38, 1) == 0.0);
+        CHECK(layer_filament_area_mm2(object, 20, 1) == 0.0);
+        CHECK(layer_filament_area_mm2(object, 5,  1) == 0.0);
+    } else {
+        // With variable-slope dome smoothing, layers right below z = 8 mm keep a tapering base core
+        // that shrinks progressively until it disappears deeper inside the fully painted region.
+        const double area_near = layer_filament_area_mm2(object, 38, 1);
+        const double area_mid  = layer_filament_area_mm2(object, 30, 1);
+        const double area_deep = layer_filament_area_mm2(object, 5,  1);
+        CHECK(area_near > 100.0);
+        CHECK(area_mid > 0.0);
+        CHECK(area_mid < area_near);
+        CHECK(area_deep == 0.0);
+    }
+}
+
+TEST_CASE("Smooth paint depth transition ramps side paint depth gradually at a painted band edge", "[MultiMaterialSegmentation]")
+{
+    // 20x20x12 mm box split at z = 6 mm (60 layers at 0.2 mm):
+    // lower half unpainted, upper half +X side painted at 60% depth (6.0 mm), min walls 2 (~0.82 mm).
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "60"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "1"},
+        {"gcode_comments", "1"},
+    });
+
+    Print print;
+    Model model;
+    Test::init_print({make_z_split_box(20.f, 20.f, 12.f, 6.f)}, print, model, config);
+    ModelVolume &volume = *model.objects.front()->volumes.front();
+    const TriangleMesh &mesh = volume.mesh();
+    const BoundingBoxf3 bbox = mesh.bounding_box();
+    const double        z_mid = 0.5 * (bbox.min.z() + bbox.max.z());
+    const double        max_x = bbox.max.x();
+    TriangleSelector selector(mesh);
+    for (int i = 0; i < int(mesh.its.indices.size()); ++i) {
+        double min_z = 1e9, max_z = -1e9;
+        bool on_max_x = true;
+        for (int j = 0; j < 3; ++j) {
+            const Vec3f &v = mesh.its.vertices[mesh.its.indices[i][j]];
+            min_z    = std::min(min_z, double(v.z()));
+            max_z    = std::max(max_z, double(v.z()));
+            on_max_x = on_max_x && std::abs(double(v.x()) - max_x) < EPSILON;
+        }
+        if (max_z - min_z > EPSILON && min_z >= z_mid - EPSILON && on_max_x)
+            selector.set_facet(i, EnforcerBlockerType::Extruder2);
+    }
+    REQUIRE(volume.mmu_segmentation_facets.set(selector));
+    print.apply(model, config);
+
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 60);
+
+    const double span_edge = layer_filament_x_span_mm(object, 31, 2);
+    const double span_mid  = layer_filament_x_span_mm(object, 37, 2);
+    const double span_far  = layer_filament_x_span_mm(object, 50, 2);
+    CHECK(span_edge >= 0.7);
+    CHECK(span_edge < 2.0);
+    CHECK(span_mid > span_edge);
+    CHECK(span_mid < span_far);
+    CHECK_THAT(span_far, Catch::Matchers::WithinAbs(6.0, 0.2));
 }

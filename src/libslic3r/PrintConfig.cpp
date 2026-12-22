@@ -6134,6 +6134,40 @@ void PrintConfigDef::init_fff_params()
     def->mode     = comAdvanced;
     def->set_default_value(new ConfigOptionFloat(0.));
 
+    def           = this->add("mmu_segmented_region_depth_percent", coPercent);
+    def->label    = L("Paint depth");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("How deep side-surface color painting reaches into each island, measured as a percentage of the island's maximum inscribed radius. "
+                      "Set to 100% to let color reach the center (default behavior). Lower values keep more of the interior in the base filament, "
+                      "which greatly improves transparent and translucent prints. Set to 0% to keep only the minimum paint wall lines.");
+    def->sidetext = "%";
+    def->min      = 0;
+    def->max      = 100;
+    def->category = L("Advanced");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionPercent(100.));
+
+    def           = this->add("mmu_segmented_region_min_walls", coInt);
+    def->label    = L("Paint minimum wall lines");
+    // xgettext:no-c-format, no-boost-format
+    def->tooltip  = L("Minimum number of wall lines across the thickness of a painted side strip. "
+                      "Must be an even integer of at least 2 (each closed perimeter loop contributes 2 lines, so 6 equals 3 closed wall loops). "
+                      "Protects painted regions from becoming too thin to print cleanly, even when paint depth is set to 0%.");
+    def->min      = 2;
+    def->max      = 100;
+    def->step     = 2;
+    def->category = L("Advanced");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionInt(6));
+
+    def           = this->add("mmu_segmented_region_smooth_transition", coBool);
+    def->label    = L("Smooth paint depth transition");
+    def->tooltip  = L("Smoothly transitions the internal boundary between side-painted regions and the base-filament core across layers using a variable-slope dome profile. "
+                      "Prevents abrupt horizontal steps at color edges or geometry changes, and gradually tapers the core inside fully painted layers until it disappears to avoid extra filament changes.");
+    def->category = L("Advanced");
+    def->mode     = comAdvanced;
+    def->set_default_value(new ConfigOptionBool(true));
+
     def           = this->add("mmu_segmented_region_interlocking_depth", coFloat);
     def->label    = L("Interlocking depth of a segmented region");
     def->tooltip  = L("Interlocking depth of a segmented region. On every other layer, the segmented region "

@@ -2204,13 +2204,15 @@ bool Print::wipe_tower_certain_before_slicing() const
     return extruders.size() > 1;
 }
 
-// Painted all over, the object prints only its painted filaments, unless the segmented region
+// Painted all over, the object prints only its painted filaments, unless legacy segmented region
 // max width or interlocking depth limits the paint to a band and fills the rest with its own filament.
-// Beam interlocking turns that band off.
+// Percentage paint depth omits hidden base cores on fully painted islands, and beam interlocking turns
+// band cutting off.
 bool Print::append_painted_everywhere_extruders(const PrintObjectConfig &config, const ModelObject &mo, std::vector<unsigned int> &extruders)
 {
+    const bool legacy_max_width_active = config.mmu_segmented_region_depth_percent.value >= 100. && config.mmu_segmented_region_max_width.value > 0.;
     if (! ((config.interlocking_beam.value ||
-            (config.mmu_segmented_region_max_width.value == 0. && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
+            (!legacy_max_width_active && config.mmu_segmented_region_interlocking_depth.value == 0.)) &&
            std::all_of(mo.volumes.begin(), mo.volumes.end(), [](const ModelVolume *volume) {
                return !volume->is_model_part() || volume->is_mm_painted_everywhere();
            })))
