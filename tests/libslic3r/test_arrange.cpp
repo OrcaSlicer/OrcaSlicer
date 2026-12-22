@@ -4,6 +4,7 @@
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Point.hpp"
 #include <string>
+#include <utility>
 #include "libslic3r/Config.hpp"
 #include <vector>
 #include <limits>
@@ -1220,6 +1221,22 @@ TEST_CASE("With rotations allowed, the arrangement does not depend on how the it
     // Arranging the arranged items changes nothing.
     arrange_items(items);
     require_same(items, reference);
+}
+
+TEST_CASE("With rotations allowed, the room kept around a large item does not depend on how it is turned", "[Arrange]")
+{
+    DynamicPrintConfig cfg = bed_config(); // 200 x 200
+    // The item fits the bed turned 45 degrees only.
+    auto measure = [&cfg](double turn) {
+        ArrangeParams p          = quiet_params();
+        p.allow_rotations        = true;
+        ArrangePolygons items    = {make_rect(scaled(255.), scaled(20.))};
+        items.front().rotation   = turn;
+        items.front().brim_width = 1.;
+        update_selected_items_inflation(items, &cfg, p);
+        return std::make_pair(items.front().inflation, p.bed_shrink_x);
+    };
+    REQUIRE(measure(PI / 4) == measure(0.));
 }
 
 TEST_CASE("Arranging objects again leaves them where they are", "[Arrange]")

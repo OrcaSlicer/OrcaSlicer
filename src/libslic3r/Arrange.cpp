@@ -272,21 +272,23 @@ void update_selected_items_inflation(ArrangePolygons& selected, const DynamicPri
     std::vector<ItemSizes> sizes;
     sizes.reserve(selected.size());
     for (const ArrangePolygon &ap : selected) {
-        // With rotations allowed the nester starts every item from its polygon's own orientation.
-        double rotation = params.allow_rotations ? 0. : ap.rotation;
+        double rotation = ap.rotation;
         Point  bare     = packed_size(ap, 0, rotation);
-        // An item the nester has to turn is measured at an angle it fits along the bed's axes, if there is one.
-        // Printing by object nothing is capped, so every item is measured as it lies.
-        if (params.allow_rotations && !params.is_seq_print && !fits(bare)) {
+        // With rotations allowed the nester starts from the smallest bounding box, however the item is turned now,
+        // so the item is measured there, or at another angle along the axes if it only fits the bed at that one.
+        if (params.allow_rotations) {
             const double boxed = min_area_boundingbox_rotation(ap.poly);
-            for (double turned : {PI / 2, boxed, boxed + PI / 2, ap.rotation, ap.rotation + PI / 2}) {
-                const Point size = packed_size(ap, 0, turned);
-                if (fits(size)) {
-                    rotation = turned;
-                    bare     = size;
-                    break;
+            rotation = boxed;
+            bare     = packed_size(ap, 0, rotation);
+            if (!fits(bare))
+                for (double turned : {boxed + PI / 2, 0., PI / 2}) {
+                    const Point size = packed_size(ap, 0, turned);
+                    if (fits(size)) {
+                        rotation = turned;
+                        bare     = size;
+                        break;
+                    }
                 }
-            }
         }
         sizes.push_back({ap.inflation, rotation, bare, packed_size(ap, ap.inflation, rotation)});
     }
