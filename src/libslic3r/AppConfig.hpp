@@ -50,6 +50,8 @@
 #define SETTING_OPENGL_PHONG_SMOOTH_NORMALS "opengl_phong_smooth_normals"
 #define SETTING_OPENGL_REALISTIC_PREVIEW "opengl_realistic_preview"
 #define SETTING_OPENGL_REALISTIC_GLOSS "opengl_realistic_gloss"
+// whether realistic view draws the bed as a textured build sheet
+#define SETTING_OPENGL_REALISTIC_TEXTURED_BED "opengl_realistic_textured_bed"
 // "disable" or the file name of an environment map, one of Ops::env_map_files()
 #define SETTING_OPENGL_REALISTIC_ENV_MAP "opengl_realistic_env_map"
 #define SETTING_OPENGL_REALISTIC_ENV_MAP_DISABLED "disable"
