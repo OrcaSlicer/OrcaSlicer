@@ -180,6 +180,8 @@ void OverhangSpeedModelDialog::select_unit(int selection)
     show_variant();
 }
 
+void OverhangSpeedModelDialog::on_mode_changed() { show_variant(); }
+
 void OverhangSpeedModelDialog::show_variant()
 {
     const auto& model = static_cast<const OverhangSpeedModel&>(this->model());

@@ -33,6 +33,7 @@
 #include <wx/stattext.h>
 #include <wx/string.h>
 #include <wx/textctrl.h>
+#include <wx/textentry.h>
 #include <wx/tglbtn.h>
 #include <wx/toplevel.h>
 #include <wx/window.h>
@@ -240,6 +241,12 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
             paste_points();
             return;
         }
+        // A cell or a field being edited undoes its own text.
+        const auto step = CurveEditorUtils::history_step(event);
+        if (step != CurveEditorUtils::HistoryStep::None && dynamic_cast<wxTextEntry*>(FindFocus()) == nullptr) {
+            step_history(step);
+            return;
+        }
         event.Skip();
     });
     plot_sizer->Add(m_chart, 1, wxEXPAND);
@@ -407,6 +414,10 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
     };
     const wxString ctrl = wxString::FromUTF8(KeyChord::modifier_name(wxMOD_CONTROL));
     const wxString shift = wxString::FromUTF8(KeyChord::modifier_name(wxMOD_SHIFT));
+    const auto shortcut_help = [](int key, const wxString& action) {
+        // TRN %1% is a keyboard shortcut, such as Ctrl+Z, %2% is what it does.
+        return format_wxstr(_L("%1%: %2%"), wxString::FromUTF8(KeyChord{key, wxMOD_CONTROL}.display()), action);
+    };
     const wxString controls_help = wxString::Format(
         // TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
         // then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
@@ -419,7 +430,8 @@ CurveEditorDialog::CurveEditorDialog(wxWindow* parent, const wxString& title, co
            "Show table: show or hide the point values.\n"
            "Reset View: show the full curve.\n"
            "Reset to defaults: restore the model's default points."), shift, ctrl, ctrl, shift) + "\n\n" +
-        _L("Middle mouse button: drag to pan both axes.") + "\n\n" + touchpad_help;
+        _L("Middle mouse button: drag to pan both axes.") + "\n\n" +
+        shortcut_help('Z', _L("Undo")) + "\n" + shortcut_help('Y', _L("Redo")) + "\n\n" + touchpad_help;
     auto* help_button = make_action_button(m_actions_panel, wxEmptyString, "thermal_question");
     help_button->SetName(_L("Graph controls"));
     help_button->SetToolTip(controls_help);
@@ -633,6 +645,8 @@ void CurveEditorDialog::rescale_on_change(wxWindow* widget, std::function<void()
 
 bool CurveEditorDialog::swap_model(std::unique_ptr<CurveModel>& model)
 {
+    // Ended later, a drag would be recorded in the history of the other model.
+    m_chart->finish_drag();
     finish_edit();
     std::vector<double> x, y;
     if (!read_points(x, y)) return false;
@@ -644,6 +658,7 @@ bool CurveEditorDialog::swap_model(std::unique_ptr<CurveModel>& model)
 
 bool CurveEditorDialog::rewrite_rows(const std::function<bool(Rows&)>& rewrite)
 {
+    m_chart->finish_drag();
     finish_edit();
     Rows rows = read_rows();
     if (!rewrite(rows)) return false;
@@ -910,6 +925,34 @@ void CurveEditorDialog::finish_edit()
     }
 }
 
+void CurveEditorDialog::step_history(CurveEditorUtils::HistoryStep step)
+{
+    // A drag or a cell edit ends first, as an edit of its own.
+    m_chart->finish_drag();
+    finish_edit();
+    const Rows before = read_rows();
+    const int mode = m_model->rows_mode();
+    Rows rows;
+    if (!(step == CurveEditorUtils::HistoryStep::Undo ? m_model->undo_rows(rows) : m_model->redo_rows(rows))) return;
+    load_points(rows);
+    if (!rows.empty()) {
+        // The cursor shows the first row that changed.
+        const auto changed = std::mismatch(rows.begin(), rows.end(), before.begin(), before.end()).first;
+        const int row = std::min(int(changed - rows.begin()), int(rows.size()) - 1);
+        m_grid->SetGridCursor(row, 0);
+        if (m_table_panel->IsShown()) m_grid->MakeCellVisible(row, 0);
+    }
+    if (m_model->rows_mode() != mode) {
+        m_chart->set_view_limits(m_model->view_limits());
+        update_range_tooltips();
+        update_preview();
+        on_mode_changed();
+        fit_chart();
+    } else {
+        update_preview();
+    }
+}
+
 void CurveEditorDialog::load_points(const Rows& rows)
 {
     m_chart->finish_drag();
@@ -972,6 +1015,8 @@ void CurveEditorDialog::refresh_chart_data(const std::vector<double>& x, const s
 void CurveEditorDialog::update_preview()
 {
     auto rows = read_rows();
+    // Every edit ends here, and so does a point drag as a whole.
+    m_model->record_rows(rows);
     m_remove_point->Enable(!rows.empty());
     // Enable Add point only when it can seed an empty table or insert a valid point.
     int row = 0;

@@ -123,6 +123,18 @@ The button's state is computed from the rows whenever the table changes and when
 dragging updates only the graph and the dragged row, and a drag can open or close the room for a
 new point.
 
+**Undo and redo.** Ctrl+Z undoes the last edit of the table, and Ctrl+Y or Ctrl+Shift+Z redoes it
+(Command instead of Ctrl on macOS). An edit is a changed cell, a point drag as a whole, an added or
+removed point, a reset, a paste or an import. While a cell or a range field is being edited, the keys
+act on its text.
+
+`CurveModel` keeps the history (`record_rows()`, `undo_rows()`, `redo_rows()`), the last 100 edits,
+so each model has its own and `swap_model()` brings it along. The dialog records the rows in
+`update_preview()`, which every edit ends in; rows that differ only in spaces or a decimal comma
+are no edit. A step also holds the model's `rows_mode()`, a state that changes along with the rows,
+such as the unit of their numbers: undoing a unit switch brings the unit back, and the derived
+dialog's controls follow in `on_mode_changed()`. The graph keeps its view unless the mode changes.
+
 **CSV and paste.** Export writes a header with the model's column names and the values as typed,
 with a decimal point. Import accepts comma or semicolon as the separator (a semicolon file may use
 decimal commas), quoted cells, an optional header (the model's column names, or `x,y`) and a UTF-8
@@ -289,8 +301,8 @@ interpolation the editor draws, and slicing checks its saved strings with the ed
   `tests/slic3rutils/test_overhang_speed_model_gui.cpp`: the overhang speed model, see
   [overhang-speed-model.md](overhang-speed-model.md#tests).
 - `tests/slic3rutils/curve_editor_gui/`: the `curve_editor_gui_tests` executable, which drives the
-  panel with native wxWidgets events (mouse, wheel, gestures, capture) and checks the dialog's CSV
-  file reading and writing through `CurveEditorUtils.hpp`. The dialog as a whole needs the
+  panel with native wxWidgets events (mouse, wheel, gestures, capture) and checks the dialog's undo and
+  redo keys and its CSV file reading and writing through `CurveEditorUtils.hpp`. The dialog as a whole needs the
   application and is not built there, and its header is not included either.
 
 What the tests do not show: how the graph looks, and how a real driver delivers gestures. Synthetic

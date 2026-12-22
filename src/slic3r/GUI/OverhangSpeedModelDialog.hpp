@@ -46,6 +46,7 @@ public:
     bool values_modified() const;
 
 private:
+    void on_mode_changed() override;
     void select_variant(int selection);
     void select_unit(int selection);
     // The axes, the reference line, the shaded range, the note and the unit switch of the curve shown.

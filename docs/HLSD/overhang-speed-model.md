@@ -182,7 +182,8 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
   variant without a wall speed cannot convert, and the switch is disabled. A unit switch counts as a
   modification even when the rows read the same (`CurveModel::is_modified()` is virtual for this).
   Converted speeds are rounded, so the model keeps the ones it converted: switching back restores
-  them for the points that did not change since, and the curve reads unmodified again.
+  them for the points that did not change since, and the curve reads unmodified again. The unit is
+  the model's `rows_mode()`, so that undo and redo restore it with the points.
 - Reset to defaults loads `overhang_speed_default_curve()`. An empty table means that the five speeds
   apply, and Add point inserts a flat curve at the wall speed from 0% to 100%. An empty model opens in
   the unit of the defaults, so that a reset saves them as they are.
@@ -207,7 +208,7 @@ turns off or is reset, a curve the tab remembers it filled gives way to the proc
 
 - `tests/libslic3r/test_overhang_speed_model.cpp`: reading and validating strings, sampling within the
   tolerance and between the points, the cache, the editor's model (anchor, units, conversion, drag
-  bounds, defaults, seeds, pasted strings), the curve of the five speeds and the contour error, the
+  bounds, defaults, seeds, pasted strings, undo and redo), the curve of the five speeds and the contour error, the
   flag's fill, and the options.
 - `tests/libslic3r/test_config_variant_expansion.cpp`: the curves of each variant through the variant
   remaps of presets and objects.

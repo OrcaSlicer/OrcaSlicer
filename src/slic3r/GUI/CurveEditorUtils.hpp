@@ -1,6 +1,7 @@
 #pragma once
 
 #include <string>
+#include <wx/event.h>
 #include <wx/file.h>
 #include <wx/grid.h>
 #include <wx/strconv.h>
@@ -19,6 +20,17 @@ inline bool cancel_cell_edit(wxGrid& grid)
     grid.DisableCellEditControl();
     grid.SetFocus();
     return true;
+}
+
+enum class HistoryStep { None, Undo, Redo };
+
+// Ctrl+Z undoes; Ctrl+Y and Ctrl+Shift+Z redo. Ctrl is the Command key on macOS.
+inline HistoryStep history_step(const wxKeyEvent& event)
+{
+    if (!event.CmdDown() || event.AltDown()) return HistoryStep::None;
+    const int key = event.GetKeyCode();
+    if (key == 'Z' || key == 'z') return event.ShiftDown() ? HistoryStep::Redo : HistoryStep::Undo;
+    return (key == 'Y' || key == 'y') && !event.ShiftDown() ? HistoryStep::Redo : HistoryStep::None;
 }
 
 // The file steps of CSV import and export, apart from the dialogs that choose the path.

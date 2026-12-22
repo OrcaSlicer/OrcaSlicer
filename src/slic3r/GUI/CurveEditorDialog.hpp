@@ -1,6 +1,7 @@
 #pragma once
 
 #include "CurveEditorPanel.hpp"
+#include "CurveEditorUtils.hpp"
 #include <array>
 #include <functional>
 #include <memory>
@@ -70,6 +71,8 @@ protected:
     void set_help_font(const wxFont& font);
     // The tooltip of Reset to defaults, such as where the default points come from.
     void set_reset_tooltip(const wxString& tooltip);
+    // Undoing or redoing an edit changed the mode of the model, such as its unit: the controls that show it follow.
+    virtual void on_mode_changed() {}
 
 private:
     // Shows the accepted rows of the model and its view after the model or its unit changed.
@@ -78,6 +81,8 @@ private:
     Rows read_rows() const;
     bool read_points(std::vector<double>& x, std::vector<double>& y);
     void finish_edit();
+    // Undoes, or redoes, the last edit of the table.
+    void step_history(CurveEditorUtils::HistoryStep step);
     void update_preview();
     void refresh_chart_data(const std::vector<double>& x, const std::vector<double>& y);
     void move_point(int row, double x, double y);

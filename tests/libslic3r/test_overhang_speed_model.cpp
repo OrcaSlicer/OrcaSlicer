@@ -674,6 +674,198 @@ TEST_CASE("The overhang speed model's flag fills an empty model and empties one 
     }
 }
 
+TEST_CASE("A curve model undoes and redoes the edits of its rows", "[CurveModel]")
+{
+    const Rows first{{"0", "100"}, {"100", "50"}}, second{{"0", "100"}, {"10", "90"}, {"100", "50"}},
+        third{{"0", "100"}, {"10", "abc"}, {"100", "50"}};
+    OverhangSpeedModel model("100,50%", 200.);
+    Rows rows{{"untouched", ""}};
+    CHECK_FALSE(model.undo_rows(rows));
+    model.record_rows(first);
+    CHECK_FALSE(model.undo_rows(rows));
+    CHECK_FALSE(model.redo_rows(rows));
+    CHECK(rows == Rows{{"untouched", ""}});
+
+    model.record_rows(second);
+    // A cell that does not read is an edit too.
+    model.record_rows(third);
+    REQUIRE(model.undo_rows(rows));
+    CHECK(rows == second);
+    REQUIRE(model.undo_rows(rows));
+    CHECK(rows == first);
+    CHECK_FALSE(model.undo_rows(rows));
+    REQUIRE(model.redo_rows(rows));
+    CHECK(rows == second);
+
+    SECTION("redo goes on to the last edit") {
+        REQUIRE(model.redo_rows(rows));
+        CHECK(rows == third);
+        CHECK_FALSE(model.redo_rows(rows));
+    }
+    SECTION("the editor recording what it shows changes nothing") {
+        model.record_rows(second);
+        REQUIRE(model.redo_rows(rows));
+        CHECK(rows == third);
+    }
+    SECTION("another notation of the same numbers is not an edit") {
+        model.record_rows({{" 0", "100"}, {"10 ", "90"}, {"100", "50"}});
+        REQUIRE(model.redo_rows(rows));
+        CHECK(rows == third);
+    }
+    SECTION("an edit drops the undone ones") {
+        const Rows other{{"0", "100"}, {"20", "90"}, {"100", "50"}};
+        model.record_rows(other);
+        CHECK_FALSE(model.redo_rows(rows));
+        REQUIRE(model.undo_rows(rows));
+        CHECK(rows == second);
+        REQUIRE(model.redo_rows(rows));
+        CHECK(rows == other);
+    }
+}
+
+TEST_CASE("A curve model keeps its last steps", "[CurveModel]")
+{
+    OverhangSpeedModel model;
+    const auto step = [](size_t i) { return Rows{{"0", "100"}, {"100", std::to_string(i)}}; };
+    constexpr size_t dropped = 5;
+    for (size_t i = 0; i <= CurveModel::maximum_steps + dropped; ++i)
+        model.record_rows(step(i));
+    Rows rows;
+    size_t undone = 0;
+    while (model.undo_rows(rows)) ++undone;
+    CHECK(undone == CurveModel::maximum_steps);
+    CHECK(rows == step(dropped));
+}
+
+TEST_CASE("Undoing a unit switch of an overhang speed model restores the unit", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,50.01%;100,12.34%", 20.);
+    const Rows percent = model.rows();
+    model.record_rows(percent);
+    Rows speeds = percent;
+    REQUIRE(model.convert_rows(speeds, OverhangSpeedUnit::MillimetersPerSecond));
+    model.accept_rows(speeds);
+    model.record_rows(speeds);
+
+    Rows rows;
+    REQUIRE(model.undo_rows(rows));
+    CHECK(model.unit() == OverhangSpeedUnit::Percent);
+    CHECK(rows == percent);
+    model.accept_rows(rows);
+    CHECK_FALSE(model.is_modified());
+
+    REQUIRE(model.redo_rows(rows));
+    CHECK(model.unit() == OverhangSpeedUnit::MillimetersPerSecond);
+    CHECK(rows == speeds);
+    // Switching back by hand still gives the speeds before the switch.
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::Percent));
+    CHECK(rows == percent);
+}
+
+TEST_CASE("Undoing a unit switch does not mix up the speeds of the two units", "[OverhangSpeedModel]")
+{
+    // At 200mm/s 50% is 100mm/s, and 100% at the same overhang is 200mm/s, not the 50 the 100mm/s came from.
+    OverhangSpeedModel model("10,50%;100,25%", 200.);
+    Rows rows = model.rows();
+    model.record_rows(rows);
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    REQUIRE(rows[1] == CurveModel::Row{"10", "100"});
+    model.record_rows(rows);
+    REQUIRE(model.undo_rows(rows));
+    rows[1].second = "100";
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    CHECK(rows[1] == CurveModel::Row{"10", "200"});
+}
+
+TEST_CASE("A unit switch is undone also where the numbers stay the same", "[OverhangSpeedModel]")
+{
+    // At 100mm/s 50% is 50mm/s.
+    OverhangSpeedModel model("100,50%", 100.);
+    const Rows percent = model.rows();
+    model.record_rows(percent);
+    Rows rows = percent;
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    REQUIRE(rows == percent);
+    model.record_rows(rows);
+    REQUIRE(model.undo_rows(rows));
+    CHECK(model.unit() == OverhangSpeedUnit::Percent);
+    CHECK(rows == percent);
+}
+
+TEST_CASE("Points an undo brings back convert to the speeds they came from", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,50.01%;100,25%", 20.);
+    const Rows percent = model.rows();
+    Rows rows = percent;
+    const auto switch_unit = [&model, &rows](OverhangSpeedUnit unit) {
+        REQUIRE(model.convert_rows(rows, unit));
+        model.record_rows(rows);
+    };
+    model.record_rows(rows);
+    switch_unit(OverhangSpeedUnit::MillimetersPerSecond);
+    const Rows speeds = rows;
+    switch_unit(OverhangSpeedUnit::Percent);
+    rows.erase(rows.begin() + 1);
+    model.record_rows(rows);
+    // The point at 10% is not among those of the last conversion to mm/s.
+    switch_unit(OverhangSpeedUnit::MillimetersPerSecond);
+    for (int i = 0; i < 3; ++i) REQUIRE(model.undo_rows(rows));
+    REQUIRE(rows == speeds);
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::Percent));
+    CHECK(rows == percent);
+}
+
+TEST_CASE("A curve model shown again after another one still redoes", "[CurveModel]")
+{
+    const Rows edited{{"0", "100"}, {"10,5", "90"}, {"100", "50"}}, last{{"0", "100"}, {"20", "90"}, {"100", "50"}};
+    OverhangSpeedModel model("100,50%", 200.);
+    model.record_rows(model.rows());
+    model.record_rows(edited);
+    model.record_rows(last);
+    Rows rows;
+    REQUIRE(model.undo_rows(rows));
+    // The editor leaves the model with its rows accepted, and records the rows it loads on the way back.
+    model.accept_rows(rows);
+    REQUIRE(model.rows()[1] == CurveModel::Row{"10.5", "90"});
+    model.record_rows(model.rows());
+    REQUIRE(model.redo_rows(rows));
+    CHECK(rows == last);
+}
+
+TEST_CASE("An edit after an undone unit switch stays in the restored unit", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("100,50%", 200.);
+    const Rows percent = model.rows();
+    Rows rows = percent;
+    model.record_rows(rows);
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    model.record_rows(rows);
+    REQUIRE(model.undo_rows(rows));
+    rows[1].second = "60";
+    const Rows edited = rows;
+    model.record_rows(edited);
+    CHECK_FALSE(model.redo_rows(rows));
+    REQUIRE(model.undo_rows(rows));
+    CHECK(rows == percent);
+    REQUIRE(model.redo_rows(rows));
+    CHECK(rows == edited);
+    CHECK(model.unit() == OverhangSpeedUnit::Percent);
+}
+
+TEST_CASE("A failed unit switch keeps the speeds an earlier one converted", "[OverhangSpeedModel]")
+{
+    OverhangSpeedModel model("10,50.01%;100,25%", 20.);
+    const Rows percent = model.rows();
+    Rows rows = percent;
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::MillimetersPerSecond));
+    Rows broken = rows;
+    broken[2].second = "x";
+    REQUIRE_FALSE(model.convert_rows(broken, OverhangSpeedUnit::Percent));
+    CHECK(model.unit() == OverhangSpeedUnit::MillimetersPerSecond);
+    REQUIRE(model.convert_rows(rows, OverhangSpeedUnit::Percent));
+    CHECK(rows == percent);
+}
+
 TEST_CASE("Adding a point to an overhang speed model keeps it valid", "[OverhangSpeedModel]")
 {
     const OverhangSpeedModel model("100,50%", 200.);
