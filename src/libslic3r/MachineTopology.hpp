@@ -1,5 +1,6 @@
 #pragma once
 
+#include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
 
 #include <vector>
@@ -12,7 +13,8 @@ struct MachineTopology
 {
     // An independent head, which OPCP calls a tool and Orca an extruder; not the T<n> filament index of G-code.
     // Every tool also has one external spool, OPCP's vir_slot with ams_id 255 minus the tool, which
-    // material_units does not list.
+    // material_units does not list. On a tool whose nozzles have their own lanes, the nozzle at addr_id N has
+    // external slot 255 minus N.
     struct Tool
     {
         bool bowden           = false;
@@ -21,14 +23,20 @@ struct MachineTopology
         bool operator==(const Tool &rhs) const { return bowden == rhs.bowden && nozzle_positions == rhs.nozzle_positions; }
     };
 
-    // One nozzle the profile expects on a tool, so a rack of six is six entries.
+    // One nozzle position on a tool, so a rack of six is six entries.
     struct Nozzle
     {
         int              tool      = 0;
+        int              addr_id   = 0;    // the position on its tool, 0-based; an order number on a rack known only by counts
+        bool             installed = true; // false: the position holds no hotend
         double           diameter  = 0.4;
         NozzleVolumeType flow_type = nvtStandard;
 
-        bool operator==(const Nozzle &rhs) const { return tool == rhs.tool && diameter == rhs.diameter && flow_type == rhs.flow_type; }
+        bool operator==(const Nozzle &rhs) const
+        {
+            return tool == rhs.tool && addr_id == rhs.addr_id && installed == rhs.installed && diameter == rhs.diameter &&
+                   flow_type == rhs.flow_type;
+        }
     };
 
     // A filament changer, such as an AMS or a Box Turtle, and the tools its lanes feed.
@@ -41,10 +49,13 @@ struct MachineTopology
         // The tool each lane feeds, one entry per lane, for a unit whose lanes go to different tools; when set, it
         // replaces feeds.
         std::vector<int> lane_feeds;
+        // The addr_id each lane feeds on its tool, one entry per lane, with -1 for a lane that reaches every nozzle of
+        // its tool; empty when no lane names a nozzle.
+        std::vector<int> lane_nozzles;
 
         bool operator==(const MaterialUnit &rhs) const
         {
-            return lane_count == rhs.lane_count && feeds == rhs.feeds && lane_feeds == rhs.lane_feeds;
+            return lane_count == rhs.lane_count && feeds == rhs.feeds && lane_feeds == rhs.lane_feeds && lane_nozzles == rhs.lane_nozzles;
         }
     };
 
@@ -55,10 +66,16 @@ struct MachineTopology
 
     // Whether any tool holds more than one nozzle.
     bool has_nozzle_rack() const;
-    // The lanes that feed the tool alone.
+    // The lanes that feed the tool alone and add to its capacity, which leaves out the lanes that name two or more of
+    // its nozzles between them.
     int own_lanes(int tool) const;
-    // The lanes that can feed the tool, its own and those of units behind a switch that reaches it.
+    // The same for the lanes that can feed the tool, its own and those of units behind a switch that reaches it.
     int lanes_reaching(int tool) const;
+    // The lanes that feed the nozzle at addr_id on the tool, and no other nozzle.
+    int lanes_feeding(int tool, int addr_id) const;
+    // Whether every installed nozzle of the tool has a lane that feeds it, as on a rack with a lane per hotend; false
+    // for nozzles that share one path, and for a tool with no installed nozzle.
+    bool feeds_each_nozzle(int tool) const;
 
     bool operator==(const MachineTopology &rhs) const
     {
@@ -71,26 +88,41 @@ struct MachineTopology
 struct ReportedCapabilities
 {
     std::vector<MachineTopology::MaterialUnit> material_units;
-    bool                                       takes_filament_mapping = false;
+    // The nozzles mounted, in addr_id order on each tool, with installed false for an empty position; empty when the
+    // printer reports none.
+    std::vector<MachineTopology::Nozzle> nozzles;
+    bool                                 takes_filament_mapping = false;
 
     bool operator==(const ReportedCapabilities &rhs) const
     {
-        return material_units == rhs.material_units && takes_filament_mapping == rhs.takes_filament_mapping;
+        return material_units == rhs.material_units && nozzles == rhs.nozzles && takes_filament_mapping == rhs.takes_filament_mapping;
     }
 };
 
-// Describes the printer that config configures, with has_filament_switcher from the project setting of that name.
-// The units come from reported when there is a report, and from extruder_ams_count otherwise.
-MachineTopology describe_topology(const PrintConfig &config, bool has_filament_switcher, const ReportedCapabilities *reported = nullptr);
+// A unit whose lanes go to the tools lane_feeds lists, one per lane; its feeds holds each listed tool once, leaving out
+// a negative entry, which marks a lane with no known tool.
+MachineTopology::MaterialUnit lane_fed_unit(std::vector<int> lane_feeds);
+
+// Whether the topology reads lane_feeds, which it does with no report when a toolhead holds more than one nozzle or the
+// printer has two or more toolheads and no single extruder multi-material.
+bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *reported);
+
+// Describes the printer that config configures. full_config is the print's full config, which holds the keys the static
+// PrintConfig lacks (has_filament_switcher, default_nozzle_volume_type, ams_nozzle_idx). The nozzles of a tool come from
+// reported, the project's per-slot rack keys, the profile's per-slot defaults (on one toolhead that is Hybrid or has no
+// counts), extruder_nozzle_stats or the tool's own settings, the first that answers for it. The units come from
+// reported when there is a report; otherwise from lane_feeds as one unit where reads_lane_feeds() holds, and then from
+// extruder_ams_count.
+MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported = nullptr);
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
-// or the printer through its agent. It does on a printer family whose slicer groups the filaments onto its nozzles
-// (vendor_groups_filaments), on one tool with a nozzle rack, and on a printer that takes a filament_mapping when a
-// print starts.
-bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
+// or the printer through its agent. It does on a printer whose slicer groups the filaments onto its nozzles
+// (Machine::groups_filaments_onto_nozzles()), on one tool with a nozzle rack, and on a printer that takes a
+// filament_mapping when a print starts.
+bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
-bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping);
+bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
 // The diameter and flow type of a nozzle.
 struct NozzleKind
@@ -99,9 +131,10 @@ struct NozzleKind
     NozzleVolumeType flow_type = nvtStandard;
 };
 
-// The kind of nozzle that prints a filament (1-based), which is the first nozzle of the tool that filament_map gives
-// it where the map assigns tools, and of the tool with the filament's number otherwise, the first tool for 0 or a
-// number past the tools.
+// The kind of nozzle that prints a filament (1-based), which is the first installed nozzle of the tool that
+// filament_map gives it where the map assigns tools, and of the tool with the filament's number otherwise, the first
+// tool for 0 or a number past the tools. A tool with no installed nozzle gives the kind of its first nozzle; a tool
+// with no nozzle at all gives the default kind.
 NozzleKind filament_nozzle(const MachineTopology &topology, const std::vector<int> &filament_map, bool map_assigns_tools, int filament_id);
 
 } // namespace Slic3r

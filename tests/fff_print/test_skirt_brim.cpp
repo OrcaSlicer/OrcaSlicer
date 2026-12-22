@@ -96,7 +96,7 @@ static bool brim_enters_first_layer_hole(Print &print)
 // height 0); per-object skirts are rejected in By object printing (no room between objects).
 TEST_CASE("Skirt is emitted once per layer it spans", "[SkirtBrim]")
 {
-    const int object_layers = 100; // 20mm cube at 0.2mm layers
+    const int object_layers = 50; // 20mm cube at 0.4mm layers
     const char *skirt_type   = GENERATE("combined", "perobject");
     const char *print_seq    = GENERATE("by layer", "by object");
     const char *draft_shield = GENERATE("disabled", "enabled");
@@ -111,7 +111,8 @@ TEST_CASE("Skirt is emitted once per layer it spans", "[SkirtBrim]")
                 { "skirt_type",     skirt_type },
                 { "draft_shield",   draft_shield },
                 { "print_sequence", print_seq },
-                { "layer_height",   0.2 },
+                { "layer_height",   0.4 },
+                { "initial_layer_print_height", 0.4 },
             });
         };
         const bool draft = std::string(draft_shield) == "enabled";

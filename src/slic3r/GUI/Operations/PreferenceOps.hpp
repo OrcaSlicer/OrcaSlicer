@@ -2,6 +2,7 @@
 
 #include "Outcome.hpp"
 
+#include <boost/filesystem/path.hpp>
 #include <nlohmann/json.hpp>
 
 #include <map>
@@ -68,6 +69,10 @@ std::string preference_text(const Preference& p, const nlohmann::json& value);
 // is where it is no number), the text for the others.
 nlohmann::json preference_value(const Preference& p, const std::string& stored);
 
+// True when two stored texts of `key` stand for the same choice. An empty update
+// channel is Stable, the first choice, so picking the entry already shown is no change.
+bool same_preference_text(const std::string& key, const std::string& a, const std::string& b);
+
 // Why `values` ({key: value}) cannot be written to `table`'s preferences, checked key by key in the keys' order (the
 // map's), the first refusal winning, or none:
 // not_a_preference (a key `table` lacks, with the closest keys), preference_refused (the reason the table gives,
@@ -108,6 +113,11 @@ void apply_preference(const std::string& key);
 // The preferences the 3D view reads every frame: a change takes one redraw to show, which the Preferences dialog's
 // closing and set_preferences() ask for.
 const std::vector<std::string>& canvas_preferences();
+
+// The realistic view's environment maps: the PNG and JPEG files in the env_maps folder of the resources, in name order,
+// then the ones in the user's, in data_dir(). A user's map replaces the shipped one of the same file name. The environment
+// map preference chooses among them by file name, with "disable" for none.
+std::vector<boost::filesystem::path> env_map_files();
 
 // The MCP server's switch as the Preferences dialog shows it: on while the server runs, also where --mcp started it for
 // this session only, else as stored. UI thread.

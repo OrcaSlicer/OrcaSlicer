@@ -1401,7 +1401,10 @@ public:
     // Whether the printer reports that it takes a filament_mapping when a print starts.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
-    bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
+    bool filament_map_assigns_tools() const
+    {
+        return Slic3r::filament_map_assigns_tools(*topology(), m_machine.groups_filaments_onto_nozzles(), takes_filament_mapping());
+    }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
     // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping.
     bool flushes_per_toolhead() const
