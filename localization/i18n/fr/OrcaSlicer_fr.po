@@ -6346,6 +6346,10 @@ msgstr "Hauteur de couche"
 msgid "Line Width"
 msgstr "Largeur de ligne"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Surplomb"
+
 msgid "Actual Speed"
 msgstr "Vitesse réelle"
 
@@ -38598,3 +38602,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "échec de l’import SVG : impossible d’analyser les données SVG importées."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Métadonnées de surplomb"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Écrit dans le G-code les données de surplomb des parois, des surfaces supérieures et inférieures et des ponts externes uniquement. Cela active la vue « Surplomb » dans l’aperçu. Les commandes de l’imprimante restent inchangées, mais la découpe peut prendre plus de temps et le fichier G-code peut être plus volumineux."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Surplomb : %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Surplomb : %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Surplomb : %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Surplomb (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Surplomb (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Seuls les parois, les surfaces supérieures et inférieures et les ponts externes disposent de données de surplomb."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Afficher en pourcentage"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Afficher sur une échelle logarithmique"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Masquer les supports"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Activé : la proportion de la largeur de chaque ligne qui ne repose sur aucun matériau. Les parois qui dépassent de plus d’une largeur de ligne affichent la proportion maximale.\n"
+"Désactivé : un angle. Les parois extérieures affichent l’angle de leur face, les parois intérieures celui de leur propre bord extérieur. Les surfaces supérieures et inférieures et les ponts externes affichent un angle équivalent, qui passe à 90° dès qu’ils ne reposent plus sur aucun matériau."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Répartit les couleurs sur les petites valeurs pour faire ressortir les faibles surplombs, tandis que les surplombs prononcés se partagent les dernières couleurs."
