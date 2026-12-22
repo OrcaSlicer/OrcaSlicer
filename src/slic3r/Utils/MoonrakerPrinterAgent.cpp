@@ -3541,6 +3541,45 @@ bool MoonrakerPrinterAgent::fetch_object_list(const ConnectionSettings& connecti
     return !objects.empty();
 }
 
+std::set<std::string> MoonrakerPrinterAgent::status_objects(const std::set<std::string>& available)
+{
+    std::set<std::string> objects = {"print_stats", "virtual_sdcard"};
+    if (!available.empty()) {
+        if (available.count("heater_bed") != 0) {
+            objects.insert("heater_bed");
+        }
+        if (available.count("fan") != 0) {
+            objects.insert("fan");
+        }
+
+        // Add toolhead for homing status
+        if (available.count("toolhead") != 0) {
+            objects.insert("toolhead");
+        }
+
+        // Add display_status for layer info (if available)
+        if (available.count("display_status") != 0) {
+            objects.insert("display_status");
+        }
+
+        for (const auto& name : available) {
+            const bool is_main_extruder       = name == "extruder";
+            const bool is_additional_extruder = name.rfind("extruder", 0) == 0 && name.size() > 8 &&
+                                                std::all_of(name.begin() + 8, name.end(),
+                                                            [](unsigned char c) { return std::isdigit(c) != 0; });
+            if (is_main_extruder || is_additional_extruder) {
+                objects.insert(name);
+            }
+        }
+    } else {
+        objects.insert("extruder");
+        objects.insert("heater_bed");
+        objects.insert("toolhead"); // Add toolhead as fallback
+        objects.insert("fan");      // Try to subscribe to fan as fallback
+    }
+    return objects;
+}
+
 bool MoonrakerPrinterAgent::fetch_has_free_storage(const ConnectionSettings& connection, bool& has_free, std::string& error) const
 {
     nlohmann::json json;
@@ -3872,7 +3911,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
                 throw beast::system_error{ec};
             }
 
-            std::set<std::string> subscribe_objects = {"print_stats", "virtual_sdcard"};
+            std::set<std::string> subscribe_objects;
             std::set<std::string> available_objects;
             std::string           list_error;
             if (fetch_object_list(connection, available_objects, list_error)) {
@@ -3880,38 +3919,9 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
                     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
                     this->available_objects = std::move(available_objects);
                 }
-
-                if (this->available_objects.count("heater_bed") != 0) {
-                    subscribe_objects.insert("heater_bed");
-                }
-                if (this->available_objects.count("fan") != 0) {
-                    subscribe_objects.insert("fan");
-                }
-
-                // Add toolhead for homing status
-                if (this->available_objects.count("toolhead") != 0) {
-                    subscribe_objects.insert("toolhead");
-                }
-
-                // Add display_status for layer info (if available)
-                if (this->available_objects.count("display_status") != 0) {
-                    subscribe_objects.insert("display_status");
-                }
-
-                for (const auto& name : this->available_objects) {
-                    const bool is_main_extruder = name == "extruder";
-                    const bool is_additional_extruder =
-                        name.rfind("extruder", 0) == 0 && name.size() > 8 &&
-                        std::all_of(name.begin() + 8, name.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
-                    if (is_main_extruder || is_additional_extruder) {
-                        subscribe_objects.insert(name);
-                    }
-                }
+                subscribe_objects = status_objects(this->available_objects);
             } else {
-                subscribe_objects.insert("extruder");
-                subscribe_objects.insert("heater_bed");
-                subscribe_objects.insert("toolhead"); // Add toolhead as fallback
-                subscribe_objects.insert("fan");      // Try to subscribe to fan as fallback
+                subscribe_objects = status_objects({});
             }
 
             // Queried before the subscription, so the first status push already carries the storage state

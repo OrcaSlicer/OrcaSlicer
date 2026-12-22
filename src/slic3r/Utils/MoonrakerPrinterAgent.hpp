@@ -344,6 +344,10 @@ protected:
                                   const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits,
                                   const nlohmann::json& external_slots = nlohmann::json());
 
+    // The printer objects the status stream subscribes to, given the ones the printer lists. An empty
+    // argument stands for a list that could not be read.
+    static std::set<std::string> status_objects(const std::set<std::string>& available);
+
     // Merges Moonraker printer objects into the status cache, and sends the status message built from it.
     void update_status_cache(const nlohmann::json& updates);
     void dispatch_status(const std::string& dev_id);
@@ -369,6 +373,8 @@ protected:
     mutable std::recursive_mutex connect_mutex;
 
 private:
+    friend struct MoonrakerPrinterAgentTestAccess;
+
     int handle_request(const std::string& dev_id, const std::string& json_str);
     int send_version_info(const std::string& dev_id);
     int send_access_code(const std::string& dev_id, const std::string& sequence_id);

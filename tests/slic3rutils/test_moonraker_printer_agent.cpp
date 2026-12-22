@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -1547,6 +1548,20 @@ TEST_CASE("Moonraker reconnects a saved printer with its own model while another
     CHECK(announcement.at("dev_type") == "");
     CHECK(announcement.at("dev_name") == (saved_identity ? saved_model.name : edited_model.name));
     CHECK(agent.fetch_count == 0);
+}
+
+TEST_CASE("The status objects follow what the printer lists", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    struct Agent : MoonrakerPrinterAgent
+    {
+        using MoonrakerPrinterAgent::status_objects;
+    };
+
+    CHECK(Agent::status_objects({"extruder", "extruder1", "extruder_stepper x", "fan", "toolhead", "heater_bed", "display_status",
+                                 "gcode_move"}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder", "extruder1", "fan",
+                                                                         "toolhead", "heater_bed", "display_status"});
+    // No list to go by, so the objects most printers have
+    CHECK(Agent::status_objects({}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder", "heater_bed", "toolhead", "fan"});
 }
 
 TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
