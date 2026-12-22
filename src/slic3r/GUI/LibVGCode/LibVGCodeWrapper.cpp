@@ -297,7 +297,7 @@ std::vector<uint8_t> LayersClosedByInfill::finish(size_t layers_count) const
 }
 
 std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)>& vertex_at, size_t vertices_count,
-    uint32_t layer_id, const Slic3r::Vec2d& plate_origin)
+    uint32_t layer_id, const Slic3r::Transform3d& to_plate)
 {
     // the first vertex of the layer
     size_t first = 0;
@@ -317,8 +317,12 @@ std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)
 
     double length = 0.0;
     size_t vertex = first;
-    const auto add_place = [&](const Vec3& point) {
-        places.push_back({ vertex, { length, point[0] - plate_origin.x(), point[1] - plate_origin.y() } });
+    const auto on_plate = [&](size_t id) -> Slic3r::Vec2d {
+        const Vec3& position = vertex_at(id).position;
+        return (to_plate * Slic3r::Vec3d(position[0], position[1], position[2])).head<2>();
+    };
+    const auto add_place = [&](const Slic3r::Vec2d& point) {
+        places.push_back({ vertex, { length, point.x(), point.y() } });
     };
     for (size_t id = std::max<size_t>(first, 1); id < vertices_count; ++id) {
         const PathVertex& v = vertex_at(id);
@@ -327,15 +331,15 @@ std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)
         // what CustomGCode::LayerPosition::length leaves out
         if (!v.is_extrusion() || v.role == EGCodeExtrusionRole::WipeTower || v.role == EGCodeExtrusionRole::Custom)
             continue;
-        const Vec3&  from    = vertex_at(id - 1).position;
-        const double segment = std::hypot(double(v.position[0]) - from[0], double(v.position[1]) - from[1]);
+        const Slic3r::Vec2d from    = on_plate(id - 1);
+        const double        segment = (on_plate(id) - from).norm();
         if (segment == 0.0)
             continue;
         add_place(from);
         length += segment;
         vertex  = id;
     }
-    add_place(vertex_at(vertex).position);
+    add_place(on_plate(vertex));
     return places;
 }
 

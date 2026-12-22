@@ -1621,6 +1621,13 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
         apply_belt ? &belt_inv : nullptr);
+    // back through the view, then through what BeltKinematics::to_machine() did to the slicer's coordinates
+    m_view_to_plate = Transform3d(Eigen::Translation3d(-print.get_plate_origin()));
+    if (apply_belt)
+        m_view_to_plate = m_view_to_plate * belt_inv.inverse();
+    if (print.config().belt_printer.value)
+        m_view_to_plate = BeltTransformPipeline::build_forward_transform(print.config()) * BeltTransformPipeline::build_gcode_back_transform(print.config()) *
+            Eigen::Translation3d(0.0, 0.0, -double(gcode_result.belt_z_origin)) * m_view_to_plate;
     // ORCA Tilt the marker to the layer normal of the designed belt view
     Vec3d nozzle_axis = Vec3d::UnitZ();
     if (apply_belt)
@@ -1723,25 +1730,12 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.reset_default_extrusion_roles_colors();
     m_viewer.load(std::move(data));
 
-    // Belt printers: libvgcode labels a layer with the height of its toolpaths, which
-    // on a tilted layer is wherever its last extrusion happened to end, and the layer
-    // slider looks its labels and the colour-change ticks up in that list assuming it
-    // increases.  Give it the layers' print Z instead (the slicer's layer Z, which
-    // increases along the belt), numbered the way libvgcode::convert() numbers the
-    // layers: consecutively over the moves that exist.
-    m_belt_layer_zs.clear();
-    if (is_belt) {
-        unsigned int src_layer_id = std::numeric_limits<unsigned int>::max();
-        for (size_t i = 1; i < gcode_result.moves.size(); ++ i) {
-            const GCodeProcessorResult::MoveVertex &mv = gcode_result.moves[i];
-            if (mv.layer_id != src_layer_id) {
-                src_layer_id = mv.layer_id;
-                m_belt_layer_zs.emplace_back(double(mv.print_z));
-            }
-        }
-        if (m_belt_layer_zs.size() != m_viewer.get_layers_count())
-            m_belt_layer_zs.clear();
-    }
+    // libvgcode labels a layer with the height its last extrusion ended at, which on a
+    // tilted or a Z contoured layer can be anywhere, and the layer slider looks its labels
+    // and codes up in that list assuming it increases.  Give it the layers' print Z instead.
+    m_layer_print_zs = gcode_result.layer_print_zs();
+    if (m_layer_print_zs.size() != m_viewer.get_layers_count())
+        m_layer_print_zs.clear();
 
     // The solid model is cut at the heights of the layer range's ends, which bound the range only
     // if the layers never drop: printed object by object, the heights start over with each object.
@@ -2042,7 +2036,7 @@ void GCodeViewer::reset()
     //BBS: should also reset the result id
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": current result id %1% ")%m_last_result_id;
     m_last_result_id = -1;
-    m_belt_layer_zs.clear();
+    m_layer_print_zs.clear();
     //BBS: add only gcode mode
     m_only_gcode_in_preview = false;
 
@@ -3047,7 +3041,7 @@ uint32_t GCodeViewer::first_layer_on_moves_slider() const
 std::optional<uint32_t> GCodeViewer::layer_on_moves_slider(const std::vector<double>& layers_zs, double print_z) const
 {
     const auto it = std::lower_bound(layers_zs.begin(), layers_zs.end(), print_z - epsilon());
-    if (it == layers_zs.end() || *it > print_z + epsilon())
+    if (it == layers_zs.end())
         return std::nullopt;
     const uint32_t layer = static_cast<uint32_t>(it - layers_zs.begin());
     return layer >= first_layer_on_moves_slider() && layer <= m_viewer.get_layers_view_range()[1] ? std::make_optional(layer) : std::nullopt;
@@ -3055,9 +3049,8 @@ std::optional<uint32_t> GCodeViewer::layer_on_moves_slider(const std::vector<dou
 
 std::vector<libvgcode::CodePlace> GCodeViewer::layer_code_places(uint32_t layer) const
 {
-    const Vec3d origin = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_origin();
     return libvgcode::code_places([this](size_t id) -> const libvgcode::PathVertex& { return get_gcode_vertex_at(id); },
-                                  m_viewer.get_vertices_count(), layer, origin.head<2>());
+                                  m_viewer.get_vertices_count(), layer, m_view_to_plate);
 }
 
 void GCodeViewer::show_codes_on_moves_slider()

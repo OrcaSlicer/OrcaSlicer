@@ -387,8 +387,10 @@ public:
 private:
     void				initialize_layers(std::vector<coordf_t> &zs);
     void 				collect_extruders(const PrintObject &object, const std::vector<std::pair<double, unsigned int>> &per_layer_extruder_switches);
-    // The layer a code inside a layer belongs to, null when no layer prints at its height.
+    // The layer a code inside a layer belongs to: the first one at or above its height. Null above the top layer.
     LayerTools*         layer_of_code(const CustomGCode::Item &code);
+    // The codes in printing order, those inside layers at the height of their layer.
+    std::vector<CustomGCode::Item> codes_on_layers(std::vector<CustomGCode::Item> codes);
     // Adds the filaments that the layers change to inside them. Such a change works on a layer of one filament, elsewhere it only
     // counts from the layer above (see custom_tool_changes()).
     void                collect_in_layer_extruders(const std::vector<CustomGCode::Item> &codes);

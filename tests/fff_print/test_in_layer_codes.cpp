@@ -16,9 +16,13 @@
 #include <utility>
 #include <vector>
 
+#include "libslic3r/BeltTransform.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CustomGCode.hpp"
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/Layer.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Point.hpp"
 #include "libslic3r/Print.hpp"
@@ -244,7 +248,7 @@ TEST_CASE("Codes inside a layer run where they were placed when others were adde
     check_code_at(slice.layer(code_z), second, without_code);
 }
 
-TEST_CASE("A code whose point is gone runs at its length, and one whose layer is gone does not run", "[InLayerCodes]")
+TEST_CASE("A code inside a layer whose point is gone runs at its length", "[InLayerCodes]")
 {
     // A cut has to leave the arcs of a cylinder right too.
     const bool arcs = GENERATE(false, true);
@@ -253,15 +257,116 @@ TEST_CASE("A code whose point is gone runs at its length, and one whose layer is
     Slice slice(config, make_cylinder(10., 10.));
     const std::vector<LayerStep> without_code = printed_steps(slice.layer(code_z));
     const double length = 0.4 * length_of(without_code, without_code.size());
-    slice.set_codes({ { code_z, CustomGCode::Custom, 1, "", parking_code, CustomGCode::LayerPosition{ length, 3., 3. } },
-                      { code_z + 0.1, CustomGCode::Custom, 1, "", "M117 no layer\n", CustomGCode::LayerPosition{ length, 3., 3. } } }, config);
-    CHECK(slice.gcode.find("M117 no layer\n") == std::string::npos);
+    slice.set_codes({ { code_z, CustomGCode::Custom, 1, "", parking_code, CustomGCode::LayerPosition{ length, 3., 3. } } }, config);
     const std::vector<LayerStep> layer = slice.layer(code_z);
     const auto code = std::find_if(layer.begin(), layer.end(), [](const LayerStep &step) { return step.is_mark; });
     REQUIRE(code != layer.end());
     const std::vector<LayerStep> before = printed_steps({ layer.begin(), code });
     CHECK_THAT(length_of(before, before.size()), WithinAbs(length, 1.));
     CHECK_THAT(filament_of(printed_steps(layer)), WithinAbs(filament_of(without_code), 0.002));
+}
+
+TEST_CASE("A code inside a layer that is gone runs inside the next one", "[InLayerCodes]")
+{
+    const DynamicPrintConfig config = in_layer_config(2);
+    Slice slice(config);
+    const std::vector<LayerStep> without_code = printed_steps(slice.layer(code_z));
+    const CustomGCode::LayerPosition first  = place_before(without_code, without_code.size() / 3);
+    const CustomGCode::LayerPosition second = place_before(without_code, 2 * without_code.size() / 3);
+    // Neither height has a layer, and the one of the later code is lower.
+    slice.set_codes({ { code_z - 0.15, CustomGCode::ToolChange, 2, "", "", second }, { code_z - 0.05, CustomGCode::Custom, 1, "", parking_code, first },
+                      { 100., CustomGCode::Custom, 1, "", "M117 above\n", first } }, config);
+    CHECK(slice.gcode.find("M117 above\n") == std::string::npos);
+    CHECK(count_of(slice.gcode, "\n" + mark) == 1);
+    const std::vector<LayerStep> layer = slice.layer(code_z);
+    check_code_at(layer, first, without_code);
+    const std::vector<LayerStep> printed = printed_steps(layer);
+    const auto change = std::find_if(printed.begin(), printed.end(), [](const LayerStep &step) { return step.tool == 1; });
+    CHECK_THAT(length_of(printed, change - printed.begin()), WithinAbs(second.length, 0.02));
+    CHECK(std::all_of(change, printed.end(), [](const LayerStep &step) { return step.tool == 1; }));
+}
+
+TEST_CASE("The layers of a Z contoured print are known by their print Z", "[InLayerCodes]")
+{
+    const DynamicPrintConfig config = in_layer_config(1, { { "zaa_enabled", true } });
+    Slice slice(config, make_sphere(5., PI / 60.));
+    GCodeProcessorResult result;
+    slice.gcode = Test::gcode(slice.print, &result);
+    std::vector<double> print_zs;
+    for (const Layer *layer : slice.print.objects().front()->layers())
+        print_zs.emplace_back(float(layer->print_z));
+    const std::vector<double> layer_zs = result.layer_print_zs();
+    REQUIRE(layer_zs.size() == print_zs.size());
+    for (size_t i = 0; i < layer_zs.size(); ++ i)
+        CHECK_THAT(layer_zs[i], WithinAbs(print_zs[i], 1e-4));
+    // The top layer does not end at its print Z.
+    const auto last = std::find_if(result.moves.rbegin(), result.moves.rend(),
+        [](const GCodeProcessorResult::MoveVertex &move) { return move.type == EMoveType::Extrude; });
+    REQUIRE(last != result.moves.rend());
+    CHECK(std::abs(last->position.z() - layer_zs.back()) > CustomGCode::SameLayerDistance);
+}
+
+TEST_CASE("A code inside a layer of a belt print runs at its place in the slicer's coordinates", "[InLayerCodes][belt]")
+{
+    const DynamicPrintConfig config = in_layer_config(1, {
+        { "belt_printer", 1 }, { "belt_slice_rotation", "x" }, { "belt_slice_rotation_angle", 45 },
+        { "gcode_remap_x", "rev_x" }, { "gcode_remap_y", "pos_z" }, { "gcode_remap_z", "pos_y" }, { "z_hop", 0 },
+    });
+    Print print;
+    Model model;
+    init_print({ cube(20) }, print, model, config);
+
+    // The extrusions of a layer as the preview measures them, and how many of them come before the code.
+    struct Steps { std::vector<std::pair<Vec2d, Vec2d>> lines; size_t before_code { size_t(-1) }; double upright_length { 0. }; double z { 0. }; };
+    const auto steps_of = [&](const GCodeProcessorResult &result, unsigned int layer) {
+        const Transform3d to_upright = BeltTransformPipeline::build_gcode_back_transform(print.config()) * Eigen::Translation3d(0., 0., - double(result.belt_z_origin));
+        const Transform3d to_slicer  = BeltTransformPipeline::build_forward_transform(print.config()) * to_upright;
+        Steps steps;
+        steps.z = result.layer_zs[layer];
+        for (size_t i = 1; i < result.moves.size(); ++ i) {
+            const GCodeProcessorResult::MoveVertex &move = result.moves[i];
+            if (move.layer_id != layer)
+                continue;
+            if (move.type == EMoveType::Custom_GCode)
+                steps.before_code = steps.lines.size();
+            const Vec3d from = result.moves[i - 1].position.cast<double>();
+            const Vec3d to   = move.position.cast<double>();
+            if (move.type != EMoveType::Extrude || move.extrusion_role == erCustom || from == to)
+                continue;
+            steps.lines.emplace_back((to_slicer * from).head<2>(), (to_slicer * to).head<2>());
+            steps.upright_length += (to_upright * to - to_upright * from).head<2>().norm();
+            CHECK_THAT((to_slicer * to).z(), WithinAbs(steps.z, 0.01));
+        }
+        return steps;
+    };
+    const auto length_of_lines = [](const Steps &steps, size_t count) {
+        double length = 0.;
+        for (size_t i = 0; i < count; ++ i)
+            length += (steps.lines[i].second - steps.lines[i].first).norm();
+        return length;
+    };
+
+    GCodeProcessorResult result;
+    Test::gcode(print, &result);
+    const unsigned int layer = 60;
+    REQUIRE(result.layer_zs.size() > layer + 1);
+    const Steps  without_code = steps_of(result, layer);
+    const size_t index        = without_code.lines.size() / 2;
+    REQUIRE(index > 5);
+    const CustomGCode::LayerPosition place { length_of_lines(without_code, index), without_code.lines[index].first.x(), without_code.lines[index].first.y() };
+    CHECK(std::abs(length_of_lines(without_code, without_code.lines.size()) - without_code.upright_length) > 1.);
+
+    CustomGCode::Info &info = model.plates_custom_gcodes[model.curr_plate_index];
+    info.mode   = CustomGCode::MultiAsSingle;
+    info.gcodes = { { without_code.z, CustomGCode::Custom, 1, "", mark + "\n", place } };
+    print.apply(model, config);
+    GCodeProcessorResult result_with_code;
+    CHECK(count_of(Test::gcode(print, &result_with_code), "\n" + mark) == 1);
+    const Steps with_code = steps_of(result_with_code, layer);
+    REQUIRE(with_code.before_code < with_code.lines.size());
+    CHECK_THAT(length_of_lines(with_code, with_code.before_code), WithinAbs(place.length, 0.05));
+    CHECK_THAT(with_code.lines[with_code.before_code].first.x(), WithinAbs(place.x, 0.01));
+    CHECK_THAT(with_code.lines[with_code.before_code].first.y(), WithinAbs(place.y, 0.01));
 }
 
 TEST_CASE("A filament change inside a layer lasts until the next one", "[InLayerCodes]")

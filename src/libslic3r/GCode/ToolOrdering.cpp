@@ -598,6 +598,7 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
 	// Use the extruder switches from Model::custom_gcode_per_print_z to override the extruder to print the object.
 	// Do it only if all the objects were configured to be printed with a single extruder.
 	std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches;
+    CustomGCode::Info codes;
 
     // BBS
 	if (auto num_filaments = unsigned(print.config().filament_diameter.size());
@@ -606,14 +607,15 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
         print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
 		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
 		// There may be custom per-layer tool changes available at the model.
-        per_layer_extruder_switches = custom_tool_changes(print.model().get_curr_plate_custom_gcodes(), num_filaments);
+        codes.gcodes = this->codes_on_layers(print.model().get_curr_plate_custom_gcodes().gcodes);
+        per_layer_extruder_switches = custom_tool_changes(codes, num_filaments);
 	}
 
     // Collect extruders reuqired to print the layers.
     for (auto object : print.objects())
         this->collect_extruders(*object, per_layer_extruder_switches);
     if (! per_layer_extruder_switches.empty())
-        this->collect_in_layer_extruders(print.model().get_curr_plate_custom_gcodes().gcodes);
+        this->collect_in_layer_extruders(codes.gcodes);
 
     // Reorder the extruders to minimize tool switches.
     std::vector<unsigned int> first_layer_tool_order;
@@ -1067,7 +1069,17 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
 LayerTools* ToolOrdering::layer_of_code(const CustomGCode::Item &code)
 {
     auto it = std::lower_bound(m_layer_tools.begin(), m_layer_tools.end(), LayerTools(code.print_z - CustomGCode::SameLayerDistance));
-    return it != m_layer_tools.end() && it->print_z < code.print_z + CustomGCode::SameLayerDistance ? &*it : nullptr;
+    return it != m_layer_tools.end() ? &*it : nullptr;
+}
+
+std::vector<CustomGCode::Item> ToolOrdering::codes_on_layers(std::vector<CustomGCode::Item> codes)
+{
+    for (CustomGCode::Item &code : codes)
+        if (code.position)
+            if (const LayerTools *lt = this->layer_of_code(code))
+                code.print_z = lt->print_z;
+    std::stable_sort(codes.begin(), codes.end());
+    return codes;
 }
 
 // Zero based filament that a change inside a layer switches to, with the fallback of custom_tool_changes().
@@ -3442,8 +3454,8 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 
     custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
     std::vector<CustomGCode::Item> &gcodes = custom_gcode_per_print_z.gcodes;
+    gcodes = this->codes_on_layers(std::move(gcodes));
     const auto in_layer = std::stable_partition(gcodes.begin(), gcodes.end(), [](const CustomGCode::Item &item) { return ! item.position; });
-    std::stable_sort(in_layer, gcodes.end());
     for (LayerTools &lt : m_layer_tools)
         lt.in_layer_codes.clear();
     for (auto it = in_layer; it != gcodes.end(); ++ it) {

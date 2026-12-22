@@ -431,6 +431,10 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         std::unordered_map<SkipType, float> skippable_part_time;
 
         BedType bed_type = BedType::btCount;
+        // The print Z of each layer by MoveVertex::layer_id, NaN where the G-code does not tell it.
+        std::vector<float> layer_zs;
+        // The same for the layers that have moves, numbered consecutively as the preview does. Empty when one is not known.
+        std::vector<double> layer_print_zs() const;
         void reset();
 
         //BBS: add mutex for protection of gcode result
@@ -479,6 +483,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             spiral_vase_mode = std::forward<Other>(other).spiral_vase_mode;
             warnings = std::forward<Other>(other).warnings;
             bed_type = std::forward<Other>(other).bed_type;
+            layer_zs = std::forward<Other>(other).layer_zs;
             gcode_check_result = std::forward<Other>(other).gcode_check_result;
             limit_filament_maps = std::forward<Other>(other).limit_filament_maps;
             filament_printable_reuslt = std::forward<Other>(other).filament_printable_reuslt;
@@ -1302,6 +1307,7 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
         int m_object_label_id{-1};
         MassLocator m_mass_locator;
         float m_print_z{0.0f};
+        void store_layer_z(float z);
         std::vector<float> m_remaining_volume;
         ExtruderTemps m_filament_nozzle_temp;
         ExtruderTemps m_filament_nozzle_temp_first_layer;

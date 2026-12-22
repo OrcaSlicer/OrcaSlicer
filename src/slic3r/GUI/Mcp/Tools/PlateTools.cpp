@@ -676,17 +676,18 @@ json layer_sequences_json(const std::vector<LayerPrintSequence>& ranges)
 std::vector<double> gcode_layer_zs(const GCodeProcessorResult& result)
 {
     // GCodeViewer::load() and libvgcode::Layers::update(): layers numbered consecutively over the moves
-    // there are, each labelled with its last extrusion's height, or a belt print's with its print Z.
-    const bool          belt = result.belt_tilt_angle > 0.f;
-    std::vector<double> zs;
+    // there are, each labelled with its print Z, or its last extrusion's height when the G-code does not tell it.
+    std::vector<double> zs = result.layer_print_zs();
+    if (!zs.empty())
+        return zs;
     unsigned int        layer = std::numeric_limits<unsigned int>::max();
     for (std::size_t i = 1; i < result.moves.size(); ++i) {
         const GCodeProcessorResult::MoveVertex& move = result.moves[i];
         if (move.layer_id != layer) {
             layer = move.layer_id;
-            zs.push_back(belt ? double(move.print_z) : 0.);
+            zs.push_back(0.);
         }
-        if (!belt && move.type == EMoveType::Extrude && move.extrusion_role != erCustom)
+        if (move.type == EMoveType::Extrude && move.extrusion_role != erCustom)
             zs.back() = double(move.position.z());
     }
     return zs;

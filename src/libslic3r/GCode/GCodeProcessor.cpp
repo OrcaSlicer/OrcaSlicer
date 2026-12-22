@@ -2713,6 +2713,31 @@ void GCodeProcessor::UsedFilaments::process_caches(GCodeProcessor* processor)
     process_total_volume_cache(processor);
 }
 
+std::vector<double> GCodeProcessorResult::layer_print_zs() const
+{
+    std::vector<double> zs;
+    unsigned int        layer = std::numeric_limits<unsigned int>::max();
+    // The preview does not load the first move.
+    for (size_t i = 1; i < moves.size(); ++i) {
+        if (moves[i].layer_id == layer)
+            continue;
+        layer = moves[i].layer_id;
+        if (layer >= layer_zs.size() || std::isnan(layer_zs[layer]))
+            return {};
+        zs.emplace_back(layer_zs[layer]);
+    }
+    return zs;
+}
+
+void GCodeProcessor::store_layer_z(float z)
+{
+    // The layer_id of the moves that follow.
+    const size_t layer = std::max<unsigned int>(1, m_layer_id) - 1;
+    if (m_result.layer_zs.size() <= layer)
+        m_result.layer_zs.resize(layer + 1, std::numeric_limits<float>::quiet_NaN());
+    m_result.layer_zs[layer] = z;
+}
+
 void GCodeProcessorResult::reset() {
     //BBS: add mutex for protection of gcode result
     lock();
@@ -2760,6 +2785,7 @@ void GCodeProcessorResult::reset() {
     filament_costs = std::vector<float>(MIN_EXTRUDERS_COUNT, DEFAULT_FILAMENT_COST);
     custom_gcode_per_print_z = std::vector<CustomGCode::Item>();
     spiral_vase_mode = false;
+    layer_zs.clear();
     layer_filaments.clear();
     filament_change_sequence.clear();
     used_mixed_filaments.clear();
@@ -4533,15 +4559,14 @@ void GCodeProcessor::process_tags(const std::string_view comment, bool producers
     // ; Z_HEIGHT:
     if (boost::starts_with(comment, " Z_HEIGHT:")) {
         m_print_z = get_z_height(comment);
+        store_layer_z(m_print_z);
         return;
     }
 
-    // ;Z: -- the layer Z tag non-BBL printers write.  Only read on a belt printer,
-    // where the preview labels its layers with it (GCodeViewer::load_as_gcode);
-    // elsewhere print_z stays unset, as it always was, so nothing downstream of
-    // it changes for other printers.
-    if (m_belt_printer && boost::starts_with(comment, "Z:")) {
-        m_print_z = get_z_height(comment);
+    // ;Z: -- the layer Z tag non-BBL printers write. MoveVertex::print_z stays unset
+    // for them, as the check of the printable height reads it.
+    if (boost::starts_with(comment, "Z:")) {
+        store_layer_z(get_z_height(comment));
         return;
     }
 
