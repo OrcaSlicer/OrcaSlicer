@@ -9,6 +9,7 @@
 #include <vector>
 #include "libslic3r/CustomGCode.hpp"
 #include <string>
+#include <utility>
 #include <wx/event.h>
 #include <wx/slider.h>
 
@@ -93,10 +94,17 @@ public:
     void SetSliderValues(const std::vector<double> &values);
     void SetSliderAlternateValues(const std::vector<double> &values) { m_alternate_values = values; }
 
+    const std::vector<double>& GetSliderValues() const { return m_values; }
+
     CustomGCode::Info GetTicksValues() const;
     // The codes by layer index (tick), as the menus show them.
     const std::set<TickCode>& GetTicks() const { return m_ticks.ticks; }
     void SetTicksValues(const CustomGCode::Info &custom_gcode_per_print_z);
+    // Moves slider: the codes by move.
+    void SetTicks(std::set<TickCode> ticks) { m_ticks.ticks = std::move(ticks); }
+    // Layers slider: the codes inside layers, part of its ticks' values. The moves slider shows and edits them.
+    const std::vector<CustomGCode::Item>& GetInLayerCodes() const { return m_in_layer_codes; }
+    void SetInLayerCodes(std::vector<CustomGCode::Item> codes) { m_in_layer_codes = std::move(codes); }
     void SetLayersTimes(const std::vector<float> &layers_times, float total_time);
     void SetLayersTimes(const std::vector<double> &layers_times);
 
@@ -150,6 +158,8 @@ public:
 
     float m_scale = 1.0;
     void set_scale(float scale = 1.0);
+    // Room above the horizontal slider for the labels of its ticks, before scaling
+    static constexpr float TICK_LABELS_HEIGHT = 16.0f;
     // ORCA: expose vertical slider width for right-margin alignment in the preview UI.
     static float vertical_slider_window_width();
     // ORCA: space to keep free below the vertical slider, in pixels
@@ -176,7 +186,8 @@ protected:
     void render_edit_menu(const TickCode& tick); //menu
     void draw_background_and_groove(const ImRect& bg_rect, const ImRect& groove);
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
-    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type);
+    // Outlined for a code inside the layer, filled for one before it.
+    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type, bool inside_layer = false);
     void draw_ticks(const ImRect& slideable_region);
     void draw_tick_on_mouse_position(const ImRect& slideable_region);
     void show_tooltip(const TickCode& tick); //menu
@@ -188,10 +199,13 @@ protected:
     bool is_wipe_tower_layer(int tick) const;
 
 private:
+    std::string get_code_description(CustomGCode::Type type, const std::string& extra) const;
     std::string get_label(int tick, LabelType label_type = ltHeightWithLayer);
     double get_double_value(const SelectedSlider& selection);
     float get_pos_from_value(int v_min, int v_max, int value, const ImRect& rect);
     int    get_tick_near_point(int v_min, int v_max, const ImVec2& pt, const ImRect& rect);
+    // A box from its distances to the groove's centre line and its span along the groove.
+    ImRect get_box_on_groove(const ImRect& groove, float across_min, float across_max, float along_min, float along_max) const;
 
     std::string get_color_for_tool_change_tick(std::set<TickCode>::const_iterator it) const;
     // Get active extruders for tick.
@@ -212,6 +226,9 @@ private:
     bool m_dirty = false;
     // the ImGui id of the slider widget, as of its last render
     unsigned int m_imgui_id = 0;
+    // the tick under the mouse and its box, which a click goes to
+    int    m_tick_value = -1;
+    ImVec4 m_tick_rect;
 
     bool m_render_as_disabled{ false };
 
@@ -239,6 +256,7 @@ private:
 
     std::vector<double>      m_values;
     TickCodeInfo             m_ticks;
+    std::vector<CustomGCode::Item> m_in_layer_codes;
     std::vector<double>      m_layers_times;
     std::vector<double>      m_layers_values;
     std::vector<std::string> m_extruder_colors;

@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <utility>
 #include <cassert>
@@ -293,6 +294,53 @@ std::vector<uint8_t> LayersClosedByInfill::finish(size_t layers_count) const
         ret[i] = static_cast<uint8_t>((from_above ? 1 : 0) | (from_below ? 2 : 0));
     }
     return ret;
+}
+
+std::vector<CodePlace> code_places(const std::function<const PathVertex&(size_t)>& vertex_at, size_t vertices_count,
+    uint32_t layer_id, const Slic3r::Transform3d& to_plate)
+{
+    // the first vertex of the layer
+    size_t first = 0;
+    for (size_t count = vertices_count; count > 0;) {
+        const size_t half = count / 2;
+        if (vertex_at(first + half).layer_id < layer_id) {
+            first += half + 1;
+            count -= half + 1;
+        }
+        else
+            count = half;
+    }
+
+    std::vector<CodePlace> places;
+    if (first == vertices_count || vertex_at(first).layer_id != layer_id)
+        return places;
+
+    double length = 0.0;
+    size_t vertex = first;
+    const auto on_plate = [&](size_t id) -> Slic3r::Vec2d {
+        const Vec3& position = vertex_at(id).position;
+        return (to_plate * Slic3r::Vec3d(position[0], position[1], position[2])).head<2>();
+    };
+    const auto add_place = [&](const Slic3r::Vec2d& point) {
+        places.push_back({ vertex, { length, point.x(), point.y() } });
+    };
+    for (size_t id = std::max<size_t>(first, 1); id < vertices_count; ++id) {
+        const PathVertex& v = vertex_at(id);
+        if (v.layer_id != layer_id)
+            break;
+        // what CustomGCode::LayerPosition::length leaves out
+        if (!v.is_extrusion() || v.role == EGCodeExtrusionRole::WipeTower || v.role == EGCodeExtrusionRole::Custom)
+            continue;
+        const Slic3r::Vec2d from    = on_plate(id - 1);
+        const double        segment = (on_plate(id) - from).norm();
+        if (segment == 0.0)
+            continue;
+        add_place(from);
+        length += segment;
+        vertex  = id;
+    }
+    add_place(on_plate(vertex));
+    return places;
 }
 
 GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::vector<std::string>& str_tool_colors,

@@ -18,6 +18,7 @@
 
 #include <boost/container/small_vector.hpp>
 #include <vector>
+#include "../CustomGCode.hpp"
 #include "../FilamentMixer.hpp"
 #include "../MultiNozzleUtils.hpp"
 #include "../ObjectID.hpp"
@@ -32,7 +33,6 @@ namespace Slic3r {
 class Print;
 class PrintObject;
 class LayerTools;
-namespace CustomGCode { struct Item; }
 class PrintRegion;
 
 // Object of this class holds information about whether an extrusion is printed immediately
@@ -196,6 +196,11 @@ public:
     bool                        joins_wipe_tower_layer_below() const { return has_wipe_tower && wipe_tower_print_z != print_z; }
     // Custom G-code (color change, extruder switch, pause) to be performed before this layer starts to print.
     const CustomGCode::Item    *custom_gcode = nullptr;
+    // The codes to run inside this layer, in printing order.
+    std::vector<CustomGCode::Item> in_layer_codes;
+    // For a layer of one filament that changes it inside the layer: the value of extruders, which starts with that filament
+    // and may name one more than once. The layer is printed in one pass, that of the first one.
+    std::vector<unsigned int>   in_layer_extruders;
 
     // 0-based mixed filament slot → 0-based resolved physical filament for this layer.
     // Populated by ToolOrdering::resolve_mixed_filaments(). Empty when no mixed filaments.
@@ -382,6 +387,15 @@ public:
 private:
     void				initialize_layers(std::vector<coordf_t> &zs);
     void 				collect_extruders(const PrintObject &object, const std::vector<std::pair<double, unsigned int>> &per_layer_extruder_switches);
+    // The layer a code inside a layer belongs to: the first one at or above its height. Null above the top layer.
+    LayerTools*         layer_of_code(const CustomGCode::Item &code);
+    // The codes in printing order, those inside layers at the height of their layer.
+    std::vector<CustomGCode::Item> codes_on_layers(std::vector<CustomGCode::Item> codes);
+    // Adds the filaments that the layers change to inside them. Such a change works on a layer of one filament, elsewhere it only
+    // counts from the layer above (see custom_tool_changes()).
+    void                collect_in_layer_extruders(const std::vector<CustomGCode::Item> &codes);
+    // The filaments of these layers print in the order of their codes.
+    void                enforce_in_layer_order();
     void 				fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height);
     bool                insert_wipe_tower_extruder();
     void                mark_skirt_layers(const PrintConfig &config, coordf_t max_layer_height);

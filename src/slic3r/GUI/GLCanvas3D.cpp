@@ -11159,6 +11159,7 @@ bool GLCanvas3D::apply_gcode_sliders()
 
 void GLCanvas3D::send_layer_ticks_changes()
 {
+    m_gcode_viewer.take_moves_slider_codes();
     IMSlider* layers_slider = m_gcode_viewer.get_layers_slider();
     if (layers_slider->is_need_post_tick_event()) {
         wxCommandEvent evt(EVT_CUSTOMEVT_TICKSCHANGED, m_canvas->GetId());

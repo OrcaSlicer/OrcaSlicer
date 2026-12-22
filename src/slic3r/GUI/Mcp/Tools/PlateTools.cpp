@@ -676,17 +676,18 @@ json layer_sequences_json(const std::vector<LayerPrintSequence>& ranges)
 std::vector<double> gcode_layer_zs(const GCodeProcessorResult& result)
 {
     // GCodeViewer::load() and libvgcode::Layers::update(): layers numbered consecutively over the moves
-    // there are, each labelled with its last extrusion's height, or a belt print's with its print Z.
-    const bool          belt = result.belt_tilt_angle > 0.f;
-    std::vector<double> zs;
+    // there are, each labelled with its print Z, or its last extrusion's height when the G-code does not tell it.
+    std::vector<double> zs = result.layer_print_zs();
+    if (!zs.empty())
+        return zs;
     unsigned int        layer = std::numeric_limits<unsigned int>::max();
     for (std::size_t i = 1; i < result.moves.size(); ++i) {
         const GCodeProcessorResult::MoveVertex& move = result.moves[i];
         if (move.layer_id != layer) {
             layer = move.layer_id;
-            zs.push_back(belt ? double(move.print_z) : 0.);
+            zs.push_back(0.);
         }
-        if (!belt && move.type == EMoveType::Extrude && move.extrusion_role != erCustom)
+        if (move.type == EMoveType::Extrude && move.extrusion_role != erCustom)
             zs.back() = double(move.position.z());
     }
     return zs;
@@ -712,6 +713,8 @@ json layer_gcode_json(const CustomGCode::Info& codes, const std::vector<double>&
         case CustomGCode::ColorChange: code["type"] = "color_change"; break;
         default: code["type"] = "unknown"; break;
         }
+        if (item.position)
+            code["inside_layer"] = true;
         if (change && item.extruder > 0)
             code["filament"] = item.extruder;
         if (change && !item.color.empty())
@@ -838,6 +841,8 @@ json plate_layer_gcode(const CustomGCode::Info& codes, const std::vector<double>
     json out = json::array();
     for (const CustomGCode::Item& item : items) {
         json       code{{"z", std::round(item.print_z * 1000.) / 1000.}, {"type", custom_gcode_type_name(item.type)}};
+        if (item.position)
+            code["inside_layer"] = true;
         const auto layer = std::lower_bound(zs.begin(), zs.end(), item.print_z - epsilon());
         if (layer != zs.end())
             code["layer"] = int(layer - zs.begin()) + 1;
@@ -1038,6 +1043,12 @@ bool edit_layer_gcode(IMSlider& slider, const json& args, int filaments, bool ha
     // The plater invalidates the plate's slice on the type of the last edit, which must not be a colour
     // change's when other codes changed too.
     CustomGCode::Type event = CustomGCode::Unknown;
+    if (arg_bool(args, "clear", false) && !slider.GetInLayerCodes().empty()) {
+        event   = slider.GetInLayerCodes().back().type;
+        changed = true;
+        slider.SetInLayerCodes({});
+        slider.set_as_dirty(); // the moves slider drops their marks
+    }
     for (const auto& [tick, code] : before) {
         const auto it = after.find(tick);
         if (it == after.end() || (!same(code, it->second) && !edited_in_place(code, it->second))) {
@@ -1743,7 +1754,8 @@ void register_plate_tools(CommandCatalog& catalog)
         "mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are "
         "given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` "
         "and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, "
-        "filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date.",
+        "filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date, and "
+        "`inside_layer` is true for a code placed on the Preview's moves slider, which runs in the middle of its layer.",
         object_schema({{"limit", {{"type", "integer"}, {"minimum", 1}, {"maximum", 500}, {"description", "Default 100."}}},
                        {"offset", {{"type", "integer"}, {"minimum", 0}}}}),
         [](const json& args, ToolContext& ctx) { return ToolResult::ok(ctx.run_ui([&] { return list_plates(args); })); }));
@@ -1986,7 +1998,7 @@ void register_plate_tools(CommandCatalog& catalog)
                                                         {"type"}),
                                           "Codes to add, each with layer or z.")},
                        {"remove", array_prop(object_schema({{"layer", layer}, {"z", z}}), "Codes to remove, by layer or z.")},
-                       {"clear", prop("boolean", "Remove every code on the plate first.")}}),
+                       {"clear", prop("boolean", "Remove every code on the plate first, those inside layers too.")}}),
         [](const json& args, ToolContext& ctx) {
             // A setting changed just before is applied by an update scheduled a moment later, which may
             // invalidate the plate.

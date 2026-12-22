@@ -55,6 +55,7 @@
 #include <boost/algorithm/string/classification.hpp>
 #include <boost/algorithm/string/constants.hpp>
 #include "slic3r/GUI/IMSlider.hpp"
+#include "slic3r/GUI/TickCode.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Preset.hpp"
 #include <exception>
@@ -1234,6 +1235,7 @@ void GCodeViewer::init(ConfigOptionMode mode, PresetBundle* preset_bundle)
     update_by_mode(m_user_mode);
 
     m_layers_slider->init_texture();
+    m_moves_slider->init_texture();
 
     m_gl_data_initialized = true;
 
@@ -1619,6 +1621,13 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
         apply_belt ? &belt_inv : nullptr);
+    // back through the view, then through what BeltKinematics::to_machine() did to the slicer's coordinates
+    m_view_to_plate = Transform3d(Eigen::Translation3d(-print.get_plate_origin()));
+    if (apply_belt)
+        m_view_to_plate = m_view_to_plate * belt_inv.inverse();
+    if (print.config().belt_printer.value)
+        m_view_to_plate = BeltTransformPipeline::build_forward_transform(print.config()) * BeltTransformPipeline::build_gcode_back_transform(print.config()) *
+            Eigen::Translation3d(0.0, 0.0, -double(gcode_result.belt_z_origin)) * m_view_to_plate;
     // ORCA Tilt the marker to the layer normal of the designed belt view
     Vec3d nozzle_axis = Vec3d::UnitZ();
     if (apply_belt)
@@ -1721,25 +1730,12 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_viewer.reset_default_extrusion_roles_colors();
     m_viewer.load(std::move(data));
 
-    // Belt printers: libvgcode labels a layer with the height of its toolpaths, which
-    // on a tilted layer is wherever its last extrusion happened to end, and the layer
-    // slider looks its labels and the colour-change ticks up in that list assuming it
-    // increases.  Give it the layers' print Z instead (the slicer's layer Z, which
-    // increases along the belt), numbered the way libvgcode::convert() numbers the
-    // layers: consecutively over the moves that exist.
-    m_belt_layer_zs.clear();
-    if (is_belt) {
-        unsigned int src_layer_id = std::numeric_limits<unsigned int>::max();
-        for (size_t i = 1; i < gcode_result.moves.size(); ++ i) {
-            const GCodeProcessorResult::MoveVertex &mv = gcode_result.moves[i];
-            if (mv.layer_id != src_layer_id) {
-                src_layer_id = mv.layer_id;
-                m_belt_layer_zs.emplace_back(double(mv.print_z));
-            }
-        }
-        if (m_belt_layer_zs.size() != m_viewer.get_layers_count())
-            m_belt_layer_zs.clear();
-    }
+    // libvgcode labels a layer with the height its last extrusion ended at, which on a
+    // tilted or a Z contoured layer can be anywhere, and the layer slider looks its labels
+    // and codes up in that list assuming it increases.  Give it the layers' print Z instead.
+    m_layer_print_zs = gcode_result.layer_print_zs();
+    if (m_layer_print_zs.size() != m_viewer.get_layers_count())
+        m_layer_print_zs.clear();
 
     // The solid model is cut at the heights of the layer range's ends, which bound the range only
     // if the layers never drop: printed object by object, the heights start over with each object.
@@ -1956,6 +1952,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     if (current_plate->is_slice_result_valid() && wxGetApp().model().objects.empty() && !current_has_print_instances)
         only_gcode_3mf = true;
     m_layers_slider->set_menu_enable(!(only_gcode || only_gcode_3mf));
+    m_moves_slider->set_menu_enable(!(only_gcode || only_gcode_3mf));
     m_layers_slider->set_as_dirty();
     m_moves_slider->set_as_dirty();
 
@@ -2039,7 +2036,7 @@ void GCodeViewer::reset()
     //BBS: should also reset the result id
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": current result id %1% ")%m_last_result_id;
     m_last_result_id = -1;
-    m_belt_layer_zs.clear();
+    m_layer_print_zs.clear();
     //BBS: add only gcode mode
     m_only_gcode_in_preview = false;
 
@@ -2831,7 +2828,8 @@ void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_
 int GCodeViewer::sequential_view_height(int canvas_height) const
 {
     //BBS fixed bottom_margin for space to render horiz slider
-    const int bottom_margin = SLIDER_BOTTOM_MARGIN * GCODE_VIEWER_SLIDER_SCALE;
+    const float labels_height = m_moves_slider->GetTicks().empty() ? 0.0f : IMSlider::TICK_LABELS_HEIGHT;
+    const int bottom_margin = (SLIDER_BOTTOM_MARGIN + labels_height) * GCODE_VIEWER_SLIDER_SCALE;
     // BBS fixed buttom margin. m_moves_slider.pos_y
     return canvas_height - bottom_margin * m_scale;
 }
@@ -3031,6 +3029,87 @@ void GCodeViewer::update_moves_slider(bool set_to_max)
     m_moves_slider->SetSelectionSpan(span_min_id, span_max_id);
     if (set_to_max)
         m_moves_slider->SetHigherValue(keep_min ? m_moves_slider->GetMinValue() : m_moves_slider->GetMaxValue());
+
+    show_codes_on_moves_slider();
+}
+
+uint32_t GCodeViewer::first_layer_on_moves_slider() const
+{
+    return m_viewer.get_layers_view_range()[m_viewer.is_top_layer_only_view_range() ? 1 : 0];
+}
+
+std::optional<uint32_t> GCodeViewer::layer_on_moves_slider(const std::vector<double>& layers_zs, double print_z) const
+{
+    const auto it = std::lower_bound(layers_zs.begin(), layers_zs.end(), print_z - epsilon());
+    if (it == layers_zs.end())
+        return std::nullopt;
+    const uint32_t layer = static_cast<uint32_t>(it - layers_zs.begin());
+    return layer >= first_layer_on_moves_slider() && layer <= m_viewer.get_layers_view_range()[1] ? std::make_optional(layer) : std::nullopt;
+}
+
+std::vector<libvgcode::CodePlace> GCodeViewer::layer_code_places(uint32_t layer) const
+{
+    return libvgcode::code_places([this](size_t id) -> const libvgcode::PathVertex& { return get_gcode_vertex_at(id); },
+                                  m_viewer.get_vertices_count(), layer, m_view_to_plate);
+}
+
+void GCodeViewer::show_codes_on_moves_slider()
+{
+    std::set<TickCode>         ticks;
+    const std::vector<double>& moves     = m_moves_slider->GetSliderValues(); // one past the last vertex of each move
+    const std::vector<double>  layers_zs = m_layers_slider->GetInLayerCodes().empty() ? std::vector<double>() : get_layers_zs();
+    for (const CustomGCode::Item& code : m_layers_slider->GetInLayerCodes()) {
+        const std::optional<uint32_t> layer = layer_on_moves_slider(layers_zs, code.print_z);
+        const std::vector<libvgcode::CodePlace> places = layer ? layer_code_places(*layer) : std::vector<libvgcode::CodePlace>();
+        if (places.empty() || moves.empty())
+            continue;
+        // The lengths differ a little from one slice to the next, so a place at the same point comes before one of a closer length.
+        const auto distance = [&position = *code.position](const libvgcode::CodePlace& place) {
+            const bool same_point = std::hypot(place.position.x - position.x, place.position.y - position.y) < 0.01;
+            return std::abs(place.position.length - position.length) + (same_point ? 0. : 0.5 + 0.001 * position.length);
+        };
+        const auto place = std::min_element(places.begin(), places.end(), [&distance](const auto& a, const auto& b) { return distance(a) < distance(b); });
+        // A move holds one code, so that of a taken move goes to the next free one.
+        const int last = static_cast<int>(moves.size()) - 1;
+        int       tick = std::min(last, static_cast<int>(std::lower_bound(moves.begin(), moves.end(), double(place->vertex + 1)) - moves.begin()));
+        while (tick < last && ticks.count(TickCode{ tick }) > 0)
+            ++tick;
+        while (tick > 0 && ticks.count(TickCode{ tick }) > 0)
+            --tick;
+        ticks.insert(TickCode{ tick, code.type, code.extruder, code.color, code.extra, code.position });
+    }
+    m_moves_slider->SetTicks(std::move(ticks));
+}
+
+void GCodeViewer::take_moves_slider_codes()
+{
+    if (!m_moves_slider->is_need_post_tick_event())
+        return;
+
+    const std::vector<double>      layers_zs = get_layers_zs();
+    const std::vector<double>&     moves     = m_moves_slider->GetSliderValues();
+    std::vector<CustomGCode::Item> codes     = m_layers_slider->GetInLayerCodes();
+    codes.erase(std::remove_if(codes.begin(), codes.end(),
+        [&](const CustomGCode::Item& code) { return layer_on_moves_slider(layers_zs, code.print_z).has_value(); }), codes.end());
+    for (const TickCode& tick : m_moves_slider->GetTicks()) {
+        const size_t vertex = static_cast<size_t>(moves[tick.tick]) - 1;
+        // The slider starts with the move that leads to the first layer.
+        const uint32_t layer = std::max(get_gcode_vertex_at(vertex).layer_id, first_layer_on_moves_slider());
+        std::optional<CustomGCode::LayerPosition> position = tick.position;
+        if (!position) {
+            const std::vector<libvgcode::CodePlace> places = layer_code_places(layer);
+            // The next extrusion, or the end of the layer, follows the last place reached.
+            const auto next = std::upper_bound(places.begin(), places.end(), vertex,
+                [](size_t id, const libvgcode::CodePlace& place) { return id < place.vertex; });
+            position = (next == places.begin() ? places.front() : *std::prev(next)).position;
+        }
+        codes.push_back({ layers_zs[layer], tick.type, tick.extruder, tick.color, tick.extra, position });
+    }
+    std::stable_sort(codes.begin(), codes.end());
+
+    m_layers_slider->SetInLayerCodes(std::move(codes));
+    m_layers_slider->post_ticks_changed_event(m_moves_slider->get_post_tick_event_type());
+    m_moves_slider->reset_post_tick_event();
 }
 
 void GCodeViewer::update_layers_slider_mode()

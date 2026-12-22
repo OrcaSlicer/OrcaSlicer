@@ -4829,7 +4829,7 @@
   },
   {
    "completion": "immediate",
-   "description": "Plates with name, locked, current, objects (how many are on it; `object_list` lists them), and the settings they print with: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence` (null: Auto), with several extruders `filament_map_mode` and `filament_map`; overrides lists those the plate sets itself (`plate_set_settings`). Also origin and size, the plate's place on the bed in mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date.",
+   "description": "Plates with name, locked, current, objects (how many are on it; `object_list` lists them), and the settings they print with: `curr_bed_type`, `print_sequence`, `spiral_mode`, `first_layer_print_sequence` and `other_layers_print_sequence` (null: Auto), with several extruders `filament_map_mode` and `filament_map`; overrides lists those the plate sets itself (`plate_set_settings`). Also origin and size, the plate's place on the bed in mm: the `[x, y]` of its front left corner and its `[width, depth]`, in the bed coordinates object positions are given in, so that origin plus half the size is its middle; sliced (an up-to-date slice), `wipe_tower` `[x, y]` and `layer_gcode`: the plate's pauses, custom G-code, templates and filament changes, each `{z, layer, type, filament, color, gcode}`; layer is the Preview slider's number, given while the plate's slice is up to date, and `inside_layer` is true for a code placed on the Preview's moves slider, which runs in the middle of its layer.",
    "destructive": false,
    "group": "Plates",
    "guard": "inspect",
@@ -5189,7 +5189,7 @@
       "type": "array"
      },
      "clear": {
-      "description": "Remove every code on the plate first.",
+      "description": "Remove every code on the plate first, those inside layers too.",
       "type": "boolean"
      },
      "plate": {

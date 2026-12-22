@@ -2,6 +2,8 @@
 // each layer was printed with.
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -12,8 +14,12 @@
 #include "libvgcode/include/Types.hpp"
 #include "libvgcode/src/Layers.hpp"
 #include "libvgcode/src/Utils.hpp"
+#include "libslic3r/Point.hpp"
+#include "libslic3r/libslic3r.h"
 #include "slic3r/GUI/LibVGCode/LibVGCodeWrapper.hpp"
 
+using Slic3r::Transform3d;
+using Slic3r::Vec3d;
 using libvgcode::EGCodeExtrusionRole;
 using libvgcode::EMoveType;
 using libvgcode::Interval;
@@ -264,6 +270,64 @@ PathVertex move_of(EMoveType type, EGCodeExtrusionRole role = EGCodeExtrusionRol
 }
 
 } // namespace
+
+TEST_CASE("The places for a code inside a layer lie before its extrusions and after the last one", "[Libvgcode]")
+{
+    std::vector<PathVertex> vertices;
+    const auto move_to = [&vertices](float x, float y, EMoveType type, EGCodeExtrusionRole role, uint32_t layer) {
+        PathVertex v;
+        v.type     = type;
+        v.role     = role;
+        v.layer_id = layer;
+        v.position = { x, y, 0.2f * static_cast<float>(layer + 1) };
+        vertices.push_back(v);
+        return vertices.size() - 1;
+    };
+    // The plate is 100 mm to the right of the origin.
+    move_to(100.0f, 0.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 0);
+    move_to(150.0f, 0.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 0);
+    const std::size_t travel = move_to(110.0f, 20.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    const std::size_t wall   = move_to(120.0f, 20.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 1);
+    move_to(180.0f, 80.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    move_to(190.0f, 80.0f, EMoveType::Extrude, EGCodeExtrusionRole::WipeTower, 1);
+    move_to(190.0f, 85.0f, EMoveType::Extrude, EGCodeExtrusionRole::Custom, 1);
+    move_to(120.0f, 30.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    // the vertex that opens a path repeats the position before it
+    move_to(120.0f, 30.0f, EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill, 1);
+    const std::size_t infill = move_to(123.0f, 34.0f, EMoveType::Extrude, EGCodeExtrusionRole::InternalInfill, 1);
+    move_to(100.0f, 0.0f, EMoveType::Travel, EGCodeExtrusionRole::None, 1);
+    move_to(150.0f, 0.0f, EMoveType::Extrude, EGCodeExtrusionRole::ExternalPerimeter, 2);
+
+    Transform3d to_plate = Transform3d(Eigen::Translation3d(-100.0, 0.0, 0.0));
+    SECTION("shown as they print") {}
+    SECTION("shown upright, as a belt print is") {
+        const Transform3d view = Transform3d(Eigen::AngleAxisd(0.25 * PI, Vec3d::UnitX()));
+        for (PathVertex& v : vertices) {
+            const Vec3d shown = view * Vec3d(v.position[0], v.position[1], v.position[2]);
+            v.position = { float(shown.x()), float(shown.y()), float(shown.z()) };
+        }
+        to_plate = to_plate * view.inverse();
+    }
+
+    const auto places_of = [&vertices, &to_plate](uint32_t layer) {
+        return libvgcode::code_places([&vertices](std::size_t id) -> const PathVertex& { return vertices[id]; }, vertices.size(), layer, to_plate);
+    };
+    const auto check = [](const libvgcode::CodePlace& place, std::size_t vertex, double length, double x, double y) {
+        CHECK(place.vertex == vertex);
+        CHECK_THAT(place.position.length, Catch::Matchers::WithinAbs(length, 1e-4));
+        CHECK_THAT(place.position.x, Catch::Matchers::WithinAbs(x, 1e-4));
+        CHECK_THAT(place.position.y, Catch::Matchers::WithinAbs(y, 1e-4));
+    };
+    const std::vector<libvgcode::CodePlace> places = places_of(1);
+    REQUIRE(places.size() == 3);
+    check(places[0], travel, 0.0, 10.0, 20.0);
+    check(places[1], wall, 10.0, 20.0, 30.0);
+    check(places[2], infill, 15.0, 23.0, 34.0);
+
+    CHECK(places_of(0).size() == 2);
+    CHECK(places_of(2).size() == 2);
+    CHECK(places_of(3).empty());
+}
 
 TEST_CASE("Between the end layers the solid model keeps the supports and the travels alone", "[Libvgcode]")
 {

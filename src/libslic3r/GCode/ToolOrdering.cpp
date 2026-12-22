@@ -460,6 +460,7 @@ void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_ex
     this->resolve_mixed_filaments(print.config());
     reorder_extruders_for_minimum_flush_volume(reorder_first_layer);
     this->enforce_mixed_component_order();
+    this->enforce_in_layer_order();
     m_sorted = true;
 
     double max_layer_height = 0.;
@@ -482,6 +483,7 @@ void ToolOrdering::sort_and_build_data(const Print& print, unsigned int first_ex
         // Orca reorders a second time here (BBS has no such path); re-enforce so the
         // mixed sub-layer component order survives the extra pass.
         this->enforce_mixed_component_order();
+        this->enforce_in_layer_order();
         this->fill_wipe_tower_partitions(print.config(), object_bottom_z, max_layer_height);
     }
 
@@ -596,6 +598,7 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
 	// Use the extruder switches from Model::custom_gcode_per_print_z to override the extruder to print the object.
 	// Do it only if all the objects were configured to be printed with a single extruder.
 	std::vector<std::pair<double, unsigned int>> per_layer_extruder_switches;
+    CustomGCode::Info codes;
 
     // BBS
 	if (auto num_filaments = unsigned(print.config().filament_diameter.size());
@@ -604,12 +607,15 @@ ToolOrdering::ToolOrdering(const Print &print, unsigned int first_extruder, bool
         print.model().get_curr_plate_custom_gcodes().mode == CustomGCode::MultiAsSingle) {
 		// Printing a single extruder platter on a printer with more than 1 extruder (or single-extruder multi-material).
 		// There may be custom per-layer tool changes available at the model.
-        per_layer_extruder_switches = custom_tool_changes(print.model().get_curr_plate_custom_gcodes(), num_filaments);
+        codes.gcodes = this->codes_on_layers(print.model().get_curr_plate_custom_gcodes().gcodes);
+        per_layer_extruder_switches = custom_tool_changes(codes, num_filaments);
 	}
 
     // Collect extruders reuqired to print the layers.
     for (auto object : print.objects())
         this->collect_extruders(*object, per_layer_extruder_switches);
+    if (! per_layer_extruder_switches.empty())
+        this->collect_in_layer_extruders(codes.gcodes);
 
     // Reorder the extruders to minimize tool switches.
     std::vector<unsigned int> first_layer_tool_order;
@@ -1059,6 +1065,66 @@ void ToolOrdering::collect_extruders(const PrintObject &object, const std::vecto
     }
 }
 
+
+LayerTools* ToolOrdering::layer_of_code(const CustomGCode::Item &code)
+{
+    auto it = std::lower_bound(m_layer_tools.begin(), m_layer_tools.end(), LayerTools(code.print_z - CustomGCode::SameLayerDistance));
+    return it != m_layer_tools.end() ? &*it : nullptr;
+}
+
+std::vector<CustomGCode::Item> ToolOrdering::codes_on_layers(std::vector<CustomGCode::Item> codes)
+{
+    for (CustomGCode::Item &code : codes)
+        if (code.position)
+            if (const LayerTools *lt = this->layer_of_code(code))
+                code.print_z = lt->print_z;
+    std::stable_sort(codes.begin(), codes.end());
+    return codes;
+}
+
+// Zero based filament that a change inside a layer switches to, with the fallback of custom_tool_changes().
+static unsigned int in_layer_extruder(const CustomGCode::Item &code, const PrintConfig &config)
+{
+    return code.extruder > int(config.filament_diameter.size()) ? 0 : code.extruder - 1;
+}
+
+void ToolOrdering::collect_in_layer_extruders(const std::vector<CustomGCode::Item> &codes)
+{
+    const PrintConfig &config = *m_print_config_ptr;
+    // A filament of its own for the prime tower prints on each of its layers.
+    if (config.enable_prime_tower && config.wipe_tower_filament != 0)
+        return;
+    const auto is_mixed = [&config](unsigned int filament) {
+        return filament < config.filament_is_mixed.size() && config.filament_is_mixed.values[filament];
+    };
+    for (const CustomGCode::Item &code : codes) {
+        const bool  change_in_layer = code.type == CustomGCode::ToolChange && code.position && code.extruder > 0;
+        LayerTools *lt = change_in_layer ? this->layer_of_code(code) : nullptr;
+        if (lt == nullptr)
+            continue;
+        const unsigned int extruder = in_layer_extruder(code, config);
+        if (lt->in_layer_extruders.empty()) {
+            // Still 1 based here, and 0 stands for any filament.
+            std::vector<unsigned int> extruders = lt->extruders;
+            extruders.erase(std::remove(extruders.begin(), extruders.end(), 0), extruders.end());
+            if (extruders.size() != 1 || is_mixed(extruders.front() - 1) || is_mixed(extruder) || extruder == extruders.front() - 1)
+                continue;
+            lt->in_layer_extruders = { extruders.front() - 1 };
+            lt->extruders          = extruders;
+        } else if (is_mixed(extruder) || extruder == lt->in_layer_extruders.back())
+            continue;
+        lt->in_layer_extruders.emplace_back(extruder);
+        lt->extruders.emplace_back(extruder + 1);
+        sort_remove_duplicates(lt->extruders);
+    }
+}
+
+void ToolOrdering::enforce_in_layer_order()
+{
+    for (LayerTools &lt : m_layer_tools)
+        if (! lt.in_layer_extruders.empty())
+            lt.extruders = lt.in_layer_extruders;
+}
 
 void ToolOrdering::fill_wipe_tower_partitions(const PrintConfig &config, coordf_t object_bottom_z, coordf_t max_layer_height)
 {
@@ -3387,6 +3453,25 @@ void ToolOrdering::assign_custom_gcodes(const Print &print)
 	assert(print.config().print_sequence == PrintSequence::ByLayer);
 
     custom_gcode_per_print_z = print.model().get_curr_plate_custom_gcodes();
+    std::vector<CustomGCode::Item> &gcodes = custom_gcode_per_print_z.gcodes;
+    gcodes = this->codes_on_layers(std::move(gcodes));
+    const auto in_layer = std::stable_partition(gcodes.begin(), gcodes.end(), [](const CustomGCode::Item &item) { return ! item.position; });
+    for (LayerTools &lt : m_layer_tools)
+        lt.in_layer_codes.clear();
+    for (auto it = in_layer; it != gcodes.end(); ++ it) {
+        LayerTools *lt = this->layer_of_code(*it);
+        if (lt == nullptr)
+            continue;
+        if (it->type == CustomGCode::ToolChange) {
+            // Only the changes that the layer was planned with.
+            const size_t change = 1 + std::count_if(lt->in_layer_codes.begin(), lt->in_layer_codes.end(),
+                [](const CustomGCode::Item &code) { return code.type == CustomGCode::ToolChange; });
+            if (change >= lt->in_layer_extruders.size() || lt->in_layer_extruders[change] != in_layer_extruder(*it, print.config()))
+                continue;
+        }
+        lt->in_layer_codes.emplace_back(std::move(*it));
+    }
+    gcodes.erase(in_layer, gcodes.end());
 	if (custom_gcode_per_print_z.gcodes.empty())
 		return;
 
@@ -3552,7 +3637,8 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
     const LayerTools& lt = *m_layer_tools;
     const float min_infill_volume = 0.f; // ignore infill with smaller volume than this
 
-    if (! this->something_overridable || volume_to_wipe <= 0. || print.config().filament_soluble.get_at(old_extruder) || print.config().filament_soluble.get_at(new_extruder))
+    // A layer that changes filament inside it prints in one pass, which has no overridden extrusions.
+    if (! this->something_overridable || ! lt.in_layer_extruders.empty() || volume_to_wipe <= 0. || print.config().filament_soluble.get_at(old_extruder) || print.config().filament_soluble.get_at(new_extruder))
         return std::max(0.f, volume_to_wipe); // Soluble filament cannot be wiped in a random infill, neither the filament after it
 
     // BBS
@@ -3694,10 +3780,10 @@ float WipingExtrusions::mark_wiping_extrusions(const Print& print, unsigned int 
 // them again and make sure we override it.
 void WipingExtrusions::ensure_perimeters_infills_order(const Print& print)
 {
-	if (! this->something_overridable)
+    const LayerTools& lt = *m_layer_tools;
+	if (! this->something_overridable || ! lt.in_layer_extruders.empty())
 		return;
 
-    const LayerTools& lt = *m_layer_tools;
     unsigned int first_nonsoluble_extruder = first_nonsoluble_extruder_on_layer(print.config());
     unsigned int last_nonsoluble_extruder = last_nonsoluble_extruder_on_layer(print.config());
 

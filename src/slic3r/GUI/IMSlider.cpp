@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include "libslic3r/ExPolygon.hpp"
 #include <string>
 #include "libslic3r/CustomGCode.hpp"
@@ -57,7 +58,8 @@ inline double min_delta_area() { return scale_(scale_(25)); }
 inline double miscalculation() { return scale_(scale_(1)); }
 
 static const float  LEFT_MARGIN       = 13.0f + 100.0f;  // avoid thumbnail toolbar
-static const float  HORIZONTAL_SLIDER_WINDOW_HEIGHT  = 64.0f;
+static const float  HORIZONTAL_SLIDER_HEIGHT         = 64.0f;
+static const float  HORIZONTAL_SLIDER_WINDOW_HEIGHT  = HORIZONTAL_SLIDER_HEIGHT + IMSlider::TICK_LABELS_HEIGHT;
 // ORCA: widen slider window to account for one-layer label box left shift.
 static const float  VERTICAL_SLIDER_WINDOW_WIDTH     = 164.0f;
 static const float  GROOVE_WIDTH      = 12.0f;
@@ -69,9 +71,6 @@ static const ImU32 BACKGROUND_COLOR_LIGHT = IM_COL32(255, 255, 255, 255);
 static const ImU32 GROOVE_COLOR_DARK      = IM_COL32(45, 45, 49, 255);
 static const ImU32 GROOVE_COLOR_LIGHT     = IM_COL32(206, 206, 206, 255);
 static const ImU32 BRAND_COLOR            = IM_COL32(0, 150, 136, 255);
-
-static int m_tick_value = -1;
-static ImVec4 m_tick_rect;
 
 // ORCA: keep the slider window width in one place for layout alignment.
 float IMSlider::vertical_slider_window_width()
@@ -189,12 +188,10 @@ IMSlider::IMSlider(int lowerValue, int higherValue, int minValue, int maxValue, 
 bool IMSlider::init_texture()
 {
     bool result = true;
-    if (!is_horizontal()) {
-        // BBS init image texture id
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_gcode_pause.svg", 14, 14, m_pause_icon_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_gcode_custom.svg", 14, 14, m_custom_icon_id);
-        result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_slider_delete.svg", 14, 14, m_delete_icon_id);
-    }
+    // BBS init image texture id
+    result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_gcode_pause.svg", 14, 14, m_pause_icon_id);
+    result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_gcode_custom.svg", 14, 14, m_custom_icon_id);
+    result &= IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/im_slider_delete.svg", 14, 14, m_delete_icon_id);
 
     return result;
 }
@@ -256,6 +253,10 @@ Info IMSlider::GetTicksValues() const
             if (tick.tick > val_size) break;
             values.emplace_back(CustomGCode::Item{m_values[tick.tick], tick.type, tick.extruder, tick.color, tick.extra});
         }
+    if (!m_values.empty() && !m_in_layer_codes.empty()) {
+        values.insert(values.end(), m_in_layer_codes.begin(), m_in_layer_codes.end());
+        std::stable_sort(values.begin(), values.end());
+    }
 
     if (m_force_mode_apply) custom_gcode_per_print_z.mode = m_mode;
 
@@ -272,16 +273,24 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
     const bool was_empty = m_ticks.empty();
 
     m_ticks.ticks.clear();
+    m_in_layer_codes.clear();
     const std::vector<CustomGCode::Item> &heights = custom_gcode_per_print_z.gcodes;
     for (auto h : heights) {
+        if (h.position) {
+            m_in_layer_codes.push_back(h);
+            continue;
+        }
         int tick = get_tick_from_value(h.print_z, true);
         if (tick >= 0) m_ticks.ticks.emplace(TickCode{tick, h.type, h.extruder, h.color, h.extra});
     }
 
-    if (m_ticks.has_tick_with_code(ToolChange) && !m_can_change_color) {
+    const auto is_tool_change = [](const CustomGCode::Item &code) { return code.type == ToolChange; };
+    if (!m_can_change_color && (m_ticks.has_tick_with_code(ToolChange) ||
+                                std::any_of(m_in_layer_codes.begin(), m_in_layer_codes.end(), is_tool_change))) {
         if (!wxGetApp().plater()->only_gcode_mode() && !wxGetApp().plater()->using_exported_file())
         {
             m_ticks.erase_all_ticks_with_code(ToolChange);
+            m_in_layer_codes.erase(std::remove_if(m_in_layer_codes.begin(), m_in_layer_codes.end(), is_tool_change), m_in_layer_codes.end());
             post_ticks_changed_event();
         }
     }
@@ -292,7 +301,8 @@ void IMSlider::SetTicksValues(const Info &custom_gcode_per_print_z)
 
     //    return false;
     //};
-    if ((!m_ticks.empty() /*&& has_tick_execpt(PausePrint)*/) && m_draw_mode == dmSequentialFffPrint) {
+    if ((!m_ticks.empty() || !m_in_layer_codes.empty() /*&& has_tick_execpt(PausePrint)*/) && m_draw_mode == dmSequentialFffPrint) {
+        m_in_layer_codes.clear();
         for (auto it{ m_ticks.ticks.begin() }, end{ m_ticks.ticks.end() }; it != end;) {
             if (true/*it->type != PausePrint*/)
                 it = m_ticks.ticks.erase(it);
@@ -523,6 +533,7 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
     const ImVec2 pos = window->DC.CursorPos;
     const ImRect draw_region(pos, pos + size);
     ImGui::ItemSize(draw_region);
+    const ImRect slider_region(ImVec2(draw_region.Min.x, draw_region.Max.y - HORIZONTAL_SLIDER_HEIGHT * m_scale), draw_region.Max);
 
     const float  handle_dummy_width  = 10.0f * m_scale;
     const float  text_right_dummy    = 70.0f * scale * m_scale;
@@ -555,7 +566,8 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
     const float mid_y = groove.GetCenter().y;
 
     // set mouse active region. active region.
-    bool slider_hovered = ImGui::ItemHoverable(draw_region, id);
+    const bool menu_open = ImGui::IsPopupOpen("slider_add_menu_popup") || ImGui::IsPopupOpen("slider_edit_menu_popup");
+    bool slider_hovered = !menu_open && ImGui::ItemHoverable(slider_region, id) && !ImGui::ItemHoverable(m_tick_rect, id);
     if (slider_hovered && context.IO.MouseDown[0]) {
         ImGui::SetActiveID(id, window);
         ImGui::SetFocusID(id, window);
@@ -576,8 +588,15 @@ bool IMSlider::horizontal_slider(const char* str_id, int* value, int v_min, int 
     ImRect handle = ImRect(handle_pos - handle_radius, mid_y - handle_radius, handle_pos + handle_radius, mid_y + handle_radius);
 
     // update handle position and value
-    bool   value_changed = slider_behavior(id, slideable_region, (const ImS32) v_min, (const ImS32) v_max, (ImS32 *) value, &handle);
+    bool   value_changed = slider_behavior(id, slideable_region, (const ImS32) v_min, (const ImS32) v_max, (ImS32 *) value, &handle,
+                                           ImGuiSliderFlags_None, m_tick_value, m_tick_rect);
     ImVec2 handle_center = handle.GetCenter();
+
+    // judge whether to open menu
+    if (!menu_open && (context.IO.MouseClicked[0] || context.IO.MouseClicked[1]))
+        m_show_menu = context.IO.MouseClicked[1] && ImGui::ItemHoverable(handle, id);
+
+    draw_ticks(slideable_region);
 
     // draw scroll line
     ImRect scroll_line = ImRect(ImVec2(groove.Min.x, groove.Min.y - 2.0f * m_scale),
@@ -679,7 +698,7 @@ void IMSlider::draw_colored_band(const ImRect& groove, const ImRect& slideable_r
     }
 }
 
-void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type)
+void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type, bool inside_layer)
 {
     wxString label;
     switch (type)
@@ -708,25 +727,38 @@ void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type)
     const ImVec2 padding = ImVec2(4, 2) * m_scale;
     const ImU32  clr = IM_COL32(255, 111, 0, 255);
     const float  rounding = 2.0f * m_scale;
-    ImVec2 block_pos = { anchor.x - text_size.x - padding.x * 2, anchor.y - text_size.y / 2 - padding.y };
     ImVec2 block_size = { text_size.x + padding.x * 2, text_size.y + padding.y * 2 };
-    ImGui::RenderFrame(block_pos, block_pos + block_size, clr, false, rounding);
-    ImGui::PushStyleColor(ImGuiCol_Text, { 1,1,1,1 });
+    ImVec2 block_pos = is_horizontal() ? ImVec2(anchor.x - block_size.x / 2, anchor.y - block_size.y) :
+                                         ImVec2(anchor.x - block_size.x, anchor.y - block_size.y / 2);
+    ImGui::RenderFrame(block_pos, block_pos + block_size, inside_layer ? (m_is_dark ? BACKGROUND_COLOR_DARK : BACKGROUND_COLOR_LIGHT) : clr, false, rounding);
+    if (inside_layer)
+        ImGui::GetWindowDrawList()->AddRect(block_pos, block_pos + block_size, clr, rounding, 0, 1.5f * m_scale);
+    ImGui::PushStyleColor(ImGuiCol_Text, inside_layer ? clr : IM_COL32_WHITE);
     ImGui::RenderText(block_pos + padding, into_u8(label).c_str());
     ImGui::PopStyleColor();
 }
 
+ImRect IMSlider::get_box_on_groove(const ImRect& groove, float across_min, float across_max, float along_min, float along_max) const
+{
+    const ImVec2 center = groove.GetCenter();
+    return is_horizontal() ? ImRect(along_min, center.y + across_min, along_max, center.y + across_max) :
+                             ImRect(center.x + across_min, along_min, center.x + across_max, along_max);
+}
+
 void IMSlider::draw_ticks(const ImRect& slideable_region) {
+    m_tick_value = -1;
+    m_tick_rect  = ImVec4();
     //if(m_draw_mode != dmRegular)
     //    return;
     //if (m_ticks.empty() || m_mode == MultiExtruder)
     //    return;
-    if (m_ticks.empty())
+    if (m_ticks.empty() && m_in_layer_codes.empty())
         return;
 
     ImGuiContext &context       = *GImGui;
 
-    ImVec2 tick_box      = ImVec2(52.0f, 16.0f) * m_scale;
+    // Along the moves the box covers the whole delete icon: a click beside it would move the slider.
+    ImVec2 tick_box      = ImVec2(is_horizontal() ? 60.0f : 52.0f, 16.0f) * m_scale;
     ImVec2 tick_offset   = ImVec2(22.0f, 14.0f) * m_scale;
     float  tick_width    = 1.0f * m_scale;
     ImVec2 icon_offset   = ImVec2(16.0f, 7.0f) * m_scale;
@@ -741,58 +773,89 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
         int v_max = GetMaxValue();
         return get_pos_from_value(v_min, v_max, tick, slideable_region);
     };
+    auto draw_tick_lines = [&](float tick_pos) {
+        const ImRect before = get_box_on_groove(slideable_region, -tick_offset.x, -tick_offset.y, tick_pos - tick_width, tick_pos);
+        const ImRect after  = get_box_on_groove(slideable_region, tick_offset.y, tick_offset.x, tick_pos - tick_width, tick_pos);
+        ImGui::RenderFrame(before.Min, before.Max, tick_clr, false);
+        ImGui::RenderFrame(after.Min, after.Max, tick_clr, false);
+    };
+    auto get_icon_pos = [&](float tick_pos) {
+        return get_box_on_groove(slideable_region, icon_offset.x, icon_offset.x, tick_pos - icon_offset.y, tick_pos).Min;
+    };
+    auto get_label_block_anchor = [&](float tick_pos) {
+        return get_box_on_groove(slideable_region, -tick_offset.y, -tick_offset.y, tick_pos, tick_pos).Min;
+    };
+
+    // the layers with codes inside them, which the moves slider shows
+    std::map<int, std::vector<const CustomGCode::Item*>> in_layer_codes;
+    for (const CustomGCode::Item& code : m_in_layer_codes)
+        if (const int tick = get_tick_from_value(code.print_z, true); tick >= 0)
+            in_layer_codes[tick].push_back(&code);
+
+    std::set<int> marked_ticks;
+    for (const TickCode& tick : m_ticks.ticks)
+        marked_ticks.insert(tick.tick);
+    for (const auto& [tick, codes] : in_layer_codes)
+        marked_ticks.insert(tick);
+
+    for (const int tick : marked_ticks)
+    {
+        float tick_pos = get_tick_pos(tick);
+
+        //draw tick hover box when hovered
+        const float along_min = tick_pos - tick_box.y / 2;
+        const float along_max = tick_pos + tick_box.y / 2;
+        ImRect tick_hover_box = get_box_on_groove(slideable_region, -tick_box.x / 2, tick_box.x / 2, along_min, along_max);
+
+        if (ImGui::IsMouseHoveringRect(tick_hover_box.Min, tick_hover_box.Max))
+        {
+            const float region_half_width = 0.5f * (is_horizontal() ? slideable_region.GetHeight() : slideable_region.GetWidth());
+            // render left tick box
+            ImRect left_hover_box = get_box_on_groove(slideable_region, -tick_box.x / 2, -region_half_width, along_min, along_max);
+            ImGui::RenderFrame(left_hover_box.Min, left_hover_box.Max, tick_hover_box_clr, false);
+            // render right tick box
+            ImRect right_hover_box = get_box_on_groove(slideable_region, region_half_width, tick_box.x / 2, along_min, along_max);
+            ImGui::RenderFrame(right_hover_box.Min, right_hover_box.Max, tick_hover_box_clr, false);
+
+            if (const auto it = m_ticks.ticks.find(TickCode{tick}); it != m_ticks.ticks.end())
+                show_tooltip(*it);
+            if (const auto it = in_layer_codes.find(tick); it != in_layer_codes.end()) {
+                std::string tooltip = _u8L("Inside this layer:");
+                for (const CustomGCode::Item* code : it->second)
+                    tooltip += "\n" + get_code_description(code->type, code->extra);
+                show_tooltip(tooltip);
+            }
+            m_tick_value = tick;
+            m_tick_rect = ImVec4(tick_hover_box.Min.x, tick_hover_box.Min.y, tick_hover_box.Max.x, tick_hover_box.Max.y);
+        }
+    }
+
+    for (const auto& [tick, codes] : in_layer_codes) {
+        const float tick_pos = get_tick_pos(tick);
+        draw_tick_lines(tick_pos);
+        draw_custom_label_block(get_label_block_anchor(tick_pos), codes.front()->type, true);
+    }
 
     std::set<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
     while (tick_it != m_ticks.ticks.end())
     {
         float tick_pos = get_tick_pos(tick_it->tick);
 
-        //draw tick hover box when hovered
-        ImRect tick_hover_box = ImRect(slideable_region.GetCenter().x - tick_box.x / 2, tick_pos - tick_box.y / 2, slideable_region.GetCenter().x + tick_box.x / 2,
-                                       tick_pos + tick_box.y / 2);
-
-        if (ImGui::IsMouseHoveringRect(tick_hover_box.Min, tick_hover_box.Max))
-        {
-            // render left tick box
-            ImRect left_hover_box = ImRect(tick_hover_box.Min, { slideable_region.Min.x, tick_hover_box.Max.y });
-            ImGui::RenderFrame(left_hover_box.Min, left_hover_box.Max, tick_hover_box_clr, false);
-            // render right tick box
-            ImRect right_hover_box = ImRect({ slideable_region.Max.x, tick_hover_box.Min.y }, tick_hover_box.Max);
-            ImGui::RenderFrame(right_hover_box.Min, right_hover_box.Max, tick_hover_box_clr, false);
-
-            show_tooltip(*tick_it);
-            m_tick_value = tick_it->tick;
-            m_tick_rect = ImVec4(tick_hover_box.Min.x, tick_hover_box.Min.y, tick_hover_box.Max.x, tick_hover_box.Max.y);
-        }
-        ++tick_it;
-    }
-
-    tick_it = m_ticks.ticks.begin();
-    while (tick_it != m_ticks.ticks.end())
-    {
-        float tick_pos = get_tick_pos(tick_it->tick);
-
         //draw ticks
-        ImRect tick_left  = ImRect(slideable_region.GetCenter().x - tick_offset.x, tick_pos - tick_width, slideable_region.GetCenter().x - tick_offset.y, tick_pos);
-        ImRect tick_right = ImRect(slideable_region.GetCenter().x + tick_offset.y, tick_pos - tick_width, slideable_region.GetCenter().x + tick_offset.x, tick_pos);
-        ImGui::RenderFrame(tick_left.Min, tick_left.Max, tick_clr, false);
-        ImGui::RenderFrame(tick_right.Min, tick_right.Max, tick_clr, false);
+        draw_tick_lines(tick_pos);
 
         //draw pause icon
         if (tick_it->type == PausePrint) {
             ImTextureID pause_icon_id = m_pause_icon_id;
-            ImVec2      icon_pos     = ImVec2(slideable_region.GetCenter().x + icon_offset.x, tick_pos - icon_offset.y);
-            button_with_pos(pause_icon_id, icon_size, icon_pos);
+            button_with_pos(pause_icon_id, icon_size, get_icon_pos(tick_pos));
         }
         if (tick_it->type == Custom || tick_it->type == Template) {
             ImTextureID custom_icon_id = m_custom_icon_id;
-            ImVec2      icon_pos = ImVec2(slideable_region.GetCenter().x + icon_offset.x, tick_pos - icon_offset.y);
-            button_with_pos(custom_icon_id, icon_size, icon_pos);
+            button_with_pos(custom_icon_id, icon_size, get_icon_pos(tick_pos));
         }
 
         //draw label block
-        ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, tick_pos);
-        draw_custom_label_block(label_block_anchor, tick_it->type);
+        draw_custom_label_block(get_label_block_anchor(tick_pos), tick_it->type);
 
         ++tick_it;
     }
@@ -802,11 +865,10 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
                                            m_ticks.ticks.end();
     if (tick_it != m_ticks.ticks.end()) {
         //draw label block again, to keep it in front
-        ImVec2 label_block_anchor = ImVec2(slideable_region.GetCenter().x - tick_offset.y, get_tick_pos(tick_it->tick));
-        draw_custom_label_block(label_block_anchor, tick_it->type);
+        draw_custom_label_block(get_label_block_anchor(get_tick_pos(tick_it->tick)), tick_it->type);
 
         // draw delete icon
-        ImVec2      icon_pos       = ImVec2(slideable_region.GetCenter().x + icon_offset.x, get_tick_pos(tick_it->tick) - icon_offset.y);
+        ImVec2      icon_pos       = get_icon_pos(get_tick_pos(tick_it->tick));
         button_with_pos(m_delete_icon_id, icon_size, icon_pos);
         if (ImGui::IsMouseHoveringRect(icon_pos, icon_pos + icon_size)) {
             if (context.IO.MouseClicked[0]) {
@@ -842,24 +904,19 @@ void IMSlider::show_tooltip(const TickCode& tick){
         time_str += "\n";
     }
     
-    switch (tick.type)
+    if (const std::string description = get_code_description(tick.type, tick.extra); !description.empty())
+        show_tooltip(time_str + description);
+}
+
+std::string IMSlider::get_code_description(Type type, const std::string& extra) const
+{
+    switch (type)
     {
-    case CustomGCode::ColorChange:
-        break;
-    case CustomGCode::PausePrint:
-        show_tooltip(time_str + _u8L("Pause:") + " \"" + gcode(PausePrint) + "\"");
-        break;
-    case CustomGCode::ToolChange:
-        show_tooltip(time_str + _u8L("Change Filament"));
-        break;
-    case CustomGCode::Template:
-        show_tooltip(time_str + _u8L("Custom Template:") + " \"" + gcode(Template) + "\"");
-        break;
-    case CustomGCode::Custom:
-        show_tooltip(time_str + _u8L("Custom G-code:") + " \"" + tick.extra + "\"");
-        break;
-    default:
-        break;
+    case CustomGCode::PausePrint: return _u8L("Pause:") + " \"" + gcode(PausePrint) + "\"";
+    case CustomGCode::ToolChange: return _u8L("Change Filament");
+    case CustomGCode::Template:   return _u8L("Custom Template:") + " \"" + gcode(Template) + "\"";
+    case CustomGCode::Custom:     return _u8L("Custom G-code:") + " \"" + extra + "\"";
+    default:                      return {};
     }
 }
 
@@ -1280,6 +1337,7 @@ bool IMSlider::render(int canvas_width, int canvas_height)
             SetHigherValue(value);
         }
         imgui.record_named_item("Moves", "slider", at, at + size, -1, std::to_string(GetHigherValue()));
+        render_menu();
         imgui.end();
     } else {
         // ORCA: use 80% of the canvas height but stay above the buttons in the bottom-right corner
@@ -1346,7 +1404,7 @@ void IMSlider::render_input_custom_gcode(std::string custom_gcode)
         | ImGuiWindowFlags_NoScrollWithMouse;
     if (ImGui::BeginPopupModal((_u8L("Custom G-code")).c_str(), NULL, windows_flag))
     {
-        imgui.text(_u8L("Enter Custom G-code used on current layer:"));
+        imgui.text(is_horizontal() ? _u8L("Enter Custom G-code used after this move:") : _u8L("Enter Custom G-code used on current layer:"));
         if (ImGui::IsMouseClicked(0)) {
             set_focus = false;
         }
@@ -1405,8 +1463,11 @@ void IMSlider::do_go_to_layer(size_t layer_number) {
 
 void IMSlider::render_go_to_layer_dialog()
 {
+    const std::string title = is_horizontal() ? _u8L("Jump to move") : _u8L("Jump to layer");
+    // The layers are numbered from 1, the moves as the slider shows them.
+    const int first_number = is_horizontal() ? 0 : 1;
     if (m_show_go_to_layer_dialog)
-        ImGui::OpenPopup((_u8L("Jump to layer")).c_str());
+        ImGui::OpenPopup(title.c_str());
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
     ImVec2 center = ImGui::GetMainViewport()->GetCenter();
@@ -1426,9 +1487,10 @@ void IMSlider::render_go_to_layer_dialog()
         | ImGuiWindowFlags_NoResize
         | ImGuiWindowFlags_NoScrollbar
         | ImGuiWindowFlags_NoScrollWithMouse;
-    if (ImGui::BeginPopupModal((_u8L("Jump to layer")).c_str(), NULL, windows_flag))
+    if (ImGui::BeginPopupModal(title.c_str(), NULL, windows_flag))
     {
-        imgui.text(_u8L("Please enter the layer number.") + " (" + std::to_string(m_min_value + 1) + " - " + std::to_string(m_max_value + 1) + "):");
+        imgui.text((is_horizontal() ? _u8L("Please enter the move number.") : _u8L("Please enter the layer number.")) + " (" +
+                   std::to_string(m_min_value + first_number) + " - " + std::to_string(m_max_value + first_number) + "):");
         if (ImGui::IsMouseClicked(0)) {
             set_focus = false;
         }
@@ -1448,7 +1510,7 @@ void IMSlider::render_go_to_layer_dialog()
             for (size_t i = 0; i < strlen(m_layer_number); i++)
                 if (!isdigit(m_layer_number[i]))
                     disable_button = true;
-            if (!disable_button && (m_min_value > atoi(m_layer_number) - 1 || atoi(m_layer_number) - 1 > m_max_value))
+            if (!disable_button && (m_min_value > atoi(m_layer_number) - first_number || atoi(m_layer_number) - first_number > m_max_value))
                 disable_button = true;
         }
         if (disable_button) {
@@ -1456,7 +1518,7 @@ void IMSlider::render_go_to_layer_dialog()
             imgui.push_button_disable_style();
         }
         if (imgui.bbl_button(_L("OK")) || (!disable_button && ImGui::IsKeyDown(ImGui::GetKeyIndex(ImGuiKey_Enter)))) {
-            do_go_to_layer(atoi(m_layer_number) - 1);
+            do_go_to_layer(atoi(m_layer_number) - first_number);
             m_show_go_to_layer_dialog = false;
             ImGui::CloseCurrentPopup();
             set_focus = true;
@@ -1525,22 +1587,31 @@ void IMSlider::render_add_menu()
             if (menu_item_with_icon(_u8L("Add Pause").c_str(), "", ImVec2(0, 0), 0, false, menu_item_enable, &hovered)) {
                 add_code_as_tick(PausePrint);
             }
-            if (hovered) { show_tooltip(_u8L("Insert a pause command at the beginning of this layer.")); }
+            if (hovered) {
+                show_tooltip(is_horizontal() ? _u8L("Insert a pause command after this move.") :
+                                               _u8L("Insert a pause command at the beginning of this layer."));
+            }
 
 
             if (menu_item_with_icon(_u8L("Add Custom G-code").c_str(), "", ImVec2(0, 0), 0, false, menu_item_enable, &hovered)) {
                 m_show_custom_gcode_window = true;
             }
-            if (hovered) { show_tooltip(_u8L("Insert custom G-code at the beginning of this layer.")); }
+            if (hovered) {
+                show_tooltip(is_horizontal() ? _u8L("Insert custom G-code after this move.") :
+                                               _u8L("Insert custom G-code at the beginning of this layer."));
+            }
 
             if (!gcode(Template).empty()) {
                 if (menu_item_with_icon(_u8L("Add Custom Template").c_str(), "", ImVec2(0, 0), 0, false, menu_item_enable, &hovered)) {
                     add_code_as_tick(Template);
                 }
-                if (hovered) { show_tooltip(_u8L("Insert template custom G-code at the beginning of this layer.")); }
+                if (hovered) {
+                    show_tooltip(is_horizontal() ? _u8L("Insert template custom G-code after this move.") :
+                                                   _u8L("Insert template custom G-code at the beginning of this layer."));
+                }
             }
 
-            if (menu_item_with_icon(_u8L("Jump to layer").c_str(), "")) {
+            if (menu_item_with_icon((is_horizontal() ? _u8L("Jump to move") : _u8L("Jump to layer")).c_str(), "")) {
                 m_show_go_to_layer_dialog = true;
             }
         }
@@ -1557,7 +1628,10 @@ void IMSlider::render_add_menu()
                     if (rgba.a() == 0)
                         icon_clr = 0;
                     if (menu_item_with_icon(into_u8(wxString::Format(_L("Filament %d"), i + 1)).c_str(), "", ImVec2(14, 14) * m_scale, icon_clr, false, true, &hovered)) add_code_as_tick(ToolChange, i + 1);
-                    if (hovered) { show_tooltip(_u8L("Change filament at the beginning of this layer.")); }
+                    if (hovered) {
+                        show_tooltip(is_horizontal() ? _u8L("Change filament after this move.") :
+                                                       _u8L("Change filament at the beginning of this layer."));
+                    }
                 }
                 end_menu();
             }
