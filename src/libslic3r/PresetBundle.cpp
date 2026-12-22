@@ -1304,7 +1304,7 @@ bool PresetBundle::backup_user_folder() const
             } else if (fs::is_regular_file(status)) {
                 fs::copy_file(it->path(), target);
             } else {
-                // Neither of those covers an unresolvable link, or a file another program holds open.
+                // A link whose target can't be reached, such as one to an offline share, is neither.
                 ++skipped;
                 BOOST_LOG_TRIVIAL(warning) << "User folder backup skipped " << it->path().string()
                                            << ", which is not a file or a folder";
