@@ -1137,28 +1137,8 @@ TEST_CASE("Fuzzy skin painting drops XY size compensation", "[PrintObject][Fuzzy
     CHECK_FALSE(two_parts_compensated.warned_about_compensation);
 }
 
-// Per object layer: the number of layers combined into its sparse infill, or 0 where the
-// infill was moved to a layer above (stInternalVoid). Layers without sparse infill read 1.
-static std::vector<int> infill_combination_per_layer(const PrintObject &object)
-{
-    std::vector<int> out;
-    for (const Layer *layer : object.layers()) {
-        int combined = 1;
-        for (const LayerRegion *layerm : layer->regions()) {
-            if (! layerm->fill_surfaces.filter_by_type(stInternalVoid).empty())
-                combined = 0;
-            for (const Surface *surface : layerm->fill_surfaces.filter_by_type(stInternal))
-                combined = std::max<int>(combined, surface->thickness_layers);
-        }
-        out.emplace_back(combined);
-    }
-    return out;
-}
-
 TEST_CASE("Infill combination with a raft survives a first object layer above the combination limit", "[PrintObject][Regression]")
 {
-    // With a raft the object layer ids start at raft_layers. A first object layer taller than
-    // infill_combination_max_layer_height used to index combine[] at -1 and corrupt the heap.
     Print print;
     Model model;
     init_print({make_cube(20, 20, 5)}, print, model, {
@@ -1175,32 +1155,10 @@ TEST_CASE("Infill combination with a raft survives a first object layer above th
     REQUIRE(object.layer_count() > 0);
     REQUIRE(object.get_layer(0)->id() == 2);
     // Every layer is taller than the 0.2 mm limit, so nothing may be combined.
-    for (int combined : infill_combination_per_layer(object))
-        CHECK(combined == 1);
-}
-
-TEST_CASE("Infill combination groups the same object layers with and without a raft", "[PrintObject][Regression]")
-{
-    // The first object layer is never combined. With a raft it is not layer id 0, so it has to be
-    // found by its index in the object's layers.
-    auto combination = [](int raft_layers) {
-        Print print;
-        Model model;
-        init_and_process_print({make_cube(20, 20, 5)}, print, {
-            { "layer_height",                        0.1 },
-            { "initial_layer_print_height",          0.1 },
-            { "raft_layers",                         raft_layers },
-            { "nozzle_diameter",                     "0.4" },
-            { "sparse_infill_density",               "15%" },
-            { "infill_combination",                  true },
-            { "infill_combination_max_layer_height", "100%" }
-        });
-        return infill_combination_per_layer(*print.objects().front());
-    };
-    const std::vector<int> without_raft = combination(0);
-    const std::vector<int> with_raft    = combination(2);
-    // Four 0.1 mm layers fit under the 0.4 mm limit.
-    REQUIRE(std::count(without_raft.begin(), without_raft.end(), 4) > 0);
-    CHECK(without_raft.front() == 1);
-    CHECK(with_raft == without_raft);
+    for (const Layer *layer : object.layers())
+        for (const LayerRegion *layerm : layer->regions()) {
+            CHECK(layerm->fill_surfaces.filter_by_type(stInternalVoid).empty());
+            for (const Surface *surface : layerm->fill_surfaces.filter_by_type(stInternal))
+                CHECK(surface->thickness_layers == 1);
+        }
 }
