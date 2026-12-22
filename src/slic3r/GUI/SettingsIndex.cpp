@@ -75,7 +75,9 @@ void SettingsIndex::append_options(DynamicPrintConfig *config, Preset::Type type
 
         int cnt = 0;
 
-        if ((type == Preset::TYPE_SLA_MATERIAL || type == Preset::TYPE_PRINTER || type == Preset::TYPE_PRINT) && opt_key != "printable_area")
+        // A vector edited as one value is one setting, registered under its base key
+        // rather than one key per entry.
+        if ((type == Preset::TYPE_SLA_MATERIAL || type == Preset::TYPE_PRINTER || type == Preset::TYPE_PRINT) && !is_edited_as_whole_list(config->def(), opt_key))
             switch (config->option(opt_key)->type()) {
             case coInts: change_opt_key<ConfigOptionInts>(opt_key, config, cnt); break;
             case coBools: change_opt_key<ConfigOptionBools>(opt_key, config, cnt); break;
@@ -92,7 +94,7 @@ void SettingsIndex::append_options(DynamicPrintConfig *config, Preset::Type type
         if (type == Preset::TYPE_FILAMENT && filament_options_with_variant.find(opt_key) != filament_options_with_variant.end())
             opt_key += "#0";
 
-        wxString label = opt.full_label.empty() ? opt.label : opt.full_label;
+        const wxString label = GUI::from_u8(opt.full_label.empty() ? opt.label : opt.full_label);
 
         std::string key = get_key(opt_key, type);
         auto add = [&](const std::string &k) {
@@ -233,6 +235,12 @@ Option SettingsIndex::get_option(const std::string &opt_key, const wxString &lab
     return create_option(opt_key, label, type, gc);
 }
 
+GroupAndCategory SettingsIndex::get_group_and_category(const std::string &opt_key, Preset::Type type) const
+{
+    auto it = m_groups_and_categories.find(get_key(opt_key, type));
+    return it == m_groups_and_categories.end() ? GroupAndCategory{} : it->second;
+}
+
 void SettingsIndex::add_key(const std::string &opt_key, Preset::Type type, const wxString &group, const wxString &category, const wxString &icon)
 {
     // Update fields in place so a page rebuild (get_option after set_path) doesn't drop the
@@ -241,6 +249,18 @@ void SettingsIndex::add_key(const std::string &opt_key, Preset::Type type, const
     gc.group    = group;
     gc.category = category;
     gc.icon     = icon;
+}
+
+void SettingsIndex::remove_indexed_keys(const std::string &opt_key, Preset::Type type, size_t first)
+{
+    const std::string prefix = get_key(opt_key + "#", type);
+    for (auto it = m_groups_and_categories.lower_bound(prefix);
+         it != m_groups_and_categories.end() && it->first.compare(0, prefix.size(), prefix) == 0;) {
+        if (std::strtoul(it->first.c_str() + prefix.size(), nullptr, 10) >= first)
+            it = m_groups_and_categories.erase(it);
+        else
+            ++it;
+    }
 }
 
 void SettingsIndex::set_path(const std::string &opt_key, Preset::Type type, const std::string &path)

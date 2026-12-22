@@ -8,6 +8,7 @@
 
 #include "libslic3r/PrintConfig.hpp"
 #include <string>
+#include <utility>
 #include <vector>
 #include <optional>
 #include <wx/string.h>
@@ -29,6 +30,10 @@ namespace Slic3r
     // Previous definitions
    class MachineObject;
    class DevNozzleRack;
+using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
+
+// Position id of a rack hotend: this base plus its rack address (GetNozzlePosId(), GetNozzleByPosId()).
+constexpr int RACK_NOZZLE_POS_BASE = 0x10;
 
    struct DevNozzle
    {
@@ -50,8 +55,26 @@ namespace Slic3r
        static std::string          ToNozzleFlowString(const NozzleFlowType& type);// untranslated "Standard"/"High Flow"/"TPU High Flow"/"E3D High Flow" ("" for none) — the raw literal serialized into the get_auto_nozzle_mapping payload
        static wxString             GetNozzleTypeStr(NozzleType type);
 
+       // Orca: what kind of tool sits in this position, from the first letter of the reported type
+       // ("H..." hotend, "C..." cutter, "CE.." pen), as Bambu Studio classifies it.
+       enum class ToolKind : int
+       {
+           Unknown = -1,
+           Hotend  = 0,
+           Cutter  = 1,
+           Pen     = 2,
+       };
+
    public:
-       bool     IsEmpty() const { return m_nozzle_id < 0; }
+       // Present when the printer reports the hotend and its "exist" bit is set, as in Bambu Studio.
+       bool     IsExist() const { return m_is_exist && m_nozzle_id > -1; }
+       bool     IsEmpty() const { return !IsExist(); }
+
+       // Orca: a tool the holder still reports as connected (nozzle.hc bit) but whose exist bit is
+       // clear has been detached by hand.
+       bool     IsToolLostInHolder() const { return m_hc_state && !m_is_exist && m_nozzle_id > -1; }
+       ToolKind GetToolKind() const { return m_tool_kind; }
+       bool     IsHotend() const { return m_tool_kind == ToolKind::Hotend; }
 
        void     SetRack(const std::weak_ptr<DevNozzleRack>& rack) { m_nozzle_rack = rack; }
 
@@ -91,6 +114,21 @@ namespace Slic3r
        bool IsUnknown() const;
 
        void SetOnRack(bool on_rack) { m_on_rack = on_rack; }
+
+       // direct-connected rack (ZMULTI_A / H3C) fields, ported from Bambu Studio
+       enum class NozzleTempStatus : int { Idle = 0, Heating = 1, Keeping = 2, Cooling = 3 };
+       // The address the printer reports for this hotend ("addr_id"), which is its dock number minus one, also while
+       // the hotend is on the toolhead.
+       std::optional<int> GetAddrId() const { return m_addr_id; }
+       bool IsToolConnected() const { return m_hc_state; }
+       int  GetCurrentTemp() const { return m_current_temp; }
+       int  GetTargetTemp() const { return m_target_temp; }
+       std::optional<NozzleTempStatus> GetRackNozzleTempStatus() const { return m_temp_status; }
+       bool HasFilamentAtNozzleInlet() const { return m_has_filament_in_nozzle; }
+       std::optional<DevAmsSlotId> GetSlotNowId() const { return m_slot_now; }
+       std::vector<int> GetBindAms() const { return m_bind_ams; }
+       bool IsInBindAms(int ams_id) const { for (int id : m_bind_ams) { if (id == ams_id) return true; } return false; }
+       int  GetSwitchCount() const { return m_nozzle_switch_count; }
        void SetStatus(int stat) { m_stat = stat; }
 
    private:
@@ -98,6 +136,8 @@ namespace Slic3r
 
    private:
        bool m_on_rack = false;
+       bool m_is_exist = true; // the hotend's bit in the "exist" mask; true when the printer sends no mask
+       ToolKind m_tool_kind = ToolKind::Hotend;
 
        int   m_stat = 0;
        float m_wear = 0.0f;
@@ -107,6 +147,16 @@ namespace Slic3r
 
        std::weak_ptr<DevNozzleRack> m_nozzle_rack; // weak pointer to the nozzle rack
        int m_nozzle_print_time{0};
+
+       std::optional<int> m_addr_id;            // rack address 0..8 (H3C), also set on the mounted nozzle
+       bool m_hc_state = true;                  // "hc" bit per addr: tool connected
+       int  m_current_temp = -1;                // "temp" bits 0-15
+       int  m_target_temp  = -1;                // "temp" bits 16-31
+       std::optional<NozzleTempStatus> m_temp_status; // "stat" bits 3-4 (direct-connected rack only)
+       bool m_has_filament_in_nozzle = false;   // "stat" bit 5 or bits 6-8
+       std::optional<DevAmsSlotId> m_slot_now;  // "snow": low byte slot, high byte ams id, 0xff = none
+       std::vector<int> m_bind_ams;             // "bind_ams"
+       int  m_nozzle_switch_count = -1;         // "c_t"
    };
 
    class DevNozzleSystem
@@ -155,6 +205,12 @@ namespace Slic3r
        bool  HasUnknownNozzles() const;   // any extruder or rack nozzle of unknown state
 
        /* reading */
+        // lookups for the direct-connected rack (H3C)
+        std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
+        std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
+        std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
+        std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
+
        int GetReadingIdx() const { return m_reading_idx; }
        int GetReadingCount() const { return m_reading_count; }
 

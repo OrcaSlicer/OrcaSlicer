@@ -65,6 +65,23 @@ TEST_CASE("expand_mixed_filaments replaces mixed slots with their components", "
     }
 }
 
+TEST_CASE("expand_mixed_filament_ids replaces 1-based mixed filaments with their components", "[FilamentMixer]")
+{
+    // Filament 4 is a mix of filaments 2 and 3.
+    DynamicPrintConfig cfg;
+    cfg.set_key_value("filament_is_mixed", new ConfigOptionBools({false, false, false, true}));
+    cfg.set_key_value("filament_mixed_components", new ConfigOptionStrings({"", "", "", "2,3"}));
+
+    REQUIRE(expand_mixed_filament_ids({4}, cfg) == std::vector<int>{2, 3});
+
+    SECTION("Physical filaments pass through, ids below 1 are dropped, result is sorted and deduplicated") {
+        REQUIRE(expand_mixed_filament_ids({4, 0, 3, 1}, cfg) == std::vector<int>{1, 2, 3});
+    }
+    SECTION("A config without mixed filaments leaves the ids as they are") {
+        REQUIRE(expand_mixed_filament_ids({4, 1}, DynamicPrintConfig()) == std::vector<int>{1, 4});
+    }
+}
+
 TEST_CASE("belt purge tower island count ignores virtual mixed slots", "[FilamentMixer][belt]")
 {
     // Regression for the "extra purge tower" on a belt printer with a mixed
@@ -149,6 +166,25 @@ TEST_CASE("check_mixed_filament_type_consistency flags mismatched component type
 
     auto bad = check_mixed_filament_type_consistency(is_mixed, comp_strs, {"PLA", "PETG"});
     REQUIRE(bad == std::vector<size_t>{2});
+}
+
+TEST_CASE("check_mixed_filament_diameter_consistency flags components given different nozzle sizes", "[FilamentMixer]")
+{
+    const std::vector<unsigned char> is_mixed  = {0, 0, 1};
+    const std::vector<std::string>   comp_strs = {"", "", "1,2"};
+
+    SECTION("Components that share a size") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"0.6", "0.6", ""}).empty());
+    }
+    SECTION("Components of different sizes") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"0.6", "0.4", ""}) == std::vector<size_t>{2});
+    }
+    SECTION("An unsized component beside a sized one") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"0.6", "", ""}) == std::vector<size_t>{2});
+    }
+    SECTION("No component sized") {
+        CHECK(check_mixed_filament_diameter_consistency(is_mixed, comp_strs, {"", "", ""}).empty());
+    }
 }
 
 TEST_CASE("a support-flagged component reads as its own filament type for the consistency check", "[FilamentMixer]")

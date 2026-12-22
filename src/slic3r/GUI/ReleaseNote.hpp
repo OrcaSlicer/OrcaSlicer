@@ -41,7 +41,7 @@
 #include "DeviceManager.hpp"
 #include "Widgets/Label.hpp"
 #include "Widgets/Button.hpp"
-#include "Widgets/CheckBox.hpp"
+#include "Widgets/LabeledCheckBox.hpp"
 #include "Widgets/ComboBox.hpp"
 #include "Widgets/ScrolledWindow.hpp"
 #include "Widgets/HyperLink.hpp"
@@ -102,10 +102,16 @@ public:
     void RunScript(std::string script);
     void on_dpi_changed(const wxRect& suggested_rect) override;
     void update_version_info(wxString release_note, wxString version);
+    void set_channel_label(const wxString& label);
+    void set_release_url(const wxString& url);
+    void set_install_in_app(bool in_app);
+    void set_downgrade(bool downgrade);
+    void set_same_version(bool same_version);
     std::vector<std::string> splitWithStl(std::string str, std::string pattern);
 
     wxStaticBitmap*   m_brand{nullptr};
     Label *           m_text_up_info{nullptr};
+    Label *           m_text_channel{nullptr};
     wxWebView*        m_vebview_release_note{nullptr};
     wxSimplebook*     m_simplebook_release_note{nullptr};
     wxScrolledWindow* m_scrollwindows_release_note{nullptr};
@@ -113,11 +119,17 @@ public:
     Label *           m_staticText_release_note{nullptr};
     wxStaticBitmap*   m_bitmap_open_in_browser;
     Button*           m_button_skip_version;
-    CheckBox*         m_cb_stable_only;
     Button*           m_button_download;
+    // Set by set_install_in_app(): the info line and the button must agree on it.
+    bool              m_install_in_app{false};
+    // Set by set_downgrade(): the info line says the version is older than this one.
+    bool              m_downgrade{false};
+    // Set by set_same_version(): the info line says the version is the one already running.
+    bool              m_same_version{false};
     Button*           m_button_cancel;
     std::string       url_line;
     std::string       html_source;
+    wxString          m_release_url;
 };
 
 class SecondaryCheckDialog : public DPIFrame
@@ -166,7 +178,7 @@ public:
     Button* m_button_cancel { nullptr };
     Button* m_button_fn { nullptr };
     Button* m_button_resume { nullptr };
-    wxCheckBox* m_show_again_checkbox;
+    LabeledCheckBox* m_show_again_checkbox;
     VisibleButtons m_button_style; // ORCA VisibleButtons instead ButtonStyle 
     bool not_show_again = false;
     std::string show_again_config_text = "";
@@ -291,7 +303,7 @@ protected:
     Button* m_button_ok;
     Button* m_button_cancel;
     Button* m_button_update_nozzle;
-    wxCheckBox* m_show_again_checkbox;
+    LabeledCheckBox* m_show_again_checkbox;
     bool not_show_again = false;
     std::string show_again_config_text = "";
 };
@@ -364,7 +376,9 @@ public:
     void on_send_retry();
     void update_test_msg_event(wxCommandEvent &evt);
     void post_update_test_msg(std::weak_ptr<InputIpAddressDialog> w, wxString text, bool beconnect);
-    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name);
+    void workerThreadFunc(std::string str_ip, std::string str_access_code, std::string sn, std::string model_id, std::string name, std::string ca_file);
+    bool is_bbl_agent() const;
+    void init_cafile_input();
     void OnTimer(wxTimerEvent& event);
     void on_text(wxCommandEvent& evt);
     void on_dpi_changed(const wxRect& suggested_rect) override;

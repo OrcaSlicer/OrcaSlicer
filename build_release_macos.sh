@@ -47,25 +47,45 @@ while getopts ":dpa:snt:xbc:i:j:Tuh" opt; do
     u )
         export BUILD_TARGET="universal"
         ;;
-    h ) echo "Usage: ./build_release_macos.sh [-d]"
+    h ) echo "Usage: ./build_release_macos.sh [-d] [-- CMAKE_ARGS...]"
         echo "   -d: Build deps only"
         echo "   -a: Set ARCHITECTURE (arm64 or x86_64 or universal)"
         echo "   -s: Build slicer only"
         echo "   -u: Build universal app only (requires existing arm64 and x86_64 app bundles)"
         echo "   -n: Nightly build"
         echo "   -t: Specify minimum version of the target platform, default is 12.0"
-        echo "   -x: Use Ninja Multi-Config CMake generator, default is Xcode"
+        echo "   -x: Use Ninja Multi-Config CMake generator, default is Xcode (requires ninja; install with 'brew install ninja')"
         echo "   -b: Build without reconfiguring CMake"
         echo "   -c: Set CMake build configuration, default is Release"
         echo "   -i: Add a prefix to ignore during CMake dependency discovery (repeatable), defaults to /opt/local:/usr/local:/opt/homebrew"
         echo "   -j: Set the number of parallel build jobs (CMAKE_BUILD_PARALLEL_LEVEL)"
         echo "   -T: Build and run tests (set ORCA_TESTS_BUILD_ONLY=1 to build without running)"
+        echo "   -- CMAKE_ARGS...: pass everything after '--' to the cmake configure step of the deps (-d) and slicer (-s) builds,"
+        echo "       e.g. -DDESTDIR=<dir> for the deps, -DCMAKE_PREFIX_PATH=<dir>/usr/local -DSLIC3R_PCH=OFF for the slicer, --fresh."
+        echo "       They come last on the cmake command line. Use absolute paths: cmake runs in the build directory."
         exit 0
         ;;
+    : )
+        echo "Option -${OPTARG} requires an argument, aborting."
+        exit 1
+        ;;
     * )
+        echo "Unknown option -${OPTARG}, aborting. CMake arguments must follow '--'."
+        exit 1
         ;;
   esac
 done
+
+# getopts stops at '--'; whatever follows is handed to cmake unchanged.
+if [[ ${OPTIND} -le $# ]] ; then
+    separator_index=$((OPTIND-1))
+    if [[ "${!separator_index}" != "--" ]] ; then
+        echo "Unexpected argument '${!OPTIND}': cmake arguments must follow '--', aborting."
+        exit 1
+    fi
+fi
+shift $((OPTIND-1))
+EXTRA_CMAKE_ARGS=("$@")
 
 # Set defaults
 
@@ -102,6 +122,12 @@ if [ -z "$CMAKE_IGNORE_PREFIX_PATH" ]; then
   export CMAKE_IGNORE_PREFIX_PATH="/opt/local:/usr/local:/opt/homebrew"
 fi
 
+if [[ "$SLICER_CMAKE_GENERATOR" == Ninja* || "$DEPS_CMAKE_GENERATOR" == Ninja* ]] && ! command -v ninja >/dev/null 2>&1; then
+  echo "Error: Ninja is required when using the -x generator option."
+  echo "Install it with Homebrew: brew install ninja"
+  exit 1
+fi
+
 CMAKE_VERSION=$(cmake --version | head -1 | sed 's/[^0-9]*\([0-9]*\).*/\1/')
 if [ "$CMAKE_VERSION" -ge 4 ] 2>/dev/null; then
   export CMAKE_POLICY_VERSION_MINIMUM=3.10
@@ -110,6 +136,76 @@ if [ "$CMAKE_VERSION" -ge 4 ] 2>/dev/null; then
 else
   export CMAKE_POLICY_COMPAT=""
 fi
+
+# Compiler cache, as in build_linux.sh. The program comes from CMAKE_CCACHE, else from a
+# launcher already set in the environment (the CI build sets ccache there), else sccache or
+# ccache from PATH; one program serves both languages. Each run applies its own choice to the
+# build directories, replacing a launcher an earlier run or a hand-run configure recorded.
+CMAKE_CCACHE_ARGS=()
+CCACHE_VAR=""
+for var in CMAKE_CCACHE CMAKE_CXX_COMPILER_LAUNCHER CMAKE_C_COMPILER_LAUNCHER; do
+    if [ -n "${!var:-}" ]; then
+        CCACHE_VAR=$var
+        break
+    fi
+done
+if [ -n "$CCACHE_VAR" ]; then
+    CCACHE_PROGRAM=${!CCACHE_VAR}
+    echo "Checking ${CCACHE_VAR} environment variable for compiler cache program..."
+    CMAKE_CCACHE=$(command -v "${CCACHE_PROGRAM}") || {
+        echo "${CCACHE_VAR} environment variable is set to '${CCACHE_PROGRAM}' but it was not found in PATH."
+        CMAKE_CCACHE=""
+    }
+elif command -v sccache >/dev/null 2>&1 ; then
+    CMAKE_CCACHE=$(command -v sccache)
+elif command -v ccache >/dev/null 2>&1 ; then
+    CMAKE_CCACHE=$(command -v ccache)
+fi
+if [ -n "${CMAKE_CCACHE}" ] ; then
+    echo "${CMAKE_CCACHE} found, enabling compiler caching..."
+    CMAKE_CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER="${CMAKE_CCACHE}" -DCMAKE_CXX_COMPILER_LAUNCHER="${CMAKE_CCACHE}")
+    # The same ccache settings as the CI build. Without this sloppiness ccache refuses every
+    # compile that uses the precompiled header, which is most of OrcaSlicer, and skips headers
+    # a checkout has just written. It is added to the sloppiness already configured, and
+    # CCACHE_SLOPPINESS or CCACHE_(NO)DEPEND set in the environment win.
+    if [[ "$(basename "${CMAKE_CCACHE}")" == ccache ]] ; then
+        if [[ -z "${CCACHE_SLOPPINESS+x}" ]] ; then
+            CCACHE_SLOPPINESS=$("${CMAKE_CCACHE}" --get-config sloppiness 2>/dev/null || true)
+            export CCACHE_SLOPPINESS="${CCACHE_SLOPPINESS:+${CCACHE_SLOPPINESS},}pch_defines,time_macros,include_file_mtime,include_file_ctime"
+        fi
+        # Hash the includes the compiler reports instead of preprocessing every miss.
+        if [[ -z "${CCACHE_DEPEND+x}${CCACHE_NODEPEND+x}" ]] ; then
+            export CCACHE_DEPEND=1
+        fi
+    fi
+else
+    echo "Note: ccache or sccache are not found. Install either of them for faster rebuilds."
+    # Clear a launcher recorded by an earlier configure. The entries must be set empty rather
+    # than removed: CMake fills a missing launcher entry from the environment.
+    CMAKE_CCACHE_ARGS=(-DCMAKE_C_COMPILER_LAUNCHER:STRING= -DCMAKE_CXX_COMPILER_LAUNCHER:STRING=)
+fi
+
+# What this macOS build is signed and identified by: the EdDSA public key its update
+# feed is verified against, the update signing key and the build id. version.inc lets
+# each environment variable override the cache, so a reconfigured tree follows a
+# rotated pin instead of keeping the old one. A release build refuses to configure
+# without the pins its platform needs.
+UPDATER_SIGNING_ARGS=()
+if [ -n "${ORCA_SPARKLE_PUBLIC_KEY:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_SPARKLE_PUBLIC_KEY=${ORCA_SPARKLE_PUBLIC_KEY}")
+fi
+if [ -n "${ORCA_UPDATER_SIG_KEY:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_UPDATER_SIG_KEY=${ORCA_UPDATER_SIG_KEY}")
+fi
+if [ -n "${ORCA_BUILD_TIMESTAMP:-}" ] ; then
+    UPDATER_SIGNING_ARGS+=("-DORCA_BUILD_TIMESTAMP=${ORCA_BUILD_TIMESTAMP}")
+fi
+# A release build refuses to configure without the pin this platform needs; the
+# release workflow sets this, a developer build leaves it unset. Only ON or 1
+# means release: ORCA_RELEASE_BUILD=OFF must stay a developer build.
+case "${ORCA_RELEASE_BUILD:-}" in
+    ON|on|On|1) UPDATER_SIGNING_ARGS+=("-DORCA_RELEASE_BUILD=ON") ;;
+esac
 
 echo "Build params:"
 echo " - ARCH: $ARCH"
@@ -162,7 +258,9 @@ function build_deps() {
                         -DCMAKE_OSX_ARCHITECTURES:STRING="${_ARCH}" \
                         -DCMAKE_OSX_DEPLOYMENT_TARGET="${OSX_DEPLOYMENT_TARGET}" \
                         -DCMAKE_IGNORE_PREFIX_PATH="${CMAKE_IGNORE_PREFIX_PATH}" \
-                        ${CMAKE_POLICY_COMPAT}
+                        "${CMAKE_CCACHE_ARGS[@]}" \
+                        ${CMAKE_POLICY_COMPAT} \
+                        "${EXTRA_CMAKE_ARGS[@]}"
                 fi
                 cmake --build . --config "$BUILD_CONFIG" --target deps
             )
@@ -255,16 +353,22 @@ function build_slicer() {
             mkdir -p "$PROJECT_BUILD_DIR"
             cd "$PROJECT_BUILD_DIR"
             if [ "1." != "$BUILD_ONLY". ]; then
+                # The signing pins are in UPDATER_SIGNING_ARGS, and this subshell runs with
+                # xtrace on: a local run would print every pin on the command line.
+                set +x
                 cmake "${PROJECT_DIR}" \
                     -G "${SLICER_CMAKE_GENERATOR}" \
                     -DORCA_TOOLS=ON \
-                    ${ORCA_UPDATER_SIG_KEY:+-DORCA_UPDATER_SIG_KEY="$ORCA_UPDATER_SIG_KEY"} \
+                    "${UPDATER_SIGNING_ARGS[@]}" \
                     ${BUILD_TESTS:+-DBUILD_TESTS=ON} \
                     -DCMAKE_BUILD_TYPE="$BUILD_CONFIG" \
                     -DCMAKE_OSX_ARCHITECTURES="${_ARCH}" \
                     -DCMAKE_OSX_DEPLOYMENT_TARGET="${OSX_DEPLOYMENT_TARGET}" \
                     -DCMAKE_IGNORE_PREFIX_PATH="${CMAKE_IGNORE_PREFIX_PATH}" \
-                    ${CMAKE_POLICY_COMPAT}
+                    "${CMAKE_CCACHE_ARGS[@]}" \
+                    ${CMAKE_POLICY_COMPAT} \
+                    "${EXTRA_CMAKE_ARGS[@]}"
+                set -x
             fi
             cmake --build . --config "$BUILD_CONFIG" --target "$SLICER_BUILD_TARGET"
         )
@@ -299,6 +403,22 @@ function build_slicer() {
             find ./OrcaSlicer.app/ -name '.DS_Store' -delete
 
             verify_python_runtime ./OrcaSlicer.app
+
+            # Sparkle is loaded by the executable at launch, so the framework has to be
+            # in Contents/Frameworks, where the rpath in src/slic3r/CMakeLists.txt points.
+            # ditto, not cp or cmake -E copy_directory: the framework is a versioned
+            # bundle whose Versions/Current entries are symlinks, and resolving them
+            # invalidates its signature.
+            SPARKLE_FRAMEWORK="$DEPS/usr/local/Library/Frameworks/Sparkle.framework"
+            if [ ! -d "$SPARKLE_FRAMEWORK" ]; then
+                echo "Error: Sparkle.framework not found at $SPARKLE_FRAMEWORK." >&2
+                echo "The bundle would ship without a macOS update checker; build the deps first." >&2
+                exit 1
+            fi
+            echo "Copying Sparkle.framework..."
+            rm -rf ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
+            mkdir -p ./OrcaSlicer.app/Contents/Frameworks
+            ditto "$SPARKLE_FRAMEWORK" ./OrcaSlicer.app/Contents/Frameworks/Sparkle.framework
             
             # Copy OrcaSlicer_profile_validator.app if it exists
             if [ -f "../src$BUILD_DIR_CONFIG_SUBDIR/OrcaSlicer_profile_validator.app/Contents/MacOS/OrcaSlicer_profile_validator" ]; then
@@ -330,7 +450,9 @@ function lipo_dir() {
     local universal_dir="$1"
     local x86_64_dir="$2"
 
-    # Find all Mach-O files in the universal (arm64-based) copy and lipo them
+    # Find all Mach-O files in the universal (arm64-based) copy and lipo them.
+    # Sparkle's framework is already universal and identical in both copies, so
+    # lipo would refuse it ("same architectures") and abort the build.
     while IFS= read -r -d '' f; do
         local rel="${f#"$universal_dir"/}"
         local x86="$x86_64_dir/$rel"
@@ -341,7 +463,7 @@ function lipo_dir() {
         else
             echo "  warning: no x86_64 counterpart for $rel, keeping arm64 only"
         fi
-    done < <(find "$universal_dir" -type f -print0 | while IFS= read -r -d '' candidate; do
+    done < <(find "$universal_dir" -type f -not -path "*/Contents/Frameworks/Sparkle.framework/*" -print0 | while IFS= read -r -d '' candidate; do
         if file "$candidate" | grep -q "Mach-O"; then
             printf '%s\0' "$candidate"
         fi

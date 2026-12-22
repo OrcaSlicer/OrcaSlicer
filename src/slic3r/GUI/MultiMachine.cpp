@@ -63,7 +63,7 @@ void DeviceItem::sync_state()
             state_printable = 4;
         }
 
-        state_enable_ams = obj_->ams_exist_bits;
+        state_enable_ams = obj_->ams_exist_bits != 0 ? 1 : 0; // 0-no ams 1-enabled ams (ams_exist_bits is 64-bit)
 
 
         //device
@@ -144,7 +144,7 @@ wxString DeviceItem::get_state_device()
     str_state_device.push_back(_L("Printing Failed"));
     str_state_device.push_back(_L("Printing"));
     str_state_device.push_back(_L("Printing Pause"));
-    str_state_device.push_back(_L("Prepare"));
+    str_state_device.push_back(_L_CONTEXT("Prepare", "Device status"));
     str_state_device.push_back(_L("Slicing"));
     str_state_device.push_back(_L("Syncing"));
 

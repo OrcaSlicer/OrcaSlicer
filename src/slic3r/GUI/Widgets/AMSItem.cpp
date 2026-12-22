@@ -11,6 +11,7 @@
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <wx/anybutton.h>
 #include <wx/colour.h>
@@ -38,6 +39,8 @@
 #include <cstddef>
 #include <wx/simplebook.h>
 #include <wx/dcgraph.h>
+#include <wx/graphics.h>
+#include <memory>
 
 #include <boost/log/trivial.hpp>
 #include <wx/timer.h>
@@ -76,6 +79,16 @@ namespace Slic3r { namespace GUI {
 //#define AMS_SINGLE_CAN_SIZE wxSize(FromDIP(78), 144)
 #define AMS_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(174))
 #define AMS_SINGLE_CAN_SIZE wxSize(FromDIP(78), FromDIP(174))
+#define AMS_RACK_CANS_WINDOW_SIZE wxSize(FromDIP(264), FromDIP(264))
+
+// Rack AMS (ZMULTI) slot rows, top to bottom. Follows Bambu Studio's AMS_PREVIEW_SLOT_GRID
+// ({1,3,5,7} over {0,2,4,6,8} for 9 slots) and generalises it to the reported slot count.
+static std::vector<std::vector<int>> rack_ams_slot_rows(size_t slot_count)
+{
+    std::vector<int> top, bottom;
+    for (int i = 0; i < (int)slot_count; ++i) { (i % 2 ? top : bottom).push_back(i); }
+    return { top, bottom };
+}
 bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, bool humidity_flag)
 {
     if (!ams) return false;
@@ -124,15 +137,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
                     info.material_state = AMSCanType::AMS_CAN_TYPE_THIRDBRAND;
                 }
 
-                if (!DevFilaSystem::IsBBL_Filament(it->second->tag_uid) || !remain_flag) {
-                    info.material_remain = 100;
-                } else {
-                    if(it->second->remain < 0 || it->second->remain > 100) {
-                        info.material_remain = 100;/*ignore the invalid data*/
-                    } else {
-                        info.material_remain = it->second->remain;
-                    }
-                }
+                info.material_remain = remain_flag && it->second->is_remain_known() ? it->second->remain : 100;
 
 
             } else {
@@ -157,6 +162,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
             info.can_id         = std::to_string(i);
             info.material_state = AMSCanType::AMS_CAN_TYPE_EMPTY;
         }
+        info.can_refresh = !obj->get_agent() || obj->get_agent()->supports_ams_slot_refresh();
         cans.push_back(info);
     }
     return true;
@@ -233,6 +239,12 @@ int AMSinfo::get_humidity_display_idx() const
         if (ams_humidity > 0 && ams_humidity < 6)
         {
             return ams_humidity;
+        }
+
+        // A printer with no humidity reading sends -1, which draws no badge
+        if (ams_humidity < 0)
+        {
+            return -1;
         }
     }
     else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS)
@@ -425,7 +437,7 @@ void AMSrefresh::on_timer(wxTimerEvent &event)
 
 void AMSrefresh::PlayLoading()
 {
-    if (m_play_loading || m_disable_mode)  return;
+    if (m_play_loading || !m_info.can_refresh)  return;
 
     m_play_loading = true;
     m_playing_timer->Start(AMS_REFRESH_PLAY_LOADING_TIMER);
@@ -434,7 +446,7 @@ void AMSrefresh::PlayLoading()
 
 void AMSrefresh::StopLoading()
 {
-    if (!m_play_loading || m_disable_mode) return;
+    if (!m_play_loading) return;
 
     m_playing_timer->Stop();
     m_play_loading = false;
@@ -461,7 +473,7 @@ void AMSrefresh::post_event(wxCommandEvent &&event)
 {
     if (m_play_loading) { return;}
 
-    if (m_disable_mode)
+    if (!m_info.can_refresh)
         return;
     event.SetString(m_info.can_id);
     event.SetInt(atoi(m_ams_id.c_str()));
@@ -475,12 +487,12 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
     wxSize    size = GetSize();
     wxPaintDC dc(this);
 
-    auto colour = StateColor::darkModeColorFor(AMS_CONTROL_GRAY700);
+    auto colour = StateColor::darkModeColorFor(wxColour("#363636")); // ORCA
     if (!wxWindow::IsEnabled()) { colour = StateColor::darkModeColorFor(AMS_CONTROL_GRAY500); }
 
     auto pot = wxPoint((size.x - m_bitmap_selected.GetBmpSize().x) / 2, (size.y - m_bitmap_selected.GetBmpSize().y) / 2);
 
-    if (!m_disable_mode) {
+    if (m_info.can_refresh) {
         if (!m_play_loading) {
             dc.DrawBitmap(m_selected ? m_bitmap_selected.bmp() : m_bitmap_normal.bmp(), pot);
         }
@@ -994,9 +1006,6 @@ void AMSLib::create(wxWindow *parent, wxWindowID id, const wxPoint &pos, const w
     m_bitmap_editable_light = ScalableBitmap(this, "ams_editable_light", 14);
     m_bitmap_readonly       = ScalableBitmap(this, "ams_readonly", 14);
     m_bitmap_readonly_light = ScalableBitmap(this, "ams_readonly_light", 14);
-    m_bitmap_transparent    = ScalableBitmap(this, "transparent_ams_lib", 76);
-    m_bitmap_transparent_def    = ScalableBitmap(this, "transparent_ams_lib", 76);
-    m_bitmap_transparent_lite = ScalableBitmap(this, "transparent_ams_lib", 56);
 
     m_bitmap_extra_tray_left    = ScalableBitmap(this, "extra_ams_tray_left", 72);
     m_bitmap_extra_tray_right    = ScalableBitmap(this, "extra_ams_tray_right", 72);
@@ -1080,7 +1089,7 @@ void AMSLib::render(wxDC &dc)
 #ifdef __WXMSW__
     wxSize     size = GetSize();
     wxMemoryDC memdc;
-    wxBitmap   bmp(size.x, size.y);
+    wxBitmap   bmp(size.x, size.y, 24);
     memdc.SelectObject(bmp);
     memdc.Blit({0, 0}, size, &dc, {0, 0});
 
@@ -1391,15 +1400,9 @@ void AMSLib::render_lite_lib(wxDC& dc)
         temp_bitmap_brand = m_bitmap_readonly;
     }
 
-    if (tmp_lib_colour.Alpha() == 0) {
+    if (tmp_lib_colour.Alpha() == 0 && m_info.material_cols.size() <= 1) {
         temp_bitmap_third = m_bitmap_editable;
         temp_bitmap_brand = m_bitmap_readonly;
-
-        if (m_ams_model == AMSModel::EXT_AMS) {
-            dc.DrawBitmap(m_bitmap_transparent_lite.bmp(), FromDIP(8), (size.y - libsize.y) / 2 + FromDIP(8));
-        } else {
-            dc.DrawBitmap(m_bitmap_transparent_lite.bmp(), FromDIP(10), (size.y - libsize.y) / 2 + FromDIP(8));
-        }
     }
 
     // View-only mode forces the read-only (eye) icon even for third-party spools.
@@ -1409,25 +1412,24 @@ void AMSLib::render_lite_lib(wxDC& dc)
 
     dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
     if (m_info.material_cols.size() > 1) {
-        int left = FromDIP(10);
-        int gwidth = std::round(libsize.x / (m_info.material_cols.size() - 1));
-        //gradient
+        wxRect color_rect(FromDIP(10), FromDIP(10), libsize.x - FromDIP(18), libsize.y - FromDIP(18));
         if (m_info.ctype == 0) {
-            for (int i = 0; i < m_info.material_cols.size() - 1; i++) {
-                auto rect = wxRect(left, FromDIP(10), libsize.x - FromDIP(18), libsize.y - FromDIP(18));
-                fill_gradient_rect_east(dc, rect, m_info.material_cols[i], m_info.material_cols[i + 1]);
-                left += gwidth;
-            }
+            draw_rounded_filament_swatch(dc, color_rect, m_info.material_cols, true, 0);
         }
         else {
             int cols_size = m_info.material_cols.size();
             for (int i = 0; i < cols_size; i++) {
                 dc.SetBrush(wxBrush(m_info.material_cols[i]));
-                float x = FromDIP(10) + ((float)libsize.x - FromDIP(18)) * i / cols_size;
-                dc.DrawRoundedRectangle(x, FromDIP(10), ((float)libsize.x - FromDIP(17)) / cols_size, libsize.y - FromDIP(20), 0);
+                int x = color_rect.x + color_rect.width * i / cols_size;
+                int next_x = color_rect.x + color_rect.width * (i + 1) / cols_size;
+                dc.DrawRectangle(x, color_rect.y, next_x - x, color_rect.height);
             }
             dc.SetBrush(wxBrush(tmp_lib_colour));
         }
+    }
+    else if (m_info.material_colour.Alpha() < 255) {
+        const wxRect color_rect(FromDIP(10), FromDIP(10), libsize.x - FromDIP(18), libsize.y - FromDIP(18));
+        draw_rounded_filament_swatch(dc, color_rect, {m_info.material_colour}, false, 0);
     }
     else  {
         dc.SetBrush(wxBrush(tmp_lib_colour));
@@ -1516,15 +1518,30 @@ void AMSLib::render_generic_lib(wxDC &dc)
     int top = height - curr_height;
 
     if (m_ams_model == EXT_AMS){
-        dc.DrawRoundedRectangle(FromDIP(1), FromDIP(1), size.x - FromDIP(2), size.y - FromDIP(1), m_radius - 1);
-        if (alpha == 0) {
-            dc.DrawBitmap(m_bitmap_transparent_def.bmp(), FromDIP(2), FromDIP(2));
-        }
-        else if (alpha != 255 && alpha != 254) {
-            if (transparent_changed) {
-                transparent_changed = false;
+        wxRect color_rect(FromDIP(1), FromDIP(1), size.x - FromDIP(2), size.y - FromDIP(1));
+        const bool multi_color = (m_info.ctype == 0 || m_info.ctype == 1) && m_info.material_cols.size() > 1;
+        if (multi_color) {
+            if (m_info.ctype == 0) {
+                draw_rounded_filament_swatch(dc, color_rect, m_info.material_cols, true, m_radius - 1);
             }
-            dc.DrawBitmap(m_bitmap_transparent.bmp(), FromDIP(2), FromDIP(2));
+            else {
+                int cols_size = static_cast<int>(m_info.material_cols.size());
+                for (int i = 0; i < cols_size; i++) {
+                    dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
+                    dc.SetBrush(wxBrush(m_info.material_cols[i]));
+                    int x      = color_rect.x + color_rect.width * i / cols_size;
+                    int next_x = color_rect.x + color_rect.width * (i + 1) / cols_size;
+                    dc.DrawRectangle(x, color_rect.y, next_x - x, color_rect.height);
+                }
+            }
+            dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
+            dc.SetBrush(wxBrush(tmp_lib_colour));
+        }
+        else if (alpha < 255) {
+            draw_rounded_filament_swatch(dc, color_rect, {m_info.material_colour}, false, m_radius - 1);
+        }
+        else {
+            dc.DrawRoundedRectangle(color_rect.x, color_rect.y, color_rect.width, color_rect.height, m_radius - 1);
         }
 
         if (!m_disable_mode) {
@@ -1577,49 +1594,18 @@ void AMSLib::render_generic_lib(wxDC &dc)
 
     if (curr_height >= FromDIP(1)) {
 
-        //transparent
-        if (alpha == 0) {
-            dc.DrawBitmap(m_bitmap_transparent_def.bmp(), FromDIP(2), FromDIP(2));
-        }
-        else if (alpha != 255 && alpha != 254) {
-            if (transparent_changed) {
-                std::string rgb = (tmp_lib_colour.GetAsString(wxC2S_HTML_SYNTAX)).ToStdString();
-                if (rgb.size() == 9) {
-                    //delete alpha value
-                    rgb = rgb.substr(0, rgb.size() - 2);
-                }
-                float alpha_f = 0.7 * tmp_lib_colour.Alpha() / 255.0;
-                std::vector<std::string> replace;
-                replace.push_back(rgb);
-                std::string fill_replace = "fill-opacity=\"" + std::to_string(alpha_f);
-                replace.push_back(fill_replace);
-                m_bitmap_transparent = ScalableBitmap(this, "transparent_ams_lib", 76, false, false, true, replace);
-                transparent_changed = false;
-
-            }
-            dc.DrawBitmap(m_bitmap_transparent.bmp(), FromDIP(2), FromDIP(2));
-        }
         //gradient
         if (m_info.material_cols.size() > 1) {
-            auto left = FromDIP(2);
-            float total_width = size.x - FromDIP(4);
-            int gwidth = std::round(total_width / (m_info.material_cols.size() - 1));
             //gradient
             if (m_info.ctype == 0) {
-                for (int i = 0; i < m_info.material_cols.size() - 1; i++) {
-
-                    if ((left + gwidth) > (size.x)) {
-                        gwidth = (size.x) - left;
-                    }
-
-                    auto rect = wxRect(left, height - curr_height, gwidth, curr_height);
-                    fill_gradient_rect_east(dc, rect, m_info.material_cols[i], m_info.material_cols[i + 1]);
-                    left += gwidth;
-                }
+                // Match the single-color fill's inset and rounded outline, including at partial remaining levels.
+                const wxRect color_rect(FromDIP(2), FromDIP(1) + top, size.x - FromDIP(4), curr_height);
+                draw_rounded_filament_swatch(dc, color_rect, m_info.material_cols, true, m_radius - 1);
             }
             else {
                 //multicolour
-                gwidth = std::round(total_width / m_info.material_cols.size());
+                auto left = FromDIP(2);
+                int gwidth = std::round(float(size.x - FromDIP(4)) / m_info.material_cols.size());
                 for (int i = 0; i < m_info.material_cols.size(); i++) {
                     dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
                     dc.SetBrush(wxBrush(m_info.material_cols[i]));
@@ -1653,11 +1639,12 @@ void AMSLib::render_generic_lib(wxDC &dc)
                 }
             }
         }
+        else if (alpha < 255) {
+            const wxRect color_rect(FromDIP(2), FromDIP(1) + top, size.x - FromDIP(4), curr_height);
+            draw_rounded_filament_swatch(dc, color_rect, {m_info.material_colour}, false, m_radius - 1);
+        }
         else {
-            auto brush = dc.GetBrush();
-            if (alpha != 0 && alpha != 255 && alpha != 254) dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
             dc.DrawRoundedRectangle(FromDIP(2), FromDIP(1) + top, size.x - FromDIP(4), curr_height, m_radius - 1);
-            dc.SetBrush(brush);
         }
     }
 
@@ -1764,10 +1751,6 @@ void AMSLib::UpdateInfo(Caninfo info, std::string ams_idx, bool refresh)
     if (dev->get_selected_machine() && dev->get_selected_machine() != m_obj) {
         m_obj = dev->get_selected_machine();
     }
-    if (info.material_colour.Alpha() != 0 && info.material_colour.Alpha() != 255 && info.material_colour.Alpha() != 254 && m_info.material_colour != info.material_colour) {
-        transparent_changed = true;
-    }
-
     m_info = info;
     m_ams_id = ams_idx;
     m_slot_id = info.can_id;
@@ -1807,16 +1790,10 @@ bool AMSLib::Enable(bool enable) { return wxWindow::Enable(enable); }
 
 void AMSLib::msw_rescale()
 {
-    //m_bitmap_transparent.msw_rescale();
-    m_bitmap_transparent_def.msw_rescale();
-    m_bitmap_transparent_lite.msw_rescale();
-
     m_bitmap_editable = ScalableBitmap(this, "ams_editable", 14);
     m_bitmap_editable_light = ScalableBitmap(this, "ams_editable_light", 14);
     m_bitmap_readonly = ScalableBitmap(this, "ams_readonly", 14);
     m_bitmap_readonly_light = ScalableBitmap(this, "ams_readonly_light", 14);
-    m_bitmap_transparent = ScalableBitmap(this, "transparent_ams_lib", 76);
-    m_bitmap_transparent_def = ScalableBitmap(this, "transparent_ams_lib", 76);
 
     m_bitmap_extra_tray_left = ScalableBitmap(this, "extra_ams_tray_left", 72);
     m_bitmap_extra_tray_right = ScalableBitmap(this, "extra_ams_tray_right", 72);
@@ -2122,7 +2099,7 @@ AMSRoadUpPart::AMSRoadUpPart(wxWindow* parent, wxWindowID id, AMSinfo info, AMSM
     auto mode = AMSRoadMode::AMS_ROAD_MODE_END;
     m_ams_model = model;
 
-    if (m_ams_model == AMSModel::GENERIC_AMS){
+    if (m_ams_model == AMSModel::GENERIC_AMS || is_rack_ams_model(m_ams_model)){
         create(parent, id, pos, wxSize(FromDIP(264), FromDIP(34)));
     }
     else{
@@ -2234,6 +2211,17 @@ void AMSRoadUpPart::doRender(wxDC& dc)
     //dc.SetPen(wxPen(m_road_def_color, 2, wxPENSTYLE_SOLID));
     dc.SetPen(wxPen(AMS_CONTROL_GRAY500, 2, wxPENSTYLE_SOLID));
     dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
+
+    if (is_rack_ams_model(m_ams_model)) {
+        // Rack AMS: every slot feeds its own rack nozzle, so only the centre line to the panel road is drawn.
+        dc.DrawLine((size.x / 2), (0), (size.x / 2), (size.y));
+        if ((m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_2 || m_load_step == AMSPassRoadSTEP::AMS_ROAD_STEP_3) &&
+            m_load_ams_index == atoi(m_amsinfo.ams_id.c_str()) && m_load_slot_index >= 0 && m_load_slot_index < (int)m_amsinfo.cans.size()) {
+            dc.SetPen(wxPen(_get_diff_clr(this, m_amsinfo.cans[m_load_slot_index].material_colour), 4, wxPENSTYLE_SOLID));
+            dc.DrawLine((size.x / 2), (0), (size.x / 2), (size.y));
+        }
+        return;
+    }
 
     if ((m_ams_model == N3S_AMS || m_ams_model == EXT_AMS) && m_amsinfo.cans.size() != 4){
         dc.DrawLine(((float)size.x / 2), (0), ((float)size.x / 2), (size.y));
@@ -2614,7 +2602,7 @@ AMSPreview::AMSPreview() {}
 AMSPreview::AMSPreview(wxWindow* parent, wxWindowID id, AMSinfo amsinfo, AMSModel itemType, const wxPoint& pos, const wxSize& size) : AMSPreview()
 {
     wxWindow::Create(parent, id, pos);
-    if (itemType == AMSModel::GENERIC_AMS || itemType == AMSModel::AMS_LITE || itemType == AMSModel::N3F_AMS) {
+    if (itemType == AMSModel::GENERIC_AMS || itemType == AMSModel::AMS_LITE || itemType == AMSModel::N3F_AMS || is_rack_ams_model(itemType)) {
         create(parent, id, pos, AMS_PREV_FOUR_SIZE);
     }
     else {
@@ -2650,7 +2638,7 @@ void AMSPreview::UpdateInfo(AMSinfo amsinfo)
     m_amsinfo = amsinfo;
     m_ams_item_type = amsinfo.ams_type;
 
-    if (m_ams_item_type == AMSModel::GENERIC_AMS || m_ams_item_type == AMSModel::AMS_LITE || m_ams_item_type == AMSModel::N3F_AMS) {
+    if (m_ams_item_type == AMSModel::GENERIC_AMS || m_ams_item_type == AMSModel::AMS_LITE || m_ams_item_type == AMSModel::N3F_AMS || is_rack_ams_model(m_ams_item_type)) {
         SetMinSize(AMS_PREV_FOUR_SIZE);
         SetMaxSize(AMS_PREV_FOUR_SIZE);
     } else {
@@ -2720,7 +2708,7 @@ void AMSPreview::render(wxDC &dc)
 #ifdef __WXMSW__
     wxSize     size = GetSize();
     wxMemoryDC memdc;
-    wxBitmap   bmp(size.x, size.y);
+    wxBitmap   bmp(size.x, size.y, 24);
     memdc.SelectObject(bmp);
     memdc.Blit({0, 0}, size, &dc, {0, 0});
 
@@ -2758,8 +2746,11 @@ void AMSPreview::doRender(wxDC &dc)
     dc.DrawRoundedRectangle(0, 0, size.x, size.y, FromDIP(3));
 
     auto left = 0;
+    if (is_rack_ams_model(m_ams_item_type)) {
+        renderMultiRowGrid(dc, size);
+    }
     //four slot
-    if (m_ams_item_type != AMSModel::EXT_AMS && m_ams_item_type != AMSModel::N3S_AMS){
+    else if (m_ams_item_type != AMSModel::EXT_AMS && m_ams_item_type != AMSModel::N3S_AMS){
         left =  FromDIP(8);
         for (std::vector<Caninfo>::iterator iter = m_amsinfo.cans.begin(); iter != m_amsinfo.cans.end(); iter++) {
 
@@ -2774,19 +2765,9 @@ void AMSPreview::doRender(wxDC &dc)
                 dc.SetBrush(AMS_CONTROL_DISABLE_COLOUR);
             }
             if (iter->material_cols.size() > 1) {
-                int fleft = left;
-
-                int gwidth = (AMS_ITEM_CUBE_SIZE.x / (iter->material_cols.size() - 1));
                 if (iter->ctype == 0) {
-                    for (int i = 0; i < iter->material_cols.size() - 1; i++) {
-                        if (fleft + gwidth > (AMS_ITEM_CUBE_SIZE.x)) {
-                            gwidth = fleft + AMS_ITEM_CUBE_SIZE.x - fleft;
-                        }
-
-                        auto rect = wxRect(fleft, (size.y - AMS_ITEM_CUBE_SIZE.y) / 2, gwidth, AMS_ITEM_CUBE_SIZE.y);
-                        fill_gradient_rect_east(dc, rect, iter->material_cols[i], iter->material_cols[i + 1]);
-                        fleft += gwidth;
-                    }
+                    const wxRect rect(left, (size.y - AMS_ITEM_CUBE_SIZE.y) / 2, AMS_ITEM_CUBE_SIZE.x, AMS_ITEM_CUBE_SIZE.y);
+                    draw_rounded_filament_swatch(dc, rect, iter->material_cols, true, 0);
                 }
                 else {
                     int cols_size = iter->material_cols.size();
@@ -2844,31 +2825,10 @@ void AMSPreview::doRender(wxDC &dc)
         //dc.DrawRoundedRectangle((size.x - rec_size.x) / 2, (size.y - rec_size.y) / 2, rec_size.x, rec_size.y, FromDIP(2));
         if (iter.material_cols.size() > 1)
         {
-            int fleft = (size.x - AMS_ITEM_CUBE_SIZE.x) / 2;
-
-            float total_width = AMS_ITEM_CUBE_SIZE.x;
-            int gwidth = (total_width / (iter.material_cols.size()));
-            if (iter.ctype == 0) {
-                for (int i = 0; i < iter.material_cols.size() - 1; i++) {
-
-                    if ((fleft + gwidth) > (AMS_ITEM_CUBE_SIZE.x)) {
-                        gwidth = (fleft + AMS_ITEM_CUBE_SIZE.x) - fleft;
-                    }
-
-                    auto rect = wxRect(fleft, (size.y - AMS_ITEM_CUBE_SIZE.y) / 2, gwidth, AMS_ITEM_CUBE_SIZE.y);
-                    fill_gradient_rect_east(dc, rect, iter.material_cols[i], iter.material_cols[i + 1]);
-                    fleft += gwidth;
-                }
-            }
-            else {
-                int cols_size = iter.material_cols.size();
-                for (int i = 0; i < cols_size; i++) {
-                    dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
-                    dc.SetBrush(wxBrush(iter.material_cols[i]));
-                    float x = (size.x - AMS_ITEM_CUBE_SIZE.x) / 2 + total_width * i / cols_size;
-                    dc.DrawRectangle(x, (size.y - AMS_ITEM_CUBE_SIZE.y) / 2, total_width / cols_size, AMS_ITEM_CUBE_SIZE.y);
-                }
-            }
+            const wxSize swatch_size = m_ams_item_type == AMSModel::N3S_AMS ? AMS_ITEM_CUBE_SIZE : AMS_ITEM_CUBE_SIZE2;
+            const wxRect rect((size.x - swatch_size.x) / 2, (size.y - swatch_size.y) / 2, swatch_size.x, swatch_size.y);
+            const int radius = m_ams_item_type == AMSModel::N3S_AMS ? 0 : FromDIP(3);
+            draw_rounded_filament_swatch(dc, rect, iter.material_cols, iter.ctype == 0, radius);
         }
         else {
             dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
@@ -2917,6 +2877,44 @@ void AMSPreview::doRender(wxDC &dc)
         dc.SetPen(wxPen(border_colour, 1));
         dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
         dc.DrawRoundedRectangle(0, 0, size.x, size.y, 3);
+    }
+}
+
+// Rack AMS preview: slots in rows as Bambu Studio's AMSPreview::renderMultiRowGrid
+// (its drying/dryable-zone styling is left out, every slot is drawn with its colour or as empty).
+void AMSPreview::renderMultiRowGrid(wxDC &dc, const wxSize &size)
+{
+    const auto rows = rack_ams_slot_rows(m_amsinfo.cans.size());
+    const int pad       = FromDIP(2);
+    const int gap       = FromDIP(2);
+    const int row_count = static_cast<int>(rows.size());
+    const int row_h     = (size.y - 2 * pad - (row_count - 1) * gap) / row_count;
+
+    int y = pad;
+    for (const auto &row : rows) {
+        const int col_count = static_cast<int>(row.size());
+        if (col_count == 0) { y += row_h + gap; continue; }
+        const int col_w = (size.x - 2 * pad - (col_count - 1) * gap) / col_count;
+        const int row_w = col_count * col_w + (col_count - 1) * gap;
+        int x = pad + (size.x - 2 * pad - row_w) / 2;
+
+        for (int slot_id : row) {
+            wxRect cell(x, y, col_w, row_h);
+            // rows hold slot positions in m_amsinfo.cans, as AmsItem::create uses them
+            const Caninfo *can = (slot_id >= 0 && slot_id < (int)m_amsinfo.cans.size()) ? &m_amsinfo.cans[slot_id] : nullptr;
+            dc.SetPen(wxPen(*wxTRANSPARENT_PEN));
+            if (can && can->material_colour.Alpha() != 0 && can->material_state != AMSCanType::AMS_CAN_TYPE_EMPTY) {
+                dc.SetBrush(wxBrush(can->material_colour));
+            } else {
+                dc.SetBrush(wxBrush(StateColor::darkModeColorFor(AMS_CONTROL_DEF_LIB_BK_COLOUR)));
+            }
+            dc.DrawRoundedRectangle(cell, FromDIP(2));
+            dc.SetPen(wxPen(AMS_CONTROL_GRAY500, 1));
+            dc.SetBrush(wxBrush(*wxTRANSPARENT_BRUSH));
+            dc.DrawRoundedRectangle(cell, FromDIP(2));
+            x += col_w + gap;
+        }
+        y += row_h + gap;
     }
 }
 
@@ -3163,6 +3161,12 @@ AmsItem::AmsItem(wxWindow *parent,AMSinfo info,  AMSModel model, AMSPanelPos pos
         SetMinSize(AMS_CANS_WINDOW_SIZE);
         SetMaxSize(AMS_CANS_WINDOW_SIZE);
     }
+    else if (is_rack_ams_model(m_ams_model)){
+        wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, AMS_RACK_CANS_WINDOW_SIZE);
+        SetSize(AMS_RACK_CANS_WINDOW_SIZE);
+        SetMinSize(AMS_RACK_CANS_WINDOW_SIZE);
+        SetMaxSize(AMS_RACK_CANS_WINDOW_SIZE);
+    }
     else{
         wxWindow::Create(parent, wxID_ANY, wxDefaultPosition, AMS_SINGLE_CAN_SIZE);
         SetSize(AMS_SINGLE_CAN_SIZE);
@@ -3183,8 +3187,28 @@ AmsItem::~AmsItem()
 void AmsItem::create(wxWindow *parent)
 {
     Freeze();
+    if (is_rack_ams_model(m_ams_model)) {
+        // Rack AMS (H3C AMS-3H / AMS-3P): all slots in two staggered rows (see rack_ams_slot_rows).
+        // canindex and the RFID refresh index are the slot id, so selection and load/unload keep using it.
+        sizer_item = new wxBoxSizer(wxVERTICAL);
+        sizer_can  = new wxBoxSizer(wxVERTICAL);
+        for (const auto &row : rack_ams_slot_rows(m_info.cans.size())) {
+            auto row_sizer = new wxBoxSizer(wxHORIZONTAL);
+            for (int slot : row) {
+                m_can_count = slot;
+                AddCan(m_info.cans[slot], slot, m_info.cans.size(), row_sizer);
+            }
+            sizer_can->Add(row_sizer, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+        }
+        m_can_count = m_info.cans.size();
+
+        m_panel_road = new AMSRoadUpPart(this, wxID_ANY, m_info, m_ams_model);
+        sizer_item->Add(sizer_can, 0, wxALIGN_CENTER_HORIZONTAL, 0);
+        sizer_item->Add(m_panel_road, 1, wxEXPAND);
+        SetSizer(sizer_item);
+    }
     //if (m_ams_model == AMSModel::GENERIC_AMS)
-    if (m_ams_model != AMSModel::AMS_LITE) {
+    else if (m_ams_model != AMSModel::AMS_LITE) {
         sizer_can = new wxBoxSizer(wxHORIZONTAL);
         sizer_item = new wxBoxSizer(wxVERTICAL);
         auto it = m_info.cans.begin();
@@ -3322,7 +3346,14 @@ void AmsItem::AddCan(Caninfo caninfo, int canindex, int maxcan, wxBoxSizer* size
     amscan->Layout();
     amscan->Fit();
 
-    sizer->Add(amscan, 0, wxUP | wxLEFT | wxRIGHT, FromDIP(5));
+    if (is_rack_ams_model(m_ams_model)) {
+        // rack AMS rows: no side margins so a 5-slot row fits the 264 px panel; draw and hit-test the can
+        // like a 4-slot AMS can (AMSLib has no rack-specific rendering)
+        m_panel_lib->m_ams_model = AMSModel::GENERIC_AMS;
+        sizer->Add(amscan, 0, wxTOP, FromDIP(2));
+    } else {
+        sizer->Add(amscan, 0, wxUP | wxLEFT | wxRIGHT, FromDIP(5));
+    }
 
     m_can_lib_list[caninfo.can_id] = m_panel_lib;
     //m_can_road_list[caninfo.can_id] = m_panel_road;

@@ -24,6 +24,7 @@
 #include <wx/scrolwin.h>
 #include <vector>
 #include "slic3r/GUI/MsgDialog.hpp"
+#include "DeviceCore/DevExtruderSystem.h"
 #include <string>
 #include <algorithm>
 #include <wx/dcgraph.h>
@@ -516,7 +517,7 @@ bool MultiMachinePickPage::Show(bool show)
             dev->subscribe_device_list(std::vector<std::string>());
         }
     }
-    return wxDialog::Show(show);
+    return DPIDialog::Show(show);
 }
 
 } // namespace GUI

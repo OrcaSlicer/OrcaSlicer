@@ -5,10 +5,12 @@
 #include <boost/algorithm/string/classification.hpp>
 #include <atomic>
 #include <boost/optional/optional.hpp>
+#include <boost/thread/thread.hpp>
 #include <chrono>
 #include <cstdint>
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <map>
 #include "libslic3r/Config.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -16,21 +18,18 @@
 #include "libslic3r/Semver.hpp"
 #include <memory>
 #include <set>
-#include "slic3r/GUI/GLShader.hpp"
 #include <string>
-#include "ActionRegistry.hpp"
-#include "ImGuiWrapper.hpp"
-#include "ConfigWizard.hpp"
-#include "OpenGLManager.hpp"
+#include "ConfigWizardTypes.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r_version.h"
 #include "slic3r/GUI/UserNotification.hpp"
+#include "slic3r/GUI/GUI_Init.hpp"
+#include "slic3r/GUI/Mcp/AutomationRuntimePtr.hpp"
+#include "slic3r/Utils/CloudDeleteQueue.hpp"
 #include "slic3r/Utils/CloudProvider.hpp"
-#include "slic3r/GUI/Jobs/UpgradeNetworkJob.hpp"
-#include "slic3r/GUI/HttpServer.hpp"
-#include "../Utils/PrintHost.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 
 #include <vector>
 #include <utility>
@@ -62,7 +61,11 @@ class wxMenuItem;
 class wxMenuBar;
 class wxTopLevelWindow;
 class wxDataViewCtrl;
+class wxTimer;
+class wxTimerEvent;
 class wxBookCtrlBase;
+class wxGLCanvas;
+class wxGLContext;
 // BBS
 class Notebook;
 struct wxLanguageInfo;
@@ -82,6 +85,8 @@ class MachineObject;
 class NetworkAgent;
 class IPrinterAgent;
 class TaskManager;
+class GLShaderProgram;
+class PrintHostJobQueue;
 
 // Same typedef as in bambu_networking.hpp, so this header need not include it.
 typedef std::function<bool()> WasCancelledFn;
@@ -99,12 +104,17 @@ class ObjectSettings;
 class ObjectList;
 class ObjectLayers;
 class Plater;
+class AgentActivityPanel;
+class RunScriptPanel;
 class ParamsPanel;
 class NotificationManager;
 class Downloader;
 struct GUI_InitParams;
 class ParamsDialog;
 class HMSQuery;
+namespace Ops {
+class RefreshTicket;
+}
 class ModelMallDialog;
 class PingCodeBindDialog;
 class PresetBundleDialog;
@@ -113,6 +123,16 @@ class NetworkErrorDialog;
 class PluginsDialog;
 class SpeedDialWebDialog;
 class TerminalDialog;
+class ActionRegistry;
+class HttpServer;
+class ImGuiWrapper;
+class OpenGLManager;
+class UpgradeNetworkJob;
+namespace Mcp {
+class McpEndpoint;
+}
+
+typedef std::function<void(int status, int percent, bool& cancel)> InstallProgressFn;
 
 
 enum FileType
@@ -306,7 +326,7 @@ private:
     const wxLanguageInfo		 *m_language_info_best   = nullptr;
     wxString                    m_active_language_code;
 
-    OpenGLManager m_opengl_mgr;
+    std::unique_ptr<OpenGLManager> m_opengl_mgr;
     std::unique_ptr<RemovableDriveManager> m_removable_drive_manager;
 
     std::unique_ptr<ImGuiWrapper> m_imgui;
@@ -325,7 +345,7 @@ private:
     Slic3r::UserManager* m_user_manager { nullptr };
     Slic3r::TaskManager* m_task_manager { nullptr };
     NetworkAgent* m_agent { nullptr };
-    std::map<std::string, std::string> need_delete_presets;   // store setting ids of preset
+    CloudDeleteQueue m_cloud_delete_queue; // cloud deletes of synced presets, sent by the preset sync thread
     std::vector<bool> m_create_preset_blocked { false, false, false, false, false, false }; // excceed limit
     std::vector<std::string> m_pending_conflict_setting_ids; // setting_id from the most recent 409 conflict
     bool m_networking_compatible { false };
@@ -344,26 +364,64 @@ private:
     // login widget
     ZUserLogin*     login_dlg { nullptr };
 
-    VersionInfo version_info;
     VersionInfo privacy_version_info;
+    // What the last successful check resolved, shown by EVT_SLIC3R_VERSION_ONLINE.
+    Slic3r::UpdateCandidate m_update_candidate;
+    // Identity of the artifact whose background download was started, so it starts once.
+    std::string m_prefetching_artifact;
+    // Identity of an artifact whose background download failed, so an automatic check
+    // offers the release instead of starting the same download again this session.
+    std::string m_prefetch_failed_artifact;
+    // Started at startup on Windows: the first extraction of a new updater helper copies
+    // it and its libraries, and none of that needs the UI thread. Taken when an update
+    // needs the helper; see on_init and extract_updater_helper().
+    std::future<std::string> m_updater_helper_future;
+    // Identity of the candidate the ready notification was already pushed for, so one
+    // candidate notifies once per session.
+    std::string m_update_notified_identity;
+    // Polls the cache while a prefetch runs, so the notification follows without a restart.
+    wxTimer*    m_update_ready_timer { nullptr };
+    // True while show_update_dialog() is modal. A check that completes meanwhile must not
+    // replace or clear the candidate the user is looking at.
+    bool        m_update_dialog_open { false };
     static std::string version_display;
     HMSQuery    *hms_query { nullptr };
     FilamentColorCodeQuery* m_filament_color_code_query{ nullptr };
 
     boost::thread    m_sync_update_thread;
+    // Startup cloud plugin sync; joined on logout, in OnExit(), CleanUp() and on macOS end session.
+    boost::thread    m_startup_cloud_plugin_fetch_thread;
+    std::function<void()> m_startup_cloud_report; // run by post_init() if the results came earlier
     std::shared_ptr<int> m_user_sync_token;
     std::atomic<bool>    m_restart_sync_pending {false};
     std::atomic<bool>    m_sync_user_preset_dlg_active {false}; // a manual "Sync Presets" progress dialog is on screen (see restart_sync_user_preset)
     std::atomic<bool>    m_sync_user_presets_now {false}; // request the sync loop to push user presets on its next tick
+    std::atomic<bool>    m_subscriptions_fetch_requested {false}; // focus, the cloud pane or an unsubscribe asked the sync loop to fetch the subscribed bundles; requests coalesce and one fetch runs at most a minute
+    bool                 m_user_preset_pull_pending {false}; // set when a sync thread starts, cleared once its pull is applied; a failed pull or a stopped sync leaves it set
+    bool                 m_legacy_filament_check_due {false}; // the startup check waits for that pull
+    bool                 m_legacy_filament_check_running {false}; // a check is in progress, its dialog may be open
     std::atomic<bool>    m_migration_retry_pending {false};
     bool             m_is_dark_mode{ false };
     bool             m_adding_script_handler { false };
     bool             m_side_popup_status{false};
     bool             m_show_http_error_msgdlg{false};
     std::chrono::steady_clock::time_point m_last_401_error_time;
+    // OrcaCloud webview session handoff: the newest request_web_session state from the cloud pane
+    // and a generation counter so a superseded mint/login result is dropped (guide §5, "only the
+    // newest request counts").
+    std::string      m_cloud_handoff_state;
+    // The OrcaCloud path the open requests target, remembered so a login re-seed keeps the same page.
+    std::string      m_cloud_open_path;
+    uint64_t         m_cloud_handoff_gen { 0 };
     bool             m_show_error_msgdlg{false};
     wxString         m_info_dialog_content;
-    HttpServer       m_http_server;
+    std::unique_ptr<HttpServer> m_http_server;
+    Mcp::AutomationRuntimePtr m_automation;
+    // After the runtime, so it is destroyed first: it holds the runtime by reference. Null in a session that never
+    // opened it.
+    std::unique_ptr<Mcp::McpEndpoint> m_mcp_endpoint;
+    std::unique_ptr<RunScriptPanel> m_run_script_panel;
+    std::unique_ptr<AgentActivityPanel> m_agent_activity_panel;
     bool             m_show_gcode_window{true};
     boost::thread    m_check_network_thread;
 public:
@@ -375,9 +433,16 @@ public:
     int             OnExit() override;
     void            CleanUp() override;
     bool            initialized() const { return m_initialized; }
+    // A --run launch, whose replay or script owns the session: the questions that are a person's, such as restoring
+    // their unsaved project, wait for their next launch.
+    bool launched_for_run() const { return this->init_params != nullptr && !this->init_params->mcp.run_file.empty(); }
     inline bool     is_enable_multi_machine() { return this->app_config&& this->app_config->get("enable_multi_machine") == "true"; }
 #ifdef SLIC3R_CAD
-    inline bool     is_enable_cad_feature() { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
+    // the saved preference
+    bool cad_feature_setting() const { return this->app_config && this->app_config->get_bool("enable_cad_feature"); }
+    // in force: the preference, or --cad for this run
+    bool is_enable_cad_feature() const { return cad_feature_setting() || cad_feature_set_for_run(); }
+    bool cad_feature_set_for_run() const { return this->init_params != nullptr && this->init_params->cad; }
     inline bool     is_auto_close_sketch_loops() { return !this->app_config
         || this->app_config->get_bool("auto_close_sketch_loops"); }
 #endif
@@ -401,7 +466,11 @@ public:
     const boost::optional<Semver>& last_config_version() const { return m_last_config_version; }
 
     // Reconcile the live printer agent with the stored preset selection.
+    // No-op until the main window exists; the startup preset load installs the agent then.
     void switch_printer_agent();
+    // Install the selected preset's agent if it is registered but not live, e.g. when its plugin
+    // finishes loading after the startup preset was applied. Otherwise leave the live agent alone.
+    void switch_printer_agent_if_pending();
 
     std::string resolve_printer_agent_id(const std::string& stored_id) const;
     // ORCA TODO: in the future, bbl presets should specify "bbl" printer agent id
@@ -421,6 +490,8 @@ public:
 
     bool is_closing() const { return m_is_closing.load(std::memory_order_acquire); }
     void set_closing(bool closing) { m_is_closing.store(closing, std::memory_order_release); }
+    // Called once closing can no longer be vetoed: ends the process if closing does not finish in time.
+    void start_exit_watchdog();
     
     // SoftFever
     bool show_gcode_window() const { return m_show_gcode_window; }
@@ -431,6 +502,8 @@ public:
 
     bool show_plate_gridlines() const { return app_config->get_bool("show_plate_gridlines"); }
     void toggle_show_plate_gridlines() const { app_config->set_bool("show_plate_gridlines", !show_plate_gridlines()); }
+    bool focus_mode() const { return app_config->get_bool("focus_mode"); }
+    void toggle_focus_mode() const { app_config->set_bool("focus_mode", !focus_mode()); }
 
     bool show_canvas_zoom_button() const { return app_config->get_bool("show_canvas_zoom_button"); }
     void toggle_canvas_zoom_button() const { app_config->set_bool("show_canvas_zoom_button", !show_canvas_zoom_button()); }
@@ -459,6 +532,9 @@ public:
 #if wxUSE_WEBVIEW_EDGE
     void            init_webview_runtime();
 #endif
+    // Switches to the Home tab and opens the OrcaCloud pane beside the homepage on `next`, a
+    // same-site OrcaCloud path (empty = the page's default). Work is deferred internally.
+    void            open_orca_cloud(const std::string& next = std::string());
     static unsigned get_colour_approx_luma(const wxColour& colour);
     static bool     dark_mode();
     const wxColour  get_label_default_clr_system();
@@ -540,7 +616,11 @@ public:
 
     void            request_user_login(int online_login = 0, const std::string& provider = ORCA_CLOUD_PROVIDER);
     void            request_user_handle(int online_login = 0, const std::string& provider = ORCA_CLOUD_PROVIDER);
-    void            request_user_logout(const std::string& provider = ORCA_CLOUD_PROVIDER);
+    // `user_initiated` distinguishes a user sign-out from the desktop losing its session on its
+    // own (refresh failed, 401). Only an explicit sign-out also ends the cloud webview's own
+    // session; an involuntary one leaves the webview alone (guide §8). Defaults to the safe
+    // direction: a new caller that forgets the flag will not silently sign the webview out.
+    void            request_user_logout(const std::string& provider = ORCA_CLOUD_PROVIDER, bool user_initiated = false);
     void            post_logout_to_webview(const std::string& provider);
     int             request_user_unbind(std::string dev_id, const std::string& provider = ORCA_CLOUD_PROVIDER);
     std::string     handle_web_request(std::string cmd);
@@ -556,6 +636,15 @@ public:
     void            on_update_machine_list(wxCommandEvent& evt);
     void            on_user_login(wxCommandEvent &evt);
     void            on_user_login_handle(wxCommandEvent& evt);
+    // OrcaCloud webview session handoff (guide §5/§7). cloud_webview_handoff builds the cloud
+    // pane's Start URL (with the desktop user_id while signed in). request_cloud_web_session is
+    // called from the pane when the page asks for a session; it opens the desktop login dialog if
+    // signed out, otherwise mints a one-time token on a worker thread and loads the Complete URL
+    // in the same webview.
+    wxString        cloud_webview_handoff(const std::string& next = std::string());
+    void            request_cloud_web_session(const std::string& state);
+    void            mint_cloud_web_session(const std::string& state, uint64_t gen);
+    void            on_cloud_web_session_minted(const std::string& state, uint64_t gen, const std::string& token_hash);
     void            enable_user_preset_folder(bool enable);
 
     // BBS
@@ -564,19 +653,48 @@ public:
     bool            m_studio_active = true;
     std::chrono::system_clock::time_point  last_active_point;
 
-    void            check_update(bool show_tips, int by_user);
-    void            check_new_version(bool show_tips = false, int by_user = 0);
-    void            check_new_version_sf(bool show_tips = false, int by_user = 0);
+    void            check_new_version_sf(int by_user = 0);
+    // Hands the resolved update to the helper: writes the handoff, extracts and spawns the
+    // helper, and closes the app. False when the install did not start, so the caller keeps
+    // the candidate on offer.
+    bool            start_in_app_update();
+    // Offers the candidate: install in place or open the release page. Called by a manual
+    // check and by the ready notification's action, never by the automatic check.
+    void            show_update_dialog();
+    // Pushes the persistent notification for the current candidate: "ready to install" once
+    // its artifact is verified and this flavour installs in place, "available" otherwise. Its
+    // action opens the update dialog either way, where Skip is offered.
+    void            notify_update_ready(bool verified = true);
+    // Starts the download the automatic check hands to the helper, without a dialog or a
+    // lock; the notification follows once the artifact is verified. False when no helper was
+    // started, so there is nothing to poll for.
+    bool            prefetch_update();
+    // Deletes a cached artifact the user no longer wants, unless a prefetch still writes it.
+    void            drop_cached_update(const std::string& asset_name);
+    // Clears the candidate on offer, stopping its poll and removing its notification.
+    void            clear_update_candidate(bool keep_notified_identity = false);
+    // Polls download_is_verified() while a prefetch runs and notifies when it is done.
+    void            start_update_ready_timer();
+    void            on_update_ready_timer(wxTimerEvent& event);
+    // Cleans up after an install that happened while this build was being replaced.
+    void            finish_pending_update();
+    // Offers to migrate user filament presets made against an older release that lost printers their parent
+    // listed then. At startup it asks on every start that finds such presets, unless the user chose not to be
+    // reminded; while the user presets sync with the cloud, it waits until they have been pulled. by_user also
+    // reports when there is nothing to migrate.
+    void            check_legacy_user_filament_presets(bool by_user);
     bool            process_network_msg(std::string dev_id, std::string msg);
-    void            request_new_version(int by_user);
-    void            enter_force_upgrade();
     void            set_skip_version(bool skip = true);
     void            no_new_version();
+    // Answers a check on a build that has no update checker: the message lives in
+    // GUI_App.cpp, a file the translation template reads.
+    void            no_update_checker();
     static std::string format_display_version();
     std::string     format_IP(const std::string& ip);
     void            show_dialog(wxString msg);
     void            push_notification(const MachineObject* obj, wxString msg, wxString title = wxEmptyString, UserNotificationStyle style = UserNotificationStyle::UNS_NORMAL);
-    void            reload_settings();
+    // Returns false when the cloud presets could not be fetched, so nothing was reloaded.
+    bool            reload_settings();
     void            remove_user_presets();
 
     bool            maybe_migrate_user_presets_on_login();
@@ -590,6 +708,9 @@ public:
     void            start_sync_user_preset(bool with_progress_dlg = false);
     void            stop_sync_user_preset();
     void            restart_sync_user_preset();
+    // Ask the sync loop to fetch the subscribed bundles, so a bundle subscribed on the web or in the cloud pane shows up
+    // when the user comes back. The loop fetches at most once a minute.
+    void            request_subscriptions_fetch() { m_subscriptions_fetch_requested.store(true, std::memory_order_release); }
     // Resolve a cloud sync 409 by force-pushing the conflicting preset: clears the "hold"
     // state the conflict left behind and queues it to be re-uploaded with force=true.
     void            force_push_conflicting_preset(const std::string& setting_id);
@@ -605,12 +726,43 @@ public:
     PluginsDialog* m_plugins_dlg{nullptr};
     SpeedDialWebDialog* m_speed_dial_dialog{nullptr};
     TerminalDialog* m_terminal_dlg{nullptr};
-    ActionRegistry  m_action_registry;
+    std::unique_ptr<ActionRegistry> m_action_registry;
 
 
     void            start_http_server(const std::string& provider = ORCA_CLOUD_PROVIDER);
     void            start_http_server(int port, const std::string& provider = ORCA_CLOUD_PROVIDER);
     void            stop_http_server();
+
+    // The automation runtime, ready for use: started, by this call if need be and without the MCP endpoint, and not
+    // stopping. nullptr while OrcaSlicer closes or the runtime stops. UI thread.
+    Mcp::AutomationRuntime* automation();
+    // The runtime if something has started it, stopping or not. Never starts it. UI thread.
+    Mcp::AutomationRuntime* automation_if_started();
+    // The MCP endpoint, or nullptr before the first open. UI thread.
+    Mcp::McpEndpoint* mcp_endpoint();
+    // Opens the endpoint on the port of the command line, else of the preference, starting the runtime first.
+    // Shows a notification when it cannot open and no other window holds the port. While OrcaSlicer closes it
+    // opens nothing and only returns the error.
+    bool open_mcp_endpoint(std::string* error = nullptr);
+    // Closes the endpoint until the next open, as turning the server off in Preferences does. The runtime carries
+    // on, since an MCP call may have opened Preferences. UI thread.
+    void close_mcp_endpoint();
+    // Moves the endpoint to the port set in Preferences, which replaces one given on the command line for the rest
+    // of the session: an endpoint that serves, or waits for a port another window holds, reopens on it, and a later
+    // open opens on it. UI thread.
+    bool restart_mcp_endpoint(std::string* error = nullptr);
+    // Closes the endpoint, then stops the runtime; both are kept, since a call may still be on the stack.
+    void stop_automation();
+    // Stops both and frees them once no thread is inside. Outside any event loop only (OnExit, CleanUp).
+    void destroy_automation();
+    // The Run Script panel's controller, built on first use and kept until the automation runtime, whose job hosts
+    // its session, goes away.
+    RunScriptPanel&  run_script_panel();
+    RunScriptPanel*  run_script_panel_if_built() { return m_run_script_panel.get(); }
+    // The Agent Activity pane's controller, built on first use and kept until the automation runtime, whose activity
+    // log it shows, goes away.
+    AgentActivityPanel& agent_activity_panel();
+    AgentActivityPanel* agent_activity_panel_if_built() { return m_agent_activity_panel.get(); }
 
     void            on_show_check_privacy_dlg(int online_login = 0, const std::string& provider = ORCA_CLOUD_PROVIDER);
     void            show_check_privacy_dlg(wxCommandEvent& evt);
@@ -622,6 +774,10 @@ public:
     static bool     catch_error(std::function<void()> cb, const std::string& err);
 
     void            persist_window_geometry(wxTopLevelWindow *window, bool default_maximized = false);
+    // Shared geometry storage for the main window and persistent dialogs.
+    void            window_pos_save(wxTopLevelWindow* window, const std::string &name);
+    bool            window_pos_restore(wxTopLevelWindow* window, const std::string &name, bool default_maximized = false);
+    void            window_pos_sanitize(wxTopLevelWindow* window);
     void            update_ui_from_settings();
 
     bool            load_language(wxString language, bool initial);
@@ -656,18 +812,20 @@ public:
     bool            check_and_save_current_preset_changes(const wxString& caption, const wxString& header, bool remember_choice = true, bool use_dont_save_insted_of_discard = false);
     void            apply_keeped_preset_modifications();
     bool            check_and_keep_current_preset_changes(const wxString& caption, const wxString& header, int action_buttons, bool* postponed_apply_of_keeped_changes = nullptr);
+    // The Discard of check_and_keep_current_preset_changes(): drops every modified preset's unsaved
+    // changes and reloads the presets.
+    void            discard_current_preset_changes();
     bool            can_load_project();
     bool            check_print_host_queue();
     bool            checked_tab(Tab* tab);
     //BBS: add preset combox re-active logic
     void            load_current_presets(bool active_preset_combox = false, bool check_printer_presets = true);
-    std::map<std::string, std::string> &get_delete_cache_presets();
-    std::map<std::string, std::string> get_delete_cache_presets_lock();
     void            process_delete_presets();
-    void            delete_preset_from_cloud(std::string setting_id, std::string preset_file_path);
-    void            preset_deleted_from_cloud(std::string setting_id);
+    // Queues the cloud delete of a user preset synced to the signed-in account; any other preset is ignored.
+    void            delete_preset_from_cloud(const Preset& preset);
     void            scan_orphaned_info_files();
-    static std::string extract_setting_id_from_info(const std::string& info_file_path);
+    // Changes whenever the signed-in account whose presets are loaded changes.
+    uint64_t        user_preset_session() const { return m_cloud_delete_queue.generation(); }
 
     wxString        filter_string(wxString str);
 	wxString        current_language_code() const { return m_active_language_code.empty() && m_wxLocale ? m_wxLocale->GetCanonicalName() : m_active_language_code; }
@@ -679,12 +837,19 @@ public:
     void            open_preferences(PreferencesTab tab, const std::string& highlight_option = std::string());
     void            open_presetbundledialog(size_t open_on_tab = 0, const std::string& highlight_option = std::string());
     void            open_plugins_dialog(size_t open_on_tab = 0, const std::string& highlight_option = std::string());
-    // Dialog-free plugin actions used by the speed dial: they never require the Plugins dialog to be open.
-    void            refresh_plugins();
-    void            install_local_plugin();
+    // Called on the GUI thread after an audit prompt stores a grant outside the Plugins dialog.
+    // Refreshes an existing dialog instance; never creates or raises it.
+    void            notify_plugin_permissions_changed(const std::string& plugin_key);
+    // Refresh Plugins, which needs no Plugins dialog: starts a run of Ops::start_plugin_refresh(), whose end a
+    // notification reports, and returns its ticket. A refresh asked for while one waits or runs is a run of its own
+    // after it, with a notification of its own. GUI thread.
+    Ops::RefreshTicket refresh_plugins();
+    // Shows the current plugin list in the Plugins dialog when it is open, after a change made outside it
+    // (the speed dial's refresh or install, a plugin loading). GUI thread; never creates or raises it.
+    void            update_plugins_dialog();
     void            open_terminal_dialog();
     void            open_speed_dial();
-    ActionRegistry& action_registry() { return m_action_registry; }
+    ActionRegistry& action_registry() { return *m_action_registry; }
     void            open_exportpresetbundledialog(size_t open_on_tab = 0, const std::string& highlight_option = std::string());
     virtual bool OnExceptionInMainLoop() override;
     // Calls wxLaunchDefaultBrowser if user confirms in dialog.
@@ -782,7 +947,7 @@ public:
 
     void            open_web_page_localized(const std::string &http_address);
     bool            may_switch_to_SLA_preset(const wxString& caption);
-    bool            run_wizard(ConfigWizard::RunReason reason, ConfigWizard::StartPage start_page = ConfigWizard::SP_WELCOME);
+    bool            run_wizard(RunReason reason, StartPage start_page = StartPage::SP_WELCOME);
     void            show_desktop_integration_dialog();
 
 #if ENABLE_THUMBNAIL_GENERATOR_DEBUG
@@ -790,12 +955,12 @@ public:
     void            gcode_thumbnails_debug();
 #endif // ENABLE_THUMBNAIL_GENERATOR_DEBUG
 
-    OpenGLManager& get_opengl_manager() { return m_opengl_mgr; }
-    GLShaderProgram* get_shader(const std::string& shader_name) { return m_opengl_mgr.get_shader(shader_name); }
-    GLShaderProgram* get_current_shader() { return m_opengl_mgr.get_current_shader(); }
+    OpenGLManager& get_opengl_manager() { return *m_opengl_mgr; }
+    GLShaderProgram* get_shader(const std::string& shader_name);
+    GLShaderProgram* get_current_shader();
 
-    bool is_gl_version_greater_or_equal_to(unsigned int major, unsigned int minor) const { return m_opengl_mgr.get_gl_info().is_version_greater_or_equal_to(major, minor); }
-    bool is_glsl_version_greater_or_equal_to(unsigned int major, unsigned int minor) const { return m_opengl_mgr.get_gl_info().is_glsl_version_greater_or_equal_to(major, minor); }
+    bool is_gl_version_greater_or_equal_to(unsigned int major, unsigned int minor) const;
+    bool is_glsl_version_greater_or_equal_to(unsigned int major, unsigned int minor) const;
     int  GetSingleChoiceIndex(const wxString& message, const wxString& caption, const wxArrayString& choices, int initialSelection);
 
     // extend is stl/3mf/gcode/step etc 
@@ -849,9 +1014,6 @@ private:
     bool            wait_for_network_idle(int timeout_ms);
     bool            check_older_app_config(Semver current_version, bool backup);
     void            copy_older_config();
-    void            window_pos_save(wxTopLevelWindow* window, const std::string &name);
-    bool            window_pos_restore(wxTopLevelWindow* window, const std::string &name, bool default_maximized = false);
-    void            window_pos_sanitize(wxTopLevelWindow* window);
     void            window_pos_center(wxTopLevelWindow *window);
 
     // Dynamic printer agent selection - internal helpers for switch_printer_agent
@@ -861,6 +1023,9 @@ private:
 
     bool            config_wizard_startup();
 	void            check_updates(const bool verbose);
+    // Answers a manual update check that failed: shows the try-again message on the UI
+    // thread unless the update dialog is open. Callers gate on the check being manual.
+    void            report_update_check_failed();
 
     // select or add MachineObject
     void            select_machine(const std::string& agent_id);

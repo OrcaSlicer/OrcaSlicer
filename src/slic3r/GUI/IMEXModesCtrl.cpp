@@ -23,10 +23,12 @@
 #include <boost/algorithm/string/predicate.hpp>
 #include <utility>
 #include <wx/string.h>
+#include <wx/textctrl.h>
 
 #include "slic3r/GUI/EditGCodeDialog.hpp"
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/GUI_Utils.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/Widgets/Button.hpp"
 #include "slic3r/GUI/Widgets/ComboBox.hpp"
@@ -171,14 +173,14 @@ void IMEXModesCtrl::rebuild_info_and_header() {
     m_hdr_panel->DestroyChildren();
     auto* hdr_sizer = new wxBoxSizer(wxHORIZONTAL);
     auto* hdr_name  = page_label(new wxStaticText(m_hdr_panel, wxID_ANY, _L("Mode")));
-    auto* hdr_tools = page_label(new wxStaticText(m_hdr_panel, wxID_ANY, _L("Tools")));
+    auto* hdr_tools = page_label(new wxStaticText(m_hdr_panel, wxID_ANY, _L_CONTEXT("Tools", "IDEX/IQEX modes")));
     auto* hdr_gcode = page_label(new wxStaticText(m_hdr_panel, wxID_ANY, _L("G-code")));
     hdr_name->SetToolTip(_L("How the mode is labeled in the plate's IDEX/IQEX mode selector. "
                             "Required — a mode with no name cannot be selected."));
     hdr_tools->SetToolTip(_L("Which tool heads take part in the mode and what role each one plays. "
                              "Click a tile to cycle its role."));
     hdr_gcode->SetToolTip(_L("G-code run at print start to put the printer into this mode "
-                             "(for example a Klipper SET_PRINT_MODE call). The slicer only emits "
+                             "(for example a Klipper SET_PRINT_MODE call).\n\nThe slicer only emits "
                              "the Primary tool's paths; the firmware drives the others."));
     const int grid_px = m_n_cols * FromDIP(26) - FromDIP(2);  // tile 24 + 2px gap, less the trailing gap
     const int name_col_px = FromDIP(kNameColPx + 6);
@@ -321,21 +323,27 @@ bool IMEXModesCtrl::fix_row_name(Row& r) {
 IMEXModesCtrl::RoleStyle IMEXModesCtrl::role_style(std::optional<ImexRole> role) {
     // Gray / "Inactive" is the no-role answer; every role gets an explicit case so a new
     // one is a compile-time -Wswitch prompt rather than a tile that silently renders gray.
+    // TRN IDEX/IQEX role of a tool head that takes no part in the mode.
+    const wxString inactive = _L_CONTEXT("Inactive", "IDEX/IQEX role");
     if (!role)
-        return { wxColour(90, 90, 90), *wxWHITE, "Inactive" };
+        return { wxColour(90, 90, 90), *wxWHITE, inactive };
     switch (*role) {
-    case ImexRole::Primary: return { wxColour(50,  160, 50),  *wxWHITE, "Primary" };  // green
-    case ImexRole::Copy:    return { wxColour(60,  120, 210), *wxWHITE, "Copy"    };  // blue
-    case ImexRole::Mirror:  return { wxColour(210, 130, 20),  *wxWHITE, "Mirror"  };  // amber
-    case ImexRole::Span:    return { wxColour(180, 180, 40),  *wxWHITE, "Span"    };  // yellow
+    // TRN IDEX/IQEX role: the tool head the slicer generates paths for.
+    case ImexRole::Primary: return { wxColour(50,  160, 50),  *wxWHITE, _L_CONTEXT("Primary", "IDEX/IQEX role") };  // green
+    // TRN IDEX/IQEX role: the tool head prints a copy of the Primary's paths.
+    case ImexRole::Copy:    return { wxColour(60,  120, 210), *wxWHITE, _L_CONTEXT("Copy", "IDEX/IQEX role")    };  // blue
+    // TRN IDEX/IQEX role: the tool head prints a mirror image of the Primary's paths.
+    case ImexRole::Mirror:  return { wxColour(210, 130, 20),  *wxWHITE, _L_CONTEXT("Mirror", "IDEX/IQEX role")  };  // amber
+    // TRN IDEX/IQEX role: multicolor partner of the Primary on the same gantry.
+    case ImexRole::Span:    return { wxColour(180, 180, 40),  *wxWHITE, _L_CONTEXT("Span", "IDEX/IQEX role")    };  // yellow
     }
-    return { wxColour(90, 90, 90), *wxWHITE, "Inactive" };  // keeps every compiler quiet
+    return { wxColour(90, 90, 90), *wxWHITE, inactive };  // keeps every compiler quiet
 }
 
 wxString IMEXModesCtrl::role_hint(ImexRole role) {
     switch (role) {
     case ImexRole::Primary:
-        return _L("Drives every sliced path. Always tool 0 — use Tool 0 Position above to choose "
+        return _L("Drives every sliced path. Always tool 1 — use Tool 1 Position above to choose "
                   "which corner of the bed it occupies. It cannot be moved from the grid.");
     case ImexRole::Copy:
         return _L("Follows the Primary at the firmware level, printing the same paths offset into "
@@ -421,7 +429,7 @@ std::vector<wxString> IMEXModesCtrl::suggested_mode_names(const ::ComboBox* skip
 void IMEXModesCtrl::apply_btn(wxButton* btn, int tool_idx, std::optional<ImexRole> role) {
     // Always label as T{n} — the button color already encodes the role.
     const RoleStyle style = role_style(role);
-    btn->SetLabel(wxString::Format("T%d", tool_idx));
+    btn->SetLabel(wxString::Format("T%d", tool_idx + 1));
     btn->SetBackgroundColour(style.bg);
     btn->SetForegroundColour(style.fg);
     btn->Refresh();
@@ -629,7 +637,7 @@ void IMEXModesCtrl::add_row(const std::string& name,
             // would be a no-op and confusing.
             //
             // And, on any row, the tile that currently HOLDS Primary. Primary is tool 0 and moves
-            // only via Tool 0 Position; letting a click demote it would leave the mode with no
+            // only via imex_tool_layout; letting a click demote it would leave the mode with no
             // Primary at all, which parses to -1 and degrades the plate to an ordinary single-tool
             // print with no zones — authored silently, in one click, with nothing in the editor
             // showing what is wrong. The other tiles already never OFFER Primary while one is held
@@ -697,6 +705,9 @@ void IMEXModesCtrl::add_row(const std::string& name,
     r.gcode->SetFont(wxGetApp().code_font());
     r.gcode->SetBackgroundColour(*wxWHITE);
     r.gcode->SetForegroundColour(wxColour("#262E30")); // the palette's input text color
+#ifdef __WXOSX__
+    textctrl_set_substitutions(r.gcode, /*is_code=*/true);
+#endif
     wxGetApp().UpdateDarkUI(r.gcode);
     // Tooltip only, no SetHint(): wxTextEntry has no native placeholder for a
     // multiline control, so wxWidgets emulates one by writing the hint into the
@@ -705,7 +716,7 @@ void IMEXModesCtrl::add_row(const std::string& name,
                            "the machine start G-code. This is where the printer is put into the "
                            "matching firmware mode — for example a Klipper SET_PRINT_MODE call or a "
                            "RepRapFirmware M567 — since the slicer only emits the Primary tool's "
-                           "paths and the firmware drives the Copy / Mirror tools. Placeholders are "
+                           "paths and the firmware drives the Copy / Mirror tools.\n\nPlaceholders are "
                            "supported; use the edit button to browse them. Leave empty if the mode "
                            "needs no firmware setup."));
     r.gcode->Bind(wxEVT_TEXT, [this](wxCommandEvent&) { notify(); });

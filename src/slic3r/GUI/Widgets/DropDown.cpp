@@ -19,6 +19,7 @@
 #include <wx/stattext.h>
 #include <wx/gdicmn.h>
 #include <wx/window.h>
+#include <wx/utils.h>
 
 #ifdef __WXGTK__
 #include <gtk/gtk.h>
@@ -665,6 +666,35 @@ void DropDown::messureSize()
             sub->mainDropDown->mouseMove(ev);
             e.RequestMore();
         });
+        // Orca: the submenu holds the GTK grab, so GTK gives it the wheel events of the whole
+        // chain. GDK names the window under the cursor, so re-emit main's events on main.
+        g_signal_connect(sub->m_widget, "event", G_CALLBACK(+[](GtkWidget *, GdkEvent *event, gpointer data) -> gboolean {
+            auto *sub = static_cast<DropDown *>(data);
+            DropDown *main = sub->mainDropDown;
+            if (event->type != GDK_SCROLL || !main || !main->IsShown() || !sub->IsShown())
+                return FALSE;
+            gpointer owner = nullptr;
+            if (event->any.window)
+                gdk_window_get_user_data(event->any.window, &owner);
+            GtkWidget *widget   = (owner && GTK_IS_WIDGET(owner)) ? GTK_WIDGET(owner) : nullptr;
+            bool       for_main = widget && (widget == main->m_widget || gtk_widget_is_ancestor(widget, main->m_widget));
+            bool       for_sub  = widget && (widget == sub->m_widget || gtk_widget_is_ancestor(widget, sub->m_widget));
+            if (!for_main && for_sub) {
+                // The compositor may keep the pointer focus on the submenu while the cursor is over main.
+                wxPoint pt((int) event->scroll.x, (int) event->scroll.y);
+                if (sub->GetClientRect().Contains(pt))
+                    return FALSE;
+                wxPoint off = sub->GetScreenRect().GetTopLeft() - main->GetScreenRect().GetTopLeft();
+                event->scroll.x += off.x;
+                event->scroll.y += off.y;
+                for_main = true;
+            }
+            if (!for_main)
+                return FALSE;
+            // wx connects its mouse handlers to GetConnectWidget(), the inner widget of the popup.
+            gtk_propagate_event(main->GetConnectWidget(), event);
+            return TRUE;
+        }), sub);
 #endif
         subDropDown->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent &e) {
             e.SetEventObject(this);
@@ -722,14 +752,19 @@ void DropDown::autoPosition()
             if (use_content_width && count <= 15) size.x += 6;
             size.y = available_height;
             wxWindow::SetSize(size);
-            if (selection >= 0) {
-                if (offset.y + rowSize.y * (selection + 1) > size.y)
-                    offset.y = size.y - rowSize.y * (selection + 1);
-                else if (offset.y + rowSize.y * selection < 0)
-                    offset.y = -rowSize.y * selection;
+            // Scroll by the visible row: grouped items fold into one row, so the item index can pass the last row.
+            const int row = selectedItem();
+            if (row >= 0) {
+                if (offset.y + rowSize.y * (row + 1) > size.y)
+                    offset.y = size.y - rowSize.y * (row + 1);
+                else if (offset.y + rowSize.y * row < 0)
+                    offset.y = -rowSize.y * row;
             }
         }
     }
+    // Keep at least the last page of rows in view, whatever offset an earlier popup left.
+    const int min_offset = std::min(0, GetSize().y - rowSize.y * int(count));
+    offset.y = std::clamp(offset.y, min_offset, 0);
 }
 
 void DropDown::mouseDown(wxMouseEvent& event)
@@ -877,6 +912,25 @@ void DropDown::sendDropDownEvent()
     event.SetInt(index);
     event.SetString(items[index].text);
     GetEventHandler()->ProcessEvent(event);
+}
+
+bool DropDown::ClickItem(int n)
+{
+    // A group's sublist picks through its main list, which the pick closes, as a release over the
+    // sublist does.
+    if (mainDropDown)
+        return mainDropDown->ClickItem(n);
+    if (n < 0 || n >= int(items.size()) || (items[n].style & (DD_ITEM_STYLE_DISABLED | DD_ITEM_STYLE_SPLIT_ITEM)))
+        return false;
+    if (subDropDown && subDropDown->IsShown())
+        subDropDown->Dismiss();
+    wxCommandEvent event(wxEVT_COMBOBOX, GetId());
+    event.SetEventObject(this);
+    event.SetInt(n);
+    event.SetString(items[n].text);
+    GetEventHandler()->ProcessEvent(event);
+    DismissAndNotify();
+    return true;
 }
 
 void DropDown::sendDropDownActionEvent(int index)

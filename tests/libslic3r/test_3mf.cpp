@@ -1,18 +1,24 @@
 
 #include <catch2/catch_test_macros.hpp>
+#include <boost/filesystem/path.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include "catch2/generators/catch_generators_range.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
+#include "libslic3r/GCode/ThumbnailData.hpp"
 #include "libslic3r/Format/STL.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "libslic3r/Zipper.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Semver.hpp"
+#include "libslic3r/Slicing.hpp"
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/MultiNozzleUtils.hpp"
 #include "libslic3r/ProjectTask.hpp"
@@ -29,21 +35,31 @@
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/TriangleSelector.hpp"
 #include "libslic3r/TextureDisplacement.hpp"
+#include "libslic3r/EmbossShape.hpp"
+#include "libslic3r/TextConfiguration.hpp"
 #include <memory>
+#include <optional>
 #include <cstdint>
 #include <ios>
 #include <nlohmann/json.hpp>
 
 #include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/file_status.hpp>   // no_perms, owner_all
 #include <boost/nowide/fstream.hpp>
 #include <boost/algorithm/string/predicate.hpp>
 #include <algorithm>
 #include <functional>
 #include <initializer_list>
 
+#include <fstream>
+#ifndef _WIN32
+#include <unistd.h> // geteuid
+#endif
+
 #include <catch2/catch_tostring.hpp>
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <memory>
 #include <string>
 #include <sstream>
 #include <type_traits> // for std::enable_if_t
@@ -100,6 +116,128 @@ namespace Catch {
 #include <catch2/catch_all.hpp>
 
 using namespace Slic3r;
+
+namespace {
+
+// A plain CAD archive exercises core object names without exporter-generated part metadata.
+void write_named_cad_3mf(const std::string &path, bool project_part_names, bool leaf_names = true)
+{
+    std::string model = R"xml(<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+<resources>
+<object id="1" name="Leaf2" type="model"><mesh><vertices>
+<vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/>
+<vertex x="0" y="1" z="0"/><vertex x="0" y="0" z="1"/>
+</vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+<triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh></object>
+<object id="2" name="Leaf10" type="model"><mesh><vertices>
+<vertex x="0" y="0" z="0"/><vertex x="2" y="0" z="0"/>
+<vertex x="0" y="2" z="0"/><vertex x="0" y="0" z="2"/>
+</vertices><triangles><triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="1" v3="3"/>
+<triangle v1="0" v2="3" v3="2"/><triangle v1="1" v2="2" v3="3"/></triangles></mesh></object>
+<object id="3" name="Assembly" type="model"><components>
+<component objectid="1"/><component objectid="2" transform="1 0 0 0 1 0 0 0 1 10 0 5"/>
+</components></object>
+</resources><build><item objectid="3"/></build></model>)xml";
+    if (!leaf_names)
+        for (const std::string label : {" name=\"Leaf2\"", " name=\"Leaf10\""})
+            model.erase(model.find(label), label.size());
+    Zipper archive(path);
+    archive.add_entry("[Content_Types].xml");
+    archive << R"xml(<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>)xml";
+    archive.add_entry("_rels/.rels");
+    archive << R"xml(<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>)xml";
+    archive.add_entry("3D/3dmodel.model", model.data(), model.size());
+    if (project_part_names) {
+        // Conflicting names prove that project metadata takes priority over core mesh labels.
+        archive.add_entry("Metadata/model_settings.config");
+        archive << R"xml(<?xml version="1.0"?><config><object id="3">
+<metadata key="name" value="ProjectAssembly"/>
+<part id="1" subtype="normal_part"><metadata key="name" value="UserPartA"/></part>
+<part id="2" subtype="normal_part"><metadata key="name" value="UserPartB"/></part>
+</object></config>)xml";
+    }
+    archive.finalize();
+}
+
+bool load_named_cad_3mf(const std::string &path, Model &model, LoadStrategy options)
+{
+    DynamicPrintConfig config;
+    ConfigSubstitutionContext substitutions(ForwardCompatibilitySubstitutionRule::Enable);
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool is_bambu = false;
+    bool is_orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &config, &substitutions, &model, &plates,
+        &presets, &is_bambu, &is_orca, &version, nullptr, options);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    return loaded;
+}
+
+} // namespace
+
+TEST_CASE("CAD 3MF imports leaf names only when original names are enabled", "[3mf][OriginalNames]")
+{
+    const bool keep_names = GENERATE(false, true);
+    ScopedSlic3rTemporaryDir temporary_dir("orca_cad_names");
+    ScopedTemporaryFile file(".3mf");
+    write_named_cad_3mf(file.string(), false);
+    LoadStrategy options = LoadStrategy::LoadModel | LoadStrategy::AssembleParts;
+    if (keep_names)
+        options = options | LoadStrategy::KeepOriginalNames;
+    Model model;
+    REQUIRE(load_named_cad_3mf(file.string(), model, options));
+    REQUIRE(model.objects.size() == 1);
+    CHECK(model.objects.front()->name == "Assembly");
+    const auto &parts = model.objects.front()->volumes;
+    REQUIRE(parts.size() == 2);
+    CHECK(parts[0]->name == (keep_names ? "Leaf2" : "Assembly"));
+    CHECK(parts[1]->name == (keep_names ? "Leaf10" : "Assembly_2"));
+    // Different shapes and offsets prove name-to-geometry correspondence, not just a name set.
+    TriangleMesh first(parts[0]->mesh());
+    TriangleMesh second(parts[1]->mesh());
+    first.transform(parts[0]->get_matrix());
+    second.transform(parts[1]->get_matrix());
+    CHECK_THAT(first.bounding_box().size().x(), Catch::Matchers::WithinAbs(1.0, 1e-6));
+    CHECK_THAT(second.bounding_box().size().x(), Catch::Matchers::WithinAbs(2.0, 1e-6));
+    CHECK_THAT(second.bounding_box().min.x() - first.bounding_box().min.x(), Catch::Matchers::WithinAbs(10.0, 1e-6));
+    CHECK_THAT(second.bounding_box().min.z() - first.bounding_box().min.z(), Catch::Matchers::WithinAbs(5.0, 1e-6));
+}
+
+TEST_CASE("A CAD 3MF without part labels keeps Orca's part names", "[3mf][OriginalNames]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_cad_unnamed");
+    ScopedTemporaryFile file(".3mf");
+    write_named_cad_3mf(file.string(), false, false);
+    Model model;
+    REQUIRE(load_named_cad_3mf(file.string(), model,
+        LoadStrategy::LoadModel | LoadStrategy::AssembleParts | LoadStrategy::KeepOriginalNames));
+    REQUIRE(model.objects.size() == 1);
+    REQUIRE(model.objects.front()->volumes.size() == 2);
+    CHECK(model.objects.front()->volumes[0]->name == "Assembly");
+    CHECK(model.objects.front()->volumes[1]->name == "Assembly_2");
+}
+
+TEST_CASE("3MF project part names take priority over CAD mesh names", "[3mf][OriginalNames]")
+{
+    const bool keep_names = GENERATE(false, true);
+    ScopedSlic3rTemporaryDir temporary_dir("orca_project_names");
+    ScopedTemporaryFile file(".3mf");
+    write_named_cad_3mf(file.string(), true);
+    LoadStrategy options = LoadStrategy::LoadModel;
+    if (keep_names)
+        options = options | LoadStrategy::KeepOriginalNames;
+    Model model;
+    REQUIRE(load_named_cad_3mf(file.string(), model, options));
+    REQUIRE(model.objects.size() == 1);
+    CHECK(model.objects.front()->name == "ProjectAssembly");
+    REQUIRE(model.objects.front()->volumes.size() == 2);
+    CHECK(model.objects.front()->volumes[0]->name == "UserPartA");
+    CHECK(model.objects.front()->volumes[1]->name == "UserPartB");
+}
 
 
 SCENARIO("Reading 3mf file", "[3mf]") {
@@ -171,6 +309,78 @@ SCENARIO("Export+Import geometry to/from 3mf file cycle", "[3mf]") {
             }
         }
     }
+}
+
+TEST_CASE("Volumetric per-extruder exclusions survive a 3MF round-trip", "[3mf][ExclusionVolume][MultiNozzle]")
+{
+    // The importer creates a backup tree for the reloaded model. Give that
+    // process-global temp root a writable, isolated location on every OS.
+    ScopedSlic3rTemporaryDir temporary_dir("orca_exclusion");
+
+    Model model;
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(10.0, 10.0, 10.0));
+    object->add_instance();
+
+    // Keep the project config intentionally sparse: this test owns only the
+    // exclusion settings and should not depend on unrelated printer-profile
+    // defaults surviving the project archive round-trip.
+    DynamicPrintConfig source;
+    source.set_key_value("bed_exclude_volume_mode",
+                         new ConfigOptionEnum<BedExcludeVolumeMode>(BedExcludeVolumeMode::PerExtruder));
+    source.set_deserialize_strict("bed_exclude_area", "0x0,10x0,10x10,0x10");
+    source.set_key_value("bed_exclude_volumes", new ConfigOptionString("0..10;1x1,2x1,2x2,1x2"));
+    source.set_key_value("extruder_bed_exclude_volumes", new ConfigOptionStrings{
+        "0..25;5x5,15x5,15x15,5x15",
+        "30..80;40x40,55x40,55x55,40x55|0..5;70x10,80x10,80x20,70x20",
+    });
+
+    const boost::filesystem::path backup_dir = temporary_dir.path() / "source_backup";
+    model.set_backup_path(backup_dir.string());
+
+    const boost::filesystem::path path = temporary_dir.path() / "round_trip.3mf";
+    const std::string path_string = path.string();
+    auto plate = std::make_unique<PlateData>();
+    plate->plate_index = 0;
+    StoreParams store_params;
+    store_params.path = path_string.c_str();
+    store_params.model = &model;
+    store_params.config = &source;
+    store_params.plate_data_list.push_back(plate.get());
+    store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(store_params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs reloaded_plates;
+    std::vector<Preset *> project_presets;
+    bool is_bbl_3mf = false;
+    bool is_orca_3mf = false;
+    Semver file_version;
+    const bool loaded = load_bbs_3mf(
+        path_string.c_str(), &reloaded, &substitutions, &reloaded_model, &reloaded_plates,
+        &project_presets, &is_bbl_3mf, &is_orca_3mf, &file_version, nullptr,
+        LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(reloaded_plates);
+
+    REQUIRE(loaded);
+    REQUIRE(reloaded.option<ConfigOptionEnum<BedExcludeVolumeMode>>("bed_exclude_volume_mode") != nullptr);
+    CHECK(reloaded.option<ConfigOptionEnum<BedExcludeVolumeMode>>("bed_exclude_volume_mode")->value ==
+          BedExcludeVolumeMode::PerExtruder);
+
+    const auto *areas = reloaded.option<ConfigOptionStrings>("extruder_bed_exclude_volumes");
+    REQUIRE(areas != nullptr);
+    REQUIRE(areas->values.size() == 2);
+    CHECK(areas->values == source.option<ConfigOptionStrings>("extruder_bed_exclude_volumes")->values);
+
+    const auto *shared_volumes = reloaded.option<ConfigOptionString>("bed_exclude_volumes");
+    REQUIRE(shared_volumes != nullptr);
+    CHECK(shared_volumes->value == source.opt_string("bed_exclude_volumes"));
+
+    const auto *legacy = reloaded.option<ConfigOptionPoints>("bed_exclude_area");
+    REQUIRE(legacy != nullptr);
+    CHECK(legacy->serialize() == "0x0,10x0,10x10,0x10");
 }
 
 SCENARIO("Mirrored instance transforms survive 3mf round trips", "[3mf][Regression]") {
@@ -403,6 +613,127 @@ static bool load_project(const std::string& path, Model& model, const ScopedTemp
     return loaded;
 }
 
+TEST_CASE("A single imported object retains hidden named bodies through cloning and project reload", "[3mf][OriginalNames]")
+{
+    const bool hidden = GENERATE(false, true);
+    ScopedSlic3rTemporaryDir temporary_dir("orca_hidden_parts");
+    ScopedTemporaryDir backup_dir("orca_hidden_parts_reload");
+    ScopedTemporaryFile file(".3mf");
+    Model source;
+    ModelObject *object = source.add_object();
+    object->name = "Assembly";
+    object->add_volume(make_cube(1., 1., 1.))->name = "FirstBody";
+    object->add_volume(make_cube(2., 2., 2.))->name = "SecondBody";
+    object->add_instance();
+    object->imported_parts_hidden = hidden;
+
+    // Cloning must preserve the wrapper without collapsing its underlying independent bodies.
+    Model cloned(source);
+    REQUIRE(cloned.objects.size() == 1);
+    CHECK(cloned.objects.front()->imported_parts_hidden == hidden);
+    REQUIRE(cloned.objects.front()->volumes.size() == 2);
+    CHECK(cloned.objects.front()->volumes[0]->name == "FirstBody");
+    CHECK(cloned.objects.front()->volumes[1]->name == "SecondBody");
+    store_project(cloned, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    bool metadata_present = false;
+    rewrite_3mf_entries(file.string(), [&](std::string &name, std::string &data) {
+        if (boost::algorithm::ends_with(name, "model_settings.config"))
+            metadata_present = data.find("orca:imported_parts_hidden") != std::string::npos;
+        return false;
+    });
+    CHECK(metadata_present == hidden);
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    CHECK(restored.objects.front()->imported_parts_hidden == hidden);
+    CHECK_FALSE(restored.objects.front()->config.has("orca:imported_parts_hidden"));
+    REQUIRE(restored.objects.front()->volumes.size() == 2);
+    CHECK(restored.objects.front()->volumes[0]->name == "FirstBody");
+    CHECK(restored.objects.front()->volumes[1]->name == "SecondBody");
+}
+
+TEST_CASE("A plate's G-code statistics are stored next to its G-code", "[3mf]")
+{
+    const bool with_statistics = GENERATE(false, true);
+    ScopedTemporaryFile gcode(".gcode");
+    save_string_file(gcode.path(), "G1 X10 Y10 E1\n");
+
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    ScopedTemporaryDir backup_dir("orca_statistics_src");
+    model.set_backup_path(backup_dir.string());
+
+    // A sliced plate's info reads the printer settings.
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    PlateData          plate;
+    plate.plate_index     = 0;
+    plate.gcode_file      = gcode.string();
+    plate.is_sliced_valid = true;
+    if (with_statistics)
+        plate.statistics = R"({ "version": 1 })";
+    ScopedTemporaryFile file(".3mf");
+    const std::string   path = file.string();
+    StoreParams         sp;
+    sp.path     = path.c_str();
+    sp.model    = &model;
+    sp.config   = &cfg;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+
+    std::string stored;
+    REQUIRE(read_cad_recipe_entry(path, stored, "Metadata/plate_1.gcode"));
+    CHECK(read_cad_recipe_entry(path, stored, "Metadata/plate_1.statistics.json") == with_statistics);
+    if (with_statistics)
+        CHECK(stored == plate.statistics);
+}
+
+TEST_CASE("A rack hotend's own diameter is stored in slice_info", "[3mf][MultiNozzle]")
+{
+    Model        model;
+    ModelObject* object = model.add_object();
+    object->add_volume(make_cube(10., 10., 10.));
+    object->add_instance();
+    ScopedTemporaryDir backup_dir("orca_rack_diameter_src");
+    model.set_backup_path(backup_dir.string());
+
+    // One extruder with a nine-hotend rack, configured as 0.4, and a filament sliced for a 0.6 hotend in it.
+    DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+    cfg.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    cfg.set_deserialize_strict("nozzle_diameter", "0.4");
+    FilamentInfo filament;
+    filament.id              = 0;
+    filament.type            = "PETG";
+    filament.color           = "#C0C0C0";
+    filament.used_for_object = true;
+    filament.nozzle_diameter = 0.6;
+
+    PlateData plate;
+    plate.plate_index     = 0;
+    plate.is_sliced_valid = true;
+    plate.slice_filaments_info.push_back(filament);
+    ScopedTemporaryFile file(".3mf");
+    const std::string   path = file.string();
+    StoreParams         sp;
+    sp.path     = path.c_str();
+    sp.model    = &model;
+    sp.config   = &cfg;
+    sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    sp.plate_data_list.push_back(&plate);
+    REQUIRE(store_bbs_3mf(sp));
+
+    std::string slice_info;
+    REQUIRE(read_cad_recipe_entry(path, slice_info, "Metadata/slice_info.config"));
+    std::smatch filament_tag;
+    REQUIRE(std::regex_search(slice_info, filament_tag,
+                              std::regex("<filament id=\"1\"[^>]* nozzle_diameter=\"([0-9.]+)\"[^>]*/>")));
+    INFO(filament_tag.str());
+    CHECK_THAT(std::stod(filament_tag[1].str()), Catch::Matchers::WithinAbs(0.6, 1e-9));
+}
+
 TEST_CASE("A project with a plate id below 1 fails to load", "[3mf][Regression]")
 {
     const int plate_id = GENERATE(0, -1);
@@ -458,6 +789,60 @@ TEST_CASE("A project whose components reference themselves fails to load", "[3mf
     bool               loaded = true;
     REQUIRE_NOTHROW(loaded = load_project(temp.string(), model, backup_dir));
     REQUIRE_FALSE(loaded);
+}
+
+TEST_CASE("Components that share an off-center mesh keep their placement", "[3mf][Regression]")
+{
+    // The importer centers a mesh on its first use and shares it with every later component that uses it, so each
+    // of those volumes has to apply the same centering shift before its component transform.
+    // One box mesh (x 10..12, y 0..4, z 0..1) used by four components: rotated 90 degrees about X (its first use),
+    // rotated the same way and moved 20 mm along X, scaled 2x along X and moved 40 mm, moved 80 mm.
+    ScopedTemporaryDir backup_dir("orca_shared_mesh");
+    Model              model;
+    REQUIRE(load_project(std::string(TEST_DATA_DIR) + "/test_3mf/shared_mesh_components.3mf", model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    const ModelVolumePtrs& volumes = model.objects.front()->volumes;
+    REQUIRE(volumes.size() == 4);
+
+    // Where each component puts the box, in object coordinates.
+    const std::vector<std::pair<Vec3d, Vec3d>> expected = {
+        { { 10., -1., 0. }, { 12., 0., 4. } },
+        { { 30., -1., 0. }, { 32., 0., 4. } },
+        { { 60., 0., 0. }, { 64., 4., 1. } },
+        { { 90., 0., 0. }, { 92., 4., 1. } },
+    };
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        INFO("volume " << i);
+        REQUIRE(volumes[i]->mesh_ptr() == volumes.front()->mesh_ptr());
+        const BoundingBoxf3 box = volumes[i]->mesh().transformed_bounding_box(volumes[i]->get_matrix());
+        for (int axis = 0; axis < 3; ++axis) {
+            INFO("axis " << axis);
+            CHECK_THAT(box.min(axis), Catch::Matchers::WithinAbs(expected[i].first(axis), 1e-6));
+            CHECK_THAT(box.max(axis), Catch::Matchers::WithinAbs(expected[i].second(axis), 1e-6));
+        }
+    }
+}
+
+TEST_CASE("A project in the 2.4.x layout keeps auto drop off from its build item", "[3mf][Regression]")
+{
+    // 2.4.x wrote auto_drop on the build item and left it off the object, so the object is re-laid out here.
+    ScopedTemporaryFile temp(".3mf");
+    {
+        Model        model;
+        ModelObject* object = model.add_object();
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance();
+        object->auto_drop = false;
+        store_project(model, temp.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    }
+    REQUIRE(replace_in_3mf_entry(temp.string(), "model_settings.config", " auto_drop=\"0\"", ""));
+    REQUIRE(replace_in_3mf_entry(temp.string(), "3dmodel.model", "printable=\"1\"/>", "printable=\"1\" auto_drop=\"0\"/>"));
+
+    ScopedTemporaryDir backup_dir("orca_auto_drop_dst");
+    Model              model;
+    REQUIRE(load_project(temp.string(), model, backup_dir));
+    REQUIRE(model.objects.size() == 1);
+    CHECK_FALSE(model.objects.front()->auto_drop);
 }
 
 TEST_CASE("An object loads up to the component reference budget and fails past it", "[3mf][Regression]")
@@ -988,9 +1373,7 @@ SCENARIO("Non-standard nozzle diameter survives .3mf save on a single-nozzle pri
     }
 }
 
-// A legacy / foreign project (no multi-nozzle metadata) must load crash-safe through the BBS
-// importer and must not fabricate a filament_volume_map.
-SCENARIO("Legacy project loads crash-safe via load_bbs_3mf", "[3mf][MultiNozzle]") {
+SCENARIO("Loading via load_bbs_3mf is crash-safe and invents no volume map", "[3mf][MultiNozzle]") {
     GIVEN("a project without any multi-nozzle metadata") {
         std::string path = std::string(TEST_DATA_DIR) + "/test_3mf/Geräte/Büchse.3mf";
         Model                model;
@@ -1007,10 +1390,47 @@ SCENARIO("Legacy project loads crash-safe via load_bbs_3mf", "[3mf][MultiNozzle]
                                                   &project_presets, &is_bbl_3mf, &is_orca_3mf,
                                                   &file_version, nullptr,
                                                   LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
-            THEN("it does not crash and invents no per-filament volume map") {
-                for (PlateData* p : plates) {
-                    REQUIRE(p->config.option<ConfigOptionInts>("filament_volume_map") == nullptr);
-                }
+            THEN("it loads") {
+                CHECK(loaded);
+            }
+            release_PlateData_list(plates);
+        }
+    }
+    GIVEN("a project whose plate has no per-filament volume map") {
+        Model model;
+        REQUIRE(load_stl((std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl").c_str(), &model));
+        model.add_default_instances();
+        ScopedTemporaryDir backup_dir("orca_no_volume_map");
+        model.set_backup_path(backup_dir.string());
+        DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+        PlateData          plate;
+        plate.plate_index = 0;
+
+        ScopedTemporaryFile temp(".3mf");
+        const std::string   path = temp.string();
+        StoreParams         store_params;
+        store_params.path     = path.c_str();
+        store_params.model    = &model;
+        store_params.config   = &config;
+        store_params.plate_data_list.push_back(&plate);
+        store_params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+        REQUIRE(store_bbs_3mf(store_params));
+
+        WHEN("loaded through the BBS importer") {
+            Model                     dst_model;
+            DynamicPrintConfig        dst_config;
+            ConfigSubstitutionContext ctxt{ ForwardCompatibilitySubstitutionRule::Enable };
+            PlateDataPtrs             plates;
+            std::vector<Preset*>      project_presets;
+            bool   is_bbl_3mf = false, is_orca_3mf = false;
+            Semver file_version;
+            const bool loaded = load_bbs_3mf(path.c_str(), &dst_config, &ctxt, &dst_model, &plates, &project_presets,
+                                             &is_bbl_3mf, &is_orca_3mf, &file_version, nullptr,
+                                             LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+            THEN("the loaded plate has no per-filament volume map") {
+                REQUIRE(loaded);
+                REQUIRE(plates.size() == 1);
+                CHECK(plates.front()->config.option<ConfigOptionInts>("filament_volume_map") == nullptr);
             }
             release_PlateData_list(plates);
         }
@@ -1213,6 +1633,7 @@ SCENARIO("BBS 3MF round-trips per-plate IMEX state (parallel mode + head filamen
         plate0->plate_index = 0;
         plate0->config.set_key_value("imex_parallel_mode",     new ConfigOptionString(hostile_mode));
         plate0->config.set_key_value("imex_head_filament_map", new ConfigOptionString(hostile_hfm));
+        plate0->config.set_key_value("skirt_start_angle",      new ConfigOptionFloat(12.5));
         src_plates.push_back(plate0);
 
         WHEN("the model is saved to BBS 3MF and loaded back") {
@@ -1254,6 +1675,12 @@ SCENARIO("BBS 3MF round-trips per-plate IMEX state (parallel mode + head filamen
                 auto *hfm_opt = dst_plates[0]->config.option<ConfigOptionString>("imex_head_filament_map");
                 REQUIRE(hfm_opt != nullptr);
                 REQUIRE(hfm_opt->value == hostile_hfm);
+            }
+            THEN("skirt_start_angle round-trips with its fraction") {
+                REQUIRE(dst_plates.size() >= 1);
+                auto *angle_opt = dst_plates[0]->config.option<ConfigOptionFloat>("skirt_start_angle");
+                REQUIRE(angle_opt != nullptr);
+                REQUIRE_THAT(angle_opt->value, Catch::Matchers::WithinAbs(12.5, 1e-6));
             }
 
             release_PlateData_list(dst_plates);
@@ -1936,6 +2363,48 @@ SCENARIO("Published per-extruder printer keys mask the other extruders to their 
     }
 }
 
+// A per-extruder process key ("outer_wall_speed#1") masks the other extruders to their defaults, as
+// the printer keys do. A bare process key keeps whole-vector serialization.
+TEST_CASE("Published per-extruder process keys mask the other extruders to their defaults", "[3mf]")
+{
+    // outer_wall_speed is a nullable float vector, so its values and default use ConfigOptionFloatsNullable.
+    DynamicPrintConfig full_cfg = DynamicPrintConfig::full_print_config();
+    full_cfg.opt<ConfigOptionFloatsNullable>("outer_wall_speed")->values = { 200., 150., 120. };
+
+    const ConfigOptionFloatsNullable* default_speed = print_config_def.get("outer_wall_speed")->get_default_value<ConfigOptionFloatsNullable>();
+    REQUIRE(default_speed != nullptr);
+    REQUIRE(!default_speed->values.empty());
+    const double default_value = default_speed->values.front();
+
+    SECTION("the selected extruder's value survives and the others hold the default") {
+        DynamicPrintConfig filtered_cfg = filter_published_config(full_cfg, { "outer_wall_speed#1" }, {});
+        const std::vector<double>& values = filtered_cfg.opt<ConfigOptionFloatsNullable>("outer_wall_speed")->values;
+        REQUIRE(values.size() == 3);
+        CHECK_THAT(values[1], Catch::Matchers::WithinAbs(150., 1e-6));
+        CHECK_THAT(values[0], Catch::Matchers::WithinAbs(default_value, 1e-6));
+        CHECK_THAT(values[2], Catch::Matchers::WithinAbs(default_value, 1e-6));
+    }
+
+    SECTION("the bare key serializes the whole vector") {
+        DynamicPrintConfig filtered_cfg = filter_published_config(full_cfg, { "outer_wall_speed" }, {});
+        const std::vector<double>& values = filtered_cfg.opt<ConfigOptionFloatsNullable>("outer_wall_speed")->values;
+        REQUIRE(values.size() == 3);
+        CHECK_THAT(values[0], Catch::Matchers::WithinAbs(200., 1e-6));
+        CHECK_THAT(values[1], Catch::Matchers::WithinAbs(150., 1e-6));
+        CHECK_THAT(values[2], Catch::Matchers::WithinAbs(120., 1e-6));
+    }
+}
+
+// Every per-extruder process key needs a default: masking restores the unselected slots with it,
+// and a key without one is dropped from the published payload.
+TEST_CASE("Every per-extruder process key has a default to mask unused slots with", "[3mf]")
+{
+    const std::string key = GENERATE(Catch::Generators::from_range(print_options_with_variant));
+    const ConfigOptionDef* def = print_config_def.get(key);
+    REQUIRE(def != nullptr);
+    CHECK(def->default_value.get() != nullptr);
+}
+
 // The extended per-entry fields (full dump list, published type and colour) travel inside the
 // published_material_keys metadata and round-trip unchanged.
 SCENARIO("Published 3MF round-trips the extended material metadata", "[3mf]") {
@@ -2244,4 +2713,473 @@ TEST_CASE("Loading a gcode.3mf from a stream keeps the plate's pick and pattern 
     CHECK(dst_plates.front()->pick_file == "Metadata/pick_1.png");
     CHECK(dst_plates.front()->pattern_bbox_file == "Metadata/plate_1.json");
     release_PlateData_list(dst_plates);
+}
+
+// A relationship must name a part the package actually contains. The writer used to fall
+// back to /Metadata/plate_1.png whenever no cover image was set, so an export that wrote no
+// plate thumbnail still declared one -- a dangling relationship a strict OPC reader may reject.
+SCENARIO("thumbnail relationships are declared only for thumbnails that were written", "[3mf]")
+{
+    GIVEN("a project with one plate") {
+        Model model;
+        const std::string src_file = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
+        REQUIRE(load_stl(src_file.c_str(), &model));
+        model.add_default_instances();
+
+        ScopedTemporaryDir backup_dir("orca_rels");
+        model.set_backup_path(backup_dir.string());
+
+        PlateData     plate;
+        plate.plate_index = 0;
+        PlateDataPtrs plates{ &plate };
+
+        auto store = [&](const std::string &path, std::vector<ThumbnailData *> thumbnails) {
+            DynamicPrintConfig cfg;
+            StoreParams        sp;
+            sp.path            = path.c_str();
+            sp.model           = &model;
+            sp.config          = &cfg;
+            sp.plate_data_list = plates;
+            sp.thumbnail_data  = std::move(thumbnails);
+            sp.strategy        = SaveStrategy::Zip64 | SaveStrategy::Silence;
+            REQUIRE(store_bbs_3mf(sp));
+        };
+
+        WHEN("no thumbnail is rendered") {
+            ScopedTemporaryFile temp(".3mf");
+            ThumbnailData       none;   // left invalid: nothing was rendered
+            REQUIRE_FALSE(none.is_valid());
+            store(temp.string(), { &none });
+
+            THEN("the package declares no thumbnail relationship") {
+                std::string rels;
+                REQUIRE(read_cad_recipe_entry(temp.string(), rels, "_rels/.rels"));
+                CHECK(rels.find("3dmodel") != std::string::npos);        // the model is still declared
+                CHECK(rels.find("plate_1.png") == std::string::npos);
+                CHECK(rels.find("thumbnail") == std::string::npos);
+            }
+        }
+
+        WHEN("a plate thumbnail is rendered") {
+            ScopedTemporaryFile temp(".3mf");
+            ThumbnailData       rendered;
+            rendered.set(16, 16);
+            rendered.pixels.assign(16 * 16 * 4, static_cast<unsigned char>(0xff));
+            REQUIRE(rendered.is_valid());
+            store(temp.string(), { &rendered });
+
+            THEN("the relationships name it, and the parts are in the package") {
+                std::string rels;
+                REQUIRE(read_cad_recipe_entry(temp.string(), rels, "_rels/.rels"));
+                CHECK(rels.find("/Metadata/plate_1.png") != std::string::npos);
+                CHECK(rels.find("/Metadata/plate_1_small.png") != std::string::npos);
+
+                std::string part;
+                CHECK(read_cad_recipe_entry(temp.string(), part, "Metadata/plate_1.png"));
+                CHECK(read_cad_recipe_entry(temp.string(), part, "Metadata/plate_1_small.png"));
+            }
+        }
+    }
+}
+// has_restore_data() runs from the queued EVT_RESTORE_PROJECT handler, whose try starts after
+// the call, so a filesystem_error from probing the stored backup path aborts the application.
+// The realistic trigger is an absolute path from another user's config whose home is not
+// searchable, so the parent, not the backup directory, is what blocks.
+#ifndef _WIN32
+TEST_CASE("has_restore_data reports no restore data for a path it cannot probe", "[3mf]") {
+    if (::geteuid() == 0)
+        SKIP("root ignores the directory permissions this test depends on");
+
+    ScopedTemporaryDir      outer("orca_restore");
+    boost::filesystem::path backup = outer.path() / "backup";
+    REQUIRE(boost::filesystem::create_directory(backup));
+    std::ofstream((backup / ".3mf").string()) << "stand-in for the backed-up project";
+    std::ofstream((backup / "origin.txt").string()) << "project.3mf";
+
+    // Control: while the path is readable the session is found, so the false below really is
+    // the probe failing and not a mis-built fixture.
+    std::string readable = backup.string(), origin;
+    REQUIRE(has_restore_data(readable, origin));
+    REQUIRE(readable == (backup / ".3mf").string());
+    REQUIRE(origin == "project.3mf");
+
+    // Puts the permissions back before ~ScopedTemporaryDir needs them to clean up, and does so
+    // even if an assertion below throws.
+    struct Searchable {
+        boost::filesystem::path dir;
+        ~Searchable() { boost::system::error_code ec;
+                        boost::filesystem::permissions(dir, boost::filesystem::owner_all, ec); }
+    } restore{ outer.path() };
+
+    // Non-throwing here too: a filesystem that refuses the mode change has to reach the skip
+    // below rather than fail the test. The probe then still succeeds, which is that same case.
+    boost::system::error_code probe_ec;
+    boost::filesystem::permissions(outer.path(), boost::filesystem::no_perms, probe_ec);
+    if (boost::filesystem::exists(backup / ".3mf", probe_ec) || !probe_ec)
+        SKIP("the backup path could not be made unprobeable here");
+
+    std::string unprobeable = backup.string(), origin2;
+    bool        has         = true;
+    REQUIRE_NOTHROW(has = has_restore_data(unprobeable, origin2));
+    CHECK_FALSE(has);
+    CHECK(unprobeable == backup.string());   // not rewritten to the .3mf it could not confirm
+    CHECK(origin2 == "<lock>");              // and the caller is told not to remove it
+}
+#endif // _WIN32
+
+// Every "return false" that leaves origin empty is an instruction to the caller to
+// remove_all() the backup directory (Plater.cpp's EVT_RESTORE_PROJECT handler), so the
+// distinction these cases draw is between a backup that is spent and one whose state could
+// not be established. Only the first may be collected.
+TEST_CASE("has_restore_data claims the lock when lock.txt cannot be interpreted", "[3mf]") {
+    ScopedTemporaryDir      outer("orca_lock");
+    boost::filesystem::path backup = outer.path() / "backup";
+    REQUIRE(boost::filesystem::create_directory(backup));
+    std::ofstream((backup / ".3mf").string()) << "stand-in for the backed-up project";
+
+    SECTION("an empty lock.txt holds no pid") {
+        std::ofstream lock((backup / "lock.txt").string());
+        lock.close();   // created, left zero length
+        REQUIRE(boost::filesystem::file_size(backup / "lock.txt") == 0);
+
+        std::string path = backup.string(), origin;
+        bool        has  = true;
+        REQUIRE_NOTHROW(has = has_restore_data(path, origin));
+        CHECK_FALSE(has);
+        CHECK(origin == "<lock>");
+    }
+
+    SECTION("lock.txt holds something that is not a pid") {
+        std::ofstream((backup / "lock.txt").string()) << "not-a-pid";
+
+        std::string path = backup.string(), origin;
+        bool        has  = true;
+        REQUIRE_NOTHROW(has = has_restore_data(path, origin));
+        CHECK_FALSE(has);
+        CHECK(origin == "<lock>");
+    }
+}
+
+#ifndef _WIN32
+TEST_CASE("has_restore_data claims the lock when lock.txt cannot be read", "[3mf]") {
+    if (::geteuid() == 0)
+        SKIP("root ignores the file permissions this test depends on");
+
+    ScopedTemporaryDir      outer("orca_lock");
+    boost::filesystem::path backup = outer.path() / "backup";
+    REQUIRE(boost::filesystem::create_directory(backup));
+    std::ofstream((backup / ".3mf").string()) << "stand-in for the backed-up project";
+    std::ofstream((backup / "lock.txt").string()) << "1";
+    boost::system::error_code mode_ec;   // a filesystem that refuses the mode change must skip below
+    boost::filesystem::permissions(backup / "lock.txt", boost::filesystem::no_perms, mode_ec);
+
+    boost::nowide::ifstream probe((backup / "lock.txt").string());
+    if (probe.good())
+        SKIP("this filesystem does not enforce file read permissions");
+
+    // load_string_file() throws here.
+    std::string path = backup.string(), origin;
+    bool        has  = true;
+    REQUIRE_NOTHROW(has = has_restore_data(path, origin));
+    CHECK_FALSE(has);
+    CHECK(origin == "<lock>");
+}
+#endif // _WIN32
+
+// The negative control for the three cases above: claiming the lock whenever anything is
+// amiss would strand every spent backup on disk forever, so a readable directory that
+// simply has nothing to restore must still come back collectable.
+TEST_CASE("has_restore_data leaves a spent backup collectable", "[3mf]") {
+    ScopedTemporaryDir      outer("orca_spent");
+    boost::filesystem::path backup = outer.path() / "backup";
+    REQUIRE(boost::filesystem::create_directory(backup));
+
+    SECTION("no lock and no project") {
+        std::string path = backup.string(), origin;
+        CHECK_FALSE(has_restore_data(path, origin));
+        CHECK(origin.empty());
+    }
+
+    SECTION("a lock from a process that is not us, and no project") {
+        // get_process_name() compares executable names and answers empty for a pid it cannot
+        // read, so pid 1 never matches this process and the lock must not be claimed.
+        std::ofstream((backup / "lock.txt").string()) << "1";
+
+        std::string path = backup.string(), origin;
+        CHECK_FALSE(has_restore_data(path, origin));
+        CHECK(origin.empty());
+    }
+
+    SECTION("the directory does not exist at all") {
+        std::string path = (outer.path() / "gone").string(), origin;
+        CHECK_FALSE(has_restore_data(path, origin));
+        CHECK(origin.empty());
+    }
+}
+
+// The no-light pass must not mark the plate thumbnail as written.
+SCENARIO("a rendered no-light thumbnail does not suppress the plate thumbnail", "[3mf]")
+{
+    GIVEN("a plate whose no-light thumbnail is rendered and whose plate thumbnail is only on disk") {
+        Model model;
+        const std::string src_file = std::string(TEST_DATA_DIR) + "/test_3mf/Prusa.stl";
+        REQUIRE(load_stl(src_file.c_str(), &model));
+        model.add_default_instances();
+
+        ScopedTemporaryDir backup_dir("orca_no_light");
+        model.set_backup_path(backup_dir.string());
+
+        // Only the bytes matter: the exporter copies this file into the archive verbatim.
+        ScopedTemporaryFile png(".png");
+        const std::string  png_path = png.string();
+        const std::string  png_body = "\x89PNG\r\n\x1a\n" "plate-1-thumbnail-from-disk";
+        {
+            boost::nowide::ofstream out(png_path.c_str(), std::ios::binary);
+            out << png_body;
+        }
+        REQUIRE(boost::filesystem::exists(png_path));
+
+        PlateData plate;
+        plate.plate_index    = 0;
+        plate.thumbnail_file = png_path;
+        PlateDataPtrs plates{ &plate };
+
+        ThumbnailData plate_thumbnail;      // nothing was rendered for the plate itself
+        ThumbnailData no_light_thumbnail;
+        no_light_thumbnail.set(16, 16);
+        no_light_thumbnail.pixels.assign(16 * 16 * 4, static_cast<unsigned char>(0xff));
+        REQUIRE_FALSE(plate_thumbnail.is_valid());
+        REQUIRE(no_light_thumbnail.is_valid());
+
+        WHEN("the project is written") {
+            ScopedTemporaryFile temp(".3mf");
+            const std::string  test_file = temp.string();
+
+            DynamicPrintConfig cfg;
+            StoreParams        sp;
+            sp.path                    = test_file.c_str();
+            sp.model                   = &model;
+            sp.config                  = &cfg;
+            sp.plate_data_list         = plates;
+            sp.thumbnail_data          = { &plate_thumbnail };
+            sp.no_light_thumbnail_data = { &no_light_thumbnail };
+            sp.strategy                = SaveStrategy::Zip64 | SaveStrategy::Silence;
+            REQUIRE(store_bbs_3mf(sp));
+
+            THEN("the plate thumbnail is still copied in from disk") {
+                std::string got;
+                REQUIRE(read_cad_recipe_entry(test_file, got, "Metadata/plate_1.png"));
+                REQUIRE(got == png_body);
+            }
+
+            THEN("the rendered no-light thumbnail is written as well") {
+                std::string got;
+                REQUIRE(read_cad_recipe_entry(test_file, got, "Metadata/plate_no_light_1.png"));
+                REQUIRE_FALSE(got.empty());
+            }
+        }
+    }
+}
+
+TEST_CASE("A text part's arc radius survives a project round trip", "[3mf][Emboss]")
+{
+    ScopedTemporaryDir  backup_dir("orca_arc_text_reload");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    // A text bent along a circle, then a straight one as every project had before the radius existed.
+    const std::optional<float> radii[] = {-12.5f, std::nullopt};
+    double                     size    = 1.;
+    for (const std::optional<float> &radius : radii) {
+        ModelVolume      *volume = object->add_volume(make_cube(size, size, size));
+        TextConfiguration text;
+        text.text                  = "Radial";
+        text.style.prop.arc_radius = radius;
+        volume->text_configuration = text;
+        volume->emboss_shape       = EmbossShape{};
+        size += 1.;
+    }
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    const ModelVolumePtrs &volumes = restored.objects.front()->volumes;
+    REQUIRE(volumes.size() == 2);
+
+    REQUIRE(volumes[0]->text_configuration.has_value());
+    const std::optional<float> &bent = volumes[0]->text_configuration->style.prop.arc_radius;
+    REQUIRE(bent.has_value());
+    CHECK_THAT(static_cast<double>(*bent), Catch::Matchers::WithinAbs(-12.5, 1e-4));
+
+    REQUIRE(volumes[1]->text_configuration.has_value());
+    CHECK_FALSE(volumes[1]->text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("A text part's arc radius that is not a number is dropped on load", "[3mf][Emboss]")
+{
+    const std::string   bad = GENERATE("nan", "inf", "-inf");
+    ScopedTemporaryDir  backup_dir("orca_arc_text_bad");
+    ScopedTemporaryFile file(".3mf");
+    Model               source;
+    ModelObject        *object = source.add_object();
+    object->add_instance();
+    ModelVolume      *volume = object->add_volume(make_cube(1., 1., 1.));
+    TextConfiguration text;
+    text.style.prop.arc_radius = 12.5f;
+    volume->text_configuration = text;
+    volume->emboss_shape       = EmbossShape{};
+    store_project(source, file.string(), SaveStrategy::Zip64 | SaveStrategy::Silence);
+    REQUIRE(replace_in_3mf_entry(file.string(), "model_settings.config", "arc_radius=\"12.5\"", "arc_radius=\"" + bad + "\""));
+
+    Model restored;
+    REQUIRE(load_project(file.string(), restored, backup_dir));
+    REQUIRE(restored.objects.size() == 1);
+    REQUIRE(restored.objects.front()->volumes.size() == 1);
+    const ModelVolume &loaded = *restored.objects.front()->volumes.front();
+    REQUIRE(loaded.text_configuration.has_value());
+    CHECK_FALSE(loaded.text_configuration->style.prop.arc_radius.has_value());
+}
+
+TEST_CASE("Plate JSON preserves first-layer print bounds and reads older metadata", "[3mf][PlateBBox]")
+{
+    PlateBBoxData plate;
+    plate.bbox_all = {-15.0, -13.0, 15.0, -8.0};
+    plate.first_layer_print_min = {-30.0, -37.0};
+    plate.first_layer_print_max = {30.0, -4.0};
+
+    BBoxData object{};
+    object.id = 1;
+    object.bbox = plate.bbox_all;
+    object.name = "part";
+    object.area = 10.0f;
+    object.layer_height = 0.2f;
+    plate.bbox_objs.push_back(object);
+
+    nlohmann::json json;
+    plate.to_json(json);
+    REQUIRE(json.contains("first_layer_print_min"));
+    REQUIRE(json.contains("first_layer_print_max"));
+
+    PlateBBoxData restored;
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min == plate.first_layer_print_min);
+    CHECK(restored.first_layer_print_max == plate.first_layer_print_max);
+    CHECK(restored.bbox_all == plate.bbox_all);
+
+    json.erase("first_layer_print_min");
+    json.erase("first_layer_print_max");
+    PlateBBoxData legacy;
+    REQUIRE_NOTHROW(legacy.from_json(json));
+    CHECK(legacy.first_layer_print_min.empty());
+    CHECK(legacy.first_layer_print_max.empty());
+
+    // Reading legacy data into a reused result must not retain an earlier plate's bounds.
+    restored.from_json(json);
+    CHECK(restored.first_layer_print_min.empty());
+    CHECK(restored.first_layer_print_max.empty());
+}
+
+TEST_CASE("Spiral height bands and their flow settings survive an Orca 3MF round trip", "[3mf][SpiralVase]")
+{
+    ScopedSlic3rTemporaryDir temporary_dir("orca_range_spiral");
+    Model model;
+    model.set_backup_path((temporary_dir.path() / "source_backup").string());
+    ModelObject *object = model.add_object();
+    object->add_volume(make_cube(20., 20., 20.));
+    object->add_instance();
+    DynamicPrintConfig source;
+    source.set_key_value("filament_settings_id", new ConfigOptionStrings{"PLA"});
+    DynamicPrintConfig band;
+    band.set_deserialize_strict({
+        { "range_spiral_mode", true }, { "range_spiral_mode_smooth", true },
+        { "range_spiral_max_xy_smoothing", "75%" },
+        { "range_spiral_starting_flow_ratio", 0.25 },
+        { "range_spiral_finishing_flow_ratio", 0.6 },
+        { "wall_loops", 1 }, { "sparse_infill_density", 0 },
+    });
+    for (const t_layer_height_range &range : {t_layer_height_range{5., 10.}, t_layer_height_range{12., 17.}}) {
+        ModelConfig config;
+        config.assign_config(band);
+        object->layer_config_ranges.emplace(range, config);
+    }
+    const std::string path = (temporary_dir.path() / "range_spiral.3mf").string();
+    StoreParams params;
+    params.path = path;
+    params.model = &model;
+    params.config = &source;
+    params.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+    REQUIRE(store_bbs_3mf(params));
+
+    Model reloaded_model;
+    DynamicPrintConfig reloaded_config;
+    ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Disable};
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    bool bbl = false, orca = false;
+    Semver version;
+    const bool loaded = load_bbs_3mf(path.c_str(), &reloaded_config, &substitutions, &reloaded_model,
+        &plates, &presets, &bbl, &orca, &version, nullptr, LoadStrategy::LoadModel | LoadStrategy::LoadConfig);
+    release_PlateData_list(plates);
+    for (Preset *preset : presets)
+        delete preset;
+    REQUIRE(loaded);
+    REQUIRE(reloaded_model.objects.size() == 1);
+    const auto &ranges = reloaded_model.objects.front()->layer_config_ranges;
+    REQUIRE(ranges.size() == 2);
+    for (const auto &[range, config] : ranges) {
+        REQUIRE(object->layer_config_ranges.count(range) == 1);
+        CHECK(config.get().opt_bool("range_spiral_mode"));
+        CHECK(config.get().opt_bool("range_spiral_mode_smooth"));
+        const auto *smoothing = config.get().option<ConfigOptionFloatOrPercent>("range_spiral_max_xy_smoothing");
+        REQUIRE(smoothing != nullptr);
+        CHECK(smoothing->percent);
+        CHECK_THAT(smoothing->value, Catch::Matchers::WithinAbs(75., 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_starting_flow_ratio"), Catch::Matchers::WithinAbs(0.25, 1e-6));
+        CHECK_THAT(config.opt_float("range_spiral_finishing_flow_ratio"), Catch::Matchers::WithinAbs(0.6, 1e-6));
+    }
+}
+
+TEST_CASE("A non-Bambu Klipper project names its objects as the G-code does", "[3mf][Machine]")
+{
+    const auto stored_object_name = [](const Machine &machine) {
+        ScopedTemporaryFile gcode(".gcode");
+        save_string_file(gcode.path(), "G1 X10 Y10 E1\n");
+
+        Model        model;
+        ModelObject *object = model.add_object();
+        object->name        = "Cube";
+        object->add_volume(make_cube(10., 10., 10.));
+        object->add_instance();
+        ScopedTemporaryDir backup_dir("orca_machine_src");
+        model.set_backup_path(backup_dir.string());
+
+        DynamicPrintConfig cfg = DynamicPrintConfig::full_print_config();
+        cfg.set_deserialize_strict({ { "gcode_flavor", "klipper" } });
+        PlateData plate;
+        plate.plate_index     = 0;
+        plate.gcode_file      = gcode.string();
+        plate.is_sliced_valid = true;
+        plate.objects_and_instances.emplace_back(0, 0);
+        ScopedTemporaryFile file(".3mf");
+        const std::string   path = file.string();
+        StoreParams         sp;
+        sp.path     = path.c_str();
+        sp.model    = &model;
+        sp.config   = &cfg;
+        sp.machine  = machine;
+        sp.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence | SaveStrategy::WithGcode;
+        sp.plate_data_list.push_back(&plate);
+        REQUIRE(store_bbs_3mf(sp));
+
+        std::string slice_info;
+        REQUIRE(read_cad_recipe_entry(path, slice_info, "Metadata/slice_info.config"));
+        const std::string name_attr = "name=\"";
+        const size_t      begin     = slice_info.find(name_attr, slice_info.find("<object "));
+        REQUIRE(begin != std::string::npos);
+        return slice_info.substr(begin + name_attr.size(), slice_info.find('"', begin + name_attr.size()) - begin - name_attr.size());
+    };
+    CHECK(stored_object_name(Machine::from_bambu_flag(false)) == "Cube_id_0_copy_0");
+    CHECK(stored_object_name(Machine::from_bambu_flag(true)) == "Cube");
 }

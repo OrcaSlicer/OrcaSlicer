@@ -15,6 +15,9 @@
 #include <cstdint>
 #include <functional>
 #include <iterator>
+#include <numeric>
+#include <tbb/blocked_range.h>
+#include <tbb/parallel_for.h>
 #include <Eigen/Geometry>
 #include <libqhull_r/libqhull_r.h>
 #include <cstdio>
@@ -1020,16 +1023,16 @@ indexed_triangle_set its_make_frustum(double r, double h, double fa)
 // Generate the mesh for a torus
 // r: major radius (distance from center of tube to center of torus)
 // h: minor radius (radius of the tube)
-// fa: angular step in radians (smaller = more segments)
-indexed_triangle_set its_make_torus(double r, double h, double fa)
+// fa_major, fa_minor: angular steps in radians around the main ring and the tube (smaller = more segments)
+indexed_triangle_set its_make_torus(double r, double h, double fa_major, double fa_minor)
 {
     indexed_triangle_set mesh;
     auto& vertices = mesh.vertices;
     auto& facets = mesh.indices;
 
     // Number of segments around the main ring and the tube
-    size_t n_major = (size_t)ceil(2. * PI / fa);
-    size_t n_minor = (size_t)ceil(2. * PI / fa);
+    size_t n_major = (size_t)ceil(2. * PI / fa_major);
+    size_t n_minor = (size_t)ceil(2. * PI / fa_minor);
 
     double major_step = 2. * PI / n_major;
     double minor_step = 2. * PI / n_minor;
@@ -1625,6 +1628,213 @@ std::vector<Vec3f> its_face_normals(const indexed_triangle_set &its)
     normals.reserve(its.indices.size());
     for (stl_triangle_vertex_indices face : its.indices)
         normals.push_back(its_face_normal(its, face));
+    return normals;
+}
+
+// Turns each face whose tilt against a much thicker face may be only the rounding of its vertices to the direction of that
+// face, keeping its length. It spreads from the thicker face across shared edges, the thickest faces first.
+static void align_thin_faces(const indexed_triangle_set &its, const VertexFaceIndex &vertex_faces, double max_degrees, double rounding,
+                             std::vector<Vec3d> &area_normals)
+{
+    // Faces of similar thickness are left alone, so a finely tessellated curve keeps its shape.
+    constexpr double min_thickness_ratio = 10.;
+    // Coordinates are floats, so an offset of exactly one rounding step can read slightly longer.
+    const double     max_offset          = 1.1 * rounding;
+    const size_t     num_faces           = its.indices.size();
+    // The height over the longest side, 0 for the faces to leave out: degenerate, or with NaN or infinite coordinates.
+    std::vector<double> thickness(num_faces, 0.);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_faces), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t f = range.begin(); f < range.end(); ++f)
+            if (const double double_area = area_normals[f].norm(); double_area > 0. && std::isfinite(double_area)) {
+                const stl_triangle_vertex_indices &face = its.indices[f];
+                double                             longest_squared = 0.;
+                for (int i = 0; i < 3; ++i)
+                    longest_squared = std::max(longest_squared, (its.vertices[face[(i + 1) % 3]].cast<double>() -
+                                                                 its.vertices[face[i]].cast<double>()).squaredNorm());
+                thickness[f] = double_area / std::sqrt(longest_squared);
+            }
+    });
+    // Looks an edge up at its vertex with fewer faces, so that a triangle fan costs a few comparisons per face.
+    const auto for_each_neighbor = [&its, &vertex_faces](size_t f, const auto &visit) {
+        const stl_triangle_vertex_indices &face = its.indices[f];
+        for (int i = 0; i < 3; ++i) {
+            int from = face[i];
+            int to   = face[(i + 1) % 3];
+            if (vertex_faces.count(from) > vertex_faces.count(to))
+                std::swap(from, to);
+            for (const size_t g : vertex_faces[from])
+                if (const stl_triangle_vertex_indices &other = its.indices[g]; g != f && (other[0] == to || other[1] == to || other[2] == to))
+                    visit(g);
+        }
+    };
+    const auto much_thinner = [&thickness](size_t f, size_t than) {
+        return thickness[f] > 0. && thickness[f] * min_thickness_ratio <= thickness[than];
+    };
+
+    std::vector<char> next_to_thin(num_faces, 0);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_faces), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t f = range.begin(); f < range.end(); ++f)
+            if (thickness[f] > 0.) // A face that repeats the apex of a fan would scan the whole fan.
+                for_each_neighbor(f, [&, f](size_t g) { next_to_thin[f] |= char(much_thinner(g, f)); });
+    });
+    std::vector<size_t> sources;
+    for (size_t f = 0; f < num_faces; ++f)
+        if (next_to_thin[f])
+            sources.push_back(f);
+    // A face is aligned only to a thicker one, so by its turn as a source it has been aligned if it ever will be.
+    std::stable_sort(sources.begin(), sources.end(), [&thickness](size_t l, size_t r) { return thickness[l] > thickness[r]; });
+
+    std::vector<char>   settled(num_faces, 0);
+    std::vector<size_t> pending;
+    for (const size_t source : sources) {
+        if (settled[source])
+            continue;
+        settled[source]    = 1;
+        const Vec3d unit   = area_normals[source].normalized();
+        const Vec3d origin = its.vertices[its.indices[source][0]].cast<double>();
+        pending.assign(1, source);
+        while (!pending.empty()) {
+            const size_t f = pending.back();
+            pending.pop_back();
+            for_each_neighbor(f, [&](size_t g) {
+                if (settled[g] || !much_thinner(g, source))
+                    return;
+                const stl_triangle_vertex_indices &face = its.indices[g];
+                for (int i = 0; i < 3; ++i)
+                    if (std::abs((its.vertices[face[i]].cast<double>() - origin).dot(unit)) > max_offset)
+                        return;
+                // Rounding moves a vertex by up to 0.87 of the step, so the two ends of the thickness by less than twice it.
+                const double max_tilt    = std::min(max_degrees * PI / 180., 2. * rounding / thickness[g]);
+                const double double_area = area_normals[g].norm();
+                if (area_normals[g].dot(unit) < double_area * std::cos(max_tilt))
+                    return;
+                area_normals[g] = double_area * unit;
+                settled[g]      = 1;
+                pending.push_back(g);
+            });
+        }
+    }
+}
+
+std::vector<Vec3f> its_smooth_corner_normals(const indexed_triangle_set &its, double threshold_degrees, double rounding)
+{
+    const size_t       num_faces = its.indices.size();
+    std::vector<Vec3f> normals(3 * num_faces, Vec3f::Zero());
+    const int          num_vertices = int(its.vertices.size());
+    if (std::any_of(its.indices.begin(), its.indices.end(), [num_vertices](const stl_triangle_vertex_indices &face) {
+            return face.minCoeff() < 0 || face.maxCoeff() >= num_vertices;
+        }))
+        return normals;
+
+    // A face normal's length is twice the face area, so summing them weights by area.
+    std::vector<Vec3d> area_normals(num_faces);
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, num_faces), [&](const tbb::blocked_range<size_t> &range) {
+        for (size_t f = range.begin(); f < range.end(); ++f) {
+            const stl_triangle_vertex_indices &face = its.indices[f];
+            const Vec3d                        v0   = its.vertices[face[0]].cast<double>();
+            area_normals[f] = (its.vertices[face[1]].cast<double>() - v0).cross(its.vertices[face[2]].cast<double>() - v0);
+        }
+    });
+    const VertexFaceIndex vertex_faces(its);
+    if (rounding > 0.)
+        align_thin_faces(its, vertex_faces, threshold_degrees, rounding, area_normals);
+
+    // Faces within merge_degrees of a group's first face join it; two groups whose first faces differ by an angle within
+    // twice merge_degrees (plus slack_degrees for rounding) of the threshold compare face by face, so merging never
+    // changes the result.
+    constexpr double merge_degrees  = 0.25;
+    constexpr double slack_degrees  = 1e-6;
+    const auto       cos_of_degrees = [](double degrees) { return std::cos(std::clamp(degrees, 0., 180.) * PI / 180.); };
+    const double     cos_threshold  = std::cos(threshold_degrees * PI / 180.);
+    const double     cos_merge      = cos_of_degrees(merge_degrees);
+    const double     cos_all_in     = cos_of_degrees(threshold_degrees - 2. * merge_degrees - slack_degrees);
+    const double     cos_all_out    = cos_of_degrees(threshold_degrees + 2. * merge_degrees + slack_degrees);
+    const auto       corner_id      = [&its](size_t face_id, size_t vertex_id) {
+        const stl_triangle_vertex_indices &face = its.indices[face_id];
+        return 3 * face_id + (size_t(face[0]) == vertex_id ? 0 : size_t(face[1]) == vertex_id ? 1 : 2);
+    };
+    tbb::parallel_for(tbb::blocked_range<size_t>(0, its.vertices.size()), [&](const tbb::blocked_range<size_t> &range) {
+        struct Group
+        {
+            Vec3d  unit_normal;
+            Vec3d  area_normal_sum;
+            size_t num_faces;
+        };
+        std::vector<size_t> faces;
+        std::vector<Vec3d>  unit_normals;
+        std::vector<size_t> group_of_face;
+        std::vector<Group>  groups;
+        std::vector<size_t> group_start;
+        std::vector<size_t> group_members;
+        std::vector<size_t> group_next;
+        std::vector<size_t> near_groups;
+        for (size_t v = range.begin(); v < range.end(); ++v) {
+            faces.clear();
+            unit_normals.clear();
+            group_of_face.clear();
+            groups.clear();
+            // Checked before scanning the groups in order, so the faces of a large plane find their group at once
+            // whatever groups were opened before it.
+            size_t previous_group = 0;
+            size_t largest_group  = 0;
+            for (const size_t f : vertex_faces[v]) {
+                // Degenerate faces and faces with NaN or infinite coordinates are left out of every comparison, as in igl.
+                if (const double area_squared = area_normals[f].squaredNorm(); !(area_squared > 0. && std::isfinite(area_squared)))
+                    continue;
+                const Vec3d unit     = area_normals[f].normalized();
+                const auto  joins    = [&](size_t g) { return g < groups.size() && groups[g].unit_normal.dot(unit) > cos_merge; };
+                size_t      g        = joins(previous_group) ? previous_group : largest_group;
+                if (!joins(g)) {
+                    g = 0;
+                    while (g < groups.size() && !joins(g))
+                        ++g;
+                    if (g == groups.size())
+                        groups.push_back({unit, Vec3d::Zero(), 0});
+                }
+                groups[g].area_normal_sum += area_normals[f];
+                if (++groups[g].num_faces > groups[largest_group].num_faces)
+                    largest_group = g;
+                previous_group = g;
+                faces.push_back(f);
+                unit_normals.push_back(unit);
+                group_of_face.push_back(g);
+            }
+            // group_members[group_start[g], group_start[g + 1]) lists the faces of group g by their index in faces.
+            group_start.assign(groups.size() + 1, 0);
+            for (const size_t g : group_of_face)
+                ++group_start[g + 1];
+            std::partial_sum(group_start.begin(), group_start.end(), group_start.begin());
+            group_members.resize(faces.size());
+            group_next.assign(group_start.begin(), group_start.end() - 1);
+            for (size_t i = 0; i < faces.size(); ++i)
+                group_members[group_next[group_of_face[i]]++] = i;
+            for (size_t g = 0; g < groups.size(); ++g) {
+                Vec3d whole_groups_sum = Vec3d::Zero();
+                near_groups.clear();
+                for (size_t h = 0; h < groups.size(); ++h) {
+                    const double cos_between = groups[g].unit_normal.dot(groups[h].unit_normal);
+                    if (cos_between > cos_all_in)
+                        whole_groups_sum += groups[h].area_normal_sum;
+                    else if (cos_between >= cos_all_out)
+                        near_groups.push_back(h);
+                }
+                const Vec3f group_normal = whole_groups_sum.normalized().cast<float>();
+                for (size_t k = group_start[g]; k < group_start[g + 1]; ++k) {
+                    const size_t i      = group_members[k];
+                    Vec3f        normal = group_normal;
+                    if (!near_groups.empty()) {
+                        Vec3d sum = whole_groups_sum;
+                        for (const size_t h : near_groups)
+                            for (size_t l = group_start[h]; l < group_start[h + 1]; ++l)
+                                if (unit_normals[i].dot(unit_normals[group_members[l]]) > cos_threshold)
+                                    sum += area_normals[faces[group_members[l]]];
+                        normal = sum.normalized().cast<float>();
+                    }
+                    normals[corner_id(faces[i], v)] = normal;
+                }
+            }
+        }
+    });
     return normals;
 }
 

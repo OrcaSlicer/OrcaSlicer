@@ -220,7 +220,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV1(Slic3r::GUI::Plater* plater
         nozzle_info["ext"] = (used_logic_nozzle.extruder_id + 1);
 
         try {
-            nozzle_info["dia"] = std::stof(used_logic_nozzle.diameter);
+            nozzle_info["dia"] = boost::lexical_cast<float>(used_logic_nozzle.diameter);
         } catch(const std::exception& e) {
             BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": e=" << e.what();
             continue;
@@ -269,7 +269,11 @@ void DevNozzleMappingCtrl::ParseAutoNozzleMapping(const json& print_jj)
             }
 
             m_flush_weight_base = GetFlushWeight(m_obj);
-            BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
+            if (m_result == "success")
+                BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result;
+            else
+                BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << ": get_auto_nozzle_mapping: " << m_result << ", reason: " << m_mqtt_reason
+                                         << ", errno: " << m_errno;
         }
     }
 }

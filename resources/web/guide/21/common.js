@@ -281,7 +281,7 @@ function CreateVendorBlock(vendorName)
 			'		<a>' + alt + '</a>' +
 			'		<div class="BannerBtns" onClick="ChooseVendor('+"\'"+vendorName+"\'"+')">'+
 			'			<div class="modelCount"></div>' +
-			'			<input type="checkbox" class="VendorCheckbox"/>'+
+			'			<input type="checkbox" class="VendorCheckbox CheckBoxCtrl"/>'+
 			'		</div>'+	
 			'	</div>' +
 			'	<div class="PrinterArea">	' +
@@ -337,8 +337,10 @@ function UpdateSidebarVendors()
 {
 	let SidebarHTML = "";
 	$(`.OneVendorBlock`).each((i, el)=>{
-		UpdateVendorCheckbox(el.getAttribute("vendor"));
-		SidebarHTML +=`<div class="SidebarItem" onclick="scrollToVendor(this.textContent)">${el.getAttribute('vendor')}</div>`;
+		let vendor = el.getAttribute('vendor');
+		UpdateVendorCheckbox(vendor);
+		let label = vendor == "Custom" ? T("custom_vendor", "Custom") : vendor;
+		SidebarHTML +=`<div class="SidebarItem" vendor="${vendor}" onclick="scrollToVendor(this.getAttribute('vendor'))">${label}</div>`;
 	});
 	$('#SidebarVendors').html(SidebarHTML)
 }
@@ -441,16 +443,8 @@ function OnExitFilter() {
 	return nTotal;
 }
 
-function ShowNotice( nShow )
-{
-	if(nShow==0) {
-		$("#NoticeMask").hide();
-		$("#NoticeBody").hide();
-	}
-	else {
-		$("#NoticeMask").show();
-		$("#NoticeBody").show();
-	}
+function ShowNotice(nShow) {
+  	$("#NoticeMask").toggleClass("visible", nShow != 0);
 }
 
 // SNAPPY SCROLLING WITHOUT LAGS

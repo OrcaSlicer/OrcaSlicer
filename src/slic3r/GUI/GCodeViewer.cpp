@@ -3,6 +3,7 @@
 
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/Print.hpp"
+#include "libslic3r/calib.hpp"
 #include "libslic3r/Geometry.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Model.hpp"
@@ -14,6 +15,7 @@
 //BBS: add convex hull logic for toolpath check
 
 #include "GUI_App.hpp"
+#include "GUI_Colors.hpp"
 #include "Shortcuts.hpp"
 #include "Plater.hpp"
 #include "Camera.hpp"
@@ -24,10 +26,10 @@
 #include "FilamentGroupPopup.hpp"
 #include "GLToolbar.hpp"
 #include "libslic3r/BeltTransform.hpp"
-#include "libslic3r/GCode/MachineFrameTransform.hpp"
 #include "MsgDialog.hpp"
 #include <boost/container_hash/hash.hpp>
 #include "slic3r/GUI/MeshUtils.hpp"
+#include <initializer_list>
 #include <set>
 #include <string>
 #include "libvgcode/include/Types.hpp"
@@ -39,6 +41,7 @@
 #include "slic3r/GUI/ImGuiWrapper.hpp"
 #include "slic3r/GUI/GLModel.hpp"
 #include "slic3r/GUI/GLShader.hpp"
+#include "slic3r/GUI/OpenGLManager.hpp"
 #include "slic3r/GUI/Gizmos/GLGizmoUtils.hpp"
 #include "libslic3r/Point.hpp"
 #include <math.h>
@@ -59,6 +62,8 @@
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libvgcode/include/GCodeInputData.hpp"
 #include "libvgcode/include/ColorRange.hpp"
+#include <cfloat>
+#include <initializer_list>
 #include <optional>
 #include "libslic3r_version.h"
 #include <wx/busycursor.h>
@@ -70,6 +75,8 @@
 #include <wx/string.h>
 #include <wx/slider.h>
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Flow.hpp"
+#include "libslic3r/Exception.hpp"
 #include "slic3r/GUI/Event.hpp"
 #include <string_view>
 #include <functional>
@@ -126,44 +133,66 @@ namespace GUI {
 //        _u8L("Filament")
 //    };
 
-static std::string get_view_type_string(libvgcode::EViewType view_type)
+// ORCA: a translucent filament swatch goes over the checkerboard of the sidebar's clear swatch
+static void add_swatch(ImDrawList* draw_list, const ImVec2& min, const ImVec2& max, const ColorRGBA& color)
+{
+    if (color.is_transparent()) {
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 4; ++j)
+                draw_list->AddRectFilled(ImLerp(min, max, ImVec2(0.25f * i, 0.25f * j)), ImLerp(min, max, ImVec2(0.25f * (i + 1), 0.25f * (j + 1))),
+                                         (i + j) % 2 == 0 ? IM_COL32_WHITE : IM_COL32(217, 217, 217, 255));
+    }
+    draw_list->AddRectFilled(min, max, ImGuiWrapper::to_ImU32(color));
+}
+
+// The English name of a view type, marked for translation; empty for a type the preview does not offer.
+static const char* view_type_msgid(libvgcode::EViewType view_type)
 {
     if (view_type == libvgcode::EViewType::Summary)
-        return _u8L("Summary");
+        return L("Summary");
     else if (view_type == libvgcode::EViewType::FeatureType)
-        return _u8L("Line Type");
+        return L("Line Type");
     else if (view_type == libvgcode::EViewType::Height)
-        return _u8L("Layer Height");
+        return L("Layer Height");
     else if (view_type == libvgcode::EViewType::Width)
-        return _u8L("Line Width");
+        return L("Line Width");
+    // Orca: Keep one menu entry; the legend option selects its units and color scale.
+    else if (view_type == libvgcode::EViewType::Overhang)
+        return L("Overhang");
     else if (view_type == libvgcode::EViewType::Speed)
-        return _u8L("Speed");
+        return L("Speed");
     else if (view_type == libvgcode::EViewType::ActualSpeed)
-        return _u8L("Actual Speed");
+        return L("Actual Speed");
     else if (view_type == libvgcode::EViewType::Acceleration)
-        return _u8L("Acceleration");
+        return L("Acceleration");
     else if (view_type == libvgcode::EViewType::Jerk)
-        return _u8L("Jerk");
+        return L("Jerk");
     else if (view_type == libvgcode::EViewType::FanSpeed)
-        return _u8L("Fan Speed");
+        return L("Fan Speed");
     else if (view_type == libvgcode::EViewType::Temperature)
-        return _u8L("Temperature");
+        return L("Temperature");
     else if (view_type == libvgcode::EViewType::VolumetricFlowRate)
-        return _u8L("Flow");
+        return L("Flow");
     else if (view_type == libvgcode::EViewType::ActualVolumetricFlowRate)
-        return _u8L("Actual Flow");
+        return L("Actual Flow");
     else if (view_type == libvgcode::EViewType::Tool)
-        return _u8L("Tool");
+        return L("Tool");
     else if (view_type == libvgcode::EViewType::ColorPrint)
-        return _u8L("Filament");
+        return L("Filament");
     else if (view_type == libvgcode::EViewType::LayerTimeLinear)
-        return _u8L("Layer Time");
+        return L("Layer Time");
     else if (view_type == libvgcode::EViewType::LayerTimeLogarithmic)
-        return _u8L("Layer Time (log)");
+        return L("Layer Time (log)");
 // ORCA: Add Pressure Advance visualization support
     else if (view_type == libvgcode::EViewType::PressureAdvance)
-        return _u8L("Pressure Advance");
+        return L("Pressure Advance");
     return "";
+}
+
+static std::string get_view_type_string(libvgcode::EViewType view_type)
+{
+    const char* msgid = view_type_msgid(view_type);
+    return *msgid == '\0' ? std::string() : _u8L(msgid);
 }
 
 // ORCA: Stable, locale independent names used to persist a view type in the application config.
@@ -180,6 +209,7 @@ static const std::vector<std::pair<std::string, libvgcode::EViewType>>& view_typ
         { "jerk",                         libvgcode::EViewType::Jerk },
         { "height",                       libvgcode::EViewType::Height },
         { "width",                        libvgcode::EViewType::Width },
+        { "overhang",                     libvgcode::EViewType::Overhang },
         { "volumetric_flow_rate",         libvgcode::EViewType::VolumetricFlowRate },
         { "actual_volumetric_flow_rate",  libvgcode::EViewType::ActualVolumetricFlowRate },
         { "layer_time_linear",            libvgcode::EViewType::LayerTimeLinear },
@@ -189,6 +219,22 @@ static const std::vector<std::pair<std::string, libvgcode::EViewType>>& view_typ
         { "pressure_advance",             libvgcode::EViewType::PressureAdvance },
     };
     return map;
+}
+
+// ORCA: the view type showing the value a calibration varies, when the preview has one.
+static std::optional<libvgcode::EViewType> calibration_view_type(CalibMode mode)
+{
+    switch (mode) {
+    case CalibMode::Calib_PA_Line:
+    case CalibMode::Calib_PA_Pattern:
+    case CalibMode::Calib_PA_Tower:        return libvgcode::EViewType::PressureAdvance;
+    case CalibMode::Calib_Temp_Tower:      return libvgcode::EViewType::Temperature;
+    case CalibMode::Calib_Flow_Rate:
+    case CalibMode::Calib_Vol_speed_Tower: return libvgcode::EViewType::VolumetricFlowRate;
+    case CalibMode::Calib_VFA_Tower:       return libvgcode::EViewType::Speed;
+    case CalibMode::Calib_Cornering:       return libvgcode::EViewType::Jerk;
+    default:                               return std::nullopt;
+    }
 }
 
 // Find an index of a value in a sorted vector, which is in <z-eps, z+eps>.
@@ -347,9 +393,11 @@ void GCodeViewer::SequentialView::Marker::render(int canvas_width, int canvas_he
     const Camera& camera = wxGetApp().plater()->get_camera();
     const Transform3d& view_matrix = camera.get_view_matrix();
     float scale_factor = m_scale_factor;
-    const Transform3d model_matrix = (Geometry::translation_transform((m_world_position + m_model_z_offset * Vec3f::UnitZ()).cast<double>()) *
-        Geometry::translation_transform(scale_factor * m_model.get_bounding_box().size().z() * Vec3d::UnitZ()) * Geometry::rotation_transform({ M_PI, 0.0, 0.0 })) *
-        Geometry::scale_transform(scale_factor);
+    // ORCA Tilt the model around the nozzle tip
+    const Transform3d tilt(Eigen::Quaterniond::FromTwoVectors(Vec3d::UnitZ(), m_nozzle_axis));
+    const Transform3d model_matrix = Geometry::translation_transform(m_world_position.cast<double>()) * tilt *
+        Geometry::translation_transform((m_model_z_offset + scale_factor * m_model.get_bounding_box().size().z()) * Vec3d::UnitZ()) *
+        Geometry::rotation_transform({ M_PI, 0.0, 0.0 }) * Geometry::scale_transform(scale_factor);
     shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
     shader->set_uniform("projection_matrix", camera.get_projection_matrix());
     const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
@@ -410,7 +458,7 @@ static std::string to_string(libvgcode::EGCodeExtrusionRole role)
     }
 }
 
-void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type, bool has_overhang_metadata)
 {
     static bool properties_shown = false;
     
@@ -442,6 +490,18 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             }
         }
         const bool is_extrusion = vertex.is_extrusion();
+        // Orca: A line drawn as several vertices by its overhang profile reads as its largest measured part, in each
+        // unit, found once and only for a readout that shows it. A move that is no extrusion has no overhang.
+        std::optional<LineOverhang> overhang;
+        const bool overhang_shown = view_type == libvgcode::EViewType::Overhang ||
+                                    (properties_shown && has_overhang_metadata);
+        if (is_extrusion && overhang_shown) {
+            if (vertex_id < viewer->get_vertices_count())
+                overhang = line_overhang(vertex_id, viewer->get_vertices_count(),
+                    [viewer](size_t i) -> const libvgcode::PathVertex& { return viewer->get_vertex_at(i); });
+            else if (vertex.has_overhang())
+                overhang = LineOverhang{vertex.overhang_share(), vertex.overhang_degree()};
+        }
 
         const ImGuiStyle& style = ImGui::GetStyle();
 
@@ -466,6 +526,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
                     sprintf(detail_buf, "%s%.2f", _u8L("Width: ").c_str(), vertex.width);
                 else
                     sprintf(detail_buf, "%s%s", _u8L("Width: ").c_str(), NA_CSTR);
+                break;
+            // Orca: Match the active legend units at the sequential marker; non-extrusion moves have no overhang.
+            case libvgcode::EViewType::Overhang:
+                if (overhang) {
+                    if (viewer->is_overhang_percentage())
+                        // TRN G-code preview, next to the position marker: the share of the line's width that has
+                        // no material below it. %.1f is the number, %% the percent sign.
+                        sprintf(detail_buf, _u8L("Overhang: %.1f %%").c_str(), overhang->share);
+                    else
+                        // TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+                        // of degrees.
+                        sprintf(detail_buf, _u8L("Overhang: %.1f °").c_str(), overhang->degree);
+                } else
+                    // TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+                    sprintf(detail_buf, _u8L("Overhang: %s").c_str(), NA_CSTR);
                 break;
             case libvgcode::EViewType::VolumetricFlowRate:
                 if (is_extrusion)
@@ -508,7 +583,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         if (properties_shown) {
             float label_w = 0.0f;
             float value_w = 0.0f;
-            properties_rows.reserve(14);
+            properties_rows.reserve(16);
             auto add_row = [&properties_rows, &label_w, &value_w](std::string label, std::string value) {
                  label_w = std::max(label_w, ImGui::CalcTextSize(label.c_str()).x);
                  value_w = std::max(value_w, ImGui::CalcTextSize(value.c_str()).x);
@@ -519,6 +594,24 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
             add_row(_u8L("Line Type"), is_extrusion ? _u8L(to_string(vertex.role)) : NA_TXT);
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.width); else strcpy(buff, NA_CSTR);
             add_row(_u8L("Width"), buff);
+            // Orca: Missing metadata is not evidence of a fully supported wall. Match the selector's
+            // availability rule, but retain both representations for files that actually provide them.
+            if (has_overhang_metadata) {
+                if (overhang)
+                    sprintf(buff, "%.1f %%", overhang->share);
+                else
+                    strcpy(buff, NA_CSTR);
+                // TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+                // share of the line's width with no material below it, in percent.
+                add_row(_u8L("Overhang (%)"), buff);
+                if (overhang)
+                    sprintf(buff, "%.1f %s", overhang->degree, "°");
+                else
+                    strcpy(buff, NA_CSTR);
+                // TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+                // degrees.
+                add_row(_u8L("Overhang (°)"), buff);
+            }
             if (is_extrusion) sprintf(buff, ("%.3f " + _u8L("mm")).c_str(), vertex.height); else strcpy(buff, NA_CSTR);
             add_row(_u8L("Height"), buff);
             // ORCA: Length of the move ending at the current vertex. Arc moves (G2/G3) are discretized
@@ -567,7 +660,8 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
 
         // "ToolPosition" layout width calculation
         const float axes_spacing_x = ImGui::CalcTextSize("sp").x;                                  // Spacing between axes labels
-        const float axes_width     = ImGui::CalcTextSize("X 999.999").x;                           // Width of the longest possible axis label
+        const char* axes_sample    = m_high_precision_gcode ? "X 999.9999" : "X 999.999";          // The longest possible axis label, see the precision of the position below
+        const float axes_width     = ImGui::CalcTextSize(axes_sample).x;                           // Width of the longest possible axis label
         const float axes_content_w = 3.0f * axes_width + 2.0f * axes_spacing_x;                    // Three axes
         const float speed_width    = ImGui::CalcTextSize((_u8L("Speed: ") + "9999  ").c_str()).x;  // Width of the longest possible speed label
         const float detail_width   = ImGui::CalcTextSize(detail_buf).x;                            // Width of the detail text
@@ -767,27 +861,35 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
 
         ImGui::BeginGroup(); // group contents to make information area more compact
 
-        // ORCA Use colorized axes labels & reduce precision on big scaled prints
-        auto pos       =vertex.position;
-        int  max_value = std::round(std::max(std::max(pos[0], pos[1]),pos[2]));
-        auto precision = max_value > 9999 ? "%.1f" : max_value > 999 ? "%.2f" : "%.3f";
+        // Preview vertices include the plate offset for rendering in scene coordinates.
+        // Show the position relative to the current plate instead.
+        auto pos = vertex.position;
+        const Vec3d plate_origin = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_origin();
+        pos[0] -= static_cast<float>(plate_origin.x());
+        pos[1] -= static_cast<float>(plate_origin.y());
+
+        // ORCA Use colorized axis labels & reduce precision on large-scale prints,
+        // show one more decimal when the G-code was exported with high precision
+        int  max_value = std::round(std::max(std::max(pos[0], pos[1]), pos[2]));
+        auto precision = m_high_precision_gcode ? (max_value > 9999 ? "%.2f" : max_value > 999 ? "%.3f" : "%.4f")
+                                                : (max_value > 9999 ? "%.1f" : max_value > 999 ? "%.2f" : "%.3f");
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos[0]);
         ImGui::Text("%s", xBuf);
 
         char yBuf[32];
         ImGui::SameLine(axes_width + axes_spacing_x);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos[1]);
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(2.0f * (axes_width + axes_spacing_x));
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos[2]);
         ImGui::Text("%s", zBuf);
@@ -797,7 +899,7 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
 
         char spdBuf[128];
         sprintf(spdBuf, "%s%.0f ", _u8L("Speed: ").c_str(), vertex.feedrate);
-        ImGuiWrapper::text(spdBuf); // render Speed as differrent item to keep next item in same place
+        ImGuiWrapper::text(spdBuf); // render Speed as different item to keep next item in same place
         
         if (detail_buf[0] != '\0') { // dont render if buffer empty
             ImGui::SameLine(speed_width);
@@ -828,21 +930,21 @@ void GCodeViewer::SequentialView::Marker::render_position_window(const libvgcode
         const float axes_width = ImGui::CalcTextSize("X 999.999sp").x;
 
         char xBuf[32];
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::X()),"X ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[X]),"X ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(xBuf, precision, pos.x());
         ImGui::Text("%s", xBuf);
 
         char yBuf[32]; 
         ImGui::SameLine(axes_width);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Y()),"Y ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]),"Y ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(yBuf, precision, pos.y());
         ImGui::Text("%s", yBuf);
 
         char zBuf[32];
         ImGui::SameLine(axes_width * 2);
-        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ColorRGBA::Z()),"Z ");
+        ImGui::TextColored(ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]),"Z ");
         ImGui::SameLine(0,0); // ignore item spacing
         sprintf(zBuf, precision, pos.z());
         ImGui::Text("%s", zBuf);
@@ -1023,7 +1125,9 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     ImGui::SetNextWindowSize(ImVec2(required_width, wnd_height), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::SetNextWindowBgAlpha(0.8f);
-    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove);
+    // ORCA: taking focus on appearing closes open popups, like the preview menu that shows this window
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
 
     // center the text in the window by pushing down the first line
     const float f_lines_count = static_cast<float>(lines_count);
@@ -1108,10 +1212,10 @@ void GCodeViewer::SequentialView::render_marker(const bool has_render_path, int 
     }
 }
 
-void GCodeViewer::SequentialView::render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type)
+void GCodeViewer::SequentialView::render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type, bool has_overhang_metadata)
 {
     if (has_render_path && m_show_marker)
-        marker.render_position_window(viewer, canvas_width, canvas_height, view_type);
+        marker.render_position_window(viewer, canvas_width, canvas_height, view_type, has_overhang_metadata);
 
     //float bottom = wxGetApp().plater()->get_current_canvas3D()->get_canvas_size().get_height();
     // BBS
@@ -1132,6 +1236,7 @@ GCodeViewer::GCodeViewer()
 GCodeViewer::~GCodeViewer()
 {
     reset();
+    release_caster_depth();
     if (m_moves_slider) {
         delete m_moves_slider;
         m_moves_slider = nullptr;
@@ -1241,12 +1346,59 @@ bool GCodeViewer::view_type_from_config_name(const std::string& name, libvgcode:
 std::vector<std::pair<std::string, std::string>> GCodeViewer::default_view_type_choices()
 {
     std::vector<std::pair<std::string, std::string>> choices = {
-        { "auto", _u8L("Automatic") },
-        { "last", _u8L("Last used") },
+        { "auto", L("Automatic") },
+        { "last", L("Last used") },
     };
     for (const auto& [name, type] : view_type_config_map())
-        choices.push_back({ name, get_view_type_string(type) });
+        choices.push_back({ name, view_type_msgid(type) });
     return choices;
+}
+
+std::vector<libvgcode::EViewType> GCodeViewer::view_type_menu(bool has_overhang_metadata)
+{
+    // BBS initialzed view_type items
+    std::vector<libvgcode::EViewType> items = {
+        libvgcode::EViewType::Summary,
+        libvgcode::EViewType::FeatureType,
+        libvgcode::EViewType::ColorPrint,
+        libvgcode::EViewType::Speed,
+        libvgcode::EViewType::ActualSpeed,
+        libvgcode::EViewType::Acceleration,
+        libvgcode::EViewType::Jerk,
+        libvgcode::EViewType::Height,
+        libvgcode::EViewType::Width,
+    };
+    // Orca: Expose the unified overhang view only when loaded G-code supplies its source data.
+    if (has_overhang_metadata)
+        items.push_back(libvgcode::EViewType::Overhang);
+    items.insert(items.end(), {
+        libvgcode::EViewType::VolumetricFlowRate,
+        libvgcode::EViewType::ActualVolumetricFlowRate,
+        libvgcode::EViewType::LayerTimeLinear,
+        libvgcode::EViewType::LayerTimeLogarithmic,
+        libvgcode::EViewType::FanSpeed,
+        libvgcode::EViewType::Temperature,
+        // ORCA: Add Pressure Advance visualization support
+        libvgcode::EViewType::PressureAdvance,
+    });
+    return items;
+}
+
+// Numeric legend ranges in plate_slice_stats. Both layer time scales share one range.
+std::vector<libvgcode::EViewType> GCodeViewer::range_view_types(bool has_overhang_metadata)
+{
+    using libvgcode::EViewType;
+    auto types = view_type_menu(has_overhang_metadata);
+    types.erase(std::remove_if(types.begin(), types.end(), [](EViewType type) {
+        return type == EViewType::Summary || type == EViewType::FeatureType || type == EViewType::ColorPrint ||
+               type == EViewType::LayerTimeLogarithmic;
+    }), types.end());
+    return types;
+}
+
+libvgcode::EViewType GCodeViewer::available_view_type(libvgcode::EViewType type, bool has_overhang_metadata)
+{
+    return type == libvgcode::EViewType::Overhang && !has_overhang_metadata ? libvgcode::EViewType::FeatureType : type;
 }
 
 void GCodeViewer::select_view_type(libvgcode::EViewType type)
@@ -1256,17 +1408,65 @@ void GCodeViewer::select_view_type(libvgcode::EViewType type)
     set_view_type(type);
 }
 
+void GCodeViewer::pick_view_type(libvgcode::EViewType type)
+{
+    m_fold = false;
+    select_view_type(type);
+    reset_visible(type);
+    // ORCA: remember the pick so the "Last used" preview default can restore it
+    const std::string view_type_name = view_type_to_config_name(type);
+    if (!view_type_name.empty())
+        wxGetApp().app_config->set("preview_last_view_type", view_type_name);
+    update_moves_slider();
+#if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
+    wxGetApp().imgui()->set_requires_extra_frame();
+#else
+    wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+    wxGetApp().plater()->get_current_canvas3D()->request_extra_frame();
+#endif
+}
+
+bool GCodeViewer::can_switch_time_mode() const
+{
+    std::vector<std::string> time_strs;
+    for (size_t i = 0; i < m_print_statistics.modes.size(); ++i) {
+        if (m_print_statistics.modes[i].time > 0.0f) {
+            const std::string time_str = short_time(get_time_dhms(m_print_statistics.modes[i].time));
+            const auto it = std::find(time_strs.begin(), time_strs.end(), time_str);
+            if (it == time_strs.end())
+                time_strs.emplace_back(time_str);
+        }
+    }
+    return time_strs.size() > 1;
+}
+
+void GCodeViewer::set_time_mode(libvgcode::ETimeMode mode)
+{
+    m_viewer.set_time_mode(mode);
+#if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
+    wxGetApp().imgui()->set_requires_extra_frame();
+#else
+    wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+    wxGetApp().plater()->get_current_canvas3D()->request_extra_frame();
+#endif // ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
+}
+
 // ORCA: Pick the view type the preview opens with, following the "preview_default_view_type" preference:
 // a fixed view type, the one the user picked last ("last"), or the automatic choice ("auto", the default)
 // which shows Filament for multi material prints and Line Type for single material ones.
+// A calibration's view, when given, takes precedence over the preference.
 // The default is only (re)applied when it actually changes, so a view type picked by hand survives a reslice.
-void GCodeViewer::apply_default_view_type()
+void GCodeViewer::apply_default_view_type(std::optional<libvgcode::EViewType> calibration_view)
 {
     const std::string preference = wxGetApp().app_config->get("preview_default_view_type");
 
     std::string key = preference;
     libvgcode::EViewType type = libvgcode::EViewType::FeatureType;
-    if (preference == "last") {
+    if (calibration_view) {
+        type = *calibration_view;
+        key  = "calibration_" + view_type_to_config_name(type);
+    }
+    else if (preference == "last") {
         if (!view_type_from_config_name(wxGetApp().app_config->get("preview_last_view_type"), type))
             type = libvgcode::EViewType::FeatureType;
     }
@@ -1275,6 +1475,13 @@ void GCodeViewer::apply_default_view_type()
         const bool multi_material = m_viewer.get_used_extruders_count() > 1;
         type = multi_material ? libvgcode::EViewType::ColorPrint : libvgcode::EViewType::FeatureType;
         key = multi_material ? "auto_multi_material" : "auto_single_material";
+    }
+
+    // A saved overhang preference is available only for G-code carrying its metadata.
+    // Distinguish the fallback so the preference is applied again when metadata becomes available.
+    if (const libvgcode::EViewType available = available_view_type(type, m_has_overhang_metadata); available != type) {
+        type = available;
+        key += "_without_overhang_metadata";
     }
 
     if (m_applied_default_view_type_key == key)
@@ -1286,35 +1493,29 @@ void GCodeViewer::apply_default_view_type()
 
 void GCodeViewer::update_by_mode(ConfigOptionMode mode)
 {
-    view_type_items.clear();
+    // Orca: Preserve the selected semantic view while rebuilding the menu; indices shift when the
+    // optional overhang entry appears or disappears.
+    const libvgcode::EViewType selected_view_type =
+        m_view_type_sel >= 0 && static_cast<size_t>(m_view_type_sel) < view_type_items_str.size() ?
+            view_type_items[m_view_type_sel] : libvgcode::EViewType::FeatureType;
+
+    view_type_items = view_type_menu(m_has_overhang_metadata);
     view_type_items_str.clear();
     options_items.clear();
-
-    // BBS initialzed view_type items
-    view_type_items.push_back(libvgcode::EViewType::Summary);
-    view_type_items.push_back(libvgcode::EViewType::FeatureType);
-    view_type_items.push_back(libvgcode::EViewType::ColorPrint);
-    view_type_items.push_back(libvgcode::EViewType::Speed);
-    view_type_items.push_back(libvgcode::EViewType::ActualSpeed);
-    view_type_items.push_back(libvgcode::EViewType::Acceleration);
-    view_type_items.push_back(libvgcode::EViewType::Jerk);
-    view_type_items.push_back(libvgcode::EViewType::Height);
-    view_type_items.push_back(libvgcode::EViewType::Width);
-    view_type_items.push_back(libvgcode::EViewType::VolumetricFlowRate);
-    view_type_items.push_back(libvgcode::EViewType::ActualVolumetricFlowRate);
-    view_type_items.push_back(libvgcode::EViewType::LayerTimeLinear);
-    view_type_items.push_back(libvgcode::EViewType::LayerTimeLogarithmic);
-    view_type_items.push_back(libvgcode::EViewType::FanSpeed);
-    view_type_items.push_back(libvgcode::EViewType::Temperature);
-// ORCA: Add Pressure Advance visualization support
-    view_type_items.push_back(libvgcode::EViewType::PressureAdvance);
-    //if (mode == ConfigOptionMode::comDevelop) {
-    //    view_type_items.push_back(EViewType::Tool);
-    //}
 
     for (int i = 0; i < view_type_items.size(); i++) {
         view_type_items_str.push_back(get_view_type_string(view_type_items[i]));
     }
+
+    // Orca: Restore the previous selection by type. An overhang view active for the preceding G-code falls back to
+    // Line Type when the new G-code has no metadata, keeping the roles the user hid, as the default view does: only the
+    // user's own pick of a view in the combo box shows them all again.
+    const libvgcode::EViewType shown_view_type = available_view_type(selected_view_type, m_has_overhang_metadata);
+    const auto selected_it = std::find(view_type_items.begin(), view_type_items.end(), shown_view_type);
+    m_view_type_sel = selected_it != view_type_items.end() ?
+        static_cast<int>(std::distance(view_type_items.begin(), selected_it)) : 0;
+    if (shown_view_type != selected_view_type && m_gl_data_initialized)
+        set_view_type(shown_view_type);
 
     // BBS for first layer inspection
     view_type_items.push_back(libvgcode::EViewType::Tool);
@@ -1335,52 +1536,6 @@ std::vector<int> GCodeViewer::get_plater_extruder()
     return m_plater_extruder;
 }
 
-// Belt printers: compute the full machine->model back-transform from the print
-// config, so the "designed" (upright) G-code preview maps each toolpath vertex
-// back to Cartesian space. The G-code forward pipeline is (BeltKinematics::
-// to_machine_coords):  gcode = MachineFrame( AxisRemap( X ) ), with X the model
-// already un-rotated to Cartesian by the back-transform. So the inverse is:
-//   model = AxisRemap^-1 . MachineFrame^-1
-// (origin-snap is a per-instance translation that only shifts position, not
-// orientation, so it is intentionally omitted.)
-static Transform3d compute_belt_back_transform(const PrintConfig& cfg)
-{
-    if (!cfg.belt_printer.value)
-        return Transform3d::Identity();
-
-    MachineFrameTransform mft;
-    mft.init_from_config(cfg);
-    const Transform3d mf_inv = mft.is_active() ? Transform3d(mft.transform().inverse())
-                                               : Transform3d::Identity();
-
-    // Forward G-code axis remap as an affine matrix (out_i = sign * in[r_i % 3], plus a
-    // build-volume offset for Rev axes). This is the matrix form of the per-point
-    // GCodeWriter::apply_axis_remap (row convention: each OUTPUT axis selects an input
-    // axis + sign) and MUST stay in sync with it. The build-volume max matches what the
-    // writer is fed in GCode.cpp (printable_area max + printable_height). (Follow-up:
-    // precompute this matrix once in GCodeWriter and share it with apply_axis_remap to
-    // remove the parallel encoding.)
-    Transform3d ar = Transform3d::Identity();
-    const int rr[3] = { int(cfg.gcode_remap_x.value), int(cfg.gcode_remap_y.value), int(cfg.gcode_remap_z.value) };
-    if (rr[0] != 0 || rr[1] != 1 || rr[2] != 2) {
-        BoundingBoxf bbox_bed(cfg.printable_area.values);
-        const Vec3d vmax(bbox_bed.max.x(), bbox_bed.max.y(), cfg.printable_height.value);
-        Matrix3d M = Matrix3d::Zero();
-        Vec3d    t = Vec3d::Zero();
-        for (int i = 0; i < 3; ++i) {
-            const int axis = rr[i] % 3;
-            if (rr[i] < 3)      M(i, axis) =  1.0;
-            else if (rr[i] < 6) M(i, axis) = -1.0;
-            else              { M(i, axis) = -1.0; t[i] = vmax[axis]; }
-        }
-        ar.linear()      = M;
-        ar.translation() = t;
-    }
-    const Transform3d ar_inv = ar.inverse();
-
-    return ar_inv * mf_inv;
-}
-
 //BBS: always load shell at preview
 void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const Print& print, const std::vector<std::string>& str_tool_colors,
                 const std::vector<std::string>& str_color_print_colors, const BuildVolume& build_volume,
@@ -1397,14 +1552,22 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_belt_view_enabled = gcode_result.belt_tilt_angle > 0.f;
     m_belt_angle_deg    = gcode_result.belt_tilt_angle;
 
+    // The tool position readout shows coordinates with the precision the G-code was exported with.
+    // For a file opened from disk, print.config() holds the value from its config block as well.
+    m_sequential_view.marker.set_high_precision_gcode(print.config().high_precision_gcode.value);
+
     const bool current_top_layer_only = m_viewer.is_top_layer_only_view_range();
     const bool required_top_layer_only = get_app_config()->get_bool("seq_top_layer_only");
     if (current_top_layer_only != required_top_layer_only)
         m_viewer.toggle_top_layer_only_view_range();
 
+    read_reduced_detail_preferences();
+
     // ORCA: darken the layers the preview layer slider is not scrubbed to
     m_viewer.set_dim_previous_layers(get_app_config()->get_bool("preview_dim_previous_layers"));
     m_viewer.set_dim_previous_layers_brightness(0.01f * std::stoi(get_app_config()->get("preview_dim_previous_layers_brightness")));
+    m_viewer.set_translucent_filaments(get_app_config()->get_bool("preview_translucent_filaments"));
+    update_ranges_colors();
 
     // avoid processing if called with the same gcode_result.
     // On a belt printer the toolpath geometry fed to libvgcode also depends on the
@@ -1415,22 +1578,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
         //BBS: add logs
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": the same id %1%, return directly, result %2% ") % m_last_result_id % (&gcode_result);
 
-        // collect tool colors
-        libvgcode::Palette tools_colors;
-        tools_colors.reserve(str_tool_colors.size());
-        for (const std::string& color : str_tool_colors) {
-            tools_colors.emplace_back(libvgcode::convert(color));
-        }
-        m_viewer.set_tool_colors(tools_colors);
-
-        // collect color print colors
-        libvgcode::Palette color_print_colors;
-        const std::vector<std::string>& str_colors = str_color_print_colors.empty() ? str_tool_colors : str_color_print_colors;
-        color_print_colors.reserve(str_colors.size());
-        for (const std::string& color : str_colors) {
-            color_print_colors.emplace_back(libvgcode::convert(color));
-        }
-        m_viewer.set_color_print_colors(color_print_colors);
+        m_viewer.set_tool_colors(libvgcode::convert_filament_colors(str_tool_colors));
+        m_viewer.set_color_print_colors(libvgcode::convert_filament_colors(str_color_print_colors.empty() ? str_tool_colors : str_color_print_colors));
         return;
     }
 
@@ -1463,7 +1612,7 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // raw machine-frame G-code is shown (useful for checking the transform itself).
     const bool is_belt = m_belt_view_enabled && print.config().belt_printer.value;
     Transform3d belt_inv = (is_belt && m_belt_show_designed)
-        ? compute_belt_back_transform(print.config()) : Transform3d::Identity();
+        ? BeltTransformPipeline::build_gcode_back_transform(print.config()) : Transform3d::Identity();
     // Belt: move positions are stored as gcode_Z + belt_z_origin (the start G-code's
     // purge-blob advance baked into the machine-Z origin by its G92 Z0 resets). Subtract
     // that constant before the linear back-transform so every toolpath maps to the model's
@@ -1559,9 +1708,19 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             const Vec3d d = model_bb.min - tp_bb.min;
             belt_inv = Transform3d(Eigen::Translation3d(d)) * belt_inv;
         }
+        // The masses into the toolpaths' frame.
+        m_plate_mass.transform(belt_inv);
+        for (std::vector<GCodeProcessorResult::ObjectMass>* masses : { &m_object_masses, &m_body_masses, &m_support_masses })
+            for (GCodeProcessorResult::ObjectMass& mass : *masses)
+                mass.transform(belt_inv);
     }
     libvgcode::GCodeInputData data = libvgcode::convert(gcode_result, str_tool_colors, str_color_print_colors, m_viewer,
         apply_belt ? &belt_inv : nullptr);
+    // ORCA Tilt the marker to the layer normal of the designed belt view
+    Vec3d nozzle_axis = Vec3d::UnitZ();
+    if (apply_belt)
+        nozzle_axis = BeltTransformPipeline::build_rotation_matrix(print.config()).row(2).transpose();
+    m_sequential_view.marker.set_nozzle_axis(nozzle_axis);
 
 //#define ENABLE_DATA_EXPORT 1
 //#if ENABLE_DATA_EXPORT
@@ -1679,6 +1838,20 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
             m_belt_layer_zs.clear();
     }
 
+    // The solid model is cut at the heights of the layer range's ends, which bound the range only
+    // if the layers never drop: printed object by object, the heights start over with each object.
+    // Two layers may share a height, as layers of objects with different layer heights can.
+    m_layers_z_rising = true;
+    float prev_z = 0.0f;
+    for (size_t i = 0; i < m_viewer.get_layers_count() && m_layers_z_rising; ++i) {
+        const float z = m_viewer.get_layer_z(i);
+        // a layer with no extrusion has no height
+        if (z == 0.0f)
+            continue;
+        m_layers_z_rising = z >= prev_z;
+        prev_z = z;
+    }
+
 // #if !VGCODE_ENABLE_COG_AND_TOOL_MARKERS
 //     const size_t vertices_count = m_viewer.get_vertices_count();
 //     m_cog.reset();
@@ -1731,6 +1904,10 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     m_last_result_id = gcode_result.id;
     m_last_belt_show_designed = m_belt_show_designed;
     m_gcode_result = &gcode_result;
+    // Orca: Rebuild the selector from parsed metadata instead of the live preset, which may have
+    // changed since this G-code was generated or may not describe an imported file.
+    m_has_overhang_metadata = gcode_result.has_overhang_metadata;
+    update_by_mode(mode);
     m_move_type_counts.fill(0);
     for (auto& move_type_times : m_move_type_times)
         move_type_times.fill(0.0f);
@@ -1767,10 +1944,16 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     // load_toolpaths(gcode_result, build_volume, exclude_bounding_box);
     
     // ORCA: Apply the default view type now that we know how many tools the G-code actually uses.
-    apply_default_view_type();
+    const bool flowrate_calib = print.calib_mode() == CalibMode::Calib_None && wxGetApp().plater()->is_flowrate_calib();
+    apply_default_view_type(calibration_view_type(flowrate_calib ? CalibMode::Calib_Flow_Rate : print.calib_mode()));
 
     // BBS: data for rendering color arrangement recommendation
     m_nozzle_nums = print.config().option<ConfigOptionFloats>("nozzle_diameter")->values.size();
+    // the shell drag mode hides the infill only where the profile covers it: with no top or bottom
+    // shell, or no walls, the infill is the surface. Per-object settings are not consulted.
+    const PrintRegionConfig& region = print.default_region_config();
+    m_reduced_detail_hides_infill = region.top_shell_layers.value > 0 && region.bottom_shell_layers.value > 0 && region.wall_loops.value > 0;
+    m_viewer.set_reduced_detail_hide_infill(m_reduced_detail_hides_infill);
     // Orca hack: Hide filament group for non-bbl printers
     if (!print.is_BBL_printer()) m_nozzle_nums = 1;
     std::vector<int>         filament_maps = print.get_filament_maps();
@@ -1797,7 +1980,9 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     }
     else {*/
     //BBS: add only gcode mode
-    if (m_only_gcode_in_preview) {
+    // When the file's own settings were loaded into the presets, the bed already is the file's, with the
+    // model and texture of a user or custom printer too, which the lookup below cannot resolve.
+    if (m_only_gcode_in_preview && !wxGetApp().plater()->gcode_settings_loaded()) {
         Pointfs printable_area;
         //BBS: add bed exclude area
         Pointfs bed_exclude_area = Pointfs();
@@ -1944,7 +2129,9 @@ void GCodeViewer::set_shell_transparency(float alpha) { m_shells.volumes.set_tra
 void GCodeViewer::reset_shell()
 {
     m_shells.volumes.clear();
+    m_shells.flat_face_normal_z.clear();
     m_shells.print_id = -1;
+    m_shells.with_wipe_tower = false;
     m_shell_bounding_box = BoundingBoxf3();
 }
 
@@ -1954,6 +2141,8 @@ void GCodeViewer::reset()
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": current result id %1% ")%m_last_result_id;
     m_last_result_id = -1;
     m_belt_layer_zs.clear();
+    m_gcode_result = nullptr;
+    m_has_overhang_metadata = false;
     //BBS: add only gcode mode
     m_only_gcode_in_preview = false;
 
@@ -2204,13 +2393,23 @@ GCodeViewer::ImexMarkerPlan GCodeViewer::resolve_imex_marker_plan(const DynamicP
 void GCodeViewer::render_scene(int canvas_width, int canvas_height)
 {
     glsafe(::glEnable(GL_DEPTH_TEST));
-    render_shells(canvas_width, canvas_height);
+    render_shells();
+    // while dragging in the solid model mode, the objects stand in for their toolpaths, cut to the
+    // visible layer range; the toolpath set then holds only the range's bottom and top layers
+    if (m_viewer.is_reduced_detail() && solid_model_enabled())
+        render_solid_model(canvas_width, canvas_height);
 
     if (m_viewer.get_extrusion_roles_count() == 0)
         return;
 
     render_toolpaths();
+    // ORCA: the markers write depth, which would hide the translucent toolpaths behind them
+    if (!m_viewer.has_translucent_toolpaths())
+        render_markers(canvas_width, canvas_height);
+}
 
+void GCodeViewer::render_markers(int canvas_width, int canvas_height)
+{
     auto current = m_viewer.get_view_visible_range();
     auto endpoints = m_viewer.get_view_full_range();
     m_sequential_view.m_show_marker = m_sequential_view.m_show_marker || (current.back() != endpoints.back() && !m_no_render_path);
@@ -2272,34 +2471,17 @@ void GCodeViewer::render_scene(int canvas_width, int canvas_height)
                 // Cache guard. The marker plan below is resolved from preset/plate state only,
                 // so it is rebuilt when that state moves and reused otherwise — the sequential
                 // slider is sticky, and re-resolving the zone layout on every frame of the rest
-                // of the session showed up as a measurable per-frame cost. The comparison is
-                // deliberately made against the live config rather than against a freshly built
-                // key, so an unchanged frame allocates nothing at all.
-                static const std::vector<std::string> s_no_strings;
-                auto* names_opt  = printer_cfg.opt<ConfigOptionStrings>("imex_mode_names");
-                auto* tools_opt  = printer_cfg.opt<ConfigOptionStrings>("imex_mode_active_tools");
-                const std::vector<std::string>& mode_names   = names_opt ? names_opt->values : s_no_strings;
-                const std::vector<std::string>& active_tools = tools_opt ? tools_opt->values : s_no_strings;
+                // of the session showed up as a measurable per-frame cost.
+                ImexMarkerKey::Plate plate;
+                plate.plate_index = plate_list.get_curr_plate_index();
+                plate.bed_min_x   = bed_extents.min.x();
+                plate.bed_min_y   = bed_extents.min.y();
+                plate.bed_max_x   = bed_extents.max.x();
+                plate.bed_max_y   = bed_extents.max.y();
 
-                ImexMarkerKey::Scalars key;
-                key.plate_index      = plate_list.get_curr_plate_index();
-                // Same accessor the plan is built from: a key holding a different fallback than
-                // the value actually laid out would compare equal across a real change.
-                key.gantry_count     = imex_cfg_int(printer_cfg, "imex_gantry_count");
-                key.tools_per_gantry = imex_cfg_int(printer_cfg, "imex_tools_per_gantry");
-                key.tool_layout      = (int)imex_cfg_enum<ImexToolLayout>(printer_cfg, "imex_tool_layout");
-                key.clearance_x      = imex_cfg_float(printer_cfg, "imex_nozzle_clearance_x");
-                key.clearance_y      = imex_cfg_float(printer_cfg, "imex_nozzle_clearance_y");
-                key.firmware_managed = imex_cfg_bool(printer_cfg, "imex_firmware_managed_zones");
-                key.bed_min_x        = bed_extents.min.x();
-                key.bed_min_y        = bed_extents.min.y();
-                key.bed_max_x        = bed_extents.max.x();
-                key.bed_max_y        = bed_extents.max.y();
-
-                if (!(m_imex_marker_key.s == key) || m_imex_marker_key.mode != mode ||
-                    m_imex_marker_key.mode_names != mode_names ||
-                    m_imex_marker_key.mode_active_tools != active_tools) {
-                    m_imex_marker_key = ImexMarkerKey{ key, mode, mode_names, active_tools };
+                const bool layout_changed = update_imex_layout_key(m_imex_marker_key.layout, &printer_cfg, mode);
+                if (layout_changed || !(m_imex_marker_key.plate == plate)) {
+                    m_imex_marker_key.plate = plate;
                     m_imex_marker_plan = resolve_imex_marker_plan(printer_cfg, mode, bed_extents);
                     // The carriage roster — and with it the marker count — can change with any
                     // of those inputs, so drop the markers and let the lazy init below rebuild
@@ -2388,6 +2570,7 @@ void GCodeViewer::render_scene(int canvas_width, int canvas_height)
                                              prim_pos.z() };
                         m_sequential_view.m_imex_secondary_markers[i].set_world_position(sec_pos);
                         m_sequential_view.m_imex_secondary_markers[i].set_z_offset(m_z_offset + 0.5f);
+                        m_sequential_view.m_imex_secondary_markers[i].set_nozzle_axis(m_sequential_view.marker.get_nozzle_axis());
                         carriage_box_draws.push_back({
                             sec_pos, carriage_colors[i + 1],
                             carriage.box_offset_x, carriage.box_offset_y });
@@ -2466,8 +2649,11 @@ size_t GCodeViewer::shadow_casters_signature() const
                           m_paths_bounding_box.max.x(), m_paths_bounding_box.max.y(), m_paths_bounding_box.max.z() })
         boost::hash_combine(hash, value);
     boost::hash_combine(hash, m_viewer.is_top_layer_only_view_range());
+    // the casters are drawn from the reduced set while dragging, with the solid model in its mode
+    boost::hash_combine(hash, m_viewer.is_reduced_detail());
+    boost::hash_combine(hash, static_cast<int>(m_reduced_detail_mode));
     for (size_t i = 0; i < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++i)
-        boost::hash_combine(hash, m_viewer.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
+        boost::hash_combine(hash, m_viewer.is_extrusion_role_drawn(libvgcode::EGCodeExtrusionRole(i)));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Travels));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Wipes));
     for (float value : m_clipping_plane)
@@ -2484,10 +2670,187 @@ void GCodeViewer::render_shadow_casters(const Transform3d& light_view_matrix, co
         libvgcode::convert(static_cast<Matrix4f>(light_view_matrix.matrix().cast<float>())),
         libvgcode::convert(static_cast<Matrix4f>(light_projection_matrix.matrix().cast<float>())),
         libvgcode::convert(static_cast<Vec3f>(light_position.cast<float>())));
+    if (m_viewer.is_reduced_detail() && solid_model_enabled())
+        render_solid_model_casters(light_view_matrix, light_projection_matrix);
+}
+
+// The stencil count that tells where a body cut at one cap alone is open: with the depth test off,
+// its back faces add one and its front faces take one away, so a pixel where the ray leaves the
+// body through the opening ends nonzero. The caller draws the body between the two. Depth clamping
+// keeps the faces past the near plane in the count: the light's frustum ends at the top visible
+// layer, so without it a part above the range keeps only its far faces and counts as open.
+static void begin_cap_count()
+{
+    glsafe(::glEnable(GL_DEPTH_CLAMP));
+    glsafe(::glStencilMask(0xFF));
+    glsafe(::glClear(GL_STENCIL_BUFFER_BIT));
+    glsafe(::glStencilFunc(GL_ALWAYS, 0, 0xFF));
+    glsafe(::glStencilOpSeparate(GL_FRONT, GL_KEEP, GL_KEEP, GL_DECR_WRAP));
+    glsafe(::glStencilOpSeparate(GL_BACK, GL_KEEP, GL_KEEP, GL_INCR_WRAP));
+    glsafe(::glDepthMask(GL_FALSE));
+    glsafe(::glDisable(GL_DEPTH_TEST));
+    glsafe(::glDisable(GL_CULL_FACE));
+}
+
+// After the count, what is drawn next lands only where the body was open.
+static void end_cap_count()
+{
+    glsafe(::glDisable(GL_DEPTH_CLAMP));
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    glsafe(::glDepthMask(GL_TRUE));
+    glsafe(::glStencilFunc(GL_NOTEQUAL, 0, 0xFF));
+    glsafe(::glStencilOp(GL_KEEP, GL_KEEP, GL_KEEP));
+    glsafe(::glStencilMask(0x00));
+}
+
+// The solid casts as the toolpaths it stands in for would: the shells, cut at the same heights,
+// drawn depth-only into the shadow map the canvas has bound, and the cut faces with them. Without
+// its cut faces an open body lets the light through: down onto the bed through a band cut at both
+// ends, or onto its own far wall, with the end band's lines throwing their shadow through the
+// hollow. The cut faces are counted and drawn as render_solid_model() draws them, which takes a
+// stencil the map has not got, so they go into a depth target of the viewer's first, the map's
+// size, and are copied into the map from there.
+void GCodeViewer::render_solid_model_casters(const Transform3d& light_view_matrix, const Transform3d& light_projection_matrix)
+{
+    const std::optional<std::array<float, 2>> z_range = solid_model_z_range();
+    GLShaderProgram* shader = wxGetApp().get_shader("flat_clip");
+    if (m_shells.volumes.empty() || !z_range.has_value() || shader == nullptr)
+        return;
+
+    // the walls, cut by the section view as the camera sees it, so what it cuts away casts nothing
+    shader->start_using();
+    shader->set_uniform("projection_matrix", light_projection_matrix);
+    shader->set_uniform("clipping_plane", m_clipping_plane);
+    shader->set_uniform("z_range", *z_range);
+    for (GLVolume* volume : m_shells.volumes.volumes) {
+        const Transform3d world_matrix = volume->world_matrix();
+        shader->set_uniform("volume_world_matrix", world_matrix);
+        shader->set_uniform("view_model_matrix", light_view_matrix * world_matrix);
+        volume->render();
+    }
+    shader->stop_using();
+
+    GLShaderProgram* copy_shader = wxGetApp().get_shader("depth_copy");
+    GLint viewport[4] = { 0, 0, 0, 0 };
+    glsafe(::glGetIntegerv(GL_VIEWPORT, viewport));
+    // without a target of its own the body casts open
+    if (copy_shader == nullptr || !init_caster_depth(viewport[2], viewport[3]))
+        return;
+    std::array<SolidModelCap, 3> caps;
+    init_solid_model_caps(*z_range, caps);
+
+    GLint map_fbo = 0;
+    glsafe(::glGetIntegerv(GL_FRAMEBUFFER_BINDING, &map_fbo));
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, m_caster_fbo));
+    glsafe(::glStencilMask(0xFF));
+    glsafe(::glClear(GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT));
+    glsafe(::glEnable(GL_STENCIL_TEST));
+    shader->start_using();
+    shader->set_uniform("projection_matrix", light_projection_matrix);
+    for (GLVolume* volume : m_shells.volumes.volumes) {
+        const Transform3d world_matrix = volume->world_matrix();
+        for (SolidModelCap& cap : caps) {
+            if (!cap.quad.is_initialized())
+                continue;
+            begin_cap_count();
+            shader->set_uniform("z_range", cap.count_z_range);
+            shader->set_uniform("clipping_plane", cap.count_plane);
+            shader->set_uniform("volume_world_matrix", world_matrix);
+            shader->set_uniform("view_model_matrix", light_view_matrix * world_matrix);
+            volume->render();
+            end_cap_count();
+            shader->set_uniform("z_range", cap.quad_z_range);
+            shader->set_uniform("clipping_plane", cap.quad_plane);
+            shader->set_uniform("volume_world_matrix", Transform3d::Identity());
+            shader->set_uniform("view_model_matrix", light_view_matrix);
+            cap.quad.render();
+        }
+    }
+    shader->stop_using();
+    glsafe(::glStencilMask(0xFF));
+    glsafe(::glDisable(GL_STENCIL_TEST));
+
+    // into the map, where nearer than what is there
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(map_fbo)));
+    GLModel screen;
+    GLModel::Geometry data;
+    data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
+    data.add_vertex(Vec3f(-1.0f, -1.0f, 0.0f));
+    data.add_vertex(Vec3f(1.0f, -1.0f, 0.0f));
+    data.add_vertex(Vec3f(1.0f, 1.0f, 0.0f));
+    data.add_vertex(Vec3f(-1.0f, 1.0f, 0.0f));
+    data.add_triangle(0, 1, 2);
+    data.add_triangle(0, 2, 3);
+    screen.init_from(std::move(data));
+    // bound on a unit of its own, with the volumes' own bindings left to unit 0
+    glsafe(::glActiveTexture(GL_TEXTURE6));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, m_caster_depth));
+    glsafe(::glActiveTexture(GL_TEXTURE0));
+    copy_shader->start_using();
+    copy_shader->set_uniform("depth_texture", 6);
+    copy_shader->set_uniform("map_size", std::array<float, 2>{ static_cast<float>(viewport[2]), static_cast<float>(viewport[3]) });
+    screen.render();
+    copy_shader->stop_using();
+    glsafe(::glActiveTexture(GL_TEXTURE6));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+    glsafe(::glActiveTexture(GL_TEXTURE0));
+}
+
+// The depth and stencil target the caster pass draws the cut faces into, the size of the shadow
+// map they are copied into.
+bool GCodeViewer::init_caster_depth(int width, int height)
+{
+    if (OpenGLManager::get_framebuffers_type() != OpenGLManager::EFramebufferType::Arb || width <= 0 || height <= 0)
+        return false;
+    if (m_caster_depth != 0 && m_caster_width == width && m_caster_height == height)
+        return true;
+    if (m_caster_depth == 0) {
+        glsafe(::glGenTextures(1, &m_caster_depth));
+        glsafe(::glBindTexture(GL_TEXTURE_2D, m_caster_depth));
+        glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
+        glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
+        glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));
+        glsafe(::glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE));
+    }
+    else
+        glsafe(::glBindTexture(GL_TEXTURE_2D, m_caster_depth));
+    glsafe(::glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH24_STENCIL8, width, height, 0, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, nullptr));
+    glsafe(::glBindTexture(GL_TEXTURE_2D, 0));
+    m_caster_width = width;
+    m_caster_height = height;
+
+    GLint bound_fbo = 0;
+    glsafe(::glGetIntegerv(GL_FRAMEBUFFER_BINDING, &bound_fbo));
+    if (m_caster_fbo == 0)
+        glsafe(::glGenFramebuffers(1, &m_caster_fbo));
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, m_caster_fbo));
+    glsafe(::glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, m_caster_depth, 0));
+    glsafe(::glDrawBuffer(GL_NONE));
+    glsafe(::glReadBuffer(GL_NONE));
+    const bool complete = ::glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+    glsafe(::glBindFramebuffer(GL_FRAMEBUFFER, static_cast<GLuint>(bound_fbo)));
+    if (!complete)
+        release_caster_depth();
+    return complete;
+}
+
+void GCodeViewer::release_caster_depth()
+{
+    if (m_caster_fbo != 0) {
+        glsafe(::glDeleteFramebuffers(1, &m_caster_fbo));
+        m_caster_fbo = 0;
+    }
+    if (m_caster_depth != 0) {
+        glsafe(::glDeleteTextures(1, &m_caster_depth));
+        m_caster_depth = 0;
+    }
+    m_caster_width = 0;
+    m_caster_height = 0;
 }
 
 void GCodeViewer::set_shadow_map(int texture_unit, const Transform3d& light_view_projection, float intensity, float texel_size)
 {
+    m_shadow_map = { texture_unit, light_view_projection, intensity, texel_size };
     m_viewer.set_shadow_map(texture_unit,
         libvgcode::convert(static_cast<Matrix4f>(light_view_projection.matrix().cast<float>())),
         intensity, texel_size);
@@ -2495,6 +2858,7 @@ void GCodeViewer::set_shadow_map(int texture_unit, const Transform3d& light_view
 
 void GCodeViewer::set_light_top_dir(const Vec3d& direction)
 {
+    m_light_top_dir = direction;
     m_viewer.set_light_top_dir(libvgcode::convert(static_cast<Vec3f>(direction.cast<float>())));
 }
 
@@ -2526,7 +2890,7 @@ void GCodeViewer::render_overlay(int canvas_width, int canvas_height, int right_
         m_user_mode = wxGetApp().get_mode();
     }
 
-    m_sequential_view.render_overlay(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, sequential_view_height(canvas_height), right_margin * m_scale, m_viewer.get_view_type());
+    m_sequential_view.render_overlay(!m_no_render_path, legend_height, &m_viewer, m_viewer.get_current_vertex().gcode_id, canvas_width, sequential_view_height(canvas_height), right_margin * m_scale, m_viewer.get_view_type(), m_has_overhang_metadata);
 
 #if VGCODE_ENABLE_COG_AND_TOOL_MARKERS
     if (is_legend_shown()) {
@@ -2689,6 +3053,22 @@ void GCodeViewer::update_sequential_view_current(unsigned int first, unsigned in
 #endif // ENABLE_ACTUAL_SPEED_DEBUG
 }
 
+void GCodeViewer::show_layer_range(std::optional<int> low, int high)
+{
+    if (m_layers_slider == nullptr)
+        return;
+    m_layers_slider->SetHigherValue(high);
+    if (low)
+        m_layers_slider->SetLowerValue(*low);
+    else if (m_layers_slider->is_one_layer())
+        m_layers_slider->SetLowerValue(high);
+    m_layers_slider->set_as_dirty();
+    if (m_moves_slider != nullptr) {
+        m_moves_slider->SetHigherValue(m_moves_slider->GetMaxValue());
+        m_moves_slider->set_as_dirty();
+    }
+}
+
 void GCodeViewer::enable_moves_slider(bool enable) const
 {
     bool render_as_disabled = !enable;
@@ -2795,6 +3175,60 @@ void GCodeViewer::update_layers_slider_mode()
     }
 
     // TODO m_layers_slider->SetModeAndOnlyExtruder(one_extruder_printed_model, only_extruder);
+}
+
+void GCodeViewer::update_ranges_colors()
+{
+    // recolors the whole preview, so only on change
+    if (m_ui_color_set == ui_color_set())
+        return;
+    m_ui_color_set = ui_color_set();
+
+    // view types without a range ignore it
+    for (std::size_t type = 0; type < libvgcode::VIEW_TYPES_COUNT; ++type)
+        m_viewer.set_color_range_palette(static_cast<libvgcode::EViewType>(type), ui_colors().ranges);
+}
+
+void GCodeViewer::set_interacting(bool interacting)
+{
+    // With the mode off nothing changes while dragging.
+    const bool usable = m_reduced_detail_mode != libvgcode::EReducedDetailMode::Off && (!solid_model_enabled() || solid_mode_usable());
+    // sampled afresh as each drag begins: the legend may have recoloured the toolpaths, and the
+    // sliders may have moved the span, since the last one
+    if (interacting && !m_viewer.is_reduced_detail())
+        m_solid_model_colors.valid = false;
+    m_viewer.set_reduced_detail(interacting && usable);
+}
+
+void GCodeViewer::read_reduced_detail_preferences()
+{
+    m_reduced_detail_mode = reduced_detail_mode_from_string(get_app_config()->get("preview_reduced_detail_mode"));
+    m_viewer.set_reduced_detail_mode(m_reduced_detail_mode);
+}
+
+void GCodeViewer::set_reduced_detail_mode(const std::string& mode)
+{
+    const bool was_solid = solid_model_enabled();
+    m_reduced_detail_mode = reduced_detail_mode_from_string(mode);
+    m_viewer.set_reduced_detail_mode(m_reduced_detail_mode);
+
+    // Only the prime tower comes and goes with the solid model: a full reload would drop the shells
+    // whenever the print has moved on since they were loaded, leaving the solid model nothing to draw.
+    if (was_solid == solid_model_enabled() || m_shells.print_id == -1 || wxGetApp().plater() == nullptr)
+        return;
+    // the shells are loaded from the current plate's print, which is not the plater's own
+    const Print& print = wxGetApp().plater()->get_partplate_list().get_current_fff_print();
+    if (static_cast<int>(print.id().id) == m_shells.print_id)
+        update_shell_wipe_tower(print, m_gl_data_initialized);
+}
+
+libvgcode::EReducedDetailMode GCodeViewer::reduced_detail_mode_from_string(const std::string& mode)
+{
+    if (mode == "solid")
+        return libvgcode::EReducedDetailMode::EndLayersOnly;
+    if (mode == "shell")
+        return libvgcode::EReducedDetailMode::ShellOnly;
+    return libvgcode::EReducedDetailMode::Off;
 }
 
 void GCodeViewer::set_layers_z_range(const std::array<unsigned int, 2>& layers_z_range)
@@ -3118,10 +3552,54 @@ void GCodeViewer::export_toolpaths_to_obj(const char* filename) const
     exporter.export_to(filename);
 }
 
+// The world normal z past which a face of the object counts as flat in the solid model. The strip a
+// layer leaves uncovered by the next is the layer height over the slope's tangent wide, and it
+// prints as a top or bottom surface only where it is wider than the walls that follow the outline.
+// The thinnest layer and the widest walls are taken, so that under a variable layer height a slope
+// that prints as walls on some of its layers keeps the walls' colour. Read from the configuration
+// and the model, which the background slicing does not change, and loaded whatever the drag mode,
+// so a configuration the slicer would reject falls back to the default rather than throwing.
+static float flat_face_normal_z(const PrintObject& object)
+{
+    const float fallback = GLVolumeCollection::FlatFaces().normal_z;
+    double layer_height = object.config().layer_height.value;
+    const ModelObject& model_object = *object.model_object();
+    // the profile holds pairs of z and layer height
+    const std::vector<double> profile = model_object.layer_height_profile.get();
+    for (size_t i = 1; i < profile.size(); i += 2)
+        if (profile[i] > 0.)
+            layer_height = std::min(layer_height, profile[i]);
+    for (const auto& [range, config] : model_object.layer_config_ranges)
+        if (const ConfigOption* height = config.option("layer_height"); height != nullptr && height->getFloat() > 0.)
+            layer_height = std::min(layer_height, height->getFloat());
+    if (layer_height <= 0.)
+        return fallback;
+    double walls = 0.;
+    try {
+        for (const PrintRegion& region : object.all_regions()) {
+            // only_one_wall_top is left out: it drops the inner walls only where the top surface is
+            // wider than min_width_top_surface, which a slope's strip seldom is, and never over a bridge
+            const int    loops = std::max(1, region.config().wall_loops.value);
+            const double outer = region.flow(object, frExternalPerimeter, layer_height).width();
+            const double inner = region.flow(object, frPerimeter, layer_height).spacing();
+            walls              = std::max(walls, outer + (loops - 1) * inner);
+        }
+    } catch (const InvalidArgument&) {
+        return fallback;
+    }
+    if (walls <= 0.)
+        return fallback;
+    return static_cast<float>(walls / std::hypot(walls, layer_height));
+}
+
 void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_previewing)
 {
     BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << boost::format(": initialized=%1%, force_previewing=%2%")%initialized %force_previewing;
+    // the shells can load before the first G-code does, so the preferences are read here as well
+    read_reduced_detail_preferences();
     if ((print.id().id == m_shells.print_id)&&(print.get_modified_count() == m_shells.print_modify_count)) {
+        // the prime tower comes and goes on its own, without reloading the objects
+        update_shell_wipe_tower(print, initialized);
         //BBS: update force previewing logic
         if (force_previewing)
             m_shells.previewing = force_previewing;
@@ -3169,6 +3647,7 @@ void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_p
 
         size_t current_volumes_count = m_shells.volumes.volumes.size();
         m_shells.volumes.load_object(model_obj, object_idx, instance_ids, "object", initialized, false);
+        m_shells.flat_face_normal_z.resize(m_shells.volumes.volumes.size(), flat_face_normal_z(*obj));
 
         // adjust shells' z if raft is present
         const SlicingParameters& slicing_parameters = obj->slicing_parameters();
@@ -3210,6 +3689,9 @@ void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_p
     while (true) {
         GLVolumePtrs::iterator it = std::find_if(m_shells.volumes.volumes.begin(), m_shells.volumes.volumes.end(), [](GLVolume* volume) { return volume->is_modifier; });
         if (it != m_shells.volumes.volumes.end()) {
+            // the cut-offs are kept by volume index, so each goes with its volume
+            if (const size_t index = std::distance(m_shells.volumes.volumes.begin(), it); index < m_shells.flat_face_normal_z.size())
+                m_shells.flat_face_normal_z.erase(m_shells.flat_face_normal_z.begin() + index);
             delete (*it);
             m_shells.volumes.volumes.erase(it);
         }
@@ -3230,8 +3712,62 @@ void GCodeViewer::load_shells(const Print& print, bool initialized, bool force_p
     m_shells.print_id = print.id().id;
     m_shells.print_modify_count = print.get_modified_count();
     m_shells.previewing = true;
+    update_shell_wipe_tower(print, initialized);
     BOOST_LOG_TRIVIAL(debug) << __FUNCTION__ << boost::format(": shell loaded, id change to %1%, modify_count %2%, object count %3%, glvolume count %4%")
         % m_shells.print_id % m_shells.print_modify_count % object_count %m_shells.volumes.volumes.size();
+}
+
+ColorRGBA GCodeViewer::shown_filament_color(ColorRGBA color) const
+{
+    if (!m_viewer.is_translucent_filaments())
+        color.a(1.0f);
+    return color;
+}
+
+void GCodeViewer::render_translucent_toolpaths(int canvas_width, int canvas_height)
+{
+    if (!m_viewer.has_translucent_toolpaths())
+        return;
+
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    m_viewer.render_translucent(libvgcode::convert(static_cast<Matrix4f>(camera.get_view_matrix().matrix().cast<float>())),
+                                libvgcode::convert(static_cast<Matrix4f>(camera.get_projection_matrix().matrix().cast<float>())));
+    glsafe(::glEnable(GL_DEPTH_TEST));
+    render_markers(canvas_width, canvas_height);
+}
+
+// The prime tower as it was sliced, so that the solid model shows what the print shows. It keeps its
+// opaque colour, so it never appears among the translucent shells, and stays out of their bounding box.
+void GCodeViewer::update_shell_wipe_tower(const Print& print, bool initialized)
+{
+    const bool with_wipe_tower = solid_model_enabled() && print.is_step_done(psWipeTower) && print.wipe_tower_data().wipe_tower_mesh_data;
+    if (with_wipe_tower == m_shells.with_wipe_tower)
+        return;
+    m_shells.with_wipe_tower = with_wipe_tower;
+    GLVolumePtrs& volumes = m_shells.volumes.volumes;
+    if (!with_wipe_tower) {
+        volumes.erase(std::remove_if(volumes.begin(), volumes.end(), [](GLVolume* volume) {
+            if (!volume->is_wipe_tower)
+                return false;
+            delete volume;
+            return true;
+        }), volumes.end());
+        return;
+    }
+    const PrintConfig& config = print.config();
+    const int plate_idx = print.get_plate_index();
+    const Vec3d plate_origin = print.get_plate_origin();
+    const float x = static_cast<float>(config.wipe_tower_x.get_at(plate_idx) + plate_origin.x());
+    const float y = static_cast<float>(config.wipe_tower_y.get_at(plate_idx) + plate_origin.y());
+    const size_t first_new = volumes.size();
+    m_shells.volumes.load_real_wipe_tower_preview(1000 + plate_idx, x, y, print.wipe_tower_data().wipe_tower_mesh_data->real_wipe_tower_mesh,
+                                                  print.wipe_tower_data().wipe_tower_mesh_data->real_brim_mesh, true,
+                                                  static_cast<float>(config.wipe_tower_rotation_angle), false, initialized);
+    for (size_t i = first_new; i < volumes.size(); ++i) {
+        volumes[i]->zoom_to_volumes = false;
+        volumes[i]->force_native_color = true;
+        volumes[i]->set_render_color();
+    }
 }
 
 void GCodeViewer::render_toolpaths()
@@ -3240,7 +3776,7 @@ void GCodeViewer::render_toolpaths()
     Matrix4f view = camera.get_view_matrix().matrix().cast<float>();
     // Belt "designed" (upright) view is produced by back-transforming the toolpath
     // GEOMETRY into model space at load time (see load_as_gcode ->
-    // compute_belt_back_transform -> libvgcode::convert). The camera is left untouched
+    // BeltTransformPipeline::build_gcode_back_transform -> libvgcode::convert). The camera is left untouched
     // here; transforming the view as well would double-apply the inverse. Baking the
     // transform into the geometry (not the camera) also keeps the bed and toolpaths in
     // the same frame so they stay aligned.
@@ -3321,6 +3857,8 @@ void GCodeViewer::render_toolpaths()
 
             add_range_property_row("height range", m_viewer.get_color_range(libvgcode::EViewType::Height).get_range());
             add_range_property_row("width range", m_viewer.get_color_range(libvgcode::EViewType::Width).get_range());
+            add_range_property_row(m_viewer.is_overhang_percentage() ? "overhang percentage range" : "overhang degree range",
+                m_viewer.get_color_range(libvgcode::EViewType::Overhang).get_range());
             add_range_property_row("speed range", m_viewer.get_color_range(libvgcode::EViewType::Speed).get_range());
             add_range_property_row("acceleration range", m_viewer.get_color_range(libvgcode::EViewType::Acceleration).get_range());
             add_range_property_row("jerk range", m_viewer.get_color_range(libvgcode::EViewType::Jerk).get_range());
@@ -3416,7 +3954,7 @@ void GCodeViewer::render_toolpaths()
 #endif // ENABLE_NEW_GCODE_VIEWER_DEBUG
 }
 
-void GCodeViewer::render_shells(int canvas_width, int canvas_height)
+void GCodeViewer::render_shells()
 {
     //BBS: add shell previewing logic
     if ((!m_shells.previewing && !m_shells.visible) || m_shells.volumes.empty())
@@ -3434,11 +3972,317 @@ void GCodeViewer::render_shells(int canvas_width, int canvas_height)
     const Camera& camera = wxGetApp().plater()->get_camera();
     shader->set_uniform("z_far", camera.get_far_z());
     shader->set_uniform("z_near", camera.get_near_z());
-    m_shells.volumes.render(GLVolumeCollection::ERenderType::Transparent, false, camera.get_view_matrix(), camera.get_projection_matrix(), {canvas_width, canvas_height});
+    m_shells.volumes.render(GLVolumeCollection::ERenderType::Transparent, false, camera.get_view_matrix(), camera.get_projection_matrix());
     shader->set_uniform("emission_factor", 0.0f);
     shader->stop_using();
 
     glsafe(::glDepthMask(GL_TRUE));
+}
+
+// The sliced objects and the prime tower drawn opaque, in their filament colours, cut to the
+// visible layer range by the shader's z range. The toolpaths of the range's bottom and top layers
+// are drawn afterwards and cap the cut.
+// The layers at the range's ends are drawn as toolpaths, so the solid runs from the top of the
+// bottom ones to the bottom of the top ones. A face of the model in either plane would otherwise
+// fight the toolpaths for the same pixels and flicker while dragging.
+// The layer heights are the toolpaths', which the printer's z offset is already taken out of, so
+// they are in the shells' frame as they are.
+// A layer with no extrusion has no height of its own; the nearest one below stands in for it.
+std::optional<std::array<float, 2>> GCodeViewer::solid_model_z_range() const
+{
+    auto layer_top = [this](size_t id) {
+        float z = m_viewer.get_layer_z(id);
+        while (z == 0.0f && id > 0)
+            z = m_viewer.get_layer_z(--id);
+        return z;
+    };
+    const libvgcode::Interval whole = m_viewer.get_reduced_detail_whole_layers();
+    const float z_top = (whole[1] > 0) ? layer_top(whole[1] - 1) - 0.001f : -FLT_MAX;
+    const float z_bottom = layer_top(whole[0]) + 0.001f;
+    // the toolpaths cover the whole range
+    if (z_top <= z_bottom)
+        return std::nullopt;
+    return std::array<float, 2>{ z_bottom, z_top };
+}
+
+void GCodeViewer::init_solid_model_caps(const std::array<float, 2>& z_range, std::array<SolidModelCap, 3>& caps) const
+{
+    const auto [z_bottom, z_top] = z_range;
+    auto init_quad = [](SolidModelCap& cap, const Vec3f& center, const Vec3f& u, const Vec3f& v) {
+        GLModel::Geometry data;
+        data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3 };
+        data.reserve_vertices(4);
+        data.reserve_indices(6);
+        data.add_vertex(Vec3f(center - u - v));
+        data.add_vertex(Vec3f(center + u - v));
+        data.add_vertex(Vec3f(center + u + v));
+        data.add_vertex(Vec3f(center - u + v));
+        data.add_triangle(0, 1, 2);
+        data.add_triangle(0, 2, 3);
+        cap.quad.init_from(std::move(data));
+    };
+    const Vec3f box_min = m_paths_bounding_box.min.cast<float>();
+    const Vec3f box_max = m_paths_bounding_box.max.cast<float>();
+    const Vec3f box_center = 0.5f * (box_min + box_max);
+    const float margin = 1.0f;
+    const Vec3f half_x(0.5f * (box_max.x() - box_min.x()) + margin, 0.0f, 0.0f);
+    const Vec3f half_y(0.0f, 0.5f * (box_max.y() - box_min.y()) + margin, 0.0f);
+    if (m_viewer.get_layers_view_range()[0] > 0) {
+        SolidModelCap& cap = caps[0];
+        init_quad(cap, Vec3f(box_center.x(), box_center.y(), z_bottom), half_x, half_y);
+        cap.count_z_range = { z_bottom, FLT_MAX };
+        cap.quad_plane = m_clipping_plane;
+        cap.color_index = 0;
+    }
+    if (z_top > -FLT_MAX) {
+        SolidModelCap& cap = caps[1];
+        init_quad(cap, Vec3f(box_center.x(), box_center.y(), z_top), half_x, half_y);
+        cap.count_z_range = { -FLT_MAX, z_top };
+        cap.quad_plane = m_clipping_plane;
+        cap.color_index = 1;
+    }
+    // the section view cuts the solid as it cuts the toolpaths; nothing else sets a plane on the shells
+    if (m_clipping_plane[0] != 0.0f || m_clipping_plane[1] != 0.0f || m_clipping_plane[2] != 0.0f) {
+        SolidModelCap& cap = caps[2];
+        const Vec3f normal(m_clipping_plane[0], m_clipping_plane[1], m_clipping_plane[2]);
+        const Vec3f on_plane = box_center - (normal.dot(box_center) + m_clipping_plane[3]) * normal;
+        // the in-plane axes, turned from the unit axis the normal leans on least
+        const Vec3f leaning = normal.cwiseAbs();
+        const Vec3f axis = (leaning.x() <= leaning.y() && leaning.x() <= leaning.z()) ? Vec3f::UnitX() :
+                           (leaning.y() <= leaning.z()) ? Vec3f::UnitY() : Vec3f::UnitZ();
+        const Vec3f u = normal.cross(axis).normalized();
+        const Vec3f v = normal.cross(u);
+        const float reach = 0.5f * (box_max - box_min).norm() + margin;
+        init_quad(cap, on_plane, reach * u, reach * v);
+        cap.count_plane = m_clipping_plane;
+        cap.quad_z_range = { z_bottom, z_top };
+        cap.color_index = 2;
+    }
+}
+
+void GCodeViewer::render_solid_model(int canvas_width, int canvas_height)
+{
+    if (m_shells.volumes.empty())
+        return;
+    // gouraud_light has no z range, so it could not cut the model
+    GLShaderProgram* shader = wxGetApp().get_shader("gouraud");
+    if (shader == nullptr)
+        return;
+    const std::optional<std::array<float, 2>> z_range = solid_model_z_range();
+    if (!z_range.has_value())
+        return;
+    const auto [z_bottom, z_top] = *z_range;
+    const libvgcode::Interval& layers = m_viewer.get_layers_view_range();
+    const libvgcode::Interval whole = m_viewer.get_reduced_detail_whole_layers();
+
+    // the volumes wear the solid's colours for the frame, over their own filament colours
+    update_solid_model_colors(whole);
+    const SolidModelColors& colors = m_solid_model_colors;
+    // The layers the solid stands for are never the ones a slider thumb lights, so the solid
+    // wears what the toolpath shader gives the rest of the print: dimmed to the preference's
+    // brightness while the viewer dims the layers around the inspected ones, dark grey while the
+    // moves slider is short of the top layer's end; see libvgcode::ViewerImpl::set_layer_colors().
+    const bool top_layer_only = m_viewer.is_top_layer_only_view_range();
+    const bool moves_short = m_viewer.get_view_full_range()[1] != m_viewer.get_view_visible_range()[1];
+    const bool inspecting = layers[0] > 0 || layers[1] + 1 < m_viewer.get_layers_count() || moves_short;
+    const bool dimmed = top_layer_only && inspecting && m_viewer.is_dim_previous_layers();
+    const bool greyed = !dimmed && top_layer_only && moves_short;
+    auto shade = [dimmed, greyed, brightness = m_viewer.get_dim_previous_layers_brightness()](const ColorRGBA& color) {
+        if (greyed)
+            return ColorRGBA(64.0f / 255.0f, 64.0f / 255.0f, 64.0f / 255.0f, 1.0f);
+        if (dimmed)
+            return ColorRGBA(brightness * color.r(), brightness * color.g(), brightness * color.b(), 1.0f);
+        return ColorRGBA(color.r(), color.g(), color.b(), 1.0f);
+    };
+    std::vector<ColorRGBA> own_colors;
+    own_colors.reserve(m_shells.volumes.volumes.size());
+    // the tower draws itself in its own colours and leaves the volume's at the default; one list per volume
+    std::vector<std::vector<ColorRGBA>> own_tower_colors(m_shells.volumes.volumes.size());
+    std::vector<GLVolumeCollection::FlatFaces> flat_faces(m_shells.volumes.volumes.size());
+    for (size_t k = 0; k < m_shells.volumes.volumes.size(); ++k) {
+        GLVolume* volume = m_shells.volumes.volumes[k];
+        own_colors.push_back(volume->color);
+        const std::optional<ColorRGBA>& body = colors.bodies[k].body;
+        if (auto* tower = dynamic_cast<GLWipeTowerVolume*>(volume); tower != nullptr) {
+            own_tower_colors[k] = tower->colors();
+            for (ColorRGBA& color : tower->colors())
+                color = shade(body.value_or(color));
+        }
+        volume->color = shade(body.value_or(volume->color));
+        volume->set_render_color();
+        for (size_t f = 0; f < 2; ++f) {
+            if (const std::optional<ColorRGBA>& face = colors.bodies[k].faces[f]; face.has_value())
+                flat_faces[k].colors[f] = shade(*face);
+        }
+        if (k < m_shells.flat_face_normal_z.size())
+            flat_faces[k].normal_z = m_shells.flat_face_normal_z[k];
+    }
+    m_shells.volumes.set_flat_faces(std::move(flat_faces));
+    m_shells.volumes.set_z_range(z_bottom, z_top);
+    // the section view cuts the solid as it cuts the toolpaths
+    m_shells.volumes.set_clipping_plane({ m_clipping_plane[0], m_clipping_plane[1], m_clipping_plane[2], m_clipping_plane[3] });
+
+    shader->start_using();
+    // The realistic view's shadow map, bound by the canvas for the toolpaths, shades the solid
+    // too, under the same light; both are off when the map is not there. The 3D view leaves its
+    // own settings on the shared program, so each is set here.
+    shader->set_uniform("shadow_map", m_shadow_map.texture_unit);
+    shader->set_uniform("shadow_light_vp", m_shadow_map.light_view_projection);
+    shader->set_uniform("shadow_map_texel", m_shadow_map.texel_size);
+    shader->set_uniform("shadow_intensity", m_shadow_map.intensity);
+    shader->set_uniform("use_static_light", true);
+    shader->set_uniform("static_light_dir", m_light_top_dir);
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    shader->set_uniform("z_far", camera.get_far_z());
+    shader->set_uniform("z_near", camera.get_near_z());
+    m_shells.volumes.render(GLVolumeCollection::ERenderType::Opaque, false, camera.get_view_matrix(), camera.get_projection_matrix());
+    // the program keeps the last body's value, and not every user of it goes through the collection
+    shader->set_uniform("use_flat_face_colors", false);
+    shader->stop_using();
+
+    // The cut faces, one cap of one body at a time. A pixel looks into a body through a cut where,
+    // with the depth test off and the body cut at that cap alone, its back faces outnumber its
+    // front faces: zero where the ray misses the body or crosses it whole, one where it leaves
+    // through the opening, which is where the cap plane lies inside the body. Counted with two
+    // cuts at once the body is an open tube, and a ray through both openings would count as
+    // closed, one in through a wall and out through the other opening as open. There a quad in
+    // the cut plane, in the colour of the infill it is cut under darkened, or the body's own,
+    // stands in for the material, so that a sparse layer on the cut shows a solid inside between
+    // its lines rather than whatever lies further down. The section view's plane is one more
+    // cut: its cap is counted on the body cut by it alone and drawn between the heights of the
+    // other two, and theirs are drawn on its kept side.
+    GLShaderProgram* cap_shader = wxGetApp().get_shader("flat_clip");
+    if (cap_shader != nullptr) {
+        std::array<SolidModelCap, 3> caps;
+        init_solid_model_caps(*z_range, caps);
+        glsafe(::glEnable(GL_STENCIL_TEST));
+        for (size_t n = 0; n < m_shells.volumes.volumes.size(); ++n) {
+            GLVolume* volume = m_shells.volumes.volumes[n];
+            const auto* tower = dynamic_cast<const GLWipeTowerVolume*>(volume);
+            const Transform3d world_matrix = volume->world_matrix();
+            for (SolidModelCap& cap : caps) {
+                if (!cap.quad.is_initialized())
+                    continue;
+                begin_cap_count();
+                glsafe(::glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE));
+                // The body is drawn directly, on the uniforms the pass above left on the program: the
+                // collection's render would build the full preset config and sort every volume, per body.
+                shader->start_using();
+                shader->set_uniform("z_range", cap.count_z_range);
+                shader->set_uniform("clipping_plane", cap.count_plane);
+                shader->set_uniform("volume_world_matrix", world_matrix);
+                shader->set_uniform("view_model_matrix", camera.get_view_matrix() * world_matrix);
+                volume->render();
+                shader->stop_using();
+                glsafe(::glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE));
+                end_cap_count();
+
+                ColorRGBA inside = volume->color;
+                if (tower != nullptr && !tower->colors().empty())
+                    inside = tower->colors().front();
+                if (cap.color_index.has_value()) {
+                    if (const std::optional<ColorRGBA>& sampled = colors.bodies[n].caps[*cap.color_index]; sampled.has_value())
+                        inside = shade(*sampled);
+                }
+                inside = ColorRGBA(0.55f * inside.r(), 0.55f * inside.g(), 0.55f * inside.b(), 1.0f);
+                cap_shader->start_using();
+                cap_shader->set_uniform("view_model_matrix", camera.get_view_matrix());
+                cap_shader->set_uniform("projection_matrix", camera.get_projection_matrix());
+                cap_shader->set_uniform("volume_world_matrix", Transform3d::Identity());
+                cap_shader->set_uniform("z_range", cap.quad_z_range);
+                cap_shader->set_uniform("clipping_plane", cap.quad_plane);
+                cap.quad.set_color(inside);
+                cap.quad.render();
+                cap_shader->stop_using();
+            }
+        }
+        glsafe(::glEnable(GL_CULL_FACE));
+        glsafe(::glStencilMask(0xFF));
+        glsafe(::glDisable(GL_STENCIL_TEST));
+    }
+
+    m_shells.volumes.set_z_range(-FLT_MAX, FLT_MAX);
+    m_shells.volumes.set_flat_faces({});
+    for (size_t k = 0; k < m_shells.volumes.volumes.size(); ++k) {
+        GLVolume* volume = m_shells.volumes.volumes[k];
+        if (auto* tower = dynamic_cast<GLWipeTowerVolume*>(volume); tower != nullptr)
+            tower->colors() = own_tower_colors[k];
+        volume->color = own_colors[k];
+        volume->set_render_color();
+    }
+}
+
+// The solid stands in for the toolpaths, so it takes their colours in the view that colours them by
+// something other than the filament: each body the outer wall's, its faces that point up the top
+// surfaces' and those that point down the bridges' or bottom surfaces', each layer cap the infill's
+// of the layer it is cut under, sparse if the layer has any, else solid, the section view's cap the
+// infill's over all the layers, and the tower its own role's, each from the toolpaths within the
+// body's own footprint, so that objects printed at different grades keep their own. The views that
+// colour by filament leave every body its own colour. The bodies and the section view's cap are
+// sampled over the layers the solid stands for and each layer cap in its own layer, each colour
+// that of the vertex the viewer picks to represent the role there, so a view that grades the
+// toolpaths, by speed or fan, shows the solid in the grade most of that role was printed at. The
+// bodies are sampled once, as the drag begins, and held while a slider drag moves the span: sampled
+// again at every step, the grade would flip with the layers the sample happens to fall on. The
+// section view's cap is held with them; each layer cap follows its own layer.
+void GCodeViewer::update_solid_model_colors(const libvgcode::Interval& whole_layers)
+{
+    SolidModelColors& colors = m_solid_model_colors;
+    const libvgcode::EViewType view_type = m_viewer.get_view_type();
+    const std::vector<GLVolume*>& volumes = m_shells.volumes.volumes;
+    const bool held = colors.valid && colors.view_type == view_type && colors.bodies.size() == volumes.size();
+    if (held && colors.whole_layers == whole_layers)
+        return;
+    if (!held) {
+        colors = SolidModelColors();
+        colors.valid = true;
+        colors.view_type = view_type;
+        colors.bodies.resize(volumes.size());
+    }
+    colors.whole_layers = whole_layers;
+    if (view_type == libvgcode::EViewType::Summary || view_type == libvgcode::EViewType::ColorPrint || view_type == libvgcode::EViewType::Tool)
+        return;
+
+    using Role = libvgcode::EGCodeExtrusionRole;
+    auto sample = [this](const libvgcode::Interval& layers, std::initializer_list<Role> roles, const libvgcode::XYBox& box) -> std::optional<ColorRGBA> {
+        for (Role role : roles) {
+            const size_t id = m_viewer.find_extrusion_vertex(layers, role, box);
+            if (id < m_viewer.get_vertices_count())
+                return libvgcode::convert(m_viewer.get_vertex_color(m_viewer.get_vertex_at(id)));
+        }
+        return std::nullopt;
+    };
+    const std::initializer_list<Role> walls = { Role::ExternalPerimeter, Role::Perimeter, Role::OverhangPerimeter };
+    const std::initializer_list<Role> tower_role = { Role::WipeTower };
+    const std::initializer_list<Role> up_faces = { Role::TopSolidInfill };
+    // a face that points down above the first layer is printed over air or over a support
+    const std::initializer_list<Role> down_faces = { Role::BridgeInfill, Role::BottomSurface };
+    const std::initializer_list<Role> infill = { Role::InternalInfill, Role::SolidInfill, Role::TopSolidInfill, Role::BottomSurface,
+                                                 Role::BridgeInfill, Role::InternalBridgeInfill, Role::Ironing };
+    for (size_t n = 0; n < volumes.size(); ++n) {
+        const GLVolume* volume = volumes[n];
+        const bool tower = dynamic_cast<const GLWipeTowerVolume*>(volume) != nullptr;
+        // the walls' centrelines lie within the outline, pushed out by a compensation at most
+        const BoundingBoxf3& footprint = volume->transformed_bounding_box();
+        const float margin = 1.0f;
+        const libvgcode::XYBox box{ { static_cast<float>(footprint.min.x()) - margin, static_cast<float>(footprint.min.y()) - margin },
+                                    { static_cast<float>(footprint.max.x()) + margin, static_cast<float>(footprint.max.y()) + margin } };
+        SolidModelColors::Body& body = colors.bodies[n];
+        if (!held) {
+            body.body = sample(whole_layers, tower ? tower_role : walls, box);
+            if (!tower)
+                body.faces = { sample(whole_layers, up_faces, box), sample(whole_layers, down_faces, box) };
+            // the section view's cut may cross any of the layers, so it is sampled over all of them, as the body is
+            body.caps[2] = tower ? std::nullopt : sample(whole_layers, infill, box);
+            if (!body.caps[2].has_value())
+                body.caps[2] = body.body;
+        }
+        for (size_t k = 0; k < 2; ++k) {
+            body.caps[k] = tower ? std::nullopt : sample({ whole_layers[k], whole_layers[k] }, infill, box);
+            if (!body.caps[k].has_value())
+                body.caps[k] = body.body;
+        }
+    }
 }
 
 //BBS
@@ -3532,8 +4376,7 @@ void GCodeViewer::render_all_plates_stats(const std::vector<const GCodeProcessor
         // render icon
         ImVec2 pos = ImVec2(ImGui::GetCursorScreenPos().x + window_padding * 3, ImGui::GetCursorScreenPos().y);
 
-        draw_list->AddRectFilled({ pos.x + 1.0f * m_scale, pos.y + 3.0f * m_scale }, { pos.x + icon_size - 1.0f * m_scale, pos.y + icon_size + 1.0f * m_scale },
-            ImGuiWrapper::to_ImU32(color));
+        add_swatch(draw_list, { pos.x + 1.0f * m_scale, pos.y + 3.0f * m_scale }, { pos.x + icon_size - 1.0f * m_scale, pos.y + icon_size + 1.0f * m_scale }, color);
 
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(20.0 * m_scale, 6.0 * m_scale));
 
@@ -3976,17 +4819,17 @@ void GCodeViewer::render_legend_color_arr_recommen(float window_padding)
             imgui.text(_u8L("Current grouping of slice result is not optimal."));
             wxString tip;
             if (delta_weight_to_best >= 0 && delta_change_to_best >= 0)
-                tip = from_u8((boost::format(_u8L("Increase %1%g filament and %2% changes compared to optimal grouping."))
-                    % number_format(delta_weight_to_best)
-                    % delta_change_to_best).str());
+                tip = format_wxstr(_L_PLURAL("Increase %1%g filament and %2% change compared to optimal grouping.",
+                                             "Increase %1%g filament and %2% changes compared to optimal grouping.", delta_change_to_best),
+                                   number_format(delta_weight_to_best), delta_change_to_best);
             else if (delta_weight_to_best >= 0 && delta_change_to_best < 0)
-                tip = from_u8((boost::format(_u8L("Increase %1%g filament and save %2% changes compared to optimal grouping."))
-                    % number_format(delta_weight_to_best)
-                    % std::abs(delta_change_to_best)).str());
+                tip = format_wxstr(_L_PLURAL("Increase %1%g filament and save %2% change compared to optimal grouping.",
+                                             "Increase %1%g filament and save %2% changes compared to optimal grouping.", std::abs(delta_change_to_best)),
+                                   number_format(delta_weight_to_best), std::abs(delta_change_to_best));
             else if (delta_weight_to_best < 0 && delta_change_to_best >= 0)
-                tip = from_u8((boost::format(_u8L("Save %1%g filament and increase %2% changes compared to optimal grouping."))
-                    % number_format(std::abs(delta_weight_to_best))
-                    % delta_change_to_best).str());
+                tip = format_wxstr(_L_PLURAL("Save %1%g filament and increase %2% change compared to optimal grouping.",
+                                             "Save %1%g filament and increase %2% changes compared to optimal grouping.", delta_change_to_best),
+                                   number_format(std::abs(delta_weight_to_best)), delta_change_to_best);
 
             imgui.text_wrapped(tip, parent_width);
             ImGui::PopStyleColor(1);
@@ -3995,17 +4838,17 @@ void GCodeViewer::render_legend_color_arr_recommen(float window_padding)
             ImGui::Dummy({window_padding, window_padding});
             wxString tip;
             if (delta_weight_to_single_ext >= 0 && delta_change_to_single_ext >= 0)
-                tip = from_u8((boost::format(_u8L("Save %1%g filament and %2% changes compared to a printer with one nozzle."))
-                    % number_format(delta_weight_to_single_ext)
-                    % delta_change_to_single_ext).str());
+                tip = format_wxstr(_L_PLURAL("Save %1%g filament and %2% change compared to a printer with one nozzle.",
+                                             "Save %1%g filament and %2% changes compared to a printer with one nozzle.", delta_change_to_single_ext),
+                                   number_format(delta_weight_to_single_ext), delta_change_to_single_ext);
             else if (delta_weight_to_single_ext >= 0 && delta_change_to_single_ext < 0)
-                tip = from_u8((boost::format(_u8L("Save %1%g filament and increase %2% changes compared to a printer with one nozzle."))
-                    % number_format(delta_weight_to_single_ext)
-                    % std::abs(delta_change_to_single_ext)).str());
+                tip = format_wxstr(_L_PLURAL("Save %1%g filament and increase %2% change compared to a printer with one nozzle.",
+                                             "Save %1%g filament and increase %2% changes compared to a printer with one nozzle.", std::abs(delta_change_to_single_ext)),
+                                   number_format(delta_weight_to_single_ext), std::abs(delta_change_to_single_ext));
             else if (delta_weight_to_single_ext < 0 && delta_change_to_single_ext >= 0)
-                tip = from_u8((boost::format(_u8L("Increase %1%g filament and save %2% changes compared to a printer with one nozzle."))
-                    % number_format(std::abs(delta_weight_to_single_ext))
-                    % delta_change_to_single_ext).str());
+                tip = format_wxstr(_L_PLURAL("Increase %1%g filament and save %2% change compared to a printer with one nozzle.",
+                                             "Increase %1%g filament and save %2% changes compared to a printer with one nozzle.", delta_change_to_single_ext),
+                                   number_format(std::abs(delta_weight_to_single_ext)), delta_change_to_single_ext);
 
             imgui.text_wrapped(tip, parent_width);
         }
@@ -4137,8 +4980,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         switch (type) {
         default:
         case EItemType::Rect: {
-            draw_list->AddRectFilled({ pos.x + 1.0f * m_scale, pos.y + 3.0f * m_scale }, { pos.x + icon_size - 1.0f * m_scale, pos.y + icon_size + 1.0f * m_scale },
-                                     ImGuiWrapper::to_ImU32(color));
+            add_swatch(draw_list, { pos.x + 1.0f * m_scale, pos.y + 3.0f * m_scale }, { pos.x + icon_size - 1.0f * m_scale, pos.y + icon_size + 1.0f * m_scale }, color);
             break;
         }
         case EItemType::Circle: {
@@ -4417,23 +5259,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 0.0f);
         for (int i = 0; i < view_type_items_str.size(); i++) {
             const bool is_selected = (m_view_type_sel == i);
-            if (ImGui::BBLSelectable(view_type_items_str[i].c_str(), is_selected)) {
-                m_fold = false;
-                m_view_type_sel = i;
-                set_view_type(view_type_items[m_view_type_sel]);
-                reset_visible(view_type_items[m_view_type_sel]);
-                // ORCA: remember the pick so the "Last used" preview default can restore it
-                const std::string view_type_name = view_type_to_config_name(view_type_items[m_view_type_sel]);
-                if (!view_type_name.empty())
-                    wxGetApp().app_config->set("preview_last_view_type", view_type_name);
-                update_moves_slider();
-            #if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
-                imgui.set_requires_extra_frame();
-            #else
-                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
-                wxGetApp().plater()->get_current_canvas3D()->request_extra_frame();
-            #endif
-            }
+            if (ImGui::BBLSelectable(view_type_items_str[i].c_str(), is_selected))
+                pick_view_type(view_type_items[i]);
             if (is_selected) {
                 ImGui::SetItemDefaultFocus();
             }
@@ -4620,6 +5447,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
     case libvgcode::EViewType::Height:         { imgui.title(_u8L("Layer height (mm)")); break; }
     case libvgcode::EViewType::Width:          { imgui.title(_u8L("Line width (mm)")); break; }
+    case libvgcode::EViewType::Overhang: { imgui.title(m_viewer.is_overhang_percentage() ? _u8L("Overhang (%)") : _u8L("Overhang (°)")); break; }
     case libvgcode::EViewType::Speed:
     {
         imgui.title(_u8L("Speed (mm/s)"));
@@ -4762,8 +5590,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             if (full_layout && !count_text.empty())
                 columns_offsets.push_back({ count_text, distance_text.empty() ? offsets[3] : offsets[4] });
             append_item(EItemType::Rect, color, columns_offsets, true, offsets.back()/*ORCA checkbox_pos*/, visible, [this, type]() {
-                m_viewer.toggle_option_visibility(type);
-                update_moves_slider();
+                toggle_option_visibility(type);
                 });
         };
         const bool visible = m_viewer.is_option_visible(type);
@@ -4819,8 +5646,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             columns_offsets.push_back({used_filaments_weight[i], offsets[4]});
             append_item(EItemType::Rect, libvgcode::convert(m_viewer.get_extrusion_role_color(role)), columns_offsets,
                 true, offsets.back(), visible, [this, role]() {
-                    m_viewer.toggle_extrusion_role_visibility(role);
-                    update_moves_slider();
+                    toggle_extrusion_role_visibility(role);
                 });
         }
 
@@ -4838,8 +5664,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 columns_offsets.push_back({ travel_distance, offsets[3] }); // Usage column
                 columns_offsets.push_back({ travel_moves, offsets[4] });    // Usage column
                 append_item(EItemType::Rect, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), columns_offsets, true, offsets.back()/*ORCA checkbox_pos*/, visible, [this, item]() {
-                        m_viewer.toggle_option_visibility(item);
-                        update_moves_slider();
+                        toggle_option_visibility(item);
                     });
             }
         }
@@ -4847,6 +5672,75 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     }
     case libvgcode::EViewType::Height:                   { append_range(m_viewer.get_color_range(libvgcode::EViewType::Height), 2); break; }
     case libvgcode::EViewType::Width:                    { append_range(m_viewer.get_color_range(libvgcode::EViewType::Width), 2); break; }
+    // Orca: Keep units and scale independently selectable, defaulting to a linear angular legend.
+    case libvgcode::EViewType::Overhang:
+    {
+        // Orca: Fractional labels distinguish the closely spaced low-end stops of the logarithmic scale.
+        const bool logarithmic = m_viewer.is_overhang_logarithmic();
+        append_range(m_viewer.get_color_range(libvgcode::EViewType::Overhang), logarithmic ? 1 : 0);
+        // Orca: Lines the G-code does not measure keep their own color.
+        append_item(EItemType::Rect, libvgcode::convert(libvgcode::NO_OVERHANG_COLOR), { { _u8L("N/A"), 0 } });
+        if (ImGui::IsItemHovered())
+            imgui.tooltip(_u8L("Only walls, top and bottom surfaces, and external bridges have overhang data."), ImGui::GetFontSize() * 20.0f);
+        ImGui::Spacing();
+        ImGui::Dummy({ window_padding, window_padding });
+        ImGui::SameLine();
+        offsets = calculate_offsets({ { _u8L("Options"), { _u8L("Show as percentage"), _u8L("Show as logarithmic scale"), _u8L("Hide supports") } },
+            { _u8L("Display"), { "" } } }, icon_size);
+        append_headers({ { _u8L("Options"), offsets[0] }, { _u8L("Display"), offsets[1] } });
+        const bool percentage = m_viewer.is_overhang_percentage();
+        // Orca: An option's tooltip shows over its whole row, the eye icon included, which starts at `row_top`.
+        const auto row_hovered = [](float row_top) {
+            const ImVec2 window = ImGui::GetWindowPos();
+            return ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect({ window.x, row_top },
+                { window.x + ImGui::GetWindowWidth(), ImGui::GetItemRectMax().y });
+        };
+        ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.f, 3.f));
+        const float percentage_row = ImGui::GetCursorScreenPos().y;
+        // TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Show as percentage"), offsets[0] } },
+            true, predictable_icon_pos, percentage, [this, &imgui, percentage]() {
+                // Orca: Recolor without reslicing and request another frame to refresh the legend and marker too.
+                m_viewer.set_overhang_percentage(!percentage);
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
+        if (row_hovered(percentage_row))
+            // TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+            // shows angles.
+            imgui.tooltip(_u8L("On: the share of each line's width that has no material below it. Walls that reach "
+                               "further than a full width show the full share.\n"
+                               "Off: an angle. Outer walls show the angle of their face, inner walls the angle of "
+                               "their own outer edge. Top and bottom surfaces and external bridges show "
+                               "an equivalent angle, which "
+                               "jumps to 90° once they are fully unsupported."),
+                ImGui::GetFontSize() * 20.0f);
+        // Orca: Reuse the legend's option row and refresh immediately without modifying G-code or reslicing.
+        const float logarithmic_row = ImGui::GetCursorScreenPos().y;
+        // TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Show as logarithmic scale"), offsets[0] } },
+            true, predictable_icon_pos, logarithmic, [this, &imgui, logarithmic]() {
+                m_viewer.set_overhang_logarithmic(!logarithmic);
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
+        if (row_hovered(logarithmic_row))
+            // TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+            imgui.tooltip(_u8L("Spreads the colors over small values, so slight overhangs stand out, while steep ones "
+                               "share the last colors."),
+                ImGui::GetFontSize() * 20.0f);
+        const bool hide_supports = m_viewer.hides_overhang_supports();
+        // TRN Overhang preview only. Hides both supports and support interfaces.
+        append_item(EItemType::None, ColorRGBA::WHITE(), { { _u8L("Hide supports"), offsets[0] } },
+            true, predictable_icon_pos, hide_supports, [this, &imgui, hide_supports]() {
+                m_viewer.set_hide_overhang_supports(!hide_supports);
+                update_moves_slider();
+                imgui.set_requires_extra_frame();
+                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
+            });
+        ImGui::PopStyleVar(1);
+        break;
+    }
     case libvgcode::EViewType::Speed:       {
         append_range(m_viewer.get_color_range(libvgcode::EViewType::Speed), 0);
         ImGui::Spacing();
@@ -4857,9 +5751,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         const bool travel_visible = m_viewer.is_option_visible(libvgcode::EOptionType::Travels);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
         append_item(EItemType::None, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), { {_u8L("Travel"), offsets[0] }}, true, predictable_icon_pos/*ORCA checkbox_pos*/, travel_visible, [this]() {
-            m_viewer.toggle_option_visibility(libvgcode::EOptionType::Travels);
+            toggle_option_visibility(libvgcode::EOptionType::Travels);
             // refresh(*m_gcode_result, wxGetApp().plater()->get_extruder_colors_from_plater_config(m_gcode_result));
-            update_moves_slider();
             });
         ImGui::PopStyleVar(1);
         break;
@@ -4874,9 +5767,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         const bool travel_visible = m_viewer.is_option_visible(libvgcode::EOptionType::Travels);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
         append_item(EItemType::None, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), { {_u8L("Travel"), offsets[0] }}, true, predictable_icon_pos/*ORCA checkbox_pos*/, travel_visible, [this]() {
-            m_viewer.toggle_option_visibility(libvgcode::EOptionType::Travels);
+            toggle_option_visibility(libvgcode::EOptionType::Travels);
             // refresh(*m_gcode_result, wxGetApp().plater()->get_extruder_colors_from_plater_config(m_gcode_result));
-            update_moves_slider();
             });
         ImGui::PopStyleVar(1);
         break;
@@ -4891,8 +5783,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         const bool travel_visible = m_viewer.is_option_visible(libvgcode::EOptionType::Travels);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
         append_item(EItemType::None, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), { {_u8L("Travel"), offsets[0] }}, true, predictable_icon_pos/*ORCA checkbox_pos*/, travel_visible, [this]() {
-            m_viewer.toggle_option_visibility(libvgcode::EOptionType::Travels);
-            update_moves_slider();
+            toggle_option_visibility(libvgcode::EOptionType::Travels);
             });
         ImGui::PopStyleVar(1);
         break;
@@ -4907,8 +5798,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         const bool travel_visible = m_viewer.is_option_visible(libvgcode::EOptionType::Travels);
         ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0.0f, 3.0f));
         append_item(EItemType::None, libvgcode::convert(m_viewer.get_option_color(libvgcode::EOptionType::Travels)), { {_u8L("Travel"), offsets[0] }}, true, predictable_icon_pos/*ORCA checkbox_pos*/, travel_visible, [this]() {
-            m_viewer.toggle_option_visibility(libvgcode::EOptionType::Travels);
-            update_moves_slider();
+            toggle_option_visibility(libvgcode::EOptionType::Travels);
             });
         ImGui::PopStyleVar(1);
         break;
@@ -4930,7 +5820,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
         for (uint8_t extruder_id : used_extruders_ids) {
             const std::string weight_text = format_compact_weight(model_used_filaments_g[i], imperial_units);
             ::sprintf(buf, imperial_units ? "%.2f in    %s" : "%.2f m    %s", model_used_filaments_m[i], weight_text.c_str());
-            append_item(EItemType::Rect, libvgcode::convert(m_viewer.get_tool_colors()[extruder_id]), { { _u8L("Extruder") + " " + std::to_string(extruder_id + 1), offsets[0]}, {buf, offsets[1]} });
+            append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(m_viewer.get_tool_colors()[extruder_id])), { { _u8L("Extruder") + " " + std::to_string(extruder_id + 1), offsets[0]}, {buf, offsets[1]} });
             // append_item(EItemType::Rect, libvgcode::convert(m_viewer.get_tool_colors()[extruder_id]), _u8L("Extruder") + " " + std::to_string(extruder_id + 1),
             // true, "", 0.0f, 0.0f, offsets, used_filaments_m[extruder_id], used_filaments_g[extruder_id]);
             i++;
@@ -5026,7 +5916,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                 }
 
                 float checkbox_pos = std::max(predictable_icon_pos, color_print_offsets[_u8L("Display")]); // ORCA prefer predictable_icon_pos when header not reacing end
-                append_item(EItemType::Rect, libvgcode::convert(tool_colors[extruder_idx]), columns_offsets, false, checkbox_pos/*ORCA*/, true, []() {});
+                append_item(EItemType::Rect, shown_filament_color(libvgcode::convert(tool_colors[extruder_idx])), columns_offsets, false, checkbox_pos/*ORCA*/, true, []() {});
             }
             i++;
         }
@@ -5136,7 +6026,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             const size_t extruders_count = get_extruders_count();
             std::vector<ColorRGBA> last_color(extruders_count);
             for (size_t i = 0; i < extruders_count; ++i) {
-                last_color[i] = libvgcode::convert(m_viewer.get_tool_colors()[i]);
+                last_color[i] = shown_filament_color(libvgcode::convert(m_viewer.get_tool_colors()[i]));
             }
             int last_extruder_id = 1;
             int color_change_idx = 0;
@@ -5158,6 +6048,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
                         items.push_back({ PartialTime::EType::Print, it->extruder, last_color[it->extruder - 1], ColorRGBA::BLACK(), time_rec.second, get_used_filament_from_volume(used_filaments[color_change_idx++], it->extruder - 1) });
                         ColorRGBA color;
                         decode_color(it->color, color);
+                        color = shown_filament_color(color);
                         items.push_back({ PartialTime::EType::ColorChange, it->extruder, last_color[it->extruder - 1], color, time_rec.second });
                         last_color[it->extruder - 1] = color;
                         last_extruder_id = it->extruder;
@@ -5184,11 +6075,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             ImVec2 pos = ImGui::GetCursorScreenPos();
             pos.x -= 0.5f * ImGui::GetStyle().ItemSpacing.x;
 
-            draw_list->AddRectFilled({ pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f },
-                ImGuiWrapper::to_ImU32(color1));
+            add_swatch(draw_list, { pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f }, color1);
             pos.x += icon_size;
-            draw_list->AddRectFilled({ pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f },
-                ImGuiWrapper::to_ImU32(color2));
+            add_swatch(draw_list, { pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f }, color2);
 
             ImGui::SameLine(offsets[0]);
             imgui.text(short_time(get_time_dhms(times.second - times.first)));
@@ -5203,8 +6092,7 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
             ImVec2 pos = ImGui::GetCursorScreenPos();
             pos.x -= 0.5f * ImGui::GetStyle().ItemSpacing.x;
 
-            draw_list->AddRectFilled({ pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f },
-                ImGuiWrapper::to_ImU32(color));
+            add_swatch(draw_list, { pos.x + 1.0f, pos.y + 1.0f }, { pos.x + icon_size - 1.0f, pos.y + icon_size - 1.0f }, color);
 
             ImGui::SameLine(offsets[0]);
             imgui.text(short_time(get_time_dhms(times.second)));
@@ -5487,21 +6375,8 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     // total estimated printing time section
     ImGui::Spacing();
     std::string time_title = m_viewer.get_view_type() == libvgcode::EViewType::FeatureType ? _u8L("Total estimation") : _u8L("Time Estimation");
-    auto can_show_mode_button = [this](libvgcode::ETimeMode mode) {
-        std::vector<std::string> time_strs;
-        for (size_t i = 0; i < m_print_statistics.modes.size(); ++i) {
-            if (m_print_statistics.modes[i].time > 0.0f) {
-                const std::string time_str = short_time(get_time_dhms(m_print_statistics.modes[i].time));
-                const auto it = std::find(time_strs.begin(), time_strs.end(), time_str);
-                if (it == time_strs.end())
-                    time_strs.emplace_back(time_str);
-            }
-        }
-        return time_strs.size() > 1;
-    };
-
     const libvgcode::ETimeMode time_mode_id = m_viewer.get_time_mode();
-    if (can_show_mode_button(time_mode_id)) {
+    if (can_switch_time_mode()) {
         switch (time_mode_id)
         {
         case libvgcode::ETimeMode::Normal: { time_title += " [" + _u8L("Normal mode") + "]"; break; }
@@ -5581,18 +6456,9 @@ void GCodeViewer::render_legend(float &legend_height, int canvas_width, int canv
     ImGui::SameLine(max_len);
     imgui.text(short_time(get_time_dhms(time_mode.time)));
 
-    auto show_mode_button = [this, &imgui, can_show_mode_button](const std::string& label, libvgcode::ETimeMode mode) {
-        if (can_show_mode_button(mode)) {
-            if (imgui.button(label)) {
-                m_viewer.set_time_mode(mode);
-#if ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
-                imgui.set_requires_extra_frame();
-#else
-                wxGetApp().plater()->get_current_canvas3D()->set_as_dirty();
-                wxGetApp().plater()->get_current_canvas3D()->request_extra_frame();
-#endif // ENABLE_ENHANCED_IMGUI_SLIDER_FLOAT
-            }
-        }
+    auto show_mode_button = [this, &imgui](const std::string& label, libvgcode::ETimeMode mode) {
+        if (can_switch_time_mode() && imgui.button(label))
+            set_time_mode(mode);
     };
 
     switch (time_mode_id) {

@@ -20,6 +20,7 @@
 #include "slic3r/GUI/BitmapComboBox.hpp"
 #include "slic3r/GUI/PartPlate.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -65,7 +66,7 @@ void IMEXFilamentPickerPopover::build_row()
     m_root_sizer->AddSpacer(10);
 
     auto* label = new wxStaticText(this, wxID_ANY,
-            wxString::Format("T%d", m_physical_head));
+            wxString::Format("T%d", m_physical_head + 1));
     m_root_sizer->Add(label, 0, wxALIGN_CENTER_VERTICAL | wxTOP | wxBOTTOM, 6);
 
     m_root_sizer->AddSpacer(10);
@@ -95,7 +96,7 @@ void IMEXFilamentPickerPopover::build_row()
     };
 
     for (int L : lane_logicals) {
-        const wxString label = wxString::Format("filament %d", L + 1);
+        const wxString label = wxString::Format(_L("Filament %d"), L + 1);
         if (L >= 0 && L < (int)bmps.size() && bmps[L] && bmps[L]->IsOk())
             choice->Append(label, pad_left(*bmps[L]));
         else

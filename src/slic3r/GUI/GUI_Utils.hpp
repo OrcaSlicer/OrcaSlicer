@@ -1,14 +1,19 @@
 #ifndef slic3r_GUI_Utils_hpp_
 #define slic3r_GUI_Utils_hpp_
 
+#ifdef __WXOSX__
+#include "slic3r/Utils/MacDarkMode.hpp"
+#endif
 #include <deque>
 #include <cstddef>
 #include <cmath>
 #include <boost/optional/optional.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <ostream>
 #include <functional>
+#include <vector>
 
 #include <boost/optional.hpp>
 #include <boost/log/trivial.hpp>
@@ -36,6 +41,7 @@
 #include "Event.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Color.hpp"
+#include "libslic3r/UpdateChannel.hpp"
 
 #ifdef __WXGTK__
 #include "wx/gauge.h"
@@ -43,6 +49,7 @@
 
 
 class wxCheckBox;
+class wxTextCtrl;
 class wxTopLevelWindow;
 class wxRect;
 
@@ -50,6 +57,7 @@ class wxRect;
 #define ICON_SINGLE_SIZE FromDIP(16)//don't change,if need new value,self create in cpp
 #define ICON_SIZE wxSize(FromDIP(16), FromDIP(16))//don't change,if need new value,self create in cpp
 namespace Slic3r {
+class ConfigBase;
 namespace GUI {
 
 inline int hex_to_int(const char c)
@@ -86,6 +94,46 @@ wxString format_nozzle_diameter(float diameter);
 bool is_running_in_msix();
 // Opens the Microsoft Store product page for the current package. No-op when not packaged.
 void open_ms_store_product_page();
+// True when the executable runs from an AppImage's mounted $APPDIR ($APPIMAGE and $APPDIR are set);
+// always false elsewhere.
+bool is_running_in_appimage();
+// How this copy of the application was installed. Decides whether an in-app update is possible.
+Slic3r::InstallFlavour current_install_flavour();
+// Absolute path of the running executable, resolved where the platform allows it.
+std::string app_exe_path();
+// Directory (or .app bundle) the running build was installed into.
+std::string app_install_root();
+// Updater cache, in the OS cache directory.
+std::string update_cache_dir();
+
+// What a save entry point is about to write, for the unresolved-plugin warning below.
+enum class SaveSubject { Preset, Project };
+
+// Shows a warning when `config` holds plugin-backed values that the capability resolver cannot map:
+// the save will omit their "name;uuid;capability" references, so another computer cannot be told
+// which plugin to install. Returns false only when the user chose Cancel; the caller must then not
+// write. Returns true when nothing is unresolved or the user chose "Save anyway". Cancel is the
+// focused button and the result of ESC and the close box.
+bool confirm_save_with_unresolved_plugins(wxWindow* parent, const ConfigBase& config, SaveSubject subject);
+
+// True when `config` holds at least one value worth warning about (same built-in printer-agent
+// filtering as the warning), without showing a dialog. Used to decide whether a remembered
+// "Save" choice must fall back to the dialog instead of skipping the warning.
+bool has_unresolved_plugin_capabilities(const ConfigBase& config);
+
+// One preset's exact partial save config (edited config with unselected options reverted) to check
+// before a batch save. `name` is shown in the warning so the user knows which preset is affected.
+struct SaveConfigToCheck
+{
+    wxString          name;
+    const ConfigBase* config;
+
+    SaveConfigToCheck(const wxString& name_, const ConfigBase* config_) : name(name_), config(config_) {}
+};
+
+// Batch variant used when one Save action writes several presets: shows a single warning listing
+// every affected preset. Returns false only when the user chose Cancel.
+bool confirm_save_presets_with_unresolved_plugins(wxWindow* parent, const std::vector<SaveConfigToCheck>& configs);
 
 void on_window_geometry(wxTopLevelWindow *tlw, std::function<void()> callback);
 
@@ -315,6 +363,21 @@ public:
 
         return wxDialog::EndModal(retCode);
     }
+
+#ifdef __WXOSX__
+    // Re-activating the app via Cmd+Tab orders the main frame front and buries the dialog;
+    // AppKit keeps a child window above its parent. wx detaches it in Show(false) and on destroy.
+    // ShowModal() goes through Show() too.
+    bool Show(bool show = true) override
+    {
+        if (!wxDialog::Show(show))
+            return false;
+        if (show)
+            if (wxWindow* top = wxGetTopLevelParent(GetParent()))
+                keep_window_above(GetHandle(), top->GetHandle(), true);
+        return true;
+    }
+#endif
 };
 
 
@@ -492,13 +555,19 @@ int get_dpi_for_window(const wxWindow *window);
 #ifdef __WXOSX__
 void dataview_remove_insets(wxDataViewCtrl* dv);
 void staticbox_remove_margin(wxStaticBox* sb);
+// Sets macOS text rewriting on a multiline control: substitution, spell checking and autocorrect
+// off everywhere, and smart insert/delete off only in a code field.
+void textctrl_set_substitutions(wxTextCtrl* ctrl, bool is_code);
 // Clip a top-level window (and its webview) to a rounded rect with a native layer.
 void set_window_corner_radius(wxWindow* win, int radius);
+// Returns an opaque sRGB color, or std::nullopt on cancel, on the GUI thread.
+void sample_screen_color(std::function<void(std::optional<ColorRGBA>)> done);
 #endif
 
 #ifdef __WXGTK__
 void RemoveButtonBorder(wxWindow* win);   // for wxButton/wxBitmapToggleButton based controls (SwitchButton, CheckBox)
 void RemoveInputBorder(wxWindow* win);    // for TextCtrl based controls (TextInput, ComboBox, SpinInput..)
+int  GetInputTextHeight(wxWindow* win);   // line height of win's font, including the fallback fonts of the UI language
 void SetGaugeColor(wxGauge* gauge, const wxString& barColor, const wxString& troughColor);
 #endif
 
@@ -510,6 +579,10 @@ bool is_debugger_present();
 /// Make sure the given window fits inside current display
 /// </summary>
 void fit_in_display(wxTopLevelWindow& window, wxSize desired_size);
+
+// Moves the window inside the work area of its parent's display. A window bigger than the work area keeps
+// its top left corner, and its title bar, on screen.
+void clamp_to_work_area(wxTopLevelWindow& window);
 
 
 }}
