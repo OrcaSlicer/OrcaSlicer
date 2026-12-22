@@ -6,7 +6,7 @@
 # for, which leaves a nozzle with no variant column of its own.
 #
 # Each case reads the resolved type back out of the flush matrix, since the fixture gives nozzle 1's
-# variant columns flush dataset 0 and every other nozzle's columns dataset 1.
+# variant columns flush dataset 1 and every other nozzle's columns dataset 2.
 #
 # usage: test_cli_standalone_multi_nozzle.sh <orca-slicer binary> <python3> <resources/profiles>
 set -u
@@ -75,12 +75,12 @@ for kind, name in wanted.items():
     if kind == "machine" and extruder_type != "-":
         merged["extruder_type"] = extruder_type.split(",")
     if kind == "machine":
-        # A nozzle that matches a column of its own reads flush dataset 1, and one that matches none
-        # falls back to column 0, which this fixture gives dataset 0.
+        # Dataset 0 stays unused because a read just before the list usually finds a 0 on Linux, which
+        # would pass for a real column.
         ids = merged["printer_extruder_id"]
         if str(ids[0]) != "1":
             raise SystemExit("machine: the variant columns start at nozzle %s, not nozzle 1" % ids[0])
-        merged["nozzle_flush_dataset"] = ["0" if extruder_id == ids[0] else "1" for extruder_id in ids]
+        merged["nozzle_flush_dataset"] = ["1" if extruder_id == ids[0] else "2" for extruder_id in ids]
         if len(set(merged["nozzle_flush_dataset"])) != 2:
             raise SystemExit("machine: the variant columns do not split by nozzle")
     # A preset that still inherits is resolved against the bundle, which sizes extruder_type and hides
@@ -93,22 +93,26 @@ for kind, name in wanted.items():
         print(len(merged["nozzle_diameter"]), len(merged.get("extruder_type", [])))
 EOF2
 
-# blocks.py <tag> <3mf> <pattern>: every nozzle from the second on has the same flush volumes, and
-# nozzle 1 differs from them ("own_columns") or matches them ("column_zero"). Nozzle 1 alone is not
-# covered, since its own variant column is the column an unmatched nozzle falls back to.
+# blocks.py <tag> <3mf> <pattern> <reference 3mf>: with "own_columns", nozzles 2 and up share one set of
+# flush volumes and nozzle 1 has another. With "column_zero", every nozzle has the volumes nozzle 1 has in
+# the reference export, where it matches column 0.
 cat > "$WORK/blocks.py" <<'EOF2'
 import json, sys, zipfile
 
-tag, path, pattern = sys.argv[1], sys.argv[2], sys.argv[3]
-with zipfile.ZipFile(path) as z:
-    config = json.loads(z.read("Metadata/project_settings.config"))
-matrix = config["flush_volumes_matrix"]
-nozzles = len(config["nozzle_diameter"])
-width = len(matrix) // nozzles
-if width == 0 or width * nozzles != len(matrix):
-    print("FAIL: %s: %d flush volumes do not divide into %d nozzles" % (tag, len(matrix), nozzles))
-    sys.exit(1)
-blocks = [matrix[n * width:(n + 1) * width] for n in range(nozzles)]
+tag, path, pattern, reference = sys.argv[1:5]
+
+def read_blocks(path):
+    with zipfile.ZipFile(path) as z:
+        config = json.loads(z.read("Metadata/project_settings.config"))
+    matrix = config["flush_volumes_matrix"]
+    nozzles = len(config["nozzle_diameter"])
+    width = len(matrix) // nozzles
+    if width == 0 or width * nozzles != len(matrix):
+        print("FAIL: %s: %d flush volumes do not divide into %d nozzles" % (tag, len(matrix), nozzles))
+        sys.exit(1)
+    return [matrix[n * width:(n + 1) * width] for n in range(nozzles)]
+
+blocks = read_blocks(path)
 rest = blocks[1:]
 if not rest:
     print("FAIL: %s: the export has one nozzle, so no two nozzles can be compared" % tag)
@@ -118,8 +122,10 @@ if any(block != rest[0] for block in rest):
     errors.append("nozzles 2 and up do not agree, so one of them resolved a different type")
 if pattern == "own_columns" and blocks[0] == rest[0]:
     errors.append("every nozzle read nozzle 1's flush dataset instead of a column of its own")
-if pattern == "column_zero" and blocks[0] != rest[0]:
-    errors.append("a nozzle whose variant the printer does not list read a column of its own")
+if pattern == "column_zero":
+    column_zero = read_blocks(reference)[0]
+    if any(block != column_zero for block in blocks):
+        errors.append("a nozzle whose variant the printer does not list did not read column 0, %s" % column_zero)
 for error in errors:
     print("FAIL: %s: %s: %s" % (tag, error, blocks))
 sys.exit(1 if errors else 0)
@@ -168,7 +174,7 @@ case_run() {
         return
     fi
     [ -f "$dir/out.3mf" ] || { echo "FAIL: $tag: no 3mf was exported"; failed=1; return; }
-    "$PY" "$WORK/blocks.py" "$tag" "$dir/out.3mf" "$pattern" || failed=1
+    "$PY" "$WORK/blocks.py" "$tag" "$dir/out.3mf" "$pattern" "$WORK/full_extruder_type/out.3mf" || failed=1
 }
 
 # The Snapmaker U1 chain sets no extruder_type at all, so the flattened U1 has none for its four nozzles.
@@ -177,7 +183,8 @@ case_run no_extruder_type - 0 own_columns
 # A hand-written extruder_type can also be shorter than the nozzle count.
 case_run short_extruder_type "Direct Drive" 1 own_columns
 
-# The two cases above have to resolve to this, one direct drive type per nozzle.
+# The two cases above have to resolve to this, one direct drive type per nozzle. It is also the reference
+# export for column 0, so it runs before unlisted_variant.
 case_run full_extruder_type "Direct Drive,Direct Drive,Direct Drive,Direct Drive" 4 own_columns
 
 # The U1 lists only direct drive variants, so a full-length Bowden list matches no column for any nozzle.

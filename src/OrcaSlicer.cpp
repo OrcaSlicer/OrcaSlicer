@@ -4075,13 +4075,11 @@ int CLI::run(int argc, char **argv)
                 else
                     nozzle_flush_dataset_full.resize(1, 0);
 
-                const std::vector<ExtruderType> extruder_types = extruder_types_per_nozzle(m_print_config, new_extruder_count);
-
                 // new_nozzle_volume_type holds one type per nozzle, the command-line value included.
                 for (int eidx = 0; eidx < new_extruder_count; ++eidx) {
                     int index = 0;
                     if (m_print_config.has("printer_extruder_id") && m_print_config.has("printer_extruder_variant"))
-                        index = m_print_config.get_index_for_extruder(eidx + 1, "printer_extruder_id", extruder_types[eidx], new_nozzle_volume_type[eidx], "printer_extruder_variant");
+                        index = m_print_config.get_index_for_extruder(eidx + 1, "printer_extruder_id", new_extruder_types[eidx], new_nozzle_volume_type[eidx], "printer_extruder_variant");
                     // get_index_for_extruder gives -1 for a nozzle whose variant the printer does not list.
                     if (index < 0 || index >= int(nozzle_flush_dataset_full.size()))
                         index = 0;
