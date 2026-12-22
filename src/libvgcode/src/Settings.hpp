@@ -25,7 +25,7 @@ struct Settings
 		bool overhang_logarithmic{ false };
 		bool hide_overhang_supports{ false };
 
-		bool role_visible(EGCodeExtrusionRole role) const
+		bool role_drawn(EGCodeExtrusionRole role) const
 		{
 			if (view_type == EViewType::Overhang && hide_overhang_supports && is_support(role))
 				return false;

@@ -1374,7 +1374,7 @@ void ViewerImpl::update_enabled_entities()
                 continue;
         }
         else if (v.is_extrusion()) {
-            if (!m_settings.role_visible(v.role))
+            if (!m_settings.role_drawn(v.role))
                 continue;
         }
         else
@@ -1814,7 +1814,7 @@ void ViewerImpl::toggle_option_visibility(EOptionType type)
 
 bool ViewerImpl::is_extrusion_role_visible(EGCodeExtrusionRole role) const
 {
-    return m_settings.role_visible(role);
+    return m_settings.extrusion_roles_visibility[size_t(role)];
 }
 
 void ViewerImpl::toggle_extrusion_role_visibility(EGCodeExtrusionRole role)
@@ -2204,7 +2204,7 @@ static bool is_visible(const PathVertex& v, const Settings& settings)
     try
     {
         return (option_type == EOptionType::COUNT) ?
-            (v.type == EMoveType::Extrude) ? settings.role_visible(v.role) : false :
+            (v.type == EMoveType::Extrude) ? settings.role_drawn(v.role) : false :
             settings.options_visibility[size_t(option_type)];
     }
     catch (...)

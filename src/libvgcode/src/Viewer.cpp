@@ -219,6 +219,11 @@ bool Viewer::is_extrusion_role_visible(EGCodeExtrusionRole role) const
     return m_impl->is_extrusion_role_visible(role);
 }
 
+bool Viewer::is_extrusion_role_drawn(EGCodeExtrusionRole role) const
+{
+    return m_impl->is_extrusion_role_drawn(role);
+}
+
 void Viewer::toggle_extrusion_role_visibility(EGCodeExtrusionRole role)
 {
     m_impl->toggle_extrusion_role_visibility(role);

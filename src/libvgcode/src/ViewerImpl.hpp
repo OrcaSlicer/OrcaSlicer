@@ -184,6 +184,7 @@ public:
     void toggle_option_visibility(EOptionType type);
 
     bool is_extrusion_role_visible(EGCodeExtrusionRole role) const;
+    bool is_extrusion_role_drawn(EGCodeExtrusionRole role) const { return m_settings.role_drawn(role); }
     void toggle_extrusion_role_visibility(EGCodeExtrusionRole role);
 
     const Interval& get_view_full_range() const { return m_view_range.get_full(); }

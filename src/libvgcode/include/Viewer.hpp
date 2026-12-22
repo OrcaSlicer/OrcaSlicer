@@ -183,6 +183,9 @@ public:
     // Returns true if the given extrusion role is visible.
     //
     bool is_extrusion_role_visible(EGCodeExtrusionRole role) const;
+    // Orca: Returns true if the given extrusion role is drawn: visible, and not filtered out of the Overhang view by
+    // Hide supports, which leaves the visibility state alone.
+    bool is_extrusion_role_drawn(EGCodeExtrusionRole role) const;
     //
     // Toggle the visibility state of the given extrusion role.
     //

@@ -2653,7 +2653,7 @@ size_t GCodeViewer::shadow_casters_signature() const
     boost::hash_combine(hash, m_viewer.is_reduced_detail());
     boost::hash_combine(hash, static_cast<int>(m_reduced_detail_mode));
     for (size_t i = 0; i < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++i)
-        boost::hash_combine(hash, m_viewer.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(i)));
+        boost::hash_combine(hash, m_viewer.is_extrusion_role_drawn(libvgcode::EGCodeExtrusionRole(i)));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Travels));
     boost::hash_combine(hash, m_viewer.is_option_visible(libvgcode::EOptionType::Wipes));
     for (float value : m_clipping_plane)
