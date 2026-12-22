@@ -1794,3 +1794,113 @@ TEST_CASE("An H3C's nozzle list puts the TPU285 hotend at dock 8 in every shape"
     REQUIRE(nozzle.has_value());
     CHECK(nozzle->volume_type == nvtTPU285);
 }
+
+TEST_CASE("A manual nozzle map on a hotend rack keeps each filament's rack position and hotend size", "[ToolOrdering][H3C]")
+{
+    // An H3C-shaped printer: one toolhead with a 9-position rack. Positions 2 and 6 (slots 3 and 7)
+    // hold a 0.4 Standard and a 0.6 High Flow hotend, and the manual map puts filament 1 on
+    // position 2 and filament 2 on position 6.
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict("nozzle_diameter", "0.4");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    config.set_deserialize_strict("extruder_nozzle_count", "2");
+    config.set_deserialize_strict("extruder_nozzle_slot", "2,6");
+    config.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.6");
+    config.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,High Flow");
+    config.set_deserialize_strict("extruder_nozzle_stats", "Standard#1|High Flow#1");
+    config.set_deserialize_strict("filament_map_mode", "Nozzle Manual");
+    config.option<ConfigOptionFloats>("filament_diameter", true)->values = {1.75, 1.75};
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = {"#FF0000", "#00FF00"};
+    config.option<ConfigOptionInts>("filament_map", true)->values = {1, 1};
+    config.option<ConfigOptionInts>("filament_volume_map", true)->values = {(int) nvtStandard, (int) nvtHighFlow};
+    config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = {2, 6};
+
+    Model model;
+    for (int filament : {1, 2}) {
+        ModelObject* object = model.add_object("cube", "", make_cube(20, 20, 20));
+        object->add_instance()->set_offset(Vec3d(60. + 40. * filament, 100., 0.));
+        object->config.set("extruder", filament);
+    }
+
+    Print print;
+    print.apply(model, config);
+    print.process();
+    const auto group = print.get_layered_nozzle_group_result();
+    REQUIRE(group != nullptr);
+
+    CHECK(group->get_nozzle_id(0) == 2);
+    CHECK(group->get_nozzle_id(1) == 6);
+    const auto hotend = group->get_first_nozzle_for_filament(1);
+    REQUIRE(hotend.has_value());
+    CHECK(hotend->diameter == "0.6");
+    CHECK(hotend->volume_type == nvtHighFlow);
+}
+
+namespace {
+// Groups an H2C-shaped printer in Nozzle Manual mode: one nozzle on the first toolhead and a rack of six on the second.
+MultiNozzleUtils::LayeredNozzleGroupResult group_h2c_manual(const std::string &rack_nozzles, const std::vector<int> &volume_map,
+                                                            const std::vector<int> &nozzle_map)
+{
+    const size_t n = nozzle_map.size();
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.option<ConfigOptionFloats>("nozzle_diameter", true)->values = {0.4, 0.4};
+    config.option<ConfigOptionIntsNullable>("extruder_max_nozzle_count", true)->values = {1, 6};
+    config.option<ConfigOptionEnumsGeneric>("extruder_type", true)->values = {etDirectDrive, etDirectDrive};
+    config.option<ConfigOptionEnumsGeneric>("nozzle_volume_type", true)->values = {nvtStandard, nvtHybrid};
+    config.option<ConfigOptionStrings>("extruder_nozzle_stats", true)->values = {"Standard#1", rack_nozzles};
+    config.option<ConfigOptionStrings>("filament_colour", true)->values = std::vector<std::string>(n, "#FF0000");
+    config.option<ConfigOptionStrings>("filament_type", true)->values = std::vector<std::string>(n, "PLA");
+    config.option<ConfigOptionFloats>("filament_diameter", true)->values = std::vector<double>(n, 1.75);
+    config.set_deserialize_strict("filament_map_mode", "Nozzle Manual");
+    config.option<ConfigOptionInts>("filament_map", true)->values = std::vector<int>(n, 2);
+    config.option<ConfigOptionInts>("filament_volume_map", true)->values = volume_map;
+    config.option<ConfigOptionInts>("filament_nozzle_map", true)->values = nozzle_map;
+
+    Model model;
+    model.add_object("cube", "", make_cube(20, 20, 20))->add_instance();
+    Print print;
+    print.apply(model, config);
+    print.set_machine(Machine::from_bambu_flag(true));
+    std::vector<unsigned int> filaments(n);
+    std::iota(filaments.begin(), filaments.end(), 0u);
+    return ToolOrdering::get_recommended_filament_maps({filaments, filaments}, &print, FilamentMapMode::fmmNozzleManual, {}, {});
+}
+} // namespace
+
+TEST_CASE("A manual map of grouping keys keeps every filament on its own extruder", "[ToolOrdering][H2C]")
+{
+    // Key 0 is also the position of the first toolhead's only nozzle, which none of these filaments use.
+    auto group = group_h2c_manual("Standard#6", std::vector<int>(6, nvtStandard), {0, 1, 2, 3, 4, 5});
+
+    std::set<int> nozzles;
+    for (int filament = 0; filament < 6; ++filament) {
+        INFO("Filament " << filament);
+        CHECK(group.get_extruder_id(filament) == 1);
+        nozzles.insert(group.get_nozzle_id(filament));
+    }
+    CHECK(nozzles.size() == 6);
+}
+
+TEST_CASE("A manual map of grouping keys keeps every filament on a hotend of its own flow type", "[ToolOrdering][H2C]")
+{
+    // Positions 1 and 2 are the rack's Standard hotends, and both filaments are set to High Flow.
+    auto group = group_h2c_manual("Standard#2|High Flow#2", {nvtHighFlow, nvtHighFlow}, {1, 2});
+
+    for (int filament : {0, 1}) {
+        INFO("Filament " << filament);
+        const std::optional<NozzleInfo> hotend = group.get_first_nozzle_for_filament(filament);
+        REQUIRE(hotend.has_value());
+        CHECK(hotend->extruder_id == 1);
+        CHECK(hotend->volume_type == nvtHighFlow);
+    }
+    CHECK(group.get_nozzle_id(0) != group.get_nozzle_id(1));
+}
+
+TEST_CASE("A manual map of rack positions keeps them on a printer with two toolheads", "[ToolOrdering][H2C]")
+{
+    auto group = group_h2c_manual("Standard#2|High Flow#2", {nvtStandard, nvtHighFlow}, {2, 4});
+
+    CHECK(group.get_nozzle_id(0) == 2);
+    CHECK(group.get_nozzle_id(1) == 4);
+}

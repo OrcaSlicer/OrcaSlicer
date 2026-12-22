@@ -233,7 +233,7 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
 
 | # | Step | Checked after |
 |---|---|---|
-| 1 | `widget_click {target: {class: "ComboBox", label: "Smooth Cool Plate"}}` | the popup's rows are exactly, in order, `Smooth Cool Plate`, `Engineering Plate`, `Smooth High Temp Plate`, `Textured PEI Plate`, `Textured Cool Plate`, `Cool Plate (SuperTack)` |
+| 1 | `widget_click {target: {class: "ComboBox", label: "Smooth Cool Plate"}}` | the popup's rows are exactly, in order, `Cool Plate (SuperTack)`, `Smooth Cool Plate`, `Textured Cool Plate`, `Engineering Plate`, `Smooth High Temp Plate`, `Textured PEI Plate`: the order of the filament settings' bed temperatures |
 | 2 | `widget_click {target: {row: "Textured PEI Plate"}}` | reply `clicked` `Textured PEI Plate`; the project's `curr_bed_type` `Textured PEI Plate`, and `plate_list` gives plate 0 that type |
 | 3 | `project_save {path: OUT/plate_type.3mf}` | `project_file()` of it gives `curr_bed_type` `Textured PEI Plate`: the pick is kept in the project file |
 | 4 | `widget_set_value {target: {class: "ComboBox", label: "Textured PEI Plate"}, value: "Smooth Cool Plate"}` | `curr_bed_type` `Cool Plate` |
