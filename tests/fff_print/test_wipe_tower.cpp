@@ -1563,31 +1563,34 @@ TEST_CASE("Without sparse layers the tower follows support printed on its own la
     CHECK(last_tower_z > 0.);
 }
 
-// The filament change on a support layer lands a sliver above the object layer below it. The tower
-// layer takes on the height of the sparse layers it skipped instead, up to the 0.3 mm maximum, so
-// that sliver does not have to hold the purge.
+// The filament changes on support layers land a sliver above or below the object layers next to
+// them. The tower layers take on the height of the sparse layers they skip, up to the 0.3 mm maximum,
+// and changes close together share it, so no change purges on less than an object layer and the
+// tower never rises above the print.
 TEST_CASE("Without sparse layers a tower layer takes on the height of the layers it skips", "[WipeTower]")
 {
     const std::string tower_type = GENERATE("type1", "type2");
     INFO(tower_type);
     Print print;
     slice_support_on_own_layers(print, tower_type);
-    const float max_layer_height = 0.3f;
+    const float layer_height = 0.1f, max_layer_height = 0.3f;
 
+    const std::vector<std::vector<WipeTower::ToolChangeResult>> &tool_changes = print.wipe_tower_data().tool_changes;
+    const std::vector<float> tower_z = compute_compacted_wipe_tower_z(tool_changes);
     size_t printed = 0, thicker_than_object_layers = 0;
-    float  last_printed_z = 0.f;
-    for (const std::vector<WipeTower::ToolChangeResult> &layer : print.wipe_tower_data().tool_changes) {
-        if (layer.empty() || wipe_tower_layer_is_sparse(layer))
+    for (size_t i = 0; i < tool_changes.size(); ++i) {
+        if (tool_changes[i].empty() || wipe_tower_layer_is_sparse(tool_changes[i]))
             continue;
-        const float z = layer.front().print_z, height = layer.front().layer_height;
+        const float height = tool_changes[i].front().layer_height;
+        INFO("tower layer " << height << " thick at Z " << tower_z[i] << ", the print at Z " << tool_changes[i].front().print_z);
+        CHECK(tower_z[i] <= tool_changes[i].front().print_z + 1e-4f);
+        CHECK(height <= max_layer_height + 1e-4f);
         // The first layer carries the brim and keeps its own height.
         if (printed++ > 0) {
-            INFO("tower layer at Z " << z << ", previous one at Z " << last_printed_z);
-            CHECK_THAT(height, Catch::Matchers::WithinAbs(std::min(z - last_printed_z, max_layer_height), 1e-4f));
-            if (height > 0.1f + 1e-4f)
+            CHECK(height >= layer_height - 1e-4f);
+            if (height > layer_height + 1e-4f)
                 ++thicker_than_object_layers;
         }
-        last_printed_z = z;
     }
     REQUIRE(printed > 10);
     CHECK(thicker_than_object_layers > 0);

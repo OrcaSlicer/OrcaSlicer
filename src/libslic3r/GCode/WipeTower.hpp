@@ -1145,16 +1145,19 @@ void combine_sparse_wipe_tower_plan(PlanLayers &plan, const FilamentParams &filp
 
 // Folding rule for a tower compacted by wipe_tower_no_sparse_layers. A skipped sparse layer would leave
 // the tower one layer height further behind, so the next layer that prints takes its height on, up to
-// max_layer_height of every nozzle purging on it; a layer already past that is left alone.
-// first_layer_idx and below never fold: the tower's first layer carries the brim. Returns which layers
-// were raised.
+// max_layer_height of every nozzle purging on it; a layer already past that is left alone. A layer
+// leaves at least half of the room up to the next layer that prints to that one, so two toolchanges
+// close together share it rather than the second purging on a sliver, and what a layer leaves carries
+// on. The tower never rises above the print. first_layer_idx and below keep their height: the tower's
+// first layer carries the brim. Returns which layers changed height.
 std::vector<char> fold_skipped_wipe_tower_layers(std::vector<float>       &layer_height,
                                                  const std::vector<char>  &layer_is_sparse,
                                                  const std::vector<float> &max_layer_height,
                                                  size_t                    first_layer_idx);
 
-// Applies the rule above to a planned tower and returns the raised layers, whose toolchanges were sized
-// for the old height. Either generator's plan fits, as for combine_sparse_wipe_tower_plan().
+// Applies the rule above to a planned tower and returns the layers that changed height, whose
+// toolchanges were sized for the old one. Either generator's plan fits, as for
+// combine_sparse_wipe_tower_plan().
 template<class PlanLayers, class FilamentParams>
 std::vector<char> fold_skipped_wipe_tower_plan(PlanLayers &plan, const FilamentParams &filpar, size_t first_layer_idx)
 {
@@ -1174,10 +1177,10 @@ std::vector<char> fold_skipped_wipe_tower_plan(PlanLayers &plan, const FilamentP
             caps[i] = cap;
     }
 
-    const std::vector<char> raised = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
+    const std::vector<char> resized = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
     for (size_t i = 0; i < n; ++i)
         plan[i].height = heights[i];
-    return raised;
+    return resized;
 }
 
 
