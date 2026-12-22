@@ -11,7 +11,6 @@
 #include <cassert>
 #include <string>
 #include <map>
-#include <unordered_map>
 #include <vector>
 #include <algorithm>
 #include <cctype>
@@ -68,6 +67,7 @@ public:
     static bool is_printer_model_compatible(const std::string& source_model, MachineObject& machine);
     static bool is_optional_printer_model_id(const std::string& model_id) { return model_id.empty(); }
     static std::string get_printer_type(const std::string& type_str) { return get_value_from_config<std::string>(type_str, "printer_type"); }
+    static std::string parse_printer_type(const std::string& type_str, const std::string& agent_id = {});
     static std::string get_printer_display_name(const std::string& type_str) { return get_value_from_config<std::string>(type_str, "display_name"); }
     static std::string get_printer_series_str(std::string type_str) { return get_value_from_config<std::string>(type_str, "printer_series"); }
     static PrinterArch get_printer_arch(std::string type_str);
@@ -212,27 +212,5 @@ public:
 private:
     static std::string m_resource_file_path; // Path to the configuration file
 };
-
-/*special transform*/
-static std::string _parse_printer_type(const std::string &type_str)
-{
-    static std::unordered_map<std::string, std::string> s_printer_type_lazy_cache;
-
-    if (type_str == "3DPrinter-X1") return "BL-P002";
-    if (type_str == "3DPrinter-X1-Carbon") return "BL-P001";
-    if (type_str == "BL-P001" || type_str == "BL-P002") return type_str;
-
-    auto cache_it = s_printer_type_lazy_cache.find(type_str);
-    if (cache_it != s_printer_type_lazy_cache.end()) {
-        return cache_it->second;
-    }
-    std::string result = DevPrinterConfigUtil::get_printer_type(type_str);
-    if (!result.empty()) {
-        s_printer_type_lazy_cache[type_str] = result;
-        return result;
-    }
-    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " Unsupported printer type: " << type_str;
-    return type_str;
-}
 
 };// namespace Slic3r

@@ -3648,7 +3648,7 @@ int MachineObject::parse_json(std::string tunnel, std::string payload, bool key_
 
                     if (!key_field_only) {
                         if (jj.contains("printer_type")) {
-                            printer_type = _parse_printer_type(jj["printer_type"].get<std::string>());
+                            printer_type = DevPrinterConfigUtil::parse_printer_type(jj["printer_type"].get<std::string>(), printer_agent_id);
                         }
 
                         if (jj.contains("layer_num")) {

@@ -2,8 +2,10 @@
 
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 
 #include <string>
+#include <unordered_map>
 #include <algorithm>
 #include <map>
 #include <vector>
@@ -56,6 +58,31 @@ static void _toolhead_translation_markers()
 }
 
 std::string DevPrinterConfigUtil::m_resource_file_path = "";
+
+std::string DevPrinterConfigUtil::parse_printer_type(const std::string& type_str, const std::string& agent_id)
+{
+    // Other agents report profile model IDs, while Bambu and legacy sources use the device config table.
+    if (!agent_id.empty() && agent_id != BBL_PRINTER_AGENT_ID)
+        return type_str;
+
+    static thread_local std::unordered_map<std::string, std::string> s_printer_type_lazy_cache;
+
+    if (type_str == "3DPrinter-X1") return "BL-P002";
+    if (type_str == "3DPrinter-X1-Carbon") return "BL-P001";
+    if (type_str == "BL-P001" || type_str == "BL-P002") return type_str;
+
+    auto cache_it = s_printer_type_lazy_cache.find(type_str);
+    if (cache_it != s_printer_type_lazy_cache.end()) {
+        return cache_it->second;
+    }
+    std::string result = DevPrinterConfigUtil::get_printer_type(type_str);
+    if (!result.empty()) {
+        s_printer_type_lazy_cache[type_str] = result;
+        return result;
+    }
+    BOOST_LOG_TRIVIAL(error) << __FUNCTION__ << " Unsupported printer type: " << type_str;
+    return type_str;
+}
 
 bool DevPrinterConfigUtil::is_printer_model_compatible(const std::string& source_model, MachineObject& machine)
 {
