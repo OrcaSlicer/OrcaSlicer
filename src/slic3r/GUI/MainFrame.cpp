@@ -2509,13 +2509,13 @@ wxBoxSizer* MainFrame::create_side_tools()
 
             //this->m_plater->select_view_3D("Preview");
             m_plater->exit_gizmo();
+            auto curr_plate = m_plater->get_partplate_list().get_curr_plate();
             // ORCA: before update(), so the slice uses the new mode
-            fall_back_from_convenience_mode(m_plater, m_plater->get_partplate_list().get_curr_plate(), m_slice_select == eSliceAll);
+            fall_back_from_convenience_mode(m_plater, curr_plate, m_slice_select == eSliceAll);
             m_plater->update(true, true);
 
             bool slice = true;
 
-            auto curr_plate = m_plater->get_partplate_list().get_curr_plate();
             #ifdef __linux__
                 PresetBundle* preset = wxGetApp().preset_bundle;
                 bool force_show_fila_group_dlg        = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
