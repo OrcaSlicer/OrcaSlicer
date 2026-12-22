@@ -1333,9 +1333,11 @@ void MachineInfoPanel::update_extra_modules(MachineObject* obj)
 
 void MachineInfoPanel::show_status(int status, std::string upgrade_status_str)
 {
-    if (last_status == status && last_status_str == upgrade_status_str) return;
-    last_status     = status;
-    last_status_str = upgrade_status_str;
+    const int upgrade_err_code = m_obj ? m_obj->upgrade_err_code : 0;
+    if (last_status == status && last_status_str == upgrade_status_str && last_upgrade_err_code == upgrade_err_code) return;
+    last_status           = status;
+    last_status_str       = upgrade_status_str;
+    last_upgrade_err_code = upgrade_err_code;
 
     BOOST_LOG_TRIVIAL(trace) << "MachineInfoPanel: show_status = " << status << ", str = " << upgrade_status_str;
 
@@ -1367,7 +1369,13 @@ void MachineInfoPanel::show_status(int status, std::string upgrade_status_str)
         m_staticText_upgrading_percent->SetForegroundColour(TEXT_NORMAL_CLR);
         m_staticText_upgrading_percent->Show();
     } else if (status == (int) DevFirmwareUpgradingState::UpgradingFinished) {
-        if (upgrade_status_str == "UPGRADE_FAIL") {
+        // Every finished failure is a failure: a download or flash error is not a successful update
+        // (OPCP 04, Firmware update state). A Printer that reports a finished update only as
+        // dis_state leaves the status stale, so a nonzero err_code decides while it is not a success.
+        const bool update_failed = upgrade_status_str == "UPGRADE_FAIL" || upgrade_status_str == "DOWNLOAD_FAIL" ||
+                                   upgrade_status_str == "FLASH_FAIL" || upgrade_status_str == "PRE_FLASH_FAIL" ||
+                                   (upgrade_status_str != "UPGRADE_SUCCESS" && upgrade_err_code != 0);
+        if (update_failed) {
             m_staticText_upgrading_info->SetLabel(_L("Update failed"));
             m_staticText_upgrading_info->SetForegroundColour(TEXT_FAILED_CLR);
             for (size_t i = 0; i < m_upgrading_sizer->GetItemCount(); i++) { m_upgrading_sizer->Show(true); }

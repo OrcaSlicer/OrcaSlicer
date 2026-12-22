@@ -3852,13 +3852,13 @@ static wxString opcp_temperature_notice(uint32_t err_code, const json& reply)
     if (err_code == opcp_chamber_soften_code) {
         const std::optional<int> soft_temp = opcp_soft_temp(reply);
         if (soft_temp)
-            return wxString::Format(_L("The chamber temperature is too high, which may cause the filament to soften. Please wait until the chamber temperature drops below %d℃. You may open the front door or enable fans to cool down."), *soft_temp);
+            return GUI::format_wxstr(_L("The chamber temperature is too high, which may cause the filament to soften. Please wait until the chamber temperature drops below %d℃. You may open the front door or enable fans to cool down."), *soft_temp);
         return _L("The current chamber temperature or the target chamber temperature exceeds 45℃. In order to avoid extruder clogging, low temperature filament(PLA/PETG/TPU) is not allowed to be loaded.");
     }
     if (opcp_is_box_soften_code(err_code)) {
         const std::optional<int> soft_temp = opcp_soft_temp(reply);
         if (soft_temp)
-            return wxString::Format(_L("AMS temperature is too high, which may cause the filament to soften. Please wait until the AMS temperature drops below %d℃."), *soft_temp);
+            return GUI::format_wxstr(_L("AMS temperature is too high, which may cause the filament to soften. Please wait until the AMS temperature drops below %d℃."), *soft_temp);
         return _L("AMS temperature is too high, which may cause the filament to soften.");
     }
     if (err_code == opcp_low_temp_filament_code)
@@ -4089,18 +4089,11 @@ OpcpReplyFeedback MachineObject::present_opcp_reply_condition(const json& reply,
 }
 
 // Whether a reply has the fields of a real OPCP reply: an integer result, a
-// numeric sequence_id, and optional running/err_code fields of their OPCP types.
+// numeric sequence_id, and an optional err_code of its OPCP type.
 static bool has_valid_opcp_reply_fields(const json& reply)
 {
     if (!opcp_reply_has_integer_result(reply) || opcp_reply_sequence_id(reply) < 0)
         return false;
-    const auto running_it = reply.find("running");
-    if (running_it != reply.end()) {
-        if (!running_it->is_boolean())
-            return false;
-        if (running_it->get<bool>() && !OPCP::reply_succeeded(reply))
-            return false; // running acknowledges accepted work, never a failure
-    }
     const auto err_code_it = reply.find("err_code");
     uint32_t   err_code    = 0;
     if (err_code_it != reply.end() && !read_uint32(*err_code_it, err_code))
@@ -4550,6 +4543,8 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
                         proposed_error_message.clear();
                     }
                     if (has_reported_identity) {
+                        if (identity_changed)
+                            ++m_print_error_episode;
                         if (reported_identity.numeric) {
                             print_error = reported_identity.code;
                             m_print_error_raw.clear();
@@ -4559,10 +4554,18 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
                         }
                     }
                     m_opcp_error_message = std::move(proposed_error_message);
-                    if (print_error == 0 && m_print_error_raw.empty())
+                    if (print_error == 0 && m_print_error_raw.empty()) {
                         m_print_error_img_id.clear();
-                    else if (identity_changed)
-                        m_print_error_img_id.clear();
+                    } else {
+                        if (identity_changed)
+                            m_print_error_img_id.clear();
+                        const auto err2_it = print_pre.find("err2");
+                        if (err2_it != print_pre.end() && err2_it->is_object()) {
+                            const auto img_it = err2_it->find("img_id");
+                            if (img_it != err2_it->end() && img_it->is_string())
+                                m_print_error_img_id = img_it->get<std::string>();
+                        }
+                    }
 
                     if (has_reported_identity) {
                         const bool     reported_d  = reported_identity.numeric && is_opcp_notice(reported_identity.code);
@@ -5279,7 +5282,7 @@ void MachineObject::parse_opcp_command_notices(json& jj, const std::string& comm
     const bool     own      = m_agent && is_studio_cmd(sequence_id);
     // Whether a notice of the command's own already told the user.
     bool told = opcp_note_unsupported("print." + command, failure, opcp_string(jj, "reason"));
-    // The console logs what the printer answers its scripts.
+    // The console logs the refusal of its script itself; a successful reply needs no notice.
     if (command == "gcode_line" && m_console_requests.count(sequence_id) != 0)
         told = true;
 
@@ -5865,30 +5868,15 @@ void MachineObject::parse_opcp_camera_state(json& jj)
     } catch (...) {}
 }
 
-// Replies to the Slicer's print commands that carry state (OPCP 05).
-// The output a script printed, oldest first, a note when the printer is still running it or left
-// lines out, or the printer's reason for refusing it (OPCP 05, print.gcode_line; OPCP 03, Ordering
-// and timeouts). A running ack is the last reply: how the script ends shows only in the status.
-void MachineObject::parse_opcp_console_reply(const json& print, int sequence_id)
+// A print.gcode_line reply to the console's request: a refusal shows its reason in the log. A
+// successful reply is a plain ack and reports no output or end of the script
+// (OPCP 03, Outcome after the reply).
+void MachineObject::parse_opcp_console_reply(const json& print)
 {
-    if (m_console_requests.erase(sequence_id) == 0)
+    if (m_console_requests.erase(opcp_reply_sequence_id(print)) == 0)
         return;
-    if (OPCP::reply_failure(print) < 0) {
+    if (OPCP::reply_failure(print) < 0)
         log_console(ConsoleLine::Kind::Error, GUI::into_u8(opcp_refusal_notice("print.gcode_line", opcp_string(print, "reason"))));
-        return;
-    }
-    if (const auto output_it = print.find("output"); output_it != print.end() && output_it->is_array())
-        for (const json& line : *output_it)
-            if (line.is_string())
-                log_console(ConsoleLine::Kind::Output, line.get<std::string>());
-    const auto flag = [&print](const char* key) {
-        const auto it = print.find(key);
-        return it != print.end() && it->is_boolean() && it->get<bool>();
-    };
-    if (flag("output_truncated"))
-        log_console(ConsoleLine::Kind::Note, _u8L("The printer left out some of the output."));
-    if (flag("running"))
-        log_console(ConsoleLine::Kind::Note, _u8L("The printer is still running the command."));
 }
 
 void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command, bool key_field_only,
@@ -5898,7 +5886,7 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
     if (const auto version = opcp_int(jj, "cali_version"))
         cali_version = *version;
     if (command == "gcode_line") {
-        parse_opcp_console_reply(jj, opcp_reply_sequence_id(jj));
+        parse_opcp_console_reply(jj);
         return;
     }
     // The id the calibration pages key a slot by: a spool holder's own id, else the slot's pair.
@@ -6093,7 +6081,7 @@ void MachineObject::parse_opcp_camera_reply(json& camera)
             BOOST_LOG_TRIVIAL(info) << "timelapse storage check: result=" << timelapse_storage_check_result
                                     << " is_enough=" << timelapse_storage_is_enough << " file_count=" << timelapse_storage_file_count;
         } else if (command == "ipcam_delete_oldest_timelapse" && sequence_id >= 0 && sequence_id == timelapse_delete_sequence_id) {
-            // Any reply ends the wait, an early one that says the deletion still runs included.
+            // Any reply ends the wait, including one sent before the deletions finish (OPCP 08, Timelapse storage).
             timelapse_delete_done = true;
             BOOST_LOG_TRIVIAL(info) << "timelapse deletion answered: result=" << camera.value("result", json()).dump();
         } else if (!OPCP::reply_succeeded(camera)) {

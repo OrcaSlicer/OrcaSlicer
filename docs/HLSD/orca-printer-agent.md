@@ -373,10 +373,11 @@ answers its command "unsupported command" ([Replies and refusals](#replies-and-r
   ([`print.motors_off`](../OPCP/opcp/05-commands.md#printmotors_off)).
 - **Console** opens the *G-code Console*. What the user types or pastes goes as one `print.gcode_line`,
   each non-blank line ended with `\n`, so a pasted script runs whole. The window shows each line sent after
-  a `>`, then the reply's `output` lines, a note when the Printer left output out or is still running the
-  script, or the Printer's reason for refusing it; the console raises no separate refusal notice. It
-  keeps the last 2000 lines, takes input only while the Printer is connected, and closes when another
-  printer is selected ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
+  a `>`, and the Printer's reason when it refuses the command; a successful reply is a plain ack and
+  reports no output or end of the script, so nothing more appears for an accepted script. The console
+  raises no separate refusal notice. It keeps the last 2000 lines, takes input only while the Printer is
+  connected, and closes when another printer is selected
+  ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
 
 ### Replies and refusals
 
@@ -521,9 +522,7 @@ The device layer attempts one notification when the code first appears or change
 allows the same code to be reported again. Matching reply and status notices are combined in either arrival order. Status notifications
 follow the app's existing selected-printer and pending-notice rules.
 
-For other conditions, the device page reads `print_error` about once a second while it is shown
-and opens the error dialog when the value changes to a new active error
-([L-SLICER-21](#l-slicer-21)). The cancel code `0x0300400C` reports a cancelled job, not a fault.
+For other conditions, the device layer records every change of the reported `print_error` identity as it arrives: `MachineObject::m_print_error_episode` advances on a new code, a clear, or a change to another code, and on nothing else. The Device page compares that episode with the one it last presented, so a fault that clears and comes back as the same code while the page was hidden still opens the error dialog once when the page is shown. The cancel code `0x0300400C` reports a cancelled job, not a fault.
 The device layer retains a numeric error without narrowing it; other values are carried as raw
 identities. The dialog and job panel show the code or raw value. A raw status error offers only
 navigation and dismissal, not printer actions.
@@ -550,13 +549,14 @@ The *Update* tab follows `upgrade_state`. `dis_state` 1 shows as nothing availab
 printing, and 3 requests the version again; without `dis_state`, `status` values in progress block
 printing, and `new_version_state` 1 enables *Update firmware*, which sends
 `upgrade.upgrade_confirm`. `force_upgrade` makes the print dialog refuse and the *Update* tab ask the user to
-confirm the update. A finished update is shown as failed only for
-`UPGRADE_FAIL` ([L-SLICER-17](#l-slicer-17),
-[Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). Retrying a failed update sends
-`upgrade.upgrade_confirm` again, since a Printer updates only to the version it offers. The agent never sends
-a firmware image or URL: a Printer fetches its own update. Beside the printer and its accessories, the tab
-lists every other module the Printer marks `visible`, under its display name or the name it reports it by
-([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_version)).
+confirm the update. A finished update is shown as failed for `UPGRADE_FAIL`, `DOWNLOAD_FAIL`, `FLASH_FAIL`
+and `PRE_FLASH_FAIL`, and for a nonzero `err_code` while the status is not `UPGRADE_SUCCESS`, since a Printer
+that reports only `dis_state` leaves the status stale
+([Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). Retrying a failed update
+sends `upgrade.upgrade_confirm` again, since a Printer updates only to the version it offers. The agent
+never sends a firmware image or URL: a Printer fetches its own update. Beside the printer and its
+accessories, the tab lists every other module the Printer marks `visible`, under its display name or the
+name it reports it by ([`info.get_version`](../OPCP/opcp/05-commands.md#infoget_version)).
 
 ## The capability manifest
 
@@ -628,7 +628,7 @@ calibration and AMS firmware exceptions and hold timers.
 | `support_aux_fan` | Manifest | The auxiliary fan control |
 | `support_chamber_fan` | Manifest | The chamber fan control |
 | `support_timelapse` | Manifest, status | Timelapse indicator beside the camera; the print dialog's *Timelapse* option, and the timelapse storage check before a print ([A LAN print](#a-lan-print)) |
-| `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches, and the *Print Options* button itself ([L-SLICER-18](#l-slicer-18)). A status `xcam` without `buildplate_marker_detector` clears the marker flag |
+| `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect`, `support_auto_recovery_step_loss` | Manifest, status | Their *Print Options* switches. The *Print Options* button shows while the dialog has any option to show. A status `xcam` without `buildplate_marker_detector` clears the marker flag |
 | `support_prompt_sound`, `support_filament_tangle_detect` | Manifest, status | Their *Print Options* switches |
 | `support_save_remote_print_file_to_storage` | Manifest, status | The print-cache switch of *Print Options* |
 | `support_lidar_calibration`, `support_motor_noise_cali` | Manifest, status | Calibration steps (bits 0 and 3) |
@@ -878,7 +878,9 @@ start ([A LAN print job](../OPCP/opcp/07-files-and-print-jobs.md#a-lan-print-job
    keep-alive, so the session may still be reconnecting when the upload ends; the start then waits for it
    (see [Timers and retries](#timers-and-retries)). A start that was never queued was never sent, so the
    wait cannot start the job twice. The job is reported as sent once the request is published; the reply
-   is not read, and the job's progress comes from status.
+   is not read, and the job's progress comes from status. A second start sent while an earlier one still
+   waits in the firmware is left to the firmware, which runs the first and refuses the second
+   ([Reply](../OPCP/opcp/07-files-and-print-jobs.md#reply)).
 
 The file uploaded is the sliced project the print dialog exports for the plate, holding that plate's
 G-code under the plate's own number, so the start names `Metadata/plate_<N>.gcode` for plate N. Its name
@@ -1088,10 +1090,12 @@ reports: `ipcam.flip_h`, `flip_v` and `rotation` are read per printer, a full sn
 by `rotation` and then mirrors it, so a camera mounted upside down is shown upright; the embedded browser
 that draws a `http_snapshot` camera turns and mirrors its pictures the same way, applying a later
 orientation change while it plays. A printer selected through
-the Cloud shows the frames as sent, since its orientation travels in the checkpoint's `camera` object, which
-is not read ([L-SLICER-22](#l-slicer-22)). At 90 and 270 a stream's picture is upright but keeps the
-stream's landscape window, because the box the decoder fits into is the unturned frame; a snapshot picture
-is laid out turned, so it fills the view.
+the Cloud reads its orientation from the Cloud status checkpoint's `camera` object (`flip_h`, `flip_v` and
+`rotation`, read when the printer list or its status is fetched); missing fields read as their defaults and
+a rotation other than 90, 180 or 270 as 0. A checkpoint without a `camera` object clears the stored
+orientation, as does signing out. Its WebRTC frames are turned by the same view as the LAN's.
+At 90 and 270 a stream's picture is upright but keeps the stream's landscape window, because the box the
+decoder fits into is the unturned frame; a snapshot picture is laid out turned, so it fills the view.
 
 The print options show a *Print Status Snapshot* switch while status carries `ipcam.cap_pic`, and turn it
 on only after the user confirms that the pictures are uploaded to the cloud
@@ -1289,41 +1293,11 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | --- | --- | --- |
 | The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. | A Printer that serves its device description or identity page on a port other than 8280 is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the device description and the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
 
-### L-SLICER-14
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| Selecting a printer preset whose print host matches no known printer creates a printer keyed by that address and connects to it with the preset's API key, or no password, as access code. Adding a printer by address is one way a preset comes to hold a print host: the dialog writes the typed address there. | The Printer sees a session whose client id and topics carry an address instead of its device id. | Nothing: publish only on `device/{device_id}/report`; such a session shows no status ([Topics and QoS](../OPCP/opcp/02-lan-connection.md#topics-and-qos)). |
-
-### L-SLICER-17
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The *Update* tab shows "Update failed" only for `upgrade_state.status` `UPGRADE_FAIL`, and "Update successful" for every other finished value, `DOWNLOAD_FAIL`, `FLASH_FAIL` and `PRE_FLASH_FAIL` included. | A download or flashing failure reported under its own value is shown to the user as a success. | Report every failed update as `UPGRADE_FAIL` ([Firmware and upgrade](../OPCP/opcp/05-commands.md#firmware-and-upgrade)). |
-
-### L-SLICER-18
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The device page shows its *Print Options* button only when `support_first_layer_inspect`, `support_ai_monitoring`, `support_build_plate_marker_detect` or `support_auto_recovery_step_loss` is `true`, although the dialog also holds the prompt-sound, tangle-detection, print-cache, nozzle clumping and purification switches. | A Printer that has only a buzzer, a tangle sensor, a print cache, clumping detection or purification cannot expose its switch. | Nothing: report each flag truthfully; never set one of the four to reach the dialog ([Capability flags](../OPCP/opcp/04-status-reporting.md#capability-flags)). |
-
 ### L-SLICER-20
 
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | For a printer preset that does not use the Bambu device tab, the native *Device* page, the printer picker and printing through the Orca agent exist only while the preference *Use printer agents instead of print hosts* is on. It is off by default; the *Device* tab then asks for a print-host connection ([Agent registration and selection](printer-agent.md#agent-registration-and-selection)). | With default preferences the user never reaches the printer picker, so a Printer that is not already stored is neither listed nor connectable. | Nothing on the wire. Tell users to turn the preference on. |
-
-### L-SLICER-21
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The device page reads `print_error` for its error dialog only while it is shown, about once a second, and compares it with the value it read the time before. | A `0` between two reports of the same code goes unseen when it lasts less than about a second or while the device page is closed, and the second fault then opens no dialog. | Raise a different code for a new fault than for the one before it ([Errors](../OPCP/opcp/04-status-reporting.md#errors)). |
-
-### L-SLICER-22
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| On the LAN the agent reads `ipcam.flip_h`, `flip_v` and `rotation` and the view applies them. A printer selected through the Cloud carries its orientation only in the status checkpoint's `camera` object, which is not read, so its frames play as sent. | A cloud camera mounted upside down plays upside down, while Mainsail and Fluidd show it upright. | Report the orientation in `ipcam` and in the checkpoint's `camera` object, and do not turn the frames on the Printer: a viewer that applies the orientation would then turn them twice ([Camera orientation](../OPCP/opcp/08-camera.md#camera-orientation)). |
 
 ## Limits to know
 
@@ -1345,8 +1319,9 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 - The *Storage* tab shows the newest 5000 entries of a folder. It uses batch `files.metadata` and
   `files.delete` requests only on a LAN session; over the Cloud it sends one request per file, since a full
   batch can be larger than the 32 KiB the Cloud accepts for a command.
-- A console script still running when its reply comes shows no more output: how it ends shows only in
-  status.
+- A console script shows no output and no end on the wire: the reply to an accepted script is a plain
+  ack, so the console shows only the lines sent and an immediate refusal. Afterwards status shows what
+  the script changed, and a fault in `print_error` and `hms`.
 - A Cloud relay session that drops and comes back does not start the status afresh as a new LAN session
   does. The agent asks for a full snapshot again, but the diffs that arrive before it merge into the last
   session's document, so a field they leave out keeps its earlier value until the snapshot comes. The

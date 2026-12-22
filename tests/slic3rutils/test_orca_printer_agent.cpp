@@ -718,6 +718,55 @@ TEST_CASE("OrcaPrinterAgent records the active LAN camera's orientation", "[Orca
     agent.disconnect_printer();
 }
 
+struct CloudOrientationStub : Slic3r::OrcaCloudServiceAgent
+{
+    CloudOrientationStub() : OrcaCloudServiceAgent("/tmp") {}
+    std::string device   = "dev-cloud";
+    bool        known    = false;
+    bool        flip_h   = false;
+    bool        flip_v   = false;
+    int         rotation = 0;
+
+    bool printer_camera_orientation(const std::string& dev_id, bool& flip_horizontal, bool& flip_vertical,
+                                     int& out_rotation) override
+    {
+        if (!known || dev_id != device)
+            return false;
+        flip_horizontal = flip_h;
+        flip_vertical   = flip_v;
+        out_rotation    = rotation;
+        return true;
+    }
+};
+
+TEST_CASE("OrcaPrinterAgent records a Cloud printer's camera orientation", "[OrcaPrinterAgent]") {
+    Probe agent("/tmp");
+    auto  cloud = std::make_shared<CloudOrientationStub>();
+    cloud->set_api_base_url("http://127.0.0.1:1");
+    cloud->known    = true;
+    cloud->flip_h   = true;
+    cloud->flip_v   = false;
+    cloud->rotation = 180;
+    agent.set_cloud_agent(cloud);
+    REQUIRE(agent.set_user_selected_machine("dev-cloud") == BAMBU_NETWORK_SUCCESS);
+
+    bool flip_horizontal = false;
+    bool flip_vertical   = true;
+    int  rotation        = 0;
+    REQUIRE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    CHECK(flip_horizontal);
+    CHECK_FALSE(flip_vertical);
+    CHECK(rotation == 180);
+    CHECK(agent.get_camera_stream_mode() == Slic3r::CameraStreamMode::webrtc);
+
+    // Selecting another printer reads that printer's checkpoint, not the previous one.
+    REQUIRE(agent.set_user_selected_machine("dev-other") == BAMBU_NETWORK_SUCCESS);
+    CHECK_FALSE(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    REQUIRE(agent.set_user_selected_machine("dev-cloud") == BAMBU_NETWORK_SUCCESS);
+    CHECK(agent.get_camera_orientation(flip_horizontal, flip_vertical, rotation));
+    agent.set_user_selected_machine("");
+}
+
 // The active LAN printer's stream: the first entry of ipcam.streams whose mode the Slicer plays.
 TEST_CASE("OrcaPrinterAgent plays the first stream it knows from ipcam.streams", "[OrcaPrinterAgent]") {
     orca_mqtt_test::MockBroker broker;
@@ -2670,7 +2719,9 @@ TEST_CASE("a file of a cloud printer is read on one channel and resumed where it
         file.stop_after = 400 * 1024;
         printer->serve(target, file);
         const auto change = [&](std::uint64_t offset, std::string bytes) {
-            printer->serve(target, {make_gcode(1000000), "\"2\""});
+            // An empty chunk only asks whether to go on, and can come before the first bytes.
+            if (!bytes.empty())
+                printer->serve(target, {make_gcode(1000000), "\"2\""});
             return keep(offset, std::move(bytes));
         };
         CHECK(Probe::read_cloud_file(connection, target, change) == BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED);

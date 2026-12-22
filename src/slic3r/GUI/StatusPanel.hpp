@@ -750,6 +750,7 @@ protected:
     std::string       m_error_dialog_message;
     uint32_t          m_last_print_error = 0;
     std::string       m_last_print_error_raw;
+    std::uint64_t     m_last_print_error_episode = 0;
     SecondaryCheckDialog* abort_dlg = nullptr;
     SecondaryCheckDialog* con_load_dlg = nullptr;
     MessageDialog *       ctrl_e_hint_dlg             = nullptr;

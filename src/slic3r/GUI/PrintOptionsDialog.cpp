@@ -391,6 +391,38 @@ void PrintOptionsDialog::update_airprinting_detection_status()
 }
 
 
+// Whether the dialog has anything to show for `obj`: the conditions update_options() and its helpers
+// apply to each switch, so a printer that has only a buzzer, a tangle sensor, a print cache, clumping
+// detection or air purification still reaches its switch. Keep it in step with them.
+bool PrintOptionsDialog::has_options(MachineObject* obj)
+{
+    if (!obj)
+        return false;
+
+    DevConfig*       config              = obj->GetConfig();
+    DevPrintOptions* print_opts          = obj->GetPrintOptions();
+    auto             detection_supported = [print_opts](PrintOptionEnum option) {
+        const auto* opt = print_opts ? print_opts->GetDetectionOption(option) : nullptr;
+        return opt && opt->is_support_detect;
+    };
+    const bool supports_safety = DevPrinterConfigUtil::support_safety_options(obj->printer_type);
+
+    return (config && config->SupportAIMonitor() && !obj->xcam_disable_ai_detection_display) ||
+           obj->is_support_spaghetti_detection || obj->is_support_purgechutepileup_detection ||
+           obj->is_support_nozzleclumping_detection || obj->is_support_airprinting_detection ||
+           obj->is_support_build_plate_marker_detect || (config && config->SupportFirstLayerInspect()) ||
+           obj->is_support_auto_recovery_step_loss || obj->is_support_prompt_sound ||
+           obj->is_support_filament_tangle_detect || (obj->is_opcp() && obj->is_support_nozzle_blob_detection) ||
+           detection_supported(PrintOptionEnum::Buildplate_Align_Detection) ||
+           detection_supported(PrintOptionEnum::FOD_Check_Detection) ||
+           detection_supported(PrintOptionEnum::Displacement_Detection) ||
+           (detection_supported(PrintOptionEnum::Smart_Nozzle_Blob_Detection) && !obj->is_opcp()) ||
+           detection_supported(PrintOptionEnum::Snapshot_Detection) ||
+           detection_supported(PrintOptionEnum::Purify_Air_At_Print_End) ||
+           (config && config->SupportSaveRemotePrintFileToStorage()) ||
+           (obj->support_door_open_check() && !supports_safety);
+}
+
 void PrintOptionsDialog::update_options(MachineObject* obj_)
 {
     if (!obj_) return;
@@ -712,19 +744,15 @@ void PrintOptionsDialog::update_smart_nozzle_blob_mode_desc(int selection)
 
 void PrintOptionsDialog::UpdateOptionSnapshot(MachineObject *obj)
 {
-    if (!IsShown()) { return; }
-
     auto* opt = (obj && obj->GetPrintOptions()) ? obj->GetPrintOptions()->GetDetectionOption(PrintOptionEnum::Snapshot_Detection) : nullptr;
-    if (!opt || !opt->is_support_detect) {
-        m_snapshot_sizer->Show(false);
+    const bool supported = opt && opt->is_support_detect;
+    if (m_snapshot_sizer->IsShown(m_cb_snapshot_enable) != supported) {
+        m_snapshot_sizer->Show(supported);
         Layout();
+    }
+    // The value follows the printer only while the dialog is on screen.
+    if (!supported || !IsShown())
         return;
-    }
-
-    if (!m_cb_snapshot_enable->IsShown()) {
-        m_snapshot_sizer->Show(true);
-        Layout();
-    }
 
     if (time(nullptr) - opt->detect_hold_start > HOLD_TIME_6SEC) {
         m_cb_snapshot_enable->SetValue(opt->current_detect_value == 2);
@@ -906,8 +934,8 @@ wxBoxSizer* PrintOptionsDialog::create_settings_group(wxWindow* parent)
     m_sup_sound_sizer = new wxBoxSizer(wxVERTICAL);
     m_cb_sup_sound    = add_checkbox(parent, m_sup_sound_sizer, _L("Allow Prompt Sound"));
     add_separator(parent, m_sup_sound_sizer, true);
-    sizer->Add(m_cb_sup_sound, 0, wxEXPAND);
-    m_cb_sup_sound->Show(false);
+    sizer->Add(m_sup_sound_sizer, 0, wxEXPAND);
+    m_sup_sound_sizer->Show(false);
 
     //filament tangle detect
     m_filament_tangle_sizer = new wxBoxSizer(wxVERTICAL);

@@ -3519,14 +3519,14 @@ TEST_CASE("An OPCP timelapse storage check and deletion are answered by their se
     CHECK_FALSE(object.timelapse_storage_is_enough);
     CHECK(object.timelapse_storage_file_count == 6);
 
-    // An early reply that says the deletion still runs ends the wait for it.
+    // A reply while the deletion still runs ends the wait for it.
     REQUIRE(object.command_ipcam_delete_oldest_timelapse("", 250) == 0);
     const json deletion = rig.agent->published_message.at("camera");
     CHECK(deletion.at("command") == "ipcam_delete_oldest_timelapse");
     CHECK(deletion.at("total_layer") == 250);
     CHECK_FALSE(deletion.contains("storage"));
     CHECK_FALSE(object.timelapse_delete_done);
-    reply("ipcam_delete_oldest_timelapse", deletion.at("sequence_id").get<std::string>(), R"("result":0,"running":true,"reason":"deleting")");
+    reply("ipcam_delete_oldest_timelapse", deletion.at("sequence_id").get<std::string>(), R"("result":0,"reason":"deleting")");
     CHECK(object.timelapse_delete_done);
 
     // A failed check is no answer: the print goes ahead.
@@ -5124,6 +5124,40 @@ TEST_CASE("An OPCP printer's status error identity and detail follow its reports
     CHECK(object.m_opcp_error_message.empty());
 }
 
+TEST_CASE("An OPCP printer counts a fault again after it clears, even with the same code", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    CHECK(object.print_error_episode() == 0);
+
+    rig.report(0, R"("print_error":117538833)");
+    const std::uint64_t first = object.print_error_episode();
+    CHECK(first == 1);
+
+    // The same identity repeated is not a new fault.
+    rig.report(1, R"("print_error":117538833)");
+    CHECK(object.print_error_episode() == first);
+
+    // A clear followed by the same code is a new fault, even if the page never polled between them.
+    rig.report(1, R"("print_error":0)");
+    const std::uint64_t cleared = object.print_error_episode();
+    CHECK(cleared == first + 1);
+    rig.report(1, R"("print_error":117538833)");
+    CHECK(object.print_error_episode() == cleared + 1);
+
+    // A different identity is a new fault too.
+    rig.report(1, R"("print_error":117538834)");
+    CHECK(object.print_error_episode() == cleared + 2);
+
+    // The cancel code and a D notice are identities too, but they are not dialog faults.
+    rig.report(1, R"("print_error":50348044)");
+    CHECK_FALSE(object.print_error_is_fault());
+    rig.report(1, R"("print_error":50384897)");
+    CHECK_FALSE(object.print_error_needs_dialog());
+    rig.report(1, R"("print_error":117538833)");
+    CHECK(object.print_error_needs_dialog());
+}
+
 TEST_CASE("A rejected OPCP status diff leaves the error state unchanged", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;
@@ -5505,7 +5539,7 @@ TEST_CASE("A control the printer answers \"unsupported command\" hides for the s
     CHECK_FALSE(bambu.object->offers_command("print.gcode_line"));
 }
 
-TEST_CASE("The console logs what it sent and what the printer answered, oldest first", "[DeviceManager][OPCP]")
+TEST_CASE("The console logs what it sent and a refusal, and ignores removed reply fields", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
@@ -5527,22 +5561,17 @@ TEST_CASE("The console logs what it sent and what the printer answered, oldest f
 
     const std::string first = send();
     CHECK(lines() == std::vector<std::pair<Kind, std::string>>{{Kind::Sent, "M105"}, {Kind::Sent, "G28"}});
-    reply(first, R"("result":0,"output":["T:25.0 /0.0 B:25.1 /0.0","ok"],"output_truncated":true)");
-    CHECK(object.console_lines_logged == 5);
-    CHECK(object.console_log[2].kind == Kind::Output);
-    CHECK(object.console_log[2].text == "T:25.0 /0.0 B:25.1 /0.0");
-    CHECK(object.console_log[3].text == "ok");
-    CHECK(object.console_log[4].kind == Kind::Note);
+    // OPCP no longer defines output, output_truncated or running in the reply; unknown fields are ignored.
+    reply(first, R"("result":0,"output":["T:25.0 /0.0 B:25.1 /0.0","ok"],"output_truncated":true,"running":true)");
+    CHECK(lines() == std::vector<std::pair<Kind, std::string>>{{Kind::Sent, "M105"}, {Kind::Sent, "G28"}});
     // The request is answered: a second reply to it, and a reply to another client's script, log nothing.
     reply(first, R"("result":0,"output":["again"])");
     reply("31", R"("result":0,"output":["theirs"])");
-    CHECK(object.console_lines_logged == 5);
+    CHECK(object.console_lines_logged == 2);
 
-    // A script still running at the reply time notes so, after the output it printed.
     const std::string second = send();
-    reply(second, R"("result":0,"running":true,"reason":"accepted; still running","output":[])");
-    CHECK(object.console_lines_logged == 8);
-    CHECK(object.console_log.back().kind == Kind::Note);
+    reply(second, R"("result":0,"reason":"accepted")");
+    CHECK(object.console_lines_logged == 4);
 
     // A refusal shows in the log with the printer's reason, not as a notification.
     object.last_command_refusal.clear();

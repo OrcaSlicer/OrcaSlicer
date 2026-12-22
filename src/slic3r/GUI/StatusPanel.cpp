@@ -2029,7 +2029,7 @@ wxBoxSizer *StatusBasePanel::create_machine_control_page(wxWindow *parent)
     // TRN A button that opens a window for sending G-code commands to the printer.
     m_console_btn = new Button(m_panel_control_title, _L("Console"));
     m_console_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
-    m_console_btn->SetToolTip(_L("Send G-code commands to the printer and read its answers."));
+    m_console_btn->SetToolTip(_L("Send G-code commands to the printer and see the lines sent and any refusal."));
     m_console_btn->Hide();
 
     bSizer_control_title->Add(m_staticText_control, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, PAGE_TITLE_LEFT_MARGIN);
@@ -3518,9 +3518,7 @@ void StatusPanel::update(MachineObject *obj)
         std::string current_printer_type = obj->printer_type;
         bool supports_safety = DevPrinterConfigUtil::support_safety_options(current_printer_type);
 
-        DevConfig* config = obj->GetConfig();
-
-        if (config->SupportFirstLayerInspect() || config->SupportAIMonitor() || obj->is_support_build_plate_marker_detect || obj->is_support_auto_recovery_step_loss) {
+        if (PrintOptionsDialog::has_options(obj)) {
             m_options_btn->Show();
             if (print_options_dlg) {
                 print_options_dlg->update_machine_obj(obj);
@@ -3620,6 +3618,7 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
         m_error_dialog_message.clear();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
+        m_last_print_error_episode = 0;
         error_info_reset();
         return;
     }
@@ -3632,6 +3631,7 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
         m_error_dialog_message.clear();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
+        m_last_print_error_episode = 0;
         error_info_reset();
     }
 }
@@ -3659,11 +3659,14 @@ void StatusPanel::update_error_message()
         error_info_reset();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
+        m_last_print_error_episode = 0;
         return;
     }
 
-    const bool identity_changed = obj->print_error != m_last_print_error ||
-                                  obj->m_print_error_raw != m_last_print_error_raw;
+    const bool identity_changed = obj->is_opcp()
+                                        ? obj->print_error_episode() != m_last_print_error_episode
+                                        : (obj->print_error != m_last_print_error ||
+                                           obj->m_print_error_raw != m_last_print_error_raw);
     if (identity_changed) {
         /* clear old dialog */
         destroy_error_dialog();
@@ -3702,6 +3705,7 @@ void StatusPanel::update_error_message()
 
     m_last_print_error = obj->print_error;
     m_last_print_error_raw = obj->m_print_error_raw;
+    m_last_print_error_episode = obj->print_error_episode();
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)

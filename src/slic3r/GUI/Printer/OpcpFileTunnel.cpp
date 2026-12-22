@@ -294,7 +294,8 @@ Part metadata_part(const std::string& path)
             std::string payload;
             if (result == BAMBU_NETWORK_SUCCESS)
                 payload = metadata_payload(meta);
-            answer({{"path", path}, {"size", payload.size()}, {"mimetype", "application/json"}}, std::move(payload));
+            const std::size_t size = payload.size();
+            answer({{"path", path}, {"size", size}, {"mimetype", "application/json"}}, std::move(payload));
         };
         if (state->agent->get_printer_file_metadata(state->dev_id, path, finish) != BAMBU_NETWORK_SUCCESS)
             finish(BAMBU_NETWORK_ERR_CONNECTION_TO_SERVER_FAILED, {});

@@ -211,6 +211,9 @@ protected:
     ScalableBitmap upgrade_yellow_icon;
     int last_status = -1;
     std::string last_status_str = "";
+    // The err_code the finished-update text was last decided from, so a failure reported only as a
+    // dis_state with a changed err_code is shown too.
+    int last_upgrade_err_code = -1;
 
     std::string m_last_laser_product_name = "";
 
