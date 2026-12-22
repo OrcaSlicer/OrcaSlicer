@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <utility>
 #include <algorithm>
+#include <initializer_list>
 
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Point.hpp"
@@ -1139,6 +1140,44 @@ void combine_sparse_wipe_tower_plan(PlanLayers &plan, const FilamentParams &filp
         plan[i].height        = heights[i];
         plan[i].combined_away = combined_away[i] != 0;
     }
+}
+
+
+// Folding rule for a tower compacted by wipe_tower_no_sparse_layers. A skipped sparse layer would leave
+// the tower one layer height further behind, so the next layer that prints takes its height on, up to
+// max_layer_height of every nozzle purging on it; a layer already past that is left alone.
+// first_layer_idx and below never fold: the tower's first layer carries the brim. Returns which layers
+// were raised.
+std::vector<char> fold_skipped_wipe_tower_layers(std::vector<float>       &layer_height,
+                                                 const std::vector<char>  &layer_is_sparse,
+                                                 const std::vector<float> &max_layer_height,
+                                                 size_t                    first_layer_idx);
+
+// Applies the rule above to a planned tower and returns the raised layers, whose toolchanges were sized
+// for the old height. Either generator's plan fits, as for combine_sparse_wipe_tower_plan().
+template<class PlanLayers, class FilamentParams>
+std::vector<char> fold_skipped_wipe_tower_plan(PlanLayers &plan, const FilamentParams &filpar, size_t first_layer_idx)
+{
+    const size_t       n = plan.size();
+    std::vector<float> heights(n);
+    std::vector<char>  sparse(n);
+    std::vector<float> caps(n, 0.f);
+    for (size_t i = 0; i < n; ++i) {
+        heights[i] = plan[i].height;
+        sparse[i]  = plan[i].tool_changes.empty() ? 1 : 0;
+        float cap  = std::numeric_limits<float>::max();
+        for (const auto &toolchange : plan[i].tool_changes)
+            for (const size_t tool : { size_t(toolchange.old_tool), size_t(toolchange.new_tool) })
+                if (tool < filpar.size())
+                    cap = std::min(cap, filpar[tool].max_layer_height);
+        if (cap < std::numeric_limits<float>::max())
+            caps[i] = cap;
+    }
+
+    const std::vector<char> raised = fold_skipped_wipe_tower_layers(heights, sparse, caps, first_layer_idx);
+    for (size_t i = 0; i < n; ++i)
+        plan[i].height = heights[i];
+    return raised;
 }
 
 

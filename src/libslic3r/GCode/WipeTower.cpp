@@ -142,6 +142,33 @@ std::vector<char> combine_sparse_wipe_tower_layers(std::vector<float>       &lay
     return combined_away;
 }
 
+std::vector<char> fold_skipped_wipe_tower_layers(std::vector<float>       &layer_height,
+                                                 const std::vector<char>  &layer_is_sparse,
+                                                 const std::vector<float> &max_layer_height,
+                                                 size_t                    first_layer_idx)
+{
+    assert(layer_is_sparse.size() == layer_height.size() && max_layer_height.size() == layer_height.size());
+    std::vector<char> raised(layer_height.size(), 0);
+    float             skipped = 0.f; // height of the sparse layers since the last layer that printed
+    for (size_t i = 0; i < layer_height.size(); ++i) {
+        if (first_layer_idx == size_t(-1) || i <= first_layer_idx) {
+            skipped = 0.f;
+            continue;
+        }
+        if (layer_is_sparse[i]) {
+            skipped += layer_height[i];
+            continue;
+        }
+        const float folded = std::min(layer_height[i] + skipped, std::max(max_layer_height[i], layer_height[i]));
+        if (folded > layer_height[i] + float(EPSILON)) {
+            layer_height[i] = folded;
+            raised[i]       = 1;
+        }
+        skipped = 0.f;
+    }
+    return raised;
+}
+
 static std::vector<double> parseDoubles(const std::string &str)
 {
     std::vector<double> result;
@@ -8052,6 +8079,8 @@ void WipeTower::generate_new(std::vector<std::vector<WipeTower::ToolChangeResult
     // Before planning: the layer heights this rewrites feed the extrusion flow of every later pass.
     if (m_sparse_layers_combined)
         combine_sparse_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx, m_current_tool);
+    else if (m_sparse_layers_skipped)
+        fold_skipped_wipe_tower_plan(m_plan, m_filpar, m_first_layer_idx); // plan_tower_new() resizes the toolchanges
     m_wipe_tower_height = m_plan.back().z;//real wipe_tower_height
     plan_tower_new();
     m_layer_info = m_plan.begin();
