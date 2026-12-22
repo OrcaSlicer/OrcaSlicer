@@ -1591,49 +1591,58 @@ TEST_CASE("Staggered inner seam stays next to a seam on a hairpin corner", "[Sea
     CHECK_THAT((unscale(placed.first_point()) - unscale(tip)).norm(), Catch::Matchers::WithinAbs(0.0, 1.0));
 }
 
-TEST_CASE("Staggered inner seams advance in the print direction for every wall order", "[SeamPlacer][Regression]")
+TEST_CASE("Staggered inner seams advance in the direction of the previous wall for every wall order", "[SeamPlacer][Regression]")
 {
     const std::string wall_generator = GENERATE("classic", "arachne");
     const std::string wall_sequence = GENERATE("inner wall/outer wall", "outer wall/inner wall", "inner-outer-inner wall");
     const std::string wall_direction = GENERATE("ccw", "cw");
-    CAPTURE(wall_generator, wall_sequence, wall_direction);
+    const std::string reverse_internal = GENERATE("0", "1");
+    CAPTURE(wall_generator, wall_sequence, wall_direction, reverse_internal);
 
     Model model;
     Print print;
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
     config.set_deserialize_strict({{"seam_position", "back"}, {"staggered_inner_seams", "1"}, {"wall_loops", "3"},
                                    {"wall_generator", wall_generator}, {"wall_sequence", wall_sequence},
-                                   {"wall_direction", wall_direction}});
+                                   {"wall_direction", wall_direction}, {"overhang_reverse", reverse_internal},
+                                   {"overhang_reverse_internal_only", reverse_internal}, {"overhang_reverse_threshold", "0"}});
     Test::init_print({TriangleMesh(its_make_cylinder(10, 1))}, print, model, config);
     print.process();
     const PrintObject &object = *print.get_object(0);
     SeamPlacer placer;
     placer.init(print, [] {});
 
-    // The first layer ignores the inner-outer-inner order.
-    const Layer *layer = object.layers()[1];
-    const Point center = get_extents(layer->lslices).center();
-    const ExtrusionEntityCollection walls = layer->get_region(0)->perimeters.flatten();
-    REQUIRE(walls.entities.size() == 3);
+    // The first layer ignores the inner-outer-inner order. Of the next two, one is reversed.
+    size_t opposite_walls = 0;
+    for (size_t layer_idx : {1, 2}) {
+        const Layer *layer = object.layers()[layer_idx];
+        const Point center = get_extents(layer->lslices).center();
+        const ExtrusionEntityCollection walls = layer->get_region(0)->perimeters.flatten();
+        REQUIRE(walls.entities.size() == 3);
 
-    SeamPlacer::PlacedOuterWalls placed_outer_walls;
-    std::vector<Vec2d> starts;
-    double direction = 0.;
-    for (const ExtrusionEntity *wall : walls.entities) {
-        const auto *loop = dynamic_cast<const ExtrusionLoop *>(wall);
-        REQUIRE(loop != nullptr);
-        ExtrusionLoop placed = *loop;
-        float overhang = 0.0f;
-        placer.place_seam(layer, placed, Point(0, 0), overhang, placed_outer_walls);
-        direction = placed.is_counter_clockwise() ? 1. : -1.;
-        starts.push_back(unscale(Point(placed.first_point() - center)));
+        SeamPlacer::PlacedOuterWalls placed_outer_walls;
+        Vec2d previous_start = Vec2d::Zero();
+        double previous_direction = 0.;
+        for (size_t i = 0; i < walls.entities.size(); ++i) {
+            const auto *loop = dynamic_cast<const ExtrusionLoop *>(walls.entities[i]);
+            REQUIRE(loop != nullptr);
+            ExtrusionLoop placed = *loop;
+            float overhang = 0.0f;
+            placer.place_seam(layer, placed, Point(0, 0), overhang, placed_outer_walls);
+            const Vec2d start = unscale(Point(placed.first_point() - center));
+            const double direction = placed.is_counter_clockwise() ? 1. : -1.;
+            if (i > 0) {
+                const double advance = previous_direction * std::atan2(cross2(previous_start, start), previous_start.dot(start)) * 10.;
+                CAPTURE(layer_idx, i, advance);
+                CHECK(advance > 0.1);
+                CHECK(advance < 2.);
+                opposite_walls += direction != previous_direction;
+            }
+            previous_start = start;
+            previous_direction = direction;
+        }
     }
-    for (size_t i = 1; i < starts.size(); ++i) {
-        const double advance = direction * std::atan2(cross2(starts[i - 1], starts[i]), starts[i - 1].dot(starts[i])) * 10.;
-        CAPTURE(i, advance);
-        CHECK(advance > 0.1);
-        CHECK(advance < 2.);
-    }
+    CHECK((opposite_walls > 0) == (reverse_internal == "1"));
 }
 
 TEST_CASE("Seams are picked on every loop of every object when init() places several objects at once", "[SeamPlacer]")
