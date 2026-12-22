@@ -6,7 +6,10 @@
 #include "MoonrakerPrinterAgent.hpp"
 
 #include <atomic>
+#include <cstdint>
+#include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -41,7 +44,7 @@ public:
     };
 
     explicit CrealityPrintAgent(std::string log_dir);
-    ~CrealityPrintAgent() override = default;
+    ~CrealityPrintAgent() override;
 
     static AgentInfo get_agent_info_static();
     AgentInfo        get_agent_info() override { return get_agent_info_static(); }
@@ -112,12 +115,39 @@ protected:
     void on_printer_connected(const std::string& dev_id) override;
 
 private:
+    // One reading of the printer's slots, made without the preset bundle or the device page so that
+    // it can run on any thread.
+    struct SlotReading
+    {
+        MoonrakerDeviceInfo            device;
+        std::optional<int>             loaded_slot; // See parse_loaded_slot(); only for a K1-family board
+        std::vector<CFSSlot>           slots;
+        int                            box_count = 0;
+        std::optional<FilamentReading> base; // Set when the base agent's sources stand in for the CFS
+    };
+    static SlotReading read_slots(const MoonrakerDeviceInfo& device);
+    // Matches the slots to presets and shows them; main thread only.
+    bool apply_slots(const SlotReading& reading);
+    // Reads the slots in the background and shows them. Safe to call from any thread.
+    void refresh_slots_async(const std::string& dev_id);
+
+    // Tells the device page whether the box is changing filament; main thread only.
+    void report_filament_change(const std::string& dev_id);
+    bool is_changing_filament(const std::string& dev_id) const;
+
     // Tells the device page which slot feeds the toolhead.
     void report_loaded_slot(int loaded_slot);
 
     // Whether the last filament sync found a K1-family board's box, the only CFS this agent knows
     // how to command. Other boards may publish a `box` object too, but none has been tried.
     std::atomic<bool> can_command_box{false};
+
+    // Counts slot readings, so that one overtaken by a newer reading is dropped
+    std::atomic<uint64_t> slot_read{0};
+
+    // The printers running a Load or Unload this agent sent
+    std::set<std::string> changing_filament;
+    mutable std::mutex    changing_mutex;
 };
 
 } // namespace Slic3r

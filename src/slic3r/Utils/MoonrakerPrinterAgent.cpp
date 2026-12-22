@@ -287,6 +287,7 @@ MoonrakerPrinterAgent::MoonrakerPrinterAgent(std::string log_dir) : m_cloud_agen
 
 MoonrakerPrinterAgent::~MoonrakerPrinterAgent()
 {
+    end_callbacks();
     {
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
         device_info = MoonrakerDeviceInfo{};
@@ -817,14 +818,34 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
 bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
 {
-    std::vector<AmsTrayData> trays;
-    int max_lane_index = 0;
-    const auto source = select_moonraker_filament_data(trays, max_lane_index,
-        [this](auto& out, int& index) { return fetch_moonraker_filament_data(out, index); },
-        [this](auto& out, int& index) { return fetch_hh_filament_info(out, index); },
-        [this](auto& out, int& index) { return fetch_creality_cfs_data(out, index); });
+    return apply_filament_slots(read_filament_slots(device_info));
+}
 
-    switch (source) {
+MoonrakerPrinterAgent::FilamentReading MoonrakerPrinterAgent::read_filament_slots(const MoonrakerDeviceInfo& device)
+{
+    FilamentReading reading;
+    reading.source = select_moonraker_filament_data(reading.trays, reading.max_lane_index,
+        [&device](auto& out, int& index) { return fetch_moonraker_filament_data(device, out, index); },
+        [&device](auto& out, int& index) { return fetch_hh_filament_info(device, out, index); },
+        [&device](auto& out, int& index) { return fetch_creality_cfs_data(device, out, index); });
+    return reading;
+}
+
+bool MoonrakerPrinterAgent::apply_filament_slots(FilamentReading reading)
+{
+    std::vector<AmsTrayData>& trays          = reading.trays;
+    const int                 max_lane_index = reading.max_lane_index;
+
+    // A slot whose printer names no preset takes the one of its material
+    auto* bundle = GUI::wxGetApp().preset_bundle;
+    for (AmsTrayData& tray : trays) {
+        if (tray.tray_info_idx.empty() && bundle)
+            tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
+        if (tray.tray_info_idx.empty())
+            tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
+    }
+
+    switch (reading.source) {
     case MoonrakerFilamentSource::Lanes:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
                                 << (max_lane_index + 1) << " lanes";
@@ -946,13 +967,13 @@ std::string MoonrakerPrinterAgent::map_filament_type_to_generic_id(const std::st
     return UNKNOWN_FILAMENT_ID;
 }
 
-std::string MoonrakerPrinterAgent::query_box_object() const
+std::string MoonrakerPrinterAgent::query_box_object(const MoonrakerDeviceInfo& device)
 {
-    const std::string url = join_url(device_info.base_url, "/printer/objects/query?box");
+    const std::string url = join_url(device.base_url, "/printer/objects/query?box");
     std::string response_body;
     auto http = Http::get(url);
-    if (!device_info.api_key.empty())
-        http.header("X-Api-Key", device_info.api_key);
+    if (!device.api_key.empty())
+        http.header("X-Api-Key", device.api_key);
     http.timeout_connect(5).timeout_max(10)
         .on_complete([&](std::string body, unsigned status) {
             if (status == 200)
@@ -962,25 +983,21 @@ std::string MoonrakerPrinterAgent::query_box_object() const
     return response_body;
 }
 
-bool MoonrakerPrinterAgent::fetch_creality_cfs_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
+bool MoonrakerPrinterAgent::fetch_creality_cfs_data(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
-    const std::string response_body = query_box_object();
+    const std::string response_body = query_box_object(device);
     std::vector<CrealityCfsSlot> slots;
     if (response_body.empty() || !parse_creality_cfs_response(response_body, slots) || slots.empty())
         return false;
 
     trays.clear();
     max_lane_index = 0;
-    auto* bundle = GUI::wxGetApp().preset_bundle;
     for (const auto& slot : slots) {
         AmsTrayData data;
         data.slot_index = slot.slot_index;
         data.tray_type = slot.material_type;
         data.tray_color = slot.color;
         data.has_filament = true;
-        data.tray_info_idx = bundle ? bundle->filaments.filament_id_by_type(data.tray_type) : std::string();
-        if (data.tray_info_idx.empty())
-            data.tray_info_idx = map_filament_type_to_generic_id(data.tray_type);
         max_lane_index = std::max(max_lane_index, data.slot_index);
         trays.push_back(std::move(data));
     }
@@ -1055,18 +1072,18 @@ std::string MoonrakerPrinterAgent::normalize_color_value(const std::string& colo
 }
 
 // Fetch filament info from moonraker database
-bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index)
+bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
     // Fetch lane data from Moonraker database
-    std::string url = join_url(device_info.base_url, "/server/database/item?namespace=lane_data");
+    std::string url = join_url(device.base_url, "/server/database/item?namespace=lane_data");
 
     std::string response_body;
     bool success = false;
     std::string http_error;
 
     auto http = Http::get(url);
-    if (!device_info.api_key.empty()) {
-        http.header("X-Api-Key", device_info.api_key);
+    if (!device.api_key.empty()) {
+        http.header("X-Api-Key", device.api_key);
     }
     http.timeout_connect(5)
         .timeout_max(10)
@@ -1139,11 +1156,6 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
         // and falls back to the material type when no compatible preset carries it. Only a string
         // counts: Happy Hare writes Spoolman's numeric filament record id under the same key.
         tray.tray_info_idx = safe_json_string(lane_obj, "filament_id");
-        auto* bundle = GUI::wxGetApp().preset_bundle;
-        if (tray.tray_info_idx.empty() && bundle)
-            tray.tray_info_idx = bundle->filaments.filament_id_by_type(tray.tray_type);
-        if (tray.tray_info_idx.empty())
-            tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
 
         max_lane_index = std::max(max_lane_index, lane_index);
         trays.push_back(tray);
@@ -1158,18 +1170,18 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(std::vector<AmsTrayDat
 }
 
 // Fetch filament info from Happy Hare MMU
-bool MoonrakerPrinterAgent::fetch_hh_filament_info(std::vector<AmsTrayData>& trays, int& max_lane_index)
+bool MoonrakerPrinterAgent::fetch_hh_filament_info(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
     // Query Happy Hare MMU status
-    std::string url = join_url(device_info.base_url, "/printer/objects/query?mmu");
+    std::string url = join_url(device.base_url, "/printer/objects/query?mmu");
 
     std::string response_body;
     bool success = false;
     std::string http_error;
 
     auto http = Http::get(url);
-    if (!device_info.api_key.empty()) {
-        http.header("X-Api-Key", device_info.api_key);
+    if (!device.api_key.empty()) {
+        http.header("X-Api-Key", device.api_key);
     }
     http.timeout_connect(5)
         .timeout_max(10)
@@ -1267,11 +1279,6 @@ bool MoonrakerPrinterAgent::fetch_hh_filament_info(std::vector<AmsTrayData>& tra
         tray.nozzle_temp = nozzle_temp;
         tray.bed_temp = 0;  // HH doesn't provide bed temp in gate arrays
         tray.has_filament = true;
-
-        auto* bundle = GUI::wxGetApp().preset_bundle;
-        tray.tray_info_idx = bundle ? bundle->filaments.filament_id_by_type(tray.tray_type) : std::string();
-        if (tray.tray_info_idx.empty())
-            tray.tray_info_idx = map_filament_type_to_generic_id(tray.tray_type);
 
         max_lane_index = std::max(max_lane_index, gate_idx);
         trays.push_back(tray);
@@ -1531,6 +1538,8 @@ void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const st
     (void) dev_id;
     const std::string base_url = device_info.base_url;
     const std::string api_key  = device_info.api_key;
+    if (on_result)
+        on_result = while_alive(std::move(on_result));
     auto http = Http::post(join_url(base_url, "/printer/gcode/script"));
     if (!api_key.empty()) {
         http.header("X-Api-Key", api_key);
@@ -2690,7 +2699,19 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id, 
     }
 }
 
-void MoonrakerPrinterAgent::fetch_filament_info_on_main(const std::string& dev_id)
+MoonrakerPrinterAgent::MoonrakerDeviceInfo MoonrakerPrinterAgent::device_snapshot() const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    return device_info;
+}
+
+void MoonrakerPrinterAgent::end_callbacks()
+{
+    std::lock_guard<std::recursive_mutex> lock(lifetime->mutex);
+    lifetime->alive = false;
+}
+
+void MoonrakerPrinterAgent::run_on_main(std::function<void()> fn) const
 {
     QueueOnMainFn queue_fn;
     {
@@ -2698,7 +2719,7 @@ void MoonrakerPrinterAgent::fetch_filament_info_on_main(const std::string& dev_i
         queue_fn = queue_on_main_fn;
     }
     if (queue_fn)
-        queue_fn([this, dev_id] { fetch_filament_info(dev_id); });
+        queue_fn(while_alive(std::move(fn)));
 }
 
 bool MoonrakerPrinterAgent::is_numeric(const std::string& value)
@@ -2714,7 +2735,7 @@ std::string MoonrakerPrinterAgent::normalize_base_url(bool use_ssl, const std::s
     return value;
 }
 
-std::string MoonrakerPrinterAgent::join_url(const std::string& base_url, const std::string& path) const
+std::string MoonrakerPrinterAgent::join_url(const std::string& base_url, const std::string& path)
 {
     if (base_url.empty()) {
         return "";

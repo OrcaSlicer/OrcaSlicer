@@ -145,6 +145,16 @@ protected:
     }
 };
 
+// Exposes what an agent leaves running or queued when it is destroyed.
+class CallbackAgent : public MoonrakerPrinterAgent
+{
+public:
+    using MoonrakerPrinterAgent::device_info;
+    using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
+    using MoonrakerPrinterAgent::run_on_main;
+    using MoonrakerPrinterAgent::send_gcode_async;
+};
+
 class StreamAgent : public ConnectAgent
 {
 public:
@@ -1094,6 +1104,55 @@ TEST_CASE("A connection the printer refuses at first is retried", "[MoonrakerPri
     CHECK(printer.wait_for_ready_connections(1));
     CHECK(agent.fetches == 3);
     printer.release();
+}
+
+TEST_CASE("Destroying the agent drops a G-code script's result instead of waiting for it", "[MoonrakerPrinterAgent][Connect]")
+{
+    FakePrinter printer(Behavior::StallsHttp);
+    auto        agent    = std::make_unique<CallbackAgent>("");
+    auto        reported = std::make_shared<std::atomic<bool>>(false);
+    agent->device_info.base_url = printer.base_url();
+    agent->send_gcode_async("dev", "T0", [reported](bool) { *reported = true; }, 60);
+    REQUIRE(printer.wait_for_http_requests(1));
+
+    // A filament change holds its request open for minutes, which must not hold up closing the app.
+    REQUIRE(destroys_within(agent, 2s));
+    printer.release();
+    REQUIRE(printer.wait_for_http_hang_ups(1));
+    std::this_thread::sleep_for(200ms); // The request's thread reports just after the printer hangs up
+    CHECK_FALSE(*reported);
+}
+
+TEST_CASE("A living agent reports a G-code script the printer did not finish", "[MoonrakerPrinterAgent][Connect]")
+{
+    FakePrinter        printer(Behavior::StallsHttp);
+    CallbackAgent      agent("");
+    std::promise<bool> result;
+    agent.device_info.base_url = printer.base_url();
+    agent.send_gcode_async("dev", "T0", [&result](bool success) { result.set_value(success); }, 60);
+    REQUIRE(printer.wait_for_http_requests(1));
+    printer.release();
+
+    auto reported = result.get_future();
+    REQUIRE(reported.wait_for(10s) == std::future_status::ready);
+    CHECK_FALSE(reported.get());
+}
+
+TEST_CASE("Work an agent queued for the main thread is skipped once the agent is gone", "[MoonrakerPrinterAgent][Connect]")
+{
+    std::vector<std::function<void()>> queued;
+    int                                runs  = 0;
+    auto                               agent = std::make_unique<CallbackAgent>("");
+    agent->set_queue_on_main_fn([&queued](std::function<void()> fn) { queued.push_back(std::move(fn)); });
+    agent->run_on_main([&runs] { ++runs; });
+    agent->run_on_main([&runs] { ++runs; });
+    REQUIRE(queued.size() == 2);
+
+    queued[0]();
+    CHECK(runs == 1);
+    agent.reset();
+    queued[1]();
+    CHECK(runs == 1);
 }
 
 TEST_CASE("Destroying the agent does not wait out a connection retry's delay", "[MoonrakerPrinterAgent][Connect]")

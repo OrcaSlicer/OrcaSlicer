@@ -28,9 +28,11 @@
 #include <cstddef>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 #include <utility>
 
@@ -197,6 +199,8 @@ std::string CrealityPrintAgent::match_filament_preset(const PresetCollection& fi
     return matches.front().preset->filament_id;
 }
 
+CrealityPrintAgent::~CrealityPrintAgent() { end_callbacks(); }
+
 CrealityPrintAgent::CrealityPrintAgent(std::string log_dir)
     : MoonrakerPrinterAgent(std::move(log_dir))
 {
@@ -356,10 +360,33 @@ void CrealityPrintAgent::report_loaded_slot(int loaded_slot)
         ExtderSystemParser::ParseLoadedSlot(loaded_slot, obj->GetExtderSystem());
 }
 
+void CrealityPrintAgent::report_filament_change(const std::string& dev_id)
+{
+    auto*          dev_manager = GUI::wxGetApp().getDeviceManager();
+    MachineObject* obj         = dev_manager ? dev_manager->get_my_machine(dev_id) : nullptr;
+    if (!obj)
+        return;
+
+    // The printer does not say which step it is at, so no step is named and the device page only
+    // holds back Load, Unload and new prints.
+    if (is_changing_filament(dev_id)) {
+        obj->ams_status_main = AmsStatusMain::AMS_STATUS_MAIN_FILAMENT_CHANGE;
+        obj->ams_status_sub  = 0;
+    } else if (obj->ams_status_main == AmsStatusMain::AMS_STATUS_MAIN_FILAMENT_CHANGE) {
+        obj->ams_status_main = AmsStatusMain::AMS_STATUS_MAIN_IDLE;
+    }
+}
+
+bool CrealityPrintAgent::is_changing_filament(const std::string& dev_id) const
+{
+    std::lock_guard<std::mutex> lock(changing_mutex);
+    return changing_filament.count(dev_id) > 0;
+}
+
 void CrealityPrintAgent::on_printer_connected(const std::string& dev_id)
 {
     // The device page shows the slots, and Load and Unload need them, without a sync from the sidebar.
-    fetch_filament_info_on_main(dev_id);
+    refresh_slots_async(dev_id);
 }
 
 bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
@@ -471,29 +498,63 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
     return true;
 }
 
-bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode /*sync_mode*/)
+bool CrealityPrintAgent::fetch_filament_info(std::string /*dev_id*/, FilamentSyncMode /*sync_mode*/)
 {
-    if (device_info.dev_ip.empty()) {
-        BOOST_LOG_TRIVIAL(warning)
-            << "CrealityPrintAgent::fetch_filament_info: no device IP, falling back to base agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id));
+    ++slot_read; // Whatever a background read still brings is older than this one
+    return apply_slots(read_slots(device_info));
+}
+
+void CrealityPrintAgent::refresh_slots_async(const std::string& dev_id)
+{
+    const MoonrakerDeviceInfo device = device_snapshot();
+    if (device.dev_id != dev_id)
+        return; // Another printer was selected since; it reads its own slots when it connects
+
+    // The thread is not waited for, since an unreachable printer holds it for many seconds. It uses
+    // only its own copies, and `deliver` drops the reading once the agent is gone.
+    auto deliver = while_alive([this, read = ++slot_read](const SlotReading& reading) {
+        run_on_main([this, read, reading] {
+            if (read == slot_read && reading.device.dev_id == device_info.dev_id)
+                apply_slots(reading);
+        });
+    });
+    std::thread([device, deliver]() mutable {
+        SlotReading reading;
+        try {
+            reading = read_slots(device);
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: reading the slots failed: " << e.what();
+            reading        = {};
+            reading.device = device;
+            reading.base   = FilamentReading{};
+        }
+        deliver(reading);
+    }).detach();
+}
+
+CrealityPrintAgent::SlotReading CrealityPrintAgent::read_slots(const MoonrakerDeviceInfo& device)
+{
+    SlotReading reading;
+    reading.device = device;
+
+    if (device.dev_ip.empty()) {
+        BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent::read_slots: no device IP, falling back to base agent";
+        reading.base = read_filament_slots(device);
+        return reading;
     }
 
     // CrealityPrint's model detection and WS helpers (added in upstream PR #13291).
-    auto                host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+    auto                      host = make_creality_host("http://" + device.dev_ip, device.api_key);
     const CrealityPrinterInfo info = host->read_printer_info();
 
     // Only a K1-family `box` object is known to take the commands Load, Unload and the slot refresh
     // send, and it alone names the slot feeding the toolhead, whichever way the slots are read.
-    const std::optional<int> loaded_slot = info.reachable && host->is_k1_family_board() ? parse_loaded_slot(query_box_object()) :
-                                                                                              std::nullopt;
-    can_command_box                      = loaded_slot.has_value();
+    if (info.reachable && host->is_k1_family_board())
+        reading.loaded_slot = parse_loaded_slot(query_box_object(device));
 
     const auto defer_to_base = [&] {
-        const bool synced = MoonrakerPrinterAgent::fetch_filament_info(dev_id);
-        if (synced && loaded_slot)
-            report_loaded_slot(*loaded_slot);
-        return synced;
+        reading.base = read_filament_slots(device);
+        return reading;
     };
 
     // Defer to base if this isn't a K-series board with CFS firmware support.
@@ -512,17 +573,15 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
     BOOST_LOG_TRIVIAL(info)
         << "CrealityPrintAgent: read CFS slots from " << info.model_name;
 
-    std::vector<CFSSlot> slots;
-    int                  box_count = 0;
-    std::string          parse_err;
-    if (!parse_cfs_response(info.boxes_json, slots, box_count, parse_err)) {
+    std::string parse_err;
+    if (!parse_cfs_response(info.boxes_json, reading.slots, reading.box_count, parse_err)) {
         BOOST_LOG_TRIVIAL(warning)
             << "CrealityPrintAgent: CFS query failed (" << parse_err << "), "
             << "falling back to base agent";
         return defer_to_base();
     }
 
-    if (box_count == 0) {
+    if (reading.box_count == 0) {
         // No active CFS boxes attached — printer is in direct-spool mode. Let the
         // base agent take over so the user still gets whatever filament info
         // Moonraker exposes.
@@ -532,8 +591,25 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
     }
 
     BOOST_LOG_TRIVIAL(info)
-        << "CrealityPrintAgent: " << box_count << " CFS box(es), "
-        << slots.size() << " loaded slot(s)";
+        << "CrealityPrintAgent: " << reading.box_count << " CFS box(es), "
+        << reading.slots.size() << " loaded slot(s)";
+    return reading;
+}
+
+bool CrealityPrintAgent::apply_slots(const SlotReading& reading)
+{
+    can_command_box = reading.loaded_slot.has_value();
+    report_filament_change(reading.device.dev_id);
+
+    if (reading.base) {
+        const bool synced = apply_filament_slots(*reading.base);
+        if (synced && reading.loaded_slot)
+            report_loaded_slot(*reading.loaded_slot);
+        return synced;
+    }
+
+    const std::vector<CFSSlot>& slots     = reading.slots;
+    const int                   box_count = reading.box_count;
 
     // Index loaded slots by (box, slot) for O(1) lookup as we walk the full
     // box_count * 4 grid, emitting an AmsTrayData entry for each physical slot.
@@ -577,8 +653,8 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
     // A CFS is a four-slot box like the AMS, and the AMS view draws each spool's level, which
     // the AMS-Lite view does not.
     build_ams_payload(box_count, max_slots - 1, trays, nullptr, DevAmsType::AMS);
-    if (loaded_slot)
-        report_loaded_slot(*loaded_slot);
+    if (reading.loaded_slot)
+        report_loaded_slot(*reading.loaded_slot);
     return true;
 }
 
@@ -620,15 +696,30 @@ int CrealityPrintAgent::send_message_to_printer(std::string dev_id, std::string 
     if (load && (ams_id < 0 || ams_id >= 16 || slot_id < 0 || slot_id > 3))
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 
+    // The printer would queue a second script and cut and flush again once the first is done.
+    {
+        std::lock_guard<std::mutex> lock(changing_mutex);
+        if (!changing_filament.insert(dev_id).second) {
+            BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: the CFS is already changing filament";
+            return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
+        }
+    }
+    run_on_main([this, dev_id] { report_filament_change(dev_id); });
+
     const int         temp  = std::max(cmd.value("curr_temp", -1), cmd.value("tar_temp", -1));
     const std::string gcode = change_filament_gcode(load, ams_id, slot_id, temp);
     BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: " << (load ? "loading" : "unloading") << " the CFS: " << gcode;
 
-    // Heating, cutting and flushing take minutes; the slots are read back once the box is done.
+    // Heating, cutting and flushing take minutes; the slots are read back once the box is done, which
+    // is also when the device page offers Load and Unload again.
     send_gcode_async(dev_id, gcode, [this, dev_id](bool success) {
         if (!success)
             BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: the CFS did not finish changing filament";
-        fetch_filament_info_on_main(dev_id);
+        {
+            std::lock_guard<std::mutex> lock(changing_mutex);
+            changing_filament.erase(dev_id);
+        }
+        refresh_slots_async(dev_id);
     }, 600);
     return BAMBU_NETWORK_SUCCESS;
 }
@@ -642,13 +733,16 @@ int CrealityPrintAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id,
     }
     if (!can_command_box || ams_id < 0 || slot_id < 0 || slot_id > 3)
         return MoonrakerPrinterAgent::command_ams_refresh_rfid(std::move(dev_id), ams_id, slot_id, sequence_id, lan_mode);
+    // The printer would answer only after the filament change, past this command's timeout.
+    if (is_changing_filament(dev_id))
+        return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
 
     const std::string gcode = refresh_slot_gcode(ams_id, slot_id);
     BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: reading a CFS tag: " << gcode;
     send_gcode_async(dev_id, gcode, [this, dev_id](bool success) {
         if (!success)
             BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: the CFS did not read the slot's tag again";
-        fetch_filament_info_on_main(dev_id);
+        refresh_slots_async(dev_id);
     }, 120);
     return BAMBU_NETWORK_SUCCESS;
 }

@@ -2,6 +2,7 @@
 #define __MOONRAKER_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "MoonrakerFilamentSources.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 
@@ -14,6 +15,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 #include <vector>
@@ -133,6 +135,20 @@ protected:
     // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
     void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
                            const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
+    // What the printer reports about its filament slots, not yet matched to presets
+    struct FilamentReading
+    {
+        MoonrakerFilamentSource  source = MoonrakerFilamentSource::None;
+        std::vector<AmsTrayData> trays;
+        int                      max_lane_index = 0;
+    };
+    // fetch_filament_info() in two steps: the network requests, which use nothing but `device` and so
+    // may run on any thread, then the preset matching and the device page, on the main thread.
+    static FilamentReading read_filament_slots(const MoonrakerDeviceInfo& device);
+    bool                   apply_filament_slots(FilamentReading reading);
+    // A copy of device_info for work on another thread
+    MoonrakerDeviceInfo device_snapshot() const;
+
     // Name shown for a filament unit, or empty for the default name of its `ams_type`
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
     // A slot reported its filament level, so status reports keep the level display on
@@ -165,7 +181,7 @@ protected:
     bool        is_numeric(const std::string& value);
     std::string normalize_base_url(bool use_ssl, const std::string& host, const std::string& port);
     std::string sanitize_filename(const std::string& filename);
-    std::string join_url(const std::string& base_url, const std::string& path) const;
+    static std::string join_url(const std::string& base_url, const std::string& path);
     bool send_gcode_sync(const std::string& dev_id, const std::string& gcode) const;
     // Posts the request to /printer/print/start
     bool send_jsonrpc_command(const std::string& base_url, const std::string& api_key,
@@ -179,15 +195,29 @@ protected:
 
     // Moonraker answers a script only once it has run, so a script that moves filament needs a
     // longer `timeout_max_s` than the default, or it is reported failed while still running.
+    // `on_result` runs on the request's thread, and not at all once the agent is gone.
     void send_gcode_async(const std::string& dev_id, const std::string& gcode,
                           std::function<void(bool)> on_result = {}, long timeout_max_s = 10) const;
 
-    // Reads the filament slots again on the main thread, since matching the slots to presets
-    // reads the preset bundle. Safe to call from any thread.
-    void fetch_filament_info_on_main(const std::string& dev_id);
+    // Requests are not waited for when the agent is destroyed, so what they call back goes through
+    // here: the result runs `fn` only while the agent lives, and holds off its destruction meanwhile.
+    template<class Fn> auto while_alive(Fn fn) const
+    {
+        return [lifetime = lifetime, fn = std::move(fn)](auto... args) mutable {
+            std::lock_guard<std::recursive_mutex> lock(lifetime->mutex);
+            if (lifetime->alive)
+                fn(args...);
+        };
+    }
+    // Drops every pending while_alive() call. A derived class whose own members those calls use must
+    // call this in its destructor.
+    void end_callbacks();
+    // Runs `fn` on the main thread, unless the agent is gone by then. Does nothing for an agent that
+    // is not the active one. Safe to call from any thread.
+    void run_on_main(std::function<void()> fn) const;
 
     // The raw reply for Moonraker's `box` printer object; empty when the printer has none.
-    std::string query_box_object() const;
+    static std::string query_box_object(const MoonrakerDeviceInfo& device);
 
     // Called once the connection to the printer is up.
     virtual void on_printer_connected(const std::string& /*dev_id*/) {}
@@ -243,9 +273,9 @@ private:
                                    uint64_t generation);
 
     // System-specific filament fetch methods
-    bool fetch_hh_filament_info(std::vector<AmsTrayData>& trays, int& max_lane_index);
-    bool fetch_moonraker_filament_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
-    bool fetch_creality_cfs_data(std::vector<AmsTrayData>& trays, int& max_lane_index);
+    static bool fetch_hh_filament_info(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    static bool fetch_moonraker_filament_data(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    static bool fetch_creality_cfs_data(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index);
 
     static std::string normalize_color_value(const std::string& color);
 
@@ -288,6 +318,14 @@ private:
     std::atomic<uint64_t>  connect_generation{0};
     std::thread            connect_thread;
     mutable std::recursive_mutex connect_mutex; // Also read by the const get_printer_web_url()
+
+    // Shared with the while_alive() callbacks, which may outlive the agent
+    struct Lifetime
+    {
+        std::recursive_mutex mutex;
+        bool                 alive = true;
+    };
+    std::shared_ptr<Lifetime> lifetime = std::make_shared<Lifetime>();
 };
 
 } // namespace Slic3r
