@@ -1284,12 +1284,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | --- | --- | --- |
 | The LAN session dials the port of the stored address: the `LOCATION` port of a discovered printer or the port the user typed. Only an address without a port falls back, to the printer preset's print-host port and then 8280. | A Printer that serves its device description or identity page on a port other than 8280 is dialled there for `/mqtt`, and never connects unless it serves `/mqtt` on that port as well. | Serve the device description and the identity page on 8280 and name 8280 in `LOCATION` ([Ports and the LAN connection](../OPCP/opcp/01-discovery.md#ports-and-the-lan-connection)). |
 
-### L-SLICER-14
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| Selecting a printer preset whose print host matches no known printer creates a printer keyed by that address and connects to it with the preset's API key, or no password, as access code. Adding a printer by address is one way a preset comes to hold a print host: the dialog writes the typed address there. | The Printer sees a session whose client id and topics carry an address instead of its device id. | Nothing: publish only on `device/{device_id}/report`; such a session shows no status ([Topics and QoS](../OPCP/opcp/02-lan-connection.md#topics-and-qos)). |
-
 ### L-SLICER-20
 
 | Behaviour | Effect | What a Printer should do |
