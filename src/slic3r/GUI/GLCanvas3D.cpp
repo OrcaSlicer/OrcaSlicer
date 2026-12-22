@@ -5332,6 +5332,11 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
 
     // A marker's details move with the view, so zooming can bring them under the mouse, where the wheel keeps zooming.
     if (wxGetApp().imgui()->update_mouse_data(evt) && !m_center_of_mass.details_hovered()) {
+        // scrolling the G-code window changes only its text, so the frame reuses the cached scene
+        if (m_canvas_type == CanvasPreview && GCodeViewer::SequentialView::GCodeWindow::is_hovered()) {
+            _render_frame(false);
+            return;
+        }
         if (m_canvas_type == CanvasPreview) {
             IMSlider* m_layers_slider = get_gcode_viewer().get_layers_slider();
             IMSlider* m_moves_slider = get_gcode_viewer().get_moves_slider();

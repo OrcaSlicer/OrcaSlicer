@@ -919,7 +919,8 @@ void GCodeViewer::SequentialView::GCodeWindow::load_gcode(const std::string& fil
     m_lines_ends = lines_ends;
 
     m_selected_line_id = 0;
-    m_last_lines_size = 0;
+    m_scroll_lines     = 0;
+    m_lines.clear();
 
     try
     {
@@ -944,6 +945,14 @@ static size_t utf8_offset(const std::string& str, size_t count)
         pos += ImTextCharFromUtf8(&codepoint, pos, end);
     }
     return pos - begin;
+}
+
+static constexpr const char* GCODE_WINDOW_NAME = "G-code";
+
+bool GCodeViewer::SequentialView::GCodeWindow::is_hovered()
+{
+    const ImGuiWindow* hovered = ImGui::GetCurrentContext()->HoveredWindow;
+    return hovered != nullptr && hovered == ImGui::FindWindowByName(GCODE_WINDOW_NAME);
 }
 
 //BBS: GUI refactor: move to right
@@ -1012,33 +1021,44 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
     // number of visible lines
     const float text_height = ImGui::CalcTextSize("0").y;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const uint64_t lines_count = static_cast<uint64_t>((wnd_height - 2.0f * style.WindowPadding.y + style.ItemSpacing.y) / (text_height + style.ItemSpacing.y));
+    const int64_t total_lines = static_cast<int64_t>(m_lines_ends.size());
+    const int64_t lines_count = std::min<int64_t>(total_lines, static_cast<int64_t>((wnd_height - 2.0f * style.WindowPadding.y + style.ItemSpacing.y) / (text_height + style.ItemSpacing.y)));
 
-    if (lines_count == 0)
+    if (lines_count <= 0)
         return;
 
-    // visible range
-    const uint64_t half_lines_count = lines_count / 2;
-    uint64_t start_id = (curr_line_id >= half_lines_count) ? curr_line_id - half_lines_count : 0;
-    uint64_t end_id = start_id + lines_count - 1;
-    if (end_id >= static_cast<uint64_t>(m_lines_ends.size())) {
-        end_id = static_cast<uint64_t>(m_lines_ends.size()) - 1;
-        start_id = end_id - lines_count + 1;
+    if (m_selected_line_id != curr_line_id) {
+        m_selected_line_id = curr_line_id;
+        m_scroll_lines     = 0;
+        m_width            = 0.0f;
     }
 
+    // applied before the visible range, since the canvas draws only one frame for a wheel notch
+    if (const ImGuiIO& io = ImGui::GetIO(); io.MouseWheel != 0.0f && is_hovered()) {
+        const int64_t step = io.KeyCtrl ? lines_count : 3;
+        m_scroll_lines -= io.MouseWheel > 0.0f ? step : -step;
+    }
+
+    // visible range, line ids are 1-based
+    const int64_t centered_start_id = static_cast<int64_t>(curr_line_id) - lines_count / 2;
+    const int64_t first_id = std::clamp<int64_t>(centered_start_id + m_scroll_lines, 1, total_lines - lines_count + 1);
+    m_scroll_lines = first_id - centered_start_id;
+    const uint64_t start_id = static_cast<uint64_t>(first_id);
+    const uint64_t end_id   = start_id + lines_count - 1;
+
     // updates list of lines to show, if needed
-    if (m_selected_line_id != curr_line_id || m_last_lines_size != end_id - start_id + 1) {
+    if (m_lines_start_id != start_id || static_cast<int64_t>(m_lines.size()) != lines_count) {
         try
         {
-            *const_cast<std::vector<Line>*>(&m_lines) = update_lines(start_id, end_id);
+            m_lines = update_lines(start_id, end_id);
         }
         catch (...)
         {
             BOOST_LOG_TRIVIAL(error) << "Error while loading from file " << m_filename << ". Cannot show G-code window.";
+            m_lines.clear();
             return;
         }
-        *const_cast<uint64_t*>(&m_selected_line_id) = curr_line_id;
-        *const_cast<size_t*>(&m_last_lines_size) = m_lines.size();
+        m_lines_start_id = start_id;
     }
 
     // line number's column width
@@ -1068,17 +1088,18 @@ void GCodeViewer::SequentialView::GCodeWindow::render(float top, float bottom, f
 
         required_width = id_width + max_text_width;
     }
+    m_width = std::max(m_width, required_width);
 
     ImGuiWrapper& imgui = *wxGetApp().imgui();
 
     //BBS: GUI refactor: move to right
     imgui.set_next_window_pos(right, top + 6 * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap between legend and code viewer
-    ImGui::SetNextWindowSize(ImVec2(required_width, wnd_height), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(m_width, wnd_height), ImGuiCond_Always);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f * m_scale); // ORCA add window rounding to modernize / match style
     ImGui::SetNextWindowBgAlpha(0.8f);
     // ORCA: taking focus on appearing closes open popups, like the preview menu that shows this window
     const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
-    imgui.begin(std::string("G-code"), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
+    imgui.begin(std::string(GCODE_WINDOW_NAME), ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | (popup_open ? ImGuiWindowFlags_NoFocusOnAppearing : 0));
 
     // center the text in the window by pushing down the first line
     const float f_lines_count = static_cast<float>(lines_count);

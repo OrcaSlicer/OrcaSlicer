@@ -146,14 +146,18 @@ public:
                 std::string comment;
             };
             bool m_is_dark = false;
-            uint64_t m_selected_line_id{ 0 };
-            size_t m_last_lines_size{ 0 };
+            mutable uint64_t m_selected_line_id{ 0 };
+            // lines the mouse wheel moved the view away from the selected line; a new selection clears it
+            mutable int64_t m_scroll_lines{ 0 };
+            // widest the window has been since the selected line changed, so scrolling never moves its left edge away from the mouse
+            mutable float m_width{ 0.0f };
             std::string m_filename;
             boost::iostreams::mapped_file_source m_file;
             // map for accessing data in file by line number
             std::vector<size_t> m_lines_ends;
-            // current visible lines
-            std::vector<Line> m_lines;
+            // current visible lines, starting at line m_lines_start_id
+            mutable std::vector<Line> m_lines;
+            mutable uint64_t m_lines_start_id{ 0 };
 
         public:
             float m_scale = 1.0f;
@@ -173,6 +177,8 @@ public:
             //BBS: GUI refactor: add canvas size
             //void render(float top, float bottom, uint64_t curr_line_id) const;
             void render(float top, float bottom, float right, uint64_t curr_line_id) const;
+            // whether the mouse is over the window in the current ImGui frame
+            static bool is_hovered();
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
 
             void stop_mapping_file();
