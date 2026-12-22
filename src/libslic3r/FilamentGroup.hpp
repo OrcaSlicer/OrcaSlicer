@@ -177,8 +177,9 @@ namespace Slic3r
     // beyond that, k-medoids runs.
     struct ExhaustiveSearch
     {
-        // The most groupings the exhaustive search may visit.
-        long long limit = 10000;
+        // The most groupings the exhaustive search may visit. 25,000 keeps eight filaments on an H2C-style layout (one
+        // nozzle on the left, six identical ones on the right; 21,110 groupings) on the exhaustive search, as before.
+        long long limit = 25000;
         // Visits one grouping of each set that differ only by swapping identical nozzles (same diameter,
         // flow type, side, capacity and loaded filament).
         bool skip_equivalent = true;

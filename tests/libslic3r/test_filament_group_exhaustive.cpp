@@ -218,6 +218,17 @@ TEST_CASE("Eight filaments on a full rack of identical hotends get the exhaustiv
     CHECK(fg.calc_filament_group() == every.calc_filament_group());
 }
 
+TEST_CASE("Eight filaments on one nozzle plus six identical ones stay on the exhaustive search", "[FilamentGroup][Exhaustive]")
+{
+    std::vector<NozzleSpec> nozzles(1, {"0.4", nvtStandard, 0});
+    for (int i = 0; i < 6; ++i)
+        nozzles.push_back({"0.4", nvtStandard, 1});
+    const FilamentGroupContext ctx = grouping_context(nozzles, {}, 8, 20, 1);
+    FilamentGroup fg(ctx);
+    CHECK(fg.count_exhaustive_groupings(false) == 21110);
+    CHECK(fg.count_exhaustive_groupings(false) < ExhaustiveSearch{}.limit);
+}
+
 // Times the grouping of the cases the limit decides, at several limits. Not run by default:
 // libslic3r_tests "[GroupingTiming]"
 TEST_CASE("Grouping time at several exhaustive search limits", "[.][GroupingTiming]")
