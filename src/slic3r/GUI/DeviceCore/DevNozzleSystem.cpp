@@ -742,4 +742,31 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
     return std::nullopt;
 }
+
+// The other direction, by the same rules: slot n of the AMS the printer reports as connected to the rack
+// and external spool 255 - n feed hotend n; an external AMS feeds the hotend that lists it in bind_ams.
+// The hotend may be in the rack or on the toolhead.
+std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+{
+    if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
+    auto fila_sys = m_owner->GetFilaSystem();
+    if (!fila_sys) { return std::nullopt; }
+
+    auto existing = [this](int addr) -> std::optional<int> {
+        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount() && GetNozzleByAddrId(addr)) { return addr; }
+        return std::nullopt;
+    };
+
+    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return existing(255 - slot.first); }
+
+    const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
+    if (!ams) { return std::nullopt; }
+    if (ams->IsRackConnected()) { return existing(slot.second); }
+
+    for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
+        const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
+        if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
+    }
+    return std::nullopt;
+}
 };

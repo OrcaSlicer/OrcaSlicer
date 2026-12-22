@@ -1554,6 +1554,16 @@ int SelectMachineDialog::convert_filament_map_nozzle_id_to_task_nozzle_id(int no
     }
 }
 
+// H3C: hotends are numbered from 1 for the user ("Hotend 1").
+static constexpr int kNozzleDisplayOffset = 1;
+
+// The rack address of the hotend a mapped filament prints on, from the AMS slot it is mapped to.
+static std::optional<int> s_mapped_nozzle_addr_id(MachineObject* obj_, const FilamentInfo& fila)
+{
+    if (!obj_ || fila.tray_id < 0 || fila.ams_id.empty() || fila.get_ams_id() < 0) return std::nullopt;
+    return obj_->GetNozzleSystem()->GetAddrIdByBindSlot(DevAmsSlotId{fila.get_ams_id(), std::max(fila.get_slot_id(), 0)});
+}
+
 // Physical nozzle(s) a mapped filament prints on. key: nozzle pos id, value: nozzle.
 // (fila_id is the filament index, i.e. FilamentInfo::id.) Non-rack printers resolve from the
 // filament->extruder map; a rack printer (H2C) resolves from the print-dispatch mapping the printer
@@ -1595,6 +1605,15 @@ std::map<int, DevNozzle> SelectMachineDialog::get_mapped_nozzles(int fila_id) co
                 } else if (m_filaments_map[fila_id] == 2) {
                     nozzle_map[MAIN_EXTRUDER_ID] = nozzle_system->GetNozzleByPosId(MAIN_EXTRUDER_ID);
                 }
+            }
+        }
+    } else if (m_print_type == FROM_NORMAL && nozzle_system->GetNozzleRack()->IsDirectConnectedRack()) {
+        // Rack wired to an AMS (H3C, P3C): the printer is not asked for a nozzle mapping, so the hotend is the
+        // one the mapped AMS slot feeds, in the rack or on the toolhead, as Bambu Studio resolves it.
+        if (const auto fila = get_mapped_filament_info(fila_id)) {
+            if (const auto addr_id = s_mapped_nozzle_addr_id(obj_, *fila)) {
+                if (const auto nozzle = nozzle_system->GetNozzleByAddrId(*addr_id))
+                    nozzle_map[RACK_NOZZLE_POS_BASE + *addr_id] = *nozzle;
             }
         }
     } else if (m_print_type == FROM_NORMAL) {
@@ -2040,64 +2059,6 @@ bool SelectMachineDialog::CheckWarningSmartNozzleBlobAuto(MachineObject* obj_)
     return true;
 }
 
-// H3C: positions are numbered from 1 for the user ("PrintTool 1").
-static constexpr int kNozzleDisplayOffset = 1;
-
-static bool s_is_rack_ams(int ams_type)
-{
-    return ams_type == DevAmsType::ZMULTI_A || ams_type == DevAmsType::ZMULTI_B;
-}
-
-// Display name of an AMS 3H unit, as Bambu Studio names them.
-static wxString s_rack_ams_name(const DevAms* ams)
-{
-    if (ams && ams->GetAmsType() == DevAmsType::ZMULTI_B)
-        return "AMS-3P";
-    return "AMS-3H";
-}
-
-// The rack position (addr id) that feeds a mapped filament on a rack wired to an AMS 3H (H3C):
-// AMS 3H slot i and external spool 255-i belong to position i, and an external AMS feeds the
-// hotend that lists it in bind_ams. Both nozzle maps are scanned because a hotend picked up onto
-// the toolhead leaves the rack map. Empty when the position cannot be resolved.
-static std::optional<int> s_resolve_mapped_nozzle_addr_id(MachineObject* obj_, const FilamentInfo& fila)
-{
-    if (!obj_ || fila.tray_id < 0 || fila.ams_id.empty()) return std::nullopt;
-
-    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
-    if (!nozzle_sys || !nozzle_sys->GetNozzleRack()->IsDirectConnectedRack()) return std::nullopt;
-
-    const int ams_id = fila.get_ams_id();
-    if (ams_id < 0) return std::nullopt;
-
-    auto fila_sys = obj_->GetFilaSystem();
-    const DevAms* ams = fila_sys ? fila_sys->GetAmsById(fila.ams_id) : nullptr;
-    if (!ams) {
-        // external spools: 255 feeds position 0, 254 position 1, ...
-        const int addr_id = VIRTUAL_TRAY_MAIN_ID - ams_id;
-        if (addr_id >= 0 && addr_id < nozzle_sys->GetNozzleRack()->GetTotalRackNozzleCount()) return addr_id;
-        return std::nullopt;
-    }
-
-    if (s_is_rack_ams(ams->GetAmsType())) {
-        const int slot_id = fila.get_slot_id();
-        if (slot_id < 0) return std::nullopt;
-        return slot_id;
-    }
-
-    for (const auto* nozzles : {&nozzle_sys->GetExtNozzles(), &nozzle_sys->GetRackNozzles()}) {
-        for (const auto& [id, nozzle] : *nozzles) {
-            const std::optional<int> addr_id = nozzle.GetAddrId();
-            if (!addr_id || *addr_id < 0) continue;
-            for (int bind_ams_id : nozzle.GetBindAms()) {
-                if (bind_ams_id == ams_id) return addr_id;
-            }
-        }
-    }
-
-    return std::nullopt;
-}
-
 bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj_, wxString& warning_msg)
 {
     warning_msg.clear();
@@ -2105,7 +2066,7 @@ bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj
 
     auto fila_sys = obj_->GetFilaSystem();
     for (const auto& fila : m_ams_mapping_result) {
-        const auto addr_opt = s_resolve_mapped_nozzle_addr_id(obj_, fila);
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
         if (!addr_opt.has_value()) continue; // cannot resolve the hotend -> avoid a false positive
 
         const auto nozzle_opt = obj_->GetNozzleSystem()->GetNozzleByAddrId(addr_opt.value());
@@ -2119,11 +2080,11 @@ bool SelectMachineDialog::CheckWarningRackAmsNeedManualUnload(MachineObject* obj
 
         // Only AMS 3H filament is stuck: an external AMS pulls its own filament back out.
         const DevAms* occupant_ams = fila_sys ? fila_sys->GetAmsById(std::to_string(slot_now->first)) : nullptr;
-        if (!occupant_ams || !s_is_rack_ams(occupant_ams->GetAmsType())) continue;
+        if (!occupant_ams || !occupant_ams->IsRackAms()) continue;
 
-        warning_msg = wxString::Format(_L("PrintTool %d is loaded with %s filament and cannot unload automatically. "
+        warning_msg = wxString::Format(_L("Hotend %d is loaded with %s filament and cannot unload automatically. "
                                           "Please pull it out manually."),
-                                       addr_opt.value() + kNozzleDisplayOffset, s_rack_ams_name(occupant_ams));
+                                       addr_opt.value() + kNozzleDisplayOffset, occupant_ams->GetDisplayName());
         return false;
     }
 
@@ -2154,25 +2115,21 @@ bool SelectMachineDialog::CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxSt
         const DevAms* ams = fila_sys->GetAmsById(fila.ams_id);
         if (!ams) continue;
 
-        const auto addr_opt = s_resolve_mapped_nozzle_addr_id(obj_, fila);
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
         if (!addr_opt.has_value()) continue; // cannot resolve the hotend
 
-        switch (ams->GetAmsType()) {
-        case DevAmsType::ZMULTI_A:
-        case DevAmsType::ZMULTI_B: sources_by_hotend[addr_opt.value()].rack_ams = ams; break;
-        case DevAmsType::AMS:
-        case DevAmsType::N3F:
-        case DevAmsType::N3S: sources_by_hotend[addr_opt.value()].has_ext_ams = true; break;
-        default: break;
-        }
+        if (ams->IsRackAms())
+            sources_by_hotend[addr_opt.value()].rack_ams = ams;
+        else if (ams->GetAmsType() == DevAmsType::AMS || ams->GetAmsType() == DevAmsType::N3F || ams->GetAmsType() == DevAmsType::N3S)
+            sources_by_hotend[addr_opt.value()].has_ext_ams = true;
     }
 
     for (const auto& [addr_id, sources] : sources_by_hotend) {
         if (!sources.rack_ams || !sources.has_ext_ams) continue;
 
-        const wxString ams_name = s_rack_ams_name(sources.rack_ams);
+        const wxString ams_name = sources.rack_ams->GetDisplayName();
         // boost::format so translations can reorder the arguments (%2$d, %1$s, %3$s)
-        warning_msg = format_wxstr(_L("External AMS and %1$s filaments are both selected for PrintTool %2$d. Because %3$s cannot "
+        warning_msg = format_wxstr(_L("External AMS and %1$s filaments are both selected for Hotend %2$d. Because %3$s cannot "
                                       "unload automatically, you will need to change the filament manually."),
                                    ams_name, addr_id + kNozzleDisplayOffset, ams_name);
         return false;
@@ -2194,7 +2151,7 @@ bool SelectMachineDialog::CheckWarningTpuSlipOnToolChange(MachineObject* obj_, w
     if (m_filaments.size() < 2) return true;
 
     for (const auto& fila : m_ams_mapping_result) {
-        const auto addr_opt = s_resolve_mapped_nozzle_addr_id(obj_, fila);
+        const auto addr_opt = s_mapped_nozzle_addr_id(obj_, fila);
         if (!addr_opt.has_value() || addr_opt.value() + kNozzleDisplayOffset != warn_nozzle) continue;
 
         // The loaded filament's type, else the sliced one.
@@ -2211,7 +2168,7 @@ bool SelectMachineDialog::CheckWarningTpuSlipOnToolChange(MachineObject* obj_, w
         }
         if (fila_type.find("TPU") == std::string::npos) continue;
 
-        warning_msg = wxString::Format(_L("TPU in slot %d may slip out during PrintTool change. Move it to another slot and retry."),
+        warning_msg = wxString::Format(_L("TPU in slot %d may slip out during a hotend change. Move it to another slot and retry."),
                                        warn_nozzle);
         return false;
     }
@@ -2273,7 +2230,7 @@ bool SelectMachineDialog::CheckWarningHotendLowTempResidue(MachineObject* obj_, 
             }
             if (Print::get_filament_temp_type(fila_type) != FilamentTempType::LowTemp) continue;
 
-            residue_display_ids.insert(pos_id >= 0x10 ? pos_id - 0x10 + kNozzleDisplayOffset : pos_id + kNozzleDisplayOffset);
+            residue_display_ids.insert((pos_id >= RACK_NOZZLE_POS_BASE ? pos_id - RACK_NOZZLE_POS_BASE : pos_id) + kNozzleDisplayOffset);
         }
     }
     if (residue_display_ids.empty()) return true;
@@ -4814,7 +4771,7 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     // Block printing while the tool rack is in an auto tool-change / moving state. UNKNOWN (-1) is
     // skipped so a printer that has not reported its rack status yet is not blocked forever.
     if (rack->GetStatus() > DevNozzleRack::RACK_STATUS_IDLE) {
-        show_status(PrintDialogStatus::PrintStatusRackMoving, { _L("PrintToolRack moving, please wait.") });
+        show_status(PrintDialogStatus::PrintStatusRackMoving, { _L("Hotend rack moving, please wait.") });
         return false;
     }
 
@@ -4836,7 +4793,7 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     };
 
     if (!has_hotend(nozzle_sys->GetExtNozzles()) && !has_hotend(nozzle_sys->GetRackNozzles())) {
-        show_status(PrintDialogStatus::PrintStatusNoAvailableHotend, { _L("No PrintTool available. Please install a compatible tool and try again.") });
+        show_status(PrintDialogStatus::PrintStatusNoAvailableHotend, { _L("No hotend available. Please install a compatible hotend and try again.") });
         return false;
     }
 
@@ -4857,13 +4814,13 @@ bool SelectMachineDialog::CheckErrorRackStatus(MachineObject* obj_)
     }
 
     if (hotend_lost) {
-        show_status(PrintDialogStatus::PrintStatusHotendLost, { _L("PrintTool detached. Please install before printing.") });
+        show_status(PrintDialogStatus::PrintStatusHotendLost, { _L("Hotend detached. Please install it before printing.") });
     }
     if (cutter_lost) {
-        show_status(PrintDialogStatus::PrintStatusCutterLost, { _L("CutTool detached. Please install before printing.") });
+        show_status(PrintDialogStatus::PrintStatusCutterLost, { _L("Cutter detached. Please install it before printing.") });
     }
     if (pen_lost) {
-        show_status(PrintDialogStatus::PrintStatusPenLost, { _L("DrawTool detached. Please install before printing.") });
+        show_status(PrintDialogStatus::PrintStatusPenLost, { _L("Pen detached. Please install it before printing.") });
     }
     if (hotend_lost || cutter_lost || pen_lost) {
         return false;

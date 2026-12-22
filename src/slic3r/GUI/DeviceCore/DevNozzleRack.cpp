@@ -29,8 +29,6 @@ void DevNozzleRack::Reset()
     m_rack_nozzles.clear();
 }
 
-// Orca: hotend positions on each kind of rack, as Bambu Studio counts them. An unknown rack keeps the
-// H2C's six so older firmware that sends no type still shows its rack.
 bool DevNozzleRack::IsHotendDockingCalibrated(int addr_id) const
 {
     if (addr_id < 0) {
