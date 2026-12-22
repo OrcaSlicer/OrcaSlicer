@@ -126,8 +126,8 @@ std::map<std::string, std::vector<SimpleSettingData>>  SettingsFactory::OBJECT_C
                     {"support_object_xy_distance", "",30}, {"bridge_no_support", "",31},{"max_bridge_length", "",32},{"support_critical_regions_only", "",33},{"support_remove_small_overhang","",34},
                     {"support_object_first_layer_gap","",35}
                     }},
-    { L("Speed"), {{"support_speed", "",12}, {"support_interface_speed", "",13},
-                   {"support_volumetric_flow", "",12}, {"support_interface_volumetric_flow", "",13}
+    { L("Speed"), {{"support_speed", "",16}, {"support_interface_speed", "",17},
+                   {"support_volumetric_flow", "",16}, {"support_interface_volumetric_flow", "",17}
                   }}
 };
 
@@ -140,6 +140,11 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"bridge_flow", "", 11},
        {"make_overhang_printable", "", 11},
        {"bridge_density", "", 1},
+       {"bridge_pattern", "", 1},
+       {"cantilever_bridge_pattern", "", 1},
+       {"bridge_fill_order", "", 1},
+       {"bridge_global_fill", "", 1},
+       {"thick_wave_bridges", "", 1},
        {"ironing_expansion", "", 14},
        {"zaa_enabled", "", 1},
        {"zaa_minimize_perimeter_height", "", 2},
@@ -176,6 +181,9 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"top_surface_expansion_margin", "", 1},
        {"top_surface_expansion_direction", "", 1},
        {"bottom_surface_pattern", "", 1},
+       {"bottom_surface_expansion", "", 1},
+       {"bottom_surface_expansion_margin", "", 1},
+       {"bottom_surface_expansion_direction", "", 1},
        {"internal_solid_infill_pattern", "", 1},
        {"align_infill_direction_to_model", "", 1},
        {"extra_solid_infills", "", 1},
@@ -202,16 +210,19 @@ std::map<std::string, std::vector<SimpleSettingData>> SettingsFactory::PART_CATE
        {"internal_solid_infill_speed", "", 5},
        {"internal_solid_infill_volumetric_flow", "", 5},
        {"enable_overhang_speed", "", 6},
-       {"overhang_1_4_speed", "", 7},
-       {"overhang_2_4_speed", "", 8},
-       {"overhang_3_4_speed", "", 9},
-       {"overhang_4_4_speed", "", 10},
-       {"bridge_speed", "", 11},
-       {"bridge_volumetric_flow", "", 11},
-       {"gap_infill_speed", "", 12},
-       {"gap_infill_volumetric_flow", "", 12},
-       {"internal_bridge_speed", "", 13},
-       {"internal_bridge_volumetric_flow", "", 13}}}};
+       {"allow_overhang_speedup", "", 7},
+       {"overhang_0_4_speed", "", 8},
+       {"overhang_1_4_speed", "", 9},
+       {"overhang_2_4_speed", "", 10},
+       {"overhang_3_4_speed", "", 11},
+       {"overhang_4_4_speed", "", 12},
+       {"bridge_speed", "", 13},
+       {"bridge_volumetric_flow", "", 13},
+       {"gap_infill_speed", "", 14},
+       {"gap_infill_volumetric_flow", "", 14},
+       {"internal_bridge_speed", "", 15},
+       {"internal_bridge_volumetric_flow", "", 15},
+       {"wave_bridge_speed", "", 16}}}};
 
 std::vector<std::string> SettingsFactory::get_options(const bool is_part)
 {
@@ -616,14 +627,14 @@ void MenuFactory::append_menu_item_set_visible(wxMenu* menu)
 void MenuFactory::append_menu_item_delete(wxMenu* menu)
 {
 #ifdef __WINDOWS__
-    append_menu_item(menu, wxID_ANY, _L("Delete") + "\t" + _L_CONTEXT("Del", "Keyboard Shortcut"), _L("Delete the selected object"),
-        [](wxCommandEvent&) { plater()->remove_selected(); }, "menu_delete", nullptr,
-        []() { return plater()->can_delete(); }, m_parent);
+    const std::string icon = "menu_delete";
 #else
-    append_menu_item(menu, wxID_ANY, _L("Delete") + "\t" + _L_CONTEXT("Backspace", "Keyboard Shortcut"), _L("Delete the selected object"),
-        [](wxCommandEvent&) { plater()->remove_selected(); }, "", nullptr,
-        []() { return plater()->can_delete(); }, m_parent);
+    const std::string icon;
 #endif
+    wxMenuItem* item = append_menu_item(menu, wxID_ANY, _L("Delete"), _L("Delete the selected object"),
+        [](wxCommandEvent&) { plater()->remove_selected(); }, icon, nullptr,
+        []() { return plater()->can_delete(); }, m_parent);
+    show_shortcut_key(m_parent, item, Shortcut::DeleteSelected);
 }
 
 wxMenu* MenuFactory::append_submenu_add_generic(wxMenu* menu, ModelVolumeType type) {
@@ -1749,6 +1760,9 @@ void MenuFactory::create_default_menu()
         [](wxCommandEvent&) { plater()->add_file(); }, "menu_add_part", &m_default_menu,
         []() {return wxGetApp().plater()->can_add_model(); }, m_parent);
 
+    // Right clicking empty space clears the selection, so Copy would never be usable here.
+    append_menu_items_copy_paste(&m_default_menu, false);
+
     m_default_menu.AppendSeparator();
 
     append_menu_check_item(&m_default_menu, wxID_ANY, _L("Show Labels"), "",
@@ -1791,6 +1805,8 @@ void MenuFactory::create_object_menu()
 
 void MenuFactory::create_extra_object_menu()
 {
+    // Object Copy / Paste
+    append_menu_items_copy_paste(&m_object_menu);
     // Object Clone
     append_menu_item_clone(&m_object_menu);
 
@@ -2475,6 +2491,20 @@ void MenuFactory::append_menu_item_clone(wxMenu* menu)
     show_shortcut_key(m_parent, item, Shortcut::CloneSelected);
 }
 
+void MenuFactory::append_menu_items_copy_paste(wxMenu* menu, bool with_copy)
+{
+    if (with_copy) {
+        wxMenuItem* copy = append_menu_item(menu, wxID_ANY, _L("Copy"), _L("Copy selection to clipboard"),
+            [](wxCommandEvent&) { plater()->copy_selection_to_clipboard(); }, "", nullptr,
+            []() { return plater()->can_copy_to_clipboard(); }, m_parent);
+        show_shortcut_key(m_parent, copy, Shortcut::Copy);
+    }
+    wxMenuItem* paste = append_menu_item(menu, wxID_ANY, _L("Paste"), _L("Paste clipboard"),
+        [](wxCommandEvent&) { plater()->paste_from_clipboard(); }, "", nullptr,
+        []() { return plater()->can_paste_from_clipboard(); }, m_parent);
+    show_shortcut_key(m_parent, paste, Shortcut::Paste);
+}
+
 void MenuFactory::append_menu_item_simplify(wxMenu* menu)
 {
     wxMenuItem* menu_item = append_menu_item(menu, wxID_ANY, _L("Simplify Model"), "",
@@ -2876,7 +2906,7 @@ void MenuFactory::update_object_menu()
 
 void MenuFactory::update_default_menu()
 {
-    for (auto& name : { _L("Add Primitive") , _L("Add Handy models"), _L("Show Labels") }) {
+    for (auto& name : { _L("Add Primitive") , _L("Add Handy models"), _L("Paste"), _L("Show Labels") }) {
         const auto menu_item_id = m_default_menu.FindItem(name);
         if (menu_item_id != wxNOT_FOUND)
             m_default_menu.Destroy(menu_item_id);

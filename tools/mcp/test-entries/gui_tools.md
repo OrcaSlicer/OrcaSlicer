@@ -3,9 +3,11 @@
 The design of this area's sweep tests. The rules every entry follows and the grades are in
 [TESTS.md](../TESTS.md).
 
-Three tests:
+Four tests:
 
 - `test_gui_tools` drives the app's own menus, rows, popups and web dialogs with the generic GUI tools.
+- `test_canvas_toolbar` drives the 3D views' own round buttons, sliders and menus, which ImGui draws, by the refs
+  `widget_list` gives them, and the Preview's view state `app_state` and `view_set` give.
 - `test_recording` makes and encodes recordings. What it can check depends on the machine's
   ffmpeg, and it says so in its output, so its verdict is kept apart from the others'.
 - `test_call_forms` checks the forms a call takes: the names and values agents send, and a call with exactly an
@@ -85,7 +87,7 @@ Modifier>Cylinder`, `Add Support Blocker>Cube`, `Add Support Enforcer>Cube`, `De
 Primitive>Sphere`, `Add Primitive>Cone`, `Add Primitive>Disc`, `Add Primitive>Torus`, `Add Primitive>Text`, `Add
 Primitive>SVG`, the ten handy models `Add Handy models>Orca Cube`, `>OrcaSliced Combo`, `>Orca Badge`, `>Orca
 Tolerance Test`, `>3DBenchy`, `>Cali Cat`, `>Autodesk FDM Test`, `>Voron Cube`, `>Stanford Bunny`, `>Orca String
-Hell`, then `Add Models` and `Show Labels`.
+Hell`, then `Add Models`, `Paste` and `Show Labels`.
 
 | # | Step | Objects after | Also checked |
 |---|---|---|---|
@@ -100,7 +102,7 @@ Hell`, then `Add Models` and `Show Labels`.
 | 9 | `C` with `popup_item: "Printable"` | as after 2, printable | |
 | 10 | `C` with `popup_item: "Add Modifier"` | as after 9 | refused, saying `Add Modifier` is a submenu; its details list `Add Modifier>Cylinder` |
 | 11 | `C` with `popup_item: "Add Modifier>Pyramid"` | as after 9 | refused, saying the menu has no item `Add Modifier>Pyramid` |
-| 12 | `object_select {none: true}`, then `E` | as after 9 | `selection()` empty after the select; the menu's items exactly `DEFAULT`, no `checked`, no `disabled` |
+| 12 | `object_select {none: true}`, then `E` | as after 9 | `selection()` empty after the select; the menu's items exactly `DEFAULT`, no `checked`, `disabled` exactly `[Paste]`: the clipboard is empty |
 | 13 | `canvas_png("labels_off")`, then `E` with `popup_item: "Show Labels"`, then `canvas_png("labels_on")` | as after 9 | `app_state.view.labels` true; `labels_on.png` differs from `labels_off.png`: the 3D view draws the cube's label |
 | 14 | `E` | as after 9 | `checked` exactly `[Show Labels]` |
 | 15 | `E` with `popup_item: "Show Labels"`, then `canvas_png("labels_off_again")` | as after 9 | `app_state.view.labels` false; `labels_off_again.png` differs from `labels_on.png`: the label is gone again |
@@ -365,6 +367,142 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
 **Strength:** Strong — every menu item, row and page element it runs is checked by its effect on the project, the
 selection, the camera or the settings, and every script by the page it ran in or the refusal's words; only the
 spectrum drag's colour is checked as another valid colour.
+
+## `test_canvas_toolbar`
+`test_canvas_toolbar.py` · Python
+
+**Tests:** The ImGui controls of the 3D views that `widget_list` lists by the names their code gives them: the canvas
+toolbar's buttons and its menu in Prepare and in the Preview, the Preview's own toolbar and menu, and the layers and
+moves sliders with the values they show. Each menu item reads as a checkbox whose state is the eye beside it, a greyed
+one reads `[disabled]`, and the two popups list under their names. Each control is clicked by its ref, or by a locator
+with the popup's name as its `window`, and the click is read back through `app_state.view` or `app_state.preview`,
+and the item's state through a second listing. It also checks `view_set`'s `one_layer`, `moves`, `idex_toolhead` and
+`belt_raw_gcode` and what `app_state` reads of them, that a `view_set` refused for one field changes none, and that
+`one_layer` and `moves` are refused for an unsliced plate while the Preview still holds another plate's toolpaths,
+and a `moves` past an int's range is refused; and `app_notify`, with the Preview menu drawn over the notification it
+shows, the notification closed by its `Close` button, and the level an open notification keeps, with the text
+`app_state` keeps for it, when the same text but for its spaces is shown again.
+
+**Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
+filaments: [GENERIC_PLA]}`: neither IDEX nor a belt printer. It reads back the baseline's values its checks depend on:
+the window at 1600 × 900 (`app_state.window.size`), where nothing covers the toolbars and menus; and `app_state.view`'s
+gridlines, axes, navigator and the G-code window on, labels, overhangs, outline and wireframe off, projection
+`perspective`, `one_layer` false and `idex_toolhead` true; and the preferences `preview_reduced_detail_mode` `off` and
+`preview_dim_previous_layers` false (`preferences_get`), a new folder's, which the Preview menu's dragging items and
+Dim lower layers show. The Preview scenario starts with `start(c)` again, adds the Add Cube action's cube with the
+"Uniform scale" auto-answer rule (OK) registered, deselects it (`object_select {none: true}`), since a selected
+object's info notification stays as long as it is selected, and slices it with `plate_slice`.
+
+**Leaves:** Prepare shown, with the one plate, whose Preview is at layers 1 to 60 of the cube's 125; one layer mode
+off, the section view off and its panel closed, with no menu and no notification of its own open: each scenario closes its menus
+with a click on empty canvas. The display switches as the baseline has them, each one the test turns off turned on
+again. The "Uniform scale" auto-answer rule, which the next `start()` clears.
+
+**Reads:** `windows(c)` parses `widget_list {target: "main", include_menus: false, include_web: false}` into its
+`imgui_window` nodes, in order, each with its label and its `imgui` items, in order; an item as its name (else its
+label), its class, its value, and whether it is `[checked]`, `[unchecked]` (`checked` None for neither) and
+`[disabled]`, with its ref. `items(c, window)` gives the items of the one window with that label, or None when no
+window has it. `view(c)` is `app_state.view`, `preview(c)` is `app_state.preview`. `CANVAS_MENU` is the canvas menu's
+items in order: `3D Navigator`, `Zoom button`, `Axes`, `Gridlines`, `Overhangs`, `Outline`, `Wireframe`, `X-Ray`,
+`Realistic View`, `Perspective`, `Focus mode`, `Center of mass`, `Labels`. `FIXED` is the items whose state the
+baseline fixes, with it: `3D Navigator`, `Axes`, `Gridlines` and `Perspective` checked; `Overhangs`, `Outline`,
+`Wireframe` and `Labels` unchecked. `NOTICE` is the text `Canvas toolbar test notice`, which nothing else shows. `notices(c)` gives the `text` and
+`level` of each `app_state.notifications` entry whose text is `NOTICE`. `SPACED` is `NOTICE` with its first space
+doubled. `panel(c)` is whether any window of `windows(c)`
+lists `Follow camera`, the section view panel's checkbox. `windows(c)` also gives each window's
+rectangle and its texts. `CLOSE` is `mouse_gesture {action: "click", x: 800, y: 150}` on the canvas shown,
+empty space above the bed: a pixel given as `x`/`y` is not refused for the open popup, as a point given as `at` is.
+
+**Scenario: Prepare's toolbar and menu**
+
+| # | Step | Checked after |
+|---|---|---|
+| 1 | `windows(c)` | `items(c, "Canvas Toolbar")` holds `Section view` (button, unchecked) and `Canvas menu` (button), in that order, with `Zoom to fit` between them or absent; `items(c, "Canvas menu")` None |
+| 2 | `widget_click` of `Canvas menu` by its ref | `items(c, "Canvas menu")` is `CANVAS_MENU` in order, each a `checkbox`, none disabled; `FIXED` holds; `Zoom button` checked exactly when step 1 listed `Zoom to fit` |
+| 3 | `widget_click` of `Gridlines` by its ref | `view(c).gridlines` false; the menu still open, `Gridlines` unchecked, the rest of `FIXED` as after 2 |
+| 4 | `widget_set_value {target: <Gridlines' ref>, value: true}` | reply `checked` true; `view(c).gridlines` true; `Gridlines` checked |
+| 5 | `widget_click {target: {imgui: "Axes", window: "Canvas menu"}}` | `view(c).axes` false; `Axes` unchecked: the popup's name finds its items |
+| 6 | `widget_set_value {target: {imgui: "Axes", window: "Canvas menu"}, value: true}` | reply `checked` true; `view(c).axes` true; `FIXED` holds |
+| 7 | `CLOSE` | `items(c, "Canvas menu")` None |
+| 8 | `widget_set_value {target: <Section view's ref>, value: true}` | reply `checked` true; `Section view` checked; `panel(c)` true; `view(c).section.on` true: the click that opens the panel turns the cut on |
+| 9 | `view_set {section: {on: false}}` | `view(c).section.on` false; `Section view` checked and `panel(c)` true: turning the cut off leaves the panel open |
+| 10 | `view_set {section: {on: true}}` | `view(c).section.on` true; `Section view` checked; `panel(c)` true |
+| 11 | `widget_set_value {target: <Section view's ref>, value: false}` | reply `checked` false; `Section view` unchecked; `panel(c)` false; `view(c).section.on` true: closing the panel keeps the cut |
+| 12 | `view_set {section: {on: false}}` | `view(c).section.on` false; `Section view` unchecked; `panel(c)` false |
+| 13 | `view_set {idex_toolhead: false}` | reply `idex_toolhead` false; `view(c).idex_toolhead` false |
+| 14 | `view_set {idex_toolhead: true}` | reply `idex_toolhead` true; `view(c).idex_toolhead` true |
+| 15 | `view_set {tab: "prepare", belt_raw_gcode: true}` | refused with "for a belt printer's G-code"; `view(c).belt_raw_gcode` None; `app_state.tab` `prepare` |
+| 16 | `view_set {tab: "prepare", one_layer: true}`, with nothing sliced | refused with "need the Preview's toolpaths"; `view(c).one_layer` false |
+
+**Scenario: the Preview's toolbar, sliders and menus**
+
+It starts with the cube sliced, the Preview shown (`view_set {tab: "preview"}`) and `app_wait {for: "idle"}`, so that
+the Preview has loaded the toolpaths, and every layer shown (`view_set {layer_range: [1, 125]}`), since a new slice can
+keep the range an earlier one showed. The start is checked:
+`preview(c).layer_count` 125 (the 25 mm cube at 0.2 mm layers) and `layers` [1, 125]; `view(c).one_layer` false.
+
+| # | Step | Checked after |
+|---|---|---|
+| 1 | `windows(c)` | `items(c, "Preview Toolbar")` is `One layer mode` (button, unchecked), `Preview menu` (button); `items(c, "Layers slider")` is `Layers` (slider) = `1-125`; `items(c, "Moves slider")` is `Moves` (slider) whose value is `preview(c).moves[0]` written as a number; `preview(c).moves[0]` is `moves[1] - 1`, `moves[1]` above 1: the slider is at the top layer's last move |
+| 2 | `view_set {layer: 100}`, then `widget_click` of `One layer mode` by its ref | `view(c).one_layer` true; `preview(c).layers` [100, 100]; `One layer mode` checked; `Layers` = `100-100`: the mode shows the top layer of the range a person picked |
+| 3 | `view_set {one_layer: false}` | reply `one_layer` false; `view(c).one_layer` false; `preview(c).layers` [1, 125]; `One layer mode` unchecked; `Layers` = `1-125` |
+| 4 | `view_set {moves: 0}` | reply `moves` [0, n] with n `preview(c).moves[1]`; `preview(c).moves` [0, n]; `Moves` = `0` |
+| 5 | `view_set {moves: n}`, then `view_set {layer: 60, moves: 0}`, then `view_set {belt_raw_gcode: false, moves: 0}` | the first refused with "past the top layer's last move", the second with "Give moves in a call without layer", the third with "Give moves in a call without belt_raw_gcode", which only its words tell from the refusal for a printer without a belt; `preview(c).layers` [1, 125] and `moves` [0, n]: a refused call changes neither |
+| 6 | `view_set {layer: 60}`, then `windows(c)` | `preview(c).layers` [1, 60]; `moves[0]` is `moves[1] - 1`, and `Moves` shows `moves[0]`: a new top layer starts at its last move |
+| 7 | `widget_click` of `Preview menu` by its ref | `items(c, "Preview menu")` is `Solid model while dragging`, `Shell only while dragging`, `Dim lower layers`, `G-code window`, each a `checkbox`, none disabled; `G-code window` checked; `Dim lower layers` and both dragging items unchecked |
+| 8 | `widget_click` of `G-code window` by its ref | `view(c).gcode_window` false; the menu still open, `G-code window` unchecked |
+| 9 | `widget_set_value {target: <G-code window's ref>, value: true}` | reply `checked` true; `view(c).gcode_window` true |
+| 10 | `CLOSE`, then `widget_click` of `Canvas menu` by its ref | `items(c, "Preview menu")` None; `items(c, "Canvas menu")` is `CANVAS_MENU`, with `Overhangs`, `Outline`, `Wireframe`, `X-Ray`, `Focus mode` and `Labels` disabled and the rest not; `FIXED` holds |
+| 11 | `widget_click` of `Overhangs` by its ref | refused with "is disabled"; `view(c).overhangs` false |
+| 12 | `view_set {belt_raw_gcode: true}` | refused with "for a belt printer's G-code"; `view(c).belt_raw_gcode` None |
+| 13 | `CLOSE` | `items(c, "Canvas menu")` None |
+| 14 | `until()` `windows(c)` lists no notification window (`!!Ntfctn<n>`), for up to 30 s, then `app_notify {text: NOTICE, level: "warning"}` | reply `shown` NOTICE, `level` `warning`; `notices(c)` exactly `[{text: NOTICE, level: "warning"}]`; `windows(c)` has one window labelled `!!Ntfctn<n>` whose texts hold NOTICE, and its items hold `Close` (button) |
+| 15 | `widget_click` of `Preview menu` by its ref | `items(c, "Preview menu")` as after 7; the centre of `Dim lower layers` lies inside the notification's window: the menu opens over the notification, which is the lowest of the stack once the others have gone |
+| 16 | `widget_click` of `Dim lower layers` by its ref | not refused, so no window covers the item where the click lands; `preferences_get` gives `preview_dim_previous_layers` true; `Dim lower layers` checked |
+| 17 | `widget_set_value {target: <Dim lower layers' ref>, value: false}` | reply `checked` false; `preview_dim_previous_layers` false |
+| 18 | `widget_set_value {target: <Solid model while dragging's ref>, value: true}` | reply `checked` true: the call returns the state the item takes once its queued change has run; `preferences_get` gives `preview_reduced_detail_mode` `solid`; the item checked |
+| 19 | `widget_set_value {target: <Solid model while dragging's ref>, value: false}`, then `CLOSE` | reply `checked` false; `preview_reduced_detail_mode` `off`; the item unchecked; `items(c, "Preview menu")` None |
+| 20 | `widget_click {target: {imgui_name: "Close", window: "!!Ntfctn<n>"}}` | `notices(c)` `[]`, waited for with `until()` for up to 30 s |
+| 21 | `app_notify {text: " "}`, then `app_notify {text: "\t\r\n"}` | both refused with "text is empty"; `notices(c)` `[]` |
+| 22 | `view_set {one_layer: true}` with, in turn, `legend: {"No such feature": false}`, `layer_range: [1]` and `layer_z: 1000` | refused with "Unknown legend item", "layer_range must be [first, last]" and "is above the top layer"; after each, `view(c).one_layer` false and `preview(c).layers` [1, 60]: a call refused for one field changes none, though `one_layer` comes first among the changes |
+| 23 | `app_notify {text: NOTICE, level: "warning"}`, then `app_notify {text: SPACED, level: "error"}`, then `widget_click {target: {imgui_name: "Close", window: <its window>}}` | the second reply `shown` NOTICE, `level` `warning`; before the click, `notices(c)` exactly `[{text: NOTICE, level: "warning"}]` and no `app_state.notifications` entry has the text SPACED: the open notification, whose text matches but for the spaces, keeps its level and `app_state` its first text, which the reply gives, and one `!!Ntfctn<n>` window's texts hold SPACED, the text shown last, which is the window the click names; then `notices(c)` `[]`, waited for with `until()` for up to 30 s |
+| 24 | `view_set {moves: 4294967296}` | refused with "past the top layer's last move"; `preview(c).moves[0]` is `moves[1] - 1`, where step 6 left it: a count past an int's range is refused, not wrapped to 0 |
+| 25 | `view_set {tab: "prepare"}`, `plate_add`, which selects the new plate, then `view_set {tab: "prepare", moves: 0}` and `view_set {tab: "prepare", one_layer: true}`, then `plate_select {plate: 0}` and `plate_delete {plate: 1}` | after `plate_add`, `app_state.plates` count 2, current 1; both refused with the code `no_layers`, and `preview(c)` None; at the end, `app_state.plates` count 1, current 0, `preview(c).layers` [1, 60], `preview(c).moves[0]` is `moves[1] - 1` and `view(c).one_layer` false: plate 0's toolpaths, which the Preview still holds, are left alone. `tab: "prepare"` keeps the Preview from loading plate 1, which would drop plate 0's toolpaths |
+
+**Decides by:** Exits 1 when a check prints FAIL or on an uncaught exception. A listing is read after each step's call
+returns: `widget_list` draws the canvas first, so it lists what the step left. Each refusal is asserted by its words,
+and step 25's by their code.
+
+**Not checked:**
+- The items whose state the baseline does not fix: `X-Ray`, `Realistic View`, `Focus mode` and `Center of mass`, and
+  `Zoom button` beyond matching the toolbar.
+- That the move count after step 6 is layer 60's: `view_set` leaves the slider at the old top layer's last move until
+  the canvas draws, and both counts satisfy `moves[0] = moves[1] - 1`; a cube's layers have about the same moves.
+- One layer mode turned on with the whole range shown, which goes to a middle layer the slider remembers from the load.
+- What the buttons do beyond their state: `Zoom to fit`'s camera, the controls in the section view's panel, where the
+  cut lies, and the wheel, right click and middle click on the `Section view` icon (`test_slice_preview` and
+  `test_set_view_camera` set the section and camera through `view_set`).
+- `Shell only while dragging`, which changes the same preference as `Solid model while dragging` by the same code.
+- A `widget_set_value` whose item never takes the state asked for, refused with "after a click", nor that such a
+  call, refused, is left out of a recording: every item here takes the state asked for.
+- The other refusals that come before `one_layer`: `time_mode: "silent"` on a print without a silent-mode estimate,
+  which depends on the printer's estimates, and "Unknown view_type", which the schema's enum refuses first.
+- That step 18's reply comes from a second read and not a wait: both pass it. Nor a dragging item clicked while other
+  events wait in the app's queue, whose read waits for them: nothing here fills the queue.
+- The toolbars' and menus' window names in a translated app: the test runs in English, where the shown titles and
+  the names are the same.
+- `Show raw G-code` and `Toolhead`, the items a belt and an IDEX printer add, and `belt_raw_gcode` set: they need those
+  printers installed and sliced. `idex_toolhead` is read here through `app_state` only: the View menu's Show IDEX/IQEX
+  Toolhead takes its check mark when the menu opens, so a listing of the closed menu can show an old one.
+- The sliders dragged: `mouse_gesture` drives them, as before; here their values are read and `moves` is set.
+- Dark mode, where the same items draw with other icons.
+- Where the notification stack puts a notification above others: step 14 waits for the others to go, so the one it
+  shows is the lowest.
+- `app_notify`'s `info` and `error` levels: an info notification fades about 10 s after it shows, which only a wait
+  could check, and an error one differs only in how it looks and where the stack puts it.
+
+**Strength:** Strong. Every click is read back through `app_state` and a second listing, and every value the
+baseline fixes is checked exactly. The moves counts are the slicer's and are held to properties.
 
 ## `test_recording`
 `test_recording.py` · Python

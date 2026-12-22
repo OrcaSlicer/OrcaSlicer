@@ -65,8 +65,7 @@ enum GCodeFlavor : unsigned char {
     gcfNoExtrusion
 };
 
-// How a filament is used across the model. Part of the multi-nozzle grouping data; not yet
-// read by the shipping slicer — the nozzle-centric FilamentGroup engine consumes it.
+// How a filament is used across the model.
 enum FilamentUsageType {
     SupportOnly,
     ModelOnly,
@@ -89,7 +88,7 @@ enum class FuzzySkinMode {
     Combined,
 };
 
-// ORCA: direction in which top_surface_expansion grows the top surfaces.
+// ORCA: direction in which top_surface_expansion and bottom_surface_expansion grow their surfaces.
 enum class TopSurfaceExpansionDirection {
     InwardAndOutward,
     Inward,
@@ -132,10 +131,23 @@ enum InfillPattern : int {
     ipCubic, ipAdaptiveCubic, ipQuarterCubic, ipSupportCubic, ipLightning,
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
-    ipConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
+
+// Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
+inline bool is_global_fill_pattern(InfillPattern pattern)
+{
+    return pattern == ipMonotonicLine || pattern == ipRectilinear || pattern == ipAlignedRectilinear ||
+           pattern == ipContourConcentric || pattern == ipArchimedeanChords || pattern == ipOctagramSpiral;
+}
 
 // Orca: Infill patterns that the "separated_infills" option can center on each connected body.
 inline bool is_separable_infill_pattern(InfillPattern pattern)
@@ -502,6 +514,12 @@ enum TimelapseType : int {
     tlSmooth
 };
 
+// Which pair of opposite prime tower walls the diagonal side scrape runs on.
+enum SideScrapeFace : int {
+    sssfLeftRight = 0,
+    sssfFrontBack
+};
+
 enum SkirtType {
     stCombined, stPerObject
 };
@@ -654,7 +672,7 @@ enum NozzleVolumeType {
                      // with more than one sub-nozzle (extruder_max_nozzle_count > 1); matched as Standard for
                      // preset lookup and never emitted in profile variant strings
     nvtTPUHighFlow,  // physical variant, used on H2D/H2DP 0.4 nozzles only
-    // 4 is reserved: E3D High Flow is 5 in BambuStudio's slice_info and device numbering.
+    nvtTPU285 = 4,   // physical variant: dedicated 2.85mm TPU hotend (H3C). Matches BambuStudio's numbering.
     nvtE3DHighFlow = 5, // physical variant, E3D high-flow hotend on 0.4/0.6 nozzles
     nvtExtraHighFlow = 6, // Orca: physical variant with no BambuStudio or device counterpart; only profiles name it
     // Integer values are serialized as raw ints in 3mf plate metadata and device MQTT, so they MUST stay stable.
@@ -707,6 +725,11 @@ extern std::vector<int> map_variant_indices(const std::vector<std::string>& vari
 // entry matching the given extruder/volume type and id, as find_variant_index. Returns 0 when the id
 // has no variant.
 extern int get_config_index_base(NozzleVolumeType volume_type, ExtruderType extruder_type, int variant_id_1based, const std::vector<std::string>& variant_list, const std::vector<int>& variant_ids_1based);
+// Any extruder carries more than one nozzle (extruder_max_nozzle_count > 1: H2C, H3C). A nil entry counts as one
+// nozzle: nullable ints store nil as INT_MAX, which would otherwise pass the > 1 test.
+extern bool has_multi_nozzle_extruder(const std::vector<int> &max_nozzle_counts);
+// The same for a config's extruder_max_nozzle_count; false where the config lacks it.
+extern bool has_multi_nozzle_extruder(const ConfigBase &config);
 
 static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
     std::set<NozzleVolumeType> type;
@@ -715,8 +738,6 @@ static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
         // Hybrid is not a physical nozzle variant: presets never define it, so it must not
         // produce a variant string.
         if (t == nvtHybrid) continue;
-        // Skip the reserved gap between nvtTPUHighFlow (3) and nvtE3DHighFlow (5).
-        if (i > nvtTPUHighFlow && i < nvtE3DHighFlow) continue;
         type.insert(t);
     }
     return type;
@@ -728,6 +749,66 @@ static std::set<NozzleVolumeType> get_valid_nozzle_volume_type() {
 // holding a mix of nozzles, not a nozzle the profile can offer.
 extern std::set<NozzleVolumeType> get_extruder_supported_nozzle_volume_types(const DynamicPrintConfig &printer_config, int extruder_id);
 
+// default_nozzle_volume_type holds 1 value, one per extruder, or one per rack slot (all slots of extruder 0,
+// then extruder 1, ...; e.g. the H3C's 9 slots with a TPU285 hotend). These read it in any of those shapes.
+// Ported from BambuStudio.
+// The default nozzle volume type of every rack slot of the extruder (one entry when it has no rack).
+extern std::vector<NozzleVolumeType> get_default_nozzle_volume_slots(const ConfigBase &config, int extruder_id);
+// The extruder's slot defaults collapsed to one type: uniform -> that type, mixed -> Hybrid.
+extern NozzleVolumeType get_extruder_default_nozzle_volume_type(const ConfigBase &config, int extruder_id);
+// get_extruder_default_nozzle_volume_type for every extruder, as the per-extruder nozzle_volume_type values.
+extern std::vector<int> get_default_nozzle_volume_types_per_extruder(const ConfigBase &config);
+
+// Multi nozzle diameter mode (project option multi_nozzle_diameter_mode). Ported from BambuStudio.
+extern bool multi_nozzle_diameter_mode_enabled(const ConfigOptionResolver &config);
+// A mixed filament slot prints with the nozzle its components share: copy that size into its filament_diameter_map
+// entry, or clear the entry when the components differ or are not sized. Ported from BambuStudio.
+extern void sync_mixed_filament_nozzle_diameters(DynamicPrintConfig &config);
+// One extruder carrying a rack of hotends that each act as an extruder (H3C).
+extern bool is_single_ext_multi_nozzle(const ConfigBase &config);
+// The rack slot of the AMS-fed hotend when an AMS is connected, -1 otherwise (see ams_nozzle_idx).
+extern int get_effective_ams_nozzle_idx(const ConfigBase &config);
+// Diameter the process preset was authored for: the printer variant, else the first nozzle_diameter.
+extern double primary_nozzle_diameter(const ConfigBase &config);
+// Diameter the object layer grid is anchored to: 0.2 in multi nozzle diameter mode, otherwise the primary
+// diameter, so slicing without the mode stays bit-identical.
+extern double layer_grid_nozzle_diameter(const ConfigBase &config);
+// How many object layers the preset's layer height is cut into, round(primary / grid). 1 without the mode.
+extern int layer_grid_subdivision(const ConfigBase &config);
+// Multi nozzle diameter: per-size defaults that replace the preset value for the standard nozzle sizes
+// (0.2 / 0.4 / 0.6 / 0.8). Any other size keeps the preset value. Shell layer counts are per band; callers
+// multiply them by the band size. Ported from BambuStudio.
+extern int    multi_nozzle_wall_loops(double nozzle_diameter, int preset_value);
+extern int    multi_nozzle_top_shell_layers(double nozzle_diameter, int preset_value);
+extern double multi_nozzle_top_shell_thickness(double nozzle_diameter, double preset_value);
+extern int    multi_nozzle_bottom_shell_layers(double nozzle_diameter, int preset_value);
+extern double multi_nozzle_bottom_shell_thickness(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_support_z_distance(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_retraction_length(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_ironing_inset(double nozzle_diameter, double preset_value);
+// Prime tower: a 0.2 mm nozzle uses a 0.4 mm line, 0.4 / 0.6 / 0.8 mm keep 0.8 mm; a ramming width of 0 keeps the
+// built-in ramming-width table.
+extern double multi_nozzle_prime_tower_line_width(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_prime_tower_ramming_line_width(double nozzle_diameter, double preset_value);
+extern double multi_nozzle_prime_tower_feedrate_factor(double nozzle_diameter, double preset_value);
+
+// Multi nozzle diameter: a per-slot rack for a single-extruder hotend rack (H3C) that carries the nozzle sizes
+// the filaments ask for, used when no printer sync supplied the real rack. Slot 0 is the AMS-fed hotend and
+// holds every filament of the most used size; every other filament gets a hotend of its own size. Slots keep
+// their default volume type (a TPU285 slot stays TPU285 and is not given another size). Empty when the
+// printer has no hotend rack.
+struct MultiNozzleRackSlots
+{
+    std::vector<int>    counts;       // extruder_nozzle_count
+    std::vector<int>    volume_types; // extruder_nozzle_volume_type, one per slot
+    std::vector<double> diameters;    // extruder_nozzle_diameter, one per slot
+    std::vector<int>    slots;        // extruder_nozzle_slot, one per slot; empty when the slots are dense
+};
+extern MultiNozzleRackSlots build_multi_nozzle_rack_for_filaments(const ConfigBase &printer_config, const std::vector<double> &filament_sizes);
+// Whether the per-slot diameter list describes every installed nozzle, so it can be trusted over
+// the per-extruder nozzle_diameter.
+extern bool has_authoritative_per_slot_nozzle_diameters(bool handle_hotend_as_extruder, const std::vector<int> &slot_counts,
+                                                        const std::vector<double> &slot_diameters);
 std::string get_nozzle_volume_type_string(NozzleVolumeType nozzle_volume_type);
 
 static std::string bed_type_to_gcode_string(const BedType type)
@@ -849,6 +930,7 @@ CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLADisplayOrientation)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SLAPillarConnectionMode)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BrimType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(TimelapseType)
+CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SideScrapeFace)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(BedType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(SkirtType)
 CONFIG_OPTION_ENUM_DECLARE_STATIC_MAPS(InputShaperType)
@@ -887,10 +969,6 @@ public:
     // (then the key is further prefixed with the "filament_" prefix).
     const std::vector<std::string>& extruder_retract_keys() const { return m_extruder_retract_keys; }
 
-    // BBS
-    const std::vector<std::string>& filament_option_keys() const { return m_filament_option_keys; }
-    const std::vector<std::string>& filament_retract_keys() const { return m_filament_retract_keys; }
-
 private:
     void init_common_params();
     void init_fff_params();
@@ -899,12 +977,6 @@ private:
 
     std::vector<std::string>    m_extruder_option_keys;
     std::vector<std::string>    m_extruder_retract_keys;
-
-    // BBS
-    void init_filament_option_keys();
-
-    std::vector<std::string>    m_filament_option_keys;
-    std::vector<std::string>    m_filament_retract_keys;
 };
 
 // The one and only global definition of SLic3r configuration options.
@@ -967,11 +1039,25 @@ public:
     //return the changed param set
     t_config_option_keys normalize_fdm_2(int num_objects, int used_filaments = 0);
 
+    // Orca: resize every per-N vector option to exactly the length its cardinality implies.
+    // Called at the slicer boundary (after variant expansion) so all counts are final.
+    void                enforce_cardinality();
+
+    // Size the empty options the variant expansion reads through get_at() before it runs. Touches only
+    // empty options, so a config that has none is unchanged.
+    void                size_empty_expansion_inputs();
+
+    // Give the flush matrix and the flush multiplier the shape the slice reads them with: one filaments x filaments
+    // block per nozzle and one multiplier per nozzle. A single-filament config is left alone unless the matrix has
+    // fewer cells than nozzles, since it purges nothing. Returns the keys it rewrote.
+    t_config_option_keys size_flush_volumes_matrix();
+
+    // Orca: load-time subset of enforce_cardinality - sizes only the plain per-filament options (their count is
+    // known before variant expansion). Called from Preset::normalize at preset load.
+    void                enforce_per_filament_cardinality();
+
     size_t              get_parameter_size(const std::string& param_name, size_t extruder_nums);
     void                set_num_extruders(unsigned int num_extruders);
-
-    // BBS
-    void                set_num_filaments(unsigned int num_filaments);
 
     //BBS
     // Validate the PrintConfig. Returns an empty string on success, otherwise an error message is returned.
@@ -1001,7 +1087,9 @@ public:
     // extruder variant, which picks the filament's variant of the same variant string.
     bool has_multi_variant_filament() const;
     // Counts the config slots of a printer: one per (extruder x nozzle volume type) as described by
-    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched.
+    // extruder_nozzle_stats, or simply one per extruder when the stats are absent/mismatched. A Hybrid
+    // extruder the stats give no types takes those of its default_nozzle_volume_type, and a Hybrid one-tool
+    // rack takes those of the nozzles the topology lists as installed.
     // Fills nozzle_volume_types with each extruder's volume types in ascending enum order.
     int get_extruder_nozzle_volume_count(int extruder_count, std::vector<std::vector<NozzleVolumeType>>& nozzle_volume_types) const;
     int get_index_for_extruder(int extruder_or_filament_id, std::string id_name, ExtruderType extruder_type, NozzleVolumeType nozzle_volume_type, std::string variant_name, unsigned int stride = 1) const;
@@ -1053,16 +1141,29 @@ void set_variant_override(ConfigOptionVectorBase &target, const ConfigOptionVect
 // single value, gives every variant of a filament that filament's value; other lengths are left alone.
 void normalize_filament_values_to_variants(DynamicPrintConfig &config);
 
+// Orca: names the filament_extruder_variant column of each filament when filament_self_index numbers one
+// column per filament. A project saved before filament variants has no variant list of its own, so every
+// filament after the first has no column and resolves to filament 1's in get_config_index_base.
+void ensure_filament_variant_columns(DynamicPrintConfig &config, size_t filament_count);
+
 extern std::set<std::string> filament_dev_options;
 
 // Orca: a filament_dev_options option holds several values per filament, and how many is up to the
 // filament preset, so one filament's values cannot be replaced in place. This rebuilds each option from
 // filament_configs, one config per filament in slot order, as the filaments' values one after another.
-void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs);
+// Record the slot boundaries with the values. Keys retained from a project keep their original boundaries.
+void set_filament_dev_options(DynamicPrintConfig &config, const std::vector<const DynamicPrintConfig *> &filament_configs,
+                              const std::set<std::string> &preserve = {});
 
 // Orca: sizes the per-slot mixed-colour metadata options to new_slot_count, keeping the first
 // old_slot_count values; an option the config lacks is created.
 void resize_mixed_filament_metadata(DynamicPrintConfig &config, size_t old_slot_count, size_t new_slot_count);
+
+// Size flush_volumes_matrix to num_filaments^2 cells per nozzle, flush_volumes_vector to two values per
+// filament and flush_multiplier to one per nozzle, keeping the cells the old layout had for the pairs and
+// nozzles it shares with the new one; a new cell is the sum of the pair's per-filament flush volumes.
+// to_delete_filament_id is the slot the old layout had and the new one lacks, or size_t(-1) for none.
+void resize_flush_volumes_matrix(DynamicPrintConfig &config, size_t num_filaments, size_t nozzle_nums, size_t to_delete_filament_id = size_t(-1));
 
 extern void update_static_print_config_from_dynamic(ConfigBase& config, const DynamicPrintConfig& dest_config, std::vector<int> variant_index, std::set<std::string>& key_set1, int stride = 1);
 extern void compute_filament_override_value(const std::string& opt_key, const ConfigOption *opt_old_machine, const ConfigOption *opt_new_machine, const ConfigOption *opt_new_filament, const DynamicPrintConfig& new_full_config,
@@ -1375,6 +1476,9 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               support_expansion))
     ((ConfigOptionFloatsNullable,      support_speed))
     ((ConfigOptionFloatsOrPercentsNullable, support_volumetric_flow))
+    // Object options, like the support speeds they change: supports print with their object's config, not a region's.
+    ((ConfigOptionFloatsOrPercentsNullable, small_support_perimeter_speed))
+    ((ConfigOptionFloatsNullable,      small_support_perimeter_threshold))
     ((ConfigOptionEnum<SupportMaterialStyle>, support_style))
 
     // Orca: a flag enabling the ability to override flow ratios
@@ -1492,6 +1596,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInt,                  bottom_shell_layers))
     ((ConfigOptionFloat,                bottom_shell_thickness))
     ((ConfigOptionInt,                  bottom_color_penetration_layers))
+    ((ConfigOptionBool,                 range_spiral_mode))
+    ((ConfigOptionBool,                 range_spiral_mode_smooth))
+    ((ConfigOptionFloatOrPercent,       range_spiral_max_xy_smoothing))
+    ((ConfigOptionFloat,                range_spiral_starting_flow_ratio))
+    ((ConfigOptionFloat,                range_spiral_finishing_flow_ratio))
     ((ConfigOptionFloat,                bridge_angle))
     ((ConfigOptionFloat,                internal_bridge_angle)) // ORCA: Internal bridge angle override
     ((ConfigOptionBool,                 relative_bridge_angle)) // ORCA: Relative bridge angle flag
@@ -1500,6 +1609,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                internal_bridge_flow))
     ((ConfigOptionFloatsNullable,       bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_speed))
+    ((ConfigOptionFloatsOrPercentsNullable, wave_bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, bridge_volumetric_flow))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_volumetric_flow))
     ((ConfigOptionEnum<EnsureVerticalShellThickness>,   ensure_vertical_shell_thickness))
@@ -1509,6 +1619,13 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<InfillPattern>,  bottom_surface_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, top_surface_fill_order))
     ((ConfigOptionEnum<SurfaceFillOrder>, bottom_surface_fill_order))
+    ((ConfigOptionBool,                 top_surface_global_fill))
+    ((ConfigOptionBool,                 bottom_surface_global_fill))
+    ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
+    ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
+    ((ConfigOptionBool,                 bridge_global_fill))
+    ((ConfigOptionBool,                 thick_wave_bridges))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     ((ConfigOptionFloatsNullable,       outer_wall_speed))
@@ -1612,10 +1729,15 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat, top_surface_expansion))
     ((ConfigOptionFloat, top_surface_expansion_margin))
     ((ConfigOptionEnum<TopSurfaceExpansionDirection>, top_surface_expansion_direction))
+    ((ConfigOptionFloat, bottom_surface_expansion))
+    ((ConfigOptionFloat, bottom_surface_expansion_margin))
+    ((ConfigOptionEnum<TopSurfaceExpansionDirection>, bottom_surface_expansion_direction))
     ((ConfigOptionFloatsNullable, top_surface_speed))
     ((ConfigOptionFloatsOrPercentsNullable, top_surface_volumetric_flow))
     //BBS
     ((ConfigOptionBoolsNullable,            enable_overhang_speed))
+    ((ConfigOptionBoolsNullable,            allow_overhang_speedup))
+    ((ConfigOptionFloatsOrPercentsNullable, overhang_0_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_1_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_2_4_speed))
     ((ConfigOptionFloatsOrPercentsNullable, overhang_3_4_speed))
@@ -1625,6 +1747,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     //SoftFever
     ((ConfigOptionFloatOrPercent,       min_width_top_surface))
     ((ConfigOptionBool,                 only_one_wall_first_layer))
+    ((ConfigOptionBool,                 only_one_wall_bottom))
     ((ConfigOptionFloat,                print_flow_ratio))
     ((ConfigOptionFloatOrPercent,       seam_gap))
     ((ConfigOptionBool,                 role_based_wipe_speed))
@@ -1640,8 +1763,6 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                 filter_out_gap_fill))
     ((ConfigOptionFloatsOrPercentsNullable, small_perimeter_speed))
     ((ConfigOptionFloatsNullable,           small_perimeter_threshold))
-    ((ConfigOptionFloatsOrPercentsNullable, small_support_perimeter_speed))
-    ((ConfigOptionFloatsNullable,           small_support_perimeter_threshold))
     ((ConfigOptionFloatsNullable,       top_solid_infill_flow_ratio))
     ((ConfigOptionFloat,                bottom_solid_infill_flow_ratio))
     ((ConfigOptionFloatOrPercent,       infill_anchor))
@@ -1662,6 +1783,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<CounterboreHoleBridgingOption>, counterbore_hole_bridging))
     ((ConfigOptionEnum<WallSequence>,  wall_sequence))
     ((ConfigOptionBool,                is_infill_first))
+    ((ConfigOptionBool,                first_layer_infill_first))
     ((ConfigOptionBool,                small_area_infill_flow_compensation))
     ((ConfigOptionEnum<WallDirection>,  wall_direction))
 
@@ -1799,6 +1921,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloats,              filament_cost))
     ((ConfigOptionStrings,             default_filament_colour))
     ((ConfigOptionInts,                temperature_vitrification))  //BBS
+    ((ConfigOptionInts,                fins_extrude_safe_temp))  // per-filament safe temp for hotend fin extrusion (H3C), exposed to G-code
     ((ConfigOptionFloats,              filament_max_volumetric_speed))
     ((ConfigOptionFloats,              filament_max_external_volumetric_speed))
     ((ConfigOptionInts,                required_nozzle_HRC))
@@ -1806,6 +1929,8 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionInts,                filament_map))
     ((ConfigOptionInts,                filament_volume_map))
     ((ConfigOptionInts,                filament_nozzle_map))
+    // Multi nozzle diameter mode (H3C): per-filament chosen nozzle diameter ("" = not chosen).
+    ((ConfigOptionStrings,             filament_diameter_map))
     ((ConfigOptionInts,                filament_map_2)) //used for multi nozzle, map filament to the index identified by extruder+nozzle_volume_type
     //((ConfigOptionInts,                filament_extruder_id))
     ((ConfigOptionStrings,             filament_extruder_variant))
@@ -1866,6 +1991,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionString,              machine_start_gcode))
     ((ConfigOptionStrings,             filament_start_gcode))
     ((ConfigOptionBool,                single_extruder_multi_material))
+    ((ConfigOptionString,              lane_feeds))
     ((ConfigOptionBool,                manual_filament_change))
     // IDEX/IQEX (independent X extruder) — parallel printing support for IDEX/IQEX printers
     ((ConfigOptionBool,                is_imex))
@@ -1972,7 +2098,11 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,               machine_hotend_change_time))
     ((ConfigOptionFloat,               machine_prepare_compensation_time))
     ((ConfigOptionBool,                enable_pre_heating))
+    // Single extruder with a hotend rack (H3C): each rack hotend behaves as its own extruder.
+    ((ConfigOptionBool,                handle_hotend_as_extruder))
     ((ConfigOptionFloatsNullable,      hotend_cooling_rate))
+    // Orca: cooling rate once the hotend is parked on the rack (H3C). Nil => same as hotend_cooling_rate.
+    ((ConfigOptionFloatsNullable,      hotend_cooling_rate_on_rack))
     ((ConfigOptionFloatsNullable,      hotend_heating_rate))
     ((ConfigOptionFloats,              filament_change_length_nc))
     ((ConfigOptionFloatsNullable,      filament_ramming_travel_time))
@@ -1980,9 +2110,17 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloatsNullable,      filament_ramming_volumetric_speed))
     ((ConfigOptionFloatsNullable,      filament_ramming_travel_time_nc))
     ((ConfigOptionIntsNullable,        filament_pre_cooling_temperature_nc))
+    ((ConfigOptionBools,               filament_idle_travel_cooling_enabled))
+    ((ConfigOptionStrings,             filament_prime_tower_speed_factor_curve))
     ((ConfigOptionFloatsNullable,      filament_ramming_volumetric_speed_nc))
     ((ConfigOptionFloatsNullable,      filament_retract_length_nc))
     ((ConfigOptionIntsNullable,        extruder_max_nozzle_count))
+    // Per-slot rack model (H3C): nozzles per extruder, then flat per-installed-nozzle lists of volume
+    // type, diameter and physical slot index. Empty or inconsistent lists mean "not provided".
+    ((ConfigOptionInts,                extruder_nozzle_count))
+    ((ConfigOptionEnumsGeneric,        extruder_nozzle_volume_type))
+    ((ConfigOptionFloats,              extruder_nozzle_diameter))
+    ((ConfigOptionInts,                extruder_nozzle_slot))
     // Printer flag: whether the printer offers the fast-purge mode selector.
     // Default false; no shipping profile sets it, so the fast-purge UI stays hidden.
     ((ConfigOptionBool,                support_fast_purge_mode))
@@ -2157,6 +2295,23 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionPercent,            prime_tower_infill_gap))
     ((ConfigOptionBool,               prime_tower_skip_points))
     ((ConfigOptionBool,               prime_tower_flat_ironing))
+    // Prime tower options from Bambu Studio's multi-nozzle tower (H3C profiles set them).
+    ((ConfigOptionFloat,              prime_tower_acceleration))
+    ((ConfigOptionFloat,              prime_tower_feedrate_factor))
+    ((ConfigOptionFloat,              prime_tower_ironing_speed))
+    ((ConfigOptionBool,               prime_tower_line_ironing))
+    ((ConfigOptionFloat,              prime_tower_line_width))
+    ((ConfigOptionFloat,              prime_tower_ramming_line_width))
+    ((ConfigOptionBool,               prime_tower_side_scrape))
+    ((ConfigOptionFloat,              prime_tower_side_scrape_along_length))
+    ((ConfigOptionEnum<SideScrapeFace>, prime_tower_side_scrape_face))
+    ((ConfigOptionFloat,              prime_tower_side_scrape_height))
+    ((ConfigOptionFloat,              prime_tower_side_scrape_length))
+    ((ConfigOptionFloat,              prime_tower_side_scrape_point_spacing))
+    ((ConfigOptionFloat,              prime_tower_side_scrape_speed))
+    ((ConfigOptionFloat,              prime_tower_side_scrape_wall_gap))
+    ((ConfigOptionFloat,              prime_tower_tail_slowdown_volume))
+    ((ConfigOptionPercent,            prime_tower_tail_speed_factor))
     ((ConfigOptionBool,               enable_tower_interface_features))
     ((ConfigOptionBool,               enable_tower_interface_cooldown_during_tower))
     ((ConfigOptionFloat,              wipe_tower_bridging))
@@ -2241,6 +2396,10 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE0(
 
 // Validate the FullPrintConfig. Returns an empty string on success, otherwise an error message is returned.
 std::map<std::string, std::string> validate(const FullPrintConfig &config, bool under_cli = false);
+
+// ORCA: every numeric option in `config` whose value is outside the range its definition declares,
+// as opt_key -> message.
+std::map<std::string, std::string> validate_option_ranges(const ConfigBase &config);
 
 PRINT_CONFIG_CLASS_DEFINE(
     SLAPrintConfig,
@@ -2622,10 +2781,10 @@ std::vector<BedExcludeRegion> get_bed_excluded_regions(const PrintConfig &cfg, s
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const DynamicPrintConfig &cfg);
 std::vector<std::vector<BedExcludeRegion>> get_bed_excluded_regions_by_extruder(const PrintConfig &cfg);
 // Resolve the nozzle whose exclusion regions apply to a filament. Filament
-// and return ids are 0-based. Returns -1 while Bambu automatic grouping has
-// no concrete assignment.
+// and return ids are 0-based. Returns -1 while the slicer's automatic grouping
+// has no concrete assignment.
 int bed_exclusion_extruder_for_filament(size_t filament_id, const std::vector<int> &configured_map,
-                                        FilamentMapMode map_mode, bool is_bambu, bool automatic_map_resolved,
+                                        FilamentMapMode map_mode, bool filament_map_assigns_tools, bool automatic_map_resolved,
                                         size_t extruder_count);
 bool is_bed_exclusion_volume_syntax(const std::string &value);
 // Allow legacy compound bed exclusion paths with repeated vertices and
@@ -2818,8 +2977,36 @@ static bool has_zero_flush_volume_for_used_filaments(const std::vector<T> &fv_ma
 }
 
 size_t get_extruder_index(const GCodeConfig& config, unsigned int filament_id);
+// Whether a filament whose filament_printable value is printable may print on an extruder (0-based). The value
+// has one bit per extruder, and one with no bit past the second, such as the default 3, leaves every extruder past
+// the second printable.
+bool filament_printable_on_extruder(int printable, int extruder_id);
 
-double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool is_bbl_printer);
+// The extruder (1-based) filament_map gives a filament (1-based, with an entry in filament_map), where in the automatic
+// modes a filament on an extruder its filament_printable bars starts on one it allows, of the same nozzle diameter if
+// there is one.
+int starting_extruder_for_filament(const PrintConfig& config, int filament_id);
+// filament_map with starting_extruder_for_filament() for each filament.
+std::vector<int> starting_filament_map(const PrintConfig& config);
+
+// The nozzle diameter of the extruder starting_filament_map() gives a filament (1-based) when assigns_tools
+// (Print::filament_map_assigns_tools()) is set, and of extruder n for filament n otherwise.
+double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, bool assigns_tools);
+
+// Height-range modifier: layer Z inside [min, max), matching slice_volume band selection.
+inline bool layer_z_in_height_range(double z, const std::pair<coordf_t, coordf_t> &layer_height_range)
+{
+    return z >= layer_height_range.first - EPSILON && z < layer_height_range.second - EPSILON;
+}
+
+// Height-range modifier: true when DynamicPrintConfig enables per-band spiral vase.
+inline bool dynamic_config_range_spiral_mode(const DynamicPrintConfig *cfg)
+{
+    if (cfg == nullptr)
+        return false;
+    const ConfigOptionBool *opt = cfg->option<ConfigOptionBool>("range_spiral_mode");
+    return opt != nullptr && opt->value;
+}
 
 // physical_extruder_map has one entry per LOGICAL extruder -- the index space of
 // nozzle_diameter -- with each value a physical extruder index. It is NOT derivable from
@@ -2835,6 +3022,23 @@ double nozzle_diameter_for_filament(const PrintConfig& config, int filament_id, 
 // A profile has authored a map only when its length matches nozzle_count; otherwise the identity
 // is returned, the default upstream's printer sync starts from before it applies an authored map.
 ConfigOptionInts effective_physical_extruder_map(const ConfigOptionInts* explicit_pem, int nozzle_count);
+
+// One entry of lane_feeds, with the toolhead the lane feeds and the position on it, both 1-based, and position 0 for an
+// entry that names none.
+struct LaneFeed
+{
+    int toolhead = 0;
+    int position = 0;
+};
+// The lanes of a lane_feeds text, each entry a toolhead as in "1,1,2,3,4" or a toolhead and a position on it as in
+// "1:3", given the position count of each toolhead; empty when the text is blank, has more than MAXIMUM_EXTRUDER_NUMBER
+// entries, or an entry names no toolhead of the printer, no position of the toolhead, or a position on a toolhead that
+// holds one nozzle.
+std::vector<LaneFeed> parse_lane_feed_list(const std::string &text, const std::vector<int> &positions_of_toolhead);
+// The toolhead (1-based) of each lane of a list of plain entries, so "1,1,2,3,4" is {1,1,2,3,4}; empty when the text
+// is blank, has more than MAXIMUM_EXTRUDER_NUMBER entries, an entry is not an integer in 1..toolhead_count, or an entry
+// names a position.
+std::vector<int> parse_lane_feeds(const std::string &text, int toolhead_count);
 
 } // namespace Slic3r
 

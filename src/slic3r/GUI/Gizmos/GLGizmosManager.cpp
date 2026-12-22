@@ -217,9 +217,7 @@ GLGizmosManager::EType GLGizmosManager::get_gizmo_from_mouse(const Vec2d &mouse_
     //float space_width = GLGizmosManager::Default_Icons_Size * wxGetApp().toolbar_icon_scale();;
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        const float cnv_w = (float)m_parent.get_canvas_size().get_width();
-
-        top_x = 0.5f * cnv_w + 0.5f * (m_parent.get_assembly_paint_toolbar_width());
+        top_x = m_parent.get_assemble_view_gizmos_left() + border; // the icons start after the border, as in do_render_overlay()
     } else {
         top_x = m_parent.get_main_toolbar_offset();
         top_x += m_parent.get_main_toolbar_width() + m_parent.get_separator_toolbar_width(true) + border;
@@ -469,7 +467,11 @@ bool GLGizmosManager::init_icon_textures()
              { IC_CANVAS_SECTION, "canvas_section" }, { IC_CANVAS_SECTION_HOVER, "canvas_section_hover" },
              { IC_CANVAS_SECTION_DARK, "canvas_section_dark" }, { IC_CANVAS_SECTION_DARK_HOVER, "canvas_section_dark_hover" },
              { IC_CANVAS_SECTION_ACTIVE, "canvas_section_active" }, { IC_CANVAS_SECTION_ACTIVE_HOVER, "canvas_section_active_hover" },
-             { IC_CANVAS_SECTION_ACTIVE_DARK, "canvas_section_active_dark" }, { IC_CANVAS_SECTION_ACTIVE_DARK_HOVER, "canvas_section_active_dark_hover" } }) {
+             { IC_CANVAS_SECTION_ACTIVE_DARK, "canvas_section_active_dark" }, { IC_CANVAS_SECTION_ACTIVE_DARK_HOVER, "canvas_section_active_dark_hover" },
+             { IC_CANVAS_ONE_LAYER, "canvas_one_layer" }, { IC_CANVAS_ONE_LAYER_HOVER, "canvas_one_layer_hover" },
+             { IC_CANVAS_ONE_LAYER_DARK, "canvas_one_layer_dark" }, { IC_CANVAS_ONE_LAYER_DARK_HOVER, "canvas_one_layer_dark_hover" },
+             { IC_CANVAS_ONE_LAYER_ACTIVE, "canvas_one_layer_active" }, { IC_CANVAS_ONE_LAYER_ACTIVE_HOVER, "canvas_one_layer_active_hover" },
+             { IC_CANVAS_ONE_LAYER_ACTIVE_DARK, "canvas_one_layer_active_dark" }, { IC_CANVAS_ONE_LAYER_ACTIVE_DARK_HOVER, "canvas_one_layer_active_dark_hover" } }) {
         if (!IMTexture::load_from_svg_file(Slic3r::resources_dir() + "/images/" + name + ".svg", 72, 72, texture_id))
             return false;
         icon_list.insert(std::make_pair((int) icon, texture_id));
@@ -1487,7 +1489,8 @@ void GLGizmosManager::do_render_overlay(bool draw_icons) const
 
     float top_x;
     if (m_parent.get_canvas_type() == GLCanvas3D::CanvasAssembleView) {
-        top_x = m_parent.get_assembly_paint_toolbar_width() * inv_cnv_w;
+        // from pixels to {-1, 1}
+        top_x = 2.0f * m_parent.get_assemble_view_gizmos_left() * inv_cnv_w - 1.0f;
     }
     else {
         //BBS: GUI refactor: GLToolbar&&Gizmo adjust

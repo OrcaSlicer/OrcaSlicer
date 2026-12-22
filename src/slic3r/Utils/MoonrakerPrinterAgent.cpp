@@ -6,6 +6,7 @@
 #include "IPrinterAgent.hpp"
 #include "NetworkAgentFactory.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/AppConfig.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Format/bbs_3mf.hpp"
 #include "libslic3r/Preset.hpp"
@@ -15,6 +16,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "../GUI/DeviceCore/DevStorage.h"
@@ -65,6 +67,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cctype>
+#include <iomanip>
 #include <ios>
 #include <functional>
 #include <exception>
@@ -345,6 +348,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         status_cache = nlohmann::json::object();
     }
     has_storage.store(false);
+    reports_filament_level.store(false);
     ws_last_emit_ms.store(0);
     ws_last_dispatch_ms.store(0);
     last_print_state.clear();
@@ -434,6 +438,21 @@ int MoonrakerPrinterAgent::set_user_selected_machine(std::string dev_id)
     return BAMBU_NETWORK_SUCCESS;
 }
 
+std::string MoonrakerPrinterAgent::get_printer_web_url(const std::string& dev_id) const
+{
+    std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+    if (device_info.dev_id.empty() || dev_id != device_info.dev_id || device_info.dev_ip.empty())
+        return {};
+
+    // IPv6 literals need brackets; a host that already has them is left alone.
+    std::string host = device_info.dev_ip;
+    if (host.front() != '[' && host.find(':') != std::string::npos)
+        host = "[" + host + "]";
+
+    return (device_info.use_ssl ? "https://" : "http://") + host +
+           (device_info.port.empty() ? "" : ":" + device_info.port);
+}
+
 int MoonrakerPrinterAgent::start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn)
 {
     (void) params;
@@ -471,7 +490,9 @@ int MoonrakerPrinterAgent::start_send_gcode_to_sdcard(PrintParams      params,
     }
 
     // Upload only, don't start print
-    if (!upload_gcode(file.path(), file.upload_name(params.project_name), device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
+    if (!upload_gcode(file.path(), file.upload_name(params.project_name), directory,
+                      device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_SG_UPLOAD_FTP_FAILED;
     }
 
@@ -509,11 +530,12 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
     }
 
     const std::string upload_filename = file.upload_name(params.project_name);
+    const std::string directory = supports_upload_directories() ? params.ftp_folder : std::string{};
 
     // Upload file
     if (update_fn)
         update_fn(PrintingStageUpload, 0, _u8L("Uploading G-code..."));
-    if (!upload_gcode(file.path(), upload_filename, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
+    if (!upload_gcode(file.path(), upload_filename, directory, device_info.base_url, device_info.api_key, update_fn, cancel_fn)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_UPLOAD_FTP_FAILED;
     }
 
@@ -524,7 +546,8 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
     if (update_fn)
         update_fn(PrintingStageSending, 0, _u8L("Starting print..."));
-    if (!print_uploaded_file(params, upload_filename)) {
+    const std::string remote_path = directory.empty() ? upload_filename : directory + '/' + upload_filename;
+    if (!print_uploaded_file(params, remote_path)) {
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
 
@@ -535,8 +558,10 @@ int MoonrakerPrinterAgent::start_local_print(PrintParams params, OnUpdateStatusF
 
 bool MoonrakerPrinterAgent::print_uploaded_file(const PrintParams& /*params*/, const std::string& filename)
 {
-    // Start print via gcode script (simpler than JSON-RPC); quoted so spaces and apostrophes stay part of the name
-    return send_gcode_sync(device_info.dev_id, "SDCARD_PRINT_FILE FILENAME=\"" + filename + "\"");
+    // Let Moonraker handle print startup, including printer-specific preparation.
+    std::string response;
+    return send_jsonrpc_command(device_info.base_url, device_info.api_key,
+                                nlohmann::json{{"filename", filename}}, response);
 }
 
 bool MoonrakerPrinterAgent::accepts_3mf() const
@@ -612,7 +637,8 @@ int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays)
+void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                                              const AmsTrayData* external_spool, DevAmsType ams_type)
 {
 
     // Look up MachineObject via DeviceManager
@@ -632,13 +658,46 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Calculate ams_exist_bits and tray_exist_bits
     unsigned long ams_exist_bits = 0;
     unsigned long tray_exist_bits = 0;
+    bool          has_level       = false;
+
+    // The filament fields of a tray, or of the external spool, that holds a spool
+    const auto add_loaded_tray = [](nlohmann::json& tray_json, const AmsTrayData& tray) {
+        tray_json["tray_info_idx"] = tray.tray_info_idx;
+        tray_json["tray_type"] = tray.tray_type;
+        tray_json["tray_color"] = normalize_color_value(tray.tray_color);
+        // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
+        const bool     multi = tray.tray_colors.size() > 1;
+        nlohmann::json cols  = nlohmann::json::array();
+        if (multi) {
+            for (const std::string& color : tray.tray_colors)
+                cols.push_back(normalize_color_value(color));
+        } else {
+            cols.push_back(tray_json["tray_color"]);
+        }
+        tray_json["cols"]  = cols;
+        tray_json["ctype"] = multi && tray.colors_gradient ? 0 : 1;
+
+        // Add temperature data if provided
+        if (tray.bed_temp > 0) {
+            tray_json["bed_temp"] = std::to_string(tray.bed_temp);
+        }
+        if (tray.nozzle_temp > 0) {
+            tray_json["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
+        }
+    };
 
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
         ams_exist_bits |= (1 << ams_id);
 
         nlohmann::json ams_unit = nlohmann::json::object();
         ams_unit["id"] = std::to_string(ams_id);
-        ams_unit["info"] = "0002";  // treat as AMS_LITE 
+        std::ostringstream info; // hex, low nibble: AMS model, extruder 0
+        info << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ams_type);
+        ams_unit["info"] = info.str();
+        // An AMS draws its humidity level, which otherwise defaults to the driest one with no reading behind it
+        if (ams_type == DevAmsType::AMS) {
+            ams_unit["humidity"] = "-1";
+        }
         if (const std::string name = ams_unit_name(ams_id); !name.empty()) {
             ams_unit["display_name"] = name;
         }
@@ -664,34 +723,21 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
             if (tray && tray->has_filament) {
                 tray_exist_bits |= (1 << slot_index);
 
-                tray_json["tray_info_idx"] = tray->tray_info_idx;
-                tray_json["tray_type"] = tray->tray_type;
-                tray_json["tray_color"] = normalize_color_value(tray->tray_color);
-                // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
-                const bool     multi = tray->tray_colors.size() > 1;
-                nlohmann::json cols  = nlohmann::json::array();
-                if (multi) {
-                    for (const std::string& color : tray->tray_colors)
-                        cols.push_back(normalize_color_value(color));
-                } else {
-                    cols.push_back(tray_json["tray_color"]);
-                }
-                tray_json["cols"]  = cols;
-                tray_json["ctype"] = multi && tray->colors_gradient ? 0 : 1;
-
-                // Add temperature data if provided
-                if (tray->bed_temp > 0) {
-                    tray_json["bed_temp"] = std::to_string(tray->bed_temp);
-                }
-                if (tray->nozzle_temp > 0) {
-                    tray_json["nozzle_temp_max"] = std::to_string(tray->nozzle_temp);
-                }
+                add_loaded_tray(tray_json, *tray);
                 // A spool that resolved to no preset (the printer cannot name it, or no preset
                 // of its type is installed) gives the project no filament, so the sync keeps
                 // the project filament in that position as it does for an empty slot. The
                 // tray still exists, so the mapping dialog shows it in its colour.
                 if (tray->tray_info_idx.empty()) {
                     tray_json["tray_slot_placeholder"] = "1";
+                }
+
+                // Leaving the key out makes the parser store -1, which the AMS views
+                // read as "level unknown". Writing 0 would claim an empty spool.
+                if (tray->remain >= 0 && tray->remain <= 100) {
+                    tray_json["remain"] = tray->remain;
+                    tray_json["remain_measured"] = true;
+                    has_level = true;
                 }
             } else {
                 tray_json["tray_info_idx"] = "";
@@ -716,6 +762,11 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     ams_json["ams_exist_bits"] = ams_exist_ss.str();
     ams_json["tray_exist_bits"] = tray_exist_ss.str();
 
+    // Gates every remaining-filament display in the AMS views. Only claim the printer
+    // measures a level when at least one slot sent above reported one.
+    ams_json["calibrate_remain_flag"] = has_level;
+    reports_filament_level.store(has_level);
+
     // Wrap in the expected structure for ParseV1_0
     nlohmann::json print_json = nlohmann::json::object();
     print_json["ams"] = ams_json;
@@ -723,6 +774,16 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Call the parser to populate DevFilaSystem
     DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << trays.size() << " trays";
+
+    // MachineObject always holds the main external spool, so it is replaced rather than added.
+    // An empty one keeps no filament, which the mapping dialog shows as an unknown spool.
+    if (external_spool && !obj->vt_slot.empty()) {
+        nlohmann::json vt_json = nlohmann::json::object();
+        vt_json["id"] = std::to_string(VIRTUAL_TRAY_MAIN_ID);
+        if (external_spool->has_filament)
+            add_loaded_tray(vt_json, *external_spool);
+        obj->vt_slot[0] = obj->parse_vt_tray(vt_json);
+    }
 
     // Set printer_type so update_sync_status() can match it against the preset's printer type.
     // Without this, the comparison fails and all sync badges are cleared.
@@ -738,7 +799,11 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     obj->last_push_time = std::chrono::system_clock::now();
 
     // SelectMachineDialog blocks printing with "No SD card" unless the storage state is normal.
-    obj->GetStorage()->set_sdcard_state(has_storage.load() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    obj->GetStorage()->set_sdcard_state(has_storage.load() || !queries_free_space() ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
+    // Every Moonraker-family agent uploads into the printer's own storage, so the send
+    // dialog's is_support_send_to_sdcard gate is always satisfied here.
+    obj->is_support_send_to_sdcard = true;
 
     // Populate module_vers so is_info_ready() passes the version check.
     // Moonraker printers don't have BBL-style version info, but we need a non-empty map.
@@ -778,6 +843,10 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
         break;
     case MoonrakerFilamentSource::None:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+        // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
+        // and module_vers are set for a printer with no filament system; otherwise a printer
+        // without a status stream times out in the send dialogs.
+        build_ams_payload(0, 0, {});
         return false;
     }
 
@@ -1326,19 +1395,43 @@ bool MoonrakerPrinterAgent::init_device_info(const std::string& dev_id, const st
         return false;
     }
 
-    auto&       preset      = preset_bundle->printers.get_edited_preset();
-    const auto& printer_cfg = preset.config;
-
     device_info.dev_ip     = dev_ip;
+    device_info.port       = port;
     device_info.api_key    = password;
-    device_info.model_name = printer_cfg.opt_string("printer_model");
-    device_info.model_id   = preset.get_printer_type(preset_bundle);
     device_info.base_url   = normalize_base_url(use_ssl, dev_ip, port);
+    device_info.use_ssl    = use_ssl;
     device_info.dev_id     = dev_id;
     device_info.version    = "";
     device_info.dev_name   = device_info.dev_id;
 
+    init_device_model(dev_id, GUI::wxGetApp().app_config, *preset_bundle);
     return true;
+}
+
+void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle)
+{
+    auto& preset = preset_bundle.printers.get_edited_preset();
+    device_info.model_name = preset.config.opt_string("printer_model");
+    device_info.model_id = preset.get_printer_type(&preset_bundle);
+
+    // A saved connection must not inherit an unrelated edited preset's identity.
+    if (!app_config)
+        return;
+    const auto& machines = app_config->get_local_machines();
+    const auto saved = machines.find(dev_id);
+    if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
+        return;
+
+    const auto& printer_type = saved->second.printer_type;
+    device_info.model_id = printer_type;
+    device_info.model_name = printer_type;
+    for (const auto& vendor : preset_bundle.vendors)
+        for (const auto& model : vendor.second.models)
+            if (!printer_type.empty() && (model.model_id == printer_type || model.name == printer_type)) {
+                device_info.model_name = model.name;
+                if (!model.model_id.empty()) device_info.model_id = model.model_id;
+                return;
+            }
 }
 
 bool MoonrakerPrinterAgent::get_json(const std::string&           url,
@@ -2119,6 +2212,10 @@ void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id)
 
 bool MoonrakerPrinterAgent::refresh_storage(const std::string& base_url, const std::string& api_key)
 {
+    // Printers that upload without answering the files API would log a 404 on every check
+    if (!queries_free_space())
+        return false;
+
     bool        has_free = false;
     std::string error;
     // Storage that could not be checked counts as unavailable
@@ -2190,14 +2287,18 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     payload["print"]["print_error"]         = 0;
 
     // Map homed axes to bit field: X=bit0, Y=bit1, Z=bit2
-    // WARNING: Apart from the storage state below, this clears the support flags (bit 3+)
+    // WARNING: Apart from the storage state and the filament level below, this clears the support flags (bit 3+)
     // Bit 3 = 220V voltage, bit 4 = auto recovery, etc.
     // This is acceptable for Moonraker (no AMS, different feature set)
     // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
     // so both must report it or the send dialog blocks.
-    const bool storage = has_storage.load();
+    // A printer that cannot answer the free-space query is assumed to have usable storage.
+    const bool storage = has_storage.load() || !queries_free_space();
     payload["print"]["sdcard"] = storage;
     int home_flag = (storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD) << 8;
+    // Every push also sets the filament level display from bit 7, so it has to stay on here.
+    if (reports_filament_level.load())
+        home_flag |= 1 << 7;
     if (status_cache.contains("toolhead") && status_cache["toolhead"].contains("homed_axes")) {
         std::string homed = status_cache["toolhead"]["homed_axes"].get<std::string>();
         if (homed.find('X') != std::string::npos)
@@ -2347,6 +2448,7 @@ void MoonrakerPrinterAgent::dispatch_message(const std::string& dev_id, const st
 
 bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
                                          const std::string& filename,
+                                         const std::string& directory,
                                          const std::string& base_url,
                                          const std::string& api_key,
                                          OnUpdateStatusFn   update_fn,
@@ -2368,6 +2470,11 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
         return false;
     }
 
+    if (!valid_upload_directory(directory)) {
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Invalid upload directory";
+        return false;
+    }
+
     // Sanitize filename to prevent path traversal attacks
     std::string safe_filename = sanitize_filename(filename);
 
@@ -2379,14 +2486,24 @@ bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
     if (!api_key.empty()) {
         http.header("X-Api-Key", api_key);
     }
+    if (!directory.empty())
+        http.form_add("path", directory);
     http.form_add("root", "gcodes") // Upload to gcodes directory
         .form_add("print", "false") // Don't auto-start print
         .form_add_file("file", source_path.string(), safe_filename)
         .timeout_connect(5)
         .timeout_max(300) // 5 minutes for large files
         .on_complete([&](std::string body, unsigned status) {
-            (void) body;
             (void) status;
+            // Do not start a possibly older file in the requested directory if the server ignored it.
+            if (!directory.empty()) {
+                const auto response = nlohmann::json::parse(body, nullptr, false);
+                if (!response.contains("item") || !response["item"].contains("path") ||
+                    response["item"]["path"] != directory + '/' + safe_filename) {
+                    http_error = "Server did not confirm the requested upload path";
+                    result = false;
+                }
+            }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
             BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Upload error: " << err << " HTTP " << status;

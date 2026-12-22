@@ -6,6 +6,8 @@
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
+#include "libslic3r/BoundingBox.hpp"
+#include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "libslic3r/GCodeReader.hpp"
 #include "libslic3r/TriangleSelector.hpp"
@@ -24,10 +26,12 @@
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintBase.hpp"
 #include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/libslic3r.h"
 #include <initializer_list>
 #include <limits>
@@ -132,6 +136,43 @@ TEST_CASE("Spiral vase mode prints a model painted all over with a filament othe
     CHECK(tools_for_role(gcode, "infill") == std::set<int>{ 1 });
 }
 
+TEST_CASE("Filament shrinkage applies to a model painted all over with a filament other than its own", "[MultiFilament]")
+{
+    const bool all_over = GENERATE(true, false);
+    const std::string band_key = GENERATE("", "mmu_segmented_region_max_width");
+    CAPTURE(all_over, band_key);
+    auto config = multifilament_config(2, {
+        { "filament_shrink",         "100%,90%" },
+        { "enable_prime_tower",      0 },
+        { "xy_contour_compensation", 0. },
+        { "layer_change_gcode",      "G92 E0" },
+    });
+    if (!band_key.empty())
+        config.set_deserialize_strict(band_key, "1");
+    Print print;
+    Model model;
+    init_print({cube(20)}, print, model, config);
+    ModelVolume *volume = model.objects.front()->volumes.front();
+    TriangleSelector selector(volume->mesh());
+    const int facets = int(volume->mesh().its.indices.size());
+    for (int facet = 0; facet < (all_over ? facets : facets / 2); ++facet)
+        selector.set_facet(facet, EnforcerBlockerType::Extruder2);
+    REQUIRE(volume->mmu_segmentation_facets.set(selector));
+    print.apply(model, config);
+
+    std::vector<StringObjectException> warnings;
+    REQUIRE(print.validate(&warnings).string.empty());
+    const bool applied = all_over && band_key.empty();
+    const bool mismatch_warning = std::any_of(warnings.begin(), warnings.end(), [](const StringObjectException &w) {
+        return w.string.find("Filament shrinkage will not be used") != std::string::npos;
+    });
+    CHECK(mismatch_warning == !applied);
+    print.process();
+    const PrintObject &object = *print.objects().front();
+    const BoundingBox extents = get_extents(object.get_layer(int(object.layer_count() / 2))->lslices);
+    CHECK_THAT(unscale<double>(extents.size().x()), Catch::Matchers::WithinAbs(applied ? 20. * 100. / 90. : 20., 0.01));
+}
+
 // X where the nozzle sits while each tagged _WAIT_FOR_TEMP_ON_WIPE_TOWER M109 blocks:
 // the nearest preceding G1 carrying an X (the park travel emitted just before the wait).
 static std::vector<double> wait_park_xs(const std::string& gcode)
@@ -161,8 +202,8 @@ static std::vector<double> wait_park_xs(const std::string& gcode)
 // GCodeProcessor pass over it. MoveVertex::time is the duration of one move and gcode_id is the
 // line it came from (already rebased past the M73 insertions), so the running sum before the first
 // move of a line is the elapsed time at that line. The file carries its own config footer, so
-// process_file configures the processor -- including the shared s_IsBBLPrinter static that other
-// tests in this binary mutate -- from the settings the export itself used.
+// process_file configures the processor from the settings the export itself used; the G-code comes
+// from a non-Bambu print, so the processor reads it as one.
 static std::vector<double> elapsed_time_by_line(const std::string& gcode)
 {
     ScopedTemporaryFile temp_gcode(".gcode");
@@ -171,6 +212,7 @@ static std::vector<double> elapsed_time_by_line(const std::string& gcode)
         os << gcode;
     }
     GCodeProcessor processor;
+    processor.set_machine(Machine::from_bambu_flag(false));
     processor.process_file(temp_gcode.string());
 
     constexpr size_t    NORMAL  = size_t(PrintEstimatedStatistics::ETimeMode::Normal);
@@ -1844,7 +1886,7 @@ static std::set<std::string> pressure_advance_values(const std::string &gcode)
     std::istringstream stream(gcode);
     for (std::string line; std::getline(stream, line);)
         if (line.rfind(token, 0) == 0)
-            values.insert(line.substr(token.size(), line.find(';') - token.size()));
+            values.insert(line.substr(token.size(), line.find(" ;") - token.size()));
     return values;
 }
 
@@ -1981,7 +2023,7 @@ TEST_CASE("Hotend placeholders resolve to -1 on a BBL printer and to the extrude
     config.set_key_value("change_filament_gcode", new ConfigOptionString(
         "; hotend change filament [current_filament_id]: [current_hotend] [next_hotend]"));
     Print print;
-    print.is_BBL_printer() = is_bbl;
+    print.set_machine(Machine::from_bambu_flag(is_bbl));
     Model model;
     init_print({ cube(20) }, print, model, config);
     const std::string gcode = Slic3r::Test::gcode(print);
@@ -2024,7 +2066,7 @@ static std::vector<std::string> pressure_advance_sequence(const std::string &gco
         if (line.size() > 1 && line[0] == 'T' && std::isdigit((unsigned char) line[1]))
             current_tool = std::stoi(line.substr(1));
         else if (current_tool == tool && line.rfind(token, 0) == 0) {
-            std::string value = line.substr(token.size(), line.find(';') - token.size());
+            std::string value = line.substr(token.size(), line.find(" ;") - token.size());
             if (values.empty() || values.back() != value)
                 values.push_back(std::move(value));
         }
@@ -2698,6 +2740,361 @@ bool has_slot_tool_warning(const std::vector<StringObjectException> &warnings, c
 
 } // namespace
 
+TEST_CASE("Only Bambu's two-extruder printers regroup filaments per layer", "[MultiFilament]")
+{
+    // Two extruders with the per-layer map turned on, as a 3MF or the smart filament checkbox sets it.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    config.set_key_value("enable_filament_dynamic_map", new ConfigOptionBool(true));
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    const bool bambu = GENERATE(true, false);
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.set_machine(Machine::from_bambu_flag(bambu));
+
+    CHECK(print.is_dynamic_group_reorder() == bambu);
+}
+
+TEST_CASE("A printer agent's report reaches the topology on the next apply", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    config.set_deserialize_strict("extruder_ams_count", "4#1;");
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    CHECK(print.topology()->own_lanes(0) == 4);
+    CHECK_FALSE(print.takes_filament_mapping());
+
+    // One four-lane unit on the second tool, from a printer that takes a filament_mapping.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {1}, {}});
+    reported.takes_filament_mapping = true;
+    print.set_reported_capabilities(reported);
+    CHECK_FALSE(print.takes_filament_mapping());
+    print.apply(model, print.full_print_config());
+    CHECK(print.topology()->own_lanes(0) == 0);
+    CHECK(print.topology()->own_lanes(1) == 4);
+    CHECK(print.takes_filament_mapping());
+    CHECK(print.filament_map_assigns_tools());
+
+    // Without a report the printer is described from its settings again.
+    print.set_reported_capabilities(std::nullopt);
+    print.apply(model, print.full_print_config());
+    CHECK(print.topology()->own_lanes(0) == 4);
+    CHECK_FALSE(print.filament_map_assigns_tools());
+}
+
+TEST_CASE("A report that changes who assigns the tools slices the objects again", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    Print print;
+    Model model;
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.process();
+    REQUIRE(print.objects().front()->is_step_done(posPerimeters));
+
+    // New units on a printer that takes no map change only the grouping.
+    ReportedCapabilities reported;
+    reported.material_units.push_back({4, {1}, {}});
+    print.set_reported_capabilities(reported);
+    print.apply(model, print.full_print_config());
+    CHECK(print.objects().front()->is_step_done(posPerimeters));
+
+    // Taking a map changes which nozzle prints each filament.
+    reported.takes_filament_mapping = true;
+    print.set_reported_capabilities(reported);
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+}
+
+TEST_CASE("A printer change that changes who assigns the tools slices the objects again", "[MultiFilament]")
+{
+    // The same two tools with and without Bambu's identity, so no setting differs.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.process();
+    REQUIRE(print.filament_map_assigns_tools());
+
+    print.apply(model, print.full_print_config());
+    CHECK(print.objects().front()->is_step_done(posPerimeters));
+
+    print.set_machine(Machine::from_bambu_flag(false));
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.filament_map_assigns_tools());
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+
+    print.process();
+    print.set_machine(Machine::from_bambu_flag(true));
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.objects().front()->is_step_done(posPerimeters));
+}
+
+TEST_CASE("An apply keeps a loaded G-code file when no object was sliced", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    // The first apply() of the print's own config changes some of its options, which invalidates the export.
+    print.apply(model, print.full_print_config());
+    print.set_gcode_file_ready();
+    REQUIRE(print.filament_map_assigns_tools());
+
+    print.apply(model, print.full_print_config());
+    CHECK(print.is_step_done(psGCodeExport));
+}
+
+TEST_CASE("The objects' positions lift the diameter limit only when that leaves a tool", "[MultiFilament]")
+{
+    // The filament starts on the 0.4 tool; the second tool has a 0.6 nozzle.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/1);
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.6");
+    config.set_deserialize_strict("filament_map", "1");
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    REQUIRE(print.filament_map_assigns_tools());
+
+    // The tools the objects' positions bar the filament from, and whether it may go to the 0.6 tool.
+    const auto [first_tool_barred, second_tool_barred, may_use_second] = GENERATE(table<bool, bool, bool>({
+        {false, false, false}, {true, false, true}, {true, true, false}}));
+    std::vector<std::set<int>> geometric(2);
+    if (first_tool_barred)
+        geometric[0].insert(0);
+    if (second_tool_barred)
+        geometric[1].insert(0);
+    print.set_geometric_unprintable_filaments(geometric);
+    CHECK(print.get_physical_unprintable_filaments({0})[1].count(0) == (may_use_second ? 0u : 1u));
+}
+
+namespace {
+// Slices a one-tool print once, so a later apply shows which steps a change takes back.
+void process_settled(Print &print, Model &model, const DynamicPrintConfig &config)
+{
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    print.apply(model, print.full_print_config());
+    print.process();
+}
+} // namespace
+
+TEST_CASE("A change of the rack's keys slices the grouping again", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/2);
+    config.set_deserialize_strict("handle_hotend_as_extruder", "1");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "9");
+    Print print;
+    Model model;
+    process_settled(print, model, config);
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    // The same config changes nothing.
+    print.apply(model, print.full_print_config());
+    CHECK(print.is_step_done(psWipeTower));
+
+    DynamicPrintConfig two_nozzles = print.full_print_config();
+    two_nozzles.set_deserialize_strict("extruder_nozzle_count", "2");
+    two_nozzles.set_deserialize_strict("extruder_nozzle_volume_type", "Standard,High Flow");
+    two_nozzles.set_deserialize_strict("extruder_nozzle_diameter", "0.4,0.6");
+    two_nozzles.set_deserialize_strict("extruder_nozzle_slot", "0,3");
+    print.apply(model, two_nozzles);
+    std::vector<int> installed;
+    for (const MachineTopology::Nozzle &nozzle : print.topology()->nozzles)
+        if (nozzle.installed)
+            installed.push_back(nozzle.addr_id);
+    CHECK(installed == std::vector<int>{0, 3});
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("A change of lane_feeds changes the topology and slices the grouping again", "[MultiFilament]")
+{
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/2);
+    config.set_deserialize_strict("lane_feeds", "1,2");
+    Print print;
+    Model model;
+    process_settled(print, model, config);
+    REQUIRE(print.is_step_done(psWipeTower));
+    CHECK(print.topology()->own_lanes(0) == 1);
+    const MachineTopology earlier = *print.topology();
+
+    // The same config changes nothing.
+    print.apply(model, print.full_print_config());
+    CHECK(*print.topology() == earlier);
+    CHECK(print.is_step_done(psWipeTower));
+
+    DynamicPrintConfig changed = print.full_print_config();
+    changed.set_deserialize_strict("lane_feeds", "1,1");
+    print.apply(model, changed);
+    CHECK(print.topology()->own_lanes(0) == 2);
+    CHECK(print.topology()->own_lanes(1) == 0);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+    CHECK(print.objects().front()->is_step_done(posSlice));
+}
+
+TEST_CASE("Print::validate stops on a lane_feeds the topology cannot read", "[MultiFilament]")
+{
+    // Validates a printer of the given tool count whose extruder_max_nozzle_count is max_nozzles.
+    const auto validate_error = [](size_t tools, bool semm, const char *max_nozzles, const char *lane_feeds, bool reports = false) {
+        DynamicPrintConfig config = slot_tool_warning_config(tools, /*filaments=*/tools, semm);
+        config.set_deserialize_strict("extruder_max_nozzle_count", max_nozzles);
+        config.set_deserialize_strict("lane_feeds", lane_feeds);
+        Print print;
+        Model model;
+        if (reports)
+            print.set_reported_capabilities(ReportedCapabilities{});
+        init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+        return print.validate();
+    };
+
+    SECTION("a malformed list on two tools is reported") {
+        const char *text = GENERATE("1,x", "1,3", "0,1", "1,,2");
+        CAPTURE(text);
+        const StringObjectException err = validate_error(2, false, "1,1", text);
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a position on a toolhead that holds one nozzle is reported") {
+        const char *text = GENERATE("1:2", "1:1,2:1", "1,2:1");
+        CAPTURE(text);
+        const StringObjectException err = validate_error(2, false, "1,1", text);
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a list the topology reads is not an error") {
+        const StringObjectException err = validate_error(2, false, "1,1", "1,2");
+        INFO(err.string);
+        CHECK(err.string.empty());
+    }
+
+    SECTION("a rack takes positions up to its nozzle count") {
+        CHECK(validate_error(1, false, "9", "1:1,1:9").string.empty());
+        const StringObjectException err = validate_error(1, false, "9", "1:10");
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a rack reports a malformed list under single extruder multi-material too") {
+        const StringObjectException err = validate_error(1, true, "9", "1:10");
+        CHECK_FALSE(err.string.empty());
+        CHECK(err.opt_key == "lane_feeds");
+    }
+
+    SECTION("a list that applies to no printer is not read") {
+        const auto [tools, semm, max_nozzles, text] = GENERATE(table<size_t, bool, const char *, const char *>({
+            {2, true, "1,1", "1,x"},      // single extruder multi-material
+            {2, true, "1,1", "1:1,2:x"},  // single extruder multi-material, with a position
+            {1, false, "1", "x"},         // one tool and no rack
+            {1, false, "1", "1:x"},       // one tool and no rack, with a position
+            {2, false, "1,1", "   "},     // blank
+        }));
+        CAPTURE(tools, semm, max_nozzles, text);
+        const StringObjectException err = validate_error(tools, semm, max_nozzles, text);
+        INFO(err.string);
+        CHECK(err.string.empty());
+    }
+
+    SECTION("validate reads a list when the topology does") {
+        // A list that parses, the same list with a bad entry, and whether the printer reads lane_feeds.
+        const auto [tools, semm, max_nozzles, good, bad, read] = GENERATE(table<size_t, bool, const char *, const char *, const char *, bool>({
+            {2, true, "1,6", "1,2", "1,3", true},
+            {1, false, "9", "1:1", "1:x", true},
+            {1, false, "9", "1,1", "1,x", true},
+            {2, true, "1,1", "1,2", "1,3", false},
+            {1, false, "1", "1", "x", false},
+        }));
+        CAPTURE(tools, semm, max_nozzles);
+        DynamicPrintConfig config = slot_tool_warning_config(tools, /*filaments=*/tools, semm);
+        config.set_deserialize_strict("extruder_max_nozzle_count", max_nozzles);
+        config.set_deserialize_strict("lane_feeds", good);
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+        CHECK(print.topology()->material_units.empty() == !read);
+        CHECK(validate_error(tools, semm, max_nozzles, bad).string.empty() == !read);
+    }
+
+    SECTION("a list is not read when the printer reports its units") {
+        const StringObjectException err = validate_error(2, false, "1,1", "1,x", /*reports=*/true);
+        INFO(err.string);
+        CHECK(err.string.empty());
+    }
+}
+
+TEST_CASE("A change of the profile's per-slot defaults or of ams_nozzle_idx slices the grouping again", "[MultiFilament]")
+{
+    const auto [key, before, after] = GENERATE(table<const char *, const char *, const char *>({
+        {"default_nozzle_volume_type", "Standard", "High Flow"},
+        {"ams_nozzle_idx", "0", "2"},
+    }));
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/2);
+    config.set_deserialize_strict(key, before);
+    Print print;
+    Model model;
+    process_settled(print, model, config);
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    config = print.full_print_config();
+    config.set_deserialize_strict(key, after);
+    print.apply(model, config);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("A printer that reports nozzles has them in its topology", "[MultiFilament]")
+{
+    Print print;
+    Model model;
+    process_settled(print, model, slot_tool_warning_config(/*tools=*/1, /*filaments=*/2));
+    REQUIRE(print.is_step_done(psWipeTower));
+
+    MachineTopology::Nozzle nozzle;
+    nozzle.diameter  = 0.6;
+    nozzle.flow_type = nvtHighFlow;
+    ReportedCapabilities reported;
+    reported.nozzles = {nozzle};
+    print.set_reported_capabilities(reported);
+    print.apply(model, print.full_print_config());
+    CHECK(print.topology()->nozzles == reported.nozzles);
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+
+    // A report that differs only in its nozzles is a change.
+    print.process();
+    REQUIRE(print.is_step_done(psWipeTower));
+    reported.nozzles[0].installed = false;
+    print.set_reported_capabilities(reported);
+    print.apply(model, print.full_print_config());
+    CHECK_FALSE(print.is_step_done(psWipeTower));
+}
+
+TEST_CASE("A tool whose own flow type has no counts is still compared on its own diameter", "[MultiFilament]")
+{
+    // Synced counts hold only Standard nozzles, so the High Flow second tool lists none and keeps its 0.6 nozzle.
+    DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/2, /*filaments=*/1);
+    config.set_deserialize_strict("nozzle_diameter", "0.4,0.6");
+    config.set_deserialize_strict("extruder_max_nozzle_count", "1,6");
+    config.set_deserialize_strict("nozzle_volume_type", "Standard,High Flow");
+    config.set_deserialize_strict("extruder_nozzle_stats", ";Standard#4");
+    config.set_deserialize_strict("filament_map_mode", "Auto For Flush");
+    // The tool the filament starts on, and the other tool it is barred from by its diameter.
+    const auto [filament_map, barred_tool] = GENERATE(table<const char *, int>({{"2", 0}, {"1", 1}}));
+    config.set_deserialize_strict("filament_map", filament_map);
+    Print print;
+    Model model;
+    print.set_machine(Machine::from_bambu_flag(true));
+    init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config);
+    REQUIRE(print.filament_map_assigns_tools());
+
+    const std::vector<std::set<int>> unprintable = print.get_physical_unprintable_filaments({0});
+    CHECK(unprintable[size_t(barred_tool)].count(0) == 1);
+    CHECK(unprintable[size_t(1 - barred_tool)].count(0) == 0);
+}
+
 TEST_CASE("Print::validate warns when used filament slots exceed the configured tool count", "[MultiFilament]")
 {
     SECTION("an assigned slot past the tool count warns") {
@@ -2758,12 +3155,26 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         Print print;
         Model model;
         init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
-        print.is_BBL_printer() = true;
+        print.set_machine(Machine::from_bambu_flag(true));
 
         std::vector<StringObjectException> warnings;
         const StringObjectException err = print.validate(&warnings);
         CHECK(err.string.empty());
         CHECK_FALSE(has_slot_tool_warning(warnings, "3"));
+    }
+
+    SECTION("a single extruder with a nozzle rack does not warn") {
+        DynamicPrintConfig config = slot_tool_warning_config(/*tools=*/1, /*filaments=*/2);
+        config.set_deserialize_strict("extruder_max_nozzle_count", "6");
+        auto overrides = slot_tool_overrides({ 2 });
+        Print print;
+        Model model;
+        init_print(std::vector<TriangleMesh>{ cube(20) }, print, model, config, &overrides);
+
+        std::vector<StringObjectException> warnings;
+        const StringObjectException err = print.validate(&warnings);
+        CHECK(err.string.empty());
+        CHECK_FALSE(has_slot_tool_warning(warnings, "2"));
     }
 
     SECTION("a mixed slot is expanded to its physical components") {
@@ -2832,4 +3243,169 @@ TEST_CASE("Print::validate warns when used filament slots exceed the configured 
         CHECK(err.string.empty());
         CHECK(has_slot_tool_warning(warnings, "3"));
     }
+}
+
+// Peak volumetric flow in mm3/s of each tool's straight wall moves over 1 mm (needs gcode_comments).
+static std::map<int, double> max_wall_volumetric_flow(const std::string& gcode, const DynamicPrintConfig& config)
+{
+    const auto*           diameters = config.option<ConfigOptionFloats>("filament_diameter");
+    REQUIRE(diameters != nullptr);
+    std::map<int, double> peak_flow;
+    int                   tool = 0;
+    bool                  wall = false;
+    GCodeReader           reader;
+    reader.apply_config(config); // dist_E() needs the E mode the G-code was written in
+    reader.parse_buffer(gcode, [&](GCodeReader& self, const GCodeReader::GCodeLine& line) {
+        const std::string cmd(line.cmd());
+        if (cmd.size() >= 2 && cmd[0] == 'T' && std::isdigit((unsigned char) cmd[1])) {
+            const int selected = std::stoi(cmd.substr(1));
+            // A tool number at or above the filament count is a marker (Bambu's T255, T1000), not a tool.
+            if (selected < (int) diameters->size()) {
+                tool = selected;
+                wall = false; // the marker before a tool change belongs to the old tool
+            }
+            return;
+        }
+        const std::string_view comment = line.comment();
+        if (comment.find("LAYER_CHANGE") != std::string_view::npos || comment.find("CHANGE_LAYER") != std::string_view::npos)
+            wall = false; // the marker before a layer change belongs to the old layer
+        if (comment.find("FEATURE:") != std::string_view::npos || comment.find("TYPE:") != std::string_view::npos)
+            wall = comment.find("Outer wall") != std::string_view::npos || comment.find("Inner wall") != std::string_view::npos;
+        // dist_XY() measures the chord, so only G1 gives a true length. E is written to a few
+        // decimals, so a short segment's flow is mostly rounding error.
+        if (!wall || !line.cmd_is("G1") || line.dist_E(self) <= 0 || line.dist_XY(self) < 1.0)
+            return;
+        const double diameter      = diameters->get_at(tool);
+        const double filament_area = 0.25 * PI * diameter * diameter;
+        const double flow          = line.dist_E(self) * filament_area / line.dist_XY(self) * line.new_F(self) / 60.0;
+        peak_flow[tool]            = std::max(peak_flow[tool], flow);
+    });
+    return peak_flow;
+}
+
+TEST_CASE("Each filament's walls keep their own max volumetric speed", "[MultiFilament][Regression]")
+{
+    // 0.42 mm wide, 0.2 mm tall walls at 200 mm/s demand far more than filament 2's 2 mm3/s cap
+    // and less than filament 1's 20.
+    DynamicPrintConfig config = multifilament_config(2, {
+        { "filament_max_volumetric_speed", "20,2" },
+        { "filament_self_index",           "1,2" },
+        { "filament_extruder_variant",     "Direct Drive Standard" }, // one column, as a project saved before filament variants has
+        { "layer_height",                  "0.2" },
+        { "wall_loops",                    2 },
+        { "outer_wall_line_width",         "0.42" },
+        { "inner_wall_line_width",         "0.42" },
+        { "inner_wall_speed",              "200" },
+        { "outer_wall_speed",              "200" },
+        { "enable_overhang_speed",         0 },
+        { "slow_down_for_layer_cooling",   0 },
+        { "slow_down_layers",              0 },
+        { "skirt_loops",                   0 },
+        { "brim_type",                     "no_brim" },
+        // custom G-code indexes the per-filament arrays by filament
+        { "machine_start_gcode",           "; filament 2 cap {filament_max_volumetric_speed[1]}" },
+    });
+    // The CLI calls this after merging the project config and before Print applies it.
+    ensure_filament_variant_columns(config, 2);
+
+    const std::string gcode = slice_with_object_overrides(
+        { make_cube(20., 20., 4.), make_cube(20., 20., 4.) }, config,
+        { { { "extruder", 1 } }, { { "extruder", 2 } } });
+
+    const std::map<int, double> peak_flow = max_wall_volumetric_flow(gcode, config);
+    REQUIRE(peak_flow.count(0) == 1);
+    REQUIRE(peak_flow.count(1) == 1);
+    UNSCOPED_INFO("filament 1 walls peak at " << peak_flow.at(0) << " mm3/s, filament 2 at " << peak_flow.at(1) << " mm3/s");
+
+    // Filament 2's 2 mm3/s cap binds, so its walls run at it.
+    CHECK_THAT(peak_flow.at(1), Catch::Matchers::WithinRel(2.0, 0.01));
+    // Filament 1's 20 mm3/s cap does not bind, so its walls stay near the demanded flow.
+    CHECK(peak_flow.at(0) > 10.0);
+
+    // The placeholder parser resolves per-filament columns through the same lookup.
+    const std::string tag = "; filament 2 cap ";
+    const size_t      at  = gcode.find(tag);
+    REQUIRE(at != std::string::npos);
+    CHECK_THAT(std::stod(gcode.substr(at + tag.size())), Catch::Matchers::WithinRel(2.0, 0.01));
+}
+
+// A single extruder multi-material printer whose firmware purges the flush length it gets on each filament change,
+// with or without a prime tower that only primes, orders each layer's filaments by those flush volumes.
+TEST_CASE("Filament order follows the flush volumes when the firmware purges", "[MultiFilament]")
+{
+    const bool prime_tower = GENERATE(false, true);
+    CAPTURE(prime_tower);
+    // 30 mm3 along the cycle 1 -> 3 -> 2 -> 4 -> 1, 300 mm3 between any other two filaments.
+    const std::vector<unsigned int> next_in_cycle = { 2, 3, 1, 0 };
+    const double                    cycle_flush   = 30.;
+    DynamicPrintConfig config = multifilament_config(4, {
+        { "flush_volumes_matrix",           "0,300,30,300,"
+                                            "300,0,300,30,"
+                                            "300,30,0,300,"
+                                            "30,300,300,0" },
+        { "flush_multiplier",               "1" },
+        { "single_extruder_multi_material", 1 },
+        { "purge_in_prime_tower",           0 },
+        { "enable_prime_tower",             prime_tower },
+        { "wipe_tower_type",                "type2" },
+        { "prime_tower_width",              35 },
+        { "wipe_tower_x",                   120 },
+        { "wipe_tower_y",                   120 },
+        { "gcode_flavor",                   "klipper" },
+        { "skirt_loops",                    0 },
+        { "brim_type",                      "no_brim" },
+        { "change_filament_gcode",          "T[next_extruder] PURGE_LENGTH=[flush_length]\n" },
+    });
+    // One box per filament, so every layer prints all four.
+    std::vector<TriangleMesh> boxes;
+    for (int box_index = 1; box_index <= 4; ++box_index) {
+        TriangleMesh box = make_cube(10., 10., 3.);
+        box.translate(20.f * box_index, 20.f, 0.f);
+        boxes.push_back(std::move(box));
+    }
+    const std::vector<std::vector<ConfigBase::SetDeserializeItem>> overrides =
+        { { { "extruder", 1 } }, { { "extruder", 2 } }, { { "extruder", 3 } }, { { "extruder", 4 } } };
+    Print print;
+    Model model;
+    init_print(std::move(boxes), print, model, config, &overrides, /*arrange=*/false);
+    const std::string gcode = Slic3r::Test::gcode(print);
+    CHECK((gcode.find("; CP TOOLCHANGE START") != std::string::npos) == prime_tower);
+
+    // Per layer, the filaments loaded and the flush length of each; the first entry holds what precedes the first layer.
+    std::vector<std::vector<std::pair<unsigned int, double>>> layer_changes(1);
+    const std::regex change_line("T(\\d+) PURGE_LENGTH=(\\S+)");
+    std::istringstream lines(gcode);
+    for (std::string line; std::getline(lines, line);) {
+        std::smatch match;
+        if (line.rfind(";LAYER_CHANGE", 0) == 0)
+            layer_changes.emplace_back();
+        else if (std::regex_match(line, match, change_line))
+            layer_changes.back().emplace_back(unsigned(std::stoul(match[1].str())), std::stod(match[2].str()));
+    }
+    REQUIRE(layer_changes.size() > 3);
+    REQUIRE_FALSE(layer_changes[1].empty());
+
+    // After the first layer, whose order is chosen separately, each layer loads the other three filaments along the
+    // cycle from the one the nozzle holds: 3 changes of 30 mm3, each a flush length of 30 mm3 over the filament area.
+    unsigned int held_filament = layer_changes[1].back().first;
+    size_t       changes       = 0;
+    double       flush_length  = 0.;
+    for (size_t layer = 2; layer < layer_changes.size(); ++layer) {
+        INFO("layer " << layer);
+        std::vector<unsigned int> expected;
+        for (unsigned int filament = next_in_cycle[held_filament]; filament != held_filament; filament = next_in_cycle[filament])
+            expected.push_back(filament);
+        std::vector<unsigned int> loaded;
+        for (const auto &[filament, length] : layer_changes[layer]) {
+            loaded.push_back(filament);
+            flush_length += length;
+        }
+        CHECK(loaded == expected);
+        changes += loaded.size();
+        if (!loaded.empty())
+            held_filament = loaded.back();
+    }
+    const double diameter      = config.opt_float("filament_diameter", 0);
+    const double filament_area = 0.25 * PI * diameter * diameter;
+    CHECK_THAT(flush_length, Catch::Matchers::WithinAbs(changes * cycle_flush / filament_area, 1e-3 * changes));
 }
