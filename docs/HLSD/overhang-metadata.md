@@ -39,7 +39,8 @@ All values are percentages of the bead width, measured in XY against the layer b
 - Top and bottom surfaces and external bridges measure the share of the bead's cross-section (the segment one width long across
   the path) that has no material printed on the layer below under it, up to 100 %. The material is the footprint of the
   lower layer's walls and fills, with round caps at path ends. The footprint is built
-  only for layers that contain one of these three roles.
+  only for layers that contain one of these three roles, from the parts of the lower beads that their paths can reach:
+  uniting every bead of a layer of sparse infill would cost more than the measurement.
   When a mixed slot repeats the same surface or external bridge at multiple heights, only its first component is measured against
   the layer below. Later components rest on the preceding pass and read zero. Walls retain the model slope.
   For fitted paths the footprint follows the fitted arcs when the printer supports arc moves, subdividing
@@ -102,11 +103,11 @@ inserted before a profiled extrusion carries no marker. The profile follows the 
 `GCodeProcessor` validates every number, run and chunk. An invalid profile falls back to the scalar value, and an
 invalid scalar tag reads 0 %. It stores profiles as runs (`GCodeProcessorResult::OverhangRuns`), so a crafted
 `value*count` cannot allocate per cell. `has_overhang_metadata` is set by a valid scalar tag, or by a profile bound
-to a stored extrusion. Each `MoveVertex` carries `overhang_percentage`, `overhang_z_distance` and
-`overhang_profile_id`.
+to a stored extrusion. Each `MoveVertex` carries `overhang_percentage`, `overhang_width_ratio` (the line's width over
+the distance between the slice planes) and `overhang_profile_id`.
 
 The preview (`libvgcode::EViewType::Overhang`) is offered only for G-code with metadata. It shows either the share in
-percent (0 to 100 %) or an angle, `atan(0.01 * percentage * width / z_distance)`, on a linear or logarithmic scale.
+percent (0 to 100 %) or an angle, `atan(0.01 * percentage * overhang_width_ratio)`, on a linear or logarithmic scale.
 The angle uses the commanded width even at intermediate speed vertices, whose display width may be
 interpolated from the preceding move. N/A lines are grey. The position marker and the properties table read a line's largest value.
 **Hide supports** defaults to off. It filters support material, transitions and interfaces only in the Overhang view.
@@ -124,5 +125,5 @@ Switching views preserves the option and the individual feature visibility setti
   same gap reads the share of its cross-section with no material below: 100 % only where the whole section misses the
   material, 50 % for a bead running along the middle of a gap half its width. The two definitions differ there.
 - A fitted arc shows the largest value of each planner chord it is drawn with.
-- Every move of every G-code in the preview is 16 bytes larger in the processor result and 8 bytes larger in
+- Every move of every G-code in the preview is 12 bytes larger in the processor result and 8 bytes larger in
   `libvgcode::PathVertex`, with or without metadata. The metadata makes the G-code larger and slicing slower.

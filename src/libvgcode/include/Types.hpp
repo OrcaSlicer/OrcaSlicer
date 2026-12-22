@@ -244,8 +244,6 @@ enum class EColorRangeType : uint8_t
     COUNT
 };
 
-static constexpr std::size_t COLOR_RANGE_TYPES_COUNT = static_cast<std::size_t>(EColorRangeType::COUNT);
-
 //
 // Predefined colors
 //

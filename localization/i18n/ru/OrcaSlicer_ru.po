@@ -38980,7 +38980,6 @@ msgid "Overhang: %.1f °"
 msgstr "Нависание: %.1f °"
 
 # AI Translated
-# Needs human review: Rewrote a person's translation: Distinct preview label with a string placeholder for unavailable overhang data; consistent with the glossary and the numeric preview labels.
 #. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
 #, c-format, boost-format
 msgid "Overhang: %s"

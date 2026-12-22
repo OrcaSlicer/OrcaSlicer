@@ -109,10 +109,9 @@ struct PathVertex
     // Orca: Unsupported extrusion width in percent of the line width (0 = fully supported, negative = not measured).
     // Walls keep measuring how far their bead's outer edge reaches past the lower contour, up to MAX_OVERHANG_PERCENTAGE.
     float overhang_percentage{ 0.0f };
-    // Orca: Actual separation of the compared slice planes; old G-code leaves this at zero.
-    float overhang_z_distance{ 0.0f };
-    // Width of the source extrusion, before the speed planner interpolates widths for display.
-    float overhang_width{ 0.0f };
+    // Orca: The commanded line width over the separation of the compared slice planes, zero when not measured. Not the
+    // width and height above: the speed planner interpolates those for display.
+    float overhang_width_ratio{ 0.0f };
 
     // Orca: The G-code caps wall offsets at ten line widths, which already reads as horizontal.
     static constexpr float MAX_OVERHANG_PERCENTAGE{ 1000.0f };
@@ -123,8 +122,7 @@ struct PathVertex
     // Orca: The unsupported share of the bead, which ends at a fully unsupported line.
     float overhang_share() const { return std::clamp(overhang_percentage, 0.0f, 100.0f); }
 
-    // Orca: Convert the contour offset using its slice-plane spacing, which differs from extrusion height
-    // when adjacent layers have different thicknesses. Legacy G-code falls back to extrusion height.
+    // Orca: Convert the contour offset to the angle it makes over the slice-plane spacing.
     // A wall reads 90 degrees only at the cap. Other lines are measured up to a full bead, so a fully
     // unsupported one is a bridge and reads 90 degrees as well.
     float overhang_degree() const
@@ -135,13 +133,11 @@ struct PathVertex
         const float percentage = std::clamp(overhang_percentage, 0.0f, saturation);
         if (percentage >= saturation)
             return 90.0f;
-        const float z_distance = overhang_z_distance > 0.0f ? overhang_z_distance : height;
-        const float bead_width = overhang_width > 0.0f ? overhang_width : width;
-        if (percentage <= 0.0f || bead_width <= 0.0f || z_distance <= 0.0f)
+        if (percentage <= 0.0f)
             return 0.0f;
 
         constexpr float radians_to_degrees = 57.29577951308232f;
-        return std::atan(0.01f * percentage * bead_width / z_distance) * radians_to_degrees;
+        return std::atan(0.01f * percentage * overhang_width_ratio) * radians_to_degrees;
     }
 
     // Orca: What the Overhang view grades the line by, its share in percent or its angle in degrees. A line that was

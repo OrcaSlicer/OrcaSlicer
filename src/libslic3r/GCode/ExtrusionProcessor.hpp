@@ -492,7 +492,10 @@ struct PrecomputedOverhangLayer
     std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>>     boundaries;
 };
 
-std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(const Layer *layer, bool allow_arcs);
+// The printed footprint of `layer`: all of it, or with `measured` the part that layer's surfaces and external bridges
+// can reach.
+std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(
+    const Layer *layer, bool allow_arcs, const Layer *measured = nullptr);
 
 // `layer` must have a layer below it. `speed_data` computes what the speed and fan estimate needs: the distances, and
 // the curled-edge tree unless `curled_lines` says no region of `layer` slows down for curled perimeters. `metadata`
@@ -517,7 +520,8 @@ inline PrecomputedOverhangLayer precompute_overhang_layer(const PrintObject *obj
                                      std::make_shared<const AABBTreeLines::LinesDistancer<CurledLine>>(layer.lower_layer->curled_lines) :
                                      nullptr,
                                  {},
-                                 needs_footprint ? infill_support_footprint(layer.lower_layer, allow_arcs) : nullptr,
+                                 needs_footprint ?
+                                     infill_support_footprint(layer.lower_layer, allow_arcs, &layer) : nullptr,
                                  metadata ? std::make_shared<const Boundaries>(to_unscaled_linesf3(layer.lslices)) : nullptr};
     if (!speed_data)
         return out;
@@ -553,7 +557,7 @@ class ExtrusionQualityEstimator
     std::unordered_map<const PrintObject*, std::shared_ptr<const Boundaries>>  prev_layer_boundaries;
     std::unordered_map<const PrintObject*, std::shared_ptr<const Boundaries>>  next_layer_boundaries;
     std::unordered_map<const PrintObject*, std::shared_ptr<const CurledLines>> prev_curled_extrusions;
-    // The layers the trees above are built from, and the layers prepared last.
+    // The layers the lower trees are built from, and the layers prepared for metadata.
     std::unordered_map<const PrintObject*, const Layer*>                      prev_layer_sources;
     std::unordered_map<const PrintObject*, const Layer*>                      last_prepared_layers;
     std::vector<PrecomputedOverhangLayer>                                     precomputed_layers;
@@ -786,8 +790,6 @@ public:
         if (layer == nullptr) return;
         const PrintObject *object = obj;
         const Layer *prev = layer->lower_layer;
-        last_prepared_layers[object] = layer;
-        next_layer_boundaries[object].reset();
         prev_layer_sources[object] = prev;
         const PrecomputedOverhangLayer *precomputed = precomputed_for(object);
         if (prev == nullptr) {
@@ -850,7 +852,7 @@ public:
 
     // Sample equal-length preview cells without splitting the printer move.
     std::vector<float> estimate_overhang_line_percentages(const Vec3d &start, const Vec3d &end, float width,
-                                                          size_t intervals, bool associate_current_contour = false,
+                                                          size_t intervals, bool associate_current_contour,
                                                           double outer_wall_tolerance = 0.)
     {
         if (width <= EPSILON || intervals == 0)
@@ -865,7 +867,8 @@ public:
 
     // Sample the fitted arc uniformly, including both endpoints, without changing its geometry.
     std::vector<float> estimate_overhang_arc_percentages(const ArcSegment &arc, float width, size_t intervals,
-                                                         bool associate_current_contour = true, double outer_wall_tolerance = 0.)
+                                                         bool associate_current_contour,
+                                                         double outer_wall_tolerance = 0.)
     {
         if (!arc.is_valid() || width <= EPSILON || intervals == 0)
             return {};

@@ -462,7 +462,7 @@ TEST_CASE("Reloaded moves take the overhang metadata of the edited G-code", "[GC
             continue;
         ++extrusions;
         if (std::abs(result.moves[i].overhang_percentage - exported_moves[i].overhang_percentage) > 1e-5f ||
-            std::abs(result.moves[i].overhang_z_distance - exported_moves[i].overhang_z_distance) > 1e-5f)
+            std::abs(result.moves[i].overhang_width_ratio - exported_moves[i].overhang_width_ratio) > 1e-5f)
             ++changed;
     }
     CHECK(extrusions > 0);
@@ -1898,7 +1898,7 @@ TEST_CASE("Overhang arc profiles color local segments without changing motion", 
             const double expected = 100.0 * (decreasing ? count - segment : segment + 1) / count;
             ++segment;
             CHECK_THAT(moves[i].overhang_percentage, Catch::Matchers::WithinAbs(expected, 1e-3));
-            CHECK_THAT(moves[i].overhang_z_distance, Catch::Matchers::WithinAbs(0.2, 1e-6));
+            CHECK_THAT(moves[i].overhang_width_ratio, Catch::Matchers::WithinAbs(0.4 / 0.2, 1e-5));
         }
     }
     // Orca: Neither the next line nor the next untagged arc may inherit the local profile.
@@ -2080,20 +2080,18 @@ TEST_CASE("Overhang angles use slice spacing rather than extrusion height", "[GC
             tag(GCodeProcessor::ETags::Width, "0.4") + tag(GCodeProcessor::ETags::Overhang, "50"));
     };
     setup();
-    const auto check_angle = [&](float expected_distance, double expected_angle) {
+    const auto check_angle = [&](float expected_spacing, double expected_angle) {
         const auto &move = processor.get_result().moves.back();
         REQUIRE(move.type == EMoveType::Extrude);
-        CHECK_THAT(move.overhang_z_distance, Catch::Matchers::WithinAbs(expected_distance, 1e-6));
+        CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(expected_spacing, 1e-6));
         libvgcode::PathVertex vertex;
-        vertex.height = move.height;
-        vertex.width = move.width;
         vertex.overhang_percentage = move.overhang_percentage;
-        vertex.overhang_z_distance = move.overhang_z_distance;
+        vertex.overhang_width_ratio = move.overhang_width_ratio;
         CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(expected_angle, 1e-4));
     };
     const double legacy_angle = std::atan(0.2 / height) * 180.0 / PI;
     processor.process_buffer("G1 X10 Z0.3 E1 F600\n");
-    check_angle(0.0f, legacy_angle);
+    check_angle(height, legacy_angle);
     processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2") + "G1 X20 E1\n");
     check_angle(0.2f, 45.0);
 
@@ -2101,14 +2099,14 @@ TEST_CASE("Overhang angles use slice spacing rather than extrusion height", "[GC
     for (const std::string &value : {"0", "-0.1", "nan", "inf", "invalid"}) {
         processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2"));
         processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, value) + "G91\nG1 X10 E1\n");
-        check_angle(0.0f, legacy_angle);
+        check_angle(height, legacy_angle);
     }
     // Orca: Reusing a parser for legacy G-code must clear a valid override from its previous input.
     processor.process_buffer(tag(GCodeProcessor::ETags::Overhang_Z_Distance, "0.2"));
     processor.reset();
     setup();
     processor.process_buffer("G1 X10 Z0.3 E1 F600\n");
-    check_angle(0.0f, legacy_angle);
+    check_angle(height, legacy_angle);
 }
 
 TEST_CASE("Only walls, top and bottom surfaces and external bridges consume overhang tags, even in older files", "[GCodeProcessor][Overhang][Regression]")

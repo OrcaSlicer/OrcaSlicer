@@ -38,6 +38,7 @@
 #include <iterator>
 #include <memory>
 #include <limits>
+#include <numeric>
 #include <sstream>
 #include "libslic3r/Line.hpp"
 #include "libslic3r/Point.hpp"
@@ -717,13 +718,12 @@ TEST_CASE("Overhang arc samples follow fitted geometry in both directions", "[Ex
         Point::new_scale(7, 20), Point::new_scale(-20, 20)})};
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
-    estimator.prepare_for_new_layer(object, lower);
-    estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     ArcSegment arc(Point::new_scale(0, 0), scale_(10.0),
         Point::new_scale(clockwise ? 0 : 10, clockwise ? 10 : 0),
         Point::new_scale(clockwise ? 10 : 0, clockwise ? 0 : 10),
         clockwise ? ArcDirection::Arc_Dir_CW : ArcDirection::Arc_Dir_CCW);
-    const auto samples = estimator.estimate_overhang_arc_percentages(arc, 0.4f, 40);
+    const auto samples = estimator.estimate_overhang_arc_percentages(arc, 0.4f, 40, true);
     REQUIRE(samples.size() == 41);
     for (size_t i = 0; i < samples.size(); ++i) {
         const double angle = (clockwise ? 40 - i : i) * PI / 80.0;
@@ -749,8 +749,7 @@ TEST_CASE("Overhang arc samples follow the direction and length of a salvaged ar
         Point::new_scale(7, 20), Point::new_scale(-20, 20)})};
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
-    estimator.prepare_for_new_layer(object, lower);
-    estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     // Three quarters of a turn counterclockwise from (10, 0) to (0, -10), with the quarter turn of the rejected
     // clockwise reading left in angle_radians.
     ArcSegment arc(Point::new_scale(0, 0), scale_(10.0), Point::new_scale(10, 0), Point::new_scale(0, -10),
@@ -758,7 +757,7 @@ TEST_CASE("Overhang arc samples follow the direction and length of a salvaged ar
     REQUIRE_THAT(arc.angle_radians, Catch::Matchers::WithinAbs(1.5 * PI, 1e-6));
     arc.angle_radians = 0.5 * PI;
     constexpr size_t intervals = 30;
-    const auto samples = estimator.estimate_overhang_arc_percentages(arc, 0.4f, intervals);
+    const auto samples = estimator.estimate_overhang_arc_percentages(arc, 0.4f, intervals, true);
     REQUIRE(samples.size() == intervals + 1);
     for (size_t i = 0; i < samples.size(); ++i) {
         const double angle = 1.5 * PI * i / intervals;
@@ -798,13 +797,12 @@ TEST_CASE("Fitted arc correction preserves small real overhangs and supported in
     upper->lslices = {contour(radius)};
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
-    estimator.prepare_for_new_layer(object, lower);
-    estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     const double arc_radius = radius - (inner_wall ? 1.5 : 0.5) * width;
     const double end_angle = 2.0 * PI / facets;
     ArcSegment arc(Point::new_scale(0, 0), scale_(arc_radius), Point::new_scale(arc_radius, 0),
         Point::new_scale(arc_radius * std::cos(end_angle), arc_radius * std::sin(end_angle)), ArcDirection::Arc_Dir_CCW);
-    const auto samples = estimator.estimate_overhang_arc_percentages(arc, width, 2);
+    const auto samples = estimator.estimate_overhang_arc_percentages(arc, width, 2, true);
     REQUIRE(samples.size() == 3);
     // Orca: Parallel polygon edges shift by shift*cos(half-angle); at mid-arc this is the exact
     // unsupported outer-wall width. The deeper inner wall, which needs no placement correction,
@@ -859,7 +857,7 @@ TEST_CASE("Printed material distinguishes supported lines from sparse infill gap
     // The round cap extends half a width beyond the end, but does not fill the whole bounding square.
     const auto at_tip = [&](double x) {
         return estimator.estimate_overhang_line_percentages(Vec3d(x - 0.01, 0, 0), Vec3d(x + 0.01, 0, 0),
-                                                           0.2f, 1).front();
+                                                           0.2f, 1, false).front();
     };
     CHECK_THAT(at_tip(2.1), Catch::Matchers::WithinAbs(0., 0.1));
     CHECK_THAT(at_tip(2.19), Catch::Matchers::WithinAbs(100. * (1. - std::sqrt(0.04 - 0.19 * 0.19) / 0.1), 0.5));
@@ -871,9 +869,7 @@ TEST_CASE("Printed material distinguishes supported lines from sparse infill gap
     CHECK(path.polyline.points == original_points);
     libvgcode::PathVertex vertex;
     vertex.role = libvgcode::EGCodeExtrusionRole::SolidInfill;
-    vertex.width = width;
-    vertex.height = height;
-    vertex.overhang_z_distance = height;
+    vertex.overhang_width_ratio = width / height;
     vertex.overhang_percentage = percentage;
     // Infill is measured up to a full bead, so a fully unsupported line is a bridge.
     const double expected_angle = shift == 0.0 ? 0.0 : (shift < width ? 45.0 : 90.0);
@@ -1612,7 +1608,10 @@ TEST_CASE("Precomputed infill footprints match the footprint built on demand", "
     Layer *layer = print.get_object(0)->get_layer(2);
     const auto set_fill = [layer](ExtrusionRole role) {
         ExtrusionPath path(role, 0.08, 0.4f, 0.2f);
-        path.polyline.points = {Point3::new_scale(-2, 0, 0), Point3::new_scale(2, 0, 0)};
+        for (double y = -3.5; y <= 3.5; y += 0.7) {
+            path.polyline.points.push_back(Point3::new_scale(-3.5, y, 0));
+            path.polyline.points.push_back(Point3::new_scale(3.5, y + 0.3, 0));
+        }
         ExtrusionEntityCollection island;
         island.append(path);
         layer->get_region(0)->fills.clear();
@@ -1665,6 +1664,82 @@ TEST_CASE("Precomputed infill footprints match the footprint built on demand", "
         Catch::Matchers::WithinAbs(0.0, 1e-6));
     CHECK_THAT(line_overhang_maximum(handed, Vec3d(0.5, 0., 0.), Vec3d(2.5, 0., 0.), width, false),
         Catch::Matchers::WithinAbs(100.0, 1e-6));
+}
+
+// Orca: Uniting every bead of a large sparse infill for a small surface above it is slow, so the footprint holds only
+// what the measured paths reach. They must read the same as against the whole layer: also over straight beads that end
+// far from them, printed either way, and along a fitted path that keeps only the end points of its quarter turn: along
+// the arc, which bulges 2.3 mm past the chord between them, and along that chord, which a speed change prints.
+TEST_CASE("Infill footprints leave out the lower beads the measured paths do not reach",
+          "[ExtrusionProcessor][Overhang][ArcFitting]")
+{
+    constexpr float width = 0.4f;
+    Print print;
+    Model model;
+    init_print({make_cube(40.0, 40.0, 1.0)}, print, model, {{"layer_height", 0.2}, {"initial_layer_print_height", 0.2},
+        {"sparse_infill_density", "20%"}, {"sparse_infill_pattern", "gyroid"}, {"bottom_shell_layers", 0},
+        {"top_shell_layers", 0}, {"gcode_overhangs", 1}});
+    print.process();
+    const PrintObject *object = print.objects().front();
+    REQUIRE(object->layer_count() >= 4);
+    Layer *layer = print.get_object(0)->get_layer(3);
+    const auto straight = [](double x0, double y0, double x1, double y1) {
+        ExtrusionPath path(erInternalInfill, width * 0.2, width, 0.2f);
+        path.polyline.points = {Point3::new_scale(x0, y0, 0), Point3::new_scale(x1, y1, 0)};
+        return path;
+    };
+    ExtrusionEntityCollection &lower = print.get_object(0)->get_layer(2)->get_region(0)->fills;
+    lower.append(straight(-18.0, -3.3, 18.0, -3.3));
+    lower.append(straight(18.0, -2.6, -18.0, -2.6));
+    lower.append(straight(-6.0, -18.0, -2.0, 18.0));
+    lower.append(straight(-5.5, -3.1, -5.5, 1.4));
+    lower.append(straight(-8.6, 0.8, -8.6, -3.7));
+    const Vec3d start(-9.0, -3.7, 0.0);
+    const Vec3d end(-2.0, -2.1, 0.0);
+    ArcSegment arc(Point::new_scale(0, 0), scale_(8.0), Point::new_scale(8, 0), Point::new_scale(0, 8),
+                   ArcDirection::Arc_Dir_CCW);
+    ExtrusionPath surface(erTopSolidInfill, width * 0.2, width, 0.2f);
+    surface.polyline.points = {Point3::new_scale(start.x(), start.y(), 0), Point3::new_scale(end.x(), end.y(), 0)};
+    ExtrusionPath bridge(erBridgeInfill, width * 0.2, width, 0.2f);
+    bridge.polyline.points = {Point3::new_scale(8, 0, 0), Point3::new_scale(0, 8, 0)};
+    bridge.polyline.fitting_result.push_back({0, 1, EMovePathType::Arc_move_ccw, arc});
+    layer->get_region(0)->fills.clear();
+    layer->get_region(0)->fills.append(surface);
+    layer->get_region(0)->fills.append(bridge);
+
+    const auto reached = precompute_overhang_layer(object, *layer, false, true).lower_infill_footprint;
+    const auto whole   = infill_support_footprint(layer->lower_layer, true);
+    REQUIRE(reached);
+    // The length of the outlines, not their line count: the round ends of the kept parts are many tiny lines.
+    const auto outline_length = [](const std::vector<Linef3> &lines) {
+        return std::accumulate(lines.begin(), lines.end(), 0.0,
+            [](double sum, const Linef3 &line) { return sum + (line.b - line.a).norm(); });
+    };
+    const double reached_length = outline_length(reached->get_lines());
+    const double whole_length   = outline_length(whole->get_lines());
+    CAPTURE(reached_length, whole_length);
+    CHECK(reached_length * 2 < whole_length);
+
+    const auto readings = [&](std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> footprint) {
+        ExtrusionQualityEstimator estimator;
+        estimator.set_current_object(object);
+        estimator.prepare_for_infill_layer(object, layer->lower_layer, std::move(footprint));
+        std::vector<float> out = line_overhang_profile(estimator, start, end, width, false);
+        const std::vector<float> turn = estimator.estimate_overhang_arc_percentages(arc, width, 200, false);
+        out.insert(out.end(), turn.begin(), turn.end());
+        const std::vector<float> chord = line_overhang_profile(estimator, Vec3d(8, 0, 0), Vec3d(0, 8, 0), width, false);
+        out.insert(out.end(), chord.begin(), chord.end());
+        return out;
+    };
+    const std::vector<float> expected = readings(whole);
+    const std::vector<float> actual   = readings(reached);
+    CHECK(*std::min_element(expected.begin(), expected.end()) < 10.f);
+    CHECK(*std::max_element(expected.begin(), expected.end()) > 90.f);
+    REQUIRE(actual.size() == expected.size());
+    for (size_t i = 0; i < expected.size(); ++i) {
+        INFO("reading " << i);
+        CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1e-2));
+    }
 }
 
 // Orca: A wall bead fully over air slopes only from a lower edge of its own, met along its inward normal inside the
@@ -1722,17 +1797,14 @@ TEST_CASE("Unsupported walls without a lower contour of their own read as horizo
     }
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
-    estimator.prepare_for_new_layer(object, lower);
-    estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     const auto profile = line_overhang_profile(estimator, start, end, width, true);
     REQUIRE_FALSE(profile.empty());
     for (float percentage : profile)
         CHECK_THAT(percentage, Catch::Matchers::WithinAbs(GCodeProcessor::MAX_OVERHANG_PERCENTAGE, 1e-3));
     libvgcode::PathVertex vertex;
     vertex.role = libvgcode::EGCodeExtrusionRole::ExternalPerimeter;
-    vertex.width = width;
-    vertex.height = 0.2f;
-    vertex.overhang_z_distance = 0.2f;
+    vertex.overhang_width_ratio = width / 0.2f;
     vertex.overhang_percentage = profile.front();
     CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(90.0, 1e-6));
 }
@@ -1878,7 +1950,8 @@ TEST_CASE("Only top and bottom surfaces and external bridges get overhang data a
                 CHECK_THAT(move.overhang_percentage,
                     Catch::Matchers::WithinAbs(has_metadata ? 50.0 : GCodeProcessor::NO_OVERHANG_PERCENTAGE, 0.1));
                 if (has_metadata)
-                    CHECK_THAT(move.overhang_z_distance, Catch::Matchers::WithinAbs(extrusion_height, 1e-5));
+                    CHECK_THAT(move.width / move.overhang_width_ratio,
+                        Catch::Matchers::WithinAbs(extrusion_height, 1e-5));
                 else
                     CHECK(move.overhang_profile_id == 0);
                 ++measured_moves;
@@ -1918,8 +1991,7 @@ TEST_CASE("Overhang metadata detects unsupported interiors without changing the 
         Point::new_scale(40, 10), Point::new_scale(0, 10)})};
     ExtrusionQualityEstimator estimator;
     estimator.set_current_object(object);
-    estimator.prepare_for_new_layer(object, lower);
-    estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     ExtrusionPath path(erExternalPerimeter, 0.08, 0.4f, 0.2f);
     path.polyline.points = {Point3::new_scale(1, 0.2, 0), Point3::new_scale(39, 0.2, 0)};
     const auto original_points = path.polyline.points;
@@ -1969,6 +2041,7 @@ TEST_CASE("Overhang metadata uses the current contour as its wall placement base
     estimator.set_current_object(object);
     estimator.prepare_for_new_layer(object, lower);
     estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     ExtrusionPath path(erExternalPerimeter, 0.08, width, 0.2f);
     const double path_y = -outward_shift + 0.1;
     // Z contouring changes the extrusion elevation, not the horizontal slice-contour displacement.
@@ -1993,9 +2066,7 @@ TEST_CASE("Overhang metadata uses the current contour as its wall placement base
     // Orca: The angle follows the whole offset over the 0.2 mm slice spacing, with no jump at a full bead.
     libvgcode::PathVertex vertex;
     vertex.role = libvgcode::EGCodeExtrusionRole::ExternalPerimeter;
-    vertex.width = width;
-    vertex.height = 0.2f;
-    vertex.overhang_z_distance = 0.2f;
+    vertex.overhang_width_ratio = width / 0.2f;
     vertex.overhang_percentage = profile.front();
     CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(std::atan(outward_shift / 0.2) * 180.0 / PI, 1e-2));
 }
@@ -2061,6 +2132,7 @@ TEST_CASE("Overhang geometry is independent of curled edge slowdown", "[Extrusio
     estimator.set_current_object(object);
     estimator.prepare_for_new_layer(object, lower);
     estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     ExtrusionPath path(erExternalPerimeter, 0.08, 0.4f, 0.2f);
     path.polyline.points = {Point3::new_scale(1, 0.2, 0), Point3::new_scale(39, 0.2, 0)};
     const auto points = estimator.estimate_extrusion_quality(path, ConfigOptionPercents({100, 0}),
@@ -2278,7 +2350,7 @@ TEST_CASE("Fitted arc overhang profiles round trip without changing printer comm
         for (const auto &move : result.moves) {
             if (move.type != EMoveType::Extrude || move.internal_only)
                 continue;
-            generated_metadata.emplace_back(move.overhang_percentage, move.overhang_z_distance);
+            generated_metadata.emplace_back(move.overhang_percentage, move.overhang_width_ratio);
             // Orca: A single G-code arc must produce several distinct local preview readings.
             if (previous != nullptr && move.gcode_id == previous->gcode_id &&
                 move.overhang_percentage != previous->overhang_percentage)
@@ -2287,7 +2359,7 @@ TEST_CASE("Fitted arc overhang profiles round trip without changing printer comm
         }
         for (const auto &move : imported.get_result().moves)
             if (move.type == EMoveType::Extrude && !move.internal_only)
-                imported_metadata.emplace_back(move.overhang_percentage, move.overhang_z_distance);
+                imported_metadata.emplace_back(move.overhang_percentage, move.overhang_width_ratio);
         REQUIRE(saw_local_variation);
         REQUIRE(imported_metadata.size() == generated_metadata.size());
         for (size_t i = 0; i < generated_metadata.size(); ++i) {
@@ -2434,10 +2506,8 @@ TEST_CASE("Fitted cylindrical walls keep zero overhang on identical layers", "[E
             continue;
         maximum_percentage = std::max(maximum_percentage, move.overhang_percentage);
         libvgcode::PathVertex vertex;
-        vertex.height = move.height;
-        vertex.width = move.width;
         vertex.overhang_percentage = move.overhang_percentage;
-        vertex.overhang_z_distance = move.overhang_z_distance;
+        vertex.overhang_width_ratio = move.overhang_width_ratio;
         maximum_angle = std::max(maximum_angle, vertex.overhang_degree());
         ++checked;
     }
@@ -2447,7 +2517,7 @@ TEST_CASE("Fitted cylindrical walls keep zero overhang on identical layers", "[E
 }
 
 // Orca: Check exported and parsed metadata against the actual sliced object, including both directions
-// of a thickness transition. Disabling metadata must leave every spacing unset and hide Overhang.
+// of a thickness transition. Without metadata the spacing is the extrusion height and Overhang is hidden.
 TEST_CASE("Overhang reference spacing follows variable layer heights", "[ExtrusionProcessor][Overhang][Regression]")
 {
     const bool enabled = GENERATE(false, true);
@@ -2486,10 +2556,10 @@ TEST_CASE("Overhang reference spacing follows variable layer heights", "[Extrusi
     std::vector<std::pair<float, float>> imported_metadata;
     for (const auto &move : result.moves)
         if (move.type == EMoveType::Extrude && !move.internal_only)
-            generated_metadata.emplace_back(move.overhang_percentage, move.overhang_z_distance);
+            generated_metadata.emplace_back(move.overhang_percentage, move.overhang_width_ratio);
     for (const auto &move : imported.get_result().moves)
         if (move.type == EMoveType::Extrude && !move.internal_only)
-            imported_metadata.emplace_back(move.overhang_percentage, move.overhang_z_distance);
+            imported_metadata.emplace_back(move.overhang_percentage, move.overhang_width_ratio);
     REQUIRE(imported_metadata.size() == generated_metadata.size());
     for (size_t i = 0; i < generated_metadata.size(); ++i) {
         CHECK_THAT(imported_metadata[i].first, Catch::Matchers::WithinAbs(generated_metadata[i].first, 1e-5));
@@ -2500,7 +2570,7 @@ TEST_CASE("Overhang reference spacing follows variable layer heights", "[Extrusi
     bool saw_decrease = false;
     size_t checked_moves = 0;
     for (const auto &move : result.moves) {
-        if (move.type != EMoveType::Extrude || !is_perimeter(move.extrusion_role))
+        if (move.type != EMoveType::Extrude || move.internal_only || !is_perimeter(move.extrusion_role))
             continue;
         const auto &layers = print.objects().front()->layers();
         const auto layer_it = std::find_if(layers.begin(), layers.end(), [&](const Layer *layer) {
@@ -2509,8 +2579,8 @@ TEST_CASE("Overhang reference spacing follows variable layer heights", "[Extrusi
         REQUIRE(layer_it != layers.end());
         const Layer *layer = *layer_it;
         const Layer *lower = layer->lower_layer;
-        const double expected = enabled && lower != nullptr ? layer->slice_z - lower->slice_z : 0.0;
-        CHECK_THAT(move.overhang_z_distance, Catch::Matchers::WithinAbs(expected, 1e-5));
+        const double expected = enabled && lower != nullptr ? layer->slice_z - lower->slice_z : move.height;
+        CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(expected, 1e-5));
         if (lower != nullptr) {
             saw_increase |= layer->height > lower->height + EPSILON;
             saw_decrease |= layer->height < lower->height - EPSILON;
@@ -2553,11 +2623,11 @@ TEST_CASE("Object layers directly over a raft exclude overhang estimates", "[Ext
     size_t over_raft_moves = 0;
     bool saw_later_overhang = false;
     for (const auto &move : result.moves) {
-        if (move.type != EMoveType::Extrude || !is_perimeter(move.extrusion_role))
+        if (move.type != EMoveType::Extrude || move.internal_only || !is_perimeter(move.extrusion_role))
             continue;
         if (std::abs(move.position.z() - layer_over_raft->print_z) < 1e-4) {
             CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(0.0, 1e-5));
-            CHECK_THAT(move.overhang_z_distance, Catch::Matchers::WithinAbs(0.0, 1e-5));
+            CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(move.height, 1e-5));
             ++over_raft_moves;
         } else if (move.position.z() > layer_over_raft->print_z + EPSILON && move.overhang_percentage > 0.1f) {
             saw_later_overhang = true;
@@ -4313,6 +4383,7 @@ TEST_CASE("Overhang metadata does not spread a corner overhang along a supported
     estimator.set_current_object(object);
     estimator.prepare_for_new_layer(object, lower);
     estimator.prepare_for_new_layer(object, upper);
+    estimator.prepare_for_lower_layer(object, upper);
     ExtrusionPath path(erExternalPerimeter, 0.08, width, 0.2f);
     path.polyline.points = {Point3::new_scale(-outward_shift, 0.2, 0),
                             Point3::new_scale(40 + outward_shift, 0.2, 0)};

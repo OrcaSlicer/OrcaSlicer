@@ -62,33 +62,28 @@ TEST_CASE("Overhang angles convert walls continuously and saturate bridges", "[G
         const char         *name;
         EGCodeExtrusionRole role;
         float               percentage;
-        float               width;
-        float               height;
-        float               z_distance;
+        float               width_ratio;
         float               expected_degree;
     };
     constexpr float degrees = 57.29577951308232f;
-    const std::array<Case, 10> cases{{
-        {"fully unsupported bridge without dimensions", EGCodeExtrusionRole::BridgeInfill, 100.0f, 0.0f, 0.0f, 0.0f, 90.0f},
-        {"bridge above a full bead", EGCodeExtrusionRole::BridgeInfill, 120.0f, 0.4f, 0.2f, 0.2f, 90.0f},
-        {"fully supported", EGCodeExtrusionRole::ExternalPerimeter, 0.0f, 0.4f, 0.2f, 0.2f, 0.0f},
-        {"percentage below the supported range", EGCodeExtrusionRole::Perimeter, -10.0f, 0.4f, 0.2f, 0.2f, 0.0f},
-        {"missing width", EGCodeExtrusionRole::ExternalPerimeter, 50.0f, 0.0f, 0.2f, 0.2f, 0.0f},
-        {"missing vertical separation", EGCodeExtrusionRole::ExternalPerimeter, 50.0f, 0.4f, 0.0f, 0.0f, 0.0f},
-        {"wall at a full bead", EGCodeExtrusionRole::ExternalPerimeter, 100.0f, 0.4f, 0.2f, 0.2f, std::atan(2.0f) * degrees},
-        {"wall past a full bead", EGCodeExtrusionRole::OverhangPerimeter, 150.0f, 0.4f, 0.2f, 0.2f, std::atan(3.0f) * degrees},
-        {"wall at the cap", EGCodeExtrusionRole::Perimeter, libvgcode::PathVertex::MAX_OVERHANG_PERCENTAGE, 0.4f, 0.2f, 0.2f, 90.0f},
-        {"wall height used without slice spacing", EGCodeExtrusionRole::ExternalPerimeter, 150.0f, 0.4f, 0.3f, 0.0f, std::atan(2.0f) * degrees},
+    const std::array<Case, 8> cases{{
+        {"fully unsupported bridge without dimensions", EGCodeExtrusionRole::BridgeInfill, 100.0f, 0.0f, 90.0f},
+        {"bridge above a full bead", EGCodeExtrusionRole::BridgeInfill, 120.0f, 2.0f, 90.0f},
+        {"fully supported", EGCodeExtrusionRole::ExternalPerimeter, 0.0f, 2.0f, 0.0f},
+        {"percentage below the supported range", EGCodeExtrusionRole::Perimeter, -10.0f, 2.0f, 0.0f},
+        {"wall without dimensions", EGCodeExtrusionRole::ExternalPerimeter, 50.0f, 0.0f, 0.0f},
+        {"wall at a full bead", EGCodeExtrusionRole::ExternalPerimeter, 100.0f, 2.0f, std::atan(2.0f) * degrees},
+        {"wall past a full bead", EGCodeExtrusionRole::OverhangPerimeter, 150.0f, 2.0f, std::atan(3.0f) * degrees},
+        {"wall at the cap", EGCodeExtrusionRole::Perimeter, libvgcode::PathVertex::MAX_OVERHANG_PERCENTAGE, 2.0f,
+         90.0f},
     }};
 
     for (const Case &test : cases) {
         DYNAMIC_SECTION(test.name) {
             libvgcode::PathVertex vertex;
-            vertex.role                = test.role;
-            vertex.overhang_percentage = test.percentage;
-            vertex.width               = test.width;
-            vertex.height              = test.height;
-            vertex.overhang_z_distance = test.z_distance;
+            vertex.role                 = test.role;
+            vertex.overhang_percentage  = test.percentage;
+            vertex.overhang_width_ratio = test.width_ratio;
             CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(test.expected_degree, 1e-4));
             // The percentage view shows the unsupported share of the bead.
             CHECK_THAT(vertex.overhang_share(), Catch::Matchers::WithinAbs(std::clamp(test.percentage, 0.0f, 100.0f), 1e-6));
@@ -129,7 +124,7 @@ std::optional<float> overhang_value_of(const std::vector<libvgcode::PathVertex> 
 {
     const auto overhang = Slic3r::GUI::GCodeViewer::line_overhang(id, vertices.size(),
         [&vertices](size_t i) -> const libvgcode::PathVertex & { return vertices[i]; });
-    return overhang ? std::optional<float>(overhang->in(percentage)) : std::nullopt;
+    return overhang ? std::optional<float>(percentage ? overhang->share : overhang->degree) : std::nullopt;
 }
 
 // The share the G-code line of vertex `id` among `vertices` reads.
@@ -216,11 +211,9 @@ TEST_CASE("A line reads its largest overhang in each unit", "[GCodeViewer][Overh
 {
     // Over slice planes 0.2 mm apart, 60 % of a 0.35 mm bead hangs 0.21 mm and 50 % of a 0.6 mm bead 0.3 mm.
     libvgcode::PathVertex narrow = line_vertex(7, 60.0f);
-    narrow.width = 0.35f;
-    narrow.overhang_z_distance = 0.2f;
+    narrow.overhang_width_ratio = 0.35f / 0.2f;
     libvgcode::PathVertex wide = line_vertex(7, 50.0f);
-    wide.width = 0.6f;
-    wide.overhang_z_distance = 0.2f;
+    wide.overhang_width_ratio = 0.6f / 0.2f;
     const std::vector<libvgcode::PathVertex> vertices{line_vertex(6, 100.0f), narrow, wide, line_vertex(8, 100.0f)};
     constexpr float degrees = 57.29577951308232f;
     for (size_t id = 1; id <= 2; ++id) {
@@ -260,12 +253,10 @@ TEST_CASE("The overhang view value follows the selected unit and is absent witho
     for (const Case &test : cases) {
         DYNAMIC_SECTION(test.name) {
             libvgcode::PathVertex vertex;
-            vertex.type                = libvgcode::EMoveType::Extrude;
-            vertex.role                = test.role;
-            vertex.width               = 0.4f;
-            vertex.height              = 0.2f;
-            vertex.overhang_z_distance = 0.2f;
-            vertex.overhang_percentage = test.percentage;
+            vertex.type                 = libvgcode::EMoveType::Extrude;
+            vertex.role                 = test.role;
+            vertex.overhang_width_ratio = 0.4f / 0.2f;
+            vertex.overhang_percentage  = test.percentage;
             const std::optional<float> share  = vertex.overhang_view_value(true);
             const std::optional<float> degree = vertex.overhang_view_value(false);
             REQUIRE(share.has_value() == test.share.has_value());
@@ -333,7 +324,7 @@ TEST_CASE("Overhang angles use WIDTH before the display cap", "[GCodeViewer][Ove
     const auto &last = vertices.back();
     REQUIRE(last.is_extrusion());
     CHECK_THAT(last.width, WithinAbs(2., 1e-5));
-    CHECK_THAT(last.overhang_width, WithinAbs(2.4, 1e-5));
+    CHECK_THAT(last.overhang_width_ratio, WithinAbs(2.4 / 0.4, 1e-5));
     CHECK_THAT(last.overhang_degree(), WithinAbs(56.30993, 1e-4));
 }
 
@@ -361,19 +352,26 @@ TEST_CASE("Overhang angles keep the commanded width through acceleration", "[GCo
     REQUIRE(std::any_of(result.moves.begin(), result.moves.end(), [](const auto &move) {
         return move.internal_only && move.overhang_percentage > 0.0f;
     }));
+    const auto vertices = preview_vertices(result);
     size_t measured = 0;
-    for (const auto &vertex : preview_vertices(result)) {
+    size_t paths = 0;
+    for (size_t i = 1; i < vertices.size(); ++i) {
+        const auto &vertex = vertices[i];
         if (!vertex.is_extrusion() || vertex.overhang_percentage <= 0.0f)
             continue;
         ++measured;
+        // a path starts with a phantom vertex where the one before it ends
+        paths += vertex.position == vertices[i - 1].position ? 1 : 0;
         CHECK_THAT(vertex.overhang_degree(), Catch::Matchers::WithinAbs(45.0f, 1e-3f));
     }
-    CHECK(measured > 1);
+    CHECK(measured > 2);
+    // The widths interpolated for display at the speed vertices start no path within the line.
+    CHECK(paths == 1);
 }
 
 // libvgcode starts a path, with a phantom vertex in front of it, where a value the preview colours by changes. With
-// overhang metadata a new width, height or percentage starts one, as the angle reads them. G-code without it keeps the
-// paths it had, where a width change alone starts none.
+// overhang metadata a new percentage starts one, and so does a new ratio of the width to the slice spacing, as the
+// angle reads them. G-code without it keeps the paths it had, where a width change alone starts none.
 TEST_CASE("Preview paths split on overhang values only when the G-code has overhang metadata",
           "[GCodeViewer][Overhang][Regression]")
 {

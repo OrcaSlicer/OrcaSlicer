@@ -166,7 +166,7 @@ TEST_CASE("All mixed infill passes are excluded from overhang metadata", "[Mixed
         repeated |= move.height <= 0.1f;
         CHECK(move.overhang_percentage == GCodeProcessor::NO_OVERHANG_PERCENTAGE);
         CHECK(move.overhang_profile_id == 0);
-        CHECK(move.overhang_z_distance == 0.f);
+        CHECK(move.overhang_width_ratio == 0.f);
     }
     CHECK(first_pass);
     CHECK(repeated);
@@ -225,11 +225,11 @@ TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs t
         CAPTURE(below_top);
         if (std::abs(below_top) < 1e-3) {
             CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(0., 1e-3));
-            CHECK_THAT(move.overhang_z_distance, Catch::Matchers::WithinAbs(0., 1e-5));
+            CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(second_pass_height, 1e-5));
             ++second_pass;
         } else if (std::abs(below_top - second_pass_height) < 1e-3) {
             CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(50., 0.1));
-            CHECK_THAT(move.overhang_z_distance, Catch::Matchers::WithinAbs(layer_height, 1e-5));
+            CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(layer_height, 1e-5));
             ++first_pass;
         }
     }

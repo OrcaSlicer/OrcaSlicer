@@ -276,12 +276,11 @@ inline constexpr float DEFAULT_FILAMENT_DENSITY = 1.245f;
             // Orca: Unsupported extrusion width in percent of the line width, copied from the active G-code tag.
             // Walls may exceed 100, up to MAX_OVERHANG_PERCENTAGE; NO_OVERHANG_PERCENTAGE where the role is not measured.
             float overhang_percentage{ 0.0f };
-            // Orca: Distance between the contours' slicing planes in mm; zero means unavailable in legacy G-code.
-            float overhang_z_distance{ 0.0f };
+            // Orca: The line's width over the distance between the contours' slicing planes, which turns the percentage
+            // into an angle; zero where the role is not measured.
+            float overhang_width_ratio{ 0.0f };
             // One-based index; actual-speed vertices retain the source line's profile when copied.
             unsigned int overhang_profile_id{ 0 };
-            // WIDTH before the renderer's width cap. Zero falls back to the computed extrusion width.
-            float overhang_width{ 0.0f };
 
             float volumetric_rate() const { return feedrate * mm3_per_mm; }
             float actual_volumetric_rate() const { return actual_feedrate * mm3_per_mm; }

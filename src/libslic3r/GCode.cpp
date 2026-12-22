@@ -5185,54 +5185,115 @@ static bool prepares_overhang_estimator(const Layer &layer, bool overhang_fan)
     });
 }
 
-// Orca: Measure surfaces and external bridges against printed beads. Slice outlines include the empty space
-// inside sparse infill, so use the widths of the lower layer's extrusion paths.
-std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(const Layer *layer, bool allow_arcs)
+// Orca: The line the nozzle follows along `path`. The chords kept for wiping can lie well inside the printed arc, so
+// follow the arc, with an error below half a rounding unit of the percentage tag.
+static Polyline printed_centerline(const ExtrusionPath &path, bool allow_arcs)
 {
+    const Polyline3 &polyline = path.polyline;
+    if (!allow_arcs || path.z_contoured || polyline.fitting_result.empty())
+        return polyline.to_polyline();
+
+    Polyline centerline;
+    size_t next = 0;
+    for (const PathFittingData &segment : polyline.fitting_result) {
+        if (segment.path_type != EMovePathType::Arc_move_cw && segment.path_type != EMovePathType::Arc_move_ccw)
+            continue;
+        const ArcSegment &arc = segment.arc_data;
+        if (!arc.is_valid() || arc.length <= 0. || arc.radius <= 0. ||
+            segment.end_point_index >= polyline.points.size() || segment.start_point_index >= segment.end_point_index)
+            continue;
+        while (next <= segment.start_point_index)
+            centerline.points.push_back(polyline.points[next++].to_point());
+        const double sweep = std::min(arc.length / arc.radius, 2. * PI);
+        const size_t steps = Geometry::ArcWelder::arc_discretization_steps(
+            double(arc.radius), sweep, scale_(0.00025 * path.width));
+        const double step = (arc.direction == ArcDirection::Arc_Dir_CW ? -sweep : sweep) / steps;
+        for (size_t i = 1; i < steps; ++i) {
+            const double angle = arc.polar_start_theta + step * i;
+            centerline.points.emplace_back(arc.center.x() + arc.radius * std::cos(angle),
+                                           arc.center.y() + arc.radius * std::sin(angle));
+        }
+        next = segment.end_point_index;
+    }
+    while (next < polyline.points.size())
+        centerline.points.push_back(polyline.points[next++].to_point());
+    return centerline;
+}
+
+// Orca: Measure surfaces and external bridges against printed beads. Slice outlines include the empty space
+// inside sparse infill, so use the widths of the lower layer's extrusion paths. Offsetting and uniting a whole layer of
+// infill is slow: with `measured`, take only the parts of the beads that its surfaces and external bridges can reach.
+std::shared_ptr<const AABBTreeLines::LinesDistancer<Linef3>> infill_support_footprint(
+    const Layer *layer, bool allow_arcs, const Layer *measured)
+{
+    Polylines measured_lines;
+    float measured_width = 0.f;
+    if (measured != nullptr) {
+        const auto add_measured = [&](const ExtrusionPath &path) {
+            if (!overhang_uses_printed_footprint(path.role()) || path.polyline.points.size() < 2)
+                return;
+            measured_width = std::max(measured_width, path.width);
+            measured_lines.push_back(printed_centerline(path, allow_arcs));
+            // A speed or fan change along a fitted path prints its chords.
+            if (!path.polyline.fitting_result.empty())
+                measured_lines.push_back(path.polyline.to_polyline());
+        };
+        for (const LayerRegion *region : measured->regions()) {
+            for_each_extrusion_path(region->perimeters, add_measured);
+            for_each_extrusion_path(region->fills, add_measured);
+        }
+    }
+    EdgeGrid::Grid measured_cells;
+    if (!measured_lines.empty())
+        measured_cells.create({}, measured_lines, scale_(1.));
+    const auto reached = [&](const Point &a, const Point &b, float width) {
+        bool found = false;
+        auto visitor = [&](coord_t row, coord_t col) {
+            const auto edges = measured_cells.cell_data_range(row, col);
+            found = edges.first != edges.second;
+            return !found;
+        };
+        if (measured_lines.empty())
+            return false;
+        // The square joins of a bead's outline stick out past half its width.
+        const double reach = scale_(0.5 * measured_width + width + EPSILON);
+        // Long lines in pieces: the box around a diagonal one would cover most of the layer.
+        const Vec2d  line   = (b - a).cast<double>();
+        const size_t pieces = 1 + size_t(line.norm() / scale_(5.));
+        for (size_t i = 0; i < pieces && !found; ++i) {
+            const Point from = a + (line * (double(i) / pieces)).cast<coord_t>();
+            const Point to   = a + (line * (double(i + 1) / pieces)).cast<coord_t>();
+            BoundingBox box(from.cwiseMin(to), from.cwiseMax(to));
+            box.offset(reach);
+            measured_cells.visit_cells_intersecting_box(box, visitor);
+        }
+        return found;
+    };
+
     Polygons covered;
-    const auto add_path = [&covered, allow_arcs](const ExtrusionPath &path) {
+    const auto add_path = [&](const ExtrusionPath &path) {
         if (path.is_force_no_extrusion() || path.mm3_per_mm <= 0.0 || path.width <= EPSILON)
             return;
-        const Polyline3 &polyline = path.polyline;
-        // A bead extends past its centerline endpoints. Butt caps leave artificial gaps at seams.
-        const auto add_bead = [&](Polyline line) {
-            Polylines lines;
-            lines.emplace_back(std::move(line));
-            polygons_append(covered, offset(lines, float(scale_(path.width / 2)), DefaultLineJoinType,
-                                            DefaultLineMiterLimit, etOpenRound, scale_(0.00025 * path.width)));
-        };
-        if (!allow_arcs || path.z_contoured || polyline.fitting_result.empty()) {
-            add_bead(polyline.to_polyline());
-            return;
-        }
-
-        // The chords kept for wiping can lie well inside the printed arc. Keep the error below
-        // half a rounding unit of the percentage tag, and offset the entire path for continuous joins.
-        Polyline centerline;
-        size_t next = 0;
-        for (const PathFittingData &segment : polyline.fitting_result) {
-            if (segment.path_type != EMovePathType::Arc_move_cw && segment.path_type != EMovePathType::Arc_move_ccw)
-                continue;
-            const ArcSegment &arc = segment.arc_data;
-            if (!arc.is_valid() || arc.length <= 0. || arc.radius <= 0. || segment.end_point_index >= polyline.points.size() ||
-                segment.start_point_index >= segment.end_point_index)
-                continue;
-            while (next <= segment.start_point_index)
-                centerline.points.push_back(polyline.points[next++].to_point());
-            const double sweep = std::min(arc.length / arc.radius, 2. * PI);
-            const size_t steps = Geometry::ArcWelder::arc_discretization_steps(
-                double(arc.radius), sweep, scale_(0.00025 * path.width));
-            const double step = (arc.direction == ArcDirection::Arc_Dir_CW ? -sweep : sweep) / steps;
-            for (size_t i = 1; i < steps; ++i) {
-                const double angle = arc.polar_start_theta + step * i;
-                centerline.points.emplace_back(arc.center.x() + arc.radius * std::cos(angle),
-                                               arc.center.y() + arc.radius * std::sin(angle));
+        Polyline  centerline = printed_centerline(path, allow_arcs);
+        Polylines runs;
+        if (measured == nullptr)
+            runs.push_back(std::move(centerline));
+        else {
+            bool in_run = false;
+            for (size_t i = 1; i < centerline.size(); ++i) {
+                const Point &a = centerline.points[i - 1];
+                const Point &b = centerline.points[i];
+                const bool   was_in_run = std::exchange(in_run, reached(a, b, path.width));
+                if (in_run && !was_in_run)
+                    runs.emplace_back(Points{a});
+                if (in_run)
+                    runs.back().points.push_back(b);
             }
-            next = segment.end_point_index;
         }
-        while (next < polyline.points.size())
-            centerline.points.push_back(polyline.points[next++].to_point());
-        add_bead(std::move(centerline));
+        // A bead extends past its centerline endpoints. Butt caps leave artificial gaps at seams.
+        if (!runs.empty())
+            polygons_append(covered, offset(runs, float(scale_(path.width / 2)), DefaultLineJoinType,
+                                            DefaultLineMiterLimit, etOpenRound, scale_(0.00025 * path.width)));
     };
     if (layer != nullptr)
         for (const LayerRegion *region : layer->regions()) {

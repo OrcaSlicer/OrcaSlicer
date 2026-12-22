@@ -593,7 +593,6 @@ public:
     {
         float share;
         float degree;
-        float in(bool percentage) const { return percentage ? share : degree; }
     };
     // Orca: The overhang of vertex `id`'s G-code line, none when no vertex of the line is measured. A line with a local
     // profile is drawn as several vertices, each with the value and the width of its part, and reads as its largest one

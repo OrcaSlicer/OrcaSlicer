@@ -39599,7 +39599,6 @@ msgid "Overhang: %.1f °"
 msgstr "Túlnyúlás: %.1f °"
 
 # AI Translated
-# Needs human review: Rewrote a person's translation: This is the overhang tooltip's value label. It uses the glossary's Overhang term and preserves the %s placeholder.
 #. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
 #, c-format, boost-format
 msgid "Overhang: %s"

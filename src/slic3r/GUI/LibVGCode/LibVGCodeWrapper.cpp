@@ -241,11 +241,8 @@ static bool starts_path(const Slic3r::GCodeProcessorResult::MoveVertex& prev,
         || prev.mm3_per_mm != curr.mm3_per_mm || prev.acceleration != curr.acceleration || prev.jerk != curr.jerk
         // Orca: Split when overhang source values change so percentage and derived degree
         // colors begin at the exact G-code boundary.
-        || (has_overhang_metadata &&
-            (prev.width != curr.width || prev.height != curr.height ||
-             prev.overhang_percentage != curr.overhang_percentage ||
-             // Orca: A reference-plane change can change angles without changing percentage or extrusion size.
-             prev.overhang_z_distance != curr.overhang_z_distance));
+        || (has_overhang_metadata && (prev.overhang_percentage != curr.overhang_percentage ||
+                                      prev.overhang_width_ratio != curr.overhang_width_ratio));
 }
 
 void LayersClosedByInfill::add(uint32_t layer_id, int object_id, EGCodeExtrusionRole role, EMoveType type)
@@ -345,7 +342,6 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
     uint32_t src_layer_id = std::numeric_limits<uint32_t>::max();
     uint32_t layer_id     = 0;
     LayersClosedByInfill closed_layers;
-    size_t line_start = 0;
     result.for_each_preview_move([&](const auto &prev, const auto &curr, bool first) {
         const EMoveType curr_type = convert(curr.type);
         const EGCodeExtrusionRole curr_role = convert(curr.extrusion_role);
@@ -355,8 +351,6 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
             src_layer_id = curr.layer_id;
         }
         closed_layers.add(layer_id, curr.object_label_id, curr_role, curr_type);
-        if (first || prev.gcode_id != curr.gcode_id || prev.type != curr.type)
-            line_start = ret.vertices.size();
         if (starts_path(prev, curr, first, result.has_overhang_metadata)) {
             // to allow libvgcode to properly detect the start/end of a path we need to add a 'phantom' vertex
             // equal to the current one with the exception of the position, which should match the previous move position,
@@ -369,8 +363,8 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
                 /* ORCA: Add Pressure Advance visualization support */ 0.0f, curr.pressure_advance,
                 /* ORCA: Add Acceleration visualization support */ curr.acceleration,
                 /* ORCA: Add Jerk visualization support */ curr.jerk,
-                /* Orca: Preserve percentage and slice spacing on the phantom vertex. */
-                curr.overhang_percentage, curr.overhang_z_distance };
+                /* Orca: Preserve overhang metadata on the phantom vertex. */
+                curr.overhang_percentage, curr.overhang_width_ratio };
 #else
             const libvgcode::PathVertex vertex = { xform_pos(prev.position), curr.height, curr.width, curr.feedrate, prev.actual_feedrate,
                 curr.mm3_per_mm, curr.fan_speed, curr.temperature, curr_role, curr_type,
@@ -379,8 +373,8 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
                 /* ORCA: Add Pressure Advance visualization support */ 0.0f, curr.pressure_advance,
                 /* ORCA: Add Acceleration visualization support */ curr.acceleration,
                 /* ORCA: Add Jerk visualization support */ curr.jerk,
-                /* Orca: Preserve percentage and slice spacing on the phantom vertex. */
-                curr.overhang_percentage, curr.overhang_z_distance };
+                /* Orca: Preserve overhang metadata on the phantom vertex. */
+                curr.overhang_percentage, curr.overhang_width_ratio };
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
             ret.vertices.emplace_back(vertex);
         }
@@ -395,7 +389,7 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
             /* ORCA: Add Acceleration visualization support */ curr.acceleration,
             /* ORCA: Add Jerk visualization support */ curr.jerk,
             /* Orca: Copy parsed overhang metadata to the rendered path vertex. */
-            curr.overhang_percentage, curr.overhang_z_distance };
+            curr.overhang_percentage, curr.overhang_width_ratio };
 #else
         const libvgcode::PathVertex vertex = { xform_pos(curr.position), curr.height, curr.width, curr.feedrate, curr.actual_feedrate,
             curr.mm3_per_mm, curr.fan_speed, curr.temperature, curr_role, curr_type,
@@ -405,16 +399,9 @@ GCodeInputData convert(const Slic3r::GCodeProcessorResult& result, const std::ve
             /* ORCA: Add Acceleration visualization support */ curr.acceleration,
             /* ORCA: Add Jerk visualization support */ curr.jerk,
             /* Orca: Copy parsed overhang metadata to the rendered path vertex. */
-            curr.overhang_percentage, curr.overhang_z_distance };
+            curr.overhang_percentage, curr.overhang_width_ratio };
 #endif // VGCODE_ENABLE_COG_AND_TOOL_MARKERS
         ret.vertices.emplace_back(vertex);
-        // Actual-speed and profile vertices precede their source move. Keep their interpolated
-        // display widths, but convert the whole move's percentages with its commanded width.
-        if (result.has_overhang_metadata && !curr.internal_only && curr_type == EMoveType::Extrude) {
-            for (size_t i = line_start; i < ret.vertices.size(); ++i)
-                ret.vertices[i].overhang_width = curr.overhang_width > 0.f ? curr.overhang_width : curr.width;
-            line_start = ret.vertices.size();
-        }
     });
     assert(ret.vertices.size() == vertices_count);
     // A no-op when the count above is exact; restores the exact fit if the count ever drifts.

@@ -39495,7 +39495,6 @@ msgid "Overhang: %.1f °"
 msgstr "Çıkıntı: %.1f °"
 
 # AI Translated
-# Needs human review: Rewrote a person's translation: This new detail label uses the glossary term for singular Overhang followed by a formatted value; match the punctuation and wording of the adjacent new numeric Overhang labels.
 #. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
 #, c-format, boost-format
 msgid "Overhang: %s"
