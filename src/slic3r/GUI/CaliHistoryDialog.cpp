@@ -878,7 +878,7 @@ NewCalibrationHistoryDialog::NewCalibrationHistoryDialog(wxWindow *parent, const
             }
             for (auto nozzle_item : rack->GetRackNozzles()) {
                 if (nozzle_item.second.IsNormal()) {
-                    m_comboBox_nozzle_id->Append(wxString::Format("%d", nozzle_item.first + 1), wxNullBitmap, new int{0x10 | nozzle_item.first});
+                    m_comboBox_nozzle_id->Append(wxString::Format("%d", nozzle_item.first + 1), wxNullBitmap, new int{RACK_NOZZLE_POS_BASE | nozzle_item.first});
                 }
             }
         }

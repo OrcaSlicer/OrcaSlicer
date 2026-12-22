@@ -456,6 +456,22 @@ static std::unordered_map<std::string, NozzleType> _str2_nozzle_type = {
     {"05", NozzleType::ntTungstenCarbide}
 };
 
+// Orca: tool classification as Bambu Studio does it (s_parse_nozzle_type there): "H..." is a hotend,
+// "C..." a cutting tool whose second letter 'E' marks a pen, anything else an unknown tool.
+static DevNozzle::ToolKind s_parse_tool_kind(const std::string& nozzle_type_str)
+{
+    if (NozzleTypeStrToEumn.count(nozzle_type_str) != 0 || nozzle_type_str == "N/A")
+        return DevNozzle::ToolKind::Hotend;
+    if (nozzle_type_str.length() < 4)
+        return DevNozzle::ToolKind::Unknown;
+
+    switch (nozzle_type_str[0]) {
+    case 'H': return DevNozzle::ToolKind::Hotend;
+    case 'C': return nozzle_type_str[1] == 'E' ? DevNozzle::ToolKind::Pen : DevNozzle::ToolKind::Cutter;
+    default: return DevNozzle::ToolKind::Unknown;
+    }
+}
+
 static void s_parse_nozzle_type(const std::string& nozzle_type_str, DevNozzle& nozzle)
 {
     if (NozzleTypeStrToEumn.count(nozzle_type_str) != 0)
@@ -608,6 +624,7 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_is_exist = MultiNozzleUtils::reported_hotend_present(*exist_bits, njon["id"].get<int>());
             nozzle_obj.m_diameter = njon["diameter"].get<float>();
             s_parse_nozzle_type(njon["type"].get<std::string>(), nozzle_obj);
+            nozzle_obj.m_tool_kind = s_parse_tool_kind(njon["type"].get<std::string>());
             if (njon.contains("stat"))/*maybe not contains*/
             {
                 nozzle_obj.SetStatus(njon["stat"].get<int>());
@@ -695,9 +712,9 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
 
 DevNozzle DevNozzleSystem::GetNozzleByIdCode(int id_code) const
 {
-    if (id_code >= 0x10 && m_nozzle_rack->IsDirectConnectedRack()) {
+    if (id_code >= RACK_NOZZLE_POS_BASE && m_nozzle_rack->IsDirectConnectedRack()) {
         // a hotend the toolhead picked up keeps its address but leaves the rack map
-        return GetNozzleByAddrId(id_code - 0x10).value_or(DevNozzle());
+        return GetNozzleByAddrId(id_code - RACK_NOZZLE_POS_BASE).value_or(DevNozzle());
     }
     return GetNozzleByPosId(id_code);
 }

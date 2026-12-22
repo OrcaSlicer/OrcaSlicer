@@ -464,6 +464,46 @@ TEST_CASE("A Type1 tower wipes the same way after a toolchange on every plate", 
     }
 }
 
+static std::vector<double> lowest_purge_y_per_toolchange(const std::string &gcode)
+{
+    const std::string purge_start = ";" + GCodeProcessor::Toolchange_Wipe_Tag;
+    const std::string purge_end   = "; CP TOOLCHANGE END";
+    std::vector<double> rows;
+    for (size_t pos = gcode.find(purge_start); pos != std::string::npos; pos = gcode.find(purge_start, pos + 1)) {
+        const size_t end = gcode.find(purge_end, pos);
+        REQUIRE(end != std::string::npos);
+        double lowest = std::numeric_limits<double>::max();
+        GCodeReader reader;
+        reader.parse_buffer(gcode.substr(pos, end - pos), [&lowest](GCodeReader &parser, const GCodeReader::GCodeLine &line) {
+            if (line.has_e() && line.e() > 0.f)
+                lowest = std::min(lowest, double(line.new_Y(parser)));
+        });
+        rows.push_back(lowest);
+    }
+    return rows;
+}
+
+TEST_CASE("A Type 1 tower without sparse layers purges its first layer from the front of the tower", "[WipeTower][Regression]")
+{
+    DynamicPrintConfig config = wipe_tower_toolchange_config("marlin");
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" },
+                                    { "wipe_tower_no_sparse_layers", "1" },
+                                    { "layer_height", "0.2" },
+                                    { "enable_support", "1" },
+                                    { "raft_layers", "2" },
+                                    { "support_filament", "1" },
+                                    { "support_interface_filament", "1" } });
+    const std::vector<double> rows = lowest_purge_y_per_toolchange(slice_with_prime_tower(config));
+    REQUIRE(rows.size() > 2);
+    // With one tool change per layer, every purge's lowest row is the front of the tower.
+    const double front = *std::min_element(rows.begin(), rows.end());
+    const double line_width = 0.5;
+    for (size_t i = 0; i < rows.size(); ++i) {
+        CAPTURE(i);
+        CHECK_THAT(rows[i], Catch::Matchers::WithinAbs(front, line_width));
+    }
+}
+
 TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", "[WipeTower]")
 {
     SECTION("klipper") {
@@ -501,6 +541,24 @@ TEST_CASE("The wipe tower's toolchange planner flush follows the gcode flavor", 
         CHECK(m400_only_where_needed(tower, true));
         CHECK(unsynced_interface_cooldowns(tower) > 0);
     }
+}
+
+TEST_CASE("A Type 1 tower reheats for the purge without stopping the toolhead", "[WipeTower][Regression]")
+{
+    const std::string flavor = GENERATE("marlin", "klipper");
+    CAPTURE(flavor);
+    DynamicPrintConfig config = wipe_tower_toolchange_config(flavor);
+    config.set_deserialize_strict({ { "wipe_tower_type", "type1" }, { "filament_cooling_before_tower", "10,10" } });
+    const std::string tower = sliced_wipe_tower(config);
+    const std::string reheat = ";Wipe tower reheat before wipe";
+    size_t reheats = 0;
+    for (size_t pos = tower.find(reheat); pos != std::string::npos; pos = tower.find(reheat, pos + 1), ++reheats) {
+        const size_t line_start = tower.rfind('\n', pos);
+        REQUIRE(line_start != std::string::npos);
+        CHECK(tower.compare(line_start + 1, 4, "M104") == 0);
+        CHECK(tower.compare(line_start >= 4 ? line_start - 4 : 0, 4, "M400") != 0);
+    }
+    CHECK(reheats > 0);
 }
 
 TEST_CASE("The wipe tower sets Klipper's acceleration and accel_to_decel on one line", "[WipeTower]")

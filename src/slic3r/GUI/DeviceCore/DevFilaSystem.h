@@ -276,6 +276,9 @@ public:
     }
     int   GetLeftDryTime() const { return m_left_dry_time; }
 
+    // Studio devAmsTypeUtil::CanAutoRetract - an external spool or a rack AMS cannot pull its filament back out
+    bool  CanAutoRetract() const { return m_ams_type != EXT_SPOOL && !IsRackAms(); }
+
     // remote drying control
     bool IsSupportRemoteDry(const MachineObject* obj) const;
     std::optional<DryStatus> GetDryStatus() const { return m_dry_status; };
