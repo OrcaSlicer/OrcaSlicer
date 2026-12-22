@@ -26,6 +26,114 @@
 
 namespace Slic3r { namespace MultiNozzleUtils {
 // ==================== tool function implementations ====================
+std::vector<std::string> nozzle_diameter_keys_for_filaments(const std::vector<std::string> &filament_diameter_map)
+{
+    std::vector<std::string> keys = filament_diameter_map;
+    for (std::string &key : keys) {
+        if (key.empty() || key.find(';') != std::string::npos)
+            continue;
+        const double diameter = string_to_double_decimal_point(key);
+        if (diameter > 0.)
+            key = format_diameter_to_str(diameter);
+    }
+    return keys;
+}
+
+std::vector<int> rack_hotend_capacities(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list)
+{
+    // build_nozzle_list() keeps the topology's order and ends each tool at its last installed nozzle, so the n-th entry
+    // of a tool in the list is the n-th nozzle of that tool in the topology.
+    std::vector<int> capacities(nozzle_list.size(), 0);
+    std::map<int, int> entries_of_tool;
+    for (size_t i = 0; i < nozzle_list.size(); ++i) {
+        const NozzleInfo &nozzle = nozzle_list[i];
+        const int         nth    = entries_of_tool[nozzle.extruder_id]++;
+        if (!nozzle.installed)
+            continue;
+        int addr_id = nth;
+        int seen    = 0;
+        for (const MachineTopology::Nozzle &position : topology.nozzles)
+            if (position.tool == nozzle.extruder_id && seen++ == nth) {
+                addr_id = position.addr_id;
+                break;
+            }
+        capacities[i] = std::max(1, topology.lanes_feeding(nozzle.extruder_id, addr_id));
+    }
+    return capacities;
+}
+
+std::vector<int> add_virtual_rack_hotends(const MachineTopology           &topology,
+                                          std::vector<NozzleInfo>         &nozzle_list,
+                                          const std::vector<unsigned int> &used_filaments,
+                                          const std::vector<std::string>  &selected_nozzle_diameters,
+                                          const std::string               &default_diameter)
+{
+    const std::vector<int> real_capacities = rack_hotend_capacities(topology, nozzle_list);
+    auto nozzle_capacity = [&real_capacities](const NozzleInfo &nozzle) {
+        if (!nozzle.installed)
+            return 0;
+        // The appended virtual hotends come after the real ones and hold one filament each.
+        return nozzle.group_id >= 0 && size_t(nozzle.group_id) < real_capacities.size() ? real_capacities[size_t(nozzle.group_id)] : 1;
+    };
+    auto append_virtual_nozzle = [&nozzle_list](NozzleInfo virtual_nozzle) {
+        virtual_nozzle.group_id  = int(nozzle_list.size());
+        virtual_nozzle.installed = true;
+        nozzle_list.emplace_back(std::move(virtual_nozzle));
+    };
+
+    // Filaments given a size need room on hotends of that size; pad each size's shortfall from one of its real
+    // hotends (a Standard one if there is one).
+    std::map<std::string, int>        size_demand;
+    std::map<std::string, int>        size_supply;
+    std::map<std::string, NozzleInfo> size_source;
+    int                               unsized = 0;
+    for (unsigned int fil : used_filaments) {
+        const std::string &diameter = fil < selected_nozzle_diameters.size() ? selected_nozzle_diameters[fil] : std::string();
+        if (diameter.empty() || diameter.find(';') != std::string::npos)
+            ++unsized;
+        else
+            ++size_demand[format_diameter_to_str(string_to_double_decimal_point(diameter))];
+    }
+    for (const NozzleInfo &nozzle : nozzle_list) {
+        const int capacity = nozzle_capacity(nozzle);
+        if (capacity <= 0)
+            continue;
+        size_supply[nozzle.diameter] += capacity;
+        auto it = size_source.find(nozzle.diameter);
+        if (it == size_source.end() || (it->second.volume_type != NozzleVolumeType::nvtStandard && nozzle.volume_type == NozzleVolumeType::nvtStandard))
+            size_source[nozzle.diameter] = nozzle;
+    }
+    for (const auto &[diameter, demand] : size_demand) {
+        // No installed hotend of that size: nothing to copy, and the assignment reports it.
+        const auto source = size_source.find(diameter);
+        if (source == size_source.end())
+            continue;
+        for (int supplied = size_supply[diameter]; supplied < demand; ++supplied)
+            append_virtual_nozzle(source->second);
+    }
+    // The rest, unsized filaments included, take Standard hotends of the printer's own size.
+    auto usable = [&nozzle_list, &nozzle_capacity]() {
+        int count = 0;
+        for (const NozzleInfo &nozzle : nozzle_list)
+            count += nozzle_capacity(nozzle);
+        return count;
+    };
+    if (unsized > 0 && usable() < int(used_filaments.size())) {
+        NozzleInfo virtual_nozzle;
+        virtual_nozzle.diameter    = default_diameter;
+        virtual_nozzle.volume_type = NozzleVolumeType::nvtStandard;
+        virtual_nozzle.extruder_id = 0;
+        while (usable() < int(used_filaments.size()))
+            append_virtual_nozzle(virtual_nozzle);
+    }
+
+    std::vector<int> capacities(nozzle_list.size(), 0);
+    for (const NozzleInfo &nozzle : nozzle_list)
+        if (nozzle.group_id >= 0 && nozzle.group_id < int(nozzle_list.size()))
+            capacities[size_t(nozzle.group_id)] = nozzle_capacity(nozzle);
+    return capacities;
+}
+
 std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topology, const PrintConfig &print_config, const std::vector<unsigned int> &filament_ids)
 {
     std::vector<double> missing;
@@ -328,6 +436,9 @@ bool LayeredNozzleGroupResult::are_filaments_same_extruder(int filament_id1, int
     std::optional<NozzleInfo> nozzle_info2 = get_nozzle_for_filament(filament_id2, layer_id);
 
     if (!nozzle_info1 || !nozzle_info2) return false;
+
+    if (_handle_nozzle_as_extruder)
+        return nozzle_info1->group_id == nozzle_info2->group_id;
 
     return nozzle_info1->extruder_id == nozzle_info2->extruder_id;
 }
