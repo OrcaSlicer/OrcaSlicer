@@ -48,6 +48,10 @@
 #include "libslic3r/Flow.hpp"
 #include "libslic3r/Utils.hpp"
 #include "Plater.hpp"
+#include "PartPlate.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/Print.hpp"
 
 namespace Slic3r { namespace GUI {
 
@@ -123,10 +127,14 @@ bool is_belt_printer_selected()
 int calib_filament_extruder(size_t filament_id)
 {
     PresetBundle&       bundle  = *wxGetApp().preset_bundle;
-    const Plater&       plater  = *wxGetApp().plater();
+    Plater&             plater  = *wxGetApp().plater();
     const auto*         nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
+    // Reads the selected printer, since a print has the previous printer's settings until its next apply().
+    const bool          assigns_tools = filament_map_assigns_tools(bundle.printers.get_edited_preset().config,
+                                                                   Machine::from_bambu_flag(bundle.is_bbl_vendor()).groups_filaments_onto_nozzles(),
+                                                                   plater.get_partplate_list().get_current_fff_print().takes_filament_mapping());
     return bed_exclusion_extruder_for_filament(filament_id, plater.get_global_filament_map(), plater.get_global_filament_map_mode(),
-                                               bundle.is_bbl_vendor(), false, nozzles != nullptr ? nozzles->size() : 1);
+                                               assigns_tools, false, nozzles != nullptr ? nozzles->size() : 1);
 }
 
 CalibFilamentSelector::CalibFilamentSelector(wxWindow* parent) : m_parent(parent)

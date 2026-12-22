@@ -1,0 +1,12 @@
+{
+  "type": "filament",
+  "name": "Namma N-PLA @Namma ANA 600X",
+  "renamed_from": "Namma N-PLA @Namma ANA 600",
+  "inherits": "fdm_filament_pla",
+  "from": "system",
+  "setting_id": "h8DYSs5oe1t6T7zE",
+  "filament_id": "OF3rC5ik",
+  "instantiation": "true",
+  "pressure_advance": ["0.02"],
+  "compatible_printers": ["Namma ANA 600X 0.8 nozzle", "Namma ANA 600X 0.8 nozzle - COPY MODE", "Namma ANA 600X 0.8 nozzle - MIRROR MODE", "Namma ANA 600X 1.0 nozzle", "Namma ANA 600X 1.0 nozzle - COPY MODE", "Namma ANA 600X 1.0 nozzle - MIRROR MODE"]
+}

@@ -34,6 +34,11 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "libslic3r/Geometry.hpp"
 #include <math.h>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <numeric>
+#include <optional>
 #include <tuple>
 #include "libslic3r/Preset.hpp"
 #include "libslic3r/Config.hpp"
@@ -207,22 +212,16 @@ ColorRGBA Bed3D::DEFAULT_MODEL_COLOR_DARK        = { 0.255f, 0.255f, 0.283f, 1.0
 ColorRGBA Bed3D::DEFAULT_SOLID_GRID_COLOR        = { 0.9f, 0.9f, 0.9f, 1.0f };
 ColorRGBA Bed3D::DEFAULT_TRANSPARENT_GRID_COLOR  = { 0.9f, 0.9f, 0.9f, 0.6f };
 
-ColorRGBA Bed3D::AXIS_X_COLOR = ColorRGBA::X();
-ColorRGBA Bed3D::AXIS_Y_COLOR = ColorRGBA::Y();
-ColorRGBA Bed3D::AXIS_Z_COLOR = ColorRGBA::Z();
-
 void Bed3D::update_render_colors()
 {
-    Bed3D::AXIS_X_COLOR = ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Axis_X]);
-    Bed3D::AXIS_Y_COLOR = ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Axis_Y]);
-    Bed3D::AXIS_Z_COLOR = ImGuiWrapper::from_ImVec4(RenderColor::colors[RenderCol_Axis_Z]);
+    // ORCA: the axis colors come from the color set, see GUI_Colors
 }
 
 void Bed3D::load_render_colors()
 {
-    RenderColor::colors[RenderCol_Axis_X] = ImGuiWrapper::to_ImVec4(Bed3D::AXIS_X_COLOR);
-    RenderColor::colors[RenderCol_Axis_Y] = ImGuiWrapper::to_ImVec4(Bed3D::AXIS_Y_COLOR);
-    RenderColor::colors[RenderCol_Axis_Z] = ImGuiWrapper::to_ImVec4(Bed3D::AXIS_Z_COLOR);
+    RenderColor::colors[RenderCol_Axis_X] = ImGuiWrapper::to_ImVec4(ui_colors().axes[X]);
+    RenderColor::colors[RenderCol_Axis_Y] = ImGuiWrapper::to_ImVec4(ui_colors().axes[Y]);
+    RenderColor::colors[RenderCol_Axis_Z] = ImGuiWrapper::to_ImVec4(ui_colors().axes[Z]);
 }
 
 void Bed3D::Axes::render()
@@ -251,15 +250,15 @@ void Bed3D::Axes::render()
     //shader->set_uniform("emission_factor", 0.0f);
 
     // x axis
-    m_arrow.set_color(AXIS_X_COLOR);
+    m_arrow.set_color(ui_colors().axes[X]);
     render_axis(shader, Geometry::assemble_transform(m_origin, { 0.0, 0.5 * M_PI, 0.0 }));
 
     // y axis
-    m_arrow.set_color(AXIS_Y_COLOR);
+    m_arrow.set_color(ui_colors().axes[Y]);
     render_axis(shader, Geometry::assemble_transform(m_origin, { -0.5 * M_PI, 0.0, 0.0 }));
 
     // z axis
-    m_arrow.set_color(AXIS_Z_COLOR);
+    m_arrow.set_color(ui_colors().axes[Z]);
     render_axis(shader, Geometry::assemble_transform(m_origin));
 
     shader->stop_using();
@@ -340,6 +339,7 @@ bool Bed3D::set_shape(const Pointfs& printable_area, const double printable_heig
     m_model_filename = model_filename;
     //BBS add default bed
     m_triangles.reset();
+    m_surface.reset();
     if (with_reset) {
         //m_texture.reset();
         m_model.reset();
@@ -349,7 +349,8 @@ bool Bed3D::set_shape(const Pointfs& printable_area, const double printable_heig
 
     // Set the origin and size for rendering the coordinate system axes.
     m_axes.set_origin({ 0.0, 0.0, static_cast<double>(GROUND_Z) });
-    m_axes.set_stem_length(0.1f * static_cast<float>(m_build_volume.bounding_volume().max_size()));
+    const Vec2d plate_size = m_build_volume.bounding_volume2d().size();
+    m_axes.set_stem_length(0.1f * static_cast<float>(std::min(plate_size.x(), plate_size.y())));
 
     // unregister from picking
     // BBS: remove the bed picking logic
@@ -390,8 +391,11 @@ void Bed3D::on_change_color_mode(bool is_dark)
     m_is_dark = is_dark;
 }
 
-void Bed3D::render(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, float scale_factor, bool show_axes)
+void Bed3D::render(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom, float scale_factor, bool show_axes,
+    bool textured, const std::optional<Vec3d>& static_light_dir)
 {
+    m_textured         = textured;
+    m_static_light_dir = static_light_dir;
     render_internal(canvas, view_matrix, projection_matrix, bottom, scale_factor, show_axes);
 }
 
@@ -698,6 +702,96 @@ void Bed3D::update_bed_triangles()
     const_cast<BoundingBoxf3 &>(m_extended_bounding_box)  = calc_extended_bounding_box();
 }
 
+// ORCA: splits a bed model into the faces a build sheet covers and the rest. The sheet lies at the highest level that a
+// large share of the faces looking up lies at, as a frame or a carriage under the plate lies lower, and it covers the
+// largest piece of that level: where the level breaks, the plate ends, and the stops or clips at its height stay out.
+static void split_sheet(const GLModel::Geometry& model, GLModel::Geometry& sheet, GLModel::Geometry& rest)
+{
+    const size_t faces    = model.indices_count() / 3;
+    const auto   position = [&model](size_t face, size_t corner) {
+        return model.extract_position_3(model.extract_index(3 * face + corner));
+    };
+
+    // The area of each face looking up, none for the others, and the height of each face in steps of 0.1 mm.
+    std::vector<float>    up_area(faces, 0.0f);
+    std::vector<long>     height(faces);
+    std::map<long, float> level_area;
+    for (size_t i = 0; i < faces; ++i) {
+        const Vec3f a = position(i, 0), b = position(i, 1), c = position(i, 2);
+        const Vec3f normal     = (b - a).cross(c - a);
+        const float twice_area = normal.norm();
+        height[i] = std::lround((a.z() + b.z() + c.z()) * 10.0f / 3.0f);
+        if (normal.z() > 0.9f * twice_area) {
+            up_area[i] = 0.5f * twice_area;
+            level_area[height[i]] += up_area[i];
+        }
+    }
+    float largest = 0.0f;
+    for (const auto& level : level_area)
+        largest = std::max(largest, level.second);
+    long level = 0;
+    for (auto it = level_area.rbegin(); it != level_area.rend(); ++it)
+        if (it->second >= 0.25f * largest) {
+            level = it->first;
+            break;
+        }
+    const auto on_level = [&](size_t i) { return up_area[i] > 0.0f && height[i] >= level - 1 && height[i] <= level + 1; };
+
+    // The faces of the level, joined in pieces where they share a corner.
+    std::vector<size_t> piece(faces);
+    std::iota(piece.begin(), piece.end(), size_t(0));
+    const auto root = [&piece](size_t i) {
+        while (piece[i] != i) {
+            piece[i] = piece[piece[i]];
+            i        = piece[i];
+        }
+        return i;
+    };
+    std::map<std::array<float, 3>, size_t> corner_face;
+    for (size_t i = 0; i < faces; ++i)
+        if (on_level(i))
+            for (size_t j = 0; j < 3; ++j) {
+                const Vec3f p           = position(i, j);
+                const auto [it, added]  = corner_face.emplace(std::array<float, 3>{ p.x(), p.y(), p.z() }, i);
+                if (!added)
+                    piece[root(i)] = root(it->second);
+            }
+    std::vector<float> piece_area(faces, 0.0f);
+    for (size_t i = 0; i < faces; ++i)
+        if (on_level(i))
+            piece_area[root(i)] += up_area[i];
+    const size_t plate = std::max_element(piece_area.begin(), piece_area.end()) - piece_area.begin();
+
+    sheet.format = rest.format = model.format;
+    for (size_t i = 0; i < faces; ++i) {
+        GLModel::Geometry& part = on_level(i) && root(i) == plate ? sheet : rest;
+        for (size_t j = 0; j < 3; ++j) {
+            const unsigned int id = model.extract_index(3 * i + j);
+            part.add_vertex(model.extract_position_3(id), model.extract_normal_3(id));
+        }
+        const unsigned int count = static_cast<unsigned int>(part.vertices_count());
+        part.add_triangle(count - 3, count - 2, count - 1);
+    }
+}
+
+void Bed3D::split_model()
+{
+    m_model_split_filename = m_model_filename;
+    m_model_sheet.reset();
+    m_model_rest.reset();
+    // Read again, as m_model frees its geometry once it sends it to the GPU.
+    GLModel model;
+    if (!model.init_from_file(m_model_filename))
+        return;
+    GLModel::Geometry sheet_faces;
+    GLModel::Geometry rest_faces;
+    split_sheet(model.get_geometry(), sheet_faces, rest_faces);
+    if (!sheet_faces.is_empty())
+        m_model_sheet.init_from(std::move(sheet_faces));
+    if (!rest_faces.is_empty())
+        m_model_rest.init_from(std::move(rest_faces));
+}
+
 void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& projection_matrix)
 {
     if (m_model_filename.empty())
@@ -705,6 +799,8 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
 
     if (m_model.get_filename() != m_model_filename && m_model.init_from_file(m_model_filename)) {
         m_model.set_color(m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR);
+        // ORCA: split again when next drawn textured.
+        m_model_split_filename.clear();
 
         update_model_offset();
 
@@ -716,33 +812,110 @@ void Bed3D::render_model(const Transform3d& view_matrix, const Transform3d& proj
         const Camera &     camera      = wxGetApp().plater()->get_camera();
         const Transform3d &view_matrix = camera.get_view_matrix();
         const Transform3d &projection_matrix = camera.get_projection_matrix();
-        GLShaderProgram* shader = wxGetApp().get_shader("hotbed");
+        // ORCA: realistic view draws the bed as a textured build sheet. OpenGL ES has no such shader.
+        GLShaderProgram* shader = m_textured ? wxGetApp().get_shader("printbed_surface") : nullptr;
+        if (shader != nullptr && m_model_split_filename != m_model_filename)
+            split_model();
+        // Without a sheet, the bed is drawn as it is outside realistic view.
+        if (!m_model_sheet.is_initialized())
+            shader = nullptr;
+        const bool       sheet  = shader != nullptr;
+        if (!sheet)
+            shader = wxGetApp().get_shader("hotbed");
         if (shader != nullptr) {
             shader->start_using();
-            shader->set_uniform("emission_factor", 0.0f);
             Transform3d model_matrix = Geometry::assemble_transform(m_model_offset);
             shader->set_uniform("volume_world_matrix",  model_matrix);
             shader->set_uniform("view_model_matrix", view_matrix * model_matrix);
             shader->set_uniform("projection_matrix", projection_matrix);
-            const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
-            shader->set_uniform("view_normal_matrix", view_normal_matrix);
-            if (m_build_volume.get_extruder_area_count() > 0) {
-                const BuildVolume::BuildSharedVolume& shared_volume = m_build_volume.get_shared_volume();
-                std::array<float, 4>       xy_data       = shared_volume.data;
-                shader->set_uniform("print_volume.type", shared_volume.type);
-                shader->set_uniform("print_volume.xy_data", xy_data);
-                std::array<float, 2> zs = shared_volume.zs;
-                zs[0]                   = -1;
-                shader->set_uniform("print_volume.z_data", zs);
-            }
+            if (sheet)
+                set_surface_uniforms(*shader, view_matrix);
             else {
-                //use -1 ad a invalid type
-                shader->set_uniform("print_volume.type", -1);
+                shader->set_uniform("emission_factor", 0.0f);
+                const Matrix3d view_normal_matrix = view_matrix.matrix().block(0, 0, 3, 3) * model_matrix.matrix().block(0, 0, 3, 3).inverse().transpose();
+                shader->set_uniform("view_normal_matrix", view_normal_matrix);
             }
-            m_model.render();
+            set_print_volume_uniforms(*shader);
+            if (sheet) {
+                m_model_sheet.set_color(m_model.get_color());
+                m_model_rest.set_color(m_model.get_color());
+                shader->set_uniform("grain", true);
+                m_model_sheet.render();
+                shader->set_uniform("grain", false);
+                m_model_rest.render();
+            }
+            else
+                m_model.render();
             shader->stop_using();
         }
     }
+}
+
+void Bed3D::set_print_volume_uniforms(GLShaderProgram& shader) const
+{
+    if (m_build_volume.get_extruder_area_count() > 0) {
+        const BuildVolume::BuildSharedVolume& shared_volume = m_build_volume.get_shared_volume();
+        std::array<float, 4>       xy_data       = shared_volume.data;
+        shader.set_uniform("print_volume.type", shared_volume.type);
+        shader.set_uniform("print_volume.xy_data", xy_data);
+        std::array<float, 2> zs = shared_volume.zs;
+        zs[0]                   = -1;
+        shader.set_uniform("print_volume.z_data", zs);
+    }
+    else {
+        //use -1 ad a invalid type
+        shader.set_uniform("print_volume.type", -1);
+    }
+}
+
+void Bed3D::set_surface_uniforms(GLShaderProgram& shader, const Transform3d& view_matrix) const
+{
+    shader.set_uniform("view_normal_matrix", Matrix3d(view_matrix.matrix().block<3, 3>(0, 0)));
+    shader.set_uniform("surface_origin", Vec2d(m_build_volume.bounding_volume2d().min));
+    shader.set_uniform("use_static_light", m_static_light_dir.has_value());
+    if (m_static_light_dir.has_value())
+        shader.set_uniform("static_light_dir", *m_static_light_dir);
+}
+
+bool Bed3D::render_surface(const Transform3d& view_matrix, const Transform3d& projection_matrix)
+{
+    GLShaderProgram* shader = wxGetApp().get_shader("printbed_surface");
+    if (shader == nullptr)
+        return false;
+    if (!m_surface.is_initialized()) {
+        // The polygon of the build volume is in world coordinates, with the position of the plate applied.
+        const std::vector<Vec2f> triangles = triangulate_expolygon_2f(ExPolygon(m_build_volume.polygon()), NORMALS_UP);
+        if (triangles.empty())
+            return false;
+        GLModel::Geometry init_data;
+        init_data.format = { GLModel::Geometry::EPrimitiveType::Triangles, GLModel::Geometry::EVertexLayout::P3N3 };
+        init_data.reserve_vertices(triangles.size());
+        init_data.reserve_indices(triangles.size());
+        const Vec3f up = Vec3f::UnitZ();
+        for (unsigned int i = 0; i < triangles.size(); ++i) {
+            init_data.add_vertex(Vec3f(triangles[i].x(), triangles[i].y(), GROUND_Z), up);
+            if (i % 3 == 2)
+                init_data.add_triangle(i - 2, i - 1, i);
+        }
+        m_surface.init_from(std::move(init_data));
+    }
+
+    shader->start_using();
+    shader->set_uniform("volume_world_matrix", Transform3d::Identity());
+    shader->set_uniform("view_model_matrix", view_matrix);
+    shader->set_uniform("projection_matrix", projection_matrix);
+    set_surface_uniforms(*shader, view_matrix);
+    shader->set_uniform("grain", true);
+    set_print_volume_uniforms(*shader);
+
+    // As the flat bed it stands for, it writes no depth.
+    glsafe(::glDepthMask(GL_FALSE));
+    m_surface.set_color(m_is_dark ? DEFAULT_MODEL_COLOR_DARK : DEFAULT_MODEL_COLOR);
+    m_surface.render();
+    glsafe(::glDepthMask(GL_TRUE));
+
+    shader->stop_using();
+    return true;
 }
 
 void Bed3D::render_custom(GLCanvas3D& canvas, const Transform3d& view_matrix, const Transform3d& projection_matrix, bool bottom)
@@ -817,6 +990,10 @@ void Bed3D::render_default(bool bottom, const Transform3d& view_matrix, const Tr
     // m_texture.reset();
 
     update_bed_triangles();
+
+    // ORCA: realistic view draws the bed as a textured build sheet.
+    if (m_textured && m_model.get_filename().empty() && !bottom && render_surface(view_matrix, projection_matrix))
+        return;
 
     GLShaderProgram* shader = wxGetApp().get_shader("flat");
     if (shader != nullptr) {
