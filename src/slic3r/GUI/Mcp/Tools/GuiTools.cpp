@@ -1079,7 +1079,7 @@ void register_gui_tools(CommandCatalog& catalog)
             "- a row of a list, tree, table or drop-down list: `{row: \"Plate 1>Cube>Cylinder\", column?, within?, index?}`, by "
             "its last labels; column names the cell to act on\n"
             "- a plate or its icon in Prepare: `{plate_icon: \"lock\", plate: 0}`: plate, delete, orient, arrange, lock, "
-            "settings, name, `move_to_front`, `filament_map` or `imex_mode`\n"
+            "settings, name, `arrange_plates`, `filament_map` or `imex_mode`\n"
             "- a web page's element: `{web: \"Next\", kind?: \"button\", css?: \"#AcceptBtn\", within?, index?}`, by its listed "
             "label (exact, else any case, else a part), kind, CSS selector (a line's name=#save is `{css: \"#save\"}`), or "
             "together. Without within it looks in the topmost dialog's pages while one is open, else in every shown page; an "

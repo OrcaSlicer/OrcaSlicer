@@ -560,7 +560,7 @@ class Plates(Part):
                 if m:
                     shown.add("plate" if "name=plate" in line else m.group(1))
         self.t.equal(f"{s} 1: the icons plate 0 shows", shown,
-                     {"plate", "delete", "orient", "arrange", "lock", "settings", "name", "move_to_front"})
+                     {"plate", "delete", "orient", "arrange", "lock", "settings", "name", "arrange_plates"})
         if self.t.failed and self.t.failed[-1].startswith(f"{s} 1"):
             print(listing)
         self.plates_are(f"{s} 1", '"" 0 *')
@@ -604,10 +604,13 @@ class Plates(Part):
         self.plates_are(f"{s} 9", '"" 0', '"" 2 * L')
         icon("lock", 1)
         self.plates_are(f"{s} 10", '"" 0', '"" 2 *')
-        icon("move_to_front", 1)
+        icon("arrange_plates", 1)
         wait(self.c, "idle")
-        self.plates_are(f"{s} 11", '"" 2 *', '"" 0')
-        self.t.equal(f"{s} 11: both cubes on plate 0", sorted(o["name"] for p, o in self.listing() if p == 0), ["A", "B"])
+        self.plates_are(f"{s} 11", '"" 0', '"" 2 *')
+        # The plate arrangement dialog opened: its Close button is there to close it.
+        self.run("widget_click", target={"imgui": "Close"})
+        wait(self.c, "idle")
+        self.plates_are(f"{s} 11", '"" 0', '"" 2 *')
         state = self.c.call("app_state")
         self.t.equal(f"{s} 12: no dialog and no menu left open",
                      (state.get("dialogs"), menus_left(state, self.began)), ([], []))

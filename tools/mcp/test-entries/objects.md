@@ -250,7 +250,7 @@ Each step is a `widget_click` on `{plate_icon, plate}` unless it says otherwise.
 
 | # | Step | Plates after | Also checked |
 |---|---|---|---|
-| 1 | `widget_list {query: "plate_icon"}` | `"" 0 *` | plate 0 shows exactly the icons `plate`, `delete`, `orient`, `arrange`, `lock`, `settings`, `name` and `move_to_front`: the app draws the delete and move-to-front icons on every plate, a lone plate too |
+| 1 | `widget_list {query: "plate_icon"}` | `"" 0 *` | plate 0 shows exactly the icons `plate`, `delete`, `orient`, `arrange`, `lock`, `settings`, `name` and `arrange_plates`: the app draws the delete and arrange plates icons on every plate, a lone plate too |
 | 2 | `lock` on plate 0 | `"" 0 * L` | |
 | 3 | `lock` on plate 0 | `"" 0 *` | |
 | 4 | `settings` on plate 0, answered Cancel | `"" 0 *` | the dialog is titled Plate Settings; plate 0's settings are the project's afterwards |
@@ -260,7 +260,7 @@ Each step is a `widget_click` on `{plate_icon, plate}` unless it says otherwise.
 | 8 | a right click on `plate` of plate 1 | as after 7 | the menu lists `Edit Plate Name`, `Lock` and `Delete Plate` |
 | 9 | the same, picking `Lock` | `"" 0` · `"" 2 * L` | the reply's `ran` is `Lock` |
 | 10 | `lock` on plate 1 | `"" 0` · `"" 2 *` | |
-| 11 | `move_to_front` on plate 1 | `"" 2 *` · `"" 0` | both cubes on plate 0 |
+| 11 | `arrange_plates` on plate 1, then the `imgui: "Close"` button | `"" 0` · `"" 2 *` | the plate arrangement dialog opens, as its Close button is there to click, and changes no plate; Close closes it |
 | 12 | `app_state` | as after 11 | no dialog open, and no menu left open since the scenario's start (`menus_left()`: `closed_menus` keeps the app's run's last three, an earlier test's among them) |
 
 **Scenario: adding a shape**
