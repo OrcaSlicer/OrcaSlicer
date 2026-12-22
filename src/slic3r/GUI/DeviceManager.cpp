@@ -2858,21 +2858,19 @@ void MachineObject::set_online_state(bool on_off)
 
 bool MachineObject::is_info_ready(bool check_version) const
 {
-    const auto curr_time = std::chrono::system_clock::now();
-    const auto push_age = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - last_push_time);
-    const bool has_recent_full_status = m_full_msg_count > 0 && m_push_count > 0
-                                     && push_age.count() >= 0 && push_age.count() < PUSHINFO_TIMEOUT;
+    const bool has_full_status = m_full_msg_count > 0 && m_push_count > 0;
+    const auto push_age        = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now() - last_push_time);
+    const bool is_recent       = push_age.count() >= 0 && push_age.count() < PUSHINFO_TIMEOUT;
 
-    // X2D firmware may omit the legacy info/get_version reply while still returning a complete
-    // push_status payload. Its status payload includes the capability flags used by the UI, so a
-    // recent full message is sufficient proof of readiness for this model.
-    if (check_version && module_vers.empty() && !(printer_type == "N6" && has_recent_full_status))
+    // X2D firmware may never answer info/get_version, so a recent full status stands in for the version there.
+    if (check_version && module_vers.empty() && !(printer_type == "N6" && has_full_status && is_recent))
     {
         BOOST_LOG_TRIVIAL(info) << __FUNCTION__ << ": not ready, failed to check version";
         return false;
     }
 
-    if (has_recent_full_status) {
+    // Not limited by age, because some printers only send a status when asked.
+    if (has_full_status) {
         return true;
     }
 

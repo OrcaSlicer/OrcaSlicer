@@ -33,6 +33,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <chrono>
 #include <memory>
 #include <cstdint>
 #include <optional>
@@ -212,6 +213,177 @@ TEST_CASE("Device manager filters and rehomes devices by printer-agent ownership
     CHECK(object->printer_agent_id == "integration-agent-b");
     CHECK(manager.get_my_machine_list("integration-agent-a").empty());
     CHECK(manager.get_my_machine_list("integration-agent-b").count(machine.dev_id) == 1);
+}
+
+TEST_CASE("A usable LAN printer is listed instead of its cloud duplicate", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    auto agent = std::make_shared<TestPrinterAgent>("integration-agent");
+    NetworkAgent network(nullptr, agent);
+    network.set_printer_agent(agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "integration-device";
+    machine.dev_name     = "LAN printer";
+    machine.dev_ip       = "192.0.2.10";
+    machine.printer_type = "C11";
+    MachineObject* lan = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+    REQUIRE(lan != nullptr);
+    manager.parse_user_print_info(machine_list_response(ORCA_CLOUD_PROVIDER, "integration-agent",
+                                                        network.get_user_machine_list_generation(), "Cloud printer"));
+    MachineObject* cloud = manager.get_user_machinelist().at(machine.dev_id);
+    REQUIRE(cloud != nullptr);
+
+    CHECK(manager.get_my_machine_list("integration-agent").at(machine.dev_id) == lan);
+
+    lan->bind_state = "occupied";
+    CHECK(manager.get_my_machine_list("integration-agent").at(machine.dev_id) == cloud);
+    lan->bind_state = "free";
+    lan->set_access_code("", false);
+    CHECK(manager.get_my_machine_list("integration-agent").at(machine.dev_id) == cloud);
+}
+
+TEST_CASE("Legacy access codes move into the saved Bambu printer once", "[DeviceManager][integration]")
+{
+    const auto [saved_code, code, user_code, expected] = GENERATE(table<std::string, std::string, std::string, std::string>({
+        {"", "discovered", "typed", "typed"},
+        {"", "discovered", "", "discovered"},
+        {"", "", "typed", "typed"},
+        {"discovered", "discovered", "typed", "typed"}, // written by 2.5.x
+        {"newer", "discovered", "typed", "newer"},
+        {"newer", "discovered", "", "newer"},
+    }));
+    INFO("saved=" << saved_code << " access_code=" << code << " user_access_code=" << user_code);
+
+    ScopedAppConfig app_config;
+    AppConfig&      config = app_config.config;
+    BBLocalMachine  machine;
+    machine.dev_id           = "integration-device";
+    machine.dev_name         = "LAN printer";
+    machine.dev_ip           = "192.0.2.10";
+    machine.printer_type     = "C11";
+    machine.printer_agent_id = BBL_PRINTER_AGENT_ID;
+    machine.access_code      = saved_code;
+    machine.ca_file          = "device-ca.crt";
+    config.update_local_machine(machine);
+    if (!code.empty())
+        config.set_str("access_code", machine.dev_id, code);
+    if (!user_code.empty())
+        config.set_str("user_access_code", machine.dev_id, user_code);
+
+    NetworkAgent network(nullptr, std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID));
+    {
+        DeviceManager  manager(&network, false, &config);
+        MachineObject* object = manager.get_local_machine(machine.dev_id);
+        REQUIRE(object != nullptr);
+        CHECK(object->get_access_code() == expected);
+
+        machine.access_code = expected;
+        CHECK(config.get_local_machines().at(machine.dev_id) == machine);
+        CHECK(config.get("access_code", machine.dev_id).empty());
+        CHECK(config.get("user_access_code", machine.dev_id).empty());
+
+        // A code entered later is kept after a restart, even the discovered one.
+        object->set_access_code("discovered");
+    }
+    DeviceManager restarted(&network, false, &config);
+    REQUIRE(restarted.get_local_machine(machine.dev_id) != nullptr);
+    CHECK(restarted.get_local_machine(machine.dev_id)->get_access_code() == "discovered");
+}
+
+TEST_CASE("Discovering an unsaved Bambu LAN printer moves its legacy access codes", "[DeviceManager][integration]")
+{
+    ScopedAppConfig   app_config;
+    AppConfig&        config = app_config.config;
+    const std::string dev_id = "integration-device";
+    config.set_str("access_code", dev_id, "discovered");
+    config.set_str("user_access_code", dev_id, "typed");
+
+    const auto [agent_id, connect_type] = GENERATE(table<std::string, std::string>({
+        {BBL_PRINTER_AGENT_ID, "lan"},
+        {BBL_PRINTER_AGENT_ID, "cloud"},
+        {"integration-agent", "lan"},
+    }));
+    INFO(agent_id << " " << connect_type);
+    NetworkAgent  network(nullptr, std::make_shared<TestPrinterAgent>(agent_id));
+    DeviceManager manager(&network, false, &config);
+    manager.on_machine_alive(json{{"dev_name", "Found printer"}, {"dev_id", dev_id}, {"dev_ip", "192.0.2.10"},
+                                  {"dev_type", "C11"}, {"dev_signal", "strong"}, {"connect_type", connect_type},
+                                  {"bind_state", "free"}}.dump());
+
+    const MachineObject* object = manager.get_local_machine(dev_id);
+    REQUIRE(object != nullptr);
+    const bool is_bbl = agent_id == BBL_PRINTER_AGENT_ID;
+    CHECK(object->get_access_code() == (is_bbl ? "typed" : ""));
+
+    // Without a saved record to hold them, the codes stay where they are.
+    const bool moved = is_bbl && connect_type == "lan";
+    CHECK(config.get_local_machines().count(dev_id) == (moved ? 1 : 0));
+    CHECK(config.get("access_code", dev_id) == (moved ? "" : "discovered"));
+    CHECK(config.get("user_access_code", dev_id) == (moved ? "" : "typed"));
+}
+
+TEST_CASE("The account's access code does not replace a LAN printer's saved one", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    auto            agent = std::make_shared<TestPrinterAgent>(BBL_PRINTER_AGENT_ID);
+    NetworkAgent    network(nullptr, agent);
+    network.set_printer_agent(agent);
+    DeviceManager manager(&network, false, &app_config.config);
+
+    BBLocalMachine machine;
+    machine.dev_id       = "integration-device";
+    machine.dev_name     = "LAN printer";
+    machine.dev_ip       = "192.0.2.10";
+    machine.printer_type = "C11";
+    REQUIRE(manager.insert_local_device(machine, "lan", "free", "", "typed") != nullptr);
+
+    json response = json::parse(machine_list_response(BBL_CLOUD_PROVIDER, BBL_PRINTER_AGENT_ID,
+                                                      network.get_user_machine_list_generation(), "Cloud printer"));
+    response["devices"][0]["dev_access_code"] = "account";
+    manager.parse_user_print_info(response.dump());
+    MachineObject* cloud = manager.get_user_machinelist().at(machine.dev_id);
+    REQUIRE(cloud != nullptr);
+
+    // Discovery reports a LAN printer's connection type on its cloud object too.
+    cloud->dev_connection_type = "lan";
+    manager.parse_user_print_info(response.dump());
+    CHECK(cloud->get_access_code() == "account");
+    CHECK(app_config.config.get_local_machines().at(machine.dev_id).access_code == "typed");
+
+    manager.clean_user_info(true);
+    CHECK(app_config.config.get_local_machines().at(machine.dev_id).access_code == "typed");
+}
+
+TEST_CASE("Only an X2D is ready without a version, and only while its full status is recent", "[DeviceManager][integration]")
+{
+    ScopedAppConfig app_config;
+    NetworkAgent    network(nullptr, std::make_shared<TestPrinterAgent>("integration-agent"));
+    DeviceManager   manager(&network, false, &app_config.config);
+    MachineObject   printer(&manager, &network, "Test printer", "integration-device", "192.0.2.10");
+    const auto      now  = std::chrono::system_clock::now();
+    const auto      old  = now - std::chrono::minutes(5);
+    printer.m_push_count = 1;
+
+    printer.printer_type     = "N6";
+    printer.last_push_time   = now;
+    printer.m_full_msg_count = 0;
+    CHECK_FALSE(printer.is_info_ready());
+    printer.m_full_msg_count = 1;
+    CHECK(printer.is_info_ready());
+    printer.last_push_time = old;
+    CHECK_FALSE(printer.is_info_ready());
+
+    printer.printer_type   = "C11";
+    printer.last_push_time = now;
+    CHECK_FALSE(printer.is_info_ready());
+
+    // With a version, or where none is needed, an old status still counts.
+    printer.last_push_time = old;
+    CHECK(printer.is_info_ready(false));
+    printer.module_vers["ota"] = DevFirmwareVersionInfo();
+    CHECK(printer.is_info_ready());
 }
 
 TEST_CASE("A non-Bambu device without a model is not given Bambu's C11 model", "[DeviceManager][integration]")
