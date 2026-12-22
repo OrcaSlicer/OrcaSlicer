@@ -149,7 +149,9 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
 {
     const std::string flavor  = GENERATE(as<std::string>{}, "klipper", "marlin", "marlin2", "reprapfirmware");
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
-    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"}});
+    config.set_deserialize_strict({{"gcode_flavor", flavor}, {"exclude_object", "1"},
+                                   {"machine_start_gcode", ";PRINT_AREA {first_layer_print_min[0]},{first_layer_print_min[1]} "
+                                                           "{first_layer_print_max[0]},{first_layer_print_max[1]}"}});
     Print print;
     Model model;
     const BoundingBoxf bed{config.option<ConfigOptionPoints>("printable_area")->values};
@@ -229,11 +231,28 @@ TEST_CASE("The pressure advance pattern defines its objects with the flavor's ow
         // Klipper registers an object from its start marker on its own, so a definition adds
         // something only when it comes first and has an outline.
         CHECK(executable_block.find("EXCLUDE_OBJECT_DEFINE") < executable_block.find("EXCLUDE_OBJECT_START"));
+        const auto bounds_after = [](const std::string &text, const std::string &key) {
+            BoundingBoxf bounds;
+            const size_t at = text.find(key);
+            if (at == std::string::npos)
+                return bounds;
+            const std::string points = text.substr(at, text.find('\n', at) - at);
+            const std::regex  point(R"((-?[\d.]+),(-?[\d.]+))");
+            for (std::sregex_iterator it(points.begin(), points.end(), point), last; it != last; ++it)
+                bounds.merge(Vec2d(std::stod((*it)[1]), std::stod((*it)[2])));
+            return bounds;
+        };
+        const BoundingBoxf print_area = bounds_after(executable_block, ";PRINT_AREA ");
+        REQUIRE(print_area.defined);
         for (const auto &define : define_lines_by_name) {
             const std::string &definition = define.second;
             CAPTURE(definition);
             CHECK(definition.find(" CENTER=") != std::string::npos);
-            CHECK(definition.find(" POLYGON=[[") != std::string::npos);
+            // Adaptive bed mesh and purge macros read the outlines to find where the print is.
+            const BoundingBoxf outline = bounds_after(definition, " POLYGON=");
+            CHECK(outline.defined);
+            CHECK(outline.contains(print_area.min));
+            CHECK(outline.contains(print_area.max));
         }
         CHECK(executable_block.find("M486") == std::string::npos);
     } else {

@@ -11754,15 +11754,15 @@ std::string GCode::set_filament_pressure_advance(unsigned int filament_id, int t
     return m_writer.set_pressure_advance(m_config.pressure_advance.get_at(fi), tool);
 }
 
-static std::string polygon_to_string(const Polygon &polygon, Print *print) {
-    assert(!polygon.points.empty());
+inline std::string polygon_to_string(const Polygon &polygon, Print *print, bool is_print_space = false) {
     std::ostringstream gcode;
     gcode << "[";
     for (const Point &p : polygon.points) {
-        const auto v = print->translate_to_print_space(p);
+        const auto v = is_print_space ? Vec2d(p.x(), p.y()) : print->translate_to_print_space(p);
         gcode << "[" << v.x() << "," << v.y() << "],";
     }
-    const auto first_v = print->translate_to_print_space(polygon.points.front());
+    const auto first_v = is_print_space ? Vec2d(polygon.points.front().x(), polygon.points.front().y())
+                                        : print->translate_to_print_space(polygon.points.front());
     gcode << "[" << first_v.x() << "," << first_v.y() << "]";
     gcode << "]";
     return gcode.str();
@@ -11794,6 +11794,18 @@ std::string GCode::set_object_info(Print *print) {
     // definition would name an object the printer never sees.
     if (print->calib_mode() == CalibMode::Calib_PA_Line)
         return "";
+    // PA_Pattern draws its pattern outside the objects, and Klipper's adaptive bed mesh and purge
+    // macros read the outlines to find the print, so every outline covers the pattern's area.
+    const bool is_pa_pattern = print->calib_mode() == CalibMode::Calib_PA_Pattern;
+    Polygon    pattern_area;
+    if (is_pa_pattern) {
+        BoundingBoxf bbox_bed(print->config().printable_area.values);
+        bbox_bed.offset(-25.0);
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.min.y()));
+        pattern_area.append(Point(bbox_bed.max.x(), bbox_bed.max.y()));
+        pattern_area.append(Point(bbox_bed.min.x(), bbox_bed.max.y()));
+    }
     std::ostringstream gcode;
     for (PrintObject* object : print->objects()) {
         for (PrintInstance& inst : object->instances()) {
@@ -11806,7 +11818,10 @@ std::string GCode::set_object_info(Print *print) {
             const std::string &inst_name = instance_name(inst);
             if (gflavor == gcfKlipper) {
                 gcode << "EXCLUDE_OBJECT_DEFINE NAME=" << inst_name << " CENTER=" << center.x() << "," << center.y()
-                      << " POLYGON=" << polygon_to_string(inst.get_convex_hull_2d(), print) << "\n";
+                      << " POLYGON="
+                      << (is_pa_pattern ? polygon_to_string(pattern_area, print, true) :
+                                          polygon_to_string(inst.get_convex_hull_2d(), print))
+                      << "\n";
             } else if (labels_objects_with_m486(gflavor)) {
                 gcode << "M486 S" << std::to_string(inst.unique_id);
                 if (gflavor == gcfRepRapFirmware)
