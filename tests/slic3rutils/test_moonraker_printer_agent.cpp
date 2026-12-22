@@ -1560,6 +1560,8 @@ TEST_CASE("The status objects follow what the printer lists", "[MoonrakerPrinter
     CHECK(Agent::status_objects({"extruder", "extruder1", "extruder_stepper x", "fan", "toolhead", "heater_bed", "display_status",
                                  "gcode_move"}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder", "extruder1", "fan",
                                                                          "toolhead", "heater_bed", "display_status"});
+    // Klipper does not have what it does not list
+    CHECK(Agent::status_objects({"extruder"}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder"});
     // No list to go by, so the objects most printers have
     CHECK(Agent::status_objects({}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder", "heater_bed", "toolhead", "fan"});
 }
