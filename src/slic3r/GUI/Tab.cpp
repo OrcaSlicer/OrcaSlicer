@@ -3572,6 +3572,7 @@ void TabPrint::build()
         optgroup = page->new_optgroup(L("Walls and surfaces"), L"param_wall_surface");
         optgroup->append_single_option_line("wall_sequence", "quality_settings_wall_and_surfaces#walls-printing-order");
         optgroup->append_single_option_line("is_infill_first", "quality_settings_wall_and_surfaces#print-infill-first");
+        optgroup->append_single_option_line("first_layer_infill_first", "quality_settings_wall_and_surfaces#print-infill-first-on-first-layer");
         optgroup->append_single_option_line("wall_direction", "quality_settings_wall_and_surfaces#wall-loop-direction");
         optgroup->append_single_option_line("print_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio");
         optgroup->append_single_option_line("top_solid_infill_flow_ratio", "quality_settings_wall_and_surfaces#surface-flow-ratio", 0);
@@ -3617,8 +3618,13 @@ void TabPrint::build()
         optgroup->append_single_option_line("internal_bridge_flow", "quality_settings_bridging#flow-ratio");
         optgroup->append_single_option_line("bridge_density", "quality_settings_bridging#bridge-density");
         optgroup->append_single_option_line("internal_bridge_density", "quality_settings_bridging#bridge-density");
+        optgroup->append_single_option_line("bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("cantilever_bridge_pattern", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_fill_order", "quality_settings_bridging#bridge-pattern");
+        optgroup->append_single_option_line("bridge_global_fill", "quality_settings_bridging#bridge-pattern");
         optgroup->append_single_option_line("thick_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("thick_internal_bridges", "quality_settings_bridging#thick-bridges");
+        optgroup->append_single_option_line("thick_wave_bridges", "quality_settings_bridging#thick-bridges");
         optgroup->append_single_option_line("enable_extra_bridge_layer", "quality_settings_bridging#extra-bridge-layers");
         optgroup->append_single_option_line("dont_filter_internal_bridges", "quality_settings_bridging#filter-out-small-internal-bridges");
         optgroup->append_single_option_line("counterbore_hole_bridging", "quality_settings_bridging#bridge-counterbore-hole");
@@ -3751,8 +3757,17 @@ void TabPrint::build()
         optgroup->append_single_option_line("enable_overhang_speed", "speed_settings_overhang_speed#slow-down-for-overhang", 0);
 
         optgroup->append_single_option_line("slowdown_for_curled_perimeters", "speed_settings_overhang_speed#slow-down-for-curled-perimeters", 0);
-        Line line = { L("Overhang speed"), optgroup->get_option("overhang_1_4_speed", 0).opt.tooltip };
+        optgroup->append_single_option_line("allow_overhang_speedup", "speed_settings_overhang_speed#allow-overhang-speeds-above-wall-speed", 0);
+        Line line = { L("Overhang speed"),
+            // xgettext:no-c-format, no-boost-format
+            L("Overhang is the unsupported fraction of the wall line width. "
+            "Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. "
+            "The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. "
+            "Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. "
+            "Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; "
+            "neighboring targets can still change speed in between.") };
         line.label_path = "speed_settings_overhang_speed#speed";
+        line.append_option(optgroup->get_option("overhang_0_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_1_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_2_4_speed", 0));
         line.append_option(optgroup->get_option("overhang_3_4_speed", 0));
@@ -3769,6 +3784,7 @@ void TabPrint::build()
         line.append_option(optgroup->get_option("bridge_volumetric_flow", 0));
         line.append_option(optgroup->get_option("internal_bridge_volumetric_flow", 0));
         optgroup->append_line(line);
+        optgroup->append_single_option_line("wave_bridge_speed", "speed_settings_overhang_speed#bridge-speed", 0);
 
         optgroup = page->new_optgroup(L("Travel speed"), L"param_travel_speed", 15);
         optgroup->append_single_option_line("travel_speed", "speed_settings_travel", 0);
@@ -5424,7 +5440,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("supertack_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Cool Plate"),
+        line = { L("Smooth Cool Plate"),
                  L("This is the bed temperature when the Cool Plate is installed. A value of 0 means the filament does not support printing on the Cool Plate.") };
         line.label_path = "material_temperatures#bed";
         line.append_option(optgroup->get_option("cool_plate_temp_initial_layer"));
@@ -5445,7 +5461,7 @@ void TabFilament::build()
         line.append_option(optgroup->get_option("eng_plate_temp"));
         optgroup->append_line(line);
 
-        line = { L("Smooth PEI Plate / High Temp Plate"),
+        line = { L("Smooth High Temp Plate"),
                  L("This is the bed temperature when the Smooth PEI Plate/High Temperature Plate is installed. A value of 0 means the filament does not support printing on the Smooth PEI Plate/High Temp Plate.") };
         line.label_path = "material_temperatures#bed";
         line.append_option(optgroup->get_option("hot_plate_temp_initial_layer"));
@@ -7103,8 +7119,7 @@ void TabPrinter::on_preset_loaded()
 
     // Sidebar nozzle-count badge on the extruder cards. The `extruder_nozzle_stats` key is session-only —
     // saved presets never carry it, so any preset switch rebuilds the edited config without it — so
-    // re-baseline it whenever it is missing (each extruder gets extruder_max_nozzle_count nozzles of its
-    // selected volume type), then refresh the badges. Idempotent, so run on every preset load.
+    // re-baseline it whenever it is missing, then refresh the badges. Idempotent, so run on every preset load.
     if (wxGetApp().plater())
         wxGetApp().plater()->sidebar().enable_nozzle_count_edit(has_multiple_nozzle);
     const auto *nozzle_stats = m_preset_bundle->printers.get_edited_preset().config.option<ConfigOptionStrings>("extruder_nozzle_stats");

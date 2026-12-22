@@ -11,6 +11,7 @@ add_executable(${_TEST_NAME}_tests
     test_creality_print.cpp
     test_dev_mapping.cpp
     test_dev_extruder_system.cpp
+    test_dev_nozzle_system.cpp
     test_device_access.cpp
     test_moonraker_printer_agent.cpp
     test_moonraker_filament_sources.cpp
@@ -91,11 +92,13 @@ add_executable(${_TEST_NAME}_tests
     test_toolbar_layout.cpp
     test_file_url.cpp
     test_small_area_infill_flow_compensation.cpp
+    test_hint_notification.cpp
     test_imgui_wrapper.cpp
     test_user_manager.cpp
     test_sequential_clearance.cpp
     test_object_list.cpp
     test_geometry_import.cpp
+    test_multi_nozzle_sync.cpp
     ../fff_print/test_helpers.cpp
     )
 

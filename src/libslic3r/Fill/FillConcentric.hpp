@@ -1,7 +1,10 @@
 #ifndef slic3r_FillConcentric_hpp_
 #define slic3r_FillConcentric_hpp_
 
+#include "libslic3r/AABBTreeLines.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Line.hpp"
+#include "libslic3r/Point.hpp"
 #include "FillBase.hpp"
 #include <utility>
 #include <vector>
@@ -9,8 +12,6 @@
 #include "libslic3r/Polyline.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/libslic3r.h"
-
-namespace Slic3r { class Point; }
 
 namespace Slic3r {
 
@@ -56,8 +57,22 @@ private:
 // Orca: the outline concentric loops step in from, squared and without notches, and their spacing fitted to it (docs/HLSD/concentric-fill.md).
 ExPolygons concentric_outline(const ExPolygons &surface, coord_t width);
 coord_t    concentric_spacing(const ExPolygons &outline, coord_t spacing);
-// Orca: the loops of a solid surface by inset, Arachne's where no others fit it better.
-std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height);
+// Orca: the loops of a solid surface by inset, Arachne's where no others fit it better. The density sets how far apart they
+// are, not how wide.
+std::vector<Arachne::VariableWidthLines> concentric_walls(const ExPolygon &surface, coord_t spacing, const PrintConfig &config, double layer_height, double density = 1.);
+
+// Orca: where to start the loops of an external bridge, so that none starts in the air beside its open side.
+class BridgeLoopStart
+{
+public:
+    BridgeLoopStart(const ExPolygon &surface, const FillParams &params, coord_t spacing);
+    // Index of the point nearest to the given one among those closest to the support, or of the nearest point of all.
+    int operator()(const Points &loop, const Point &nearest_to) const;
+
+private:
+    AABBTreeLines::LinesDistancer<Line> m_support;
+    double                              m_tolerance;
+};
 
 } // namespace Slic3r
 
