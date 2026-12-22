@@ -9,8 +9,8 @@ extrusions. It has two settings, against the ten of Arachne:
 
 | Setting | Meaning |
 |---|---|
-| `akd_min_line_width` | The narrowest line, as a percentage of the line width of the outer or inner wall |
-| `akd_max_line_width` | The widest line, as a percentage of the same width |
+| `akd_min_line_width` | The narrowest line, as a percentage of the nozzle diameter |
+| `akd_max_line_width` | The widest line, as a percentage of the nozzle diameter |
 
 `AkdWalls.cpp` holds the geometry: `generate_akd_walls()` takes an outline and returns the walls, the area inside
 them and the gaps that are left. `PerimeterGenerator::process_arachne()` does the rest for both variable width
@@ -34,8 +34,10 @@ spacing *s*, a part of thickness *T* gets *n* = round(*T* / 2*s*) walls on each 
   nominal. Below two lines of solid infill, the walls widen into that space as far as the maximum allows.
 - **One line.** A part too thin for two walls of the minimum width gets a single line along its medial axis, or a
   straight one where the part is too short for that. The setting for thin walls does not apply.
-- **Limits.** The minimum also never goes below the layer height, as such a line does not hold its shape. What the
-  limits do not let the walls close goes to gap infill, under the usual gap infill settings.
+- **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
+  outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
+  goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
+  goes to gap infill, under the usual gap infill settings.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.

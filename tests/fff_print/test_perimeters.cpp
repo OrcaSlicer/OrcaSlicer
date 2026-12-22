@@ -2735,25 +2735,36 @@ TEST_CASE("A modifier that changes only the small support perimeter speed leaves
     }
 }
 
-// A wedge goes through every thickness, and classic walls leave a gap wherever a whole number of them does not fit.
-TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]")
+namespace {
+
+// A 40mm long, 2mm tall wedge from 1mm to 5mm thick.
+TriangleMesh thickening_wedge()
 {
-    // A 40mm long wedge from 1mm to 5mm thick.
     std::vector<Vec3f> corners;
     for (const float z : { 0.f, 2.f })
         for (const Vec2f &xy : { Vec2f(0.f, 0.f), Vec2f(40.f, 0.f), Vec2f(40.f, 5.f), Vec2f(0.f, 1.f) })
             corners.emplace_back(xy.x(), xy.y(), z);
-    const TriangleMesh wedge(its_convex_hull(corners));
-    auto gap_fill_length = [&wedge](const char *wall_generator, const char *min_width, const char *max_width) {
+    return TriangleMesh(its_convex_hull(corners));
+}
+
+} // namespace
+
+// A wedge goes through every thickness, and classic walls leave a gap wherever a whole number of them does not fit.
+TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]")
+{
+    auto gap_fill_length = [](const char *wall_generator, const char *min_width, const char *max_width) {
         DynamicPrintConfig config = base_config(wall_generator);
         config.set_deserialize_strict({
+            { "nozzle_diameter",        "0.4" },
+            { "outer_wall_line_width",  0.4 },
+            { "inner_wall_line_width",  0.4 },
             { "gap_infill_speed",       "50" },
             { "filter_out_gap_fill",    0 },
             { "akd_min_line_width",     min_width },
             { "akd_max_line_width",     max_width },
         });
         Print print;
-        init_and_process_print({ wedge }, print, config);
+        init_and_process_print({ thickening_wedge() }, print, config);
         double length = 0.;
         for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
             for (const ExtrusionEntity *entity : region->fills.flatten().entities)
@@ -2762,9 +2773,37 @@ TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]"
         return length;
     };
 
-    const double classic = gap_fill_length("classic", "60%", "150%");
+    const double classic = gap_fill_length("classic", "60%", "160%");
     REQUIRE(classic > 10.);
-    CHECK(gap_fill_length("akd", "60%", "150%") < 0.1 * classic);
-    // Without room to change the width, the gaps are filled as with the classic walls.
+    CHECK(gap_fill_length("akd", "60%", "160%") < 0.1 * classic);
+    // With walls as wide as the nozzle these limits leave no room to change the width, so the gaps are filled as with the classic walls.
     CHECK(gap_fill_length("akd", "100%", "100%") > 0.4 * classic);
+}
+
+TEST_CASE("AKD limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")
+{
+    const double line_width = GENERATE(0.4, 0.5);
+    CAPTURE(line_width);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", line_width },
+        { "inner_wall_line_width", line_width },
+        { "akd_min_line_width",    "70%" },
+        { "akd_max_line_width",    "140%" },
+    });
+    Print print;
+    init_and_process_print({ thickening_wedge() }, print, config);
+
+    double narrowest = 1., widest = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->perimeters.flatten().entities)
+            if (const ExtrusionLoop *loop = dynamic_cast<const ExtrusionLoop*>(entity))
+                for (const ExtrusionPath &path : loop->paths) {
+                    narrowest = std::min(narrowest, double(path.width));
+                    widest    = std::max(widest, double(path.width));
+                }
+    // 70% and 140% of 0.4mm.
+    CHECK_THAT(narrowest, Catch::Matchers::WithinAbs(0.28, 0.02));
+    CHECK_THAT(widest, Catch::Matchers::WithinAbs(0.56, 0.02));
 }

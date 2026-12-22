@@ -10021,7 +10021,7 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Minimum line width");
     def->category = L("Quality");
     def->tooltip = L("The narrowest line the AKD wall generator may print where walls would overlap. "
-                     "It's expressed as a percentage of the line width of the outer or inner wall. "
+                     "It's expressed as a percentage of the nozzle diameter. "
                      "Inner walls are adjusted first, and outer walls only where no inner wall fits between them.");
     def->sidetext = "%";
     def->mode = comAdvanced;
@@ -10033,13 +10033,13 @@ void PrintConfigDef::init_fff_params()
     def->label = L("Maximum line width");
     def->category = L("Quality");
     def->tooltip = L("The widest line the AKD wall generator may print to close a gap between walls. "
-                     "It's expressed as a percentage of the line width of the outer or inner wall. "
+                     "It's expressed as a percentage of the nozzle diameter. "
                      "Gaps that remain at this width are left to gap infill.");
     def->sidetext = "%";
     def->mode = comAdvanced;
     def->min = 100;
     def->max = 200;
-    def->set_default_value(new ConfigOptionPercent(150));
+    def->set_default_value(new ConfigOptionPercent(160));
 
     def = this->add("wall_transition_length", coPercent);
     def->label = L("Wall transition length");

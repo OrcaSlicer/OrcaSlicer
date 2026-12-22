@@ -2754,9 +2754,10 @@ struct VariableWidthWalls
 static AkdWallsParams make_akd_params(const PerimeterGenerator &generator, double tolerance)
 {
     const auto width = [&generator](const Flow &flow) {
+        const double nozzle    = flow.nozzle_diameter();
         // A line narrower than the layer is high does not hold its shape.
-        const float narrowest = std::min(flow.width(), std::max(flow.height(), float(generator.object_config->akd_min_line_width.get_abs_value(flow.width()))));
-        const float widest    = float(generator.object_config->akd_max_line_width.get_abs_value(flow.width()));
+        const float  narrowest = std::min(flow.width(), std::max(flow.height(), float(generator.object_config->akd_min_line_width.get_abs_value(nozzle))));
+        const float  widest    = float(generator.object_config->akd_max_line_width.get_abs_value(nozzle));
         return AkdWallsParams::Width{ flow.scaled_spacing(), flow.with_width(narrowest).scaled_spacing(),
                                       std::max(flow.scaled_spacing(), flow.with_width(widest).scaled_spacing()) };
     };
