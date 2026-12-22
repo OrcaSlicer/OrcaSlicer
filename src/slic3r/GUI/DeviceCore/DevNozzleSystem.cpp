@@ -451,6 +451,22 @@ static std::unordered_map<std::string, NozzleType> _str2_nozzle_type = {
     {"05", NozzleType::ntTungstenCarbide}
 };
 
+// Orca: tool classification as Bambu Studio does it (s_parse_nozzle_type there): "H..." is a hotend,
+// "C..." a cutting tool whose second letter 'E' marks a pen, anything else an unknown tool.
+static DevNozzle::ToolKind s_parse_tool_kind(const std::string& nozzle_type_str)
+{
+    if (NozzleTypeStrToEumn.count(nozzle_type_str) != 0 || nozzle_type_str == "N/A")
+        return DevNozzle::ToolKind::Hotend;
+    if (nozzle_type_str.length() < 4)
+        return DevNozzle::ToolKind::Unknown;
+
+    switch (nozzle_type_str[0]) {
+    case 'H': return DevNozzle::ToolKind::Hotend;
+    case 'C': return nozzle_type_str[1] == 'E' ? DevNozzle::ToolKind::Pen : DevNozzle::ToolKind::Cutter;
+    default: return DevNozzle::ToolKind::Unknown;
+    }
+}
+
 static void s_parse_nozzle_type(const std::string& nozzle_type_str, DevNozzle& nozzle)
 {
     if (NozzleTypeStrToEumn.count(nozzle_type_str) != 0)
@@ -603,6 +619,7 @@ void DevNozzleSystemParser::ParseV2_0(const json& device_json, DevNozzleSystem* 
                 nozzle_obj.m_is_exist = MultiNozzleUtils::reported_hotend_present(*exist_bits, njon["id"].get<int>());
             nozzle_obj.m_diameter = njon["diameter"].get<float>();
             s_parse_nozzle_type(njon["type"].get<std::string>(), nozzle_obj);
+            nozzle_obj.m_tool_kind = s_parse_tool_kind(njon["type"].get<std::string>());
             if (njon.contains("stat"))/*maybe not contains*/
             {
                 nozzle_obj.SetStatus(njon["stat"].get<int>());
@@ -723,6 +740,32 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     // 3. the matching external spool (255 - addr)
     const int vt_id = 255 - addr;
     if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
+    return std::nullopt;
+}
+
+// The other direction: slot n of the rack's own AMS and external spool 255 - n feed hotend n; any other AMS
+// feeds the hotend that lists it in bind_ams. The hotend may be in the rack or on the toolhead.
+std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
+{
+    if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
+    auto fila_sys = m_owner->GetFilaSystem();
+    if (!fila_sys) { return std::nullopt; }
+
+    auto existing = [this](int addr) -> std::optional<int> {
+        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount() && GetNozzleByAddrId(addr)) { return addr; }
+        return std::nullopt;
+    };
+
+    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return existing(255 - slot.first); }
+
+    const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
+    if (!ams) { return std::nullopt; }
+    if (ams->IsRackConnected()) { return existing(slot.second); }
+
+    for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
+        const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
+        if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
+    }
     return std::nullopt;
 }
 };
