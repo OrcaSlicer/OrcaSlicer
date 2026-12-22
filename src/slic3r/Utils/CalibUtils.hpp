@@ -1,6 +1,7 @@
 #pragma once
 #include "libslic3r/calib.hpp"
 #include "../GUI/DeviceManager.hpp"
+#include "../GUI/DeviceCore/DevNozzleSystem.h"
 #include "../GUI/Jobs/PrintJob.hpp"
 #include "slic3r/GUI/Jobs/Worker.hpp"
 #include "libslic3r/PrintConfig.hpp"
@@ -20,7 +21,6 @@ extern const double MIN_PA_K_VALUE;
 extern const double MAX_PA_K_VALUE;
 
 // A calibration's nozzle_pos_id for a rack (H3C) hotend is RACK_NOZZLE_POS_BASE | its 0-based rack slot.
-constexpr int RACK_NOZZLE_POS_BASE  = 0x10;
 constexpr int RACK_NOZZLE_SLOT_MASK = 0x0f;
 inline bool is_rack_nozzle_pos(int nozzle_pos_id) { return nozzle_pos_id >= RACK_NOZZLE_POS_BASE; }
 // the 1-based hotend number the printer shows

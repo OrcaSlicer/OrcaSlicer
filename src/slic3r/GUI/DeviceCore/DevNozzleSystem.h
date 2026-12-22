@@ -32,6 +32,9 @@ namespace Slic3r
    class DevNozzleRack;
 using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
 
+// Position id of a rack hotend: this base plus its rack address (GetNozzlePosId(), GetNozzleByPosId()).
+constexpr int RACK_NOZZLE_POS_BASE = 0x10;
+
    struct DevNozzle
    {
        friend class DevNozzleSystemParser;
@@ -190,7 +193,7 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
         // lookups for the direct-connected rack (H3C)
         std::optional<DevNozzle>    GetNozzleByAddrId(int addr_id) const;   // rack or mounted nozzle at this address
         std::optional<DevAmsSlotId> GetBindAmsSlot(const DevNozzle& nozzle) const; // Studio sTraverseBindAmsSlot
-        std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds: GetBindAmsSlot reversed
+        std::optional<int>          GetAddrIdByBindSlot(const DevAmsSlotId& slot) const; // the hotend a slot feeds
         std::optional<int>          GetMountedNozzleAddrId(int ext_id = 0) const;  // address of the nozzle on the toolhead
         // nozzle by the id code calibration uses ("nozzle_pos"): 0/1 the toolhead's, 0x10 + n rack nozzle n,
         // where n is the address on a direct-connected rack (Bambu Studio MachineObject::get_nozzle_by_id_code)

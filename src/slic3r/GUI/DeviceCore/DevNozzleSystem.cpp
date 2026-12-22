@@ -743,25 +743,28 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     return std::nullopt;
 }
 
+// The other direction, by the same rules: slot n of the AMS the printer reports as connected to the rack
+// and external spool 255 - n feed hotend n; an external AMS feeds the hotend that lists it in bind_ams.
+// The hotend may be in the rack or on the toolhead.
 std::optional<int> DevNozzleSystem::GetAddrIdByBindSlot(const DevAmsSlotId& slot) const
 {
-    if (!m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
-    const int nozzle_count = m_nozzle_rack->GetTotalRackNozzleCount();
+    if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return std::nullopt; }
+    auto fila_sys = m_owner->GetFilaSystem();
+    if (!fila_sys) { return std::nullopt; }
 
-    // an external spool belongs to its own hotend (255 - addr), whichever slot feeds that hotend now
-    if (m_owner && m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) {
-        const int addr = 255 - slot.first;
-        if (addr >= 0 && addr < nozzle_count && GetNozzleByAddrId(addr)) { return addr; }
+    auto existing = [this](int addr) -> std::optional<int> {
+        if (addr >= 0 && addr < m_nozzle_rack->GetTotalRackNozzleCount() && GetNozzleByAddrId(addr)) { return addr; }
         return std::nullopt;
-    }
+    };
 
-    for (int addr = 0; addr < nozzle_count; ++addr) {
-        const auto nozzle = GetNozzleByAddrId(addr);
-        if (nozzle && GetBindAmsSlot(*nozzle) == slot) { return addr; }
-    }
-    // an AMS plugged into one hotend's inlet feeds every slot of it to that hotend
-    for (int addr = 0; addr < nozzle_count; ++addr) {
-        const auto nozzle = GetNozzleByAddrId(addr);
+    if (m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr) { return existing(255 - slot.first); }
+
+    const DevAms* ams = fila_sys->GetAmsById(std::to_string(slot.first));
+    if (!ams) { return std::nullopt; }
+    if (ams->IsRackConnected()) { return existing(slot.second); }
+
+    for (int addr = 0; addr < m_nozzle_rack->GetTotalRackNozzleCount(); ++addr) {
+        const std::optional<DevNozzle> nozzle = GetNozzleByAddrId(addr);
         if (nozzle && nozzle->IsInBindAms(slot.first)) { return addr; }
     }
     return std::nullopt;
