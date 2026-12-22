@@ -3356,13 +3356,13 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
             }
         // The same ordering for other toolheads of the filaments, which the lane layout advice compares.
         m_filament_sequence_on_toolheads = [print_config, filament_lists, layer_filaments, nozzle_flush_mtx, used_filaments, filament_maps,
-                                            custom_sequence, toolhead_sorted_layers, cyclic_order,
+                                            custom_sequence, toolhead_sorted_layers, cyclic_order, topology = m_print->topology(),
                                             mixed_layers = std::move(mixed_layers)](const std::vector<int> &toolhead_of_filament) {
             std::vector<int> filament_extruders = filament_maps; // 0-based
             for (size_t filament = 0; filament < std::min(filament_extruders.size(), toolhead_of_filament.size()); ++filament)
                 filament_extruders[filament] = toolhead_of_filament[filament] - 1;
             std::vector<std::vector<unsigned int>> sequences;
-            reorder_filaments_for_multi_nozzle_extruder(filament_lists, build_group_result_from_map(*print_config, filament_extruders, used_filaments),
+            reorder_filaments_for_multi_nozzle_extruder(filament_lists, build_group_result_from_map(*print_config, *topology, filament_extruders, used_filaments),
                                                         layer_filaments, nozzle_flush_mtx, custom_sequence, &sequences);
             sort_layers_by_toolhead(sequences, toolhead_sorted_layers, filament_extruders, used_filaments, cyclic_order);
             std::vector<LayerTools> ordered_layers = mixed_layers;
