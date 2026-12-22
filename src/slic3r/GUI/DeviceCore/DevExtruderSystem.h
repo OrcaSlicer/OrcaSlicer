@@ -179,6 +179,10 @@ public:
     bool HasFilamentBackup() const;
     bool HasFilamentInExt(int exter_id) { return GetExtderById(exter_id) ? GetExtderById(exter_id)->HasFilamentInExt() : false; }
 
+    // Refill candidate groups for one tool: canonical ams.backup_groups when reported, else the
+    // legacy per-extruder fila_bak bit groups. Each inner vector is one unordered candidate group.
+    std::vector<std::vector<DevAmsSlotId>> GetBackupGroupsForTool(int ext_id) const;
+
     // List the other AMS slots that back up the given slot within the same filament-backup group,
     // across all extruders. Uses DevFilaSystem::GetTrayIndexMap() to translate backup bits (incl. the
     // A2L/N9 AMS-Lite-mixed trays 24-27) into ams/slot ids.

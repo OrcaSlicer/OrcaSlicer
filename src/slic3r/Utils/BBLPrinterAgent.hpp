@@ -59,6 +59,7 @@ public:
     // Inspection helpers for the translation boundary and its tests.
     std::optional<nlohmann::json> merged_raw_state(const std::string& dev_id) const;
     std::optional<nlohmann::json> active_raw_state() const;
+    std::optional<nlohmann::json> device_profile_print(const std::string& dev_id) const;
     std::optional<nlohmann::json> projected_status(const std::string& dev_id) const;
     std::optional<nlohmann::json> manifest(const std::string& dev_id) const;
 
@@ -172,6 +173,8 @@ public:
     CameraStreamMode get_camera_stream_mode() const override;
     std::string get_camera_url() const override;
     bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
+    bool get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const override;
+    bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
     FilamentSyncMode get_filament_sync_mode() const override;
 
@@ -199,7 +202,7 @@ public:
     std::vector<std::string> to_opcp_envelopes(const std::string& dev_id, const std::string& transport, std::string json_text);
     void reset_opcp_session(const std::string& dev_id = {});
     // Seeds the adapter with the trusted model identity from discovery/connection setup.
-    void set_device_identity(const std::string& dev_id, const std::string& reported_model);
+    void set_device_identity(const std::string& dev_id, const std::string& reported_model) override;
 
     // Per-agent callback ownership and ordering state shared with the plugin wrappers.
     struct CallbackOwnership;

@@ -34,6 +34,7 @@
 #include <functional>
 #include <libslic3r/Model.hpp>
 #include <libslic3r/Format/bbs_3mf.hpp>
+#include <string>
 #include <wx/dvrenderers.h>
 #include <optional>
 #include <slic3r/GUI/PrePrintChecker.hpp>

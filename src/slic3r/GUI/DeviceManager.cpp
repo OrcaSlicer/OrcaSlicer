@@ -1563,6 +1563,8 @@ void MachineObject::parse_opcp_printer_state(const json& print)
 int MachineObject::get_bed_temperature_limit()
 {
     if (get_printer_series() == PrinterSeries::SERIES_X1) {
+        if (!is_220V_voltage_measured)
+            return 110; // conservative protection while the input voltage is unknown
         if (is_220V_voltage)
             return 110;
         else {
@@ -1713,8 +1715,13 @@ int MachineObject::command_get_version(bool with_retry)
 
 int MachineObject::command_get_access_code() {
     BOOST_LOG_TRIVIAL(info) << "command_get_access_code";
-    json j = OPCP::system::get_access_code(MachineObject::m_sequence_id++);
-    return this->publish_json(j);
+    const int sequence_id = MachineObject::m_sequence_id++;
+    json j = OPCP::system::get_access_code(sequence_id);
+    m_access_code_requests.insert(sequence_id);
+    const int rc = this->publish_json(j);
+    if (rc != 0)
+        m_access_code_requests.erase(sequence_id);
+    return rc;
 }
 
 void MachineObject::start_status_session()
@@ -1724,6 +1731,7 @@ void MachineObject::start_status_session()
     // Every agent's report stream is canonical now (including the translated BBL stream), so a
     // new connection starts from an empty merged base for all of them.
     m_opcp_manifest_received = false;
+    m_access_code_requests.clear();
     last_opcp_print_status.clear();
     json none = json::object();
     print_json.diff2all_base_reset(none);
@@ -2364,7 +2372,8 @@ bool MachineObject::supports_extrusion_cali() const
 
 bool MachineObject::pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const
 {
-    if (entry.extruder_id != extruder_id)
+    if (entry.extruder_id != extruder_id || !m_extder_system || extruder_id < 0 ||
+        extruder_id >= m_extder_system->GetTotalExtderSize())
         return false;
     if (std::lround(entry.nozzle_diameter * 100.0f) != std::lround(m_extder_system->GetNozzleDiameter(extruder_id) * 100.0f))
         return false;
@@ -2418,6 +2427,12 @@ int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::s
     }
 
 
+    if (!tray_colors.empty() && m_max_slot_colors > 0 &&
+        static_cast<int>(tray_colors.size()) > m_max_slot_colors) {
+        BOOST_LOG_TRIVIAL(warning) << "command_ams_filament_settings: colour count " << tray_colors.size()
+                                   << " exceeds capabilities.limits.max_slot_colors " << m_max_slot_colors;
+        return -1;
+    }
     BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << tag_ams_id << ", slot_id = " << tag_slot_id << ", tray_id = " << tag_tray_id << ", tray_color = " << tray_color
                             << ", tray_type = " << tray_type << ", filament_id = " << filament_id
                             << ", setting_id = " << setting_id << ", temp_min: = " << nozzle_temp_min << ", temp_max: = " << nozzle_temp_max;
@@ -2822,7 +2837,11 @@ int MachineObject::command_get_pa_calibration_tab(const PACalibExtruderInfo &cal
         return command_get_opcp_pa_table();
     reset_pa_cali_history_result();
     pa_tab_reads.clear();
+    pa_tab_filters.clear();
     pa_tab_read_succeeded = false;
+    pa_tab_by_diameter    = false;
+    pa_tab_diameters.clear();
+    pa_tab_whole_read = -1;
     return publish_pa_tab_read(calib_info);
 }
 
@@ -2833,6 +2852,7 @@ int MachineObject::command_get_opcp_pa_table()
 {
     reset_pa_cali_history_result();
     pa_tab_reads.clear();
+    pa_tab_filters.clear();
     pa_tab_read_succeeded = false;
     pa_tab_by_diameter    = false;
     pa_tab_diameters.clear();
@@ -2846,7 +2866,15 @@ int MachineObject::command_get_opcp_pa_table()
     request_tab_from_bbs = true;
     pa_tab_whole_read    = sequence_id;
     pa_tab_reads.insert(sequence_id);
-    return this->publish_json(j);
+    pa_tab_filters[sequence_id] = PaTabFilter{};
+    const int rc = this->publish_json(j);
+    if (rc != 0) {
+        pa_tab_reads.erase(sequence_id);
+        pa_tab_filters.erase(sequence_id);
+        if (sequence_id == pa_tab_whole_read)
+            pa_tab_whole_read = -1;
+    }
+    return rc;
 }
 
 int MachineObject::command_get_new_opcp_pa_diameters()
@@ -2873,10 +2901,9 @@ int MachineObject::command_get_new_opcp_pa_diameters()
 int MachineObject::publish_pa_tab_read(const PACalibExtruderInfo &calib_info)
 {
     const int sequence_id = MachineObject::m_sequence_id++;
-    // Bambu Studio PrepareFetchQueue(): the full-table fetch clears use_nozzle_diameter, use_extruder_id and use_nozzle_volume_type
-    const bool full_table   = supports_full_pa_calib_table();
-    pa_calib_tab_filter_dia = full_table ? calib_info.nozzle_diameter : -1.0f;
-    pa_calib_tab_filter_ext = (full_table && calib_info.use_extruder_id) ? calib_info.extruder_id : -1;
+    // Bambu Studio PrepareFetchQueue(): the full-table fetch clears use_nozzle_diameter, use_extruder_id and use_nozzle_volume_type.
+    // A native OPCP by-diameter read is not a full-table request: it still sends the diameter.
+    const bool full_table   = supports_full_pa_calib_table() && !is_opcp();
 
     json j;
     j["print"]["command"]         = "extrusion_cali_get";
@@ -2896,9 +2923,27 @@ int MachineObject::publish_pa_tab_read(const PACalibExtruderInfo &calib_info)
 
     BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get: " << j.dump();
     request_tab_from_bbs = true;
-    if (is_opcp())
-        pa_tab_reads.insert(sequence_id);
-    return this->publish_json(j);
+    // Register the request for every agent: the shared OPCP reply handler requires a correlated
+    // sequence id, including for translated BBL calibration-history and cali_version refreshes.
+    pa_tab_reads.insert(sequence_id);
+    if (full_table)
+        pa_tab_whole_read = sequence_id;
+    if (!calib_info.full_table_unfiltered &&
+        (calib_info.nozzle_diameter > 0.0f || calib_info.use_extruder_id)) {
+        PaTabFilter filter;
+        filter.nozzle_diameter = calib_info.nozzle_diameter;
+        filter.use_extruder_id = calib_info.use_extruder_id;
+        filter.extruder_id     = calib_info.use_extruder_id ? calib_info.extruder_id : -1;
+        pa_tab_filters[sequence_id] = filter;
+    }
+    const int rc = this->publish_json(j);
+    if (rc != 0) {
+        pa_tab_reads.erase(sequence_id);
+        pa_tab_filters.erase(sequence_id);
+        if (sequence_id == pa_tab_whole_read)
+            pa_tab_whole_read = -1;
+    }
+    return rc;
 }
 
 int MachineObject::command_get_pa_calibration_result(float nozzle_diameter)
@@ -3312,12 +3357,18 @@ void MachineObject::reset()
 {
     BOOST_LOG_TRIVIAL(trace) << "reset dev_id=" << dev_id;
     m_opcp_notices = {};
+    m_access_code_requests.clear();
     last_update_time = std::chrono::system_clock::now();
     subscribe_counter = SUBSCRIBE_RETRY_COUNT;
     m_push_count = 0;
     m_full_msg_count = 0;
     is_220V_voltage = false;
+    is_220V_voltage_measured = false;
+    m_max_job_filaments = -1;
+    m_max_slot_colors   = -1;
+    is_support_filament_32_colors = false;
     m_opcp_manifest_received = false;
+    m_firmware_support_print_tpu_left.reset();
     get_version_retry = 0;
     camera_recording = false;
     camera_recording_when_printing = false;
@@ -3468,6 +3519,9 @@ int MachineObject::connect()
         host = get_dev_ip();
 
     if (m_agent) {
+        const std::string identity_model = !printer_type.empty() ? printer_type : reported_printer_model;
+        if (!identity_model.empty())
+            m_agent->set_device_identity(effective_printer_agent_id(), get_dev_id(), identity_model);
         try {
             PrinterConnectionParams params{
                 get_dev_id(),
@@ -4168,8 +4222,10 @@ void MachineObject::parse_device_additional(const json& device)
         power_it != device.end() && power_it->is_object()) {
         if (const auto it = power_it->find("input_voltage_v"); it != power_it->end() && it->is_number()) {
             const double voltage = it->get<double>();
-            if (voltage > 0.0)
-                is_220V_voltage = voltage >= 200.0;
+            if (voltage > 0.0) {
+                is_220V_voltage          = voltage >= 200.0;
+                is_220V_voltage_measured = true;
+            }
         }
     }
     if (const auto it = device.find("upgrade_kit_installed");
@@ -4305,11 +4361,15 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
             const auto command_it = system_it->find("command");
             if (command_it != system_it->end() && command_it->is_string() &&
                 command_it->get_ref<const std::string&>() == "get_access_code") {
+                const int sequence_id = opcp_reply_sequence_id(*system_it);
+                // Only a reply correlated with a request this Slicer sent may supply credentials;
+                // unsolicited replies on the report topic (including compatible pass-through) are ignored.
+                const bool pending = sequence_id >= 0 && m_access_code_requests.erase(sequence_id) != 0;
                 const auto result_it = system_it->find("result");
                 const bool failed = result_it != system_it->end() &&
                                     (!result_it->is_number_integer() || !OPCP::reply_succeeded(*system_it));
                 const auto code_it = system_it->find("access_code");
-                if (!failed && code_it != system_it->end() && code_it->is_string()) {
+                if (pending && !failed && code_it != system_it->end() && code_it->is_string()) {
                     const std::string code = code_it->get<std::string>();
                     if (!code.empty())
                         set_access_code(code);
@@ -4651,7 +4711,7 @@ void MachineObject::handle_ams_filament_setting_ack(const json& reply)
             tray->setting_id = it->get<std::string>();
         if (const auto it = reply.find("tray_type"); it != reply.end() && it->is_string())
             tray->m_fila_type = setting_id_to_type(tray->setting_id, it->get<std::string>());
-        tray->UpdateEmptyState(true, printer_agent_id == ORCA_PRINTER_AGENT_ID);
+        tray->UpdateEmptyState(true, is_opcp() || printer_agent_id == BBL_PRINTER_AGENT_ID);
         tray->set_hold_count();
     };
 
@@ -4927,8 +4987,76 @@ void MachineObject::parse_opcp_message(json& j, bool key_field_only)
                 parse_project_prepare_ack(jj);
         }
     }
-    if (!key_field_only)
+    if (!key_field_only) {
+        refresh_private_transport_state();
         parse_state_changed_event();
+    }
+}
+
+void MachineObject::refresh_private_transport_state()
+{
+    PrinterPrivateTransportState state;
+    bool have_state = false;
+    if (m_agent)
+        have_state = m_agent->get_private_transport_state(effective_printer_agent_id(), get_dev_id(), state);
+
+    // TPU-left is model-gated and private: SelectMachine checks the model profile's applicability
+    // flag and reads m_firmware_support_print_tpu_left, populated only from the agent's private
+    // feature/transport state (canonical material_support is informational only).
+    const bool model_applicable = DevPrinterConfigUtil::support_print_check_firmware_for_tpu_left(printer_type);
+    const bool feature_supported = printer_supports_feature("firmware_support_print_tpu_left");
+    if (have_state || model_applicable || feature_supported)
+        m_firmware_support_print_tpu_left = feature_supported ||
+                                            (have_state && state.firmware_support_print_tpu_left);
+    else
+        m_firmware_support_print_tpu_left.reset();
+
+    if (!have_state)
+        return;
+
+    const auto parse_liveview_local = [](const std::string& value) {
+        if (value == "disabled")
+            return LVL_Disable;
+        if (value == "local")
+            return LVL_Local;
+        if (value == "rtsps")
+            return LVL_Rtsps;
+        if (value == "rtsp")
+            return LVL_Rtsp;
+        return LVL_None;
+    };
+    const auto parse_liveview_remote = [](const std::string& value) {
+        if (value == "tutk")
+            return LVR_Tutk;
+        if (value == "agora")
+            return LVR_Agora;
+        if (value == "tutk_agora")
+            return LVR_TutkAgora;
+        return LVR_None;
+    };
+    const auto parse_file_remote = [](const std::string& value) {
+        if (value == "tutk")
+            return FR_Tutk;
+        if (value == "agora")
+            return FR_Agora;
+        if (value == "tutk_agora")
+            return FR_TutkAgora;
+        return FR_None;
+    };
+
+    liveview_local      = parse_liveview_local(state.liveview_local);
+    liveview_remote     = parse_liveview_remote(state.liveview_remote);
+    file_local          = state.file_local == "local" ? FL_Local : FL_None;
+    file_remote         = parse_file_remote(state.file_remote);
+    is_support_remote_liveview      = state.liveview_remote != "none";
+    is_support_remote_file_transfer = state.file_remote != "none";
+    is_support_model_download       = state.model_download;
+    file_model_download             = state.model_download;
+    tutk_state                      = state.tutk_state;
+    is_support_agora                = state.support_agora;
+    if (is_support_agora)
+        is_support_tunnel_mqtt = false;
+    is_support_brtc = state.support_brtc;
 }
 
 // One advertised model identity from a status printer_type or a capability manifest. An empty or
@@ -5290,8 +5418,8 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
     last_push_time = last_update_time;
     // The canonical status grammar reports modern tool blocks and the slot group; mark the paths
     // that distinguish it from the legacy packed report format even before a manifest arrives.
-    is_enable_np     = true;
-    is_enable_ams_np = true;
+    // is_enable_ams_np stays a legacy capability flag, not a report-grammar marker.
+    is_enable_np = true;
 
     // Job and progress. gcode_state is OPCP's only stage.
     if (jj.contains("print_type"))
@@ -5808,6 +5936,11 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
         const int sequence_id = opcp_reply_sequence_id(jj);
         if (sequence_id < 0 || pa_tab_reads.erase(sequence_id) == 0)
             return;
+        PaTabFilter filter;
+        if (const auto filter_it = pa_tab_filters.find(sequence_id); filter_it != pa_tab_filters.end()) {
+            filter = filter_it->second;
+            pa_tab_filters.erase(filter_it);
+        }
         BOOST_LOG_TRIVIAL(info) << "extrusion_cali_get: " << redact_diagnostic_text(jj);
         const bool whole = sequence_id == pa_tab_whole_read;
         if (whole)
@@ -5838,6 +5971,16 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
                         result.slot_id = -1;
                         if (!fill_pa_calibration_common(filament, result, diameter, 0.0f, 0.0f))
                             continue;
+                        // A whole-table response fills the shared table unfiltered; individual
+                        // views filter their own copy by tool/diameter/flow. Partial (merge)
+                        // responses keep the request's per-diameter/extruder filter.
+                        if (!whole) {
+                            if (filter.nozzle_diameter > 0.0f &&
+                                std::lround(result.nozzle_diameter * 100.0f) != std::lround(filter.nozzle_diameter * 100.0f))
+                                continue;
+                            if (filter.use_extruder_id && filter.extruder_id >= 0 && result.extruder_id != filter.extruder_id)
+                                continue;
+                        }
                         if (result.ams_id >= 0 && result.slot_id >= 0) {
                             result.tray_id = calibration_tray_id(result.ams_id, result.slot_id);
                         } else if (result.tray_id < 0) {
@@ -5852,6 +5995,7 @@ void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command,
             }
         }
         if (pa_tab_reads.empty()) {
+            pa_tab_filters.clear();
             request_tab_from_bbs = false;
             has_get_pa_calib_tab = pa_tab_read_succeeded;
         }
@@ -6525,7 +6669,8 @@ DevAmsTray MachineObject::parse_vt_tray(json vtray)
             vt_tray.remain = -1;
         }
         vt_tray.UpdateEmptyState(vtray.contains("tray_info_idx") && vtray.contains("tray_type"),
-                                 printer_agent_id == ORCA_PRINTER_AGENT_ID);
+                                 (is_opcp() || printer_agent_id == BBL_PRINTER_AGENT_ID) &&
+                                     !vtray.contains("tray_slot_placeholder"));
     }
 
     return vt_tray;
@@ -6699,13 +6844,11 @@ bool MachineObject::is_vt_slot_id(const std::string& id) const
     return !id.empty() && get_vt_slot(id) != nullptr;
 }
 
-// Max filament color count for the send gate; 0 = no explicit upper bound.
+// Canonical job-material capacity from capabilities.limits.max_job_filaments; 0 when the
+// manifest reports none (no legacy heuristic capacity inference).
 int MachineObject::get_max_filament_color_count() const
 {
-    if (is_support_filament_32_colors) return 32;
-    if (is_enable_ams_np && !is_series_x())              return 20;
-    if (!is_series_x() && !is_series_o()) return 16;
-    return 0;
+    return m_max_job_filaments > 0 ? m_max_job_filaments : 0;
 }
 
 // Manifest acceptance: a successful info.get_capabilities reply replaces the whole manifest.
@@ -6736,8 +6879,8 @@ void MachineObject::parse_new_info2(const json& info)
     m_opcp_manifest_received = true;
     // A canonical manifest (including the translated BBL one) means the printer reports the
     // modern tool/unit grammar and per-unit slot records; the old packed report markers are gone.
-    is_enable_np     = true;
-    is_enable_ams_np = true;
+    // Capacity/command support comes from capabilities.limits and flags, not this grammar marker.
+    is_enable_np = true;
     static const json none    = json::object();
     const auto        capabilities_it  = info.find("capabilities");
     const json& capabilities = capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none;
@@ -6830,11 +6973,18 @@ void MachineObject::parse_new_info2(const json& info)
     m_fan->SetSupportAirflow(read_flag_bool("support_airflow_control"));
 
     is_support_filament_32_colors = false;
+    m_max_job_filaments = -1;
+    m_max_slot_colors   = -1;
     if (const auto limits_it = capabilities.find("limits");
         limits_it != capabilities.end() && limits_it->is_object()) {
         if (const auto it = limits_it->find("max_job_filaments");
-            it != limits_it->end() && it->is_number_integer())
-            is_support_filament_32_colors = it->get<int>() == 32;
+            it != limits_it->end() && it->is_number_integer() && it->get<int>() >= 1) {
+            m_max_job_filaments           = it->get<int>();
+            is_support_filament_32_colors = m_max_job_filaments == 32;
+        }
+        if (const auto it = limits_it->find("max_slot_colors");
+            it != limits_it->end() && it->is_number_integer() && it->get<int>() >= 1)
+            m_max_slot_colors = it->get<int>();
     }
     is_support_new_auto_cali_method = false;
     if (const auto calibration_it = capabilities.find("calibration");

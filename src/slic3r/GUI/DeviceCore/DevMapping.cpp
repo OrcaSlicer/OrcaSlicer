@@ -337,8 +337,11 @@ namespace Slic3r
             for (auto tray : obj->vt_slot)
             {
                 // A synthetic topology filler is not a reported external spool, so it is never a
-                // mapping candidate. Bambu keeps its fixed reported pair.
-                if (!is_bbl_vendor && tray.is_slot_placeholder)
+                // mapping candidate. Bambu keeps its fixed reported pair; a canonical empty tray
+                // (including translated BBL) is not a mapping candidate either, while an explicit
+                // placeholder stays addressable for multi-machine mapping.
+                if ((!is_bbl_vendor && tray.is_slot_placeholder) ||
+                    (tray.is_empty && !tray.is_slot_placeholder))
                 {
                     continue;
                 }

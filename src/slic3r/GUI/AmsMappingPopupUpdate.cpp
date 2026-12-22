@@ -55,6 +55,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/ProjectTask.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include "slic3r/GUI/Widgets/Label.hpp"
 #include "slic3r/GUI/wxExtensions.hpp"
@@ -249,12 +250,13 @@ static std::optional<TrayData> sGetTrayData(const MachineObject* obj,
         td.id = tray_id;
     }
 
-    // An OPCP slot reported empty, a spool holder's included, is empty; one whose filament the printer
-    // has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured slots).
-    const bool opcp = obj && obj->is_opcp();
-    if (opcp)
-        td.mappable = !tray->is_empty && tray->is_tray_info_ready();
-    if ((ams_type != EXT_SPOOL && !tray->is_exists) || (opcp && tray->is_empty)) {
+    // A canonical slot reported empty, a spool holder's included, is empty; one whose filament
+    // the printer has not reported is not mapped either (OPCP 06, Empty, unknown and unconfigured
+    // slots). Placeholders stay addressable for multi-machine mapping.
+    const bool canonical_slot = obj && (obj->is_opcp() || obj->printer_agent_id == BBL_PRINTER_AGENT_ID);
+    if (canonical_slot)
+        td.mappable = tray->is_slot_placeholder || (!tray->is_empty && tray->is_tray_info_ready());
+    if ((ams_type != EXT_SPOOL && !tray->is_exists) || (canonical_slot && tray->is_empty)) {
         td.type = EMPTY;
     } else {
         if (!tray->is_tray_info_ready()) {

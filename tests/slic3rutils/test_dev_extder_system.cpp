@@ -50,7 +50,7 @@ TEST_CASE("Extruder state decodes a generic toolhead set", "[DevExtderSystem]")
         // temp: current 0..15, target 16..31. spre/snow/star: slot 0..7, ams 8..15.
         extruder["info"].push_back({
             {"id", id},
-            {"filam_bak", json::array({id})},
+            {"filam_bak", json::array()},
             {"info", (id % 2 == 0 ? 2 : 0) | 8},
             {"temp", (200 + id) | ((250 + id) << 16)},
             {"spre", 10 << 8},
@@ -61,7 +61,7 @@ TEST_CASE("Extruder state decodes a generic toolhead set", "[DevExtderSystem]")
         });
     }
 
-    ExtderSystemParser::ParseV2_0(extruder, obj.GetExtderSystem());
+    REQUIRE(ExtderSystemParser::ParseOpcp(extruder, obj.GetExtderSystem()));
 
     REQUIRE(obj.GetExtderSystem()->GetTotalExtderCount() == extruder_count);
     CHECK(obj.GetExtderSystem()->GetCurrentExtderId() == current_extruder);
@@ -77,7 +77,9 @@ TEST_CASE("Extruder state decodes a generic toolhead set", "[DevExtderSystem]")
         CHECK(ext->GetCurrentTemp() == 200 + id);
         CHECK(ext->GetTargetTemp() == 250 + id);
         CHECK(ext->HasFilamentInExt() == (id % 2 == 0));
-        CHECK(ext->GetFilamBackup() == std::vector<int>{id});
+        // Canonical device.extruder reports no per-tool backup list; refill candidates come from
+        // ams.backup_groups instead.
+        CHECK(ext->GetFilamBackup().empty());
         CHECK(ext->GetSlotPre().ams_id == "10");
         CHECK(ext->GetSlotNow().ams_id == std::to_string(20 + id));
         CHECK(ext->GetSlotNow().slot_id == std::to_string(id));
@@ -86,42 +88,15 @@ TEST_CASE("Extruder state decodes a generic toolhead set", "[DevExtderSystem]")
     }
 }
 
-TEST_CASE("Legacy single-toolhead parser fills only the main extruder", "[DevExtderSystem]")
-{
-    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
-    REQUIRE(obj.GetExtderSystem()->GetTotalExtderCount() == 1);
-
-    // ParseV1_0 is the legacy single/dual fallback. It returns unless the system reports exactly
-    // one toolhead, so it only ever writes MAIN_EXTRUDER_ID's fields.
-    const json legacy = {
-        {"nozzle_temper", 210},
-        {"nozzle_target_temper", 245},
-        {"ams", {{"tray_now", "2"}, {"tray_tar", "3"}}}
-    };
-    ExtderSystemParser::ParseV1_0(legacy, obj.GetExtderSystem());
-
-    const auto ext = obj.GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
-    REQUIRE(ext.has_value());
-    CHECK(ext->GetCurrentTemp() == 210);
-    CHECK(ext->GetTargetTemp() == 245);
-
-    // Below 0x80 the tray pointer encodes ams_id = value / 4, slot_id = value % 4.
-    CHECK(ext->GetSlotNow().ams_id == "0");
-    CHECK(ext->GetSlotNow().slot_id == "2");
-    CHECK(ext->GetSlotTarget().ams_id == "0");
-    CHECK(ext->GetSlotTarget().slot_id == "3");
-    CHECK(obj.GetExtderSystem()->IsBusyLoading());
-    CHECK(obj.GetExtderSystem()->GetLoadingExtderId() == MAIN_EXTRUDER_ID);
-}
-
-// ParseV2_0 does not enforce the documented extruder dialect invariants: the count in `state` and
-// the id ordering of `info[]` are trusted, not checked. This test pins the resulting behavior.
-TEST_CASE("Malformed extruder payload is stored by info array position", "[DevExtderSystem]")
+// ParseOpcp validates the documented extruder dialect invariants before applying anything: the
+// count in `state` and the id ordering of `info[]` are checked, and a malformed block leaves the
+// previous tools untouched.
+TEST_CASE("Malformed extruder payload is rejected and keeps the previous tools", "[DevExtderSystem]")
 {
     const auto extder_info = [](int id) {
-        // Every key ParseV2_0 reads must be present.
+        // Every key ParseOpcp reads must be present.
         return json{ {"id", id}, {"filam_bak", json::array()}, {"info", 0}, {"temp", 0},
-                     {"spre", 0}, {"snow", 0}, {"star", 0}, {"stat", 0}, {"hnow", 0} };
+                     {"spre", 0}, {"snow", 0}, {"star", 0}, {"hnow", 0} };
     };
 
     SECTION("state count disagrees with info length") {
@@ -131,16 +106,12 @@ TEST_CASE("Malformed extruder payload is stored by info array position", "[DevEx
         json info = json::array();
         for (int id = 0; id < 3; ++id)
             info.push_back(extder_info(id));
-        ExtderSystemParser::ParseV2_0(json{ {"state", 2}, {"info", info} }, obj.GetExtderSystem());
+        REQUIRE_FALSE(ExtderSystemParser::ParseOpcp(json{ {"state", 2}, {"info", info} }, obj.GetExtderSystem()));
 
-        // The info array wins: three toolheads are stored. m_total_extder_count still holds 2, so
-        // GetTotalExtderCount() would trip its debug assert; only the stored vector is inspected.
-        CHECK(obj.GetExtderSystem()->GetTotalExtderSize() == 3);
-        for (int id = 0; id < 3; ++id) {
-            const auto ext = obj.GetExtderSystem()->GetExtderById(id);
-            REQUIRE(ext.has_value());
-            CHECK(ext->GetExtId() == id);
-        }
+        CHECK(obj.GetExtderSystem()->GetTotalExtderSize() == 1);
+        const auto ext = obj.GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
+        REQUIRE(ext.has_value());
+        CHECK(ext->GetExtId() == MAIN_EXTRUDER_ID);
     }
 
     SECTION("info id differs from the array index") {
@@ -148,14 +119,11 @@ TEST_CASE("Malformed extruder payload is stored by info array position", "[DevEx
 
         // ids 1 and 2 sit at array positions 0 and 1.
         json info = json::array({extder_info(1), extder_info(2)});
-        ExtderSystemParser::ParseV2_0(json{ {"state", 2}, {"info", info} }, obj.GetExtderSystem());
+        REQUIRE_FALSE(ExtderSystemParser::ParseOpcp(json{ {"state", 2}, {"info", info} }, obj.GetExtderSystem()));
 
-        // Toolheads are stored by array position; the payload id is kept but is not the lookup key.
-        const auto first = obj.GetExtderSystem()->GetExtderById(0);
-        REQUIRE(first.has_value());
-        CHECK(first->GetExtId() == 1);
-        const auto second = obj.GetExtderSystem()->GetExtderById(1);
-        REQUIRE(second.has_value());
-        CHECK(second->GetExtId() == 2);
+        CHECK(obj.GetExtderSystem()->GetTotalExtderSize() == 1);
+        const auto ext = obj.GetExtderSystem()->GetExtderById(MAIN_EXTRUDER_ID);
+        REQUIRE(ext.has_value());
+        CHECK(ext->GetExtId() == MAIN_EXTRUDER_ID);
     }
 }

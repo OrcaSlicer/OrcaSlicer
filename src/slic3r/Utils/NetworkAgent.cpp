@@ -1008,6 +1008,23 @@ bool NetworkAgent::supports_feature(const std::string& expected_agent_id, const 
     return m_printer_agent->supports_feature(dev_id, feature);
 }
 
+bool NetworkAgent::set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
+                                       const std::string& reported_model)
+{
+    if (!owns_agent(expected_agent_id) || !m_printer_agent)
+        return false;
+    m_printer_agent->set_device_identity(dev_id, reported_model);
+    return true;
+}
+
+bool NetworkAgent::get_private_transport_state(const std::string& expected_agent_id, const std::string& dev_id,
+                                              PrinterPrivateTransportState& out) const
+{
+    if (!owns_agent(expected_agent_id) || !m_printer_agent)
+        return false;
+    return m_printer_agent->get_private_transport_state(dev_id, out);
+}
+
 int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)

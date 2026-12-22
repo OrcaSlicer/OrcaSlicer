@@ -2,6 +2,8 @@
 #include <boost/log/trivial.hpp>
 #include <exception>
 #include <nlohmann/json.hpp>
+#include <optional>
+#include <string>
 
 namespace Slic3r {
 

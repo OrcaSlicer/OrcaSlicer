@@ -71,6 +71,8 @@ public:
     struct OpcpRackState
     {
         std::string                          id;
+        std::string                          kind; // canonical topology kind: shared/direct when known
+        bool                                 direct = false;
         RackPos                              position = RACK_POS_UNKNOWN;
         RackStatus                           status = RACK_STATUS_UNKNOWN;
         RackCaliStatus                       cali_status = Rack_CALI_UNKNOWN;

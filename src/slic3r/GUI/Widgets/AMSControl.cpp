@@ -10,7 +10,9 @@
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 
+#include <slic3r/GUI/Widgets/AMSFocusMap.hpp>
 #include <wx/anybutton.h>
+#include <wx/app.h>
 #include <wx/checklst.h>
 #include <wx/gdicmn.h>
 #include "slic3r/GUI/AmsMappingPopup.hpp"
@@ -45,6 +47,7 @@
 #include <wx/artprov.h>
 
 #include <boost/log/trivial.hpp>
+#include <wx/sizer.h>
 #include <wx/string.h>
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
 #include "libslic3r/AppConfig.hpp"

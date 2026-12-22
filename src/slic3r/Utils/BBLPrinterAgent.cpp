@@ -941,8 +941,141 @@ std::string raw_record_id(const json& record, const char* key)
 }
 
 void merge_raw_object_recursive(json& base, const json& incoming);
+void clear_raw_tray_material_fields(json& tray);
+bool raw_tray_record_confirms_empty(const json& record);
+bool raw_tray_has_material_data(const json& tray);
+void clear_absent_raw_trays(json& raw_print);
 
-void merge_raw_array_by_id(json& base, const json& incoming, const char* id_key)
+bool raw_tray_value_all_zero(const std::string& value)
+{
+    for (char c : value)
+        if (c != '0')
+            return false;
+    return true;
+}
+
+std::optional<int> raw_tray_state_value(const json& tray, long long min_value = 0,
+                                        long long max_value = std::numeric_limits<int>::max())
+{
+    if (!tray.is_object())
+        return std::nullopt;
+    const auto it = tray.find("state");
+    if (it == tray.end())
+        return std::nullopt;
+    if (it->is_string())
+        return parse_int_string(it->get_ref<const std::string&>(), min_value, max_value);
+    if (const auto value = read_int_json(*it, min_value, max_value))
+        return static_cast<int>(*value);
+    return std::nullopt;
+}
+
+bool raw_tray_has_material_data(const json& tray)
+{
+    if (!tray.is_object())
+        return false;
+    for (const char* key : {"tray_type", "tray_info_idx", "setting_id", "tray_sub_brands", "tray_weight",
+                            "tray_diameter", "tray_temp", "tray_time", "bed_temp", "bed_temp_type", "tray_uuid",
+                            "xcam_info", "tray_id_name", "drying_temp", "drying_time"}) {
+        if (const auto value = raw_string_field(tray, key);
+            value && !value->empty() && !raw_tray_value_all_zero(*value))
+            return true;
+    }
+    for (const char* key : {"tray_color", "tag_uid"}) {
+        if (const auto value = raw_string_field(tray, key); value && !value->empty() && !raw_tray_value_all_zero(*value))
+            return true;
+    }
+    for (const char* key : {"nozzle_temp_min", "nozzle_temp_max"}) {
+        const auto it = tray.find(key);
+        if (it == tray.end())
+            continue;
+        if (it->is_string()) {
+            const std::string& text = it->get_ref<const std::string&>();
+            if (!text.empty() && !raw_tray_value_all_zero(text))
+                return true;
+        } else if (const auto value = read_int_json(*it, std::numeric_limits<long long>::min(),
+                                                    std::numeric_limits<long long>::max());
+                   value && *value != 0)
+            return true;
+    }
+    if (const auto it = tray.find("cols"); it != tray.end() && it->is_array() && !it->empty())
+        return true;
+    return false;
+}
+
+bool raw_tray_has_explicit_empty_fields(const json& tray)
+{
+    if (!tray.is_object())
+        return false;
+    for (const char* key : {"tray_type", "tray_info_idx", "setting_id", "tray_sub_brands", "tray_weight",
+                            "tray_diameter", "tray_temp", "tray_time", "bed_temp", "bed_temp_type", "tray_uuid",
+                            "xcam_info", "tray_id_name", "drying_temp", "drying_time"}) {
+        if (const auto value = raw_string_field(tray, key); value && value->empty())
+            return true;
+    }
+    for (const char* key : {"tray_color", "tag_uid"}) {
+        if (const auto value = raw_string_field(tray, key); value && raw_tray_value_all_zero(*value))
+            return true;
+    }
+    for (const char* key : {"nozzle_temp_min", "nozzle_temp_max"}) {
+        const auto it = tray.find(key);
+        if (it == tray.end())
+            continue;
+        if (it->is_string()) {
+            const std::string& text = it->get_ref<const std::string&>();
+            if (text.empty() || raw_tray_value_all_zero(text))
+                return true;
+        } else if (const auto value = read_int_json(*it, std::numeric_limits<long long>::min(),
+                                                    std::numeric_limits<long long>::max());
+                   value && *value == 0)
+            return true;
+    }
+    if (const auto it = tray.find("cols"); it != tray.end() && it->is_array() && it->empty())
+        return true;
+    return false;
+}
+
+bool raw_tray_record_confirms_empty(const json& record)
+{
+    if (!record.is_object() || raw_tray_has_material_data(record))
+        return false;
+    if (raw_tray_has_explicit_empty_fields(record))
+        return true;
+    if (const auto state = raw_tray_state_value(record, 0, std::numeric_limits<int>::max()))
+        return *state == 0;
+    if (record.contains("state"))
+        return false;
+    if (record.contains("rfid_state"))
+        return false;
+    return true; // bare {id:...} tray entry in a vendor empty-slot record
+}
+
+bool raw_effective_tray_is_empty(const json& tray, bool external)
+{
+    if (!tray.is_object())
+        return false;
+    if (!external)
+        if (const auto state = raw_tray_state_value(tray, 0, std::numeric_limits<int>::max()))
+            if (*state == 0)
+                return true;
+    const auto type = raw_string_field(tray, "tray_type");
+    const auto info = raw_string_field(tray, "tray_info_idx");
+    return (!type || type->empty()) && (!info || info->empty());
+}
+
+void clear_raw_tray_material_fields(json& tray)
+{
+    if (!tray.is_object())
+        return;
+    static const char* const keys[] = {
+        "tray_type", "tray_info_idx", "setting_id", "tray_color", "nozzle_temp_min", "nozzle_temp_max",
+        "tag_uid", "tray_sub_brands", "tray_weight", "tray_diameter", "tray_temp", "tray_time",
+        "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state", "remain", "ctype", "cols",
+        "k", "n", "cali_idx", "state", "tray_id_name", "drying_temp", "drying_time", "total_len"};
+    for (const char* key : keys)
+        tray.erase(key);
+}
+
+void merge_raw_array_by_id(json& base, const json& incoming, const char* id_key, bool tray_records = false)
 {
     if (!base.is_array() || !incoming.is_array()) {
         base = incoming;
@@ -963,6 +1096,12 @@ void merge_raw_array_by_id(json& base, const json& incoming, const char* id_key)
         bool updated = false;
         for (json& existing : base) {
             if (existing.is_object() && raw_record_id(existing, id_key) == id) {
+                if (tray_records) {
+                    if (raw_tray_record_confirms_empty(item))
+                        clear_raw_tray_material_fields(existing);
+                    else if (raw_tray_has_material_data(item) && !item.contains("state"))
+                        existing.erase("state"); // stale state:0 must not hide a newly populated tray
+                }
                 merge_raw_object_recursive(existing, item);
                 updated = true;
                 break;
@@ -984,7 +1123,7 @@ void merge_raw_object_recursive(json& base, const json& incoming)
         const auto         found = base.find(key);
         if ((key == "ams" || key == "tray") && found != base.end() && found->is_array() &&
             it.value().is_array()) {
-            merge_raw_array_by_id(*found, it.value(), "id");
+            merge_raw_array_by_id(*found, it.value(), "id", key == "tray");
         } else if (found != base.end() && found->is_object() && it.value().is_object()) {
             merge_raw_object_recursive(*found, it.value());
         } else {
@@ -1006,7 +1145,11 @@ void merge_raw_status_print(json& base, const json& incoming)
         if (key == "ams" && found != base.end() && found->is_object() && it.value().is_object()) {
             merge_raw_object_recursive(*found, it.value());
         } else if (key == "vir_slot" && found != base.end() && found->is_array() && it.value().is_array()) {
-            merge_raw_array_by_id(*found, it.value(), "id");
+            merge_raw_array_by_id(*found, it.value(), "id", true);
+        } else if (key == "vt_tray" && found != base.end() && found->is_object() && it.value().is_object()) {
+            if (raw_tray_record_confirms_empty(it.value()))
+                clear_raw_tray_material_fields(*found);
+            merge_raw_object_recursive(*found, it.value());
         } else if (it.value().is_object() && found != base.end() && found->is_object()) {
             merge_raw_status_print(*found, it.value());
         } else {
@@ -1045,6 +1188,30 @@ std::string resolve_model_identity(const std::string& reported)
     std::string path;
     if (model_profile_file_path(reported, path))
         return reported;
+    return {};
+}
+
+std::string raw_status_model_identity(const json& raw_print)
+{
+    if (!raw_print.is_object())
+        return {};
+    if (const auto reported = raw_string_field(raw_print, "printer_type"))
+        return resolve_model_identity(*reported);
+    return {};
+}
+
+std::string native_manifest_model_identity(const json& native_manifest)
+{
+    if (!native_manifest.is_object())
+        return {};
+    const auto caps_it = native_manifest.find("capabilities");
+    if (caps_it == native_manifest.end() || !caps_it->is_object())
+        return {};
+    const auto model_it = caps_it->find("machine_model");
+    if (model_it == caps_it->end() || !model_it->is_object())
+        return {};
+    if (const auto id = raw_string_field(*model_it, "model_id"))
+        return resolve_model_identity(*id);
     return {};
 }
 
@@ -1248,6 +1415,13 @@ bool ams_firmware_switch_ams2_or_ht(const json& raw_print)
     }
     return false;
 }
+
+// Private camera/file transport helpers, defined with the private transport state below.
+const json* private_ipcam_object(const json* print);
+std::optional<std::string> private_ipcam_string(const json* raw_ipcam, const json* profile_ipcam,
+                                                const char* parent, const char* key);
+std::optional<std::string> private_ipcam_model_download(const json* raw_ipcam, const json* profile_ipcam);
+std::string normalize_private_remote(const std::string& value);
 
 void add_chamber_edit_manifest_flag(json& flags, const json& raw, const json& profile_print)
 {
@@ -1577,6 +1751,19 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     if (!flag_is_true("support_filament_slots"))
         flags.erase("support_manual_multicolor");
 
+    // Camera/file availability-only flags come from the same private transport selection the
+    // device layer reads: no credentials, endpoints or extra commands are ever published.
+    {
+        const json* raw_ipcam     = private_ipcam_object(&raw);
+        const json* profile_ipcam = private_ipcam_object(&profile_print);
+        flags["support_remote_liveview"] = normalize_private_remote(
+            private_ipcam_string(raw_ipcam, profile_ipcam, "liveview", "remote").value_or("none")) != "none";
+        flags["support_remote_file_transfer"] = normalize_private_remote(
+            private_ipcam_string(raw_ipcam, profile_ipcam, "file", "remote").value_or("none")) != "none";
+        flags["support_model_download"] =
+            private_ipcam_model_download(raw_ipcam, profile_ipcam).value_or("disabled") == "enabled";
+    }
+
     add_chamber_edit_manifest_flag(flags, raw, profile_print);
 
     // Keep only PR33-defined capability flags with canonical value types; vendor-only or draft
@@ -1643,6 +1830,59 @@ std::optional<std::string> numeric_id_string(const json& value, int min_value, i
             return std::to_string(*parsed);
     }
     return std::nullopt;
+}
+
+int raw_tray_mask_index(int ams_id, int slot_id)
+{
+    if (ams_id < 0 || slot_id < 0 || slot_id > 63)
+        return -1;
+    if (ams_id == 16)
+        return 24 + slot_id; // Bambu mixed AMS-Lite (A2L/N9) slot bits 24..27
+    if (ams_id >= 128 && ams_id < 153)
+        return 16 + (ams_id - 128) + slot_id; // AMS-HT bits 16..
+    const int index = ams_id * 4 + slot_id;
+    return index >= 0 ? index : -1;
+}
+
+void clear_absent_raw_trays(json& raw_print)
+{
+    if (!raw_print.is_object())
+        return;
+    const auto ams_it = raw_print.find("ams");
+    if (ams_it == raw_print.end() || !ams_it->is_object())
+        return;
+    const auto mask_it = ams_it->find("tray_exist_bits");
+    if (mask_it == ams_it->end() || !mask_it->is_string())
+        return;
+    const auto mask = parse_hex_bits(mask_it->get_ref<const std::string&>(), 0);
+    if (!mask)
+        return;
+    const auto units_it = ams_it->find("ams");
+    if (units_it == ams_it->end() || !units_it->is_array())
+        return;
+    for (json& unit : *units_it) {
+        if (!unit.is_object())
+            continue;
+        const auto unit_id_it = unit.find("id");
+        const auto unit_id = unit_id_it == unit.end() ? std::nullopt : numeric_id_string(*unit_id_it, 0, 239);
+        if (!unit_id)
+            continue;
+        const int ams_id = std::stoi(*unit_id);
+        const auto trays_it = unit.find("tray");
+        if (trays_it == unit.end() || !trays_it->is_array())
+            continue;
+        for (json& tray : *trays_it) {
+            if (!tray.is_object())
+                continue;
+            const auto tray_id_it = tray.find("id");
+            const auto tray_id = tray_id_it == tray.end() ? std::nullopt : numeric_id_string(*tray_id_it, 0, 63);
+            if (!tray_id)
+                continue;
+            const int index = raw_tray_mask_index(ams_id, std::stoi(*tray_id));
+            if (index >= 0 && mask->bit(index) == 0)
+                clear_raw_tray_material_fields(tray);
+        }
+    }
 }
 
 std::optional<int> canonical_tool_index(const std::string& text)
@@ -1739,8 +1979,58 @@ int normalize_packed_slot(long long value)
         return 65535;
     if (!(ams_id <= 239 || (ams_id >= 241 && ams_id <= 255)))
         return 65535;
+    // An AMS HT unit (ids 0x80..0x87) has one lane; normalize stale lane bits to lane 0.
+    if (ams_id >= 0x80 && ams_id <= 0x87)
+        return ams_id << 8;
     return packed;
 }
+
+int normalize_packed_slot_for_tools(long long value, int tool_count)
+{
+    const int packed = normalize_packed_slot(value);
+    if (packed != 65535 && tool_count <= 1 && packed == (254 << 8))
+        return 255 << 8; // legacy single-tool external holder is tool 0's slot 255
+    return packed;
+}
+
+bool raw_slot_exists_in_ams(const json& raw, int ams_id, int slot_id)
+{
+    if (ams_id >= 241)
+        return true;
+    const auto ams_it = raw.find("ams");
+    if (ams_it == raw.end() || !ams_it->is_object())
+        return true;
+    const auto units_it = ams_it->find("ams");
+    if (units_it == ams_it->end() || !units_it->is_array())
+        return true;
+    for (const json& unit : *units_it) {
+        if (!unit.is_object())
+            continue;
+        const auto id_it = unit.find("id");
+        const auto id = id_it == unit.end() ? std::nullopt : numeric_id_string(*id_it, 0, 239);
+        if (!id || std::stoi(*id) != ams_id)
+            continue;
+        const auto info_bits = read_hex_bits(unit, "info", 64);
+        const int  type_id   = info_bits ? info_bits->bit(0, 4) : 1;
+        if (type_id == 4 && slot_id != 0)
+            return false;
+        const auto trays_it = unit.find("tray");
+        if (trays_it != unit.end() && trays_it->is_array()) {
+            for (const json& tray : *trays_it) {
+                if (!tray.is_object())
+                    continue;
+                const auto tray_id = tray.contains("id") ? numeric_id_string(tray["id"], 0, 63) : std::nullopt;
+                if (tray_id && std::stoi(*tray_id) == slot_id)
+                    return true;
+            }
+            return false;
+        }
+        return true;
+    }
+    return false;
+}
+
+int infer_raw_tool_count(const json& raw);
 
 std::optional<int> raw_active_slot_packed(const json& raw, const char* key)
 {
@@ -1749,21 +2039,36 @@ std::optional<int> raw_active_slot_packed(const json& raw, const char* key)
         return std::nullopt;
     if (*value == 255)
         return 65535;
-    // The legacy single external spool uses id 254; PR33 maps every spool holder to 255 - tool.
-    if (*value == 254)
-        return (255 << 8);
+    if (*value == 254) {
+        // Legacy single-tool statuses use 254 for the only spool holder; PR33 calls that tool 0 (255).
+        return infer_raw_tool_count(raw) <= 1 ? (255 << 8) : (254 << 8);
+    }
     int ams_id = 0;
     int slot_id = 0;
     if (*value >= 0x80 && *value <= 0x87) {
         ams_id = *value;
-        slot_id = *value & 0x3;
+        slot_id = 0; // AMS HT has a single lane; old lane-bit decoding produced invalid lane 1+
     } else {
         ams_id = *value >> 2;
         slot_id = *value & 0x3;
     }
     if (ams_id < 0 || ams_id > 239 || slot_id < 0 || slot_id > 63)
         return std::nullopt;
+    if (!raw_slot_exists_in_ams(raw, ams_id, slot_id))
+        return std::nullopt;
     return (ams_id << 8) | slot_id;
+}
+
+std::optional<int> raw_ams_status_value(const json& raw)
+{
+    const auto it = raw.find("ams_status");
+    if (it == raw.end())
+        return std::nullopt;
+    if (it->is_string())
+        return parse_int_string(it->get_ref<const std::string&>(), 0, 0xFFFF);
+    if (const auto value = read_int_json(*it, 0, 0xFFFF))
+        return static_cast<int>(*value);
+    return std::nullopt;
 }
 
 int infer_raw_tool_count(const json& raw)
@@ -1955,24 +2260,55 @@ json project_tray(const json& raw_tray, bool external)
     if (!id)
         return json();
     tray["id"] = *id;
-    static const std::array<const char*, 13> string_fields = {
-        "tray_type", "tray_info_idx", "setting_id", "tray_sub_brands", "tray_weight", "tray_diameter",
-        "tray_temp", "tray_time", "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state"};
-    for (const char* key : string_fields) {
-        if (const auto value = raw_string_field(raw_tray, key))
-            tray[key] = *value;
+
+    // Every listed, non-unknown tray carries the required slot fields. A vendor tray entry with no
+    // material fields, state 0 or explicit clear fields is an empty slot (configured, nothing
+    // loaded), not an unknown bare id; stale merged material fields must not survive it.
+    if (raw_effective_tray_is_empty(raw_tray, external)) {
+        tray["tray_type"]     = "";
+        tray["tray_info_idx"] = "";
+        tray["tray_color"]    = "00000000";
+        tray["nozzle_temp_min"] = "0";
+        tray["nozzle_temp_max"] = "0";
+        tray["tag_uid"]         = "0000000000000000";
+        tray["setting_id"]      = "";
+        if (const auto value = raw_string_field(raw_tray, "rfid_state");
+            value && (*value == "reading" || *value == "done"))
+            tray["rfid_state"] = *value;
+        if (const auto placeholder_it = raw_tray.find("tray_slot_placeholder");
+            placeholder_it != raw_tray.end())
+            tray["tray_slot_placeholder"] = *placeholder_it;
+        return tray;
     }
+
+    tray["tray_type"]     = raw_string_field(raw_tray, "tray_type").value_or("");
+    tray["tray_info_idx"] = raw_string_field(raw_tray, "tray_info_idx").value_or("");
+    if (auto color = raw_string_field(raw_tray, "tray_color"); color && is_hex_digits_of_length(*color, 8))
+        tray["tray_color"] = *color;
+    else
+        tray["tray_color"] = "00000000";
     for (const char* key : {"nozzle_temp_min", "nozzle_temp_max"}) {
         if (const auto value = raw_string_field(raw_tray, key); value && is_decimal_string(*value))
+            tray[key] = *value;
+        else
+            tray[key] = "0";
+    }
+    if (auto tag = raw_string_field(raw_tray, "tag_uid"); tag && is_hex_digits_of_length(*tag, 16))
+        tray["tag_uid"] = *tag;
+    else
+        tray["tag_uid"] = "0000000000000000";
+    tray["setting_id"] = raw_string_field(raw_tray, "setting_id").value_or("");
+
+    static const std::array<const char*, 10> string_fields = {
+        "tray_sub_brands", "tray_weight", "tray_diameter", "tray_temp", "tray_time",
+        "bed_temp", "bed_temp_type", "tray_uuid", "xcam_info", "rfid_state"};
+    for (const char* key : string_fields) {
+        if (const auto value = raw_string_field(raw_tray, key))
             tray[key] = *value;
     }
     if (const auto value = raw_string_field(raw_tray, "rfid_state");
         value && *value != "reading" && *value != "done")
         tray.erase("rfid_state");
-    if (auto color = raw_string_field(raw_tray, "tray_color"); color && is_hex_digits_of_length(*color, 8))
-        tray["tray_color"] = *color;
-    if (auto tag = raw_string_field(raw_tray, "tag_uid"); tag && is_hex_digits_of_length(*tag, 16))
-        tray["tag_uid"] = *tag;
     if (const auto remain = read_int_field(raw_tray, "remain", -1, 100))
         tray["remain"] = static_cast<int>(*remain);
     if (const auto ctype = read_int_field(raw_tray, "ctype", std::numeric_limits<int>::min(), std::numeric_limits<int>::max()))
@@ -1992,6 +2328,9 @@ json project_tray(const json& raw_tray, bool external)
     }
     if (const auto cali = read_int_field(raw_tray, "cali_idx", std::numeric_limits<int>::min(), std::numeric_limits<int>::max()))
         tray["cali_idx"] = static_cast<int>(*cali);
+    if (const auto placeholder_it = raw_tray.find("tray_slot_placeholder");
+        placeholder_it != raw_tray.end())
+        tray["tray_slot_placeholder"] = *placeholder_it;
     return tray;
 }
 
@@ -2266,7 +2605,7 @@ void project_slot_group(const json& raw, const json& cfg_bits, const json& raw_a
     for (int tool = 0; tool < tool_count; ++tool) {
         const std::string id = std::to_string(255 - tool);
         if (seen_ids.insert(id).second)
-            vir_slot.push_back(json{{"id", id}});
+            vir_slot.push_back(project_tray(json{{"id", id}}, true));
     }
     print_out["vir_slot"] = std::move(vir_slot);
     (void) raw_ams_flags;
@@ -3364,6 +3703,7 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                 std::sort(entries.begin(), entries.end(),
                           [](const ToolEntry& a, const ToolEntry& b) { return a.raw_id < b.raw_id; });
                 if (!entries.empty() && entries.size() <= 15) {
+                    const int count = static_cast<int>(entries.size());
                     for (std::size_t index = 0; index < entries.size(); ++index) {
                         const json& raw_tool = entries[index].raw;
                         const auto temp = read_int_field(raw_tool, "temp", 0, 0xFFFFFFFFll).value_or(0);
@@ -3380,11 +3720,8 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                         entry["temp"] = temp;
                         entry["info"] = canonical_info;
                         const auto slot_value = [&](const char* key, const char* tray_key) {
-                            if (const auto value = read_int_field(raw_tool, key, 0, 65535)) {
-                                const int normalized = normalize_packed_slot(*value);
-                                if (normalized != 65535)
-                                    return normalized;
-                            }
+                            if (const auto value = read_int_field(raw_tool, key, 0, 65535))
+                                return normalize_packed_slot_for_tools(*value, count); // an explicit none stays none
                             if (index == 0) {
                                 if (const auto mapped = raw_active_slot_packed(raw, tray_key))
                                     return *mapped;
@@ -3399,7 +3736,6 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                         entry["filam_bak"] = json::array();
                         extruder_info.push_back(std::move(entry));
                     }
-                    const int count = static_cast<int>(extruder_info.size());
                     const auto raw_state = read_int_field(*ext_it, "state", 0, 0xFFFFFFFFll).value_or(0);
                     const unsigned int state_bits = static_cast<unsigned int>(raw_state);
                     int current = bit_value(state_bits, 4, 4);
@@ -3409,15 +3745,38 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                     if (target >= count)
                         target = current;
                     int loading = bit_value(state_bits, 15, 4);
-                    if (loading >= count)
-                        loading = 0;
+                    const int raw_busy = bit_value(state_bits, 19, 1);
                     int switch_state = bit_value(state_bits, 12, 3);
                     if (switch_state > 3)
                         switch_state = 0;
+                    int busy = raw_busy;
+                    const auto raw_ams_status = raw_ams_status_value(raw);
+                    const bool ams_change = raw_ams_status && ((*raw_ams_status >> 8) & 0xFF) == 1;
+                    if (raw_ams_status) {
+                        if (ams_change) {
+                            // While a load or unload runs on a tool, its loading bits name that tool;
+                            // a raw block that does not encode them yet falls back to the target tool.
+                            if (loading >= count || (raw_busy == 0 && loading == 0 && target != 0))
+                                loading = target;
+                            busy = 1;
+                        } else {
+                            loading = 0;
+                            busy = 0;
+                        }
+                    } else if (loading >= count) {
+                        loading = 0;
+                    }
+                    // Keep every idle tool's target slot equal to its loaded slot; only the tool
+                    // with a change running may carry a distinct star.
+                    const bool running = raw_ams_status ? ams_change : busy != 0;
+                    for (json& entry : extruder_info) {
+                        if (!running || entry["id"].get<int>() != loading)
+                            entry["star"] = entry["snow"];
+                    }
                     const unsigned int canonical_state =
                         static_cast<unsigned int>(count) | (static_cast<unsigned int>(current) << 4) |
                         (static_cast<unsigned int>(target) << 8) | (static_cast<unsigned int>(switch_state) << 12) |
-                        (static_cast<unsigned int>(loading) << 15) | (static_cast<unsigned int>(bit_value(state_bits, 19, 1)) << 19);
+                        (static_cast<unsigned int>(loading) << 15) | (static_cast<unsigned int>(busy) << 19);
                     extruder["state"] = static_cast<int>(canonical_state);
                     extruder["info"] = extruder_info;
                 }
@@ -3492,15 +3851,19 @@ void project_tools_and_nozzles(const json& raw, const json& projected_print, jso
                 return *mapped;
             return 65535;
         };
+        const auto flat_ams_status = raw_ams_status_value(raw);
+        const bool flat_change = flat_ams_status && ((*flat_ams_status >> 8) & 0xFF) == 1;
+        const int snow = flat_slot("tray_now");
         json tool = json{{"id", 0},
                          {"temp", static_cast<long long>(packed_temp)},
                          {"info", info},
-                         {"snow", flat_slot("tray_now")},
-                         {"star", flat_slot("tray_tar")},
+                         {"snow", snow},
+                         {"star", flat_change ? flat_slot("tray_tar") : snow},
                          {"spre", flat_slot("tray_pre")},
                          {"hnow", 0},
                          {"filam_bak", json::array()}};
-        device_out["extruder"] = json{{"state", 1}, {"info", json::array({tool})}};
+        const int flat_state = 1 | (flat_change ? (1 << 19) : 0);
+        device_out["extruder"] = json{{"state", flat_state}, {"info", json::array({tool})}};
         json nozzle_block = json::object();
         nozzle_block["info"] = std::move(nozzles);
         if (raw_rack.present)
@@ -3736,9 +4099,12 @@ json build_topology(const json& raw, const json& projected, const json& version_
     return topology;
 }
 
-json build_manifest_info(const json& raw, const json& profile_print, const std::string& model, const json& flags,
+json build_manifest_info(const json& raw, const json& profile_print, const json& flags,
                          const json& topology, const json& native_manifest)
 {
+    std::string advertised_model = raw_status_model_identity(raw);
+    if (advertised_model.empty())
+        advertised_model = native_manifest_model_identity(native_manifest);
     json info = json::object();
     if (native_manifest.is_object() && !native_manifest.empty()) {
         info = native_manifest;
@@ -3758,8 +4124,8 @@ json build_manifest_info(const json& raw, const json& profile_print, const std::
             capabilities["flags"] = json::object();
         if (!capabilities.contains("topology") && topology.is_object() && !topology.empty())
             capabilities["topology"] = topology;
-        if (!capabilities.contains("machine_model") && !model.empty())
-            capabilities["machine_model"] = json{{"model_id", model}};
+        if (!capabilities.contains("machine_model") && !advertised_model.empty())
+            capabilities["machine_model"] = json{{"model_id", advertised_model}};
         info["capabilities"] = std::move(capabilities);
         return info;
     }
@@ -3855,8 +4221,8 @@ json build_manifest_info(const json& raw, const json& profile_print, const std::
             capabilities["extension_types"] = std::move(kinds);
     }
 
-    if (!model.empty())
-        capabilities["machine_model"] = json{{"model_id", model}};
+    if (!advertised_model.empty())
+        capabilities["machine_model"] = json{{"model_id", advertised_model}};
     info["capabilities"] = std::move(capabilities);
     return info;
 }
@@ -3953,12 +4319,10 @@ json build_canonical_print(const json& raw, const json& profile_print, const std
 
     // Filament change progress: only main 0 (idle) and 1 (a load or unload runs) are defined
     // canonical values; reserved vendor main values report no step.
-    if (const auto it = raw.find("ams_status"); it != raw.end()) {
-        if (const auto value = read_int_json(*it, 0, 0xFFFF)) {
-            const int main = static_cast<int>((*value >> 8) & 0xFF);
-            const int sub  = static_cast<int>(*value & 0xFF);
-            out["ams_status"] = main == 1 ? ((1 << 8) | sub) : 0;
-        }
+    if (const auto value = raw_ams_status_value(raw)) {
+        const int main = (*value >> 8) & 0xFF;
+        const int sub  = *value & 0xFF;
+        out["ams_status"] = main == 1 ? ((1 << 8) | sub) : 0;
     }
 
     {
@@ -4471,22 +4835,40 @@ void normalize_result_field(json& body)
         return;
     if (it->is_string()) {
         const std::string text = lowercase_ascii(it->get<std::string>());
-        if (text == "success" || text == "ok") {
+        if (text == "success" || text == "ok" || text == "true") {
             body["result"] = 0;
             return;
         }
-        if (text == "fail" || text == "failure" || text == "error") {
+        if (text == "fail" || text == "failed" || text == "failure" || text == "error" ||
+            text == "false" || text == "unsuccessful") {
             body["result"] = -1;
             return;
         }
-        if (const auto parsed = parse_int_string(text, std::numeric_limits<int>::min(), std::numeric_limits<int>::max())) {
+        if (const auto parsed = parse_int_string(text, std::numeric_limits<int>::min(),
+                                                 std::numeric_limits<int>::max())) {
             body["result"] = *parsed;
             return;
         }
-        body.erase("result");
-    } else if (it->is_boolean()) {
-        body["result"] = it->get<bool>() ? 0 : -1;
+        // An unknown non-numeric outcome is a failure, never an omitted (implicit success) result.
+        body["result"] = -1;
+        return;
     }
+    if (it->is_boolean()) {
+        body["result"] = it->get<bool>() ? 0 : -1;
+        return;
+    }
+    if (it->is_number_integer() || it->is_number_unsigned())
+        return;
+    if (it->is_number_float()) {
+        const double value = it->get<double>();
+        if (std::isfinite(value) && std::trunc(value) == value &&
+            value >= std::numeric_limits<int>::min() && value <= std::numeric_limits<int>::max())
+            body["result"] = static_cast<int>(value);
+        else
+            body["result"] = -1;
+        return;
+    }
+    body["result"] = -1;
 }
 
 bool reply_result_is_success(const json& body)
@@ -4505,12 +4887,13 @@ bool reply_result_is_success(const json& body)
     return false;
 }
 
-void strip_forbidden_fields(json& value, const std::string& parent_key = {}, bool strip_vendor_only = true)
+void strip_forbidden_fields(json& value, const std::string& parent_key = {}, bool strip_vendor_only = true,
+                            bool strip_status_only = false)
 {
     if (value.is_object()) {
         static const std::set<std::string> forbidden = {
             "home_flag", "cfg", "fun", "fun2", "aux", "stat", "flag3", "bambu_additive",
-            "job", "job_state", "mapping", "filament_mapping", "ams_mapping", "printer_type",
+            "job", "job_state", "printer_type",
             "password", "passwd", "pwd", "access_code", "user_access_code", "dev_access_code",
             "secret", "sec_link", "license", "auth_code", "code_verifier", "id_token",
             "provider_token", "provider_refresh_token", "client_secret", "api_key", "apikey",
@@ -4520,6 +4903,7 @@ void strip_forbidden_fields(json& value, const std::string& parent_key = {}, boo
             "laser_preview_res", "liveview_preview", "tray_now", "tray_tar", "tray_pre",
             "ams_exist_bits", "ams_exist_bits_raw", "tray_exist_bits", "tray_is_bbl_bits",
             "tray_read_done_bits", "tray_reading_bits", "unbind_ams_stat", "mc_for_ams_firmware"};
+        static const std::set<std::string> status_only = {"mapping", "filament_mapping", "ams_mapping"};
         static const std::set<std::string> vendor_nozzle_only = {
             "wear", "fila_id", "color_m", "addr_id", "bind_ams", "exist", "hc", "pos",
             "info2", "holder", "step", "xcam_status", "hw_switch_state", "link_th_state",
@@ -4528,6 +4912,7 @@ void strip_forbidden_fields(json& value, const std::string& parent_key = {}, boo
         for (auto it = value.begin(); it != value.end(); ++it) {
             const std::string& key = it.key();
             if (forbidden.count(key) != 0 ||
+                (strip_status_only && status_only.count(key) != 0) ||
                 (strip_vendor_only && vendor_nozzle_only.count(key) != 0) ||
                 (key == "file" && parent_key == "ipcam") ||
                 (key == "info" && (parent_key == "ams" || parent_key == "zone_info")) ||
@@ -4538,10 +4923,10 @@ void strip_forbidden_fields(json& value, const std::string& parent_key = {}, boo
         for (const std::string& key : remove)
             value.erase(key);
         for (auto it = value.begin(); it != value.end(); ++it)
-            strip_forbidden_fields(it.value(), it.key(), strip_vendor_only);
+            strip_forbidden_fields(it.value(), it.key(), strip_vendor_only, strip_status_only);
     } else if (value.is_array()) {
         for (json& item : value)
-            strip_forbidden_fields(item, parent_key, strip_vendor_only);
+            strip_forbidden_fields(item, parent_key, strip_vendor_only, strip_status_only);
     }
 }
 
@@ -4863,20 +5248,78 @@ void sanitize_capability_reply(json& doc)
     info["capabilities"] = std::move(caps);
 }
 
+void sanitize_command_reply_fields(json& doc)
+{
+    if (!doc.is_object())
+        return;
+    const auto print_it = doc.find("print");
+    if (print_it == doc.end() || !print_it->is_object())
+        return;
+    json& print = *print_it;
+    const auto mapping_it = print.find("mapping");
+    if (mapping_it == print.end())
+        return;
+    bool  valid   = mapping_it->is_array();
+    json  mapping = json::array();
+    if (valid) {
+        for (const json& item : *mapping_it) {
+            const auto value = read_int_json(item, -1, 65535);
+            if (!value) {
+                valid = false;
+                break;
+            }
+            mapping.push_back(static_cast<int>(*value));
+        }
+    }
+    if (valid) {
+        print["mapping"] = std::move(mapping);
+        return;
+    }
+    print.erase("mapping");
+    if (raw_string_field(print, "command").value_or("") == "get_auto_nozzle_mapping")
+        print["result"] = -1;
+}
+
 void normalize_reply_envelope(json& doc)
 {
     if (!doc.is_object())
         return;
+    std::optional<std::string> get_access_code_reply;
     for (const char* ns : {"print", "info", "camera", "xcam", "upgrade", "files", "pushing", "system", "event"}) {
         const auto it = doc.find(ns);
         if (it == doc.end() || !it->is_object())
             continue;
         normalize_result_field(*it);
-        if (std::string_view(ns) == "system")
-            it->erase("access_code"); // credentials stay out of canonical output and logs
+        if (std::string_view(ns) == "system") {
+            if (raw_string_field(*it, "command").value_or("") == "get_access_code") {
+                if (const auto code_it = it->find("access_code");
+                    code_it != it->end() && code_it->is_string() && !code_it->get_ref<const std::string&>().empty())
+                    get_access_code_reply = code_it->get<std::string>();
+                // BBL replies may carry a numeric sequence id; canonical replies use a decimal string
+                // so the device layer can correlate it with its pending request.
+                if (const auto seq_it = it->find("sequence_id");
+                    seq_it != it->end() && !seq_it->is_string()) {
+                    if (seq_it->is_number_unsigned()) {
+                        try { *seq_it = std::to_string(seq_it->get<unsigned long long>()); } catch (...) {}
+                    } else if (seq_it->is_number_integer()) {
+                        try {
+                            const long long value = seq_it->get<long long>();
+                            if (value >= 0)
+                                *seq_it = std::to_string(value);
+                        } catch (...) {}
+                    }
+                }
+            }
+            it->erase("access_code"); // stripped everywhere except the correlated access-code reply path
+        }
     }
+    sanitize_command_reply_fields(doc);
     sanitize_capability_reply(doc);
     strip_forbidden_fields(doc);
+    if (get_access_code_reply) {
+        if (const auto system_it = doc.find("system"); system_it != doc.end() && system_it->is_object())
+            (*system_it)["access_code"] = *get_access_code_reply;
+    }
     rewrite_filament_ids(doc, bambu_filament_id_map().to_orca);
 }
 
@@ -4963,7 +5406,8 @@ std::string stateless_translate_payload(std::string json_text)
             const auto msg = canonical_status_msg(*print_it);
             if (command == "push_status" && msg) {
                 try {
-                    const json& raw_print = *print_it;
+                    json raw_print = *print_it;
+                    clear_absent_raw_trays(raw_print);
                     const std::string reported_model = raw_string_field(raw_print, "printer_type").value_or("");
                     const std::string model = resolve_model_identity(reported_model);
                     const json        flags = build_capability_flags(raw_print, json::object(), model, nullptr);
@@ -5002,7 +5446,7 @@ std::string stateless_translate_payload(std::string json_text)
     } else {
         // A fragment without a reply envelope keeps its legacy nozzle fields for compatibility,
         // but still cannot carry forbidden packed/job/mapping/credential fields.
-        strip_forbidden_fields(doc, {}, false);
+        strip_forbidden_fields(doc, {}, false, true);
         rewrite_filament_ids(doc, bambu_filament_id_map().to_orca);
     }
     return doc.dump();
@@ -5201,23 +5645,14 @@ AdapterState::Device& ensure_device(AdapterState& state, const std::string& dev_
 std::string prepare_device_context(AdapterState& state, AdapterState::Device& device, const std::string& dev_id,
                                    const json& raw_print)
 {
-    std::string model;
-    if (const auto reported = raw_string_field(raw_print, "printer_type"))
-        model = resolve_model_identity(*reported);
+    std::string model = raw_status_model_identity(raw_print);
     if (model.empty()) {
         const auto trusted = state.trusted_models.find(dev_id);
         if (trusted != state.trusted_models.end())
             model = trusted->second;
     }
-    if (model.empty() && device.has_native_manifest) {
-        const auto caps_it = device.native_manifest_info.find("capabilities");
-        if (caps_it != device.native_manifest_info.end() && caps_it->is_object()) {
-            const auto model_it = caps_it->find("machine_model");
-            if (model_it != caps_it->end() && model_it->is_object())
-                if (const auto id = raw_string_field(*model_it, "model_id"))
-                    model = resolve_model_identity(*id);
-        }
-    }
+    if (model.empty() && device.has_native_manifest)
+        model = native_manifest_model_identity(device.native_manifest_info);
 
     std::string version;
     if (!model.empty()) {
@@ -5268,7 +5703,7 @@ std::vector<std::string> build_status_envelopes(AdapterState& state, AdapterStat
     const json flags      = build_capability_flags(raw_print, device.profile_print, model, native_flags);
     const json projection = build_canonical_print(raw_print, device.profile_print, model, flags);
     const json topology   = build_topology(raw_print, projection, device.version_modules, model, device.profile_print);
-    const json manifest   = build_manifest_info(raw_print, device.profile_print, model, flags, topology,
+    const json manifest   = build_manifest_info(raw_print, device.profile_print, flags, topology,
                                                 device.has_native_manifest ? device.native_manifest_info : json::object());
 
     if (!device.manifest_initialized || manifest != device.last_manifest_info) {
@@ -5349,7 +5784,8 @@ std::uint64_t BambuToOpcpAdapter::begin_connection(const std::string& dev_id, co
     device.generation = m_state->next_generation++;
     device.transport  = transport;
     const std::uint64_t generation = device.generation;
-    m_state->devices[dev_id] = std::move(device);
+    auto& stored = m_state->devices[dev_id] = std::move(device);
+    prepare_device_context(*m_state, stored, dev_id, stored.raw_print);
     return generation;
 }
 
@@ -5363,7 +5799,8 @@ std::uint64_t BambuToOpcpAdapter::begin_cloud_connection(const std::string& dev_
     device.generation = m_state->next_generation++;
     device.transport  = "cloud";
     const std::uint64_t generation = device.generation;
-    m_state->devices[dev_id] = std::move(device);
+    auto& stored = m_state->devices[dev_id] = std::move(device);
+    prepare_device_context(*m_state, stored, dev_id, stored.raw_print);
     return generation;
 }
 
@@ -5435,6 +5872,8 @@ void BambuToOpcpAdapter::set_device_identity(const std::string& dev_id, const st
         return;
     std::lock_guard<std::mutex> lock(m_state->mutex);
     m_state->trusted_models[dev_id] = resolved;
+    if (const auto it = m_state->devices.find(dev_id); it != m_state->devices.end())
+        prepare_device_context(*m_state, it->second, dev_id, it->second.raw_print);
 }
 
 std::optional<json> BambuToOpcpAdapter::merged_raw_state(const std::string& dev_id) const
@@ -5466,6 +5905,44 @@ std::optional<json> BambuToOpcpAdapter::active_raw_state() const
     if (!device || !device->has_raw_base)
         return std::nullopt;
     return json{{"print", device->raw_print}};
+}
+
+std::optional<json> BambuToOpcpAdapter::device_profile_print(const std::string& dev_id) const
+{
+    std::string model;
+    json version_modules = json::array();
+    {
+        std::lock_guard<std::mutex> lock(m_state->mutex);
+        const auto it = m_state->devices.find(dev_id);
+        if (it != m_state->devices.end() && it->second.profile_print.is_object() &&
+            !it->second.profile_print.empty())
+            return it->second.profile_print;
+        if (it != m_state->devices.end()) {
+            version_modules = it->second.version_modules;
+            model = raw_status_model_identity(it->second.raw_print);
+            if (model.empty() && it->second.has_native_manifest)
+                model = native_manifest_model_identity(it->second.native_manifest_info);
+        }
+        if (model.empty()) {
+            const auto trusted = m_state->trusted_models.find(dev_id);
+            if (trusted != m_state->trusted_models.end())
+                model = trusted->second;
+        }
+    }
+    if (model.empty())
+        return std::nullopt;
+    std::string version = "00.00.00.00";
+    const std::string series = printer_series_for_model(model, json::object());
+    const std::string resolved_version = resolve_version_from_modules(version_modules, series);
+    if (!resolved_version.empty())
+        version = resolved_version;
+    json root;
+    if (!load_model_profile(model, version, root))
+        return std::nullopt;
+    const auto print_it = root.find("print");
+    if (print_it != root.end() && print_it->is_object() && !print_it->empty())
+        return *print_it;
+    return std::nullopt;
 }
 
 std::optional<json> BambuToOpcpAdapter::projected_status(const std::string& dev_id) const
@@ -5559,6 +6036,7 @@ BambuToOpcpAdapter::IngestResult BambuToOpcpAdapter::ingest(const std::string& d
                 device.raw_print = *frame_print;
             else
                 merge_raw_status_print(device.raw_print, *frame_print);
+            clear_absent_raw_trays(device.raw_print);
             device.has_raw_base = true;
             result.envelopes = build_status_envelopes(*m_state, device, dev_id, parsed, *frame_print, full_snapshot);
         } catch (const std::exception& e) {
@@ -5990,6 +6468,71 @@ std::optional<std::pair<std::string, CameraStreamMode>> private_camera_stream_fr
 
 } // namespace
 
+namespace {
+
+std::string normalize_private_liveview_local(const std::string& value)
+{
+    if (value == "none" || value == "disabled" || value == "local" || value == "rtsps" || value == "rtsp")
+        return value;
+    return "none";
+}
+
+std::string normalize_private_remote(const std::string& value)
+{
+    const std::string lower = lowercase_ascii(value);
+    if (lower == "tutk" || lower == "agora")
+        return lower;
+    if (lower == "tutk_agora" || lower == "tutk_agaro")
+        return "tutk_agora";
+    return "none";
+}
+
+std::string normalize_private_file_local(const std::string& value)
+{
+    return value == "local" ? "local" : "none";
+}
+
+const json* private_ipcam_object(const json* print)
+{
+    if (!print || !print->is_object())
+        return nullptr;
+    const auto it = print->find("ipcam");
+    return it != print->end() && it->is_object() ? &*it : nullptr;
+}
+
+std::optional<std::string> private_ipcam_string(const json* raw_ipcam, const json* profile_ipcam,
+                                                const char* parent, const char* key)
+{
+    for (const json* ipcam : {raw_ipcam, profile_ipcam}) {
+        if (!ipcam || !ipcam->is_object())
+            continue;
+        const auto parent_it = ipcam->find(parent);
+        if (parent_it == ipcam->end() || !parent_it->is_object())
+            continue;
+        if (const auto value = raw_string_field(*parent_it, key))
+            return value;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> private_ipcam_model_download(const json* raw_ipcam, const json* profile_ipcam)
+{
+    for (const json* ipcam : {raw_ipcam, profile_ipcam}) {
+        if (!ipcam || !ipcam->is_object())
+            continue;
+        const auto file_it = ipcam->find("file");
+        if (file_it == ipcam->end() || !file_it->is_object())
+            continue;
+        if (const auto value = raw_string_field(*file_it, "model_download"))
+            return value;
+        if (const auto value = raw_bool_field(*file_it, "model_download"))
+            return *value ? std::optional<std::string>("enabled") : std::optional<std::string>("disabled");
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
 CameraStreamMode BBLPrinterAgent::get_camera_stream_mode() const
 {
     if (!m_opcp_adapter)
@@ -6045,6 +6588,82 @@ bool BBLPrinterAgent::get_camera_orientation(bool& flip_horizontal, bool& flip_v
         }
     }
     return reported;
+}
+
+bool BBLPrinterAgent::get_private_transport_state(const std::string& dev_id, PrinterPrivateTransportState& out) const
+{
+    out = PrinterPrivateTransportState{};
+    if (!m_opcp_adapter)
+        return false;
+    const auto raw_state = m_opcp_adapter->merged_raw_state(dev_id);
+    const auto profile   = m_opcp_adapter->device_profile_print(dev_id);
+    if (!raw_state && !profile)
+        return false;
+    const json* raw_print = nullptr;
+    if (raw_state) {
+        const auto print_it = raw_state->find("print");
+        if (print_it != raw_state->end() && print_it->is_object())
+            raw_print = &*print_it;
+    }
+    const json* profile_print = profile ? &*profile : nullptr;
+    const json* raw_ipcam     = private_ipcam_object(raw_print);
+    const json* profile_ipcam = private_ipcam_object(profile_print);
+
+    out.liveview_local = normalize_private_liveview_local(
+        private_ipcam_string(raw_ipcam, profile_ipcam, "liveview", "local").value_or("none"));
+    out.liveview_remote = normalize_private_remote(
+        private_ipcam_string(raw_ipcam, profile_ipcam, "liveview", "remote").value_or("none"));
+    out.file_local = normalize_private_file_local(
+        private_ipcam_string(raw_ipcam, profile_ipcam, "file", "local").value_or("none"));
+    out.file_remote = normalize_private_remote(
+        private_ipcam_string(raw_ipcam, profile_ipcam, "file", "remote").value_or("none"));
+    out.model_download = private_ipcam_model_download(raw_ipcam, profile_ipcam).value_or("disabled") == "enabled";
+
+    // The legacy parser gave rtsp_url precedence for the local live-view transport.
+    if (raw_ipcam) {
+        if (const auto rtsp_url = raw_string_field(*raw_ipcam, "rtsp_url")) {
+            out.liveview_local = rtsp_url->empty()              ? "none" :
+                                 *rtsp_url == "disable"         ? "disabled" :
+                                 rtsp_url->rfind("rtsps", 0) == 0 ? "rtsps" : "rtsp";
+        }
+    }
+
+    if (raw_ipcam) {
+        if (const auto tutk = raw_string_field(*raw_ipcam, "tutk_server"))
+            out.tutk_state = *tutk;
+    }
+    if (out.tutk_state.empty() && raw_print) {
+        if (const auto cfg = read_hex_bits(*raw_print, "cfg", 64))
+            if (cfg->bit(6) == 1)
+                out.tutk_state = "disable";
+    }
+    if (raw_print) {
+        if (const auto fun = read_hex_bits(*raw_print, "fun", 64)) {
+            out.support_agora = fun->bit(1) != 0;
+            out.support_brtc  = fun->bit(31) != 0;
+        }
+    }
+
+    const bool profile_tpu_left =
+        profile_print && raw_bool_field(*profile_print, "support_print_check_firmware_for_tpu_left").value_or(false);
+    bool raw_tpu_left = false;
+    if (raw_print) {
+        if (raw_bool_field(*raw_print, "firmware_support_print_tpu_left").value_or(false))
+            raw_tpu_left = true;
+        else if (const auto fun2 = read_hex_bits(*raw_print, "fun2", 0))
+            raw_tpu_left = fun2->bit(7) == 1;
+    }
+    out.firmware_support_print_tpu_left = profile_tpu_left && raw_tpu_left;
+    return true;
+}
+
+bool BBLPrinterAgent::supports_feature(const std::string& dev_id, const std::string& feature) const
+{
+    if (feature == "firmware_support_print_tpu_left" || feature == "tpu_left") {
+        PrinterPrivateTransportState state;
+        return get_private_transport_state(dev_id, state) && state.firmware_support_print_tpu_left;
+    }
+    return false;
 }
 
 BambuToOpcpAdapter::IngestResult BBLPrinterAgent::ingest_opcp(const std::string& dev_id, const std::string& transport,

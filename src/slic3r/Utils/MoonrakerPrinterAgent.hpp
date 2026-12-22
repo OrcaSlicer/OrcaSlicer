@@ -371,7 +371,7 @@ protected:
 private:
     int handle_request(const std::string& dev_id, const std::string& json_str);
     int send_version_info(const std::string& dev_id);
-    int send_access_code(const std::string& dev_id);
+    int send_access_code(const std::string& dev_id, const std::string& sequence_id);
 
     // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
     bool get_json(const ConnectionSettings&    connection,

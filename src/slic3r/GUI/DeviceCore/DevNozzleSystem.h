@@ -36,6 +36,7 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
    struct DevNozzle
    {
        friend class DevNozzleSystemParser;
+       friend class DevNozzleRack;
 
    public:
        int             m_nozzle_id = -1;
@@ -70,6 +71,12 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        int            GetNozzlePrintTime() const { return m_nozzle_print_time; }
        std::optional<std::string> GetHomeRackId() const { return m_home_rack_id; }
        std::optional<int>         GetHomePositionId() const { return m_home_position_id; }
+       // Canonical rack identity of a nozzle decoded from a live rack position: which rack and
+       // kind (shared/direct) it occupies, and its position id within that rack. Kept separate
+       // from the legacy position-indexed m_nozzle_id so multiple racks cannot collide.
+       std::optional<std::string> GetRackId() const { return m_rack_id; }
+       std::optional<std::string> GetRackKind() const { return m_rack_kind; }
+       std::optional<int>         GetRackPositionId() const { return m_rack_position_id; }
 
        // firmware (rack hotend WTM / extruder nozzle firmware)
        DevFirmwareVersionInfo GetFirmwareInfo() const;
@@ -133,6 +140,9 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
        int m_nozzle_print_time{0};
        std::optional<std::string> m_home_rack_id;
        std::optional<int> m_home_position_id;
+       std::optional<std::string> m_rack_id;
+       std::optional<std::string> m_rack_kind;
+       std::optional<int> m_rack_position_id;
 
        std::optional<int> m_addr_id;            // legacy address; canonical status has no addr_id
        bool m_hc_state = true;                  // legacy connection bit
@@ -262,14 +272,7 @@ using DevAmsSlotId = std::pair<int, int>; // same as DevDefs.h
 
        // Forgets an OPCP printer's nozzles, listed and shown, as when its full report carries no
        // device.nozzle or it reconnects.
-       static void  ClearOpcp(DevNozzleSystem* system)
-       {
-           system->m_opcp_nozzles.clear();
-           system->m_opcp_spares.clear();
-           system->ClearNozzles();
-           if (system->m_nozzle_rack)
-               system->m_nozzle_rack->Reset();
-       }
+       static void  ClearOpcp(DevNozzleSystem* system);
 
        // Shows each tool's mounted nozzle, given as the OPCP id each tool's hnow names (-1 for none),
        // as Bambu's nozzle on that tool, id n on tool n, so the per-tool nozzle display, sync and

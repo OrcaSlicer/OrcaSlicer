@@ -2324,74 +2324,46 @@ void  AmsReplaceMaterialDialog::update_to_nozzle(int nozzle_id)
     m_groups_sizer->Clear(true);
     if (m_obj->is_support_filament_backup && m_obj->GetFilaSystem()->IsAutoRefillEnabled())
     {
-        // traverse the amd list
-        std::unordered_map<int, DevAmsTray*> id2tray;// tray id to tray
-        try
+        // Canonical ams.backup_groups when present, else legacy fila_bak bit groups. Candidate
+        // groups are unordered hints; a slot absent from the current tray list is skipped.
+        const auto groups = m_obj->GetExtderSystem()->GetBackupGroupsForTool(nozzle_id);
+        for (const auto& group : groups)
         {
-            for (const auto& ams_info : m_obj->GetFilaSystem()->GetAmsList())
+            std::map<std::string, wxColour> group_info;
+            std::string    group_material;
+            bool   is_in_tray = false;
+
+            for (const auto& slot : group)
             {
-                for (auto& tray : ams_info.second->GetTrays()) {
-                    try {
-                        int ams_id  = std::stoi(ams_info.first);
-                        int slot_id = std::stoi(tray.first);
-
-                        // Orca: DevFilaSystem has no GetTrayIdByAmsSlotId wrapper; look the tray id up
-                        // in the (tray_id -> {ams_id, slot_id}) index map directly.
-                        int  tray_id       = -1;
-                        auto tray_index_map = m_obj->GetFilaSystem()->GetTrayIndexMap();
-                        auto tray_it        = std::find_if(tray_index_map.begin(), tray_index_map.end(),
-                            [ams_id, slot_id](const auto& item) { return ams_id == item.second.first && slot_id == item.second.second; });
-                        if (tray_it != tray_index_map.end()) { tray_id = tray_it->first; }
-                        if (tray_id != -1) {
-                            id2tray[tray_id] = tray.second;
-                        }
-                    } catch(...) {
-                        BOOST_LOG_TRIVIAL(warning) << __FUNCTION__ << " invalid ams_id:" << ams_info.first << ", slot_id:" << tray.first;
-                    }
-                }
-            }
-        }
-        catch (...) {}
-
-        const auto& extder = m_obj->GetExtderSystem()->GetExtderById(nozzle_id);
-        if (extder)
-        {
-            for (int filam : extder->GetFilamBackup())
-            {
-                std::map<std::string, wxColour> group_info;
-                std::string    group_material;
-                bool   is_in_tray = false;
-
-                //get color & material
-                const auto& trayid_group = DevExtder::GetBackupStatus(filam);
-                for (const auto& elem : trayid_group)
-                {
-                    if (elem.second)
-                    {
-                        DevAmsTray* cur_tray = id2tray[elem.first];
-                        if (!cur_tray)
-                            continue;
-                        auto tray_name = mapping_tray_label(m_obj, elem.first).ToStdString();
-                        auto it = std::find(m_tray_used.begin(), m_tray_used.end(), tray_name);
-                        if (it != m_tray_used.end())
-                        {
-                            is_in_tray = true;
-                        }
-                        group_info[tray_name] = DevAmsTray::decode_color(cur_tray->color);
-                        group_material = cur_tray->get_display_filament_type();
-                    }
-                }
-
-                if (group_info.size() < 2) /* do not show refill if there is one tray*/
-                {
+                const int ams_id  = slot.first;
+                const int slot_id = slot.second;
+                DevAmsTray* cur_tray = m_obj->GetFilaSystem()->GetAmsTray(std::to_string(ams_id), std::to_string(slot_id));
+                if (!cur_tray)
+                    cur_tray = m_obj->get_vt_slot(std::to_string(ams_id));
+                if (!cur_tray)
                     continue;
-                }
 
-                if (is_in_tray || m_tray_used.size() <= 0)
-                {
-                    m_groups_sizer->Add(create_backup_group(wxString::Format("%s%d", _L("Group"), group_index + 1), group_info, group_material), 0, wxALL, FromDIP(10));
-                    group_index++;
-                }
+                int tray_id = m_obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id);
+                if (tray_id == -1 && ams_id >= 241)
+                    tray_id = ams_id;
+                if (tray_id == -1)
+                    continue;
+
+                auto tray_name = mapping_tray_label(m_obj, tray_id).ToStdString();
+                auto it = std::find(m_tray_used.begin(), m_tray_used.end(), tray_name);
+                if (it != m_tray_used.end())
+                    is_in_tray = true;
+                group_info[tray_name] = DevAmsTray::decode_color(cur_tray->color);
+                group_material = cur_tray->get_display_filament_type();
+            }
+
+            if (group_info.size() < 2) /* do not show refill if there is one tray*/
+                continue;
+
+            if (is_in_tray || m_tray_used.size() <= 0)
+            {
+                m_groups_sizer->Add(create_backup_group(wxString::Format("%s%d", _L("Group"), group_index + 1), group_info, group_material), 0, wxALL, FromDIP(10));
+                group_index++;
             }
         }
     }

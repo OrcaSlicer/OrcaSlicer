@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cassert>
+#include <cctype>
 #include <exception>
 #include <boost/log/trivial.hpp>
 #include <map>
@@ -680,6 +681,39 @@ bool DevFilaSystem::IsBBL_Filament(std::string tag_uid)
     return false;
 }
 
+// Canonical topology names a unit by its model; map the fixed Bambu model families back to the
+// unit types the existing slot addressing and UI use. A2L/N9's AMS-Lite id 16 keeps its mixed
+// tray-index layout; explicit model names win over the numeric fallback.
+static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, int ams_id, bool bbl_vendor)
+{
+    std::string model = unit ? unit->model : std::string();
+    std::transform(model.begin(), model.end(), model.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto has = [&model](const char* text) { return model.find(text) != std::string::npos; };
+    if (has("ams 2 pro") || has("ams 2pro") || has("ams2 pro") || has("ams2pro") || has("n3f"))
+        return DevAms::N3F;
+    if (has("ams ht") || has("ams-ht") || has("amsht") || has("n3s"))
+        return DevAms::N3S;
+    if (has("ams-3h") || has("ams 3h") || has("zmulti_a"))
+        return DevAms::ZMULTI_A;
+    if (has("ams-3p") || has("ams 3p") || has("zmulti_b"))
+        return DevAms::ZMULTI_B;
+    if (has("ams lite") || has("ams-lite") || has("amslite") || has("ams_f1")) {
+        // Bambu A2L/N9 reports its mixed AMS-Lite under ams_id 16 (0x10); its trays occupy the
+        // mixed Lite indices 24..27 instead of id*4.
+        return ams_id == 16 ? DevAms::AMS_LITE_MIXED : DevAms::AMS_LITE;
+    }
+    if (model.empty() && bbl_vendor) {
+        // Fallback only when a translated BBL manifest lacks the model: keep Bambu's numeric
+        // AMS-HT and mixed-Lite families addressable until a topology describes them.
+        if (ams_id == 16)
+            return DevAms::AMS_LITE_MIXED;
+        if (ams_id >= 128 && ams_id < 153)
+            return DevAms::N3S;
+    }
+    return DevAms::AMS;
+}
+
 // An OPCP printer lists the units and trays present now in ams and describes each unit in its
 // manifest's topology, linked by ams_id; it sends no masks and no packed unit info (OPCP 06, Units).
 // A unit the topology lists and ams does not is absent now.
@@ -704,6 +738,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 ams_ids.push_back(entry.first);
             for (const std::string& ams_id : ams_ids)
                 remove_unit(ams_id);
+            system->m_backup_groups.clear();
         }
     } else {
         const json& ams_json = *ams_group_it;
@@ -711,6 +746,43 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
             system->m_ams_cali_stat = ams_json["cali_stat"].get<int>();
 
         if (!key_field_only) {
+            // backup_groups belongs to the whole slot group: a report that omits it, or a group it
+            // leaves out, drops that candidate state. Parse before the units so the complete
+            // present-slot list is available when consumers look groups up.
+            system->m_backup_groups.clear();
+            if (const auto backup_it = ams_json.find("backup_groups");
+                backup_it != ams_json.end() && backup_it->is_array()) {
+                for (const json& group : *backup_it) {
+                    if (!group.is_object())
+                        continue;
+                    const int tool = group.contains("tool_id") ? OPCP::tool_index(group["tool_id"]) : -1;
+                    const auto slots_it = group.find("slots");
+                    if (tool < 0 || slots_it == group.end() || !slots_it->is_array())
+                        continue;
+                    std::vector<DevAmsSlotId> slots;
+                    for (const json& slot : *slots_it) {
+                        if (!slot.is_object())
+                            continue;
+                        const auto ams_it = slot.find("ams_id");
+                        const auto slot_id_it = slot.find("slot_id");
+                        if (ams_it == slot.end() || !ams_it->is_number_integer() ||
+                            slot_id_it == slot.end() || !slot_id_it->is_number_integer())
+                            continue;
+                        const long long ams_id = ams_it->get<long long>();
+                        const long long slot_id = slot_id_it->get<long long>();
+                        if (ams_id < 0 || ams_id > 255 || slot_id < 0 || slot_id > 63)
+                            continue;
+                        if (ams_id >= 241 && slot_id != 0)
+                            continue;
+                        const DevAmsSlotId ref{static_cast<int>(ams_id), static_cast<int>(slot_id)};
+                        if (std::find(slots.begin(), slots.end(), ref) == slots.end())
+                            slots.push_back(ref);
+                    }
+                    if (slots.size() >= 2 && system->m_backup_groups.count(tool) == 0)
+                        system->m_backup_groups.emplace(tool, std::move(slots));
+                }
+            }
+
             // The steps the printer runs for a filament change, in run order, each as its ams_status
             // sub code from 0x02 to 0x08, which the Device tab lists (OPCP 06, The ams object). An
             // entry that is not such a code is left out; the rest of the slot group still reads.
@@ -747,6 +819,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 // reply, shows without its details and bound to no tool until a manifest describes it;
                 // the agent asks for one (OPCP 06, Topology changes).
                 const DevTopologyUnit* unit = system->GetTopologyUnit(ams_id_int);
+                const DevAms::AmsType ams_type = s_ams_type_from_opcp_unit(unit, ams_id_int, is_bbl_agent_printer(obj));
 
                 // A unit reaches the tools its topology entry names. A switched unit names the tool it
                 // is routed to now.
@@ -768,11 +841,12 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 DevAms* curr_ams = nullptr;
                 auto    ams_it   = system->amsList.find(ams_id);
                 if (ams_it == system->amsList.end()) {
-                    curr_ams = new DevAms(ams_id, extruder_id, DevAms::AMS);
+                    curr_ams = new DevAms(ams_id, extruder_id, ams_type);
                     system->amsList.insert(std::make_pair(ams_id, curr_ams));
                 } else {
                     curr_ams          = ams_it->second;
                     curr_ams->m_ext_id = extruder_id;
+                    curr_ams->SetAmsType(ams_type);
                 }
 
                 // A topology entry with another serial under this id describes another unit (OPCP 06,
@@ -784,7 +858,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                         tray->hold_count = 0;
                 curr_ams->m_serial = serial;
 
-                curr_ams->SetAmsType(DevAms::AMS);
+                curr_ams->m_rack_connected      = (ams_type == DevAms::ZMULTI_A || ams_type == DevAms::ZMULTI_B);
                 curr_ams->m_display_name        = unit ? (!unit->unit_name.empty() ? unit->unit_name : unit->model) : std::string();
                 curr_ams->m_lane_tools          = unit ? unit->lane_feeds : std::vector<int>{};
                 curr_ams->m_lane_nozzles        = unit ? unit->lane_nozzles : std::vector<int>{};
@@ -942,10 +1016,14 @@ void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* 
             for (const json& col : tray_json["cols"])
                 curr_tray->cols.push_back(col.get<std::string>());
         curr_tray->remain = tray_json.contains("remain") ? tray_json["remain"].get<int>() : -1;
-        curr_tray->UpdateEmptyState(configured, obj->printer_agent_id == ORCA_PRINTER_AGENT_ID);
+        const bool explicit_placeholder = tray_json.contains("tray_slot_placeholder");
+        const bool classify_empty = obj &&
+            (obj->is_opcp() || obj->printer_agent_id == BBL_PRINTER_AGENT_ID) &&
+            !explicit_placeholder;
+        curr_tray->UpdateEmptyState(configured, classify_empty);
         // The tray objects are reused across reports, so a slot that held a placeholder and now has
         // filament again drops the mark.
-        curr_tray->is_slot_placeholder = tray_json.contains("tray_slot_placeholder");
+        curr_tray->is_slot_placeholder = explicit_placeholder;
         // A tray status lists is present.
         curr_tray->is_exists = true;
         if (tray_json.contains("setting_id"))

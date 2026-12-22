@@ -269,8 +269,8 @@ void HistoryWindow::sync_history_result(MachineObject* obj)
         else {
             m_calib_results_history = obj->pa_calib_tab;
         }
-        // An OPCP printer's table holds every nozzle diameter's entries; the window shows the one picked.
-        if (obj->is_opcp()) {
+        // The table can hold every nozzle diameter's entries; the window shows the one picked.
+        {
             const long shown = std::lround(get_nozzle_value() * 100.0f);
             m_calib_results_history.erase(std::remove_if(m_calib_results_history.begin(), m_calib_results_history.end(),
                                                          [shown](const PACalibResult& entry) {
@@ -385,10 +385,10 @@ void HistoryWindow::reqeust_history_result(MachineObject* obj)
         int extruder_id = get_extruder_id();
         if (nozzle_value > 0) {
             PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter = nozzle_value;
-            cali_info.extruder_id     = extruder_id;
+            cali_info.nozzle_diameter        = nozzle_value;
+            cali_info.extruder_id            = extruder_id;
             cali_info.use_nozzle_volume_type = false;
-            cali_info.use_extruder_id        = false;
+            cali_info.use_extruder_id        = true;
             CalibUtils::emit_get_PA_calib_infos(cali_info);
             m_tips->SetLabel(_L("Refreshing the previous Flow Dynamics Calibration records"));
             BOOST_LOG_TRIVIAL(info) << "request calib history";

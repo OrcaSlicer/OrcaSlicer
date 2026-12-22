@@ -163,6 +163,9 @@ private:
     std::string dev_name;
     std::string dev_ip;
     std::string access_code;
+    // Sequence ids of outstanding system.get_access_code requests; only a reply matching one may
+    // supply a credential, so unsolicited replies on the report topic are ignored.
+    std::set<int> m_access_code_requests;
     std::string ca_file;
     bool m_access_revoked = false;
 
@@ -438,8 +441,9 @@ public:
 
     // True when the printer is connected through the Orca printer agent, which speaks OPCP. The
     // translated BBL stream uses the same canonical report grammar through its own agent, so
-    // is_enable_np/is_enable_ams_np mark that canonical modern grammar while is_opcp stays tied
-    // to the Orca agent's command dialect.
+    // is_enable_np marks that canonical modern grammar while is_opcp stays tied to the Orca
+    // agent's command dialect. is_enable_ams_np stays a separate legacy capability flag and is not
+    // a report-grammar marker or a capacity limit.
     [[nodiscard]] bool is_opcp() const;
     // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
     // device.extruder block: Bambu's multi-tool format or OPCP's.
@@ -573,6 +577,9 @@ public:
     std::string print_type;
     //float   nozzle { 0.0f };        // default is 0.0f as initial value
     bool    is_220V_voltage { false };
+    // True once a canonical device.power.input_voltage_v measurement set is_220V_voltage. An X1
+    // with no measured voltage keeps the conservative 110 °C limit rather than assuming 120 V.
+    bool    is_220V_voltage_measured { false };
 
     int     mc_print_stage;
     int     mc_print_sub_stage;
@@ -649,9 +656,15 @@ public:
     int                        pa_tab_whole_read { -1 };
     bool                       pa_tab_by_diameter { false };
     std::set<long>             pa_tab_diameters;
-    // full-table extrusion_cali_get (multi-extruder / nozzle rack): rows are filtered client-side by these, -1 = no filter
-    float                      pa_calib_tab_filter_dia { -1.0f };
-    int                        pa_calib_tab_filter_ext { -1 };
+    // Full-table extrusion_cali_get filters, keyed by the request sequence id so concurrent reads do
+    // not overwrite each other. -1 diameter / -1 extruder means no filter on that field.
+    struct PaTabFilter
+    {
+        float nozzle_diameter = -1.0f;
+        bool  use_extruder_id = false;
+        int   extruder_id     = -1;
+    };
+    std::map<int, PaTabFilter> pa_tab_filters;
     std::vector<PACalibResult> pa_calib_tab;
     bool                       get_pa_calib_result { false };
     std::vector<PACalibResult> pa_calib_results;
@@ -712,6 +725,9 @@ public:
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
     void parse_opcp_message(nlohmann::json& j, bool key_field_only);
+    // Reads the private vendor transport/profile state the printer agent keeps outside canonical
+    // status. It never enters serialized status/replies/logs.
+    void refresh_private_transport_state();
     OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
     bool parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
@@ -1132,8 +1148,8 @@ public:
     // the job's plate labels its objects is known only from the project, which the skip dialog reads
     // (OPCP 07, Objects of a job).
     [[nodiscard]] bool offers_part_skip() const;
-    // Whether an entry of an OPCP printer's pressure-advance table is for the nozzle tool `extruder_id`
-    // holds now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
+    // Whether an entry of a pressure-advance table is for the nozzle tool `extruder_id` holds
+    // now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
     // a nozzle that reports none takes an entry of any (OPCP 05, Calibration).
     [[nodiscard]] bool pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const;
     // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
@@ -1290,6 +1306,11 @@ public:
     bool                        is_enable_np{ false };
     bool                        is_enable_ams_np{ false };
     bool                        is_support_filament_32_colors{ false };
+    // Canonical capabilities.limits values; -1 when the manifest does not report them.
+    int                         m_max_job_filaments = -1;
+    int                         m_max_slot_colors = -1;
+    bool                        has_reported_max_job_filaments() const { return m_max_job_filaments > 0; }
+    int                         get_reported_max_slot_colors() const { return m_max_slot_colors; }
     bool                        is_support_fila_change_abort{ false }; // filament-change Stop button
     bool                        is_support_ext_change_assist_old{ false }; // A/P-series multi-color external change assist
 

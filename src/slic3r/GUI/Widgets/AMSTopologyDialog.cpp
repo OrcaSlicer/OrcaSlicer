@@ -8,6 +8,9 @@
 #include "../wxExtensions.hpp"
 #include "StateColor.hpp"
 
+#include <slic3r/GUI/Widgets/AMSTopology.hpp>
+#include <cstddef>
+#include <slic3r/GUI/Widgets/AMSItem.hpp>
 #include <wx/bitmap.h>
 #include <wx/brush.h>
 #include <wx/button.h>
@@ -18,15 +21,18 @@
 #include <wx/dcbuffer.h>
 #include <wx/dcgraph.h>
 #include <wx/dcmemory.h>
+#include <wx/dialog.h>
 #include <wx/event.h>
 #include <wx/gdicmn.h>
 #include <wx/graphics.h>
 #include <wx/image.h>
 #include <wx/pen.h>
+#include <wx/peninfobase.h>
 #include <wx/scrolwin.h>
 #include <wx/sizer.h>
 #include <wx/stattext.h>
 #include <wx/string.h>
+#include <wx/toplevel.h>
 #include <wx/window.h>
 
 #include <algorithm>

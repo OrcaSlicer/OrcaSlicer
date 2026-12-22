@@ -15,6 +15,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include <cmath>
 #include <wx/app.h>
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -2675,7 +2676,10 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
     if (json.contains("system") && json["system"].contains("command")) {
         const auto& command = json["system"]["command"];
         if (command.is_string() && command.get<std::string>() == "get_access_code") {
-            return send_access_code(dev_id);
+            std::string sequence_id;
+            if (json["system"].contains("sequence_id") && json["system"]["sequence_id"].is_string())
+                sequence_id = json["system"]["sequence_id"].get<std::string>();
+            return send_access_code(dev_id, sequence_id);
         }
         if (command.is_string() && command.get<std::string>() == "ledctrl") {
             const auto& system = json["system"];
@@ -3574,11 +3578,13 @@ int MoonrakerPrinterAgent::send_version_info(const std::string& dev_id)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-int MoonrakerPrinterAgent::send_access_code(const std::string& dev_id)
+int MoonrakerPrinterAgent::send_access_code(const std::string& dev_id, const std::string& sequence_id)
 {
     nlohmann::json payload;
     payload["system"]["command"]     = "get_access_code";
     payload["system"]["access_code"] = snapshot_device_info().api_key;
+    if (!sequence_id.empty())
+        payload["system"]["sequence_id"] = sequence_id;
     dispatch_message(dev_id, payload.dump());
     return BAMBU_NETWORK_SUCCESS;
 }

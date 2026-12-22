@@ -301,8 +301,9 @@ TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu trans
     ScopedSelectedPreset selected(SelectedPreset::none);
     RecordedPrinter      printer("bambu-h2d-ams-and-ht", true);
     const json           translated = json::parse(BBLPrinterAgent::to_orca_payload(status.dump()));
-    CHECK(translated.at("print").at("bambu_additive").at("xcam_spaghetti_detection").get<bool>());
-    CHECK_FALSE(translated.at("print").at("bambu_additive").at("is_support_spaghetti_detection").get<bool>());
+    CHECK(translated.at("print").at("xcam").at("printing_monitor").get<bool>());
+    CHECK(translated.at("print").at("xcam").at("first_layer_inspector").get<bool>());
+    CHECK(translated.at("print").at("xcam").at("halt_print_sensitivity").get<std::string>() == "medium");
 
     printer.play();
     printer.play();
@@ -315,7 +316,9 @@ TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu trans
     // keeps that existing precedence: low 16 bits of 3932208 = 48.
     CHECK(object.chamber_temp == 48.0f);
     CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{32768});
-    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_ai_monitoring);
+    CHECK(object.xcam_ai_monitoring_sensitivity == "medium");
+    CHECK(object.xcam_first_layer_inspector);
     CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 2);
     CHECK(object.GetNozzleSystem()->GetExtNozzles().size() == 2);
     CHECK(object.GetFilaSystem()->GetAmsList().size() == 2);

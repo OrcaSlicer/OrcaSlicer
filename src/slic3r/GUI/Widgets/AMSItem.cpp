@@ -44,6 +44,7 @@
 #include <wx/dcgraph.h>
 #include <wx/graphics.h>
 #include <memory>
+#include <set>
 
 #include <boost/log/trivial.hpp>
 #include <wx/timer.h>

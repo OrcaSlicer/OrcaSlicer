@@ -12,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <utility>
 #include "slic3r/Utils/OPCPCommands.hpp"
 
 wxDEFINE_EVENT(DEV_RACK_EVENT_READING_FINISHED, wxCommandEvent);
@@ -177,6 +178,10 @@ void DevNozzleRack::ParseOpcp(const nlohmann::json& nozzle_json)
         state.id = id_it->get<std::string>();
         if ((state.id.empty()) || m_opcp_racks.count(state.id) != 0)
             continue;
+        if (const TopologyRack* topo = FindTopologyRack(state.id)) {
+            state.direct = topo->direct;
+            state.kind   = topo->direct ? "direct" : "shared";
+        }
         if (const auto it = rack.find("position"); it != rack.end() && it->is_string())
             state.position = s_rack_pos_from_string(it->get_ref<const std::string&>());
         if (const auto it = rack.find("state"); it != rack.end() && it->is_string())
@@ -232,6 +237,10 @@ void DevNozzleRack::ParseOpcpTopology(const nlohmann::json& topology)
     m_topology_racks.clear();
     m_is_supported = false;
     m_direct_connected = false;
+    for (auto& [id, rack] : m_opcp_racks) {
+        rack.kind.clear();
+        rack.direct = false;
+    }
     if (!topology.is_object())
         return;
     const auto racks_it = topology.find("nozzle_racks");
@@ -278,6 +287,10 @@ void DevNozzleRack::ParseOpcpTopology(const nlohmann::json& topology)
                     topo.positions.emplace(position.id, std::move(position));
             }
         }
+        if (const auto live_it = m_opcp_racks.find(topo.id); live_it != m_opcp_racks.end()) {
+            live_it->second.direct = topo.direct;
+            live_it->second.kind   = topo.direct ? "direct" : "shared";
+        }
         m_topology_racks.emplace(topo.id, std::move(topo));
         m_is_supported = true;
     }
@@ -310,25 +323,44 @@ void DevNozzleRack::SetOpcpRackNozzles(const std::map<std::string, std::map<int,
     for (auto& [id, rack] : m_opcp_racks) {
         const auto it = nozzles.find(id);
         rack.nozzles = it == nozzles.end() ? std::map<int, DevNozzle>{} : it->second;
+        for (auto& [position_id, nozzle] : rack.nozzles) {
+            nozzle.m_rack_id          = id;
+            nozzle.m_rack_position_id = position_id;
+            if (rack.direct)
+                nozzle.m_rack_kind = "direct";
+            else if (!rack.kind.empty())
+                nozzle.m_rack_kind = rack.kind;
+        }
     }
 
     // Keep the legacy single-rack map usable for the primary rack's position ids, and merge
     // additional racks under non-colliding keys so inventory consumers see every rack nozzle.
+    // A nozzle from another rack carries its true rack id/position alongside the unique key, and
+    // its m_nozzle_id takes the key so GetNozzlePosId cannot collide across racks either.
     m_rack_nozzles.clear();
-    auto append_rack = [this](const OpcpRackState& rack) {
-        for (const auto& [position_id, nozzle] : rack.nozzles) {
+    auto append_rack = [this](const OpcpRackState& rack, bool primary) {
+        for (const auto& [position_id, source_nozzle] : rack.nozzles) {
+            DevNozzle nozzle = source_nozzle;
+            nozzle.m_rack_id          = rack.id;
+            nozzle.m_rack_position_id = position_id;
+            if (rack.direct)
+                nozzle.m_rack_kind = "direct";
+            else if (!rack.kind.empty())
+                nozzle.m_rack_kind = rack.kind;
             int key = position_id;
             while (m_rack_nozzles.count(key) != 0)
                 key += 0x100;
-            m_rack_nozzles.emplace(key, nozzle);
+            if (!primary)
+                nozzle.m_nozzle_id = key;
+            m_rack_nozzles.emplace(key, std::move(nozzle));
         }
     };
     if (const OpcpRackState* primary = FindOpcpRack(m_primary_opcp_rack_id))
-        append_rack(*primary);
+        append_rack(*primary, true);
     for (const auto& [id, rack] : m_opcp_racks) {
         if (id == m_primary_opcp_rack_id)
             continue;
-        append_rack(rack);
+        append_rack(rack, false);
     }
 }
 

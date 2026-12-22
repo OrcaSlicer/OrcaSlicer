@@ -173,6 +173,22 @@ enum class CameraStreamMode {
     http_snapshot // HTTP endpoint returning one image per request
 };
 
+// Private vendor camera/file transport selection for the device layer. It is telemetry kept
+// outside canonical status and must never be serialized into status, replies or logs. The string
+// values use the vendor's legacy transport tokens ("none", "disabled", "local", "rtsps", "rtsp";
+// "tutk", "agora", "tutk_agora") for a follow-up mapping to the device-layer enums.
+struct PrinterPrivateTransportState {
+    std::string liveview_local = "none";
+    std::string liveview_remote = "none";
+    std::string file_local = "none";
+    std::string file_remote = "none";
+    bool        model_download = false;
+    std::string tutk_state;
+    bool        support_agora = false;
+    bool        support_brtc = false;
+    bool        firmware_support_print_tpu_left = false;
+};
+
 // The printer storage a file call reads: the G-code files the printer prints from, or the timelapse
 // videos it records, which a client only reads and saves (OPCP 07, Timelapse).
 enum class PrinterFileRoot { GCodes, Timelapse };
@@ -321,6 +337,9 @@ public:
     // Legacy agents keep their existing behavior unless they override these.
     virtual bool supports_command(const std::string& /*dev_id*/, const std::string& /*command*/) const { return true; }
     virtual bool supports_feature(const std::string& /*dev_id*/, const std::string& /*feature*/) const { return false; }
+    // Seeds the trusted model identity from discovery/connection setup so the agent can load the
+    // matching printer profile (camera/file transport, model-specific gates).
+    virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}
 
     // Load or refresh whatever this agent needs before error lookups for one device.
     // Called before lookup_error() for the device's owning agent. A caller passes
@@ -861,6 +880,11 @@ public:
     // The orientation the printer applies to its camera image; an agent that cannot report it
     // leaves this default of false.
     virtual bool get_camera_orientation(bool& /*flip_horizontal*/, bool& /*flip_vertical*/, int& /*rotation*/) const { return false; }
+
+    // Private vendor transport selection for live view and file transfer, including profile
+    // defaults. Never serialized into canonical status; a consumer that needs the legacy device
+    // fields queries this explicitly. Returns false when the agent has no cached transport state.
+    virtual bool get_private_transport_state(const std::string& /*dev_id*/, PrinterPrivateTransportState& /*out*/) const { return false; }
 
     /**
      * Refresh filament info from the printer.

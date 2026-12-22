@@ -1,6 +1,9 @@
 // why: match the GUI include order to avoid rpcndr.h byte/std::byte
 // ambiguity in the Windows COM headers.
 #include "catch2/catch_test_macros.hpp"
+#include <cstddef>
+#include <slic3r/GUI/DeviceCore/DevDefs.h>
+#include <cstdlib>
 #ifdef WIN32
     #ifndef WIN32_LEAN_AND_MEAN
         #define WIN32_LEAN_AND_MEAN
@@ -135,55 +138,6 @@ TEST_CASE("Empty external slots remain distinct from unknown slots", "[AMSItem]"
     unknown_info.parse_ext_info(&machine, unknown_slot);
     CHECK_FALSE(unknown_info.cans[0].is_empty);
     CHECK(unknown_info.cans[0].material_state == AMSCanType::AMS_CAN_TYPE_VIRTUAL);
-}
-
-// Only the OrcaSonar agent opts into the "Empty" classification. Bambu and other
-// agents keep the unknown "?" for a present-but-blank tray, so they must leave the
-// empty flag untouched.
-TEST_CASE("Bambu-style agents keep blank AMS trays as unknown", "[AMSItem]")
-{
-    MachineObject machine(nullptr, nullptr, "test", "test-device", "127.0.0.1");
-    machine.printer_agent_id = "bbl";
-
-    const json print_json = json::parse(R"({
-        "ams": {
-            "ams_exist_bits": "1",
-            "tray_exist_bits": "3",
-            "ams": [ { "id": "0", "info": "0001", "tray": [
-                { "id": "0", "tag_uid": "0000000000000000", "tray_info_idx": "", "tray_type": "", "tray_color": "00000000" },
-                { "id": "1" }
-            ] } ]
-        }
-    })");
-    DevFilaSystemParser::ParseV1_0(print_json, &machine, machine.GetFilaSystem().get(), false);
-
-    const auto& ams_list = machine.GetFilaSystem()->GetAmsList();
-    const auto  ams_it   = ams_list.find("0");
-    REQUIRE(ams_it != ams_list.end());
-    auto* ams = ams_it->second;
-    REQUIRE(ams != nullptr);
-    REQUIRE(ams->GetTray("0") != nullptr);
-    CHECK_FALSE(ams->GetTray("0")->is_empty);
-
-    AMSinfo info;
-    REQUIRE(info.parse_ams_info(&machine, ams));
-    REQUIRE(info.cans.size() == 2);
-    CHECK_FALSE(info.cans[0].is_empty);
-}
-
-TEST_CASE("Bambu-style agents keep blank external slots as unknown", "[AMSItem]")
-{
-    MachineObject machine(nullptr, nullptr, "test", "test-device", "127.0.0.1");
-    machine.printer_agent_id = "bbl";
-
-    DevAmsTray empty_slot = machine.parse_vt_tray(json::parse(R"({
-        "id": "255", "tag_uid": "0000000000000000", "tray_info_idx": "", "tray_type": "", "tray_color": "00000000"
-    })"));
-    CHECK_FALSE(empty_slot.is_empty);
-
-    AMSinfo info;
-    info.parse_ext_info(&machine, empty_slot);
-    CHECK_FALSE(info.cans[0].is_empty);
 }
 
 TEST_CASE("Extra external holders keep their slot ids and resolve only to reported tools", "[AMSItem]")
@@ -392,22 +346,19 @@ TEST_CASE("The topology overview lists shared, absent and external sources for a
 }
 
 
-TEST_CASE("The topology overview falls back to the shared dialect for other printers", "[AMSItem]")
+TEST_CASE("The topology overview shows a printer without topology units", "[AMSItem]")
 {
     MachineObject machine(nullptr, nullptr, "test", "bambu-topology-device", "127.0.0.1");
     machine.printer_agent_id = "bbl";
     const json print_json = json::parse(R"({
         "ams": {
-            "ams_exist_bits": "1", "tray_exist_bits": "f", "tray_is_bbl_bits": "f",
-            "tray_read_done_bits": "f", "tray_reading_bits": "0", "tray_now": "255",
-            "tray_pre": "255", "tray_tar": "255",
-            "ams": [ { "id": "0", "info": "0001", "humidity": "3", "temp": "24", "tray": [
+            "ams": [ { "id": "0", "humidity": "3", "temp": "24", "tray": [
                 { "id": "0", "tray_type": "PLA", "tray_info_idx": "OFDSrzZ8", "tray_color": "FFFFFFFF", "tag_uid": "0000000000000000" },
                 { "id": "1" }, { "id": "2" }, { "id": "3" } ] } ]
         }
     })");
     machine.GetExtderSystem();
-    DevFilaSystemParser::ParseV1_0(print_json, &machine, machine.GetFilaSystem().get(), false);
+    DevFilaSystemParser::ParseOpcp(print_json, &machine, machine.GetFilaSystem().get(), false);
     { DevAmsTray tray = machine.parse_vt_tray(json::parse(R"({"id":"255","tray_type":"PLA","tray_info_idx":"OFDSrzZ8","tray_color":"FF0000FF"})")); machine.vt_slot[0] = tray; }
 
     AMSTopologyModel model = build_ams_topology(&machine);

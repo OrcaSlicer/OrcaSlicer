@@ -1,4 +1,5 @@
 #include "libslic3r/CommonDefs.hpp"
+#include <algorithm>
 #include <cassert>
 #include <boost/log/trivial.hpp>
 #include <map>
@@ -171,6 +172,10 @@ namespace Slic3r
 
     bool DevExtderSystem::HasFilamentBackup() const
     {
+        if (const MachineObject* owner = Owner())
+            if (const DevFilaSystem* fila = owner->GetFilaSystem().get())
+                if (fila->HasBackupGroups())
+                    return true;
         for (const auto& ext : m_extders)
         {
             if (ext.HasFilamBackup())
@@ -182,8 +187,49 @@ namespace Slic3r
         return false;
     }
 
+    std::vector<std::vector<DevAmsSlotId>> DevExtderSystem::GetBackupGroupsForTool(int ext_id) const
+    {
+        DevFilaSystem* fila = Owner() ? Owner()->GetFilaSystem().get() : nullptr;
+        if (fila && fila->HasBackupGroups()) {
+            const auto it = fila->GetBackupGroups().find(ext_id);
+            if (it == fila->GetBackupGroups().end())
+                return {};
+            return {it->second};
+        }
+
+        const auto ext = GetExtderById(ext_id);
+        if (!ext || !fila)
+            return {};
+        const std::map<int, DevAmsSlotId> tray_map = fila->GetTrayIndexMap();
+        std::vector<std::vector<DevAmsSlotId>> groups;
+        for (int fila_backup : ext->GetFilamBackup()) {
+            std::vector<DevAmsSlotId> group;
+            for (auto [tray_id, is_valid] : DevExtder::GetBackupStatus(fila_backup)) {
+                if (is_valid && tray_map.find(tray_id) != tray_map.end())
+                    group.emplace_back(tray_map.at(tray_id));
+            }
+            if (group.size() >= 2)
+                groups.emplace_back(std::move(group));
+        }
+        return groups;
+    }
+
     std::vector<DevAmsSlotId> DevExtderSystem::GetBackupAmsSlotInGroup(const DevAmsSlotId& ams_slot_id)
     {
+        DevFilaSystem* fila = Owner() ? Owner()->GetFilaSystem().get() : nullptr;
+        if (fila && fila->HasBackupGroups()) {
+            for (const auto& [tool, slots] : fila->GetBackupGroups()) {
+                if (std::find(slots.begin(), slots.end(), ams_slot_id) == slots.end())
+                    continue;
+                std::vector<DevAmsSlotId> backup_group;
+                for (const auto& slot : slots)
+                    if (slot != ams_slot_id)
+                        backup_group.push_back(slot);
+                return backup_group;
+            }
+            return {};
+        }
+
         std::map<int, DevAmsSlotId> tray_map = Owner()->GetFilaSystem()->GetTrayIndexMap();
 
         std::vector<DevAmsSlotId> backup_group;

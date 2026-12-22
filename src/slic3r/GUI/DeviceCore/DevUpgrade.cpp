@@ -3,6 +3,7 @@
 #include <exception>
 #include <string>
 #include <boost/log/trivial.hpp>
+#include <wx/string.h>
 #include "slic3r/GUI/I18N.hpp"
 
 using json = nlohmann::json;

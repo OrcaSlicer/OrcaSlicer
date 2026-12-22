@@ -4625,7 +4625,6 @@ void SelectMachineDialog::on_timer(wxTimerEvent &event)
     }
 
     if (!obj_->GetFilaSystem()->HasAms()
-        || obj_->ams_exist_bits == 0
         || !obj_->is_support_filament_backup
         || !obj_->GetExtderSystem()->HasFilamentBackup()
         || !obj_->GetFilaSystem()->IsAutoRefillEnabled()
@@ -5421,15 +5420,27 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusNoSdcard);
         return;
     }
-    // Gate against the printer's real max filament-color count, floored at 16 so printers that
-    // report 0 (e.g. series X/O) keep that limit. The max is passed as a param so the %s message
-    // shows the actual count.
-    int max_color = obj_->get_max_filament_color_count();
-    if (max_color < 16) max_color = 16;
-    if (wxGetApp().preset_bundle->filament_presets.size() > (size_t)max_color && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
-        if (!obj_->is_enable_ams_np && !obj_->is_enable_np)
-        {
-            show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_color)});
+    // Enforce only an explicitly reported canonical material capacity, counting the filaments
+    // this plate/job actually uses rather than every configured preset slot.
+    if (obj_->has_reported_max_job_filaments() && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
+        const int max_job_filaments = obj_->get_max_filament_color_count();
+        std::set<int> used_filament_ids;
+        if (PartPlate* plate = m_plater ? m_plater->get_partplate_list().get_curr_plate() : nullptr) {
+            for (int filament_id : plate->get_used_filaments())
+                used_filament_ids.insert(filament_id);
+            if (used_filament_ids.empty())
+                for (int filament_id : plate->get_extruders(true))
+                    used_filament_ids.insert(filament_id);
+        }
+        if (used_filament_ids.empty())
+            for (const auto& filament : m_filaments)
+                used_filament_ids.insert(filament.id);
+        if (used_filament_ids.empty())
+            for (const auto& filament : m_ams_mapping_result)
+                if (filament.id >= 0)
+                    used_filament_ids.insert(filament.id);
+        if (used_filament_ids.size() > static_cast<size_t>(max_job_filaments)) {
+            show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_job_filaments)});
             return;
         }
     }

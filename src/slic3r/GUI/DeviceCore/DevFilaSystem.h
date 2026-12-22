@@ -497,6 +497,11 @@ public:
     const DevTopologyUnit* GetTopologyUnit(int ams_id) const;
     const std::map<int, DevTopologyUnit>& GetTopologyUnits() const { return m_topology_units; }
 
+    // Canonical ams.backup_groups: refill candidate slots by tool index (0 = T0). The slots are
+    // unordered hints; an empty map means no candidate groups are reported (or they were cleared).
+    const std::map<int, std::vector<DevAmsSlotId>>& GetBackupGroups() const { return m_backup_groups; }
+    bool HasBackupGroups() const { return !m_backup_groups.empty(); }
+
     // A slot's name by its unit's position among the printer's units: a letter and the lane number
     // for each of the first 26 units (A5), then the unit's number and the lane (27-3). Empty when no
     // unit has `ams_id`. Non-Bambu printers name their slots this way, whatever a unit's width.
@@ -526,6 +531,9 @@ private:
     std::vector<DevFilamentStep> m_filament_change_steps;
 
     std::map<int, DevTopologyUnit> m_topology_units;
+
+    // Canonical ams.backup_groups, keyed by tool index (0 = T0).
+    std::map<int, std::vector<DevAmsSlotId>> m_backup_groups;
 
     std::map<std::string, DevAms*, NumericStrCompare> amsList;// key: ams[id], start with 0
 

@@ -732,6 +732,17 @@ bool DevNozzleSystemParser::ParseOpcp(const json& nozzle_json, DevNozzleSystem* 
     return true;
 }
 
+void DevNozzleSystemParser::ClearOpcp(DevNozzleSystem* system)
+{
+    if (!system)
+        return;
+    system->m_opcp_nozzles.clear();
+    system->m_opcp_spares.clear();
+    system->ClearNozzles();
+    if (system->m_nozzle_rack)
+        system->m_nozzle_rack->Reset();
+}
+
 void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector<int>& mounted)
 {
     system->ClearNozzles();
@@ -772,12 +783,24 @@ void DevNozzleSystemParser::MountOpcp(DevNozzleSystem* system, const std::vector
                     DevNozzle rack_nozzle = decode_entry(entry_it->second, system, position_id);
                     rack_nozzle.SetOnRack(true);
                     rack_nozzle.SetRack(system->GetNozzleRack());
+                    rack_nozzle.m_rack_id          = rack_id;
+                    rack_nozzle.m_rack_position_id = position_id;
+                    if (rack.direct)
+                        rack_nozzle.m_rack_kind = "direct";
+                    else if (!rack.kind.empty())
+                        rack_nozzle.m_rack_kind = rack.kind;
                     rack_nozzles[rack_id][position_id] = std::move(rack_nozzle);
                 } else {
                     DevNozzle rack_nozzle;
                     rack_nozzle.m_nozzle_id = position_id;
                     rack_nozzle.SetOnRack(true);
                     rack_nozzle.SetRack(system->GetNozzleRack());
+                    rack_nozzle.m_rack_id          = rack_id;
+                    rack_nozzle.m_rack_position_id = position_id;
+                    if (rack.direct)
+                        rack_nozzle.m_rack_kind = "direct";
+                    else if (!rack.kind.empty())
+                        rack_nozzle.m_rack_kind = rack.kind;
                     rack_nozzle.m_metadata_reliable = false;
                     rack_nozzle.m_condition = DevNozzle::NozzleCondition::Unknown;
                     rack_nozzles[rack_id][position_id] = std::move(rack_nozzle);
@@ -810,7 +833,8 @@ std::optional<DevNozzle> DevNozzleSystem::GetNozzleByAddrId(int addr_id) const
     }
     for (const auto& [id, nozzle] : m_nozzle_rack->GetRackNozzles()) {
         if (nozzle.GetAddrId().has_value() && nozzle.GetAddrId().value() == addr_id) { return nozzle; }
-        if (nozzle.m_nozzle_id == addr_id) { return nozzle; }
+        if (nozzle.GetRackPositionId().has_value() && nozzle.GetRackPositionId().value() == addr_id) { return nozzle; }
+        if (!nozzle.GetRackId().has_value() && nozzle.m_nozzle_id == addr_id) { return nozzle; }
     }
     if (m_nozzle_rack) {
         for (const auto& [rack_id, rack] : m_nozzle_rack->GetOpcpRacks()) {
