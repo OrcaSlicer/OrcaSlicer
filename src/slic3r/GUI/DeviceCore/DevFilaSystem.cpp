@@ -557,7 +557,7 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                     /*ams info*/
                     std::set<int> binded_extruder_set;
                     std::optional<DevFilaSwitch::SwitchPos> binded_switcher_pos;
-                    bool rack_connected = false; // a rack AMS reporting extruder 0xE without a filament switch: the rack's own AMS
+                    bool rack_connected = false; // see DevAms::IsRackConnected()
                     if (it->contains("info")) {
                         const std::string& info = (*it)["info"].get<std::string>();
                         type_id = DevUtil::get_flag_bits(info, 0, 4);
@@ -578,9 +578,11 @@ void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaS
                             // single-extruder id so legacy GetExtruderId() consumers keep a valid value
                             // while switch-aware code reads the binding set instead.
                             extuder_id = MAIN_EXTRUDER_ID;
-                        } else if (extuder_id == 0xE && (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
-                            // Rack AMS (H3C AMS-3H / AMS-3P) reports extruder 0xE; Bambu Studio binds it to the
-                            // main extruder, so it is kept instead of being dropped as uninitialized below.
+                        } else if ((extuder_id == 0xE || extuder_id == MAIN_EXTRUDER_ID) &&
+                                   (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
+                            // Rack AMS (AMS-3H / AMS-3P). The H3C and P3C report extruder 0 for it. One reporting 0xE
+                            // is bound to the main extruder, as in Bambu Studio, instead of being dropped as
+                            // uninitialized below. The rack type isn't checked: it is parsed after the AMS.
                             binded_extruder_set = { MAIN_EXTRUDER_ID };
                             extuder_id = MAIN_EXTRUDER_ID;
                             rack_connected = true;

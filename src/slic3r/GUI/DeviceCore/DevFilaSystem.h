@@ -232,7 +232,8 @@ public:
     // rack AMS (H3C AMS-3H / AMS-3P)
     bool  IsRackAms() const { return m_ams_type == ZMULTI_A || m_ams_type == ZMULTI_B; }
 
-    // the rack's own AMS: a rack AMS whose "info" reports extruder 0xE with no filament switch installed
+    // the rack's own AMS, whose slot n feeds hotend n: a rack AMS on the main extruder, or on 0xE with no
+    // filament switch installed
     bool  IsRackConnected() const { return m_rack_connected; }
 
     // slots
