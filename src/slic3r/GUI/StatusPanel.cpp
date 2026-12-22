@@ -3618,6 +3618,7 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
         m_error_dialog_message.clear();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
+        m_last_print_error_episode = 0;
         error_info_reset();
         return;
     }
@@ -3630,6 +3631,7 @@ void StatusPanel::synchronize_error_dialog(MachineObject* selected)
         m_error_dialog_message.clear();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
+        m_last_print_error_episode = 0;
         error_info_reset();
     }
 }
@@ -3657,11 +3659,14 @@ void StatusPanel::update_error_message()
         error_info_reset();
         m_last_print_error = 0;
         m_last_print_error_raw.clear();
+        m_last_print_error_episode = 0;
         return;
     }
 
-    const bool identity_changed = obj->print_error != m_last_print_error ||
-                                  obj->m_print_error_raw != m_last_print_error_raw;
+    const bool identity_changed = obj->is_opcp()
+                                        ? obj->print_error_episode() != m_last_print_error_episode
+                                        : (obj->print_error != m_last_print_error ||
+                                           obj->m_print_error_raw != m_last_print_error_raw);
     if (identity_changed) {
         /* clear old dialog */
         destroy_error_dialog();
@@ -3700,6 +3705,7 @@ void StatusPanel::update_error_message()
 
     m_last_print_error = obj->print_error;
     m_last_print_error_raw = obj->m_print_error_raw;
+    m_last_print_error_episode = obj->print_error_episode();
 }
 
 void StatusPanel::show_printing_status(bool ctrl_area, bool temp_area)

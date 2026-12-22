@@ -516,9 +516,7 @@ The device layer attempts one notification when the code first appears or change
 allows the same code to be reported again. Matching reply and status notices are combined in either arrival order. Status notifications
 follow the app's existing selected-printer and pending-notice rules.
 
-For other conditions, the device page reads `print_error` about once a second while it is shown
-and opens the error dialog when the value changes to a new active error
-([L-SLICER-21](#l-slicer-21)). The cancel code `0x0300400C` reports a cancelled job, not a fault.
+For other conditions, the device layer records every change of the reported `print_error` identity as it arrives: `MachineObject::m_print_error_episode` advances on a new code, a clear, or a change to another code, and on nothing else. The Device page compares that episode with the one it last presented, so a fault that clears and comes back as the same code while the page was hidden still opens the error dialog once when the page is shown. The cancel code `0x0300400C` reports a cancelled job, not a fault.
 The device layer retains a numeric error without narrowing it; other values are carried as raw
 identities. The dialog and job panel show the code or raw value. A raw status error offers only
 navigation and dismissal, not printer actions.
@@ -1295,12 +1293,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 | Behaviour | Effect | What a Printer should do |
 | --- | --- | --- |
 | For a printer preset that does not use the Bambu device tab, the native *Device* page, the printer picker and printing through the Orca agent exist only while the preference *Use printer agents instead of print hosts* is on. It is off by default; the *Device* tab then asks for a print-host connection ([Agent registration and selection](printer-agent.md#agent-registration-and-selection)). | With default preferences the user never reaches the printer picker, so a Printer that is not already stored is neither listed nor connectable. | Nothing on the wire. Tell users to turn the preference on. |
-
-### L-SLICER-21
-
-| Behaviour | Effect | What a Printer should do |
-| --- | --- | --- |
-| The device page reads `print_error` for its error dialog only while it is shown, about once a second, and compares it with the value it read the time before. | A `0` between two reports of the same code goes unseen when it lasts less than about a second or while the device page is closed, and the second fault then opens no dialog. | Raise a different code for a new fault than for the one before it ([Errors](../OPCP/opcp/04-status-reporting.md#errors)). |
 
 ### L-SLICER-22
 

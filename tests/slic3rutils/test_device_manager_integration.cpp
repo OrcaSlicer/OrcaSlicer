@@ -5075,6 +5075,40 @@ TEST_CASE("An OPCP printer's status error identity and detail follow its reports
     CHECK(object.m_opcp_error_message.empty());
 }
 
+TEST_CASE("An OPCP printer counts a fault again after it clears, even with the same code", "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    CHECK(object.print_error_episode() == 0);
+
+    rig.report(0, R"("print_error":117538833)");
+    const std::uint64_t first = object.print_error_episode();
+    CHECK(first == 1);
+
+    // The same identity repeated is not a new fault.
+    rig.report(1, R"("print_error":117538833)");
+    CHECK(object.print_error_episode() == first);
+
+    // A clear followed by the same code is a new fault, even if the page never polled between them.
+    rig.report(1, R"("print_error":0)");
+    const std::uint64_t cleared = object.print_error_episode();
+    CHECK(cleared == first + 1);
+    rig.report(1, R"("print_error":117538833)");
+    CHECK(object.print_error_episode() == cleared + 1);
+
+    // A different identity is a new fault too.
+    rig.report(1, R"("print_error":117538834)");
+    CHECK(object.print_error_episode() == cleared + 2);
+
+    // The cancel code and a D notice are identities too, but they are not dialog faults.
+    rig.report(1, R"("print_error":50348044)");
+    CHECK_FALSE(object.print_error_is_fault());
+    rig.report(1, R"("print_error":50384897)");
+    CHECK_FALSE(object.print_error_needs_dialog());
+    rig.report(1, R"("print_error":117538833)");
+    CHECK(object.print_error_needs_dialog());
+}
+
 TEST_CASE("A rejected OPCP status diff leaves the error state unchanged", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;

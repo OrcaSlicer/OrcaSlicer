@@ -605,12 +605,16 @@ public:
     // A print_error that is not a valid uint32 keeps its text here instead of being
     // folded into a numeric code. Empty means print_error alone identifies the error.
     std::string m_print_error_raw;
+    // Counts every change of the reported print_error identity (a clear included), so a
+    // fault that clears and comes back as the same code is still a new fault to present.
+    std::uint64_t m_print_error_episode = 0;
     bool has_print_error() const { return print_error != 0 || !m_print_error_raw.empty(); }
     // Whether print_error names a fault to show. An OPCP printer reports a cancelled job as FAILED
     // with the cancel code 0x0300400C, which is no fault (OPCP 04, Print state machine); a raw
     // text identity is still a visible fault.
     [[nodiscard]] bool print_error_is_fault() const;
     [[nodiscard]] bool print_error_needs_dialog() const;
+    [[nodiscard]] std::uint64_t print_error_episode() const { return m_print_error_episode; }
     std::string m_print_error_img_id;
     static std::string get_error_code_str(uint32_t error_code);
     std::string get_print_error_str() const { return MachineObject::get_error_code_str(this->print_error); }

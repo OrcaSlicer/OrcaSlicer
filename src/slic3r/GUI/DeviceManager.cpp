@@ -6349,6 +6349,8 @@ bool MachineObject::parse_opcp_message(json& j_pre, bool key_field_only)
                 proposed_error_message.clear();
             }
             if (has_reported_identity) {
+                if (identity_changed)
+                    ++m_print_error_episode;
                 if (reported_identity.numeric) {
                     print_error = reported_identity.code;
                     m_print_error_raw.clear();
