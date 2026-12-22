@@ -293,23 +293,18 @@ namespace Slic3r
     void ExtderSystemParser::ParseV2_0(const nlohmann::json& extruder_json, DevExtderSystem* system)
     {
         system->m_total_extder_count = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 0, 4);
-        // The switch the PC asked for has ended once the extruder changed, or once this report ends or fails it. The
-        // state of this report counts, not the last one's, so a failed switch unlocks the selector on its first report.
-        const bool was_switching = system->m_switch_extder_state == ES_SWITCHING;
-        system->m_switch_extder_state = (DevExtderSwitchState)DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 12, 3);
-        const bool switch_ended = (was_switching && system->m_switch_extder_state != ES_SWITCHING) ||
-                                  system->m_switch_extder_state == ES_SWITCHING_FAILED;
         if (system->m_current_extder_id != DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 4, 4))
         {
             system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
             system->m_current_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 4, 4);
         }
-        else if (switch_ended)
+        else if (system->m_switch_extder_state == ES_SWITCHING_FAILED)
         {
             system->Owner()->targ_nozzle_id_from_pc = INVALID_EXTRUDER_ID;
         }
 
         system->m_target_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 8, 4);
+        system->m_switch_extder_state = (DevExtderSwitchState)DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 12, 3);
         system->m_current_loading_extder_id = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 15, 4);
         system->m_current_busy_for_loading = DevUtil::get_flag_bits(extruder_json["state"].get<int>(), 19);
 
