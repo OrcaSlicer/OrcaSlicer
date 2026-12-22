@@ -1,11 +1,15 @@
 #include <catch2/catch_all.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
+#include <utility>
 
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -14,14 +18,24 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/Config.hpp"
+#include "libslic3r/CustomGCode.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Format/ProjectStrategy.hpp"
+#include "libslic3r/GCodeReader.hpp"
+#include "libslic3r/GCodeWriter.hpp"
 #include "libslic3r/Model.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/Preset.hpp"
+#include "libslic3r/Semver.hpp"
 #include "libslic3r/TriangleMesh.hpp"
+#include "libslic3r/Utils.hpp"
 #include "libslic3r/calib.hpp"
 #include "libslic3r/libslic3r.h"
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 
@@ -146,4 +160,545 @@ TEST_CASE("The PA line test prints with the speed and extrusion of the filament 
     }
     for (const Move &move : box)
         CHECK_THAT(move.e_per_mm, Catch::Matchers::WithinRel(e_per_mm, 0.005));
+}
+
+namespace {
+
+DynamicPrintConfig pattern_print_config(bool relative, bool exclude_object, bool long_minimum_travel)
+{
+    const double height = 0.24;
+    const double first_width = 0.56;
+    const double width = 0.45;
+    const double nozzle = 0.4;
+    const double diameter = 1.75;
+    const double retract = 5.;
+    DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
+    config.set_deserialize_strict({
+        {"gcode_flavor", "klipper"},
+        {"use_relative_e_distances", relative ? "1" : "0"},
+        {"single_extruder_multi_material", "0"},
+        {"gcode_comments", "1"},
+        {"gcode_label_objects", "1"},
+        {"exclude_object", exclude_object ? "1" : "0"},
+        {"initial_layer_print_height", std::to_string(height)},
+        {"layer_height", std::to_string(height)},
+        {"nozzle_diameter", std::to_string(nozzle)},
+        {"filament_diameter", std::to_string(diameter)},
+        {"filament_flow_ratio", "1"},
+        {"print_flow_ratio", "1"},
+        {"wall_loops", "3"},
+        {"solid_infill_direction", "315"},
+        {"line_width", std::to_string(width)},
+        {"initial_layer_line_width", std::to_string(first_width)},
+        {"inner_wall_line_width", std::to_string(width)},
+        {"outer_wall_line_width", std::to_string(width)},
+        {"outer_wall_speed", "83"},
+        {"initial_layer_speed", "30"},
+        {"retraction_length", std::to_string(retract)},
+        {"retraction_speed", "45"},
+        {"deretraction_speed", "45"},
+        {"retraction_minimum_travel", long_minimum_travel ? "100" : "2"},
+        {"retract_restart_extra", "0"},
+        // The PA Pattern wizard disables layer-change retraction to avoid the
+        // separate overlapping-retraction problem between its two writers.
+        {"retract_when_changing_layer", "0"},
+        {"wipe", "0"},
+        {"z_hop", "0"},
+        {"use_firmware_retraction", "0"},
+        {"enable_arc_fitting", "disabled"},
+        {"brim_type", "no_brim"},
+        {"skirt_loops", "0"},
+        {"print_sequence", "by layer"},
+        {"machine_start_gcode", ""},
+        {"machine_end_gcode", ""},
+        {"before_layer_change_gcode", ""},
+        {"layer_change_gcode", ""},
+        {"default_acceleration", "0"},
+        {"outer_wall_acceleration", "0"},
+        {"travel_acceleration", "0"},
+        {"emit_machine_limits_to_gcode", "0"},
+    });
+    return config;
+}
+
+
+struct PatternFixture
+{
+    bool batch = false;
+    bool reload = false;
+    bool legacy = false;
+    bool live = true;
+    std::string edit;
+    bool neutralize_unsupported = false;
+    std::optional<double> retraction_after_reload;
+};
+
+struct ImportedPatternResources
+{
+    PlateDataPtrs plates;
+    std::vector<Preset *> presets;
+    ~ImportedPatternResources()
+    {
+        release_PlateData_list(plates);
+        for (Preset *preset : presets)
+            delete preset;
+    }
+};
+
+constexpr size_t pattern_layers = 4;
+const std::string pattern_begin = "; start pressure advance pattern for layer";
+const std::string pattern_end = "; end pressure advance pattern for layer";
+const std::string pattern_message = "M117 PA pattern review\n";
+
+// Convert layer two of a real generated pattern to the continuous absolute E
+// format from before #3314. Carry the final E from layer one into every target
+// and remove resets and role tags that were absent in those versions.
+void make_continuous_layer(CustomGCode::Info &generated, const std::string &edit)
+{
+    double offset = 0.;
+    GCodeReader reader;
+    reader.parse_buffer(generated.gcodes.front().extra, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G1") && line.has_e())
+            offset = line.precise_value(E);
+    });
+    REQUIRE(offset > 0.);
+    std::string text;
+    bool inserted_reset = false;
+    reader.parse_buffer(generated.gcodes[1].extra, [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (line.cmd_is("G92") || line.raw().rfind(";TYPE:", 0) == 0)
+            return;
+        std::string raw = line.raw();
+        if (line.cmd_is("G1") && line.has_e()) {
+            const auto axis = line.axis_pos('E');
+            const size_t pos = size_t(axis.data() - line.raw().data()) + 1;
+            raw.replace(pos, raw.find_first_of(" \t;", pos) - pos, std::to_string(offset + line.precise_value(E)));
+            if (edit == "historical late reset" && !inserted_reset && (line.has_x() || line.has_y())) {
+                raw += "\nG92 E0";
+                inserted_reset = true;
+            }
+        }
+        text += raw + "\n";
+    });
+    if (edit == "historical terminal reset" || edit == "historical zero retract terminal")
+        text.insert(text.rfind(pattern_end), "G92 E0\n");
+    generated.gcodes[1].extra = std::move(text);
+}
+
+void neutralize_pattern_markers(std::string &text, bool restore = false)
+{
+    const std::string pattern = "pressure advance pattern for layer", neutral = "ordinary custom G-code";
+    const std::string &from = restore ? neutral : pattern, &to = restore ? pattern : neutral;
+    for (size_t pos = text.find(from); pos != std::string::npos; pos = text.find(from, pos + to.size()))
+        text.replace(pos, from.size(), to);
+}
+
+std::vector<std::string> executable_commands(const std::string &gcode)
+{
+    const size_t end = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    std::vector<std::string> commands;
+    GCodeReader reader;
+    reader.parse_buffer(gcode.substr(0, end), [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (!line.cmd().empty())
+            commands.push_back(line.raw().substr(0, line.raw().find(';')));
+    });
+    return commands;
+}
+
+std::string export_fixture(DynamicPrintConfig config, const PatternFixture &fixture, const std::string *custom = nullptr)
+{
+    const ScopedSlic3rTemporaryDir temporary_dir("orca_pa_pattern");
+    const bool previous_comments = GCodeWriter::full_gcode_comment;
+    const ScopeGuard restore_comments([previous_comments] { GCodeWriter::full_gcode_comment = previous_comments; });
+    GCodeWriter::full_gcode_comment = config.opt_bool("gcode_comments");
+    const size_t count = fixture.batch ? 2 : 1;
+    Print print;
+    Model model;
+    std::vector<TriangleMesh> meshes;
+    for (size_t i = 0; i < count; ++i)
+        meshes.push_back(make_cube(5., 5., 0.96));
+    Test::init_print(std::move(meshes), print, model, config, nullptr, false);
+
+    Calib_Params params;
+    params.mode = CalibMode::Calib_PA_Pattern;
+    params.start = 0.07;
+    params.end = 0.13;
+    params.step = 0.005;
+    params.print_numbers = true;
+    auto &info = model.plates_custom_gcodes[0];
+    for (size_t i = 0; i < count; ++i) {
+        ModelObject &handle = *model.objects[i];
+        handle.instances.front()->set_offset(Vec3d(80., 103. + 75. * i, 0.));
+        handle.ensure_on_bed();
+        if (custom != nullptr) {
+            info.mode = CustomGCode::SingleExtruder;
+            info.gcodes.push_back({0.48, CustomGCode::Custom, 0, "", *custom});
+            continue;
+        }
+
+        CalibPressureAdvancePattern pattern(params, config, false, handle, Vec3d::Zero());
+        auto generated = pattern.generate_custom_gcodes(config, false, handle, Vec3d::Zero());
+        REQUIRE(generated.gcodes.size() == pattern_layers);
+        if (fixture.edit.rfind("historical ", 0) == 0 && !config.opt_bool("use_relative_e_distances") &&
+            (!fixture.batch || i == 1 || fixture.edit == "historical continuous batch"))
+            make_continuous_layer(generated, fixture.edit);
+        if (fixture.legacy) {
+            // Recreate the save format after #3314 and before #14440/#14473:
+            // the pattern walls have comments, but no role tags or final reset.
+            for (auto &item : generated.gcodes) {
+                std::istringstream lines(item.extra);
+                std::string text;
+                for (std::string line; std::getline(lines, line);)
+                    if (line.rfind(";TYPE:", 0) != 0)
+                        text += line + "\n";
+                item.extra = std::move(text);
+            }
+            if (!config.opt_bool("use_relative_e_distances")) {
+                std::string &last = generated.gcodes.back().extra;
+                const size_t reset = last.rfind("\nG92 E0");
+                REQUIRE(reset != std::string::npos);
+                const size_t next = last.find('\n', reset + 1);
+                REQUIRE(next != std::string::npos);
+                last.erase(reset + 1, next - reset);
+            }
+        }
+        if (i == 0) {
+            info = std::move(generated);
+            if (fixture.live)
+                model.calib_pa_pattern = std::make_unique<CalibPressureAdvancePattern>(pattern);
+        } else {
+            for (size_t layer = 0; layer < generated.gcodes.size(); ++layer) {
+                if (layer == 1 && fixture.edit == "message between")
+                    info.gcodes[layer].extra += pattern_message;
+                info.gcodes[layer].extra += generated.gcodes[layer].extra;
+            }
+        }
+    }
+
+    if (custom == nullptr) {
+        auto &text = info.gcodes[1].extra;
+        if (fixture.edit == "message before")
+            text.insert(0, pattern_message);
+        else if (fixture.edit == "message inside")
+            text.insert(text.rfind(pattern_end), pattern_message);
+        else if (fixture.edit == "message after")
+            text += pattern_message;
+        else if (fixture.edit == "CRLF") {
+            for (size_t pos = text.find('\n'); pos != std::string::npos; pos = text.find('\n', pos + 2))
+                text.insert(pos, "\r");
+        } else if (fixture.edit == "trimmed")
+            text.pop_back();
+    }
+
+    if (fixture.neutralize_unsupported) {
+        std::string &rejected = (fixture.legacy ? info.gcodes.back() : info.gcodes[1]).extra;
+        REQUIRE(rejected.find(pattern_begin) != std::string::npos);
+        neutralize_pattern_markers(rejected);
+        REQUIRE(rejected.find(pattern_begin) == std::string::npos);
+    }
+
+    if (fixture.reload) {
+        const CustomGCode::Info original = info;
+        const ScopedTemporaryFile file(".3mf");
+        StoreParams store;
+        store.path = file.string();
+        store.model = &model;
+        store.config = &config;
+        store.strategy = SaveStrategy::Zip64 | SaveStrategy::Silence;
+        REQUIRE(store_bbs_3mf(store));
+
+        Model loaded;
+        DynamicPrintConfig loaded_config = DynamicPrintConfig::full_print_config();
+        ConfigSubstitutionContext substitutions{ForwardCompatibilitySubstitutionRule::Enable};
+        ImportedPatternResources resources;
+        bool bbs = false, orca = false;
+        Semver version;
+        const std::string path = file.string();
+        REQUIRE(load_bbs_3mf(path.c_str(), &loaded_config, &substitutions, &loaded,
+                             &resources.plates, &resources.presets, &bbs, &orca, &version, nullptr,
+                             LoadStrategy::LoadModel | LoadStrategy::LoadConfig));
+        REQUIRE_FALSE(loaded.calib_pa_pattern);
+        REQUIRE(loaded.plates_custom_gcodes.count(0) == 1);
+        REQUIRE(loaded.plates_custom_gcodes.at(0) == original);
+        REQUIRE(loaded_config.opt_bool("use_relative_e_distances") == config.opt_bool("use_relative_e_distances"));
+        if (fixture.retraction_after_reload)
+            loaded_config.set_deserialize_strict("retraction_length", std::to_string(*fixture.retraction_after_reload));
+        Print reloaded_print;
+        reloaded_print.apply(loaded, loaded_config);
+        REQUIRE(reloaded_print.calib_mode() == CalibMode::Calib_None);
+        REQUIRE(reloaded_print.validate().string.empty());
+        return Test::gcode(reloaded_print);
+    }
+    print.apply(model, config);
+    if (custom == nullptr && fixture.live)
+        print.set_calib_params(params);
+    REQUIRE(print.validate().string.empty());
+    return Test::gcode(print);
+}
+
+struct ExtrusionMove
+{
+    Vec3d endpoint;
+    double xy_distance;
+    double delta;
+    size_t layer;
+    bool pattern;
+    std::string command;
+};
+
+struct PatternExtrusions
+{
+    std::array<size_t, pattern_layers> blocks{};
+    std::vector<ExtrusionMove> moves;
+    std::vector<std::string> firmware_retractions;
+};
+
+// Read continuous physical E deltas, including E-only moves, without treating
+// G92 as a filament movement. Record the region of every motion.
+PatternExtrusions read_pattern_extrusions(const std::string &gcode, bool relative)
+{
+    const size_t end = gcode.find("; EXECUTABLE_BLOCK_END");
+    REQUIRE(end != std::string::npos);
+    PatternExtrusions result;
+    bool mode_seen = false, inside = false;
+    int layer = -1;
+    double e = 0.;
+    GCodeReader reader;
+    reader.parse_buffer(gcode.substr(0, end), [&](GCodeReader &r, const GCodeReader::GCodeLine &line) {
+        if (line.raw() == ";LAYER_CHANGE") {
+            REQUIRE_FALSE(inside);
+            ++layer;
+            REQUIRE(layer < int(pattern_layers));
+        } else if (line.raw() == pattern_begin) {
+            REQUIRE_FALSE(inside);
+            REQUIRE(layer >= 0);
+            inside = true;
+            ++result.blocks[size_t(layer)];
+        } else if (line.raw() == pattern_end) {
+            REQUIRE(inside);
+            inside = false;
+        } else if (line.cmd_is("M82") || line.cmd_is("M83")) {
+            REQUIRE(line.cmd_is(relative ? "M83" : "M82"));
+            mode_seen = true;
+        } else if (line.cmd_is("G92") && line.has_e())
+            e = line.precise_value(E);
+        else if (line.cmd_is("G10") || line.cmd_is("G11")) {
+            if (line.comment() == " retract" || line.comment() == " unretract")
+                result.firmware_retractions.emplace_back(line.cmd());
+        } else if (line.has_e() && (line.cmd_is("G0") || line.cmd_is("G1") ||
+                                    line.cmd_is("G2") || line.cmd_is("G3"))) {
+            REQUIRE(mode_seen);
+            REQUIRE(layer >= 0);
+            REQUIRE_FALSE(r.relative_xyz());
+            const double target = line.precise_value(E);
+            const double delta = relative ? target : target - e;
+            e = relative ? e + target : target;
+            result.moves.push_back({Vec3d(line.new_X(r), line.new_Y(r), line.new_Z(r)), line.dist_XY(r),
+                                    delta, size_t(layer), inside, line.raw()});
+        }
+    });
+    REQUIRE(mode_seen);
+    REQUIRE_FALSE(inside);
+    REQUIRE(layer == int(pattern_layers) - 1);
+    return result;
+}
+
+void check_pattern_extrusion(DynamicPrintConfig config, const PatternFixture &fixture)
+{
+    const bool firmware = config.opt_bool("use_firmware_retraction");
+    const double pattern_retract = config.option<ConfigOptionFloats>("retraction_length")->get_at(0);
+    const auto *override_retract = config.option<ConfigOptionFloatsNullable>("filament_retraction_length");
+    const double handle_retract = (override_retract == nullptr || override_retract->is_nil(0)) ? fixture.retraction_after_reload.value_or(pattern_retract) : override_retract->get_at(0);
+    const double extra = config.option<ConfigOptionFloats>("retract_restart_extra")->get_at(0);
+    const bool long_travel = config.option<ConfigOptionFloats>("retraction_minimum_travel")->get_at(0) > 10.;
+    const auto export_mode = [&](bool relative) {
+        auto mode_config = config;
+        mode_config.set_deserialize_strict("use_relative_e_distances", relative ? "1" : "0");
+        const std::string flavor = mode_config.opt_serialize("gcode_flavor");
+        if (relative && (flavor == "marlin" || flavor == "marlin2"))
+            mode_config.set_deserialize_strict("before_layer_change_gcode", "G92 E0");
+        const std::string gcode = export_fixture(mode_config, fixture);
+        if (fixture.edit.rfind("message ", 0) == 0) {
+            const size_t message = gcode.find(pattern_message);
+            REQUIRE(message != std::string::npos);
+            CHECK(gcode.find(pattern_message, message + pattern_message.size()) == std::string::npos);
+            // The edited message must stay in its original position relative to
+            // the block markers, even when it is between concatenated patterns.
+            if (fixture.edit == "message before" || fixture.edit == "message between")
+                CHECK(gcode.find(pattern_begin, message) != std::string::npos);
+            if (fixture.edit == "message inside")
+                CHECK(gcode.rfind(pattern_begin, message) > gcode.rfind(pattern_end, message));
+            else
+                CHECK(gcode.rfind(pattern_end, message) > gcode.rfind(pattern_begin, message));
+        }
+        return gcode;
+    };
+    const auto relative = read_pattern_extrusions(export_mode(true), true);
+    const std::string absolute_gcode = export_mode(false);
+    const auto absolute = read_pattern_extrusions(absolute_gcode, false);
+    PatternExtrusions untouched;
+    const bool historical = fixture.edit.rfind("historical ", 0) == 0;
+    if (fixture.legacy || historical) {
+        PatternFixture neutral = fixture;
+        neutral.neutralize_unsupported = true;
+        auto absolute_config = config;
+        absolute_config.set_deserialize_strict("use_relative_e_distances", "0");
+        // A rejected item must not change any executable instructions or the
+        // following live writer state, even when other layers are recognized.
+        std::string neutral_gcode = export_fixture(absolute_config, neutral);
+        // Ensure the control really bypassed recognition of the selected item.
+        REQUIRE(neutral_gcode.find("; start ordinary custom G-code") != std::string::npos);
+        CHECK(executable_commands(absolute_gcode) == executable_commands(neutral_gcode));
+        neutralize_pattern_markers(neutral_gcode, true);
+        untouched = read_pattern_extrusions(neutral_gcode, false);
+        REQUIRE(untouched.moves.size() == absolute.moves.size());
+    }
+    for (size_t blocks : relative.blocks)
+        REQUIRE(blocks == (fixture.batch ? 2 : 1));
+    REQUIRE(absolute.blocks == relative.blocks);
+    REQUIRE_FALSE(relative.moves.empty());
+    REQUIRE(absolute.moves.size() == relative.moves.size());
+    CHECK(absolute.firmware_retractions == relative.firmware_retractions);
+    if (firmware) {
+        REQUIRE_FALSE(relative.firmware_retractions.empty());
+        for (size_t i = 0; i < relative.firmware_retractions.size(); ++i)
+            CHECK(relative.firmware_retractions[i] == (i % 2 == 0 ? "G10" : "G11"));
+    }
+
+    // Check the physical retraction pairs and the flow of each region's first
+    // extrusion independently in the relative control, then compare all moves.
+    std::array<std::array<bool, 2>, pattern_layers> deposited{};
+    std::array<bool, pattern_layers> handle_started{};
+    bool retracted = false;
+    for (size_t i = 0; i < relative.moves.size(); ++i) {
+        const auto &expected = relative.moves[i];
+        const auto &actual = absolute.moves[i];
+        CAPTURE(i, expected.layer, expected.pattern, expected.command, actual.command);
+        REQUIRE(actual.layer == expected.layer);
+        REQUIRE(actual.pattern == expected.pattern);
+        REQUIRE_THAT((actual.endpoint - expected.endpoint).norm(), Catch::Matchers::WithinAbs(0., 0.001));
+        REQUIRE((actual.xy_distance == 0.) == (expected.xy_distance == 0.));
+        // Resetless historical final layers and continuous-coordinate items
+        // are deliberately unsupported. The neutral export above verifies
+        // their original behavior. Every other layer retains the M83 control.
+        if (!(fixture.legacy && expected.layer == pattern_layers - 1) && !(historical && expected.layer == 1))
+            CHECK_THAT(actual.delta, Catch::Matchers::WithinAbs(expected.delta, 0.00003));
+        else
+            CHECK_THAT(actual.delta, Catch::Matchers::WithinAbs(untouched.moves[i].delta, 0.00003));
+        if (!expected.pattern && !handle_started[expected.layer]) {
+            if (expected.layer > 0 && long_travel)
+                CHECK(expected.xy_distance > 0.);
+            handle_started[expected.layer] = true;
+        }
+        if (expected.xy_distance == 0.) {
+            const double retract = expected.pattern ? pattern_retract : handle_retract;
+            CHECK_FALSE(firmware);
+            CHECK(retract > 0.);
+            CHECK_THAT(expected.delta, Catch::Matchers::WithinAbs(retracted ? retract + extra : -retract, 0.00003));
+            retracted = !retracted;
+        } else {
+            CHECK_FALSE(retracted);
+            CHECK(expected.delta > 0.);
+            bool &first = deposited[expected.layer][expected.pattern ? 0 : 1];
+            if (!first) {
+                const double e_per_mm = Flow(expected.layer == 0 ? 0.56 : 0.45, 0.24, 0.4).mm3_per_mm()
+                                      / (PI * 1.75 * 1.75 / 4.);
+                CHECK_THAT(expected.delta / expected.xy_distance, Catch::Matchers::WithinRel(e_per_mm, 0.005));
+                first = true;
+            }
+        }
+    }
+    for (const auto &layer : deposited) {
+        CHECK(layer[0]);
+        CHECK(layer[1]);
+    }
+}
+
+} // namespace
+
+TEST_CASE("PA pattern and handle preserve extrusion across each layer boundary", "[Calib][GCode][Regression]")
+{
+    const bool exclude_object = GENERATE(false, true);
+    const bool live_calibration = GENERATE(true, false);
+    const bool long_minimum_travel = GENERATE(false, true);
+    CAPTURE(exclude_object, live_calibration, long_minimum_travel);
+    PatternFixture fixture;
+    fixture.live = live_calibration;
+    check_pattern_extrusion(pattern_print_config(false, exclude_object, long_minimum_travel), fixture);
+}
+
+TEST_CASE("PA pattern handoffs preserve extrusion with retraction variants and saved batches", "[Calib][GCode][Regression]")
+{
+    const std::string variant = GENERATE("no retraction", "firmware retraction", "restart extra", "saved batch",
+                                         "legacy saved batch", "legacy comments off batch", "historical mixed", "historical late reset", "historical terminal reset", "historical zero retract terminal", "historical concatenated",
+                                         "historical continuous batch", "absolute commands", "marlin", "marlin2", "reprapfirmware", "repetier", "no comments",
+                                         "message before", "message inside", "message after", "message between", "CRLF", "trimmed");
+    CAPTURE(variant);
+    PatternFixture fixture;
+    fixture.legacy = variant.rfind("legacy ", 0) == 0;
+    fixture.batch = variant == "saved batch" || fixture.legacy || variant == "message between" ||
+                    variant == "historical concatenated" || variant == "historical continuous batch";
+    fixture.reload = fixture.batch || variant.rfind("message ", 0) == 0 || variant.rfind("historical ", 0) == 0;
+    fixture.edit = variant;
+    auto config = pattern_print_config(false, false, false);
+    config.set_deserialize_strict({
+        {"retraction_length", (variant == "no retraction" || variant == "historical zero retract terminal") ? "0" : "5"},
+        {"use_firmware_retraction", variant == "firmware retraction" ? "1" : "0"},
+        {"retract_restart_extra", variant == "restart extra" ? "0.1" : "0"},
+        {"gcode_comments", (variant == "no comments" || variant == "legacy comments off batch") ? "0" : "1"},
+    });
+    if (variant == "marlin" || variant == "marlin2" || variant == "reprapfirmware" || variant == "repetier")
+        config.set_deserialize_strict("gcode_flavor", variant);
+    check_pattern_extrusion(config, fixture);
+}
+
+TEST_CASE("PA pattern extrusion survives filament overrides and retraction changes after reload", "[Calib][GCode][Regression]")
+{
+    const double generated_retraction = GENERATE(0., 2.2, 5.);
+    const double effective_retraction = GENERATE(0., 1.3);
+    const bool reload = GENERATE(false, true);
+    CAPTURE(generated_retraction, effective_retraction, reload);
+    PatternFixture fixture;
+    fixture.reload = reload;
+    auto config = pattern_print_config(false, false, false);
+    config.set_deserialize_strict("retraction_length", std::to_string(generated_retraction));
+    if (reload)
+        fixture.retraction_after_reload = effective_retraction;
+    else
+        config.set_deserialize_strict("filament_retraction_length", std::to_string(effective_retraction));
+    if (generated_retraction == 0. && effective_retraction > 0.)
+        config.set_deserialize_strict("gcode_comments", "0");
+    if (generated_retraction == 2.2 && effective_retraction == 1.3)
+        config.set_deserialize_strict("gcode_flavor", "marlin"); // shipped Artillery X3 Plus / PLA Basic retraction values
+    check_pattern_extrusion(config, fixture);
+}
+
+TEST_CASE("Firmware-retracted PA patterns ignore the filament retraction length override", "[Calib][GCode][Regression]")
+{
+    const bool reload = GENERATE(false, true);
+    PatternFixture fixture;
+    fixture.reload = reload;
+    auto config = pattern_print_config(false, false, false);
+    config.set_deserialize_strict({{"use_firmware_retraction", "1"}, {"filament_retraction_length", "0.8"}});
+    check_pattern_extrusion(config, fixture);
+}
+
+TEST_CASE("User custom G-code with pattern-like comments is unchanged during export", "[Calib][GCode][Regression]")
+{
+    // Detailed malformed structure and writer-state checks live in the core
+    // test. Keep two ordinary export controls for the integration boundary.
+    const bool exact_markers = GENERATE(false, true);
+    const std::string body = "SET_PRESSURE_ADVANCE ADVANCE=0.07 ; Override pressure advance value\n"
+                             "G1 X82 Y103 E0.1\nG1 X83 Y104 E0.2\nG92 E0\n";
+    const std::string begin = exact_markers ? pattern_begin : pattern_begin + " (notes)";
+    const std::string custom = "M117 Custom message\n" + begin + "\n" + body + pattern_end + "\n";
+    std::string neutral = custom;
+    neutralize_pattern_markers(neutral);
+    const PatternFixture fixture{};
+    const auto export_custom = [&](const std::string &extra) {
+        return export_fixture(pattern_print_config(false, false, false), fixture, &extra);
+    };
+    const std::string candidate = export_custom(custom);
+    REQUIRE(candidate.find(begin) != std::string::npos);
+    CHECK(executable_commands(candidate) == executable_commands(export_custom(neutral)));
 }
