@@ -35,6 +35,7 @@
 
 #include <wx/filename.h>
 #include <wx/filesys.h>
+#include <wx/weakref.h>
 
 #if __APPLE__
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -212,9 +213,11 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 				}
 			}
 			else if (config.def()->get(opt_key)->gui_flags.compare("serialized") == 0) {
-				std::string str = boost::any_cast<std::string>(value);
                 std::vector<std::string> values {};
-                if (!str.empty()) {
+                // An option without a text field hands over its entries as they are.
+                if (const auto* entries = boost::any_cast<std::vector<std::string>>(&value))
+                    values = *entries;
+                else if (std::string str = boost::any_cast<std::string>(value); !str.empty()) {
 				    if (str.back() == ';') str.pop_back();
 				    // Split a string to multiple strings by a semi - colon.This is the old way of storing multi - string values.
 				    // Currently used for the post_process config value only.
@@ -295,8 +298,12 @@ void change_opt_value(DynamicPrintConfig& config, const t_config_option_key& opt
 
 void show_error(wxWindow* parent, const wxString& message, bool has_code_excerpts)
 {
-    wxGetApp().CallAfter([=] {
-        ErrorDialog msg(parent, message, has_code_excerpts);
+    wxWeakRef<wxWindow> weak_parent(parent);
+    const bool has_parent = parent != nullptr;
+    wxGetApp().CallAfter([weak_parent, has_parent, message, has_code_excerpts] {
+        if (has_parent && !weak_parent)
+            return;
+        ErrorDialog msg(weak_parent.get(), message, has_code_excerpts);
         msg.ShowModal();
     });
 }
@@ -360,6 +367,8 @@ static void add_config_substitutions(const ConfigSubstitutions& conf_substitutio
 			bool is_infill = def->opt_key == "top_surface_pattern"	   ||
 							 def->opt_key == "bottom_surface_pattern" ||
 							 def->opt_key == "internal_solid_infill_pattern" ||
+							 def->opt_key == "bridge_pattern" ||
+							 def->opt_key == "cantilever_bridge_pattern" ||
 							 def->opt_key == "support_base_pattern" ||
 							 def->opt_key == "support_interface_pattern" ||
 							 def->opt_key == "ironing_pattern" ||

@@ -44,9 +44,10 @@ void Layers::update(const PathVertex& vertex, uint32_t vertex_id)
             item.z = vertex.position[2];
         item.range.set(vertex_id, vertex_id);
         item.times = vertex.times;
-        item.contains_colorprint_options |= is_colorprint_option(vertex);
         item.has_infill = is_infill(vertex);
         item.has_sparse_infill = vertex.type == EMoveType::Extrude && vertex.role == EGCodeExtrusionRole::InternalInfill;
+        if (vertex.is_extrusion())
+            item.roles = role_bit(vertex.role);
     }
     else {
         Item& item = m_items.back();
@@ -56,9 +57,34 @@ void Layers::update(const PathVertex& vertex, uint32_t vertex_id)
         for (size_t i = 0; i < TIME_MODES_COUNT; ++i) {
             item.times[i] += vertex.times[i];
         }
-        item.contains_colorprint_options |= is_colorprint_option(vertex);
         item.has_infill |= is_infill(vertex);
         item.has_sparse_infill |= vertex.type == EMoveType::Extrude && vertex.role == EGCodeExtrusionRole::InternalInfill;
+        if (vertex.is_extrusion())
+            item.roles |= role_bit(vertex.role);
+    }
+    update_colorprint_options(vertex);
+}
+
+// A pause or custom G-code may be where the user swaps the filament by hand, so the color of the layer it is on is not
+// known. One with a tool change between the extrusions around it is part of that filament change (as ;PAUSE_PRINT in the
+// filament change G-code is), the colors after it are known and the layer keeps them. The processor stores such a pause
+// just before the next extrusion, so the tool change may come before or after it.
+void Layers::update_colorprint_options(const PathVertex& vertex)
+{
+    if (vertex.type == EMoveType::ToolChange) {
+        for (const std::size_t layer : m_open_options) {
+            --m_items[layer].colorprint_options;
+        }
+        m_open_options.clear();
+        m_tool_changed = true;
+    }
+    else if (vertex.type == EMoveType::Extrude) {
+        m_open_options.clear();
+        m_tool_changed = false;
+    }
+    else if (is_colorprint_option(vertex) && !m_tool_changed) {
+        ++m_items.back().colorprint_options;
+        m_open_options.push_back(m_items.size() - 1);
     }
 }
 
@@ -100,6 +126,8 @@ void Layers::reset()
     m_items.clear();
     m_view_range.reset();
     m_closed_known = false;
+    m_open_options.clear();
+    m_tool_changed = false;
 }
 
 void Layers::set_closed_layers(const std::vector<uint8_t>& closed)

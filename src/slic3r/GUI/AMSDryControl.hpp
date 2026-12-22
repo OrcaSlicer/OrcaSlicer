@@ -33,6 +33,8 @@
 //Previous defintions
 class wxGrid;
 class ProgressBar;
+class LabeledCheckBox;
+class TextInput;
 
 namespace Slic3r {
 
@@ -138,7 +140,9 @@ private:
     // right panel normal state
     ComboBox* m_trays_combo;
     std::vector<FilamentBaseInfo> m_tray_ids;
+    TextInput* m_temperature_box;
     wxTextCtrl* m_temperature_input;
+    TextInput* m_time_box;
     wxTextCtrl* m_time_input;
     Label* m_normal_description;
     Button* m_start_button{nullptr};
@@ -151,7 +155,7 @@ private:
     Label* m_guide_title_label{nullptr};
     Label* m_guide_description_label{nullptr};
 
-    wxCheckBox* m_rotate_spool_toggle{nullptr};
+    LabeledCheckBox* m_rotate_spool_toggle{nullptr};
 
     wxPanel* m_progress_page;
     ProgressBar* m_progress_gauge;
@@ -221,8 +225,6 @@ private:
     wxBoxSizer* create_normal_state_panel(wxPanel* parent);
     wxBoxSizer* create_cannot_dry_panel(wxPanel* parent);
     wxBoxSizer* create_drying_error_panel(wxPanel* parent);
-    Button* create_button(wxPanel* parent, const wxString& title,
-        const wxColour& background_color, const wxColour& border_color, const wxColour& text_color);
 
     wxBoxSizer* create_progress_page_sizer(wxPanel* parent);
     void OnProgressTimer(wxTimerEvent& event);

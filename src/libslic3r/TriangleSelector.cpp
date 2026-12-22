@@ -1,6 +1,7 @@
 #include "TriangleSelector.hpp"
 #include "Geometry.hpp"
 #include "AABBTreeIndirect.hpp"
+#include "KDTreeIndirect.hpp"
 #include "Point.hpp"
 #include "libslic3r.h"
 #include "Utils.hpp"
@@ -14,6 +15,7 @@
 #include <boost/log/trivial.hpp>
 #include <cmath>
 #include <cassert>
+#include <cfloat>
 #include <cstddef>
 #include <cstring>
 #include <cstdint>
@@ -310,14 +312,16 @@ void TriangleSelector::select_patch(int facet_start, std::unique_ptr<Cursor> &&c
     // It is necessary to compare the internal radius in m_cursor! radius is in
     // world coords and does not change after scaling.
     if (m_old_cursor_radius_sqr != m_cursor->radius_sqr) {
+        // The caps are in millimetres, but edges are measured in mesh units, which are smaller than a millimetre on a scaled-down mesh.
+        const float cap_scale = m_cursor->uniform_scaling ? std::max(1.f / m_cursor->trafo.linear().col(0).norm(), 1.f) : 1.f;
         // BBS: improve details for large cursor radius
         TriangleSelector::HeightRange* hr_cursor = dynamic_cast<TriangleSelector::HeightRange*>(m_cursor.get());
         if (hr_cursor == nullptr) {
-            set_edge_limit(std::min(std::sqrt(m_cursor->radius_sqr) / 5.f, 0.05f));
+            set_edge_limit(std::min(std::sqrt(m_cursor->radius_sqr) / 5.f, 0.05f * cap_scale));
             m_old_cursor_radius_sqr = m_cursor->radius_sqr;
         }
         else {
-            set_edge_limit(0.1);
+            set_edge_limit(0.1f * cap_scale);
             m_old_cursor_radius_sqr = 0.1;
         }
     }
@@ -541,6 +545,224 @@ void TriangleSelector::append_touching_edges(int itriangle, int vertexi, int ver
 
     if (touching.second != -1)
         process_subtriangle(touching.second, Partition::Second);
+}
+
+// ORCA
+TriangleSelector::PlaneRange::PlaneRange(const Vec3f &normal_, float offset_, float distance_world, const Transform3d &trafo_, const ClippingPlane &clipping_plane_)
+    : Cursor(Vec3f::Zero(), EdgeLimit, trafo_, clipping_plane_), normal(normal_), offset(offset_)
+{
+    // The distance is in world mm and the mesh may be scaled
+    const Matrix3f normal_matrix = static_cast<Matrix3f>(trafo_.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
+    mesh_per_mm = (normal_matrix * normal).norm();
+    distance    = (distance_world + MinDistance) * mesh_per_mm;
+}
+
+bool TriangleSelector::PlaneRange::contains(const Triangle &tr, const std::vector<Vertex> &vertices) const
+{
+    for (int vert_idx : tr.verts_idxs)
+        if (std::abs(normal.dot(vertices[vert_idx].v) - offset) > distance)
+            return false;
+    return true;
+}
+
+std::vector<int> TriangleSelector::coplanar_facets(int facet_start, const PlaneRange &range, bool connected, const Transform3d &trafo_no_translate,
+                                                   float highlight_by_angle_deg, const Vec3f &up_direction, size_t &enclosed_begin) const
+{
+    enclosed_begin = 0;
+    // Overhang-only painting, same test as seed_fill_select_triangles()
+    const Matrix3f normal_matrix   = static_cast<Matrix3f>(trafo_no_translate.matrix().block(0, 0, 3, 3).inverse().transpose().cast<float>());
+    const float    highlight_limit = -cos(Geometry::deg2rad(highlight_by_angle_deg));
+    auto is_overhang = [&](const Vec3f &normal) {
+        return highlight_by_angle_deg == 0.f || (normal_matrix * normal).normalized().dot(up_direction) < highlight_limit;
+    };
+    if (!is_overhang(range.normal))
+        return {};
+
+    // What a face within the range is to the fill: parallel to the plane, or at another angle, which only the connected fill takes
+    enum class Kind : char { None, Parallel, Other };
+    auto kind = [&](int facet_idx) {
+        if (!range.contains(m_triangles[facet_idx], m_vertices))
+            return Kind::None;
+        // Parallel faces share the start face's normal, so its overhang test covers them
+        const Vec3f &face_normal = m_face_normals[facet_idx];
+        if (face_normal.dot(range.normal) >= 1.f - float(EPSILON)) // ~0.8 deg
+            return Kind::Parallel;
+        return connected && is_overhang(face_normal) ? Kind::Other : Kind::None;
+    };
+
+    std::vector<int> facets;
+    if (!connected) {
+        for (int i = 0; i < m_orig_size_indices; ++i)
+            if (kind(i) == Kind::Parallel)
+                facets.emplace_back(i);
+        enclosed_begin = facets.size();
+        return facets;
+    }
+
+    // Connected: spread from the start face over neighboring faces. Touching faces of the same kind form a group.
+    std::vector<int>  group(m_orig_size_indices, -1);
+    std::vector<Kind> group_kind;
+    std::vector<int>  reached;
+    std::vector<int>  seeds = { facet_start };
+    while (!seeds.empty()) {
+        const int seed = seeds.back();
+        seeds.pop_back();
+        const Kind seed_kind = group[seed] == -1 ? kind(seed) : Kind::None;
+        if (seed_kind == Kind::None)
+            continue;
+        group[seed] = int(group_kind.size());
+        group_kind.emplace_back(seed_kind);
+        reached.emplace_back(seed);
+        for (size_t i = reached.size() - 1; i < reached.size(); ++i)
+            for (int neighbor : m_neighbors[reached[i]])
+                if (neighbor >= 0 && group[neighbor] == -1) {
+                    if (kind(neighbor) == seed_kind) {
+                        group[neighbor] = group[seed];
+                        reached.emplace_back(neighbor);
+                    } else
+                        seeds.emplace_back(neighbor);
+                }
+    }
+
+    // A group at another angle is taken only if it lies between two parallel groups; one that touches a single group leads nowhere.
+    std::vector<int>  touched_group(group_kind.size(), -1);
+    std::vector<bool> between(group_kind.size(), false);
+    for (int facet : reached)
+        if (const int id = group[facet]; group_kind[id] == Kind::Other)
+            for (int neighbor : m_neighbors[facet])
+                if (neighbor >= 0 && group[neighbor] != -1 && group_kind[group[neighbor]] == Kind::Parallel) {
+                    if (touched_group[id] == -1)
+                        touched_group[id] = group[neighbor];
+                    else if (touched_group[id] != group[neighbor])
+                        between[id] = true;
+                }
+    std::vector<bool> taken(m_orig_size_indices, false);
+    for (int facet : reached)
+        if (group_kind[group[facet]] == Kind::Parallel || between[group[facet]]) {
+            taken[facet] = true;
+            facets.emplace_back(facet);
+        }
+    enclosed_begin = facets.size();
+
+    // Parallel faces the taken faces enclose are taken too, such as the inside of a debossed "0", which the groove around it keeps apart.
+    // The faces that touch the taken ones form patches. The patch outside of them is the one whose border with them spans the most,
+    // every other patch is enclosed. On a mesh with open edges a patch can also be open to the outside along those.
+    using Extent = std::pair<Vec3f, Vec3f>; // min and max
+    const Extent        no_extent = { Vec3f::Constant(FLT_MAX), Vec3f::Constant(-FLT_MAX) };
+    std::vector<int>    patch(m_orig_size_indices, -1);
+    std::vector<Extent> border = { no_extent }; // of each patch with the taken faces; border[0] is their open border
+    std::vector<bool>   open   = { true };
+    std::vector<bool>   open_vertex(m_orig_size_vertices, false);
+    auto edge_vertices = [this](int facet, int edge) {
+        return std::array<int, 2>{ m_triangles[facet].verts_idxs[edge], m_triangles[facet].verts_idxs[next_idx_modulo(edge, 3)] };
+    };
+    for (const int facet : facets)
+        for (int edge = 0; edge < 3; ++edge)
+            if (m_neighbors[facet][edge] < 0)
+                for (int vert_idx : edge_vertices(facet, edge))
+                    open_vertex[vert_idx] = true;
+    for (const int facet : facets)
+        for (int edge = 0; edge < 3; ++edge) {
+            const int neighbor = m_neighbors[facet][edge];
+            if (neighbor >= 0 && taken[neighbor])
+                continue;
+            if (neighbor >= 0 && patch[neighbor] == -1) {
+                patch[neighbor] = int(border.size());
+                std::vector<int> queue = { neighbor };
+                while (!queue.empty()) {
+                    const int current = queue.back();
+                    queue.pop_back();
+                    for (int next : m_neighbors[current])
+                        if (next >= 0 && !taken[next] && patch[next] == -1) {
+                            patch[next] = int(border.size());
+                            queue.emplace_back(next);
+                        }
+                }
+                border.emplace_back(no_extent);
+                open.emplace_back(false);
+            }
+            const int id = neighbor >= 0 ? patch[neighbor] : 0;
+            for (int vert_idx : edge_vertices(facet, edge)) {
+                border[id].first  = border[id].first.cwiseMin(m_vertices[vert_idx].v);
+                border[id].second = border[id].second.cwiseMax(m_vertices[vert_idx].v);
+                if (open_vertex[vert_idx])
+                    open[id] = true;
+            }
+        }
+    auto span = [&border](int i) { return (border[i].second - border[i].first).cwiseMax(0.f).squaredNorm(); };
+    int outside = 0;
+    for (int i = 1; i < int(border.size()); ++i)
+        if (span(i) > span(outside))
+            outside = i;
+    for (int i = 0; i < m_orig_size_indices; ++i)
+        if (patch[i] > 0 && patch[i] != outside && !open[patch[i]] && kind(i) == Kind::Parallel)
+            facets.emplace_back(i);
+    return facets;
+}
+
+void TriangleSelector::coplanar_seed_fill(const PlaneRange &range, std::vector<int> facets, size_t enclosed_begin)
+{
+    this->seed_fill_unselect_all_triangles();
+    m_coplanar_seed_normal = range.normal;
+    m_coplanar_seed_offset = range.offset;
+    m_coplanar_enclosed.assign(facets.begin() + enclosed_begin, facets.end());
+
+    while (!facets.empty()) {
+        Triangle &tr = m_triangles[facets.back()];
+        facets.pop_back();
+        if (tr.is_split())
+            facets.insert(facets.end(), tr.children.begin(), tr.children.begin() + tr.number_of_split_sides() + 1);
+        else
+            tr.select_by_seed_fill();
+    }
+}
+
+void TriangleSelector::coplanar_select_triangles(const Vec3f &hit, int facet_start, const Transform3d &trafo_no_translate, float plane_distance_tolerance,
+                                                 bool connected, float highlight_by_angle_deg, const Vec3f &up_direction, bool force_reselection)
+{
+    assert(facet_start < m_orig_size_indices);
+
+    const int start_facet_idx = select_unsplit_triangle(hit, facet_start);
+    if (start_facet_idx < 0) {
+        this->seed_fill_unselect_all_triangles();
+        return;
+    }
+
+    const Vec3f     &plane_normal = m_face_normals[facet_start];
+    const PlaneRange range(plane_normal, plane_normal.dot(m_vertices[m_triangles[facet_start].verts_idxs[0]].v), plane_distance_tolerance, trafo_no_translate, ClippingPlane());
+
+    // Keep the selection only while the cursor stays on the plane it started from and on a face connected to where it started:
+    // a selected facet of another plane, or one selected for being enclosed, gives a different selection.
+    if (m_triangles[start_facet_idx].is_selected_by_seed_fill() && !force_reselection &&
+        plane_normal.dot(m_coplanar_seed_normal) >= 1.f - float(EPSILON) && std::abs(range.offset - m_coplanar_seed_offset) <= PlaneRange::MinDistance * range.mesh_per_mm &&
+        std::find(m_coplanar_enclosed.begin(), m_coplanar_enclosed.end(), facet_start) == m_coplanar_enclosed.end())
+        return;
+
+    size_t           enclosed_begin;
+    std::vector<int> facets = coplanar_facets(facet_start, range, connected, trafo_no_translate, highlight_by_angle_deg, up_direction, enclosed_begin);
+    coplanar_seed_fill(range, std::move(facets), enclosed_begin);
+}
+
+void TriangleSelector::coplanar_paint_triangles(int facet_start, const Transform3d &trafo_no_translate, const ClippingPlane &clp, float plane_distance_tolerance,
+                                                bool connected, float highlight_by_angle_deg, const Vec3f &up_direction, EnforcerBlockerType new_state)
+{
+    assert(facet_start < m_orig_size_indices);
+
+    const Vec3f &plane_normal = m_face_normals[facet_start];
+    auto         cursor       = std::make_unique<PlaneRange>(plane_normal, plane_normal.dot(m_vertices[m_triangles[facet_start].verts_idxs[0]].v),
+                                                             plane_distance_tolerance, trafo_no_translate, clp);
+    const PlaneRange &range   = *cursor;
+    size_t            enclosed_begin;
+    std::vector<int>  facets  = coplanar_facets(facet_start, range, connected, trafo_no_translate, highlight_by_angle_deg, up_direction, enclosed_begin);
+
+    // select_triangle() paints what is inside m_cursor and splits the faces the clipping plane cuts, as the brushes do
+    set_edge_limit(range.radius);
+    m_old_cursor_radius_sqr = 0.f; // select_patch() sets its own edge limit again
+    m_cursor = std::move(cursor);
+    for (int facet : facets)
+        select_triangle(facet, new_state, true, false);
+
+    coplanar_seed_fill(range, std::move(facets), enclosed_begin);
 }
 
 // BBS: add seed_fill_angle parameter
@@ -2375,13 +2597,17 @@ public:
                             float radius_world,
                             const Transform3d& trafo_,
                             const TriangleSelector::ClippingPlane& clipping_plane_,
-                            const std::array<const Vec3f, 3>& vertices)
+                            const std::array<const Vec3f, 3>& vertices,
+                            const std::vector<bool>& locked_facets)
         : TriangleSelector::SinglePointCursor(center_, source_, radius_world, trafo_, clipping_plane_)
         , barycentric_(vertices[0], vertices[1], vertices[2])
+        , locked_facets_(locked_facets)
     {}
     ~TriangleCursor() override = default;
 
-    static std::unique_ptr<Cursor> build_cursor(const TriangleSelector& source_selector, const TriangleSelector::Triangle& tri)
+    // Painting does not spread into `locked_facets`, which have their final paint already.
+    static std::unique_ptr<Cursor> build_cursor(const TriangleSelector& source_selector, const TriangleSelector::Triangle& tri,
+                                                const Vec3f& norm, const std::vector<bool>& locked_facets)
     {
         const Vec3f& pv0 = source_selector.m_vertices[tri.verts_idxs[0]].v;
         const Vec3f& pv1 = source_selector.m_vertices[tri.verts_idxs[1]].v;
@@ -2390,15 +2616,12 @@ public:
         // Calculate the centroid of the triangle
         const Vec3f center = (pv0 + pv1 + pv2) / 3.f;
 
-        // Calculate the norm of the plane
-        const Vec3f& norm = source_selector.m_face_normals[tri.source_triangle];
-
         // Calculate the min distance from the centroid to every edges
         const float radius = std::max(std::min(std::min(point_to_line_dist(center, pv0, pv1), point_to_line_dist(center, pv0, pv2)),
                                       point_to_line_dist(center, pv1, pv2)), 0.1f);
 
         return std::make_unique<TriangleCursor>(center, center + norm, radius, Transform3d::Identity(), TriangleSelector::ClippingPlane(),
-                                                std::array<const Vec3f, 3>{pv0, pv1, pv2});
+                                                std::array<const Vec3f, 3>{pv0, pv1, pv2}, locked_facets);
     }
 
     bool is_mesh_point_inside(const Vec3f& point) const override
@@ -2470,7 +2693,7 @@ public:
     {
         const Vec3f& n = face_normals[facet_idx];
 
-        return check_normal(n, this->dir);
+        return !locked_facets_[facet_idx] && check_normal(n, this->dir);
     }
 
     static bool check_normal(const Vec3f& facet_norm, const Vec3f& camera_dir)
@@ -2483,6 +2706,7 @@ public:
 
 private:
     const Barycentric barycentric_;
+    const std::vector<bool>& locked_facets_;
     static const double facet_angle_limit;
 
     static float point_to_line_dist(const Vec3f& p, const Vec3f& a, const Vec3f& b)
@@ -2493,6 +2717,84 @@ private:
 };
 const double TriangleCursor::facet_angle_limit = cos(Geometry::deg2rad(5.0));
 
+// For each target face that is a source face, possibly with its vertices rotated, returns the source face
+// and the rotation: vertex i of the target face is vertex (i + rotation) % 3 of the source face.
+// Returns {-1, 0} for every other target face. Vertices closer than a fraction of a micron are the same.
+static std::vector<std::pair<int, int>> match_unchanged_faces(const indexed_triangle_set& source_its, const indexed_triangle_set& target_its)
+{
+    constexpr float max_dist_sqr = 1e-4f * 1e-4f;
+
+    auto coord_fn = [&source_its](size_t idx, size_t dim) { return source_its.vertices[idx][dim]; };
+    const KDTreeIndirect<3, float, decltype(coord_fn)> source_tree{coord_fn, source_its.vertices.size()};
+    std::vector<int> source_vertex(target_its.vertices.size(), -1);
+    tbb::parallel_for(size_t(0), target_its.vertices.size(), [&](size_t i) {
+        const size_t closest = find_closest_point(source_tree, target_its.vertices[i]);
+        if (closest != source_tree.npos && (source_its.vertices[closest] - target_its.vertices[i]).squaredNorm() <= max_dist_sqr)
+            source_vertex[i] = int(closest);
+    });
+
+    const VertexFaceIndex source_vertex_faces(source_its);
+    std::vector<std::pair<int, int>> out(target_its.indices.size(), {-1, 0});
+    tbb::parallel_for(size_t(0), target_its.indices.size(), [&](size_t i) {
+        const stl_triangle_vertex_indices& face = target_its.indices[i];
+        const int a = source_vertex[face(0)], b = source_vertex[face(1)], c = source_vertex[face(2)];
+        if (a < 0 || b < 0 || c < 0)
+            return;
+        for (const size_t source_face : source_vertex_faces[a]) {
+            const stl_triangle_vertex_indices& sf = source_its.indices[source_face];
+            for (int rotation = 0; rotation < 3; ++rotation)
+                if (sf(rotation) == a && sf((rotation + 1) % 3) == b && sf((rotation + 2) % 3) == c) {
+                    out[i] = {int(source_face), rotation};
+                    return;
+                }
+        }
+    });
+    return out;
+}
+
+// Copies the serialized paint tree of a triangle starting at bit `ibit` of `src` to `dst`, rewritten for the same
+// triangle with its vertices rotated: vertex i of the new triangle is vertex (i + rotation) % 3 of the old one.
+// Advances `ibit` past the tree. With `dst` null the tree is skipped.
+static void copy_rotated_paint_tree(const std::vector<bool>& src, size_t& ibit, std::vector<bool>* dst, int rotation)
+{
+    auto read  = [&src, &ibit](int bits) { int v = 0; for (int i = 0; i < bits; ++i) v |= int(src[ibit++]) << i; return v; };
+    auto write = [dst](int v, int bits) { if (dst) for (int i = 0; i < bits; ++i) dst->push_back((v >> i) & 1); };
+
+    const int split_sides = read(2);
+    const int side_or_state = read(2);
+    write(split_sides, 2);
+    if (split_sides == 0) {
+        // Leaf. State 3 and above follows in one nibble, or in two when the first one is 0b1111.
+        write(side_or_state, 2);
+        if (side_or_state == 3) {
+            const int nibble = read(4);
+            write(nibble, 4);
+            if (nibble == 0b1111)
+                write(read(4), 4);
+        }
+    } else if (split_sides < 3) {
+        // The children start at the special side, so moving the special side keeps them as they are.
+        write((side_or_state - rotation + 3) % 3, 2);
+        for (int child = 0; child <= split_sides; ++child)
+            copy_rotated_paint_tree(src, ibit, dst, 0);
+    } else {
+        // Three corner children and the middle one, see perform_split(). Rotating the parent reorders the corner
+        // children and rotates their vertices too. The children are stored in reverse order.
+        static constexpr int source_child[3][4]   = {{0, 1, 2, 3}, {1, 2, 0, 3}, {2, 0, 1, 3}};
+        static constexpr int child_rotation[3][4] = {{0, 0, 0, 0}, {1, 0, 2, 1}, {1, 2, 0, 2}};
+        write(side_or_state, 2);
+        std::array<size_t, 4> child_start;
+        for (int child = 3; child >= 0; --child) {
+            child_start[child] = ibit;
+            copy_rotated_paint_tree(src, ibit, nullptr, 0);
+        }
+        if (dst)
+            for (int child = 3; child >= 0; --child) {
+                size_t child_bit = child_start[source_child[rotation][child]];
+                copy_rotated_paint_tree(src, child_bit, dst, child_rotation[rotation][child]);
+            }
+    }
+}
 
 // Remap painting data from source mesh to target mesh using spatial mapping.
 TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
@@ -2500,7 +2802,8 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     const TriangleSplittingData& source_painting,
     const indexed_triangle_set& target_its,
     const Transform3d& target_transform,
-    const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting)
+    const std::optional<std::reference_wrapper<const TriangleSplittingData>>& existing_painting,
+    bool source_inside_out)
 {
     TriangleSelector::TriangleSplittingData result;
     if (source_painting.bitstream.empty())
@@ -2510,6 +2813,7 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     TriangleMesh source_mesh(source_its);
     TriangleSelector source_selector(source_mesh);
     source_selector.deserialize(source_painting, false);
+    const float source_facing = source_inside_out ? -1.f : 1.f;
 
     // 2. Extract painted geometry
     std::vector<std::reference_wrapper<const Triangle>> painted_triangles;
@@ -2568,14 +2872,53 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
         return false;
     };
 
-    // 4. For each painted face, we find the nearest target face, and apply the TriangleCursor to paint it
     TriangleSelector target_selector(target_mesh);
+    std::vector<bool> has_existing_paint(target_mesh.its.indices.size(), false);
     if (existing_painting) {
         // Restore existing painting first, if given
         target_selector.deserialize(existing_painting->get(), false);
+        // deserialize() drops the whole stream if any index is out of range, so treat it as no paint then.
+        const auto& existing = existing_painting->get().triangles_to_split;
+        if (std::all_of(existing.begin(), existing.end(), [&](const TriangleBitStreamMapping& m) {
+                return m.triangle_idx >= 0 && size_t(m.triangle_idx) < has_existing_paint.size();
+            }))
+            for (const TriangleBitStreamMapping& m : existing)
+                has_existing_paint[m.triangle_idx] = true;
     }
+
+    // 4. Most faces are left unchanged by a repair, a split or a cut. Copy their paint tree as it is, which is
+    // exact and much faster than painting them again below. Faces with existing paint are painted over below instead.
+    const TriangleSplittingData source_data = source_selector.serialize();
+    std::vector<int> source_tree_start(source_its.indices.size(), -1);
+    for (const TriangleBitStreamMapping& m : source_data.triangles_to_split)
+        source_tree_start[m.triangle_idx] = m.bitstream_start_idx;
+
+    // A face of an inside out source with the same winding faces the other way, so it is not the same face.
+    std::vector<std::pair<int, int>> unchanged_faces;
+    if (!source_inside_out)
+        unchanged_faces = match_unchanged_faces(source_its, target_mesh.its);
+    std::vector<bool> source_copied(source_its.indices.size(), false);
+    std::vector<bool> target_copied(target_mesh.its.indices.size(), false);
+    TriangleSplittingData copied;
+    for (size_t face_idx = 0; face_idx < unchanged_faces.size(); ++face_idx) {
+        const auto [source_face, rotation] = unchanged_faces[face_idx];
+        if (source_face < 0 || has_existing_paint[face_idx])
+            continue;
+        source_copied[source_face] = true;
+        target_copied[face_idx]    = true;
+        if (source_tree_start[source_face] >= 0) {
+            size_t ibit = size_t(source_tree_start[source_face]);
+            copied.triangles_to_split.emplace_back(int(face_idx), int(copied.bitstream.size()));
+            copy_rotated_paint_tree(source_data.bitstream, ibit, &copied.bitstream, rotation);
+        }
+    }
+    target_selector.deserialize(copied, false);
+
+    // 5. For each other painted face, we find the overlapping target faces, and apply the TriangleCursor to paint them
     for (auto tri_ref : painted_triangles) {
         const Triangle& tri = tri_ref.get();
+        if (source_copied[tri.source_triangle])
+            continue;
         const Vec3f& pv0    = source_selector.m_vertices[tri.verts_idxs[0]].v;
         const Vec3f& pv1    = source_selector.m_vertices[tri.verts_idxs[1]].v;
         const Vec3f& pv2    = source_selector.m_vertices[tri.verts_idxs[2]].v;
@@ -2591,10 +2934,10 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
 
         AABBTreeIndirect::traverse(target_tree, AABBTreeIndirect::intersecting(pt_bbox), [&](const AABBTreeIndirect::Tree3f::Node& node) -> bool {
             size_t face_idx = node.idx;
-            if (face_idx >= target_mesh.its.indices.size())
+            if (face_idx >= target_mesh.its.indices.size() || target_copied[face_idx])
                 return true;
 
-            const Vec3f& norm_a = source_selector.m_face_normals[tri.source_triangle];
+            const Vec3f  norm_a = source_facing * source_selector.m_face_normals[tri.source_triangle];
             const Vec3f& norm_b = target_selector.m_face_normals[face_idx];
 
             const Vec3i32& face = target_mesh.its.indices[face_idx];
@@ -2604,7 +2947,7 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
 
             if (TriangleCursor::check_normal(norm_b, -norm_a) && check_overlap(pv0, pv1, pv2, ta, tb, tc)) {
                 // Paint this face
-                target_selector.select_patch(face_idx, TriangleCursor::build_cursor(source_selector, tri), tri.get_state(),
+                target_selector.select_patch(face_idx, TriangleCursor::build_cursor(source_selector, tri, norm_a, target_copied), tri.get_state(),
                                              Transform3d::Identity(), true, 0.f, Vec3f::UnitZ(), true);
             }
             return true; // continue traversal
@@ -2612,6 +2955,14 @@ TriangleSelector::TriangleSplittingData TriangleSelector::remap_painting(
     }
 
     return target_selector.serialize();
+}
+
+void TriangleSelector::SavedPainting::transform(const Transform3d &trafo)
+{
+    // Flipping the facets of a mirrored mesh would swap the vertices the paint is split against.
+    mesh.transform(trafo);
+    if (trafo.matrix().block<3, 3>(0, 0).determinant() < 0.)
+        inside_out = !inside_out;
 }
 
 } // namespace Slic3r

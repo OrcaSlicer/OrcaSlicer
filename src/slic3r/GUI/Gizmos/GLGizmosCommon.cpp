@@ -122,8 +122,10 @@ void SelectionInfo::on_update()
 
     // BBS still keep object pointer when selection is volume
     // if (selection.is_single_full_instance()) {
-    if (!selection.is_empty()) {
-        m_model_object = selection.get_model()->objects[selection.get_object_idx()];
+    // A selection of several objects has no object index
+    const int object_idx = selection.get_object_idx();
+    if (!selection.is_empty() && object_idx >= 0 && object_idx < int(selection.get_model()->objects.size())) {
+        m_model_object = selection.get_model()->objects[object_idx];
         m_z_shift = selection.get_first_volume()->get_sla_shift_z();
     }
 }
@@ -291,8 +293,10 @@ void ObjectClipper::on_update()
         }
         m_old_meshes = std::move(meshes);
 
-        m_active_inst_bb_radius =
-            mo->instance_bounding_box(get_pool()->selection_info()->get_active_instance()).radius();
+        // ORCA No instance is the active one while several instances of the object are selected,
+        // as they are when the selection changes with the gizmo open, before it is closed for that.
+        if (const int active_inst = get_pool()->selection_info()->get_active_instance(); active_inst >= 0)
+            m_active_inst_bb_radius = mo->instance_bounding_box(active_inst).radius();
     }
 }
 

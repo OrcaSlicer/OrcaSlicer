@@ -3,8 +3,10 @@
 
   snapshot OUT.json       write every selectable preset's config as the loader stores it
   compare BEFORE.json     report every value that differs from the snapshot; exit 1 if any
-  candidates --vendor V   restated values; per base, the settings its presets all share and the
+  candidates --vendor V   values that change nothing (restated, built-in defaults, keys OrcaSlicer
+                          does not define); per base, the settings its presets all share and the
                           defaults with exceptions that would pay
+  diff A B                every value two presets load differently ("<Vendor>/<type>/<name>")
 
 Every subcommand takes --profiles DIR (default resources/profiles).
 
@@ -12,15 +14,18 @@ Configs are composed the loader's way: the parent's stored config, then each inc
 the width its file wrote, then the preset's own keys, and every variant key resized to the
 preset's own variant list (one variant without one), padded with its first value or cut.
 A base is stored after that resize, so a variant array wider than a base's list reaches its
-children cut. Not modelled: the built-in defaults. A key no file in a preset's chain writes
-loads its default, so compare reports a key written on one side only separately: it is no
-change when the written value is the option's default in PrintConfig.cpp. Nor is it modelled
+children cut. Composition does not model the built-in defaults. A key no file in a preset's
+chain writes loads its default, so compare reports a key written on one side only separately:
+it is no change when the written value is the option's default in PrintConfig.cpp, which
+candidates and diff read for options with a one-value default. Nor is it modelled
 that an include template does not pass on a key equal to the default. Reads
 scripts/orca_profile_tool.py.
 """
 import argparse
+import functools
 import json
 import os
+import re
 import sys
 from collections import Counter, defaultdict
 
@@ -40,6 +45,43 @@ MOVED_BY_DESIGN = {"inherits", "include"} | REPLACED
 # Keys that stay in their own file: metadata, identity, and each preset's compatibility.
 NEVER_SHARED = PER_FILE | REPLACED | {"filament_id", "compatible_printers", "compatible_prints",
                                      "printer_variant", "printer_model"}
+
+
+@functools.lru_cache(maxsize=None)
+def options():
+    """(every key PrintConfig.cpp defines or handle_legacy reads, {key: its one-value default})."""
+    with open(tool.PRINT_CONFIG_CPP, encoding="utf-8") as f:
+        source = f.read()
+    names, defaults = set(), {}
+    for body in re.split(r"\bdef\s*=\s*this->add(?:_nullable)?\(", source)[1:]:
+        match = re.match(r'"(\w+)"', body)
+        if not match:
+            continue
+        names.add(match.group(1))
+        value = re.search(r'set_default_value\(\s*new\s+ConfigOption\w+\s*[{(]\s*("?)([^",{}()]*)\1\s*[})]\s*\)',
+                          body.split("this->add")[0])
+        if value:
+            defaults[match.group(1)] = {"false": "0", "true": "1"}.get(value.group(2).strip(), value.group(2).strip())
+    # Keys added in loops: literal lists, the machine limits per axis, the filament overrides.
+    for keys in re.findall(r"for\s*\([^:;]*:\s*\{([^}]*)\}\s*\)", source):
+        names.update(re.findall(r'"(\w+)"', keys))
+    for prefix in re.findall(r'add\(\s*"(\w+)"\s*\+\s*axis\.name', source):
+        names.update(prefix + axis for axis in "xyze")
+    for block in (r"filament_extruder_override_keys\s*=\s*\{(.*?)\};", r"void PrintConfigDef::handle_legacy\((.*?)\n\}"):
+        names.update(re.findall(r'"(\w+)"', re.search(block, source, re.S).group(1)))
+    return frozenset(names), defaults
+
+
+def is_default(key, value):
+    default = options()[1].get(key)
+    if default is None:
+        return False
+    def same(v):
+        try:
+            return float(str(v).rstrip("%")) == float(default.rstrip("%"))
+        except ValueError:
+            return str(v) == default
+    return all(same(v) for v in tool._as_list(value))
 
 
 class Tree:
@@ -132,22 +174,38 @@ def compare(before, after):
     return changed + len(one_sided)
 
 
-def candidates(tree, vendor, ptypes, group_by):
+def candidates(tree, vendor, ptypes, group_by, match):
+    known = options()[0]
     for ptype in ptypes:
-        entries = {name: data for _v, _t, name, _rel, data in tree.presets([vendor], (ptype,))}
+        entries = {name: data for _v, _t, name, _rel, data in tree.presets([vendor], (ptype,))
+                   if not match or match in name}
         selectable = [n for n, d in entries.items() if d.get("instantiation") == "true"]
         stored = {n: tree.stored(vendor, ptype, n) for n in entries}
         list_key = tree.scheme[ptype][0]
 
-        # Restated: a key a file writes that it would inherit unchanged without writing it.
-        restated = {}
+        # Values that change nothing: a key the file would inherit unchanged without writing it, a
+        # built-in default nothing above it overrides, and a key the loader drops.
+        noop = {}
         for name, data in entries.items():
-            restated[name] = sorted(
-                k for k in data if k not in NEVER_SHARED and k != list_key
-                and (data.get("inherits") or data.get("include"))
-                and tree.resize(ptype, tree.composed(vendor, ptype, name, drop=k)).get(k) == stored[name][k])
-            if restated[name]:
-                print(f"{vendor}/{ptype} {name}: restates what it inherits: {', '.join(restated[name])}")
+            restated, default_keys, unknown = [], [], []
+            for k in sorted(set(data) - NEVER_SHARED - tool.OBSOLETE_KEYS):
+                if k not in known:
+                    unknown.append(k)
+                    continue
+                if k == list_key:
+                    continue
+                without = tree.resize(ptype, tree.composed(vendor, ptype, name, drop=k))
+                if k in without:
+                    if without[k] == stored[name][k]:
+                        restated.append(k)
+                elif is_default(k, data[k]):
+                    default_keys.append(k)
+            noop[name] = set(restated) | set(default_keys)
+            for label, keys in (("restates what it inherits", restated),
+                                ("writes the built-in default", default_keys),
+                                ("not an OrcaSlicer option, dropped at load", unknown)):
+                if keys:
+                    print(f"{vendor}/{ptype} {name}: {label}: {', '.join(keys)}")
 
         # Groups: every preset with selectable presets below it, or the --group-by values.
         chain = {n: [] for n in selectable}
@@ -181,7 +239,7 @@ def candidates(tree, vendor, ptypes, group_by):
                 loaded = [json.dumps(stored[m].get(key)) for m in members]
                 counts = Counter(loaded).most_common(2)
                 if len(counts) == 1:
-                    writers = sum(key in entries[m] and key not in restated[m] for m in members)
+                    writers = sum(key in entries[m] and key not in noop[m] for m in members)
                     if writers >= 2:
                         shared.append(f"{key} ({writers} write it)")
                     continue
@@ -190,7 +248,7 @@ def candidates(tree, vendor, ptypes, group_by):
                     continue
                 # Balance 5: w presets drop their copy; a presets that take the key from the home
                 # (no file on their way to it writes it) and load another value must write theirs.
-                w = sum(key in entries[m] and v == top for m, v in zip(members, loaded))
+                w = sum(key in entries[m] and key not in noop[m] and v == top for m, v in zip(members, loaded))
                 a = sum(v != top and not any(key in entries[f] for f in below(m))
                         for m, v in zip(members, loaded))
                 if w - a > 1:
@@ -210,6 +268,28 @@ def candidates(tree, vendor, ptypes, group_by):
                         print(f"    {line}")
 
 
+def diff(tree, left_ref, right_ref):
+    """Print every value two presets load differently, a key either side lacks read as its default."""
+    configs = []
+    for ref in (left_ref, right_ref):
+        vendor, ptype, name = ref.split("/", 2)
+        if vendor not in tree.bundles or tree.lookup(vendor, ptype, name, vendor == tool.OFL)[1] is None:
+            sys.exit(f"no {ptype} preset {name!r} in {vendor}")
+        configs.append(tree.stored(vendor, ptype, name))
+    left, right = configs
+    known = options()[0]
+    differences = 0
+    for key in sorted((left.keys() | right.keys()) - NEVER_SHARED):
+        if key not in known or left.get(key) == right.get(key):
+            continue
+        if key not in left and is_default(key, right[key]) or key not in right and is_default(key, left[key]):
+            continue
+        shown = [json.dumps(c[key]) if key in c else "(built-in default)" for c in configs]
+        print(f"{key}: {shown[0]} | {shown[1]}")
+        differences += 1
+    print(f"{differences} difference(s)")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     profiles = argparse.ArgumentParser(add_help=False)
@@ -223,6 +303,10 @@ def main():
     cand.add_argument("--type", choices=TYPES, action="append")
     cand.add_argument("--group-by", help="group selectable presets by this key's value instead of by "
                       "base: printer_model, gcode_flavor, extruder_type, filament_id, layer_height, ...")
+    cand.add_argument("--match", help="only presets whose name contains this text, such as a product")
+    pair = sub.add_parser("diff", parents=[profiles])
+    pair.add_argument("left", help='"<Vendor>/<type>/<name>", such as "BBL/filament/Generic PLA @BBL X1C"')
+    pair.add_argument("right")
     args = parser.parse_args()
     tree = Tree(args.profiles)
     if args.command == "snapshot":
@@ -233,8 +317,10 @@ def main():
     elif args.command == "compare":
         with open(args.before, encoding="utf-8") as f:
             sys.exit(1 if compare(json.load(f), snapshot(tree)) else 0)
+    elif args.command == "diff":
+        diff(tree, args.left, args.right)
     else:
-        candidates(tree, args.vendor, args.type or TYPES, args.group_by)
+        candidates(tree, args.vendor, args.type or TYPES, args.group_by, args.match)
 
 
 if __name__ == "__main__":

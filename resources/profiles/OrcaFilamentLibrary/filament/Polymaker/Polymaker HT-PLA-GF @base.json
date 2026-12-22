@@ -20,12 +20,6 @@
 	"filament_vendor": [
 		"Polymaker"
 	],
-	"hot_plate_temp": [
-		"65"
-	],
-	"hot_plate_temp_initial_layer": [
-		"65"
-	],
 	"nozzle_temperature": [
 		"220"
 	],
@@ -41,10 +35,7 @@
 	"temperature_vitrification": [
 		"60"
 	],
-	"textured_plate_temp": [
-		"65"
-	],
-	"textured_plate_temp_initial_layer": [
-		"65"
+	"required_nozzle_HRC": [
+		"40"
 	]
 }

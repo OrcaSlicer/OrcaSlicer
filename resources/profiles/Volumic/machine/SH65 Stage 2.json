@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "SH65 Stage 2",
-	"model_id": "V650300S2",
+	"model_id": "volumic-sh65-stage-2",
 	"nozzle_diameter": "0.4",
 	"machine_tech": "FFF",
 	"family": "VOLUMIC",
