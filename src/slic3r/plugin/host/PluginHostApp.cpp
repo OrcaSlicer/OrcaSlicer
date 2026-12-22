@@ -1,9 +1,13 @@
 #include "PluginHostBindings.hpp"
+#include "PluginHostLayout.hpp"
 #include <pybind11/cast.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
+#include <pybind11/stl.h>
 
+#include <libslic3r/BoundingBox.hpp>
 #include <libslic3r/Model.hpp>
+#include <libslic3r/Point.hpp>
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/AppConfig.hpp>
 #include <libslic3r/Semver.hpp>
@@ -24,7 +28,9 @@
 #include <boost/filesystem/path.hpp>
 #include <boost/optional/optional.hpp>
 
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <wx/app.h>
 #include <wx/string.h>
@@ -90,6 +96,42 @@ void export_3mf_copy(GUI::Plater& plater, const std::string& path)
         throw py::error_already_set();
     if (!plater.export_3mf_copy(GUI::into_path(GUI::from_u8(path))))
         throw std::runtime_error("Failed to write " + path);
+}
+
+py::list plates_value()
+{
+    py::list out;
+    for (const layout::PlateInfo& plate : layout::live_plates()) {
+        py::dict entry;
+        entry["index"]        = plate.index;
+        entry["name"]         = plate.name;
+        entry["current"]      = plate.current;
+        entry["locked"]       = plate.locked;
+        entry["origin"]       = py::make_tuple(plate.origin.x(), plate.origin.y(), plate.origin.z());
+        entry["size"]         = py::make_tuple(plate.size.x(), plate.size.y());
+        const BoundingBoxf3& box = plate.bounding_box;
+        entry["bounding_box"] = py::make_tuple(py::make_tuple(box.min.x(), box.min.y(), box.min.z()),
+                                               py::make_tuple(box.max.x(), box.max.y(), box.max.z()));
+        py::list shape;
+        for (const Vec2d& point : plate.shape)
+            shape.append(py::make_tuple(point.x(), point.y()));
+        entry["shape"]          = std::move(shape);
+        entry["print_sequence"] = plate.print_sequence;
+        entry["wipe_tower"]     = plate.wipe_tower ? py::object(py::make_tuple(plate.wipe_tower->x(), plate.wipe_tower->y())) :
+                                                     py::object(py::none());
+        py::list instances;
+        for (const layout::PlateInstance& instance : plate.instances) {
+            py::dict item;
+            item["object_index"]   = instance.object_index;
+            item["instance_index"] = instance.instance_index;
+            item["object_id"]      = instance.object_id;
+            item["instance_id"]    = instance.instance_id;
+            instances.append(std::move(item));
+        }
+        entry["instances"] = std::move(instances);
+        out.append(std::move(entry));
+    }
+    return out;
 }
 
 py::object gl_info()
@@ -180,7 +222,27 @@ void host_bindings::register_app(py::module_& host)
              "file name and saved state are not changed, and the signed-in account is not written as the designer. "
              "The path must end in .3mf (ValueError otherwise), and writing it goes through the same permission check "
              "as open(path, \"w\"). Raises RuntimeError while the 3D view is not ready yet. UI thread only: from a "
-             "worker thread, where script_run scripts run, it raises RuntimeError.");
+             "worker thread, where script_run scripts run, it raises RuntimeError.")
+        .def("project_revision", [](GUI::Plater&) { return layout::live_project_revision(); },
+             "A counter that advances with every change to the project: an edit, an undo or redo, a setting, a new or "
+             "loaded project. Equal values mean an unchanged project. Any thread.")
+        .def("plates", [](GUI::Plater&) { return plates_value(); },
+             "A dict for each plate, in plate order: index, name, current, locked, origin (x, y, z), size (width, "
+             "depth), bounding_box ((min_x, min_y, min_z), (max_x, max_y, max_z)), shape (the printable bed outline "
+             "as (x, y) points), print_sequence (\"by layer\" or \"by object\"), wipe_tower ((x, y), or None when the "
+             "project has no position for it) and instances (a dict for each instance on the plate: object_index, "
+             "instance_index, object_id, instance_id). Positions are world mm: plates sit side by side in one world "
+             "space. Plain values, safe to keep or hand to another thread. An empty list in the G-code viewer. Any "
+             "thread.")
+        .def("begin_layout_edit",
+             [](GUI::Plater&, const std::string& label, std::optional<uint64_t> expected_revision) {
+                 return layout::begin_layout_edit(label, expected_revision);
+             },
+             py::arg("label") = "Plugin Layout Edit", py::arg("expected_revision") = py::none(),
+             "Start a LayoutTransaction: staged moves, printable flags and new instances that commit() applies to the "
+             "plates in place, as one undo step named label (empty: \"Plugin Layout Edit\"). commit() refuses once "
+             "the project has changed from expected_revision, by default project_revision() now. Any thread; raises "
+             "RuntimeError before the app's main window is up.");
 
     host.def("plater", &current_plater, py::return_value_policy::reference,
              "The app's Plater, which holds the live project. Raises RuntimeError before the app's main window is up.");
