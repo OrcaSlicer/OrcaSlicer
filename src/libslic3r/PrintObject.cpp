@@ -1615,6 +1615,12 @@ bool PrintObject::invalidate_state_by_config_options(
             steps.emplace_back(posSlice);
         } else if (opt_key == "enable_support") {
             steps.emplace_back(posSupportMaterial);
+            // Orca: with supports, Auto picks no waves for the bridges.
+            for (size_t region_id = 0; region_id < this->num_printing_regions(); ++ region_id) {
+                const PrintRegionConfig &config = this->printing_region(region_id).config();
+                if (config.bridge_pattern == ipAuto || config.cantilever_bridge_pattern == ipAuto)
+                    steps.emplace_back(posInfill);
+            }
             if (m_config.support_top_z_distance == 0.) {
             	// Enabling / disabling supports while soluble support interface is enabled.
             	// This changes the bridging logic (bridging enabled without supports, disabled with supports).
@@ -1742,8 +1748,10 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "bottom_surface_global_fill"
             || opt_key == "internal_solid_infill_pattern"
             || opt_key == "bridge_pattern"
+            || opt_key == "cantilever_bridge_pattern"
             || opt_key == "bridge_fill_order"
             || opt_key == "bridge_global_fill"
+            || opt_key == "thick_wave_bridges"
             || opt_key == "external_fill_link_max_length"
             || opt_key == "infill_anchor"
             || opt_key == "infill_anchor_max"
@@ -1872,6 +1880,7 @@ bool PrintObject::invalidate_state_by_config_options(
             || opt_key == "overhang_4_4_speed"
             || opt_key == "bridge_speed"
             || opt_key == "internal_bridge_speed"
+            || opt_key == "wave_bridge_speed"
             || opt_key == "support_interface_volumetric_flow"
             || opt_key == "bridge_volumetric_flow"
             || opt_key == "internal_bridge_volumetric_flow"

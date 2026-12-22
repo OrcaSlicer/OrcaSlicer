@@ -116,13 +116,13 @@ bool reads_lane_feeds(const PrintConfig &config, const ReportedCapabilities *rep
 MachineTopology describe_topology(const PrintConfig &config, const ConfigBase &full_config, const ReportedCapabilities *reported = nullptr);
 
 // Whether filament_map says which tool prints each filament, whoever filled it in: the slicer's grouping, the user
-// or the printer through its agent. It does on a printer family whose slicer groups the filaments onto its nozzles
-// (vendor_groups_filaments), on one tool with a nozzle rack, and on a printer that takes a filament_mapping when a
-// print starts.
-bool filament_map_assigns_tools(const MachineTopology &topology, bool vendor_groups_filaments, bool takes_filament_mapping);
+// or the printer through its agent. It does on a printer whose slicer groups the filaments onto its nozzles
+// (Machine::groups_filaments_onto_nozzles()), on one tool with a nozzle rack, and on a printer that takes a
+// filament_mapping when a print starts.
+bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
-bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool vendor_groups_filaments, bool takes_filament_mapping);
+bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
 // The diameter and flow type of a nozzle.
 struct NozzleKind
