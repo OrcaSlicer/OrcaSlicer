@@ -14,6 +14,8 @@
 #include <boost/filesystem/path.hpp>
 #include <boost/filesystem/operations.hpp>
 #include <boost/log/core.hpp>
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cstdlib>
@@ -55,19 +57,6 @@ inline std::vector<std::string> split_csv(const std::string &s)
     return out;
 }
 
-// Every printer vendor shipped in resources/profiles: a <name>.json with a <name>/ directory beside
-// it, which leaves out blacklist.json. The filament library has no printers to resolve; it loads as
-// the base of every other vendor.
-inline std::vector<std::string> all_vendors()
-{
-    const fs::path           profiles = repo_root() / "resources" / "profiles";
-    std::vector<std::string> vendors;
-    for (const std::string &name : vendor_names_in(profiles))
-        if (name != PresetBundle::ORCA_FILAMENT_LIBRARY && fs::is_directory(profiles / name))
-            vendors.push_back(name);
-    return vendors;
-}
-
 // The vendor set to resolve: ORCA_CORPUS_VENDORS (comma-separated) if set, else the fallback.
 inline std::vector<std::string> vendors_from_env(std::vector<std::string> fallback = default_vendors())
 {
@@ -83,8 +72,8 @@ struct Combo {
 };
 
 // Resolve the corpus: for each printer x {N, N+1} filaments, call fn(combo, cfg).
-// Returns { resolved, failed }. The presets load read-only, so nothing is written
-// under data_dir(), which is the source tree's resources/profiles.
+// Returns { resolved, failed }; a printer that cannot be selected counts as failed. The presets load
+// read-only, so nothing is written under data_dir(), which is the source tree's resources/profiles.
 inline std::pair<int, int> for_each_resolved_config(
     const std::vector<std::string> &vendors,
     const std::function<void(const Combo &, DynamicPrintConfig &)> &fn)
@@ -127,12 +116,29 @@ inline std::pair<int, int> for_each_resolved_config(
             continue;
         }
 
-        std::vector<std::string> printer_names = bundle.printers.system_preset_names();
+        // Selecting a printer that is not installed falls back to the built-in default, so install every printer
+        // and its default filaments.
+        for (const auto &[id, profile] : bundle.vendors)
+            for (const auto &model : profile.models)
+                for (const auto &variant : model.variants)
+                    app_config.set_variant(id, model.id, variant.name, true);
+        bundle.load_installed_printers(app_config);
+        bundle.load_installed_filaments(app_config);
+
+        // Each printer once by its own name, since a renamed_from alias selects the preset under another name.
+        std::vector<std::string> printer_names;
+        for (const Preset &preset : bundle.printers)
+            if (preset.is_system)
+                printer_names.push_back(preset.name);
         std::sort(printer_names.begin(), printer_names.end());
 
         for (const std::string &pname : printer_names) {
-            if (! bundle.printers.select_preset_by_name(pname, true))
+            bundle.printers.select_preset_by_name(pname, true);
+            if (bundle.printers.get_selected_preset_name() != pname) {
+                WARN("cannot select printer " << pname);
+                ++failed;
                 continue;
+            }
             // Read the nozzle count straight off the selected printer preset; no update_compatible needed here
             // (the inner {n, n+1} loop re-selects and recomputes compatibility for the actual resolution).
             const ConfigOption *opt = bundle.printers.get_edited_preset().config.option("nozzle_diameter");

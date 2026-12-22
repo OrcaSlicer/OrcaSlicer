@@ -397,4 +397,12 @@ void CadDocument::apply_thread(TopoDS_Shape& result, bool& have_body, const CadF
     }
 }
 
+
+// A hole repeats an earlier one at the same place: the same plane and centre (0.01 mm) on the same body, whatever its size.
+bool repeats_hole(const CadFeature& a, const CadFeature& b)
+{
+    return same_sketch_plane(a.plane, b.plane) && std::abs(a.hole_x - b.hole_x) < 0.01 && std::abs(a.hole_y - b.hole_y) < 0.01 &&
+           a.target_body == b.target_body;
+}
+
 } // namespace Slic3r

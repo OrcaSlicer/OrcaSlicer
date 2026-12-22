@@ -18,6 +18,7 @@
 #include "libslic3r/ProjectTask.hpp"
 #include <vector>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <catch2/catch_all.hpp>
 
@@ -30,6 +31,7 @@
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 #include "slic3r/GUI/DeviceCore/DevUtil.h"
+#include "slic3r/GUI/Widgets/AMSItem.hpp"
 
 using json = nlohmann::json;
 using namespace Slic3r;
@@ -85,6 +87,90 @@ TEST_CASE("An AMS unit is shown under the name its status gives it", "[DevFilaSy
     DevFilaSystemParser::ParseV1_0(unnamed, &obj, obj.GetFilaSystem().get(), false);
 
     CHECK(ams->GetDisplayName().ToStdString() == "AMS-1");
+}
+
+TEST_CASE("A filament level counts without an RFID tag only when the agent measured it", "[DevFilaSystem]")
+{
+    // A Bambu printer, or a plugin agent relaying its status, only knows the level of a spool whose
+    // RFID tag carries its weight. Another agent has to declare that it measured the spool.
+    const bool has_tag  = GENERATE(false, true);
+    const bool measured = GENERATE(false, true);
+    CAPTURE(has_tag, measured);
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    obj.printer_agent_id = "some_plugin_agent";
+
+    json status = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "1",
+            "tray_exist_bits": "1",
+            "ams": [ { "id": "0", "info": "0001", "tray": [
+                { "id": "0", "tray_color": "FA7C0CFF", "remain": 74 }
+            ] } ]
+        }
+    })");
+    json& slot = status["ams"]["ams"][0]["tray"][0];
+    slot["tag_uid"] = has_tag ? "5A2C1E8F00000000" : "0000000000000000";
+    if (measured)
+        slot["remain_measured"] = true;
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+
+    DevAmsTray* tray = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    REQUIRE(tray != nullptr);
+    CHECK(tray->is_remain_known() == (has_tag || measured));
+
+    tray->m_fila_type = "PLA"; // parsing a type needs the running app
+
+    GUI::AMSinfo info;
+    REQUIRE(info.parse_ams_info(&obj, obj.GetFilaSystem()->GetAmsById("0"), true));
+    REQUIRE(info.cans.size() == 1);
+    CHECK(info.cans[0].material_remain == (has_tag || measured ? 74 : 100));
+
+    // The tray is reused across reports, so a later one without the flag withdraws it.
+    slot.erase("remain_measured");
+    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+    CHECK(tray->is_remain_known() == has_tag);
+}
+
+TEST_CASE("A unit sent as an AMS keeps each slot's reported level", "[DevFilaSystem]")
+{
+    // The Creality agent sends its CFS as info "0001" so the device page draws it as an AMS,
+    // whose view shows the level; the short form has to decode to the same model.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    const json cfs = json::parse(R"({
+        "ams": {
+            "ams_exist_bits": "1",
+            "tray_exist_bits": "3",
+            "calibrate_remain_flag": true,
+            "ams": [ { "id": "0", "info": "0001", "humidity": "-1", "tray": [
+                { "id": "0", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "FA7C0CFF", "remain": 74, "remain_measured": true },
+                { "id": "1", "tag_uid": "0000000000000000", "tray_type": "PLA", "tray_color": "000000FF" }
+            ] } ]
+        }
+    })");
+    DevFilaSystemParser::ParseV1_0(cfs, &obj, obj.GetFilaSystem().get(), false);
+
+    DevAms* ams = obj.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(ams != nullptr);
+    CHECK(ams->GetAmsType() == DevAms::AMS);
+    CHECK(obj.GetFilaSystem()->IsDetectRemainEnabled());
+
+    DevAmsTray* reported = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    DevAmsTray* missing  = obj.GetFilaSystem()->GetAmsTray("0", "1");
+    REQUIRE(reported != nullptr);
+    REQUIRE(missing != nullptr);
+    CHECK(reported->remain == 74);
+    CHECK(reported->is_remain_known());
+    CHECK(missing->remain == -1);
+    CHECK_FALSE(missing->is_remain_known());
+
+    // With no humidity reading the unit must not draw a badge; the widget skips anything outside 1..5
+    GUI::AMSinfo info;
+    info.ams_type     = GUI::AMSModel::GENERIC_AMS;
+    info.ams_humidity = ams->GetHumidityLevel();
+    CHECK(info.get_humidity_display_idx() == -1);
+    info.ams_humidity = 3;
+    CHECK(info.get_humidity_display_idx() == 3);
 }
 
 TEST_CASE("Switch-bound AMS trays map to the left extruder", "[DevMapping]")

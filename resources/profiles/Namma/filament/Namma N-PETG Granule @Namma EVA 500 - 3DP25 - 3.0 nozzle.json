@@ -1,0 +1,11 @@
+{
+  "type": "filament",
+  "name": "Namma N-PETG Granule @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+  "renamed_from": "Namma N-PETG Granulé @Namma EVA 500 - 3DP25 - 3.0 nozzle",
+  "inherits": "fdm_filament_petg_granule",
+  "from": "system",
+  "setting_id": "WxKpipbc85qajC44",
+  "filament_id": "OFg4EytU",
+  "instantiation": "true",
+  "compatible_printers": ["Namma EVA 500 - 3DP25 - 3.0 nozzle"]
+}

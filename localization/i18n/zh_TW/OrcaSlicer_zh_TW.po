@@ -18154,24 +18154,30 @@ msgid "Small perimeters threshold"
 msgstr "微小部位周長臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "設定微小部位周長的臨界值。預設臨界值為 0mm。"
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "設定哪些牆視為微小部位。閉合牆環的長度不超過以此值為半徑之圓的圓周長（2π × 此值）時，會以「微小部位」速度列印。例如，1 mm 涵蓋直徑不超過 2 mm 的圓形牆環。設為 0 以停用。"
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "支撐微小部位"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "與「微小部位」相同，但用於支撐。此獨立設定會影響面積 <= `small_support_perimeter_threshold` 的支撐速度。如果以百分比表示（例如：80%），將以上方的支撐或支撐面速度設定為基準計算。"
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"與「微小部位」相同，但用於支撐。此獨立設定用於被「支撐微小部位臨界值」判定為微小的支撐與支撐面擠出，因此當該臨界值為預設值 0 時不起作用。如果以百分比表示（例如：80%），將以上方的支撐或支撐面速度設定為基準計算。\n"
+"\n"
+"最終速度受線材的「最大體積流量」限制。"
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "支撐微小部位臨界值"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "設定支撐微小部位周長的臨界值。預設臨界值為 0mm。"
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "設定哪些支撐線條視為支撐微小部位。支撐線條或環的長度不超過以此值為半徑之圓的圓周長（2π × 此值）時，會以「支撐微小部位」速度列印。例如，1 mm 涵蓋長度不超過 6.28 mm 的線條。設為 0 以停用。"
 
 msgid "Walls printing order"
 msgstr "牆列印順序"
