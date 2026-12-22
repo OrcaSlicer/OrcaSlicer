@@ -46,7 +46,7 @@
 	"enable_support": "0",
 	"enforce_support_layers": "0",
 	"ensure_vertical_shell_thickness": "ensure_all",
-	"exclude_object": "0",
+	"exclude_object": "1",
 	"extra_perimeters_on_overhangs": "1",
 	"filter_out_gap_fill": "0",
 	"flush_into_infill": "0",
