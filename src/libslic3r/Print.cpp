@@ -560,6 +560,10 @@ bool Print::invalidate_state_by_config_options(const ConfigOptionResolver & /* n
             || opt_key == "prime_tower_brim_width"
             || opt_key == "wipe_tower_type"
             || opt_key == "prime_tower_skip_points"
+            || opt_key == "prime_tower_line_width"
+            || opt_key == "prime_tower_feedrate_factor"
+            || opt_key == "prime_tower_line_ironing"
+            || opt_key == "filament_prime_tower_speed_factor_curve"
             || opt_key == "prime_tower_flat_ironing"
             || opt_key == "enable_tower_interface_features"
             || opt_key == "first_layer_print_sequence"
@@ -1821,8 +1825,12 @@ static StringObjectException layered_print_cleareance_valid(const Print &print, 
         tower_polys_estimated = offset(base, float(scale_(brim_width)));
     }
     // Object proximity stays a body-only warning: brim near-misses would newly warn on
-    // many setups that print fine.
-    if (!intersection(convex_hulls_other, convex_hulls_temp).empty()) {
+    // many setups that print fine. The side scrape takes the nozzle outside the tower wall, so the
+    // body grows by that margin here.
+    const double side_scrape_margin = prime_tower_side_scrape_margin(config);
+    const Polygons tower_polys_scraped = side_scrape_margin > 0. ? offset(convex_hulls_temp, float(scale_(side_scrape_margin))) :
+                                                                   convex_hulls_temp;
+    if (!intersection(convex_hulls_other, tower_polys_scraped).empty()) {
         if (warning) {
             warning->string += L("Prime tower is too close to others, and collisions may be caused.\n");
         }
@@ -5465,6 +5473,9 @@ void Print::set_nozzle_group_result(std::shared_ptr<MultiNozzleUtils::NozzleGrou
 {
     m_nozzle_group_result         = std::move(result);
     m_layered_nozzle_group_result = std::dynamic_pointer_cast<MultiNozzleUtils::LayeredNozzleGroupResult>(m_nozzle_group_result);
+    // H3C: every rack hotend is its own extruder for flushing and the prime tower.
+    if (m_layered_nozzle_group_result)
+        m_layered_nozzle_group_result->set_handle_nozzle_as_extruder(m_config.handle_hotend_as_extruder.value);
     ++m_config_index_generation;
 }
 
@@ -5732,6 +5743,10 @@ void Print::_make_wipe_tower()
                                                   ? float(m_default_region_config.first_layer_flow_ratio)
                                                   : 1.f);
         wipe_tower.set_has_tpu_filament(this->has_tpu_filament());
+        // The tower's first layer needs a foundation only when something else prints on the first layer.
+        wipe_tower.set_foundation_required(!m_wipe_tower_data.tool_ordering.empty() &&
+                                           (m_wipe_tower_data.tool_ordering.front().has_object ||
+                                            m_wipe_tower_data.tool_ordering.front().has_support));
         // Per-layer filament->nozzle grouping. sort_and_build_data() above publishes it on the Print
         // for by-layer prints; by-object prints publish only later (psSkirtBrim), so fall back to the
         // ToolOrdering's own copy there. set_extruder() below dereferences it, so it must be set first.
@@ -5761,7 +5776,7 @@ void Print::_make_wipe_tower()
         wipe_tower.set_shared_print_bed(this->get_extruder_shared_printable_polygon());
         // Set the extruder & material properties at the wipe tower object.
         for (size_t i = 0; i < number_of_extruders; ++i)
-            wipe_tower.set_extruder(i, m_config);
+            wipe_tower.set_extruder(i, m_config, i);
 
         // BBS: remove priming logic
         // m_wipe_tower_data.priming = Slic3r::make_unique<std::vector<WipeTower::ToolChangeResult>>(
