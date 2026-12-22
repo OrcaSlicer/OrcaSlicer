@@ -186,7 +186,8 @@ protected:
     void render_edit_menu(const TickCode& tick); //menu
     void draw_background_and_groove(const ImRect& bg_rect, const ImRect& groove);
     void draw_colored_band(const ImRect& groove, const ImRect& slideable_region);
-    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type);
+    // Outlined for a code inside the layer, filled for one before it.
+    void draw_custom_label_block(const ImVec2 anchor, CustomGCode::Type type, bool inside_layer = false);
     void draw_ticks(const ImRect& slideable_region);
     void draw_tick_on_mouse_position(const ImRect& slideable_region);
     void show_tooltip(const TickCode& tick); //menu
@@ -198,6 +199,7 @@ protected:
     bool is_wipe_tower_layer(int tick) const;
 
 private:
+    std::string get_code_description(CustomGCode::Type type, const std::string& extra) const;
     std::string get_label(int tick, LabelType label_type = ltHeightWithLayer);
     double get_double_value(const SelectedSlider& selection);
     float get_pos_from_value(int v_min, int v_max, int value, const ImRect& rect);

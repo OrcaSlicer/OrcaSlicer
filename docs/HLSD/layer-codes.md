@@ -92,8 +92,8 @@ Both sliders are `IMSlider`s, which hold codes as ticks and draw them with their
 other.
 
 The plater reads the codes of the plate from the layers slider (`GetTicksValues()`) when a tick changes, puts them in the model and
-marks the slice as out of date. The slider therefore holds all the codes. It keeps those inside layers aside and marks their
-layers. `GCodeViewer` finds the places of a layer (`libvgcode::code_places()`), shows its codes on the moves slider and hands the
+marks the slice as out of date. The slider therefore holds all the codes. It keeps those inside layers aside and marks
+their layers with an outlined label, where a code before a layer has a filled one; a click on it goes to the layer. `GCodeViewer` finds the places of a layer (`libvgcode::code_places()`), shows its codes on the moves slider and hands the
 edited ones back before the plater is told.
 
 After a slice the codes are loaded into the sliders again. Codes above the top layer are not loaded, and the next edit removes them

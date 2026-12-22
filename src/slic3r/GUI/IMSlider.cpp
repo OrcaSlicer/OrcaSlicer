@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include "libslic3r/ExPolygon.hpp"
 #include <string>
 #include "libslic3r/CustomGCode.hpp"
@@ -697,7 +698,7 @@ void IMSlider::draw_colored_band(const ImRect& groove, const ImRect& slideable_r
     }
 }
 
-void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type)
+void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type, bool inside_layer)
 {
     wxString label;
     switch (type)
@@ -729,8 +730,10 @@ void IMSlider::draw_custom_label_block(const ImVec2 anchor, Type type)
     ImVec2 block_size = { text_size.x + padding.x * 2, text_size.y + padding.y * 2 };
     ImVec2 block_pos = is_horizontal() ? ImVec2(anchor.x - block_size.x / 2, anchor.y - block_size.y) :
                                          ImVec2(anchor.x - block_size.x, anchor.y - block_size.y / 2);
-    ImGui::RenderFrame(block_pos, block_pos + block_size, clr, false, rounding);
-    ImGui::PushStyleColor(ImGuiCol_Text, { 1,1,1,1 });
+    ImGui::RenderFrame(block_pos, block_pos + block_size, inside_layer ? (m_is_dark ? BACKGROUND_COLOR_DARK : BACKGROUND_COLOR_LIGHT) : clr, false, rounding);
+    if (inside_layer)
+        ImGui::GetWindowDrawList()->AddRect(block_pos, block_pos + block_size, clr, rounding, 0, 1.5f * m_scale);
+    ImGui::PushStyleColor(ImGuiCol_Text, inside_layer ? clr : IM_COL32_WHITE);
     ImGui::RenderText(block_pos + padding, into_u8(label).c_str());
     ImGui::PopStyleColor();
 }
@@ -784,14 +787,20 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
     };
 
     // the layers with codes inside them, which the moves slider shows
+    std::map<int, std::vector<const CustomGCode::Item*>> in_layer_codes;
     for (const CustomGCode::Item& code : m_in_layer_codes)
         if (const int tick = get_tick_from_value(code.print_z, true); tick >= 0)
-            draw_tick_lines(get_tick_pos(tick));
+            in_layer_codes[tick].push_back(&code);
 
-    std::set<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
-    while (tick_it != m_ticks.ticks.end())
+    std::set<int> marked_ticks;
+    for (const TickCode& tick : m_ticks.ticks)
+        marked_ticks.insert(tick.tick);
+    for (const auto& [tick, codes] : in_layer_codes)
+        marked_ticks.insert(tick);
+
+    for (const int tick : marked_ticks)
     {
-        float tick_pos = get_tick_pos(tick_it->tick);
+        float tick_pos = get_tick_pos(tick);
 
         //draw tick hover box when hovered
         const float along_min = tick_pos - tick_box.y / 2;
@@ -808,14 +817,26 @@ void IMSlider::draw_ticks(const ImRect& slideable_region) {
             ImRect right_hover_box = get_box_on_groove(slideable_region, region_half_width, tick_box.x / 2, along_min, along_max);
             ImGui::RenderFrame(right_hover_box.Min, right_hover_box.Max, tick_hover_box_clr, false);
 
-            show_tooltip(*tick_it);
-            m_tick_value = tick_it->tick;
+            if (const auto it = m_ticks.ticks.find(TickCode{tick}); it != m_ticks.ticks.end())
+                show_tooltip(*it);
+            if (const auto it = in_layer_codes.find(tick); it != in_layer_codes.end()) {
+                std::string tooltip = _u8L("Inside this layer:");
+                for (const CustomGCode::Item* code : it->second)
+                    tooltip += "\n" + get_code_description(code->type, code->extra);
+                show_tooltip(tooltip);
+            }
+            m_tick_value = tick;
             m_tick_rect = ImVec4(tick_hover_box.Min.x, tick_hover_box.Min.y, tick_hover_box.Max.x, tick_hover_box.Max.y);
         }
-        ++tick_it;
     }
 
-    tick_it = m_ticks.ticks.begin();
+    for (const auto& [tick, codes] : in_layer_codes) {
+        const float tick_pos = get_tick_pos(tick);
+        draw_tick_lines(tick_pos);
+        draw_custom_label_block(get_label_block_anchor(tick_pos), codes.front()->type, true);
+    }
+
+    std::set<TickCode>::const_iterator tick_it = m_ticks.ticks.begin();
     while (tick_it != m_ticks.ticks.end())
     {
         float tick_pos = get_tick_pos(tick_it->tick);
@@ -883,24 +904,19 @@ void IMSlider::show_tooltip(const TickCode& tick){
         time_str += "\n";
     }
     
-    switch (tick.type)
+    if (const std::string description = get_code_description(tick.type, tick.extra); !description.empty())
+        show_tooltip(time_str + description);
+}
+
+std::string IMSlider::get_code_description(Type type, const std::string& extra) const
+{
+    switch (type)
     {
-    case CustomGCode::ColorChange:
-        break;
-    case CustomGCode::PausePrint:
-        show_tooltip(time_str + _u8L("Pause:") + " \"" + gcode(PausePrint) + "\"");
-        break;
-    case CustomGCode::ToolChange:
-        show_tooltip(time_str + _u8L("Change Filament"));
-        break;
-    case CustomGCode::Template:
-        show_tooltip(time_str + _u8L("Custom Template:") + " \"" + gcode(Template) + "\"");
-        break;
-    case CustomGCode::Custom:
-        show_tooltip(time_str + _u8L("Custom G-code:") + " \"" + tick.extra + "\"");
-        break;
-    default:
-        break;
+    case CustomGCode::PausePrint: return _u8L("Pause:") + " \"" + gcode(PausePrint) + "\"";
+    case CustomGCode::ToolChange: return _u8L("Change Filament");
+    case CustomGCode::Template:   return _u8L("Custom Template:") + " \"" + gcode(Template) + "\"";
+    case CustomGCode::Custom:     return _u8L("Custom G-code:") + " \"" + extra + "\"";
+    default:                      return {};
     }
 }
 
