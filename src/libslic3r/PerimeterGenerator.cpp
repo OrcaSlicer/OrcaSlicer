@@ -3358,7 +3358,11 @@ void PerimeterGenerator::process_arachne()
                 ex.simplify_p(m_scaled_resolution, &pp);
             ExPolygons not_filled_exp = union_ex(pp);
             // collapse too narrow infill areas
-            const auto    min_perimeter_infill_spacing = coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE));
+            coord_t       min_perimeter_infill_spacing = coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE));
+            const bool    fill_gaps = has_gap_fill && ! perimeters.empty();
+            // ORCA: sparse infill would leave a strip that one line can close empty.
+            if (fill_gaps)
+                min_perimeter_infill_spacing = std::max(min_perimeter_infill_spacing, coord_t(akd_params.inner.max));
 
             ExPolygons infill_exp = offset2_ex(
                 not_filled_exp,
@@ -3387,7 +3391,7 @@ void PerimeterGenerator::process_arachne()
             }
 
             // ORCA: AKD leaves to gap fill what no wall may be wide enough to close.
-            if (has_gap_fill && ! perimeters.empty()) {
+            if (fill_gaps) {
                 append(gaps, unwalled);
                 // Gap fill keeps to the width limits of the walls.
                 const float  narrowest = float(akd_params.inner.min);

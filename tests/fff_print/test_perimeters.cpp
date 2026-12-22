@@ -2780,6 +2780,33 @@ TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]"
     CHECK(gap_fill_length("akd", "100%", "100%") > 0.4 * classic);
 }
 
+// Two walls a side leave 0.53mm in the middle of the thinner plate, too narrow for sparse infill to put a line in.
+TEST_CASE("AKD fills a strip that is too narrow for infill", "[Perimeters]")
+{
+    auto [thickness, filled] = GENERATE(table<double, bool>({ { 2., true }, { 3., false } }));
+    CAPTURE(thickness);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            2 },
+        { "gap_infill_speed",      "50" },
+        { "filter_out_gap_fill",   0 },
+    });
+    Print print;
+    init_and_process_print({ make_cube(40., thickness, 2.) }, print, config);
+    double length = 0.;
+    for (const LayerRegion *region : print.objects().front()->layers()[5]->regions())
+        for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+            if (entity->role() == erGapFill)
+                length += unscaled(entity->length());
+    if (filled)
+        CHECK(length > 35.);
+    else
+        CHECK(length < 1.);
+}
+
 TEST_CASE("AKD limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")
 {
     const double line_width = GENERATE(0.4, 0.5);

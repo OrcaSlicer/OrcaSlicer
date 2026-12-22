@@ -38,6 +38,8 @@ spacing *s*, a part of thickness *T* gets *n* = round(*T* / 2*s*) walls on each 
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
   goes to gap infill, under the usual gap infill settings.
+- **Strips inside the walls.** A strip narrower than the widest inner wall is left to gap infill too, not to infill,
+  as sparse infill would leave it empty.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
