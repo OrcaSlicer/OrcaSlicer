@@ -128,10 +128,13 @@ public:
     bool              is_modified() const override;
     // The saved value of the accepted rows: the value read while the model is not modified.
     std::string       value() const;
-    // Converts rows to the unit through the wall speed and makes it the unit of the model. A point the last conversion
-    // gave gets back the speed it had before, which rounding would change. Fails, changing nothing, when the wall
-    // speed is unknown or a row does not hold numbers.
+    // Converts rows to the unit through the wall speed and makes it the unit of the model. A point an earlier
+    // conversion gave gets back the speed it had before, which rounding would change. Fails, changing nothing, when
+    // the wall speed is unknown or a row does not hold numbers.
     bool              convert_rows(Rows& rows, OverhangSpeedUnit unit);
+
+    // The unit.
+    int         rows_mode() const override { return int(m_unit); }
 
     const char* validate_points(const std::vector<double>& x, const std::vector<double>& y, int& row) const override;
     std::string format_point_number(double value) const override;
@@ -153,6 +156,7 @@ public:
 protected:
     // So that a saved value pastes: adds the point at 0% it leaves out, and reads speeds in % in either unit.
     void complete_points(Rows& rows) const override;
+    void set_rows_mode(int mode) override { m_unit = OverhangSpeedUnit(mode); }
 
 private:
     OverhangSpeedModel(std::pair<std::vector<std::string>, OverhangSpeedUnit> parameters, const std::string& value,
@@ -170,8 +174,9 @@ private:
     std::string       m_defaults;
     // In mm/s with no known wall speed, the point at 0% takes the speed of the first saved point, or of the defaults.
     std::string       m_fallback_anchor;
-    // The points the last conversion gave, with the texts of the speeds it converted.
-    std::map<std::pair<double, double>, std::string> m_converted_from;
+    // The points the conversions to each unit gave, with the texts of the speeds they converted. An undo can go back
+    // to either unit.
+    std::map<OverhangSpeedUnit, std::map<std::pair<double, double>, std::string>> m_converted_from;
     bool              m_value_readable = true;
 };
 

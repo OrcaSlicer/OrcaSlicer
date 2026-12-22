@@ -499,20 +499,21 @@ bool OverhangSpeedModel::convert_rows(Rows& rows, OverhangSpeedUnit unit)
     if (unit == m_unit) return true;
     if (!std::isfinite(m_wall_speed) || m_wall_speed <= 0.) return false;
     Rows converted = rows;
-    std::map<std::pair<double, double>, std::string> converted_from;
+    const auto& sources = m_converted_from[m_unit];
+    std::map<std::pair<double, double>, std::string> converted_from = m_converted_from[unit];
     for (Row& row : converted) {
         const std::string speed = row.second;
         std::pair<double, double> point;
         const bool numbers = read_number(row.first, point.first) && read_number(row.second, point.second);
-        const auto source = numbers ? m_converted_from.find(point) : m_converted_from.end();
-        if (source != m_converted_from.end())
+        const auto source = numbers ? sources.find(point) : sources.end();
+        if (source != sources.end())
             row.second = source->second;
         else if (!convert_speed(row.second, unit))
             return false;
         if (numbers && read_number(row.second, point.second)) converted_from[point] = speed;
     }
     m_unit = unit;
-    m_converted_from = std::move(converted_from);
+    m_converted_from[unit] = std::move(converted_from);
     // The rounded wall speed of the point at 0% would not convert back to the anchor exactly.
     if (!converted.empty() && is_wall_point(converted.front().first)) converted.front().second = anchor_text();
     rows = std::move(converted);

@@ -257,6 +257,29 @@ TEST_CASE("Escape abandons only the active table cell edit and preserves other d
     CHECK_FALSE(CurveEditorUtils::cancel_cell_edit(grid));
 }
 
+TEST_CASE("The undo and redo keys of the curve editor", "[CurveEditorGUI]")
+{
+    using CurveEditorUtils::HistoryStep;
+    struct Key { int code; bool ctrl, shift, alt; HistoryStep step; };
+    const Key key = GENERATE(values<Key>({
+        {'Z', true, false, false, HistoryStep::Undo},
+        {'z', true, false, false, HistoryStep::Undo},
+        {'Y', true, false, false, HistoryStep::Redo},
+        {'Z', true, true, false, HistoryStep::Redo},
+        {'Z', false, false, false, HistoryStep::None},
+        {'Z', true, false, true, HistoryStep::None}, // AltGr types a character
+        {'Y', true, true, false, HistoryStep::None},
+        {'V', true, false, false, HistoryStep::None},
+    }));
+    wxKeyEvent event(wxEVT_CHAR_HOOK);
+    event.m_keyCode = key.code;
+    event.SetControlDown(key.ctrl);
+    event.SetShiftDown(key.shift);
+    event.SetAltDown(key.alt);
+    INFO(char(key.code) << (key.ctrl ? " ctrl" : "") << (key.shift ? " shift" : "") << (key.alt ? " alt" : ""));
+    CHECK(CurveEditorUtils::history_step(event) == key.step);
+}
+
 TEST_CASE("Cached graph geometry follows changes to its font size and navigation limits", "[CurveEditorGUI][RequiresDisplay][Regression]")
 {
     Fixture f;
