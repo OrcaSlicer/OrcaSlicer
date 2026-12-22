@@ -1566,12 +1566,15 @@ def rung_confirm_refused_add():
     gui.click_mm(30, 0)
     gui.check("confirm_refused_add: a click on the sketch's loop lets go of the face", selection() == "sk_loop", selection())
     count, depth = features(), undo_depth()
-    gui.confirm()
-    gui.check("confirm_refused_add: the card's Confirm, refused by its add, takes no undo step and adds nothing",
-              undo_depth() == depth and features() == count, [depth, undo_depth(), count, features()])
+    try:   # with no face picked the card's Confirm is off, and a press on a disabled item is refused
+        gui.confirm()
+        refusal = ""
+    except orca_mcp.McpError as e:
+        refusal = str(e)
+    gui.check("confirm_refused_add: the card's Confirm, off with no face picked, is refused as disabled, with no undo step and nothing added",
+              "disabled" in refusal and undo_depth() == depth and features() == count, [refusal, depth, undo_depth(), count, features()])
     kept = card_open()
-    gui.check("confirm_refused_add: the Thicken card stays open, saying why",
-              kept and status_says("Pick a solid face to thicken first"), kept)
+    gui.check("confirm_refused_add: the Thicken card stays open", kept, kept)
     if kept:
         gui.cancel()
 
