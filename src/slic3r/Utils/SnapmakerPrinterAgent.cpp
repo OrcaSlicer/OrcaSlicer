@@ -237,16 +237,19 @@ AgentInfo SnapmakerPrinterAgent::get_agent_info_static()
     return AgentInfo{SNAPMAKER_PRINTER_AGENT_ID, "Snapmaker", SNAPMAKER_AGENT_VERSION, "Snapmaker printer agent"};
 }
 
-MoonrakerPrinterAgent::CameraSource SnapmakerPrinterAgent::fetch_camera(const std::string&           base_url,
-                                                                        const std::string&           api_key,
-                                                                        const std::function<bool()>& cancelled) const
+std::vector<CameraInfo> SnapmakerPrinterAgent::fetch_cameras(const std::string&           base_url,
+                                                             const std::string&           api_key,
+                                                             const std::function<bool()>& cancelled) const
 {
-    // A webcam Moonraker lists (Extended firmware's USB camera) first, else the stock firmware's camera picture
-    CameraSource found = MoonrakerPrinterAgent::fetch_camera(base_url, api_key, cancelled);
-    if (found.mode == CameraStreamMode::none) {
-        found = {CameraStreamMode::http_snapshot, join_url(base_url, STOCK_CAMERA_PATH)};
+    return with_stock_camera(MoonrakerPrinterAgent::fetch_cameras(base_url, api_key, cancelled), join_url(base_url, STOCK_CAMERA_PATH));
+}
+
+std::vector<CameraInfo> SnapmakerPrinterAgent::with_stock_camera(std::vector<CameraInfo> listed, const std::string& stock_url)
+{
+    if (listed.empty()) {
+        listed.push_back({"Camera", STOCK_CAMERA_UID, CameraStreamMode::http_snapshot, stock_url, {}});
     }
-    return found;
+    return listed;
 }
 
 std::string SnapmakerPrinterAgent::get_camera_url() const

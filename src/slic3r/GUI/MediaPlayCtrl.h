@@ -62,6 +62,9 @@ public:
 
     bool IsStreaming() const;
 
+    // Whether the camera plays or is starting, as opposed to stopped
+    bool IsPlaying() const { return m_last_state != MEDIASTATE_IDLE; }
+
     void ToggleStream();
 
     void msw_rescale();
@@ -113,6 +116,7 @@ private:
     CameraStreamMode m_last_mode = CameraStreamMode::none;
     std::uint64_t m_webrtc_epoch = 0;
     std::string m_agent_camera_url;
+    CameraOrientation m_agent_camera_orientation;
     bool m_web_user_stopped = false;
     wxMediaState m_last_state = MEDIASTATE_IDLE;
     std::string m_machine;

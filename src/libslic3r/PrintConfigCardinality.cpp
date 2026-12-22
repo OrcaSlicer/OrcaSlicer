@@ -44,6 +44,14 @@ static const std::set<std::string> per_filament_extra_keys = {
     "filament_mixed_gradient_per_part",
 };
 
+// Per-extruder options that a hotend rack printer (H3C) may author with one value per rack slot instead: the
+// extruders back to back, each taking extruder_max_nozzle_count slots. get_default_nozzle_volume_slots() reads
+// both shapes. They stay PerExtruder, so any other length is still sized per extruder, but a list that already has
+// one value per rack slot is kept whole (see is_rack_slot_length).
+static const std::set<std::string> per_rack_slot_keys = {
+    "default_nozzle_volume_type",
+};
+
 // Vector options the sizer must NOT resize (matrices, geometry, bookkeeping). Listed explicitly so
 // build_cardinality_map classifies every vector option: a new vector option that is neither per-N nor here
 // trips the [Cardinality] completeness test rather than silently going unsized. This is also the audit surface
@@ -117,6 +125,12 @@ static const std::set<std::string> custom_keys = {
     "flush_multiplier_fast",        // flush multiplier, not one-per-N (sibling of flush_multiplier)
     "machine_min_extruding_rate",   // sibling of the PerExtruderVariantDual machine_max_*
     "machine_min_travel_rate",      // sibling of the PerExtruderVariantDual machine_max_*
+
+    // Hotend rack printers (H3C): owner-sized lists. An empty filament_diameter_map entry means "not chosen", so it must not be padded.
+    "filament_diameter_map",
+    "extruder_nozzle_diameter",
+    "extruder_nozzle_slot",
+    "ams_nozzle_idx",
 };
 
 // The "plain" per-filament options: vector-typed filament_options() that are neither variant-expanded nor
@@ -184,6 +198,19 @@ static size_t vector_size_or(const ConfigBase &config, const std::string &key, s
     return vec->empty() ? fallback : vec->size();
 }
 
+// Each extruder's extruder_max_nozzle_count, at least 1, summed. Equals the extruder count on a printer without a
+// hotend rack.
+static size_t rack_slot_count(const ConfigBase &config, size_t extruders)
+{
+    const auto *max_counts = dynamic_cast<const ConfigOptionIntsNullable *>(config.option("extruder_max_nozzle_count"));
+    size_t      total      = 0;
+    for (size_t eid = 0; eid < extruders; ++eid) {
+        const bool unset = max_counts == nullptr || eid >= max_counts->values.size() || max_counts->is_nil(eid);
+        total += unset ? 1 : size_t(std::max(1, max_counts->values[eid]));
+    }
+    return total;
+}
+
 // The counts as the config states them, with no floor applied.
 static AxisCounts raw_axis_counts(const ConfigBase &config)
 {
@@ -193,6 +220,7 @@ static AxisCounts raw_axis_counts(const ConfigBase &config)
     n.extruder_variant = vector_size_or(config, "printer_extruder_variant",  n.extruder_variant);
     n.filament_variant = vector_size_or(config, "filament_extruder_variant", n.filament_variant);
     n.process_variant  = vector_size_or(config, "print_extruder_variant",    n.process_variant);
+    n.rack_slots       = rack_slot_count(config, n.extruders);
     return n;
 }
 
@@ -206,6 +234,11 @@ AxisCounts axis_counts(const ConfigBase &config)
     n.filament_variant = std::max(n.filament_variant, n.filaments);
     n.process_variant  = std::max(n.process_variant,  n.extruders);
     return n;
+}
+
+bool is_rack_slot_length(const std::string &opt_key, size_t size, const AxisCounts &n)
+{
+    return n.rack_slots > n.extruders && size == n.rack_slots && per_rack_slot_keys.count(opt_key) != 0;
 }
 
 size_t cardinality_stride(ConfigCardinality cardinality)
@@ -242,7 +275,7 @@ std::vector<CardinalityMismatch> cardinality_contradictions(const ConfigBase &co
         if (opt == nullptr || !opt->is_vector())
             continue;
         const size_t got = static_cast<const ConfigOptionVectorBase *>(opt)->size();
-        if (got == want)
+        if (got == want || is_rack_slot_length(key, got, n))
             continue;
         const ConfigOptionDef *def = print_config_def.get(key);
         if (def != nullptr && def->default_value && *opt == *def->default_value)
@@ -277,8 +310,11 @@ static void resize_option(ConfigOption *opt, size_t want, const std::string &key
 static void resize_to_cardinality(ConfigOption *opt, const std::string &key, const AxisCounts &n)
 {
     const size_t want = expected_size(cardinality_of(key), n);
-    if (want != 0)
-        resize_option(opt, want, key);
+    if (want == 0)
+        return;
+    if (opt != nullptr && opt->is_vector() && is_rack_slot_length(key, static_cast<const ConfigOptionVectorBase *>(opt)->size(), n))
+        return; // one value per hotend rack slot: keep it whole
+    resize_option(opt, want, key);
 }
 
 // Per-key sizer: look the option up, then apply the same rule as enforce_cardinality.

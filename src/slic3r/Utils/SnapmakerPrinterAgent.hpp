@@ -51,6 +51,11 @@ public:
 
     // The stock firmware's camera picture, which it renews only while asked to
     static constexpr const char* STOCK_CAMERA_PATH = "/server/files/camera/monitor.jpg";
+    // The uid the stock camera is remembered by in the camera picker
+    static constexpr const char* STOCK_CAMERA_UID = "snapmaker-stock-camera";
+    // `listed` (the webcams Moonraker lists, such as the Extended firmware's USB cameras), or the stock firmware's
+    // camera picture at `stock_url` when it lists none. Static so the choice can be checked without a printer.
+    static std::vector<CameraInfo> with_stock_camera(std::vector<CameraInfo> listed, const std::string& stock_url);
     // Whether camera.start_monitor is due: the Device tab showed the camera within the last 10 s and the last request
     // is at least 50 s old. Static so the schedule can be checked without a printer.
     static bool camera_request_due(std::chrono::steady_clock::time_point now,
@@ -61,8 +66,8 @@ protected:
     std::string                 chamber_led() const override { return "cavity_led"; }
     std::string                 chamber_sensor() const override { return "temperature_sensor cavity"; }
     std::set<std::string>       filament_objects() const override { return {"print_task_config", "filament_detect"}; }
-    CameraSource                fetch_camera(const std::string& base_url, const std::string& api_key,
-                                             const std::function<bool()>& cancelled) const override;
+    std::vector<CameraInfo>     fetch_cameras(const std::string& base_url, const std::string& api_key,
+                                              const std::function<bool()>& cancelled) const override;
     std::vector<nlohmann::json> take_ws_requests() override;
 
 private:

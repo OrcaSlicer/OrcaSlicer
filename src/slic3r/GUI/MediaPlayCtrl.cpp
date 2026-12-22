@@ -267,10 +267,14 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
     if (uses_local_camera_url) {
         auto agent = wxGetApp().getAgent();
         std::string url = agent ? agent->get_local_camera_stream_url() : "";
+        auto printer_agent = agent ? agent->get_printer_agent() : nullptr;
+        const CameraOrientation orientation = printer_agent ? printer_agent->get_camera_orientation() : CameraOrientation{};
         m_camera_exists = !url.empty();
         Enable(obj && m_camera_exists);
-        changed = machine != m_machine || url != m_agent_camera_url;
+        // Another camera of the same printer can differ only in its orientation
+        changed = machine != m_machine || url != m_agent_camera_url || orientation != m_agent_camera_orientation;
         m_agent_camera_url = url;
+        m_agent_camera_orientation = orientation;
         m_url = from_u8(url);
     } else if (uses_webrtc) {
         m_camera_exists = obj != nullptr;
@@ -280,6 +284,7 @@ void MediaPlayCtrl::SetMachineObject(MachineObject* obj)
                                 << " last_state=" << m_last_state << " web_user_stopped=" << m_web_user_stopped;
         m_url.clear();
         m_agent_camera_url.clear();
+        m_agent_camera_orientation = {};
     } else {
         if (obj) {
             m_camera_exists  = obj->has_ipcam;

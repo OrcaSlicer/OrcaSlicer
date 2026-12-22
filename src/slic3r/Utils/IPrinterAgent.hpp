@@ -117,6 +117,20 @@ struct CameraOrientation {
     bool flip_vertical   = false;
 
     bool is_identity() const { return rotation == 0 && !flip_horizontal && !flip_vertical; }
+    bool operator==(const CameraOrientation& other) const
+    {
+        return rotation == other.rotation && flip_horizontal == other.flip_horizontal && flip_vertical == other.flip_vertical;
+    }
+    bool operator!=(const CameraOrientation& other) const { return !(*this == other); }
+};
+
+// One of a printer's cameras, as an agent with several lists them
+struct CameraInfo {
+    std::string       name; // shown in the camera picker
+    std::string       uid;  // stable across connections, to remember the user's choice; the name when the printer gives none
+    CameraStreamMode  mode = CameraStreamMode::none;
+    std::string       url;
+    CameraOrientation orientation;
 };
 
 /**
@@ -165,6 +179,11 @@ public:
     // publish funnel turns into a dialog.
     virtual int command_ams_refresh_rfid(std::string, int, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
+    /**
+     * Whether the printer can re-read one slot through command_ams_refresh_rfid(). The device page
+     * draws no refresh button on the slots of a printer that cannot.
+     */
+    virtual bool supports_ams_slot_refresh() const { return true; }
     virtual int command_ams_calibrate(std::string, int, int, bool)
     { return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED; }
     virtual int command_ams_select_tray(std::string, std::string, int, bool)
@@ -552,6 +571,16 @@ public:
      * Get how the camera of get_camera_url() is mounted, so its picture is shown the right way up.
      */
     virtual CameraOrientation get_camera_orientation() const { return {}; }
+
+    /**
+     * Get every camera of the connected printer, for a printer with several. get_camera_stream_mode(), get_camera_url()
+     * and get_camera_orientation() describe the selected one. The default lists none, so no camera picker is shown.
+     */
+    virtual std::vector<CameraInfo> get_cameras() const { return {}; }
+    // The index in get_cameras() of the camera the other camera getters describe
+    virtual int get_selected_camera_index() const { return 0; }
+    // Selects the camera at index of get_cameras(); returns whether the selection changed
+    virtual bool select_camera(int /*index*/) { return false; }
 
     /**
      * Get the web interface URL of the printer with the given device id, for opening its own page.

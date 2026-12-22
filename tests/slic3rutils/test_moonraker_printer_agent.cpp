@@ -1,3 +1,4 @@
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -7,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <functional>
 #include <future>
@@ -58,6 +60,7 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
@@ -153,6 +156,7 @@ class StreamAgent : public ConnectAgent
 {
 public:
     using ConnectAgent::ConnectAgent;
+    using MoonrakerPrinterAgent::reports_filament_level;
     using MoonrakerPrinterAgent::start_status_stream;
     using MoonrakerPrinterAgent::stop_status_stream;
     using MoonrakerPrinterAgent::ws_timings;
@@ -965,6 +969,28 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     CHECK(f.stops_within(3s));
 }
 
+TEST_CASE("Status reports keep the filament level display on once a slot reported a level", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const bool reports_level = GENERATE(false, true);
+    CAPTURE(reports_level);
+
+    std::promise<std::string> first_report;
+    std::once_flag reported;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.reports_filament_level.store(reports_level);
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        std::call_once(reported, [&] { first_report.set_value(payload); });
+    });
+    f.start();
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
+    // MachineObject sets the display from home_flag bit 7 on every report, so a clear bit hides the levels.
+    CHECK((((print.at("home_flag").get<int>() >> 7) & 0x1) == 1) == reports_level);
+    CHECK(f.stops_within(3s));
+}
+
 TEST_CASE("The status stream keeps re-reading the printer's free space", "[MoonrakerPrinterAgent][StatusStream]")
 {
     std::mutex mutex;
@@ -1544,6 +1570,8 @@ public:
         device_info.base_url = printer.base_url();
     }
 
+    using MoonrakerPrinterAgent::tool_select_tracker;
+
 protected:
     std::string chamber_led() const override { return m_led; }
 
@@ -1654,6 +1682,27 @@ TEST_CASE("The Snapmaker agent keeps the stock camera picture current only while
     CHECK_FALSE(SnapmakerPrinterAgent::camera_request_due(now, now - 30s, never));
 }
 
+TEST_CASE("The Snapmaker agent lists the Extended firmware's cameras, else the stock camera picture", "[SnapmakerPrinterAgent][Camera]")
+{
+    const std::string base = "http://192.0.2.10:7125";
+
+    // No webcam listed (stock firmware): the firmware's own camera picture
+    const std::string             stock_url = base + SnapmakerPrinterAgent::STOCK_CAMERA_PATH;
+    const std::vector<CameraInfo> stock     = SnapmakerPrinterAgent::with_stock_camera({}, stock_url);
+    REQUIRE(stock.size() == 1);
+    CHECK(stock[0].uid == SnapmakerPrinterAgent::STOCK_CAMERA_UID);
+    CHECK(stock[0].mode == CameraStreamMode::http_snapshot);
+    CHECK(stock[0].url == stock_url);
+
+    // USB cameras listed (Extended firmware): those, in their order, without the stock picture
+    const std::vector<CameraInfo> usb = {{"USB 1", "u1", CameraStreamMode::http, base + "/webcam/?action=stream", {}},
+                                         {"USB 2", "u2", CameraStreamMode::http, base + "/webcam2/?action=stream", {}}};
+    const std::vector<CameraInfo> listed = SnapmakerPrinterAgent::with_stock_camera(usb, stock_url);
+    REQUIRE(listed.size() == 2);
+    CHECK(listed[0].uid == "u1");
+    CHECK(listed[1].uid == "u2");
+}
+
 TEST_CASE("Moonraker reconnects a saved printer with its own model while another preset is edited",
           "[MoonrakerPrinterAgent][SavedIdentity][Regression]")
 {
@@ -1729,6 +1778,19 @@ TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", 
     CHECK_FALSE(moonraker.needs_status_pull_before_ready());
 }
 
+TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent creality("");
+    CHECK(creality.ams_unit_name(0) == "CFS 1");
+    CHECK(creality.ams_unit_name(1) == "CFS 2");
+
+    // An agent that has found no box it can command hides the slot refresh button, which would
+    // only answer "not supported".
+    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK_FALSE(creality.supports_ams_slot_refresh());
+    CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
+}
+
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
 {
     FakePrinter         printer(Behavior::AnswersPings);
@@ -1740,4 +1802,258 @@ TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header
     CHECK(agent.upload_gcode(gcode, "part.gcode", "", printer.base_url(), "secret-key", nullptr, nullptr));
     CHECK(printer.last_path() == "/upload/part.gcode");
     CHECK(printer.last_auth() == "Bearer secret-key");
+}
+
+TEST_CASE("Every enabled webcam the player can open is a camera", "[MoonrakerPrinterAgent][Camera]")
+{
+    // As a Voron StealthChanger lists them: a down-facing camera mounted upside down, a side camera, a disabled axiscope
+    const nlohmann::json webcams = {{"webcams",
+                                     {{{"name", "DownCam"}, {"uid", "a1"}, {"service", "mjpegstreamer"}, {"stream_url", "/webcam/?action=stream"},
+                                       {"flip_horizontal", true}, {"flip_vertical", true}},
+                                      {{"name", " Side Cam "}, {"uid", "b2"}, {"service", "webrtc-camerastreamer"}, {"stream_url", "/webcam2/webrtc"},
+                                       {"snapshot_url", "/webcam2/?action=snapshot"}, {"rotation", 90}},
+                                      {{"name", "Axiscope"}, {"uid", "c3"}, {"enabled", false}, {"service", "mjpegstreamer"},
+                                       {"stream_url", "/webcam3/?action=stream"}},
+                                      {{"name", "Bad"}, {"service", "mjpegstreamer"}, {"stream_url", "file:///etc/passwd"}},
+                                      {{"name", "  "}, {"service", "ipstream"}, {"stream_url", "rtsp://192.0.2.11/live"}},
+                                      {{"name", "Side Cam"}, {"service", "mjpegstreamer"}, {"stream_url", "https://cam.example/x"}}}}};
+    const auto cameras = MoonrakerPrinterAgent::parse_webcams(webcams, "http://192.0.2.10:7125");
+    REQUIRE(cameras.size() == 4);
+
+    CHECK(cameras[0].name == "DownCam");
+    CHECK(cameras[0].uid == "a1");
+    CHECK(cameras[0].mode == CameraStreamMode::http);
+    CHECK(cameras[0].url == "http://192.0.2.10/webcam/?action=stream");
+    CHECK(cameras[0].orientation.flip_horizontal);
+    CHECK(cameras[0].orientation.flip_vertical);
+
+    CHECK(cameras[1].name == "Side Cam");
+    CHECK(cameras[1].uid == "b2");
+    CHECK(cameras[1].mode == CameraStreamMode::http_snapshot);
+    CHECK(cameras[1].url == "http://192.0.2.10/webcam2/?action=snapshot");
+    CHECK(cameras[1].orientation.rotation == 90);
+
+    // A webcam without a name is numbered among the cameras, and known by that name without a uid
+    CHECK(cameras[2].name == "Camera 3");
+    CHECK(cameras[2].uid == "Camera 3");
+    CHECK(cameras[2].mode == CameraStreamMode::rtsp);
+
+    // A repeated name is kept: the Device tab tells them apart
+    CHECK(cameras[3].name == "Side Cam");
+    CHECK(cameras[3].uid == "Side Cam");
+    CHECK(cameras[3].mode == CameraStreamMode::https);
+
+    // pick_webcam() is the first of them
+    const auto first = MoonrakerPrinterAgent::pick_webcam(webcams, "http://192.0.2.10:7125");
+    CHECK(first.url == cameras[0].url);
+    CHECK(first.orientation == cameras[0].orientation);
+    CHECK(MoonrakerPrinterAgent::parse_webcams(nlohmann::json::object(), "http://h").empty());
+}
+
+namespace {
+class CameraAgent : public MoonrakerPrinterAgent
+{
+public:
+    using MoonrakerPrinterAgent::MoonrakerPrinterAgent;
+    using MoonrakerPrinterAgent::set_cameras;
+};
+} // namespace
+
+TEST_CASE("The selected camera is the one the camera getters describe", "[MoonrakerPrinterAgent][Camera]")
+{
+    CameraAgent agent("");
+    CHECK(agent.get_cameras().empty());
+    CHECK(agent.get_camera_stream_mode() == CameraStreamMode::none);
+    CHECK(agent.get_camera_url().empty());
+    CHECK(agent.get_camera_orientation().is_identity());
+    CHECK_FALSE(agent.select_camera(0));
+
+    CameraOrientation flipped;
+    flipped.flip_horizontal = flipped.flip_vertical = true;
+    const std::vector<CameraInfo> cameras = {{"DownCam", "a1", CameraStreamMode::http, "http://p/down", flipped},
+                                             {"Side Cam", "b2", CameraStreamMode::http_snapshot, "http://p/side.jpg", {}},
+                                             {"Nozzle", "c3", CameraStreamMode::rtsp, "rtsp://p/nozzle", {}}};
+    agent.set_cameras(cameras);
+    CHECK(agent.get_cameras().size() == 3);
+    CHECK(agent.get_selected_camera_index() == 0);
+    CHECK(agent.get_camera_stream_mode() == CameraStreamMode::http);
+    CHECK(agent.get_camera_orientation() == flipped);
+
+    // Switching changes the mode, the URL and the orientation together
+    CHECK(agent.select_camera(1));
+    CHECK(agent.get_selected_camera_index() == 1);
+    CHECK(agent.get_camera_stream_mode() == CameraStreamMode::http_snapshot);
+    CHECK(agent.get_camera_url() == "http://p/side.jpg");
+    CHECK(agent.get_camera_orientation().is_identity());
+    CHECK_FALSE(agent.select_camera(1)); // already selected
+    CHECK_FALSE(agent.select_camera(-1));
+    CHECK_FALSE(agent.select_camera(3));
+    CHECK(agent.get_selected_camera_index() == 1);
+
+    SECTION("The choice is kept across connections, wherever the camera is listed")
+    {
+        agent.set_cameras({cameras[2], cameras[0], cameras[1]});
+        CHECK(agent.get_selected_camera_index() == 2);
+        CHECK(agent.get_camera_url() == "http://p/side.jpg");
+    }
+    SECTION("A connection without the chosen camera shows the first")
+    {
+        agent.set_cameras({cameras[2], cameras[0]});
+        CHECK(agent.get_selected_camera_index() == 0);
+        CHECK(agent.get_camera_url() == "rtsp://p/nozzle");
+        // and the choice comes back when the camera does
+        agent.set_cameras(cameras);
+        CHECK(agent.get_selected_camera_index() == 1);
+    }
+    SECTION("Disconnecting forgets the cameras")
+    {
+        agent.disconnect_printer();
+        CHECK(agent.get_cameras().empty());
+        CHECK(agent.get_selected_camera_index() == 0);
+        CHECK(agent.get_camera_stream_mode() == CameraStreamMode::none);
+    }
+}
+
+TEST_CASE("The toolhead switch is reported until it ends", "[MoonrakerPrinterAgent][Toolheads]")
+{
+    MoonrakerToolSelectTracker tracker;
+    CHECK(tracker.next_state() == ES_IDLE);
+    CHECK(tracker.target() == -1);
+
+    const uint64_t first = tracker.start(4);
+    CHECK(tracker.target() == 4);
+    CHECK(tracker.next_state() == ES_SWITCHING);
+    CHECK(tracker.next_state() == ES_SWITCHING);
+    tracker.finish(first, true);
+    CHECK(tracker.next_state() == ES_IDLE);
+
+    // A failure is reported once, so the selector unlocks and the next report is idle again
+    const uint64_t failing = tracker.start(1);
+    tracker.finish(failing, false);
+    CHECK(tracker.next_state() == ES_SWITCHING_FAILED);
+    CHECK(tracker.next_state() == ES_IDLE);
+
+    // A request another one superseded changes nothing
+    const uint64_t old_request = tracker.start(2);
+    const uint64_t new_request = tracker.start(3);
+    tracker.finish(old_request, false);
+    CHECK(tracker.next_state() == ES_SWITCHING);
+    tracker.finish(new_request, true);
+    CHECK(tracker.next_state() == ES_IDLE);
+    CHECK(tracker.target() == 3);
+}
+
+TEST_CASE("Status reports list every toolhead of a printer with several", "[MoonrakerPrinterAgent][Toolheads]")
+{
+    // A five-toolhead StealthChanger printing with T3 (extruder2) while the others stand by
+    const nlohmann::json status = {
+        {"toolhead", {{"extruder", "extruder2"}}},
+        {"extruder", {{"temperature", 159.6}, {"target", 160.0}}},
+        {"extruder1", {{"temperature", 24.4}, {"target", 0.0}}},
+        {"extruder2", {{"temperature", 248.5}, {"target", 250.0}}},
+        {"extruder3", {{"temperature", 150.2}, {"target", 150.0}}},
+        {"extruder4", {{"temperature", -3.0}, {"target", 0.0}}},
+        {"extruder_stepper belt", {{"pressure_advance", 0.04}}},
+    };
+    const nlohmann::json print = MoonrakerPrinterAgent::build_print_payload(status, {}, true).at("print");
+    // The single nozzle field still shows the active toolhead
+    CHECK(print.at("nozzle_temper").get<float>() == Catch::Approx(248.5));
+    CHECK(print.at("nozzle_target_temper").get<float>() == Catch::Approx(250.0));
+
+    const nlohmann::json& toolheads = print.at("toolheads");
+    CHECK(toolheads.at("active") == 2);
+    CHECK(toolheads.at("switch_state") == ES_IDLE);
+    const nlohmann::json expected = {{{"id", 0}, {"temp", 160}, {"target", 160}},
+                                     {{"id", 1}, {"temp", 24}, {"target", 0}},
+                                     {{"id", 2}, {"temp", 249}, {"target", 250}},
+                                     {{"id", 3}, {"temp", 150}, {"target", 150}},
+                                     {{"id", 4}, {"temp", 0}, {"target", 0}}}; // a negative reading counts as 0
+    CHECK(toolheads.at("list") == expected);
+
+    // The extruder system keeps one extruder, so filament mapping is unchanged
+    CHECK_FALSE(print.contains("device"));
+
+    SECTION("An IDEX printer printing with its first toolhead")
+    {
+        const nlohmann::json idex = {{"toolhead", {{"extruder", "extruder"}}},
+                                     {"extruder", {{"temperature", 210.0}, {"target", 210.0}}},
+                                     {"extruder1", {{"temperature", 170.0}, {"target", 175.0}}}};
+        const nlohmann::json report = MoonrakerPrinterAgent::build_print_payload(idex, {}, true).at("print").at("toolheads");
+        CHECK(report.at("active") == 0);
+        CHECK(report.at("list").size() == 2);
+        CHECK(report.at("list")[1].at("target") == 175);
+    }
+    SECTION("Toolheads are in the order of their number, not of their name")
+    {
+        const nlohmann::json many = {{"extruder10", {{"temperature", 1.0}}}, {"extruder", {{"temperature", 2.0}}}, {"extruder2", {{"temperature", 3.0}}},
+                                     {"extruder15", {{"temperature", 4.0}}}, {"extruder01", {{"temperature", 5.0}}}};
+        const auto found = MoonrakerPrinterAgent::collect_extruder_status(many);
+        std::vector<int> ids;
+        for (const auto& [index, object] : found)
+            ids.push_back(index);
+        // extruder15 is past the 15 toolheads listed; extruder01 is no Klipper extruder name
+        CHECK(ids == std::vector<int>{0, 2, 10});
+    }
+    SECTION("A switch in progress is reported")
+    {
+        MoonrakerToolSelectTracker tracker;
+        tracker.start(3);
+        const nlohmann::json report = MoonrakerPrinterAgent::build_print_payload(status, {}, true, {}, {}, &tracker).at("print").at("toolheads");
+        CHECK(report.at("switch_state") == ES_SWITCHING);
+    }
+    SECTION("A printer with one extruder has no toolhead list")
+    {
+        const nlohmann::json single = {{"extruder", {{"temperature", 200.0}, {"target", 200.0}}}};
+        CHECK_FALSE(MoonrakerPrinterAgent::build_print_payload(single, {}, true).at("print").contains("toolheads"));
+    }
+}
+
+TEST_CASE("The toolhead selector reaches the printer as T<n>", "[MoonrakerPrinterAgent][Command][Toolheads]")
+{
+    FakePrinter  printer(Behavior::AnswersPings);
+    CommandAgent agent(printer, "");
+    const auto   select = [&](const nlohmann::json& index) {
+        nlohmann::json request = {{"print", {{"command", "select_extruder"}, {"sequence_id", "1"}}}};
+        if (!index.is_null())
+            request["print"]["extruder_index"] = index;
+        return agent.send_message("printer", request.dump(), 0, 0);
+    };
+    // The switch has ended once the agent reports it so, which it does after the printer answered
+    const auto wait_for_switch = [&] {
+        for (int i = 0; i < 200 && agent.tool_select_tracker.next_state() == ES_SWITCHING; ++i)
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+        // The answer's callback reports the status last; let it return before the agent goes
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    };
+
+    CHECK(select(0) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("T0"));
+    wait_for_switch();
+    CHECK(select(4) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("T4"));
+    wait_for_switch();
+    CHECK(agent.tool_select_tracker.target() == 4);
+
+    for (const nlohmann::json& invalid : {nlohmann::json(-1), nlohmann::json(15), nlohmann::json("1"), nlohmann::json(1.5), nlohmann::json()}) {
+        CAPTURE(invalid.dump());
+        CHECK(select(invalid) == BAMBU_NETWORK_ERR_INVALID_RESULT);
+    }
+    CHECK(printer.script() == "T4");
+}
+
+TEST_CASE("A toolhead's target temperature reaches its own heater", "[MoonrakerPrinterAgent][Command][Toolheads]")
+{
+    FakePrinter  printer(Behavior::AnswersPings);
+    CommandAgent agent(printer, "");
+    const auto   set_temp = [&](int index, int temp) {
+        return agent.send_message(
+            "printer", nlohmann::json{{"print", {{"command", "set_nozzle_temp"}, {"extruder_index", index}, {"target_temp", temp}}}}.dump(), 0, 0);
+    };
+
+    CHECK(set_temp(0, 210) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder TARGET=210"));
+    CHECK(set_temp(1, 175) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder1 TARGET=175"));
+    CHECK(set_temp(4, 250) == BAMBU_NETWORK_SUCCESS);
+    CHECK(printer.wait_for_script("SET_HEATER_TEMPERATURE HEATER=extruder4 TARGET=250"));
 }

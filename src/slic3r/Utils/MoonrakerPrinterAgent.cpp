@@ -18,6 +18,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
 #include "../GUI/DeviceCore/DevStorage.h"
@@ -71,6 +72,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <iomanip>
 #include <ios>
 #include <functional>
 #include <future>
@@ -353,6 +355,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         status_cache = nlohmann::json::object();
     }
     has_storage.store(false);
+    reports_filament_level.store(false);
     ws_last_emit_ms.store(0);
     ws_last_dispatch_ms.store(0);
     last_print_state.clear();
@@ -388,7 +391,8 @@ int MoonrakerPrinterAgent::disconnect_printer()
     }
     {
         std::lock_guard<std::mutex> lock(camera_mutex);
-        camera = CameraSource{};
+        cameras.clear();
+        selected_camera_index = 0;
     }
 
     stop_status_stream();
@@ -646,7 +650,7 @@ int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
 }
 
 void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
-                                              const AmsTrayData* external_spool)
+                                              const AmsTrayData* external_spool, DevAmsType ams_type)
 {
 
     // Look up MachineObject via DeviceManager
@@ -666,6 +670,7 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     // Calculate ams_exist_bits and tray_exist_bits
     unsigned long ams_exist_bits = 0;
     unsigned long tray_exist_bits = 0;
+    bool          has_level       = false;
 
     // The filament fields of a tray, or of the external spool, that holds a spool
     const auto add_loaded_tray = [](nlohmann::json& tray_json, const AmsTrayData& tray) {
@@ -698,7 +703,13 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
 
         nlohmann::json ams_unit = nlohmann::json::object();
         ams_unit["id"] = std::to_string(ams_id);
-        ams_unit["info"] = "0002";  // treat as AMS_LITE 
+        std::ostringstream info; // hex, low nibble: AMS model, extruder 0
+        info << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ams_type);
+        ams_unit["info"] = info.str();
+        // An AMS draws its humidity level, which otherwise defaults to the driest one with no reading behind it
+        if (ams_type == DevAmsType::AMS) {
+            ams_unit["humidity"] = "-1";
+        }
         if (const std::string name = ams_unit_name(ams_id); !name.empty()) {
             ams_unit["display_name"] = name;
         }
@@ -732,6 +743,14 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
                 if (tray->tray_info_idx.empty()) {
                     tray_json["tray_slot_placeholder"] = "1";
                 }
+
+                // Leaving the key out makes the parser store -1, which the AMS views
+                // read as "level unknown". Writing 0 would claim an empty spool.
+                if (tray->remain >= 0 && tray->remain <= 100) {
+                    tray_json["remain"] = tray->remain;
+                    tray_json["remain_measured"] = true;
+                    has_level = true;
+                }
             } else {
                 tray_json["tray_info_idx"] = "";
                 tray_json["tray_type"] = "";
@@ -754,6 +773,11 @@ void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index,
     ams_json["ams"] = ams_array;
     ams_json["ams_exist_bits"] = ams_exist_ss.str();
     ams_json["tray_exist_bits"] = tray_exist_ss.str();
+
+    // Gates every remaining-filament display in the AMS views. Only claim the printer
+    // measures a level when at least one slot sent above reported one.
+    ams_json["calibrate_remain_flag"] = has_level;
+    reports_filament_level.store(has_level);
 
     // Wrap in the expected structure for ParseV1_0
     nlohmann::json print_json = nlohmann::json::object();
@@ -1382,6 +1406,26 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
             }
         }
 
+        // The toolhead selector: T<n> picks up the toolhead, which can take a toolchanger a while
+        if (cmd == "select_extruder") {
+            const auto& index = json["print"]["extruder_index"];
+            if (!index.is_number_integer() || index.get<long long>() < 0 || index.get<long long>() >= MAX_TOOLHEADS) {
+                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+            }
+            const int      toolhead = index.get<int>();
+            const uint64_t request  = tool_select_tracker.start(toolhead);
+            // Reported as switching before the G-code can end, so the Device tab sees the switch start and end
+            dispatch_status(dev_id);
+            send_gcode_async(
+                dev_id, "T" + std::to_string(toolhead),
+                [this, dev_id, request](bool success) {
+                    tool_select_tracker.finish(request, success);
+                    dispatch_status(dev_id);
+                },
+                300);
+            return BAMBU_NETWORK_SUCCESS;
+        }
+
         if (cmd == "home") {
             send_gcode_async(dev_id, "G28");
             return BAMBU_NETWORK_SUCCESS;
@@ -1538,7 +1582,7 @@ bool MoonrakerPrinterAgent::query_printer_status(const std::string&           ba
 }
 
 void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const std::string& gcode,
-                                             std::function<void(bool)> on_result) const
+                                             std::function<void(bool)> on_result, long timeout_max_s) const
 {
     (void) dev_id;
     const std::string base_url = device_info.base_url;
@@ -1550,7 +1594,7 @@ void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const st
     http.header("Content-Type", "application/json")
         .set_post_body(nlohmann::json{{"script", gcode}}.dump())
         .timeout_connect(5)
-        .timeout_max(10)
+        .timeout_max(timeout_max_s)
         .on_complete([on_result](std::string body, unsigned status_code) {
             (void) body;
             const bool success = status_code == 200;
@@ -2308,8 +2352,12 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
 nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
 {
     nlohmann::json payload = build_print_payload(status_cache, available_objects, has_storage.load() || !queries_free_space(), chamber_led(),
-                                                 find_chamber_sensor(available_objects, chamber_sensor()));
+                                                 find_chamber_sensor(available_objects, chamber_sensor()), &tool_select_tracker);
     payload["print"]["thumbnail_url"] = job_thumbnail_url;
+    // Every push also sets the filament level display from home_flag bit 7, so it has to stay on here.
+    if (reports_filament_level.load()) {
+        payload["print"]["home_flag"] = payload["print"]["home_flag"].get<int>() | (1 << 7);
+    }
     return payload;
 }
 
@@ -2478,11 +2526,76 @@ int MoonrakerPrinterAgent::speed_level_for_factor(double speed_factor)
     return best;
 }
 
+uint64_t MoonrakerToolSelectTracker::start(int target)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_running = true;
+    m_failed  = false;
+    m_target  = target;
+    return ++m_latest;
+}
+
+void MoonrakerToolSelectTracker::finish(uint64_t request, bool success)
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (request != m_latest) {
+        return;
+    }
+    m_running = false;
+    m_failed  = !success;
+}
+
+DevExtderSwitchState MoonrakerToolSelectTracker::next_state()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    if (m_running) {
+        return ES_SWITCHING;
+    }
+    if (m_failed) {
+        m_failed = false;
+        return ES_SWITCHING_FAILED;
+    }
+    return ES_IDLE;
+}
+
+int MoonrakerToolSelectTracker::target() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_target;
+}
+
+std::vector<std::pair<int, const nlohmann::json*>> MoonrakerPrinterAgent::collect_extruder_status(const nlohmann::json& status)
+{
+    std::vector<std::pair<int, const nlohmann::json*>> found;
+    if (!status.is_object()) {
+        return found;
+    }
+    for (const auto& item : status.items()) {
+        const std::string& name = item.key();
+        if (!item.value().is_object() || name.rfind("extruder", 0) != 0) {
+            continue;
+        }
+        const std::string digits = name.substr(8);
+        // "extruder" is the first; "extruder_stepper ..." and the like are no toolheads
+        if (!digits.empty() && (digits.size() > 2 || digits.front() == '0' ||
+                                !std::all_of(digits.begin(), digits.end(), [](unsigned char c) { return std::isdigit(c) != 0; }))) {
+            continue;
+        }
+        const int index = digits.empty() ? 0 : std::stoi(digits);
+        if (index < MAX_TOOLHEADS) {
+            found.emplace_back(index, &item.value());
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    return found;
+}
+
 nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json&        status_cache,
                                                          const std::set<std::string>& available_objects,
                                                          bool                         storage,
                                                          const std::string&           chamber_led,
-                                                         const std::string&           chamber_sensor)
+                                                         const std::string&           chamber_sensor,
+                                                         MoonrakerToolSelectTracker*  tool_select)
 {
     nlohmann::json payload;
     payload["print"]["command"]            = "push_status";
@@ -2518,7 +2631,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
     payload["print"]["print_error"]         = 0;
 
     // Map homed axes to bit field: X=bit0, Y=bit1, Z=bit2
-    // WARNING: Apart from the storage state below, this clears the support flags (bit 3+)
+    // WARNING: Apart from the storage state (and the filament level, set by build_print_payload_locked), this clears the support flags (bit 3+)
     // Bit 3 = 220V voltage, bit 4 = auto recovery, etc.
     // This is acceptable for Moonraker (no AMS, different feature set)
     // Every push sets the storage state twice, from "sdcard" and then from home_flag bits 8-9,
@@ -2573,6 +2686,26 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         if (extruder->contains("target") && (*extruder)["target"].is_number()) {
             payload["print"]["nozzle_target_temper"] = (*extruder)["target"].get<float>();
         }
+    }
+
+    // Every toolhead of a printer with several, for the Device tab's toolhead list and selector. The extruder system
+    // keeps one extruder for these printers, so the send dialog maps filaments to a single pool as before.
+    if (const auto toolheads = collect_extruder_status(status_cache); toolheads.size() >= 2) {
+        const auto degrees = [](const nlohmann::json& object, const char* key) {
+            return object.contains(key) && object[key].is_number() ? std::max(0L, std::lround(object[key].get<double>())) : 0L;
+        };
+        int            active = toolheads.front().first;
+        nlohmann::json list   = nlohmann::json::array();
+        for (const auto& [index, object] : toolheads) {
+            if ((index == 0 ? std::string("extruder") : "extruder" + std::to_string(index)) == active_extruder) {
+                active = index;
+            }
+            list.push_back({{"id", index}, {"temp", degrees(*object, "temperature")}, {"target", degrees(*object, "target")}});
+        }
+        auto& report = payload["print"]["toolheads"];
+        report["list"]   = std::move(list);
+        report["active"] = active;
+        report["switch_state"] = tool_select ? static_cast<int>(tool_select->next_state()) : static_cast<int>(ES_IDLE);
     }
 
     if (status_cache.contains("heater_bed") && status_cache["heater_bed"].is_object()) {
@@ -2964,11 +3097,10 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id, 
             BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: connect_printer completed - dev_id=" << dev_id;
         }
         // Read once connected, so a slow webcam list does not hold that up; the Device tab finds the camera with the next report
-        const CameraSource found_camera = fetch_camera(base_url, api_key, is_stale);
+        std::vector<CameraInfo> found_cameras = fetch_cameras(base_url, api_key, is_stale);
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
         if (!is_stale()) {
-            std::lock_guard<std::mutex> camera_lock(camera_mutex);
-            camera = found_camera;
+            set_cameras(std::move(found_cameras));
         }
     } else if (result != BAMBU_NETWORK_ERR_CANCELED) {
         // Orca todo: revist here, for now don't send error, this is set current MachineObject to null
@@ -2976,27 +3108,64 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id, 
     }
 }
 
+void MoonrakerPrinterAgent::set_cameras(std::vector<CameraInfo> found)
+{
+    std::lock_guard<std::mutex> lock(camera_mutex);
+    cameras               = std::move(found);
+    selected_camera_index = 0;
+    for (size_t i = 0; i < cameras.size(); ++i) {
+        if (!selected_camera_uid.empty() && cameras[i].uid == selected_camera_uid) {
+            selected_camera_index = static_cast<int>(i);
+            break;
+        }
+    }
+}
+
 CameraStreamMode MoonrakerPrinterAgent::get_camera_stream_mode() const
 {
     std::lock_guard<std::mutex> lock(camera_mutex);
-    return camera.mode;
+    return cameras.empty() ? CameraStreamMode::none : cameras[selected_camera_index].mode;
 }
 
 std::string MoonrakerPrinterAgent::get_camera_url() const
 {
     std::lock_guard<std::mutex> lock(camera_mutex);
-    return camera.url;
+    return cameras.empty() ? std::string() : cameras[selected_camera_index].url;
 }
 
 CameraOrientation MoonrakerPrinterAgent::get_camera_orientation() const
 {
     std::lock_guard<std::mutex> lock(camera_mutex);
-    return camera.orientation;
+    return cameras.empty() ? CameraOrientation{} : cameras[selected_camera_index].orientation;
 }
 
-MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::fetch_camera(const std::string&           base_url,
-                                                                        const std::string&           api_key,
-                                                                        const std::function<bool()>& cancelled) const
+std::vector<CameraInfo> MoonrakerPrinterAgent::get_cameras() const
+{
+    std::lock_guard<std::mutex> lock(camera_mutex);
+    return cameras;
+}
+
+int MoonrakerPrinterAgent::get_selected_camera_index() const
+{
+    std::lock_guard<std::mutex> lock(camera_mutex);
+    return selected_camera_index;
+}
+
+bool MoonrakerPrinterAgent::select_camera(int index)
+{
+    std::lock_guard<std::mutex> lock(camera_mutex);
+    if (index < 0 || index >= static_cast<int>(cameras.size())) {
+        return false;
+    }
+    const bool changed    = index != selected_camera_index;
+    selected_camera_index = index;
+    selected_camera_uid   = cameras[index].uid;
+    return changed;
+}
+
+std::vector<CameraInfo> MoonrakerPrinterAgent::fetch_cameras(const std::string&           base_url,
+                                                             const std::string&           api_key,
+                                                             const std::function<bool()>& cancelled) const
 {
     nlohmann::json json;
     std::string    error;
@@ -3004,13 +3173,23 @@ MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::fetch_camera(const st
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: no webcam list: " << error;
         return {};
     }
-    return pick_webcam(json.contains("result") ? json["result"] : json, base_url);
+    return parse_webcams(json.contains("result") ? json["result"] : json, base_url);
 }
 
 MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::pick_webcam(const nlohmann::json& webcams, const std::string& base_url)
 {
-    if (!webcams.is_object() || !webcams.contains("webcams") || !webcams["webcams"].is_array()) {
+    const std::vector<CameraInfo> found = parse_webcams(webcams, base_url);
+    if (found.empty()) {
         return {};
+    }
+    return {found.front().mode, found.front().url, found.front().orientation};
+}
+
+std::vector<CameraInfo> MoonrakerPrinterAgent::parse_webcams(const nlohmann::json& webcams, const std::string& base_url)
+{
+    std::vector<CameraInfo> found;
+    if (!webcams.is_object() || !webcams.contains("webcams") || !webcams["webcams"].is_array()) {
+        return found;
     }
     // scheme://host[:port] of the base URL. Moonraker's own port serves no webcam: a relative URL is the web
     // frontend's, which nginx serves on the default port of the same scheme
@@ -3061,20 +3240,33 @@ MoonrakerPrinterAgent::CameraSource MoonrakerPrinterAgent::pick_webcam(const nlo
             rotation == 90 || rotation == 180 || rotation == 270) {
             orientation.rotation = rotation;
         }
+        CameraInfo info;
+        info.orientation = orientation;
         // The player opens MJPEG over HTTP and RTSP; WebRTC, HLS and the like fall back to the snapshot
         if (boost::algorithm::istarts_with(stream, "rtsp://") || boost::algorithm::istarts_with(stream, "rtsps://")) {
-            return {CameraStreamMode::rtsp, stream, orientation};
+            info.mode = CameraStreamMode::rtsp;
+            info.url  = stream;
+        } else if (!stream.empty() && (service.empty() || boost::algorithm::starts_with(service, "mjpegstreamer"))) {
+            info.mode = boost::algorithm::istarts_with(stream, "https://") ? CameraStreamMode::https : CameraStreamMode::http;
+            info.url  = stream;
+        } else if (const std::string snapshot = absolute(text(cam, "snapshot_url"));
+                   boost::algorithm::istarts_with(snapshot, "http://") || boost::algorithm::istarts_with(snapshot, "https://")) {
+            info.mode = CameraStreamMode::http_snapshot;
+            info.url  = snapshot;
+        } else {
+            continue;
         }
-        if (!stream.empty() && (service.empty() || boost::algorithm::starts_with(service, "mjpegstreamer"))) {
-            return {boost::algorithm::istarts_with(stream, "https://") ? CameraStreamMode::https : CameraStreamMode::http, stream,
-                    orientation};
+        info.name = boost::algorithm::trim_copy(text(cam, "name"));
+        if (info.name.empty()) {
+            info.name = "Camera " + std::to_string(found.size() + 1);
         }
-        const std::string snapshot = absolute(text(cam, "snapshot_url"));
-        if (boost::algorithm::istarts_with(snapshot, "http://") || boost::algorithm::istarts_with(snapshot, "https://")) {
-            return {CameraStreamMode::http_snapshot, snapshot, orientation};
+        info.uid = boost::algorithm::trim_copy(text(cam, "uid"));
+        if (info.uid.empty()) {
+            info.uid = info.name;
         }
+        found.push_back(std::move(info));
     }
-    return {};
+    return found;
 }
 
 std::string MoonrakerPrinterAgent::find_chamber_sensor(const std::set<std::string>& objects, const std::string& preferred)
