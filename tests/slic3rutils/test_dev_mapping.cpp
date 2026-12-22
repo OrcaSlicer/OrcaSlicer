@@ -374,3 +374,16 @@ TEST_CASE("The rack type reported in info2 decides a direct-connected rack", "[D
     rack->Reset();
     CHECK_FALSE(rack->IsDirectConnectedRack());
 }
+
+TEST_CASE("A direct-connected rack on the only extruder holds every filament", "[DevNozzleRack]")
+{
+    // The nozzle mapping then treats Orca's logical extruder 0 as the rack's (the printer's right) extruder.
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder()); // no rack reported yet
+
+    obj.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 3}});
+    CHECK(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+
+    obj.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 1}}); // H2C-style rack
+    CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder());
+}

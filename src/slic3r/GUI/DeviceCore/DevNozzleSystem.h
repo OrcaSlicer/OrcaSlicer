@@ -188,11 +188,20 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        // nozzles on rack
        void  SetSupportNozzleRack(bool supported);
        std::shared_ptr<DevNozzleRack>  GetNozzleRack() const { return m_nozzle_rack; }
+       // A direct-connected rack on a printer with one extruder holds every filament. The printer calls
+       // that extruder the right one; Orca's filament grouping numbers it 0, the left one on two extruders.
+       bool                            IsRackOnSoleExtruder() const;
+       // The logical extruder whose nozzles are on the rack.
+       int                             GetRackLogicExtruderId() const { return IsRackOnSoleExtruder() ? LOGIC_UNIQUE_EXTRUDER_ID : LOGIC_R_EXTRUDER_ID; }
        DevNozzle                       GetRackNozzle(int idx) const;
        const std::map<int, DevNozzle>& GetRackNozzles() const;
 
        // nozzles on extruder and rack
        bool IsRackMaximumInstalled() const;// true when the main extruder + all 6 rack slots hold nozzles
+
+       // Whether the hotend at this rack address, docked or on the toolhead, is present and has this flow and
+       // diameter. On a direct-connected rack the filament's slot picks the hotend, so a match elsewhere is no use.
+       bool IsMatchingHotendAt(int addr_id, NozzleFlowType flow_type, float diameter) const;
 
        // grouping (drives the MultiNozzleSyncDialog options)
        const std::vector<DevNozzle> CollectNozzles(int ext_loc, NozzleFlowType flow_type, float diameter = -1.0f) const;

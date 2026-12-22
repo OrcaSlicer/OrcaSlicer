@@ -563,6 +563,8 @@ public:
     // Compare the slicing file's nozzle requirements (validity, flow, diameter) against the
     // printer; the rack extruder is checked against its whole inventory (mounted + rack).
     bool CheckErrorExtruderNozzleWithSlicing(MachineObject* obj_);//return true if no errors
+    // Direct-connected rack: the hotend each mapped slot feeds must match the slicing file. Returns true if no errors.
+    bool CheckErrorSlotHotendWithSlicing(MachineObject* obj_);
     // Orca: a nozzle diameter differing from the one the printer remembers is a non-blocking
     // warning shown in the message board with an acknowledgement checkbox; Send stays disabled
     // until the user ticks it. m_nozzle_diameter_mismatch_msg is the current mismatch text (empty

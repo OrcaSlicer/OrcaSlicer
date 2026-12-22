@@ -117,6 +117,9 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
     }
     command_jj["print"]["ams_mapping"] = ams_mapping_vec;
 
+    // The printer calls the rack's extruder the right one (direction 2), whatever Orca numbers it.
+    const int rack_extruder = m_obj->GetNozzleSystem()->GetRackLogicExtruderId();
+
     // filament info
     json filament_info_jj;
     for (int fila_id = 0; fila_id < ams_mapping.size(); fila_id++) {
@@ -131,7 +134,7 @@ int DevNozzleMappingCtrl::CtrlGetAutoNozzleMappingV0(Slic3r::GUI::Plater* plater
         for (const auto& nozzle_info : nozzle_list) {
             json fila_item_jj;
             fila_item_jj["id"] = (fila.id + 1);
-            fila_item_jj["direction"] = (nozzle_info.extruder_id == LOGIC_L_EXTRUDER_ID ? 1 : 2);
+            fila_item_jj["direction"] = nozzle_info.extruder_id == rack_extruder ? 2 : 1;
             fila_item_jj["group"] = nozzle_info.group_id;
             fila_item_jj["nozzle_d"] = s_get_diameter_str(nozzle_info.diameter);
             fila_item_jj["nozzle_v"] = (nozzle_info.volume_type == NozzleVolumeType::nvtHighFlow) ? "High Flow" : "Standard";
@@ -353,7 +356,9 @@ std::vector<int> DevNozzleMappingCtrl::GetMappedNozzlePosVecByFilaId(int fila_id
             }
         } else {
             const auto& used_logic_extruders = sGetLogicExtruders(used_logic_nozzles);
-            if (used_logic_extruders.size() == 1 && *used_logic_extruders.begin() == LOGIC_L_EXTRUDER_ID) {
+            // Logical extruder 0 is the left one, unless it holds the rack (the printer's only extruder).
+            if (used_logic_extruders.size() == 1 && *used_logic_extruders.begin() == LOGIC_L_EXTRUDER_ID &&
+                m_obj->GetNozzleSystem()->GetRackLogicExtruderId() != LOGIC_L_EXTRUDER_ID) {
                 physic_nozzle_pos_vec.push_back(1);
                 return physic_nozzle_pos_vec; // only left extruder is used
             }
