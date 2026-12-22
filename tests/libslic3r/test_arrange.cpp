@@ -9,6 +9,8 @@
 #include <limits>
 #include <cstddef>
 #include <cmath>
+#include <Eigen/Core>
+#include <Eigen/Geometry>
 
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -20,8 +22,12 @@
 #include "libslic3r/BuildVolume.hpp"
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/ExPolygon.hpp"
+#include "libslic3r/Geometry.hpp"
+#include "libslic3r/Model.hpp"
+#include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
+#include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/MultiMaterialSegmentation.hpp"
 
 using namespace Slic3r;
@@ -1172,4 +1178,102 @@ TEST_CASE("Objects no taller than the nozzle height only keep the nozzle cone fr
     CHECK_THAT(compacted_tower_arrange_clearance({tall}, params, toolhead_radius), WithinAbs(toolhead_radius, EPSILON));
     // find_new_position() passes no objects.
     CHECK_THAT(compacted_tower_arrange_clearance({}, params, toolhead_radius), WithinAbs(toolhead_radius, EPSILON));
+}
+
+TEST_CASE("With rotations allowed, the arrangement does not depend on how the items are turned", "[Arrange]")
+{
+    // Shapes that look different at every angle, none of them aligned with the axes.
+    auto make_items = [](double turn) {
+        ArrangePolygons items;
+        for (double size_mm : {30., 45., 60.}) {
+            ArrangePolygon ap;
+            ap.poly     = ExPolygon(Polygon({{0, 0}, {scaled(size_mm), scaled(9.)}, {scaled(size_mm * 0.8), scaled(31.)}, {scaled(4.), scaled(17.)}}));
+            ap.bed_idx  = 0;
+            ap.rotation = turn * double(items.size() + 1);
+            items.emplace_back(ap);
+        }
+        return items;
+    };
+    DynamicPrintConfig cfg = bed_config();
+    auto arrange_items = [&cfg](ArrangePolygons &items) {
+        ArrangeParams p   = quiet_params(scaled(3.));
+        p.allow_rotations = true;
+        ArrangePolygons fixed;
+        update_arrange_items(items, fixed, &cfg, p);
+        arrange(items, get_shrink_bedpts(&cfg, p), p);
+    };
+    auto require_same = [](const ArrangePolygons &items, const ArrangePolygons &expected) {
+        for (size_t i = 0; i < items.size(); ++i) {
+            CAPTURE(i);
+            REQUIRE(items[i].bed_idx == 0);
+            REQUIRE(items[i].transformed_poly() == expected[i].transformed_poly());
+        }
+    };
+
+    ArrangePolygons reference = make_items(0.);
+    arrange_items(reference);
+
+    const double    turn  = GENERATE(0.3, PI / 4, PI / 2, 2.5, PI, 4.);
+    ArrangePolygons items = make_items(turn);
+    arrange_items(items);
+    require_same(items, reference);
+    // Arranging the arranged items changes nothing.
+    arrange_items(items);
+    require_same(items, reference);
+}
+
+TEST_CASE("Arranging objects again leaves them where they are", "[Arrange]")
+{
+    struct Pose { std::string name; Vec3d rotation; Vec3d mirror; };
+    const Pose pose = GENERATE(Pose{"upright", {0., 0., 0.}, {1., 1., 1.}},
+                               Pose{"tilted", {0.4, 0.7, 0.}, {1., 1., 1.}},
+                               Pose{"on its side", {0.3, PI / 2, 0.}, {1., 1., 1.}},
+                               Pose{"upside down", {PI, 0., 0.}, {1., 1., 1.}},
+                               Pose{"mirrored", {0.4, 0.7, 0.}, {1., -1., 1.}});
+    const double turn = GENERATE(0., 0.3, PI / 2, 2.5, 4., 5.5);
+    CAPTURE(pose.name, turn);
+
+    // The objects turned about the bed's Z axis, and somewhere else on the bed for every angle.
+    auto place = [&pose](Model &model, double angle) {
+        // The box has several equally small bounding boxes, so rounding noise alone could turn it.
+        for (const TriangleMesh &mesh : {make_prism(20.f, 50.f, 12.f), make_cube(35., 20., 12.)}) {
+            ModelObject *object = model.add_object("part", "", mesh);
+            Geometry::Transformation t;
+            t.set_rotation(pose.rotation);
+            t.set_mirror(pose.mirror);
+            Transform3d turned = Transform3d::Identity();
+            turned.linear()    = Eigen::AngleAxisd(angle, Vec3d::UnitZ()).toRotationMatrix() * t.get_matrix().linear();
+            turned.translation() = Vec3d(17. * angle, 20., 30.);
+            object->add_instance()->set_transformation(Geometry::Transformation(turned));
+        }
+    };
+    auto arrange_model = [](Model &model) {
+        ModelInstancePtrs instances;
+        ArrangePolygons   items = get_arrange_polys(model, instances);
+        ArrangeParams     p     = quiet_params(scaled(3.));
+        p.allow_rotations       = true;
+        arrange(items, bed(200., 200.), p);
+        REQUIRE(apply_arrange_polys(items, instances, nullptr));
+    };
+    auto require_same = [](const Model &model, const Model &expected) {
+        for (size_t i = 0; i < model.objects.size(); ++i) {
+            const Transform3d &matrix = model.objects[i]->instances.front()->get_matrix();
+            CAPTURE(i, matrix.matrix());
+            REQUIRE(matrix.isApprox(expected.objects[i]->instances.front()->get_matrix(), 1e-6));
+        }
+    };
+
+    Model reference;
+    place(reference, 0.);
+    // The tilt has to survive, so the upright direction is the same in every object afterwards.
+    const Eigen::RowVector3d up = reference.objects.front()->instances.front()->get_matrix().linear().row(2);
+    arrange_model(reference);
+    REQUIRE(up.isApprox(reference.objects.front()->instances.front()->get_matrix().linear().row(2), 1e-9));
+
+    Model model;
+    place(model, turn);
+    arrange_model(model);
+    require_same(model, reference);
+    arrange_model(model);
+    require_same(model, reference);
 }
