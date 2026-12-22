@@ -41337,6 +41337,26 @@ msgid "Overhang speed model: %s"
 msgstr "Overhangsnelheidsmodel: %s"
 
 # AI Translated
+#. TRN %1% is the extruder number, %2% the name of its nozzle variant, %3% the reason the overhang speed
+#. model is invalid.
+#, boost-format
+msgid "Overhang speed model, extruder %1% (%2%): %3%"
+msgstr "Overhangsnelheidsmodel, extruder %1% (%2%): %3%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the extruder number, %3% the name of its nozzle variant, %4% the
+#. reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%, extruder %2% (%3%): %4%"
+msgstr "Overhangsnelheidsmodel van object %1%, extruder %2% (%3%): %4%"
+
+# AI Translated
+#. TRN %1% is the object name, %2% the reason the overhang speed model is invalid.
+#, boost-format
+msgid "Overhang speed model of the object %1%: %2%"
+msgstr "Overhangsnelheidsmodel van object %1%: %2%"
+
+# AI Translated
 #, no-c-format, no-boost-format
 msgid "The first point is the wall speed at 0% overhang and cannot be changed."
 msgstr "Het eerste punt is de wandsnelheid bij 0% overhang en kan niet worden gewijzigd."
