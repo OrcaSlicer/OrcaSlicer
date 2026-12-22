@@ -75,6 +75,7 @@ WallToolPathsParams make_paths_params(const int layer_id, const PrintObjectConfi
         input_params.wall_distribution_count = print_object_config.wall_distribution_count.value;
 
         input_params.is_top_or_bottom_layer = false; // Set to default value
+        input_params.square_corners         = true;
 
         if (const auto& wall_maximum_resolution_opt = print_object_config.wall_maximum_resolution)
             input_params.wall_maximum_resolution = scaled<coord_t>(wall_maximum_resolution_opt.value);
@@ -559,7 +560,8 @@ const std::vector<VariableWidthLines> &WallToolPaths::generate()
         discretization_step_size,
         transition_filter_dist,
         allowed_filter_deviation,
-        wall_transition_length
+        wall_transition_length,
+        m_params.square_corners ? beading_strat->getTransitionThickness(max_bead_count) / 2 + bead_width_x : 0
     );
     wall_maker.generateToolpaths(toolpaths);
 

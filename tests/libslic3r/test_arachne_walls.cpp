@@ -39,6 +39,7 @@
 #include <cmath>
 #include <cstddef>
 #include "libslic3r/libslic3r.h"
+#include <string>
 #include <vector>
 #include <utility>
 #include <math.h>
@@ -621,4 +622,85 @@ TEST_CASE("Arachne preserves infill around a hole near a concave boundary", "[Ar
     CHECK(contains(inner, Point::new_scale(7.5, 5.)));
     CHECK(contains(inner, Point::new_scale(6.5, 8.3)));
     CHECK_FALSE(contains(inner, Point::new_scale(7., 6.8)));
+}
+
+namespace {
+
+// Plates of one thickness, each from one point to another in mm, and turned round the origin.
+Polygons plates(const std::vector<std::pair<Vec2d, Vec2d>> &lines, double thickness, double angle = 0.)
+{
+    Polygons out;
+    for (const auto &[from, to] : lines) {
+        const Vec2d along = (to - from).normalized(), across = 0.5 * thickness * Vec2d(-along.y(), along.x());
+        Polygon    &plate = out.emplace_back();
+        for (const Vec2d &p : {Vec2d(from - across), Vec2d(to - across), Vec2d(to + across), Vec2d(from + across)})
+            plate.points.emplace_back(Point::new_scale(p.x(), p.y()));
+    }
+    out = union_(out);
+    for (Polygon &polygon : out)
+        polygon.rotate(Geometry::deg2rad(angle));
+    return out;
+}
+
+struct Walls
+{
+    size_t             tiny = 0; // Lines shorter than any side of the plates
+    std::vector<Point> points;
+    Polygons           printed;
+};
+
+Walls walls_of(const Polygons &outline, size_t loops, bool square_corners)
+{
+    WallToolPathsParams params;
+    params.min_bead_width                   = 0.34f;
+    params.min_feature_size                 = 0.1f;
+    params.wall_transition_length           = 0.4f;
+    params.wall_transition_angle            = 10.f;
+    params.wall_transition_filter_deviation = 0.1f;
+    params.wall_distribution_count          = 1;
+    params.square_corners                   = square_corners;
+    WallToolPaths paths(outline, scaled<coord_t>(0.4), scaled<coord_t>(0.4), loops, 0, 0.2, params);
+
+    Walls out;
+    for (const VariableWidthLines &inset : paths.getToolPaths())
+        for (const ExtrusionLine &line : inset) {
+            out.tiny += line.getLength() < scaled<coord_t>(3.);
+            for (size_t i = 0; i < line.junctions.size(); ++i) {
+                const ExtrusionJunction &junction = line.junctions[i];
+                out.points.emplace_back(junction.p);
+                if (i > 0 && line.junctions[i - 1].p != junction.p)
+                    append(out.printed, offset(Polyline{line.junctions[i - 1].p, junction.p}, float(std::min(line.junctions[i - 1].w, junction.w) / 2)));
+            }
+        }
+    out.printed = union_(out.printed);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Arachne walls turn square where plates meet (#4897)", "[Arachne]")
+{
+    const auto [name, lines] = GENERATE(table<std::string, std::vector<std::pair<Vec2d, Vec2d>>>({
+        {"crossing", {{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}},
+        {"tee", {{{-10., 0.}, {10., 0.}}, {{0., 0.}, {0., 10.}}}},
+        {"ring", {{{-10., -9.2}, {10., -9.2}}, {{9.2, -10.}, {9.2, 10.}}, {{10., 9.2}, {-10., 9.2}}, {{-9.2, 10.}, {-9.2, -10.}}}},
+    }));
+    const double angle = GENERATE(0., 27.);
+    CAPTURE(name, angle);
+
+    // Four lines of 0.4 mm fill the plates.
+    const Polygons outline = plates(lines, 1.6, angle);
+    const Walls    square  = walls_of(outline, 3, true);
+    CHECK(square.tiny == 0);
+    CHECK(area(diff(outline, square.printed)) < 0.03 * area(outline));
+    CHECK(area(diff(square.printed, offset(outline, scaled<float>(0.02)))) < scaled<double>(0.01) * scaled<double>(1.));
+
+    if (name == "crossing")
+        CHECK(walls_of(outline, 3, false).tiny > 0);
+}
+
+TEST_CASE("Arachne walls stay round where infill is between them", "[Arachne]")
+{
+    const Polygons outline = plates({{{-10., 0.}, {10., 0.}}, {{0., -10.}, {0., 10.}}}, 6.);
+    CHECK(walls_of(outline, 2, true).points == walls_of(outline, 2, false).points);
 }

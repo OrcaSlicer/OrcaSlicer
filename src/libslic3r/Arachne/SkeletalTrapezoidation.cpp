@@ -3,6 +3,8 @@
 
 #include "SkeletalTrapezoidation.hpp"
 
+#include <Eigen/Core>
+#include <Eigen/SVD>
 #include <boost/log/trivial.hpp>
 #include <boost/polygon/polygon.hpp>
 #include <queue>
@@ -13,6 +15,7 @@
 #include <math.h>
 #include <list>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <cassert>
 #include <cstdlib>
@@ -22,9 +25,11 @@
 #include "libslic3r/libslic3r.h"
 #include "libslic3r/Polygon.hpp"
 #include "libslic3r/Arachne/BeadingStrategy/BeadingStrategy.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/Geometry/VoronoiUtils.hpp"
 #include "ankerl/unordered_dense.h"
 #include "libslic3r/Arachne/SkeletalTrapezoidationEdge.hpp"
+#include "libslic3r/Arachne/utils/PolygonsPointIndex.hpp"
 #include "libslic3r/Arachne/SkeletalTrapezoidationJoint.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionJunction.hpp"
 #include "libslic3r/Arachne/utils/ExtrusionLine.hpp"
@@ -342,15 +347,353 @@ Points SkeletalTrapezoidation::discretize(const VD::edge_type& vd_edge, const st
 SkeletalTrapezoidation::SkeletalTrapezoidation(const Polygons& polys, const BeadingStrategy& beading_strategy,
                                                double transitioning_angle, coord_t discretization_step_size,
                                                coord_t transition_filter_dist, coord_t allowed_filter_deviation,
-                                               coord_t beading_propagation_transition_dist
+                                               coord_t beading_propagation_transition_dist, coord_t square_corners_radius
     ): transitioning_angle(transitioning_angle),
     discretization_step_size(discretization_step_size),
     transition_filter_dist(transition_filter_dist),
     allowed_filter_deviation(allowed_filter_deviation),
     beading_propagation_transition_dist(beading_propagation_transition_dist),
+    square_corners_radius(square_corners_radius),
     beading_strategy(beading_strategy)
 {
     constructFromPolygons(polys);
+}
+
+double SkeletalTrapezoidation::Source::distance(const Vec2d &p) const
+{
+    if (normals.empty())
+        return (p - start.cast<double>()).norm();
+    return isCorner() ? std::max(sideDistance(p, 0), sideDistance(p, 1)) : sideDistance(p, 0);
+}
+
+SkeletalTrapezoidation::Source SkeletalTrapezoidation::getSource(const VD::cell_type &cell, const std::vector<Segment> &segments) const
+{
+    const auto inward_normal = [](const Point &from, const Point &to) { return perp(Vec2d((to - from).cast<double>())).normalized(); };
+
+    Source source;
+    if (cell.contains_segment()) {
+        const Segment &segment = Geometry::VoronoiUtils::get_source_segment(cell, segments.begin(), segments.end());
+        source.start = segment.from();
+        source.end   = segment.to();
+        source.normals.emplace_back(inward_normal(source.start, source.end));
+        return source;
+    }
+
+    const PolygonsPointIndex corner = Geometry::VoronoiUtils::get_source_point_index(cell, segments.begin(), segments.end());
+    const Point              before = corner.prev().p(), after = corner.next().p();
+    source.start = source.end = corner.p();
+    const Vec2d in = (source.start - before).cast<double>(), out = (after - source.start).cast<double>();
+    // Less of a turn is a curve or hardly rounds the lines, and more of one makes a needle of them.
+    const double turn = -std::atan2(cross2(in, out), in.dot(out));
+    source.sharp      = turn > Geometry::deg2rad(40.);
+    source.shortest_side = std::min(in.norm(), out.norm());
+    // The lines would repeat a notch smaller than one of them.
+    if (source.sharp && turn < Geometry::deg2rad(125.) && source.shortest_side > beading_strategy.getOptimalThickness(1))
+        source.normals = {inward_normal(before, source.start), inward_normal(source.start, after)};
+    return source;
+}
+
+void SkeletalTrapezoidation::squareCorners(std::vector<Source> &sources)
+{
+    struct Rib { node_t *foot; size_t source; };
+    struct SkeletonNode
+    {
+        Point            original;
+        coord_t          original_distance;
+        std::vector<Rib> ribs;
+        std::vector<size_t> also{}; //!< Other sources that turned out to be as near
+
+        std::vector<size_t> equallyFar() const
+        {
+            std::vector<size_t> out = also;
+            for (const Rib &rib : ribs)
+                out.emplace_back(rib.source);
+            return out;
+        }
+    };
+    struct Place { Vec2d p; double distance; };
+    const double tolerance = scaled<double>(0.005);
+
+    // The first edge of each of the cell's quads but the first is a rib up to a node.
+    const auto for_each_rib = [](const Source &source, auto &&fn) {
+        for (edge_t *quad_start = source.first; ;) {
+            edge_t *quad_end = quad_start;
+            while (quad_end->next)
+                quad_end = quad_end->next;
+            if (quad_end == source.last || !quad_end->twin)
+                return;
+            quad_start = quad_end->twin;
+            fn(quad_start->to, quad_start->from);
+        }
+    };
+
+    ankerl::unordered_dense::map<node_t *, SkeletonNode> skeleton;
+    for (const Source &source : sources)
+        if (source.sharp)
+            for_each_rib(source, [&](node_t *node, node_t *) { skeleton.try_emplace(node, SkeletonNode{node->p, node->data.distance_to_boundary, {}}); });
+    if (std::none_of(sources.begin(), sources.end(), [](const Source &source) { return source.isCorner(); }))
+        return;
+    for (size_t i = 0; i < sources.size(); ++i)
+        for_each_rib(sources[i], [&](node_t *node, node_t *foot) {
+            if (auto it = skeleton.find(node); it != skeleton.end())
+                it->second.ribs.push_back({foot, i});
+        });
+    // The place nearest to another one that is equally far from all sources, on the bisector of one of them if given.
+    const auto find_place = [&](const std::vector<size_t> &equally_far, const Vec2d &near, size_t on_bisector_of) {
+        Place place{near, 0.};
+        for (int iteration = 0;; ++iteration) {
+            std::vector<std::pair<Vec2d, double>> planes; // The direction and distance to a source
+            double nearest = std::numeric_limits<double>::max(), farthest = 0.;
+            for (const size_t i : equally_far) {
+                const Source &source   = sources[i];
+                const double  distance = source.distance(place.p);
+                if (source.normals.empty())
+                    planes.emplace_back((place.p - source.start.cast<double>()).normalized(), distance);
+                for (size_t side = 0; side < source.normals.size(); ++side)
+                    if (i == on_bisector_of || source.sideDistance(place.p, side) == distance)
+                        planes.emplace_back(source.normals[side], source.sideDistance(place.p, side));
+            }
+            for (const auto &[direction, distance] : planes) {
+                nearest  = std::min(nearest, distance);
+                farthest = std::max(farthest, distance);
+            }
+            place.distance = 0.5 * (nearest + farthest);
+            if (farthest - nearest < scaled<double>(0.0005))
+                return std::optional<Place>(place);
+            if (iteration == 8)
+                return farthest - nearest < tolerance ? std::optional<Place>(place) : std::nullopt;
+
+            Eigen::MatrixX2d A(planes.size() - 1, 2);
+            Eigen::VectorXd  b(planes.size() - 1);
+            for (size_t i = 1; i < planes.size(); ++i) {
+                A.row(i - 1) = planes[i].first - planes.front().first;
+                b(i - 1)     = planes.front().second - planes[i].second;
+            }
+            Eigen::JacobiSVD<Eigen::MatrixX2d, Eigen::ComputeThinU | Eigen::ComputeThinV> svd(A);
+            svd.setThreshold(1e-3);
+            place.p = near + Vec2d(svd.solve(b + A * (place.p - near)));
+        }
+    };
+
+    const auto put = [&](node_t &node, const std::vector<Rib> &ribs, const Vec2d &p, coord_t distance, bool squared) {
+        node.p                         = p.cast<coord_t>();
+        node.data.distance_to_boundary = distance;
+        node.data.squared              = squared;
+        for (const Rib &rib : ribs)
+            if (const Source &source = sources[rib.source]; source.normals.size() == 1) {
+                // Lines go on past the end of a side up to the bisector of its corner, as far as they are from the side.
+                const Vec2d  start = source.start.cast<double>(), side = source.end.cast<double>() - start;
+                const double along = side.dot(p - start) / side.squaredNorm();
+                rib.foot->p = along <= 0. && squared ? source.start : along >= 1. && squared ? source.end : Vec2d(start + along * side).cast<coord_t>();
+            }
+    };
+
+    const auto at_corner = [&](const SkeletonNode &from) {
+        return std::any_of(from.ribs.begin(), from.ribs.end(), [&](const Rib &rib) { return sources[rib.source].isCorner(); });
+    };
+
+    const auto at_round_corner = [&](const SkeletonNode &from) {
+        return std::any_of(from.ribs.begin(), from.ribs.end(), [&](const Rib &rib) { return sources[rib.source].sharp && !sources[rib.source].isCorner(); });
+    };
+
+    const auto round_corners_of = [&](const SkeletonNode &from) {
+        for (const Rib &rib : from.ribs)
+            if (sources[rib.source].isCorner())
+                sources[rib.source].normals.clear();
+    };
+
+    // Returns whether the node could be moved; if not, its corners are to be round.
+    const auto square = [&](node_t &node, const SkeletonNode &from, const Vec2d &near) {
+        const std::optional<Place> place = find_place(from.equallyFar(), near, sources.size());
+        // Lines square on one side of a junction and round on the other leave a gap between them.
+        if (!place || place->distance > square_corners_radius || place->distance < tolerance || at_round_corner(from)) {
+            round_corners_of(from);
+            return false;
+        }
+        put(node, from.ribs, place->p, coord_t(place->distance), true);
+        return true;
+    };
+
+    // The points an edge of the Voronoi diagram was split into follow its ends.
+    const auto square_between = [&](const std::vector<node_t *> &nodes) {
+        const Vec2d  a = nodes.front()->p.cast<double>(), b = nodes.back()->p.cast<double>();
+        const Point &from = skeleton.at(nodes.front()).original;
+        const double length = (skeleton.at(nodes.back()).original - from).cast<double>().norm();
+        for (size_t i = 1; i + 1 < nodes.size(); ++i) {
+            const SkeletonNode &node = skeleton.at(nodes[i]);
+            if (!square(*nodes[i], node, a + (b - a) * std::min(1., (node.original - from).cast<double>().norm() / std::max(length, 1.))))
+                return false;
+        }
+        return true;
+    };
+
+    // Whether the ribs of a cell still are in order.
+    const auto in_order = [&](const Source &source) {
+        const Vec2d start = source.start.cast<double>();
+        bool        ok    = true;
+        if (source.normals.size() == 1) {
+            const Vec2d  side   = (source.end - source.start).cast<double>();
+            const double length = side.norm();
+            const node_t *last_node = nullptr, *last_foot = nullptr;
+            // The cells go round counterclockwise, so along their side in reverse.
+            const bool   forward = source.first->from->p == source.start;
+            double       last    = 0.;
+            for_each_rib(source, [&](node_t *node, node_t *foot) {
+                if (last_foot && last_foot->p == foot->p) {
+                    const Vec2d a = (last_node->p - foot->p).cast<double>(), b = (node->p - foot->p).cast<double>();
+                    ok &= cross2(a, b) > -tolerance * std::max(a.norm(), b.norm());
+                }
+                last_node = node;
+                last_foot = foot;
+                const double at = side.dot(foot->p.cast<double>() - start) / length, along = forward ? at : length - at;
+                ok  &= along > last - tolerance && along < length + tolerance;
+                last = std::max(last, along);
+            });
+        } else {
+            Vec2d last = Vec2d::Zero();
+            for_each_rib(source, [&](node_t *node, node_t *) {
+                const Vec2d rib = node->p.cast<double>() - start;
+                ok  &= last.isZero() || cross2(last, rib) > -tolerance * std::max(rib.norm(), last.norm());
+                last = rib;
+            });
+        }
+        return ok;
+    };
+
+    // Vertices of the Voronoi diagram can meet at one place, so a node may be nearer to something next to its neighbor than
+    // to its own sources. Then it is to be as far from that too. Returns whether that was so.
+    const auto add_nearer = [&](const node_t &node, SkeletonNode &from, const SkeletonNode &neighbor) {
+        const Vec2d p     = node.p.cast<double>();
+        bool        found = false;
+        for (const size_t i : neighbor.equallyFar()) {
+            const Source &source = sources[i];
+            const Vec2d   offset = p - source.start.cast<double>();
+            if (source.normals.size() == 1) {
+                const Vec2d  side  = (source.end - source.start).cast<double>();
+                const double along = side.dot(offset);
+                if (along < 0. || along > side.squaredNorm())
+                    continue;
+            } else if (source.isCorner() && offset.norm() > source.shortest_side)
+                continue;
+            if (source.distance(p) > node.data.distance_to_boundary - tolerance)
+                continue;
+            found = true;
+            if (from.ribs.size() < 3 || std::find(from.also.begin(), from.also.end(), i) != from.also.end())
+                round_corners_of(from);
+            else
+                from.also.emplace_back(i);
+        }
+        return found;
+    };
+
+    // A corner made round changes the nodes it shares with others, so start over until all fit.
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (auto &[node, from] : skeleton)
+            if (from.ribs.size() < 3 || !at_corner(from))
+                put(*node, from.ribs, from.original.cast<double>(), from.original_distance, false);
+            else
+                changed |= !square(*node, from, from.original.cast<double>());
+        for (size_t i = 0; i < sources.size() && !changed; ++i)
+            if (sources[i].isCorner()) {
+                std::vector<node_t *> between;
+                for_each_rib(sources[i], [&](node_t *node, node_t *) {
+                    between.emplace_back(node);
+                    if (skeleton.at(node).ribs.size() < 3 || changed)
+                        return;
+                    changed |= !square_between(between);
+                    between.assign(1, node);
+                });
+            }
+        for (size_t i = 0; i < sources.size() && !changed; ++i) {
+            node_t *last = nullptr;
+            for_each_rib(sources[i], [&](node_t *node, node_t *) {
+                if (const auto here = skeleton.find(node), before = skeleton.find(last); last && here != skeleton.end() && before != skeleton.end()) {
+                    if (node->data.squared)
+                        changed |= add_nearer(*node, here->second, before->second);
+                    if (last->data.squared)
+                        changed |= add_nearer(*last, before->second, here->second);
+                }
+                last = node;
+            });
+        }
+        // The corners of a junction do not always share a node, but then their nodes are next to each other.
+        for (size_t i = 0; i < sources.size() && !changed; ++i) {
+            node_t *last = nullptr;
+            for_each_rib(sources[i], [&](node_t *node, node_t *) {
+                const auto here = skeleton.find(node);
+                if (here != skeleton.end() && here->second.ribs.size() < 3)
+                    return;
+                const auto before = skeleton.find(last);
+                last              = node;
+                if (here == skeleton.end() || before == skeleton.end())
+                    return;
+                for (const auto &[a, b] : {std::make_pair(here, before), std::make_pair(before, here)})
+                    if (a->first->data.squared && a->second.original_distance - a->first->data.distance_to_boundary > tolerance && at_round_corner(b->second)) {
+                        round_corners_of(a->second);
+                        changed = true;
+                    }
+            });
+        }
+        for (size_t i = 0; i < sources.size() && !changed; ++i)
+            if (!in_order(sources[i]))
+                for_each_rib(sources[i], [&](node_t *node, node_t *) {
+                    if (node->data.squared) {
+                        round_corners_of(skeleton.at(node));
+                        changed = true;
+                    }
+                });
+    }
+
+    // Walking up the graph would never end on a ring of nodes all as far from the boundary.
+    coord_t step = 0;
+    const auto distinct = [&step](coord_t distance) { return distance + 1 + step++ % 50; };
+    for (auto &[node, from] : skeleton)
+        if (node->data.squared && std::abs(node->data.distance_to_boundary - from.original_distance) > scaled<coord_t>(0.001))
+            node->data.distance_to_boundary = distinct(node->data.distance_to_boundary);
+
+    // The lines turn on the bisector of a corner, so there has to be a rib along it.
+    for (size_t i = 0; i < sources.size(); ++i) {
+        const Source &source = sources[i];
+        if (!source.isCorner())
+            continue;
+        const auto off_bisector = [&source](const node_t &node) { return source.sideDistance(node.p.cast<double>(), 0) - source.sideDistance(node.p.cast<double>(), 1); };
+        std::vector<edge_t *> edges;
+        for (edge_t *quad_start = source.first; ;) {
+            edge_t *quad_end = quad_start;
+            while (quad_end->next)
+                quad_end = quad_end->next;
+            if (quad_start != source.first && quad_end != source.last && quad_start->next != quad_end)
+                edges.emplace_back(quad_start->next);
+            if (quad_end == source.last)
+                break;
+            quad_start = quad_end->twin;
+        }
+        for (edge_t *edge : edges) {
+            const double from = off_bisector(*edge->from), to = off_bisector(*edge->to);
+            if (from * to >= 0. || std::min(std::abs(from), std::abs(to)) < scaled<double>(0.002))
+                continue;
+            const Vec2d a = edge->from->p.cast<double>(), b = edge->to->p.cast<double>();
+            // What is on the other side of the edge, by the foot of a rib from there.
+            size_t opposite = sources.size();
+            for (const auto &[node, foot] : {std::make_pair(edge->from, edge->twin->next->to), std::make_pair(edge->to, edge->twin->prev->from)})
+                if (auto it = skeleton.find(node); it != skeleton.end())
+                    for (const Rib &rib : it->second.ribs)
+                        if (rib.foot == foot)
+                            opposite = rib.source;
+            edge_t     *second = graph.insertNode(edge, (a + (b - a) * (from / (from - to))).cast<coord_t>(), -1);
+            node_t     *mid    = second->from;
+            for (edge_t *half : {edge, edge->twin, second, second->twin})
+                half->data = SkeletalTrapezoidationEdge();
+            for (edge_t *rib : {second->prev, second->prev->twin, edge->twin->prev, edge->twin->prev->twin})
+                rib->data = SkeletalTrapezoidationEdge(SkeletalTrapezoidationEdge::EdgeType::EXTRA_VD);
+            if (opposite < sources.size()) {
+                if (const std::optional<Place> place = find_place({i, opposite}, mid->p.cast<double>(), i))
+                    put(*mid, {{second->prev->from, i}, {edge->twin->prev->from, opposite}}, place->p, distinct(coord_t(place->distance)), true);
+            }
+            break;
+        }
+    }
 }
 
 void SkeletalTrapezoidation::constructFromPolygons(const Polygons& polys)
@@ -402,6 +745,7 @@ void SkeletalTrapezoidation::constructFromPolygons(const Polygons& polys)
 #endif
 
     assert(this->graph.edges.empty() && this->graph.nodes.empty() && this->vd_edge_to_he_edge.empty() && this->vd_node_to_he_node.empty());
+    std::vector<Source> sources;
     for (const VD::cell_type &cell : voronoi_diagram.cells()) {
         if (!cell.incident_edge())
             continue; // There is no spoon
@@ -442,6 +786,10 @@ void SkeletalTrapezoidation::constructFromPolygons(const Polygons& polys)
         transferEdge(start_source_point, Geometry::VoronoiUtils::to_point(starting_voronoi_edge->vertex1()).cast<coord_t>(), *starting_voronoi_edge, prev_edge, start_source_point, end_source_point, segments);
         node_t *starting_node                    = vd_node_to_he_node[starting_voronoi_edge->vertex0()];
         starting_node->data.distance_to_boundary = 0;
+        if (square_corners_radius > 0) {
+            sources.emplace_back(getSource(cell, segments));
+            sources.back().first = prev_edge;
+        }
 
         graph.makeRib(prev_edge, start_source_point, end_source_point);
         for (const VD::edge_type* vd_edge = starting_voronoi_edge->next(); vd_edge != ending_voronoi_edge; vd_edge = vd_edge->next()) {
@@ -456,7 +804,12 @@ void SkeletalTrapezoidation::constructFromPolygons(const Polygons& polys)
 
         transferEdge(Geometry::VoronoiUtils::to_point(ending_voronoi_edge->vertex0()).cast<coord_t>(), end_source_point, *ending_voronoi_edge, prev_edge, start_source_point, end_source_point, segments);
         prev_edge->to->data.distance_to_boundary = 0;
+        if (square_corners_radius > 0)
+            sources.back().last = prev_edge;
     }
+
+    if (square_corners_radius > 0)
+        squareCorners(sources);
 
 #ifdef ARACHNE_DEBUG
     assert(Geometry::VoronoiUtilsCgal::is_voronoi_diagram_planar_intersection(voronoi_diagram));
