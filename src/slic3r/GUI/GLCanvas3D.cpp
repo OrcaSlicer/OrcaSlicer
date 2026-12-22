@@ -9991,7 +9991,9 @@ void GLCanvas3D::_render_bed(const Transform3d& view_matrix, const Transform3d& 
         // With the other plates hidden, the axes go to the current plate as in Preview.
         m_bed.set_axes_mode(m_main_toolbar.is_enabled() && !_hides_inactive_plates());
     }
-    m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes);
+    const AppConfig* cfg      = wxGetApp().app_config;
+    const bool       textured = _is_realistic_view_enabled() && cfg != nullptr && cfg->get_bool(SETTING_OPENGL_REALISTIC_TEXTURED_BED);
+    m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes, textured, _static_light_dir_eye());
 }
 
 bool GLCanvas3D::_is_below_plate_view_active() const

@@ -263,6 +263,10 @@ void AppConfig::set_defaults()
     if (get(SETTING_OPENGL_REALISTIC_GLOSS).empty())
         set_bool(SETTING_OPENGL_REALISTIC_GLOSS, true);
 
+    // ORCA: whether realistic view draws the bed as a textured build sheet
+    if (get(SETTING_OPENGL_REALISTIC_TEXTURED_BED).empty())
+        set_bool(SETTING_OPENGL_REALISTIC_TEXTURED_BED, true);
+
     // ORCA: view type the G-code preview opens with. "auto" keeps the automatic choice (Filament for
     // multi material prints, Line Type for single material ones), "last" restores the view type the user
     // picked last, any other value is a fixed view type name, see GCodeViewer::view_type_to_config_name().
