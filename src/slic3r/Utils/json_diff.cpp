@@ -1,22 +1,15 @@
 #include "json_diff.hpp"
+#include "PayloadLogRedaction.hpp"
 
 #include <algorithm>
 #include <string>
 #include <atomic>
 #include <vector>
-#include <fstream>
-#include <iostream>
-#include <thread>
-#include <functional>
+#include <utility>
 
-#include <stdio.h>
 #include "nlohmann/json.hpp"
 
-#include <libslic3r/Utils.hpp>
-
 #include <boost/log/trivial.hpp>
-#include <boost/nowide/iostream.hpp>
-#include <boost/nowide/fstream.hpp>
 
 using json = nlohmann::json;
 
@@ -32,7 +25,7 @@ int json_diff::diff_objects(json const &in, json &out, json const &base)
             out[el.key()] = el.value();
             BOOST_LOG_TRIVIAL(trace) << "json_c diff new key: " << el.key()
                         << " type: "  << el.value().type_name()
-                        << " value: " << el.value();
+                        << " value: " << Slic3r::redact_diagnostic_field_value(el.key(), el.value());
 
             continue;
         }
@@ -40,8 +33,8 @@ int json_diff::diff_objects(json const &in, json &out, json const &base)
         if (el.value().type() != base[el.key()].type()) {
             out[el.key()] = el.value();
             BOOST_LOG_TRIVIAL(trace) << "json_c diff type changed"
-                 << " key: " << el.key() << " value: " << el.value().dump()
-                 << " last value: " << base[el.key()].dump();
+                 << " key: " << el.key() << " value: " << Slic3r::redact_diagnostic_field_value(el.key(), el.value())
+                 << " last value: " << Slic3r::redact_diagnostic_field_value(el.key(), base[el.key()]);
             continue;
         }
 
@@ -59,8 +52,8 @@ int json_diff::diff_objects(json const &in, json &out, json const &base)
         if (el.value() != base[el.key()]) {
             out[el.key()] = el.value();
                 BOOST_LOG_TRIVIAL(trace) << "json_c diff value changed"
-                 << " key: " << el.key() << " value: " << el.value().dump()
-                 << " last value: " << base[el.key()].dump();
+                 << " key: " << el.key() << " value: " << Slic3r::redact_diagnostic_field_value(el.key(), el.value())
+                 << " last value: " << Slic3r::redact_diagnostic_field_value(el.key(), base[el.key()]);
             continue;
         }
     }
@@ -76,41 +69,6 @@ int json_diff::all2diff_base_reset(json const &base)
     BOOST_LOG_TRIVIAL(trace) << "all2diff_base_reset";
     all2diff_base = base;
     return 0;
-}
-
-bool json_diff::load_compatible_settings(std::string const &type, std::string const &version)
-{
-    // Reload on empty type and version
-    if (!type.empty() || !version.empty()) {
-        std::string type2    = type.empty() ? printer_type : type;
-        std::string version2 = version.empty() ? printer_version : version;
-        if (type2 == printer_type && version2 == printer_version)
-            return false;
-        printer_type    = type2;
-        printer_version = version2;
-    }
-    settings_base.clear();
-    std::string config_file = Slic3r::data_dir() + "/printers/" + printer_type + ".json";
-    boost::nowide::ifstream json_file(config_file.c_str());
-    try {
-        json versions;
-        if (json_file.is_open()) {
-            json_file >> versions;
-            for (auto iter = versions.begin(); iter != versions.end(); ++iter) {
-                if (iter.key() > printer_version)
-                    break;
-                merge_objects(*iter, settings_base);
-            }
-            if (!full_message.empty())
-                diff2all_base_reset(full_message);
-            return true;
-        } else {
-            BOOST_LOG_TRIVIAL(error) << "load_compatible_settings failed, file = " << config_file;
-        }
-    } catch (...) {
-        BOOST_LOG_TRIVIAL(error) << "load_compatible_settings failed, file = " << config_file;
-    }
-    return false;
 }
 
 int json_diff::all2diff(json const &in, json &out)
@@ -154,8 +112,8 @@ int json_diff::restore_objects(json const &in, json &out, json const &base)
             out[el.key()] = in[el.key()];
             BOOST_LOG_TRIVIAL(trace) << "json_c restore type changed"
                   << " key: " << el.key() << " value: "
-                  << in[el.key()].dump()
-                  << " last value: " << el.value().dump();
+                  << Slic3r::redact_diagnostic_field_value(el.key(), in[el.key()])
+                  << " last value: " << Slic3r::redact_diagnostic_field_value(el.key(), el.value());
             continue;
         }
 
@@ -197,7 +155,7 @@ int json_diff::restore_append_objects(json const &in, json &out)
         if (!out.contains(el.key()) ) {
             BOOST_LOG_TRIVIAL(trace) << "json_c append new " << el.key()
                         << " type: "  << el.value().type_name()
-                        << " value: " << el.value();
+                        << " value: " << Slic3r::redact_diagnostic_field_value(el.key(), el.value());
             out[el.key()] = el.value();
             continue;
         }
@@ -208,7 +166,7 @@ int json_diff::restore_append_objects(json const &in, json &out)
             if (recur_ret != 0) {
                 BOOST_LOG_TRIVIAL(trace) << "json_c append obj failed"
                                  << " key: " << el.key()
-                                 << " value: " << el.value();
+                                 << " value: " << Slic3r::redact_diagnostic_field_value(el.key(), el.value());
                 return recur_ret;
             }
         }
@@ -216,47 +174,58 @@ int json_diff::restore_append_objects(json const &in, json &out)
     return 0;
 }
 
-void json_diff::merge_objects(json const &in, json &out)
-{
-    for (auto &el : in.items()) {
-        if (!out.contains(el.key())) {
-            out[el.key()] = el.value();
-            continue;
-        }
-        if (el.value().is_object()) {
-            merge_objects(el.value(), out[el.key()]);
-            continue;
-        }
-        out[el.key()] = el.value();
-    }
-}
-
 int json_diff::diff2all(json const &in, json &out, std::vector<std::string> const &print_keys_replaced_whole)
 {
-    const auto in_print   = in.find("print");
-    const auto base_print = diff2all_base.find("print");
-    if (in_print != in.end() && in_print->is_object() && base_print != diff2all_base.end() && base_print->is_object()) {
-        const bool carries_group = std::any_of(print_keys_replaced_whole.begin(), print_keys_replaced_whole.end(),
-                                               [&in_print](const std::string &key) { return in_print->contains(key); });
-        if (carries_group)
-            for (const std::string &key : print_keys_replaced_whole)
-                base_print->erase(key);
+    const auto in_print = in.find("print");
+    bool       carries_group = false;
+    if (in_print != in.end() && in_print->is_object()) {
+        carries_group = std::any_of(print_keys_replaced_whole.begin(), print_keys_replaced_whole.end(),
+                                    [&in_print](const std::string &key) { return in_print->contains(key); });
+    }
+    const auto erase_print_group = [&print_keys_replaced_whole](json &document) {
+        if (!document.is_object())
+            return;
+        auto print_it = document.find("print");
+        if (print_it == document.end() || !print_it->is_object())
+            return;
+        for (const std::string &key : print_keys_replaced_whole)
+            print_it->erase(key);
+    };
+
+    json effective_base = diff2all_base;
+    json live_base      = report_base;
+    if (carries_group) {
+        erase_print_group(effective_base);
+        erase_print_group(live_base);
     }
 
-    if (!diff2all_base.empty()) {
-        int ret = restore_objects(in, out, diff2all_base);
-        if (ret < 0) {
-            BOOST_LOG_TRIVIAL(trace) << "json_c restore failed";
-            decode_error_count++;
-            return ret;
-        }
-    } else {
+    if (effective_base.empty() || live_base.empty()) {
         BOOST_LOG_TRIVIAL(trace) << "json_c restore base empty";
         decode_error_count++;
         return -1;
     }
-    restore_append_objects(in, out);
-    diff2all_base = out;
+
+    json next_effective;
+    int  ret = restore_objects(in, next_effective, effective_base);
+    if (ret < 0) {
+        BOOST_LOG_TRIVIAL(trace) << "json_c restore failed";
+        decode_error_count++;
+        return ret;
+    }
+    restore_append_objects(in, next_effective);
+
+    json next_live;
+    if (restore_objects(in, next_live, live_base) < 0) {
+        BOOST_LOG_TRIVIAL(trace) << "json_c restore failed";
+        decode_error_count++;
+        return -1;
+    }
+    restore_append_objects(in, next_live);
+
+    out           = next_effective;
+    diff2all_base = std::move(next_effective);
+    report_base   = std::move(next_live);
+
     decode_error_count = 0;
     return 0;
 }
@@ -269,9 +238,9 @@ void json_diff::compare_print(json &a, json &b)
         }
         if (e.value() != b[e.key()]) {
             BOOST_LOG_TRIVIAL(trace) << "json_c compare not equal: key: " << e.key()
-                                 << " value: " << e.value();
+                                 << " value: " << Slic3r::redact_diagnostic_field_value(e.key(), e.value());
             BOOST_LOG_TRIVIAL(trace) << "json_c compare vs value "
-                                 << " vs value: " << b[e.key()];
+                                 << " vs value: " << Slic3r::redact_diagnostic_field_value(e.key(), b[e.key()]);
 
         }
     }
@@ -289,10 +258,12 @@ bool json_diff::is_need_request()
 int json_diff::diff2all_base_reset(json &base)
 {
     BOOST_LOG_TRIVIAL(trace) << "diff2all_base_reset";
-    full_message = base;
-    if (!settings_base.empty()) {
-        merge_objects(settings_base, base);
+    if (base.empty()) {
+        report_base.clear();
+        diff2all_base.clear();
+        return 0;
     }
+    report_base   = base;
     diff2all_base = base;
     return 0;
 }

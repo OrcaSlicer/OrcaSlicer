@@ -2039,14 +2039,14 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV1(MachineObject* obj
         return false;
     }
 
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "failed") {
-        const auto& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
-        show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-        return false;
-    }
-
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "fail") {
-        const wxString& err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), obj_nozzle_mapping_ptr->GetErrno());
+    if (obj_nozzle_mapping_ptr->IsFailed()) {
+        wxString err_msg;
+        if (obj_nozzle_mapping_ptr->GetErrno() == 0 && obj_nozzle_mapping_ptr->GetResultCode() == -1) {
+            err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
+        } else {
+            const int code = obj_nozzle_mapping_ptr->GetErrno() != 0 ? obj_nozzle_mapping_ptr->GetErrno() : obj_nozzle_mapping_ptr->GetResultCode();
+            err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), code);
+        }
         show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
         return false;
     }
@@ -2114,14 +2114,14 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
         return false;
     }
 
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "failed") {
-        const auto& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
-        show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-        return false;
-    }
-
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "fail") {
-        const wxString& err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), obj_nozzle_mapping_ptr->GetErrno());
+    if (obj_nozzle_mapping_ptr->IsFailed()) {
+        wxString err_msg;
+        if (obj_nozzle_mapping_ptr->GetErrno() == 0 && obj_nozzle_mapping_ptr->GetResultCode() == -1) {
+            err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
+        } else {
+            const int code = obj_nozzle_mapping_ptr->GetErrno() != 0 ? obj_nozzle_mapping_ptr->GetErrno() : obj_nozzle_mapping_ptr->GetResultCode();
+            err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), code);
+        }
         show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
         return false;
     }

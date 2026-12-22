@@ -15,8 +15,7 @@ public:
 
 public:
 
-    static void ParseV1_0(const nlohmann::json &print_json, DevBed *system);
-    static void ParseV2_0(const nlohmann::json &print_json, DevBed *system);
+    static void ParseOpcp(const nlohmann::json &print_json, DevBed *system);
 
 private:
 

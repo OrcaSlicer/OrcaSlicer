@@ -189,9 +189,9 @@ public:
     };
     int         extruder_id = 0;
     NozzleVolumeType nozzle_volume_type = NozzleVolumeType::nvtStandard;
-    int         tray_id = 0;
-    int         ams_id = 0;
-    int         slot_id = 0;
+    int         tray_id = -1;
+    int         ams_id = -1;
+    int         slot_id = -1;
     int         cali_idx = -1;
     int         nozzle_pos_id = -1; //-1 means no nozzle pos
     float       nozzle_diameter;

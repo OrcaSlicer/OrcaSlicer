@@ -5583,15 +5583,15 @@ void StatusPanel::on_ams_unload(SimpleEvent &event)
         std::string curr_ams_id = m_ams_control->GetCurentAms();
         std::string curr_can_id = m_ams_control->GetCurrentCan(curr_ams_id);
 
-        if (obj->is_enable_np) {
+        if (obj->is_opcp()) {
+            // The selected lane picks the tool to unload: the one holding it, else the one it feeds.
+            obj->command_ams_change_filament(false, curr_ams_id, curr_can_id);
+        } else if (obj->is_enable_np) {
             try {
                 for (auto ext : obj->GetExtderSystem()->GetExtruders()) {
                     if (ext.GetSlotNow().ams_id == curr_ams_id && ext.GetSlotNow().slot_id == curr_can_id) { obj->command_ams_change_filament(false, curr_ams_id, "255"); }
                 }
             } catch (...) {}
-        } else if (obj->is_opcp()) {
-            // The selected lane picks the tool to unload: the one holding it, else the one it feeds.
-            obj->command_ams_change_filament(false, curr_ams_id, curr_can_id);
         } else {
             obj->command_ams_change_filament(false, curr_ams_id, "255");
         }

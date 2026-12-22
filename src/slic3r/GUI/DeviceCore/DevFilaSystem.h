@@ -35,7 +35,7 @@ struct DevFilamentDryingPreset;
  * This class is used in two contexts with different population paths:
  *
  * 1. AMS Trays (within DevFilaSystem):
- *    NetworkAgent → MachineObject::parse_json() → DevFilaSystemParser::ParseV1_0()
+ *    NetworkAgent → MachineObject::parse_json() → DevFilaSystemParser::ParseOpcp()
  *
  * 2. Virtual Trays (MachineObject::vt_slot for external/manual filament):
  *    NetworkAgent → MachineObject::parse_json() → MachineObject::parse_vt_tray()
@@ -427,7 +427,7 @@ struct DevTopologyUnit
  *       ↓
  *   MachineObject::parse_json() (delegates to DevFilaSystemParser)
  *       ↓
- *   DevFilaSystemParser::ParseV1_0() (populates this DevFilaSystem instance)
+ *   DevFilaSystemParser::ParseOpcp() (populates this DevFilaSystem instance)
  *       ↓
  *   GUI functions like build_filament_ams_list() read from here
  *
@@ -549,28 +549,18 @@ private:
 class DevFilaSystemParser
 {
 public:
-    static void ParseV1_0(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
-
-    static void ParseAgentFilament(const nlohmann::json& data, MachineObject* obj, DevFilaSystem* system);
-
     // Reads the units of an OPCP manifest's capabilities.topology (OPCP 06, Topology). Anything but an
     // object describes no unit.
     static void ParseTopology(const nlohmann::json& topology, DevFilaSystem* system);
     static void ParseOpcpDrying(const nlohmann::json& unit_json, DevAms* curr_ams);
 
-    // An OPCP printer's units and slots (OPCP 06); ParseV1_0 reads every other printer's.
-    static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
-
-    // Legacy additive fields OPCP parsing leaves alone: outer ams masks and per-unit zone_info and
-    // dry fan bits. Updates only units that already exist.
-    static void ParseAdditive(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
+    // An OPCP printer's units and slots (OPCP 06).
+    static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only,
+                          bool consume_tray_holds = true);
 
 private:
-    static void ParseAmsBits(const nlohmann::json& ams_json, MachineObject* obj);
-    static void ParseAmsTrayBits(const nlohmann::json& ams_json, MachineObject* obj);
-    static void ParseDryFanStatus(const std::string& info, DevAms* curr_ams);
-    static void ParseUnitZones(const nlohmann::json& unit_json, DevAms* curr_ams);
-    static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id, int lane_count);
+    static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id,
+                               int lane_count, bool consume_tray_holds = true);
 };
 
 struct DevFilamentDryingPreset

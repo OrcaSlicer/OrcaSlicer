@@ -25,6 +25,7 @@
 #include <libslic3r/ProjectTask.hpp>
 #include <libslic3r/Preset.hpp>
 #include <libslic3r/Config.hpp>
+#include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevPresetHost.h>
@@ -36,13 +37,19 @@
 #include <slic3r/GUI/DeviceCore/DevFan.h>
 #include <slic3r/GUI/DeviceCore/DevMapping.h>
 #include <slic3r/GUI/DeviceCore/DevNozzleSystem.h>
+#include <slic3r/GUI/DeviceCore/DevNozzleRack.h>
 #include <slic3r/GUI/DeviceCore/DevChamber.h>
+#include <slic3r/GUI/DeviceCore/DevBed.h>
 #include <slic3r/GUI/DeviceCore/DevConfig.h>
 #include <slic3r/GUI/DeviceCore/DevCtrl.h>
+#include <slic3r/GUI/DeviceCore/DevFilaSwitch.h>
 #include <slic3r/GUI/DeviceCore/DevDefs.h>
 #include <slic3r/GUI/DeviceCore/DevLamp.h>
 #include <slic3r/GUI/DeviceCore/DevPrintOptions.h>
 #include <slic3r/GUI/DeviceCore/DevStorage.h>
+#include <slic3r/GUI/DeviceCore/DevStatus.h>
+#include <slic3r/GUI/DeviceCore/DevAxis.h>
+#include <slic3r/GUI/DeviceCore/DevExtensionTool.h>
 #include <slic3r/GUI/DeviceCore/DevUpgrade.h>
 #include <slic3r/GUI/DeviceCore/DevUtilBackend.h>
 #include <slic3r/GUI/FilamentMappingUtils.hpp>
@@ -70,13 +77,21 @@
 
 #include <nlohmann/json.hpp>
 
+#include <wx/colour.h>
 #include <wx/datetime.h>
 #include <wx/string.h>
+
+#include <boost/filesystem/directory.hpp>
+#include <boost/filesystem/operations.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/nowide/fstream.hpp>
+#include <boost/system/error_code.hpp>
 
 #include <chrono>
 #include <functional>
 #include <ctime>
 #include <memory>
+#include <limits>
 #include <cstdint>
 #include <optional>
 #include <set>
@@ -208,6 +223,44 @@ struct ScopedPrinterModelRegistry
 
     ScopedPrinterModelRegistry(const ScopedPrinterModelRegistry&)            = delete;
     ScopedPrinterModelRegistry& operator=(const ScopedPrinterModelRegistry&) = delete;
+};
+
+namespace fs = boost::filesystem;
+
+// Points resources_dir() at the repository resources and data_dir() at a temporary folder with
+// its own printers/ profile directory, and restores both on destruction.
+struct ScopedDeviceDirs
+{
+    ScopedDeviceDirs()
+        : m_previous_resources(resources_dir())
+        , m_previous_data(data_dir())
+        , m_data(fs::temp_directory_path() / fs::unique_path("orca-device-phase3-%%%%-%%%%"))
+    {
+        fs::create_directories(m_data / "printers");
+        set_resources_dir((fs::path(PROFILES_DIR).parent_path()).string());
+        set_data_dir(m_data.string());
+    }
+    ~ScopedDeviceDirs()
+    {
+        set_resources_dir(m_previous_resources);
+        set_data_dir(m_previous_data);
+        boost::system::error_code ec;
+        fs::remove_all(m_data, ec);
+    }
+
+    void write_printer(const std::string& model, const std::string& text) const
+    {
+        boost::nowide::ofstream file((m_data / "printers" / (model + ".json")).string());
+        file << text;
+    }
+
+    ScopedDeviceDirs(const ScopedDeviceDirs&)            = delete;
+    ScopedDeviceDirs& operator=(const ScopedDeviceDirs&) = delete;
+
+private:
+    std::string m_previous_resources;
+    std::string m_previous_data;
+    fs::path    m_data;
 };
 
 // `model` is the list's dev_model_name; a null one leaves the field out.
@@ -2410,10 +2463,9 @@ TEST_CASE("Full-snapshot requests keep the request throttle", "[DeviceManager][E
 
 namespace {
 // A LAN device connected through the agent `agent_id` (an OPCP printer through the Orca agent
-// unless named), with the status path of parse_json: each report is merged into the device's
-// stored copy as parse_json merges it, and the merged print object goes through the parsers
-// parse_json runs for it, in its order. parse_json itself needs the GUI application, which these
-// tests run without.
+// unless named), driven through the real report entry point. The shared acceptance front fixes
+// the input contract from the connection identity and keeps GUI-only delivery safe without a
+// running application.
 struct StatusRig
 {
     ScopedAppConfig                    app_config;
@@ -2434,36 +2486,39 @@ struct StatusRig
         object->printer_agent_id = agent_id;
     }
 
-    // An OPCP printer's report goes through the real entry point. parse_json needs the running app,
-    // so another printer's report is read by the parse_json steps these tests look at.
+    // Every printer's status report goes through the real entry point with its connection's
+    // contract; no test assembles a parser call by hand.
     void report(int msg, const std::string& fields)
     {
         const std::string payload = R"({"print":{"command":"push_status","msg":)" + std::to_string(msg) +
                                     R"(,"sequence_id":"31000")" + (fields.empty() ? "" : "," + fields) + "}}";
-        if (object->is_opcp()) {
-            REQUIRE(object->parse_report("lan", payload) == 0);
-            return;
-        }
-        json envelope = json::parse(payload);
-        json merged   = envelope;
-        if (msg == 0)
-            object->print_json.diff2all_base_reset(envelope);
-        else
-            REQUIRE(object->print_json.diff2all(envelope, merged) == 0);
-        const json& print = merged["print"];
-        ExtderSystemParser::ParseV1_0(print, object->GetExtderSystem());
-        if (print.contains("ams"))
-            DevFilaSystemParser::ParseV1_0(print, object, object->GetFilaSystem().get(), false);
-        object->parse_new_info(print);
+        REQUIRE(object->parse_json("lan", payload) == 0);
+    }
+
+    // A status report as the compatible legacy stream accepts it, without msg or with a chosen
+    // msg field (a full snapshot when omitted).
+    void raw_status_report(const std::string& print_fields)
+    {
+        REQUIRE(object->parse_json("lan", R"({"print":{"command":"push_status",)" + print_fields + "}}") == 0);
     }
 
     // A usable get_capabilities reply carrying `capabilities`.
     void manifest(const std::string& capabilities)
     {
-        REQUIRE(object->parse_report("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":)" + capabilities + "}}") == 0);
+        REQUIRE(object->parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":)" + capabilities + "}}") == 0);
     }
     // A usable manifest whose capabilities are the topology alone.
     void topology(const json& topology) { manifest(json{{"topology", topology}}.dump()); }
+
+    // A status report built as a JSON object, for fields that need computed bitfields.
+    void report_fields(int msg, const json& fields)
+    {
+        json print = fields.is_object() ? fields : json::object();
+        print["command"]     = "push_status";
+        print["msg"]         = msg;
+        print["sequence_id"] = "31000";
+        REQUIRE(object->parse_json("lan", json{{"print", print}}.dump()) == 0);
+    }
 };
 } // namespace
 
@@ -2877,7 +2932,7 @@ TEST_CASE("A Bambu H2C's report is read in Bambu's format as before", "[DeviceMa
 {
     StatusRig rig(BBL_PRINTER_AGENT_ID);
     MachineObject& object = *rig.object;
-    // parse_json reads the AMS before the markers, so the second report is the first read with them on.
+    // The report reader reads the AMS before the markers, so the second report is the first read with them on.
     rig.report(0, h2c_report());
     rig.report(0, h2c_report());
 
@@ -2952,8 +3007,8 @@ TEST_CASE("A one-tool OPCP block takes tool 0's temperatures from the flat field
     StatusRig rig;
     rig.report(0, device_fields(opcp_tools(1)) + R"(,"nozzle_temper":31.6,"nozzle_target_temper":210)");
     const auto tool = rig.object->GetExtderSystem()->GetExtderById(0);
-    CHECK(tool->GetCurrentTemp() == 31);
-    CHECK(tool->GetTargetTemp() == 210);
+    CHECK(tool->GetCurrentTemp() == 31.6f);
+    CHECK(tool->GetTargetTemp() == 210.0f);
     // The block's slot stays: the flat fields carry no tray_now on OPCP.
     CHECK(tool->GetSlotNow().ams_id == "255");
 }
@@ -3081,6 +3136,9 @@ TEST_CASE("A nozzle swap from a rack shows on the tool, and spares are listed ap
     rig.report(1, device_fields(swap));
     CHECK(tools.GetNozzleFlowType(1) == NozzleFlowType::H_FLOW);
     CHECK(tools.GetNozzleType(1) == NozzleType::ntHardenedSteel);
+    // Retained canonical entries were remounted, so nozzle 3 is spare again.
+    CHECK(nozzles.GetOpcpSpareNozzles().count(1) == 1);
+    CHECK(nozzles.GetOpcpSpareNozzles().count(3) == 1);
 
     // A reconnect shows no nozzle until the printer reports again.
     rig.object->reset();
@@ -3418,17 +3476,19 @@ TEST_CASE("An OPCP tool's part_fan is read by the tool's id, not its place in to
     CHECK(fan.ToolPartFan(2147483647));
 }
 
-TEST_CASE("An OPCP printer's fans are set one by one, whatever airflow modes it describes", "[DeviceManager][OPCP]")
+TEST_CASE("An OPCP printer's fan panel keeps its manifest fans while status airflow modes are read", "[DeviceManager][OPCP]")
 {
     StatusRig rig;
     DevFan&   fan = *rig.object->GetFan();
-    // OPCP has no airflow modes: neither the manifest's capabilities.airduct nor status device.airduct
-    // gives the printer any, so the fan panel offers each fan the manifest and topology name.
+    // The manifest's retired airduct block is not read, but status device.airduct is the additive
+    // legacy alternative and keeps its airflow modes.
     rig.manifest(R"({"flags":{"support_aux_fan":true,"support_chamber_fan":true},
                      "airduct":{"modes":[{"id":0,"ctrl":[1,3],"off":[6]}],"cooling_filter":true}})");
     rig.report(0, R"("device":{"airduct":{"modeCur":0,"subMode":1,"parts":[{"id":16,"func":1,"state":40,"range":6553600}]}})");
-    CHECK_FALSE(fan.GetSupportAirduct());
+    CHECK(fan.GetSupportAirduct());
     CHECK(fan.GetAirDuctData().modes.empty());
+    CHECK(fan.GetAirDuctData().curren_mode == 0);
+    CHECK(fan.GetAirDuctData().m_sub_mode == 1);
     CHECK_FALSE(fan.GetAirDuctData().IsSupportCoolingFilter());
 
     fan.converse_to_duct(fan.ToolPartFan(0), fan.ManifestAuxFan(), fan.ManifestChamberFan());
@@ -3531,7 +3591,7 @@ TEST_CASE("An OPCP timelapse storage check and deletion are answered by their se
     StatusRig      rig;
     MachineObject& object = *rig.object;
     auto reply = [&](const std::string& command, const std::string& sequence_id, const std::string& fields) {
-        REQUIRE(object.parse_report("lan", R"({"camera":{"command":")" + command + R"(","sequence_id":")" + sequence_id + R"(",)" +
+        REQUIRE(object.parse_json("lan", R"({"camera":{"command":")" + command + R"(","sequence_id":")" + sequence_id + R"(",)" +
                                                fields + "}}") == 0);
     };
 
@@ -3543,8 +3603,14 @@ TEST_CASE("An OPCP timelapse storage check and deletion are answered by their se
     CHECK(check.at("total_layer") == 250);
     CHECK_FALSE(check.contains("storage"));
 
-    // Another request's reply does not answer it.
+    // Another request's reply does not answer it, even when it carries the legacy sub_command.
     reply("ipcam_get_media_info", "7", R"("result":0,"is_enough":true,"file_count":0)");
+    CHECK_FALSE(object.timelapse_storage_check_done);
+    reply("ipcam_get_media_info", "7",
+          R"("sub_command":"is_timelapse_storage_enough","result":0,"is_enough":true,"file_count":0)");
+    CHECK_FALSE(object.timelapse_storage_check_done);
+    reply("ipcam_get_media_info", "7junk",
+          R"("sub_command":"is_timelapse_storage_enough","result":0,"is_enough":true,"file_count":0)");
     CHECK_FALSE(object.timelapse_storage_check_done);
 
     reply("ipcam_get_media_info", check.at("sequence_id").get<std::string>(), R"("result":0,"is_enough":false,"file_count":6)");
@@ -3848,15 +3914,113 @@ TEST_CASE("An OPCP printer keeps its access code when a get_access_code reply pa
     // OPCP has no system.get_access_code, and the Slicer never asks for it: a reply on the report
     // topic answers another client.
     StatusRig rig;
-    REQUIRE(rig.object->parse_report("lan", R"({"system":{"command":"get_access_code","sequence_id":"7","access_code":"other-code"}})") == 0);
+    REQUIRE(rig.object->parse_json("lan", R"({"system":{"command":"get_access_code","sequence_id":"7","access_code":"other-code"}})") == 0);
     CHECK(rig.object->get_access_code() == "access-code");
+    // Even beside a status frame the ignored credential is not stored as status state.
+    REQUIRE(rig.object->parse_json("lan", R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE"},"system":{"command":"get_access_code","sequence_id":"7","access_code":"other-code"}})") == 0);
+    CHECK(rig.object->get_access_code() == "access-code");
+    CHECK(rig.object->print_json.merged().dump().find("other-code") == std::string::npos);
+    CHECK_FALSE((rig.object->print_json.merged().contains("system") &&
+                 rig.object->print_json.merged()["system"].is_object() &&
+                 rig.object->print_json.merged()["system"].contains("access_code")));
+}
+
+TEST_CASE("Compatible get_access_code replies hand off credentials without caching status", "[DeviceManager][integration][phase7]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE"},
+        "system":{"command":"get_access_code","access_code":"compat-secret"}})") == 0);
+    CHECK(object.get_access_code() == "compat-secret");
+    CHECK(object.has_access_right());
+    const json merged = object.print_json.merged();
+    CHECK(merged.dump().find("compat-secret") == std::string::npos);
+    CHECK_FALSE((merged.contains("system") && merged["system"].is_object() && merged["system"].contains("access_code")));
+    const auto saved = bambu.app_config.config.get_local_machines().find("status-rig-device");
+    REQUIRE(saved != bambu.app_config.config.get_local_machines().end());
+    CHECK(saved->second.access_code == "compat-secret");
+
+    // Revocation still applies until a fresh compatible handoff stores the code again.
+    object.revoke_access();
+    CHECK_FALSE(object.has_access_right());
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"get_access_code","access_code":"renewed-secret"}})") == 0);
+    CHECK(object.get_access_code() == "renewed-secret");
+    CHECK(object.has_access_right());
+}
+
+TEST_CASE("Envelope t_utc updates timing from the incoming frame, not restored status", "[DeviceManager][integration][phase7]")
+{
+    const std::string agent_id = GENERATE(std::string(ORCA_PRINTER_AGENT_ID), std::string(BBL_PRINTER_AGENT_ID));
+    StatusRig      rig(agent_id.c_str());
+    MachineObject& object = *rig.object;
+    const uint64_t first_ms = 1700000000000ULL;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"print_percent":10},
+        "t_utc":)" + std::to_string(first_ms) + "}") == 0);
+    CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(object.last_utc_time.time_since_epoch()).count() ==
+          static_cast<long long>(first_ms));
+    CHECK_FALSE(object.print_json.merged().contains("t_utc"));
+
+    // A diff without t_utc uses the incoming frame's time, never the restored timestamp above.
+    const auto before = std::chrono::system_clock::now();
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"print_percent":20}})") == 0);
+    CHECK(object.last_utc_time >= before);
+    CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(object.last_utc_time.time_since_epoch()).count() !=
+          static_cast<long long>(first_ms));
+
+    const uint64_t second_ms = 1800000000000ULL;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"print_percent":30},
+        "t_utc":)" + std::to_string(second_ms) + "}") == 0);
+    CHECK(std::chrono::duration_cast<std::chrono::milliseconds>(object.last_utc_time.time_since_epoch()).count() ==
+          static_cast<long long>(second_ms));
+}
+
+TEST_CASE("Envelope t_utc timing dedupes, resets on incoming gaps and rejects oversized stamps",
+          "[DeviceManager][integration][phase7]")
+{
+    const std::string agent_id = GENERATE(std::string(ORCA_PRINTER_AGENT_ID), std::string(BBL_PRINTER_AGENT_ID));
+    StatusRig          rig(agent_id.c_str());
+    MachineObject&     object = *rig.object;
+    const auto report_at = [&object](uint64_t stamp) {
+        return object.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"print_percent":10},
+            "t_utc":)" + std::to_string(stamp) + "}") == 0;
+    };
+    const uint64_t base = 1700000000000ULL;
+    REQUIRE(report_at(base));
+    REQUIRE(object.get_message_delay().size() == 1);
+    REQUIRE(report_at(base));
+    CHECK(object.get_message_delay().size() == 1); // duplicate timestamp not appended
+
+    REQUIRE(report_at(base + 1000));
+    REQUIRE(object.get_message_delay().size() == 2);
+    const uint64_t gap = base + 1800000; // MINUTE_30 after the first sample
+    REQUIRE(report_at(gap));
+    REQUIRE(object.get_message_delay().size() == 1);
+    CHECK(std::get<1>(object.get_message_delay().front()) == gap);
+
+    const auto before = std::chrono::system_clock::now();
+    REQUIRE(report_at(std::numeric_limits<uint64_t>::max()));
+    CHECK(object.get_message_delay().size() == 1); // oversized stamp rejected, not appended
+    CHECK(object.last_utc_time >= before);         // falls back to the incoming frame time
+}
+
+TEST_CASE("A full status snapshot advances the push counter once for both contracts",
+          "[DeviceManager][integration][phase7]")
+{
+    const std::string agent_id = GENERATE(std::string(ORCA_PRINTER_AGENT_ID), std::string(BBL_PRINTER_AGENT_ID));
+    StatusRig          rig(agent_id.c_str());
+    MachineObject&     object = *rig.object;
+    const int before = object.m_push_count;
+    rig.report(0, R"("gcode_state":"IDLE")");
+    CHECK(object.m_push_count == before + 1);
+    rig.report(1, R"("print_percent":5)");
+    CHECK(object.m_push_count == before + 2);
 }
 
 namespace {
 // An extrusion_cali_get reply to `sequence_id` for `diameter`, carrying `tail`.
 void pa_table_reply(MachineObject& object, const std::string& sequence_id, const std::string& diameter, const std::string& tail)
 {
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
                                            R"(","nozzle_diameter":")" + diameter + R"(",)" + tail + "}}") == 0);
 }
 } // namespace
@@ -3907,11 +4071,11 @@ TEST_CASE("An OPCP pressure-advance table is read whole, each entry keeping its 
     const std::string sequence_id = request.at("sequence_id");
 
     // A reply to a request of no read in progress changes nothing.
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":"7","result":0,"filaments":[{"filament_id":"OFDSrzZ8","name":"stale","cali_idx":9,"nozzle_diameter":"0.4","k_value":"0.05","n_coef":"0"}]}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":"7","result":0,"filaments":[{"filament_id":"OFDSrzZ8","name":"stale","cali_idx":9,"nozzle_diameter":"0.4","k_value":"0.05","n_coef":"0"}]}})") == 0);
     CHECK(object.pa_calib_tab.empty());
 
     // The reply names no diameter of its own: each entry names its own, an old 0.8 mm one too.
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
                                            R"(","result":0,"filaments":[)"
                                            R"({"filament_id":"OFDSrzZ8","name":"PLA 0.4","cali_idx":3,"nozzle_diameter":"0.4","k_value":"0.040","n_coef":"0.000"},)"
                                            R"({"filament_id":"OFDSrzZ8","name":"PLA 0.6","cali_idx":4,"nozzle_diameter":"0.6","k_value":0.03,"n_coef":0},)"
@@ -3935,7 +4099,7 @@ TEST_CASE("An OPCP pressure-advance table is read whole, each entry keeping its 
     object.cali_version = 4;
     REQUIRE(object.command_get_opcp_pa_table() == 0);
     const std::string next = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + next +
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + next +
                                            R"(","result":0,"filaments":[{"filament_id":"OFDSrzZ8","name":"PLA 0.8 new","cali_idx":6,"nozzle_diameter":"0.8","ams_id":1,"slot_id":2,"k_value":0.021,"n_coef":0}]}})") == 0);
     REQUIRE(object.pa_calib_tab.size() == 1);
     CHECK(object.pa_calib_tab[0].name == "PLA 0.8 new");
@@ -4014,7 +4178,7 @@ TEST_CASE("An OPCP printer's calibration results name their slots by ams_id and 
     MachineObject& object = *rig.object;
     rig.report(0, device_fields(opcp_tools(2)));
 
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20064","result":0,"nozzle_diameter":"0.4",
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20064","result":0,"nozzle_diameter":"0.4",
         "filaments":[{"filament_id":"OFDSrzZ8","setting_id":"","ams_id":1,"slot_id":2,"extruder_id":0,"k_value":"0.038","n_coef":"0.000","confidence":0},
                      {"filament_id":"OFYPdQJh","setting_id":"","ams_id":254,"slot_id":0,"extruder_id":1,"k_value":"0.041","n_coef":"0.000","confidence":1},
                      {"filament_id":"OFDSrzZ8","ams_id":"bad"}]}})") == 0);
@@ -4028,7 +4192,7 @@ TEST_CASE("An OPCP printer's calibration results name their slots by ams_id and 
     CHECK(object.pa_calib_results[1].tray_id == 254);
     CHECK(object.pa_calib_results[1].confidence == 1);
 
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20067","result":0,"nozzle_diameter":"0.4",
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20067","result":0,"nozzle_diameter":"0.4",
         "filaments":[{"ams_id":0,"slot_id":3,"filament_id":"OFDSrzZ8","setting_id":"","flow_ratio":"0.975","confidence":0}]}})") == 0);
     CHECK(object.get_flow_calib_result);
     REQUIRE(object.flow_ratio_results.size() == 1);
@@ -4036,7 +4200,7 @@ TEST_CASE("An OPCP printer's calibration results name their slots by ams_id and 
     CHECK_THAT(object.flow_ratio_results[0].flow_ratio, Catch::Matchers::WithinAbs(0.975, 1e-6));
 
     // A failed reply answers the request with no results.
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20068","result":-19,"reason":"no result"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20068","result":-19,"reason":"no result"}})") == 0);
     CHECK(object.get_flow_calib_result);
     CHECK(object.flow_ratio_results.empty());
 }
@@ -4111,7 +4275,7 @@ TEST_CASE("An OPCP calibration result that names no tool belongs to the tool its
     calibrated.extruder_id = 1;
     object.selected_cali_preset = {calibrated};
 
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20064","result":0,"nozzle_diameter":"0.4",
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20064","result":0,"nozzle_diameter":"0.4",
         "filaments":[{"filament_id":"OFDSrzZ8","setting_id":"","ams_id":254,"slot_id":0,"nozzle_id":"HS00-0.4","k_value":"0.020","n_coef":"0.000","confidence":0},
                      {"filament_id":"OFDSrzZ8","setting_id":"","ams_id":0,"slot_id":1,"k_value":"0.022","n_coef":"0.000","confidence":0}]}})") == 0);
     REQUIRE(object.pa_calib_results.size() == 2);
@@ -4245,9 +4409,9 @@ TEST_CASE("An OPCP printer offers its calibrations and door option as its manife
     CHECK_FALSE(object.support_door_open_check());
 
     // A refused run is told, whatever the reason.
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"extrusion_cali","sequence_id":"20060","result":-19,"reason":"nozzle_diameter is not matched"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali","sequence_id":"20060","result":-19,"reason":"nozzle_diameter is not matched"}})") == 0);
     CHECK(object.last_command_refusal == wxString("Selected diameter and machine diameter do not match"));
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"flowrate_cali","sequence_id":"20061","result":-19,"reason":"unsupported command"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_cali","sequence_id":"20061","result":-19,"reason":"unsupported command"}})") == 0);
     CHECK(object.last_command_refusal == wxString("unsupported command"));
 }
 
@@ -4362,12 +4526,12 @@ TEST_CASE("A refused door setting puts back the one an OPCP printer had", "[Devi
     CHECK(sent.at("config") == 2);
     CHECK(object.get_door_open_check_state() == MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
     const std::string accepted = sent.at("sequence_id").get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + accepted + R"(","result":0}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + accepted + R"(","result":0}})") == 0);
     CHECK(object.get_door_open_check_state() == MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
 
     object.command_set_door_open_check(MachineObject::DOOR_OPEN_CHECK_ENABLE_WARNING);
     const std::string refused = rig.agent->published_message.at("system").at("sequence_id").get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + refused + R"(","result":-19,"reason":"door sensor not ready"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + refused + R"(","result":-19,"reason":"door sensor not ready"}})") == 0);
     CHECK(object.get_door_open_check_state() == MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
     CHECK(object.last_command_refusal == opcp_refusal_notice("system.set_door_stat", "door sensor not ready"));
 }
@@ -4437,7 +4601,7 @@ TEST_CASE("An OPCP printer's timelapse switch puts back the setting a refusal le
     CHECK(object.camera_timelapse);
 
     const std::string refused = sent.at("sequence_id").get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":")" + refused +
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":")" + refused +
                                            R"(","result":-19,"reason":"no storage"}})") == 0);
     CHECK_FALSE(object.camera_timelapse);
     CHECK(object.last_command_refusal == opcp_refusal_notice("camera.ipcam_timelapse", "no storage"));
@@ -4445,7 +4609,7 @@ TEST_CASE("An OPCP printer's timelapse switch puts back the setting a refusal le
     // An accepted change keeps the new setting, which status then reports.
     REQUIRE(object.command_ipcam_timelapse(true) == 0);
     const std::string accepted = rig.agent->published_message.at("camera").at("sequence_id").get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":")" + accepted +
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":")" + accepted +
                                            R"(","result":0,"control":"enable"}})") == 0);
     CHECK(object.camera_timelapse);
     rig.report(1, R"("ipcam":{"timelapse":"enable"})");
@@ -4517,7 +4681,7 @@ TEST_CASE("Each OPCP manifest replaces the flags it carries, and status still op
     CHECK(object.is_support_bed_leveling == 0);
     // So does a usable one without any capabilities.
     rig.manifest(R"({"flags":{"support_prompt_sound":true}})");
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20004","result":0}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20004","result":0}})") == 0);
     CHECK_FALSE(object.is_support_prompt_sound);
 
     // A flag status reports stands through a manifest that leaves it out.
@@ -4528,7 +4692,7 @@ TEST_CASE("Each OPCP manifest replaces the flags it carries, and status still op
 
     // A failed reply advertises nothing and changes nothing.
     rig.manifest(R"({"flags":{"support_prompt_sound":true}})");
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})") == 0);
     CHECK(object.is_support_prompt_sound);
 
     // The nozzle blob flag is the manifest's.
@@ -4568,13 +4732,13 @@ TEST_CASE("The first OPCP diff without a base asks for a full snapshot, and the 
     StatusRig      rig;
     MachineObject& object = *rig.object;
     const auto     diff   = R"({"print":{"command":"push_status","msg":1,"print_percent":40}})";
-    CHECK(object.parse_report("lan", diff) == -1);
+    CHECK(object.parse_json("lan", diff) == -1);
     REQUIRE(rig.agent->published_message.contains("pushing"));
     CHECK(rig.agent->published_message["pushing"]["command"] == "pushall");
     CHECK(object.mc_print_percent != 40);
 
     const size_t sent = rig.agent->sent.size();
-    CHECK(object.parse_report("lan", diff) == -1);
+    CHECK(object.parse_json("lan", diff) == -1);
     CHECK(rig.agent->sent.size() == sent);
 
     // A full snapshot gives the diffs their base.
@@ -4584,7 +4748,7 @@ TEST_CASE("The first OPCP diff without a base asks for a full snapshot, and the 
 
     // A new transport session drops the base: its own pushall brings the next one.
     object.start_status_session();
-    CHECK(object.parse_report("lan", R"({"print":{"command":"push_status","msg":1,"print_percent":60}})") == -1);
+    CHECK(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"print_percent":60}})") == -1);
     CHECK(object.mc_print_percent == 40);
 }
 
@@ -4593,8 +4757,10 @@ TEST_CASE("An OPCP status report without a msg of 0 or 1 is dropped", "[DeviceMa
     StatusRig      rig;
     MachineObject& object = *rig.object;
     rig.report(0, R"("gcode_state":"RUNNING","print_percent":26)");
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"push_status","print_percent":50}})") == 0);
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"push_status","msg":3,"print_percent":50}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","print_percent":50}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":3,"print_percent":50}})") == 0);
+    // A value that would wrap to 0 when narrowed to int is also unsupported.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":4294967296,"print_percent":50}})") == 0);
     CHECK(object.mc_print_percent == 26);
 }
 
@@ -4604,7 +4770,7 @@ TEST_CASE("An OPCP printer whose service goes away reads offline at once", "[Dev
     MachineObject& object = *rig.object;
     rig.report(0, R"("gcode_state":"IDLE")");
     CHECK(object.is_connected());
-    REQUIRE(object.parse_report("lan", R"({"event":{"event":"client.disconnected"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"event":{"event":"client.disconnected"}})") == 0);
     CHECK_FALSE(object.is_online());
     CHECK_FALSE(object.is_connected());
     // The next message brings it back.
@@ -4617,7 +4783,7 @@ TEST_CASE("A failed get_version keeps an OPCP printer's modules, and the Update 
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_version","sequence_id":"20003","result":0,"module":[
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","sequence_id":"20003","result":0,"module":[
         {"name":"mcu","sw_ver":"1.0","sn":"SN-1","visible":true},
         {"name":"toolhead","sw_ver":"2.0","sn":"SN-2","product_name":"Toolhead board","visible":true},
         {"name":"bootloader","sw_ver":"3.0","sn":"SN-3"},
@@ -4629,7 +4795,7 @@ TEST_CASE("A failed get_version keeps an OPCP printer's modules, and the Update 
     // A module not marked visible, and an accessory the tab shows in a row of its own, are left out.
     CHECK(listed == std::vector<std::string>{"mcu", "toolhead"});
 
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_version","sequence_id":"20004","result":-6020,"reason":"firmware not connected"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","sequence_id":"20004","result":-6020,"reason":"firmware not connected"}})") == 0);
     CHECK(object.module_vers.size() == 4);
 }
 
@@ -4693,7 +4859,7 @@ TEST_CASE("An OPCP printer switches tools only while no job is in progress, and 
     REQUIRE(object.GetCtrl()->command_select_extruder(1) == 0);
     CHECK(object.targ_nozzle_id_from_pc == 1);
     const std::string sequence_id = rig.agent->published_message["print"]["sequence_id"];
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"select_extruder","sequence_id":")" + sequence_id +
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"select_extruder","sequence_id":")" + sequence_id +
                                            R"(","result":-19,"reason":"a job is in progress"}})") == 0);
     CHECK(object.targ_nozzle_id_from_pc == INVALID_EXTRUDER_ID);
     CHECK(object.last_command_refusal == opcp_refusal_notice("print.select_extruder", "a job is in progress"));
@@ -4704,7 +4870,7 @@ TEST_CASE("A refused command the user asked for tells the printer's reason; anot
     StatusRig      rig;
     MachineObject& object = *rig.object;
     auto           reply  = [&object](const std::string& ns, const std::string& command, const std::string& sequence_id, const std::string& tail) {
-        REQUIRE(object.parse_report("lan", R"({")" + ns + R"(":{"command":")" + command + R"(","sequence_id":")" + sequence_id + R"(",)" +
+        REQUIRE(object.parse_json("lan", R"({")" + ns + R"(":{"command":")" + command + R"(","sequence_id":")" + sequence_id + R"(",)" +
                                                tail + "}}") == 0);
     };
     reply("print", "xyz_ctrl", "20013", R"("result":-19,"reason":"xyz_ctrl is not allowed while printing")");
@@ -4739,7 +4905,7 @@ TEST_CASE("A refused print-cache setting is put back, since no OPCP status repor
     REQUIRE(rig.agent->published_message.contains("system"));
     CHECK(object.get_save_remote_print_file_to_storage());
     const std::string sequence_id = rig.agent->published_message["system"]["sequence_id"];
-    REQUIRE(object.parse_report("lan", R"({"system":{"command":"print_cache_set","sequence_id":")" + sequence_id +
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"print_cache_set","sequence_id":")" + sequence_id +
                                            R"(","result":-19,"reason":"no storage"}})") == 0);
     CHECK_FALSE(object.get_save_remote_print_file_to_storage());
     CHECK(object.last_command_refusal == opcp_refusal_notice("system.print_cache_set", "no storage"));
@@ -4747,7 +4913,7 @@ TEST_CASE("A refused print-cache setting is put back, since no OPCP status repor
     // An accepted one stands.
     object.command_set_save_remote_print_file_to_storage(true);
     const std::string accepted = rig.agent->published_message["system"]["sequence_id"];
-    REQUIRE(object.parse_report("lan", R"({"system":{"command":"print_cache_set","sequence_id":")" + accepted + R"(","result":0}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"print_cache_set","sequence_id":")" + accepted + R"(","result":0}})") == 0);
     CHECK(object.get_save_remote_print_file_to_storage());
 }
 
@@ -4755,9 +4921,9 @@ TEST_CASE("An OPCP camera setting is taken only from a successful reply", "[Devi
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":"20070","result":-19,"control":"enable"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":"20070","result":-19,"control":"enable"}})") == 0);
     CHECK_FALSE(object.camera_timelapse);
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":"20071","result":0,"control":"enable"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_timelapse","sequence_id":"20071","result":0,"control":"enable"}})") == 0);
     CHECK(object.camera_timelapse);
 }
 
@@ -4768,7 +4934,7 @@ TEST_CASE("A failed OPCP camera setting presents one actionable refusal", "[Devi
 
     REQUIRE(object.command_ipcam_record(true) == 0);
     const std::string record_sequence = rig.agent->published_message["camera"]["sequence_id"];
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_record_set","sequence_id":")" + record_sequence +
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_record_set","sequence_id":")" + record_sequence +
                                            R"(","result":-19,"reason":"no storage"}})") == 0);
     CHECK(object.last_command_refusal == opcp_refusal_notice("camera.ipcam_record_set", "no storage"));
     CHECK_FALSE(object.last_command_refusal.empty());
@@ -4776,13 +4942,13 @@ TEST_CASE("A failed OPCP camera setting presents one actionable refusal", "[Devi
     object.last_command_refusal.clear();
     REQUIRE(object.command_ipcam_resolution_set("1080p") == 0);
     const std::string resolution_sequence = rig.agent->published_message["camera"]["sequence_id"];
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_resolution_set","sequence_id":")" + resolution_sequence +
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_resolution_set","sequence_id":")" + resolution_sequence +
                                            R"(","result":-19,"reason":"not supported"}})") == 0);
     CHECK(object.last_command_refusal == opcp_refusal_notice("camera.ipcam_resolution_set", "not supported"));
 
     // Another client's reply tells nothing.
     object.last_command_refusal.clear();
-    REQUIRE(object.parse_report("lan", R"({"camera":{"command":"ipcam_record_set","sequence_id":"7","result":-19,"reason":"busy"}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_record_set","sequence_id":"7","result":-19,"reason":"busy"}})") == 0);
     CHECK(object.last_command_refusal.empty());
 }
 
@@ -4969,7 +5135,7 @@ TEST_CASE("A refused OPCP load tells its soft_temp reason only to the client tha
     rig.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}));
     const auto refusal = [&object](const std::string& sequence_id) {
         object.last_command_refusal.clear();
-        REQUIRE(object.parse_report("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id +
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id +
                                                R"(","result":-19,"err_code":117493761,"reason":"box too hot","soft_temp":45}})") == 0);
         return object.last_command_refusal;
     };
@@ -4993,7 +5159,7 @@ TEST_CASE("An OPCP printer's temperature notices follow err_code, not result", "
         REQUIRE(object.command_ams_change_filament(true, "0", "1", 210, 210) == 0);
         const std::string sequence_id = rig.agent->published_message["print"]["sequence_id"];
         object.last_command_refusal.clear();
-        REQUIRE(object.parse_report("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id + R"(",)" + tail + "}}") == 0);
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id + R"(",)" + tail + "}}") == 0);
         return object.last_command_refusal;
     };
 
@@ -5010,7 +5176,7 @@ TEST_CASE("An OPCP printer's temperature notices follow err_code, not result", "
     REQUIRE(object.command_set_chamber(45) == 0);
     const std::string set_sequence = rig.agent->published_message["print"]["sequence_id"];
     object.last_command_refusal.clear();
-    REQUIRE(object.parse_report("lan", R"({"print":{"command":"set_ctt","sequence_id":")" + set_sequence +
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"set_ctt","sequence_id":")" + set_sequence +
                                            R"(","result":-19,"err_code":50384898}})") == 0);
     CHECK(object.last_command_refusal.empty()); // the notice path, not a generic refusal
 
@@ -5089,7 +5255,7 @@ TEST_CASE("A rejected OPCP status diff leaves the error state unchanged", "[Devi
     object.m_opcp_error_message = "kept detail";
     object.m_print_error_img_id = "kept-img";
 
-    CHECK(object.parse_report("lan", R"({"print":{"command":"push_status","msg":1,"print_error":117538834,"message":"rejected","err2":{"img_id":"rejected"}}})") == -1);
+    CHECK(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"print_error":117538834,"message":"rejected","err2":{"img_id":"rejected"}}})") == -1);
     CHECK(object.print_error == 117538833u);
     CHECK(object.m_print_error_raw.empty());
     CHECK(object.m_opcp_error_message == "kept detail");
@@ -5102,10 +5268,10 @@ TEST_CASE("An OPCP reply's err_code is independent of result and never changes s
     MachineObject& object = *rig.object;
     rig.report(0, R"("print_error":117538833,"message":"status detail")");
 
-    CHECK(object.parse_report("lan", R"({"print":{"command":"set_ctt","sequence_id":"7","result":0,"err_code":50384898}})") == 0);
+    CHECK(object.parse_json("lan", R"({"print":{"command":"set_ctt","sequence_id":"7","result":0,"err_code":50384898}})") == 0);
     CHECK(object.print_error == 117538833u);
     CHECK(object.m_opcp_error_message == "status detail");
-    CHECK(object.parse_report("lan", R"({"print":{"command":"set_ctt","sequence_id":"7","result":-19,"err_code":50384898}})") == 0);
+    CHECK(object.parse_json("lan", R"({"print":{"command":"set_ctt","sequence_id":"7","result":-19,"err_code":50384898}})") == 0);
     CHECK(object.print_error == 117538833u);
     CHECK(object.m_opcp_error_message == "status detail");
 }
@@ -5116,13 +5282,13 @@ TEST_CASE("A forwarded files reply never changes liveness or status error state"
     MachineObject& object = *rig.object;
     const bool online_before = object.is_online();
 
-    CHECK(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"7","result":-19,"reason":"path leaves the root"}})") == 0);
+    CHECK(object.parse_json("lan", R"({"files":{"command":"mkdir","sequence_id":"7","result":-19,"reason":"path leaves the root"}})") == 0);
     CHECK(object.is_online() == online_before);
     CHECK(object.last_command_refusal.empty());
     CHECK(object.print_error == 0u);
     CHECK_FALSE(object.has_print_error());
 
-    CHECK(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":0,"err_code":50384898}})") == 0);
+    CHECK(object.parse_json("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":0,"err_code":50384898}})") == 0);
     CHECK(object.is_online() == online_before);
     CHECK(object.print_error == 0u);
     CHECK(object.m_opcp_error_message.empty());
@@ -5130,11 +5296,759 @@ TEST_CASE("A forwarded files reply never changes liveness or status error state"
     // A failed storage reply with err_code records its refusal in the DeviceManager,
     // independently of whether a dialog or fallback presents it.
     object.last_command_refusal.clear();
-    CHECK(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root","err_code":50384898}})") == 0);
+    CHECK(object.parse_json("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root","err_code":50384898}})") == 0);
     CHECK(object.is_online() == online_before);
     CHECK(object.last_command_refusal == opcp_refusal_notice("files.mkdir", "path leaves the root"));
     CHECK_FALSE(object.last_command_refusal.empty());
     CHECK(object.print_error == 0u);
+}
+
+TEST_CASE("The compatible stream accepts a missing-msg status as a full snapshot and merges later diffs recursively",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    // The legacy stream treats a push_status without msg as a full snapshot, as the recorded H2D
+    // fixture sends it.
+    bambu.raw_status_report(
+        R"("gcode_state":"RUNNING","mc_percent":33,"mc_remaining_time":12,"plate_idx":2,"s_obj":[7],)"
+        R"("print_error":117538833,"message":"first detail","err2":{"img_id":"A"})");
+    CHECK(object.print_status == "RUNNING");
+    CHECK(object.mc_print_percent == 33);
+    CHECK(object.mc_left_time == 12 * 60);
+    CHECK(object.m_plate_index == 2);
+    CHECK(object.m_partskip_ids == std::vector<int>{7});
+    CHECK(object.print_error == 117538833u);
+    CHECK(object.m_opcp_error_message == "first detail");
+    CHECK(object.m_print_error_img_id == "A");
+
+    // A diff changes only what it carries; the recursive merge keeps the restored status fields.
+    // The changed error identity drops its own old detail and image, never the restored ones.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mc_percent":44,"print_error":117538834}})") == 0);
+    CHECK(object.print_status == "RUNNING");
+    CHECK(object.mc_print_percent == 44);
+    CHECK(object.m_plate_index == 2);
+    CHECK(object.m_partskip_ids == std::vector<int>{7});
+    CHECK(object.print_error == 117538834u);
+    CHECK(object.m_opcp_error_message.empty());
+    CHECK(object.m_print_error_img_id.empty());
+
+    // A same-identity diff may carry new detail and a fresh frame.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"print_error":117538834,"message":"second detail","err2":{"img_id":"B"}}})") == 0);
+    CHECK(object.m_opcp_error_message == "second detail");
+    CHECK(object.m_print_error_img_id == "B");
+
+    // A missing-msg report is another full snapshot for the compatible stream; the native
+    // full-snapshot plate withdrawal is not part of this contract.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","mc_percent":0)");
+    CHECK(object.print_status == "IDLE");
+    CHECK(object.mc_print_percent == 0);
+    CHECK(object.m_plate_index == 2);
+
+    // A value that would wrap to 0 when narrowed to int is dropped, not taken as a full snapshot.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":4294967296,"mc_percent":99}})") == 0);
+    CHECK(object.mc_print_percent == 0);
+}
+
+TEST_CASE("A partial ams diff replaces the slot group on the native stream and merges recursively on the compatible stream",
+          "[DeviceManager][OPCP]")
+{
+    // Native OPCP: ams belongs to the slot group, which a diff replaces whole.
+    StatusRig opcp;
+    opcp.topology(opcp_topology({{0, 4, {"T0"}}}));
+    opcp.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}));
+    REQUIRE(opcp.object->GetFilaSystem()->GetAmsById("0") != nullptr);
+    REQUIRE(opcp.object->parse_json("lan", R"({"print":{"command":"push_status","msg":1,"ams":{"tray_now":"3"}}})") == 0);
+    CHECK(opcp.object->GetFilaSystem()->GetAmsById("0") == nullptr);
+
+    // Compatible legacy stream: the same partial ams object merges into the stored group, and
+    // its ams array replaces the stored array.
+    StatusRig bambu(BBL_PRINTER_AGENT_ID);
+    auto       unit = [](const std::string& id) {
+        return json{{"id", id}, {"info", "10001001"}, {"humidity", "1"}, {"temp", "25.0"},
+                    {"tray", json::array({json{{"id", "0"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"},
+                                                {"tray_color", "FFFFFFFF"}, {"nozzle_temp_min", "190"},
+                                                {"nozzle_temp_max", "230"}, {"tag_uid", "0000000000000000"}}})}};
+    };
+    const json ams = {{"ams_exist_bits", "3"}, {"tray_exist_bits", "11"}, {"tray_is_bbl_bits", "11"},
+                      {"tray_read_done_bits", "11"}, {"tray_reading_bits", "0"}, {"tray_now", "0"},
+                      {"tray_pre", "0"}, {"tray_tar", "0"}, {"insert_flag", true}, {"power_on_flag", false},
+                      {"version", 1}, {"ams", json::array({unit("0"), unit("1")})}};
+    REQUIRE(bambu.object->parse_json("lan", R"({"print":{"command":"push_status","msg":0,"ams":)" + ams.dump() + "}}") == 0);
+    REQUIRE(bambu.object->GetFilaSystem()->GetAmsList().size() == 2);
+    REQUIRE(bambu.object->parse_json("lan", R"({"print":{"command":"push_status","msg":1,"ams":{"tray_now":"3"}}})") == 0);
+    CHECK(bambu.object->GetFilaSystem()->GetAmsList().size() == 2);
+    REQUIRE(bambu.object->GetFilaSystem()->GetAmsById("0") != nullptr);
+    CHECK(bambu.object->GetFilaSystem()->GetAmsById("0")->GetTrays().count("0") == 1);
+
+    // The array is replaced, not merged by index: listing only unit 0 removes unit 1.
+    const json replacement = {{"print", {{"command", "push_status"}, {"msg", 1},
+                                         {"ams", {{"ams", json::array({unit("0")})}}}}}};
+    REQUIRE(bambu.object->parse_json("lan", replacement.dump()) == 0);
+    CHECK(bambu.object->GetFilaSystem()->GetAmsById("0") != nullptr);
+    CHECK(bambu.object->GetFilaSystem()->GetAmsById("1") == nullptr);
+}
+
+TEST_CASE("The compatible stream asks for a full snapshot only after six baseless status diffs",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    const std::string diff = R"({"print":{"command":"push_status","msg":1,"mc_percent":40}})";
+    for (int i = 0; i < 5; ++i) {
+        CHECK(object.parse_json("lan", diff) == -1);
+        CHECK_FALSE(object.print_json.is_need_request());
+        CHECK(bambu.agent->sent.empty());
+    }
+    CHECK(object.mc_print_percent == 0);
+    // The sixth crosses the legacy threshold; without a GUI app its scheduled request is not sent
+    // immediately, unlike the native stream's throttled request.
+    CHECK(object.parse_json("lan", diff) == -1);
+    CHECK(object.print_json.is_need_request());
+    CHECK(bambu.agent->sent.empty());
+    CHECK(object.mc_print_percent == 0);
+
+    // A full snapshot without msg supplies the base, and a later diff applies and clears the
+    // pending request.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","mc_percent":10)");
+    CHECK(object.mc_print_percent == 10);
+    CHECK(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mc_percent":40}})") == 0);
+    CHECK_FALSE(object.print_json.is_need_request());
+    CHECK(object.mc_print_percent == 40);
+}
+
+TEST_CASE("Rejected status restoration returns -1 and publishes no frame-local fields on both contracts",
+          "[DeviceManager][OPCP]")
+{
+    const auto check_rejected = [](const char* agent_id) {
+        StatusRig      rig(agent_id);
+        MachineObject& object = *rig.object;
+        object.print_error          = 100u;
+        object.m_opcp_error_message = "kept detail";
+        object.m_print_error_img_id = "kept-img";
+        object.m_plate_index        = 2;
+        object.m_partskip_ids       = {7};
+        object.last_update_time     = std::chrono::system_clock::now();
+
+        CHECK(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"print_error":200,"message":"rejected","err2":{"img_id":"rejected"},"plate_idx":3,"s_obj":[9]}})") == -1);
+        CHECK(object.print_error == 100u);
+        CHECK(object.m_opcp_error_message == "kept detail");
+        CHECK(object.m_print_error_img_id == "kept-img");
+        CHECK(object.m_plate_index == 2);
+        CHECK(object.m_partskip_ids == std::vector<int>{7});
+        CHECK(object.is_online());
+    };
+    check_rejected(ORCA_PRINTER_AGENT_ID);
+    check_rejected(BBL_PRINTER_AGENT_ID);
+}
+
+TEST_CASE("Manifest replies replace the whole manifest natively and merge flags compatibly",
+          "[DeviceManager][OPCP]")
+{
+    // Native OPCP: only a successful reply replaces the manifest; a failed one changes nothing.
+    StatusRig opcp;
+    opcp.manifest(R"({"flags":{"support_prompt_sound":true,"support_timelapse":true}})");
+    CHECK(opcp.object->is_support_prompt_sound);
+    CHECK(opcp.object->is_support_timelapse);
+    REQUIRE(opcp.object->parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"7","result":-19,"reason":"not ready","capabilities":{"flags":{"support_prompt_sound":false}}}})") == 0);
+    CHECK(opcp.object->is_support_prompt_sound);
+    CHECK(opcp.object->is_support_timelapse);
+
+    // Compatible legacy stream: replies without a numeric result apply the flags they carry,
+    // leaving other flags alone.
+    StatusRig bambu(BBL_PRINTER_AGENT_ID);
+    REQUIRE(bambu.object->parse_json("lan", R"({"info":{"command":"get_capabilities","capabilities":{"flags":{"support_prompt_sound":true}}}})") == 0);
+    CHECK(bambu.object->is_support_prompt_sound);
+    REQUIRE(bambu.object->parse_json("lan", R"({"info":{"command":"get_capabilities","capabilities":{"flags":{"support_timelapse":true}}}})") == 0);
+    CHECK(bambu.object->is_support_prompt_sound);
+    CHECK(bambu.object->is_support_timelapse);
+    REQUIRE(bambu.object->parse_json("lan", R"({"info":{"command":"get_capabilities","result":"success","capabilities":{"flags":{"support_user_preset":true}}}})") == 0);
+    CHECK(bambu.object->is_support_prompt_sound);
+    CHECK(bambu.object->is_support_user_preset);
+}
+
+TEST_CASE("A forwarded files reply is request-scoped on the native stream and leaves status alone on both contracts",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      opcp;
+    MachineObject& object = *opcp.object;
+    const auto     update_before = object.last_update_time;
+    const auto     lan_before    = object.last_lan_msg_time_;
+    const bool     online_before = object.is_online();
+    REQUIRE(object.parse_json("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root"}})") == 0);
+    CHECK(object.is_online() == online_before);
+    CHECK(object.last_update_time == update_before);
+    CHECK(object.last_lan_msg_time_ == lan_before);
+    CHECK(object.print_error == 0u);
+    CHECK(object.m_opcp_error_message.empty());
+
+    // A reason carrying an invalid UTF-8 byte is repaired before classification, so the files
+    // reply is still request-scoped and leaves liveness untouched.
+    std::string invalid = R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"bad )";
+    invalid.push_back(static_cast<char>(0xff));
+    invalid += R"("}})";
+    REQUIRE(object.parse_json("lan", invalid) == 0);
+    CHECK(object.is_online() == online_before);
+    CHECK(object.last_update_time == update_before);
+    CHECK(object.last_lan_msg_time_ == lan_before);
+
+    StatusRig bambu(BBL_PRINTER_AGENT_ID);
+    REQUIRE(bambu.object->parse_json("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root"}})") == 0);
+    CHECK(bambu.object->is_online());
+    CHECK(bambu.object->print_error == 0u);
+    CHECK(bambu.object->m_opcp_error_message.empty());
+}
+
+TEST_CASE("Compatibility settings reload keeps full+delta changes and explicit deltas win", "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs dirs;
+    dirs.write_printer("compat-model", R"({
+        "00.00.00.00":{"print":{"support_timelapse":false,"support_prompt_sound":false,"compat_marker":"v0"}},
+        "01.00.00.00":{"print":{"support_timelapse":true,"support_prompt_sound":false,"compat_marker":"v1"}}
+    })");
+
+    json_diff diff;
+    REQUIRE(diff.load_compatible_settings("compat-model", "00.00.00.00"));
+    json full = {{"print", {{"command", "push_status"}, {"msg", 0}, {"mc_percent", 0},
+                            {"support_timelapse", false}, {"support_prompt_sound", false}}}};
+    diff.diff2all_base_reset(full);
+    CHECK(diff.merged()["print"]["compat_marker"] == "v0");
+
+    json merged;
+    REQUIRE(diff.diff2all({{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_percent", 50},
+                                      {"support_prompt_sound", true}}}}, merged) == 0);
+    CHECK(merged["print"]["mc_percent"] == 50);
+    CHECK(merged["print"]["support_prompt_sound"] == true);
+
+    REQUIRE(diff.load_compatible_settings("compat-model", "01.00.00.00"));
+    const json& reloaded = diff.merged();
+    CHECK(reloaded["print"]["mc_percent"] == 50);                 // full+delta state kept
+    CHECK(reloaded["print"]["compat_marker"] == "v1");            // new overlay applied
+    CHECK(reloaded["print"]["support_timelapse"] == true);        // new settings overlay the full
+    CHECK(reloaded["print"]["support_prompt_sound"] == true);     // explicit delta wins over settings false
+
+    // Settings alone never form a valid status base for a later diff.
+    json_diff bare;
+    REQUIRE(bare.load_compatible_settings("compat-model", "00.00.00.00"));
+    json rejected;
+    CHECK(bare.diff2all({{"print", {{"command", "push_status"}, {"msg", 1}, {"mc_percent", 40}}}}, rejected) == -1);
+}
+
+TEST_CASE("A compatible version reply reprojects the live status with new settings and keeps deltas",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs             dirs;
+    const ScopedPrinterModelRegistry models({{"compat-model-2", {"compat-model-2", "Compat Model 2"}}});
+    dirs.write_printer("compat-model-2", R"({
+        "00.00.00.00":{"print":{"support_timelapse":false,"support_prompt_sound":false}},
+        "01.00.00.00":{"print":{"support_timelapse":true,"support_prompt_sound":false}}
+    })");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "compat-model-2";
+    bambu.raw_status_report(R"("gcode_state":"IDLE","mc_percent":0,"support_timelapse":false,"support_prompt_sound":false,
+        "ipcam":{"timelapse":"disable","resolution":"720p"})");
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mc_percent":50,"support_prompt_sound":true}})") == 0);
+    CHECK(object.mc_print_percent == 50);
+    CHECK(object.is_support_prompt_sound);
+    CHECK_FALSE(object.is_support_timelapse);
+    object.camera_timelapse_hold_count = 4;
+    object.camera_resolution_hold_count = 3;
+    object.upgrade_display_hold_count = 2;
+    const int pushes_before = object.m_push_count;
+    const auto last_push_before = object.last_push_time;
+
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"ota","sw_ver":"01.00.00.00","sn":"SN-1"}]}})") == 0);
+    CHECK(object.mc_print_percent == 50);        // diff kept through reprojection
+    CHECK(object.is_support_prompt_sound);       // explicit delta wins
+    CHECK(object.is_support_timelapse);          // new compatibility overlay applied and reparsed
+    // Settings reprojection is not a synthetic status push: counters and holds do not advance.
+    CHECK(object.m_push_count == pushes_before);
+    CHECK(object.last_push_time == last_push_before);
+    CHECK(object.camera_timelapse_hold_count == 4);
+    CHECK(object.camera_resolution_hold_count == 3);
+    CHECK(object.upgrade_display_hold_count == 2);
+}
+
+TEST_CASE("Compatible version reprojection does not consume AMS tray holds",
+          "[DeviceManager][integration][phase7]")
+{
+    ScopedDeviceDirs             dirs;
+    const ScopedPrinterModelRegistry models({{"compat-model-2", {"compat-model-2", "Compat Model 2"}}});
+    dirs.write_printer("compat-model-2", R"({
+        "00.00.00.00":{"print":{"support_timelapse":false}},
+        "01.00.00.00":{"print":{"support_timelapse":true}}
+    })");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "compat-model-2";
+    bambu.report(0, h2c_report());
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    REQUIRE(unit->GetTrays().count("0") == 1);
+    unit->GetTrays().at("0")->hold_count = 2;
+
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"ota","sw_ver":"01.00.00.00","sn":"SN-1"}]}})") == 0);
+    CHECK(unit->GetTrays().at("0")->hold_count == 2);
+}
+
+TEST_CASE("An unrecognized reported model clears trusted identity and compatible overlays",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"known-model", {"known-model", "Known Model"}}});
+    dirs.write_printer("known-model", R"({"00.00.00.00":{"print":{"support_prompt_sound":true}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type             = "known-model";
+    object.printer_model_advertised = true;
+    object.reported_printer_model   = "Known Model";
+    bambu.raw_status_report(R"("gcode_state":"IDLE","printer_type":"Known Model")");
+    REQUIRE(object.printer_type == "known-model");
+    REQUIRE(object.has_advertised_printer_model());
+    REQUIRE(object.print_json.merged()["print"]["support_prompt_sound"] == true);
+
+    bambu.raw_status_report(R"("gcode_state":"IDLE","printer_type":"NewModel")");
+    CHECK(object.printer_type.empty());
+    CHECK_FALSE(object.has_advertised_printer_model());
+    CHECK(object.reported_printer_model == "NewModel");
+    // The old model's compatibility overlay is gone rather than retained as applicable,
+    // including the capability value it projected.
+    CHECK_FALSE(object.print_json.merged()["print"].contains("support_prompt_sound"));
+    CHECK_FALSE(object.is_support_prompt_sound);
+
+    // A partial manifest capability claim is independent and survives overlay withdrawal.
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","capabilities":{"flags":{"support_prompt_sound":true}}}})") == 0);
+    CHECK(object.is_support_prompt_sound);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","capabilities":{"machine_model":{"model_id":"NoSuchModel"}}}})") == 0);
+    CHECK(object.is_support_prompt_sound);
+
+    // An explicit full-status capability claim returns after the overlay that overrode it is gone.
+    dirs.write_printer("known-model", R"({"00.00.00.00":{"print":{"support_prompt_sound":false}}})");
+    StatusRig      status_claim(BBL_PRINTER_AGENT_ID);
+    MachineObject& claimed = *status_claim.object;
+    claimed.printer_type = "known-model";
+    status_claim.raw_status_report(R"("gcode_state":"IDLE","printer_type":"Known Model","support_prompt_sound":true)");
+    CHECK_FALSE(claimed.is_support_prompt_sound); // full-snapshot overlay precedence
+    REQUIRE(claimed.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"machine_model":{"model_id":"NoSuchModel"}}}})") == 0);
+    CHECK(claimed.is_support_prompt_sound); // independent explicit status claim restored
+}
+
+TEST_CASE("A progress diff does not resurrect a model claim replaced by a manifest",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"known-model", {"known-model", "Known Model"}}});
+    dirs.write_printer("known-model", R"({"00.00.00.00":{"print":{"support_prompt_sound":true}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type             = "known-model";
+    object.printer_model_advertised = true;
+    object.reported_printer_model   = "Known Model";
+    bambu.raw_status_report(R"("gcode_state":"IDLE","printer_type":"Known Model","mc_percent":0)");
+    REQUIRE(object.printer_type == "known-model");
+    REQUIRE(object.is_support_prompt_sound);
+
+    // Manifest claims an unknown model B; the stored status base still contains A.
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"machine_model":{"model_id":"NewModel"}}}})") == 0);
+    CHECK(object.printer_type.empty());
+    CHECK(object.reported_printer_model == "NewModel");
+    CHECK_FALSE(object.is_support_prompt_sound);
+
+    // A progress-only diff omits printer_type; the reconstructed A must not re-trigger a claim.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mc_percent":25}})") == 0);
+    CHECK(object.printer_type.empty());
+    CHECK_FALSE(object.has_advertised_printer_model());
+    CHECK(object.reported_printer_model == "NewModel");
+    CHECK_FALSE(object.is_support_prompt_sound);
+    CHECK(object.mc_print_percent == 25);
+
+    // A full status without a model claim also keeps the last explicit manifest decision.
+    bambu.raw_status_report(R"("gcode_state":"IDLE")");
+    CHECK(object.printer_type.empty());
+    CHECK(object.reported_printer_model == "NewModel");
+}
+
+TEST_CASE("Rebinding a compatible device to native OPCP clears legacy overlay context",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"C12", {"C12", "Bambu Lab P1P + Upgrade Kit"}}});
+    dirs.write_printer("C12", R"({"00.00.00.00":{"print":{"legacy_overlay_field":true,
+        "nozzle_temp_range":[0,300],"bed_temp_range":[0,120],"bed_temperature_limit":100}}})");
+    StatusRig      rig(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *rig.object;
+    object.printer_type = "C12";
+    rig.raw_status_report(R"("gcode_state":"IDLE")");
+    REQUIRE(object.print_json.merged()["print"]["legacy_overlay_field"] == true);
+    CHECK(object.nozzle_temp_range == std::vector<int>{0, 300});
+    CHECK(object.bed_temp_range == std::vector<int>{0, 120});
+    CHECK(object.bed_temperature_limit == 100);
+
+    object.printer_agent_id = ORCA_PRINTER_AGENT_ID;
+    object.start_status_session();
+    rig.report(0, R"("gcode_state":"IDLE")");
+    CHECK_FALSE(object.print_json.merged()["print"].contains("legacy_overlay_field"));
+    CHECK(object.nozzle_temp_range.empty());
+    CHECK(object.bed_temp_range.empty());
+    CHECK(object.bed_temperature_limit == -1);
+    rig.manifest(R"({"flags":{}})");
+    CHECK(object.nozzle_temp_range.empty());
+    CHECK(object.bed_temp_range.empty());
+    CHECK(object.bed_temperature_limit == -1);
+}
+
+TEST_CASE("Unrelated compatible info replies do not reload settings or replay stored status",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"model-a", {"model-a", "Model A"}},
+                                             {"model-b", {"model-b", "Model B"}}});
+    dirs.write_printer("model-a", R"({"00.00.00.00":{"print":{"support_timelapse":true}}})");
+    dirs.write_printer("model-b", R"({"01.00.00.00":{"print":{"support_prompt_sound":true}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "model-a";
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"ota","sw_ver":"01.00.00.00","sn":"SN-1"}]}})") == 0);
+    bambu.raw_status_report(R"("gcode_state":"IDLE","mc_percent":10)");
+    REQUIRE(object.print_json.has_status_base());
+
+    // Discovery changes the model while the OTA version information remains known.
+    object.printer_type = "model-b";
+    const int  pushes_before = object.m_push_count;
+    const auto last_push_before = object.last_push_time;
+    object.camera_timelapse_hold_count = 5;
+    const int hold_before = object.camera_timelapse_hold_count;
+
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","result":-1,"reason":"busy","capabilities":{"flags":{"support_prompt_sound":false}}}})") == 0);
+    CHECK(object.m_push_count == pushes_before);
+    CHECK(object.last_push_time == last_push_before);
+    CHECK(object.camera_timelapse_hold_count == hold_before);
+    CHECK(object.mc_print_percent == 10);
+    CHECK(object.printer_type == "model-b");
+}
+
+TEST_CASE("A model change without a version fallback resets the compatibility version context",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"C11", {"C11", "Bambu Lab P1P"}},
+                                             {"BL-P001", {"BL-P001", "Bambu Lab X1 Carbon"}}});
+    dirs.write_printer("C11", R"({"00.00.00.00":{"print":{"c11_default":true}}})");
+    dirs.write_printer("BL-P001", R"({
+        "00.00.00.00":{"print":{"x1_selected":"base"}},
+        "01.16.37.24":{"print":{"x1_selected":"old-version"}}
+    })");
+    DevPrinterConfigUtil::InitFilePath(resources_dir());
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "C11";
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"esp32","sw_ver":"01.16.37.24","sn":"SN-ESP"}]}})") == 0);
+    CHECK(object.parse_version() == "01.16.37.24");
+    bambu.raw_status_report(R"("gcode_state":"IDLE","printer_type":"C11")");
+    REQUIRE(object.print_json.merged()["print"]["c11_default"] == true);
+
+    // X1/P1P fallback cannot supply a version for X1 (no rv1126); the old P1P version must not
+    // select the X1 profile's newer compatibility entry.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"printer_type":"BL-P001"}})") == 0);
+    CHECK(object.printer_type == "BL-P001");
+    CHECK(object.parse_version().empty());
+    REQUIRE(object.print_json.has_status_base());
+    CHECK(object.print_json.merged()["print"]["x1_selected"] == "base");
+    CHECK_FALSE(object.print_json.merged()["print"].contains("c11_default"));
+}
+
+TEST_CASE("A progress diff does not overwrite an explicit manifest capability claim",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs dirs;
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    bambu.raw_status_report(R"("gcode_state":"IDLE","support_timelapse":false)");
+    REQUIRE_FALSE(object.is_support_timelapse);
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","capabilities":{"flags":{"support_timelapse":true}}}})") == 0);
+    CHECK(object.is_support_timelapse);
+
+    // The diff raw frame omits support_timelapse; the reconstructed status base still has false.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mc_percent":25}})") == 0);
+    CHECK(object.is_support_timelapse);
+    // A full status omitting the field does not clear the independent manifest claim either.
+    bambu.raw_status_report(R"("gcode_state":"IDLE")");
+    CHECK(object.is_support_timelapse);
+}
+
+TEST_CASE("Settings refresh preserves packed fun/home_flag capability decisions and firmware guards",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs dirs;
+    dirs.write_printer("O1D", R"({"00.00.00.00":{"print":{
+        "support_motor_noise_cali":false,"support_user_preset":false,"support_update_remain":false}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "O1D";
+
+    auto firmware = object.GetFilaSystem()->GetAmsFirmwareSwitch().lock();
+    REQUIRE(firmware);
+    firmware->ParseFirmwareSwitch(json::parse(R"({"print":{"upgrade_state":{"mc_for_ams_firmware":{
+        "firmware":[{"id":1,"name":"AMS","version":"1.0"}],"current_run_firmware_id":1}}}})"));
+    REQUIRE(firmware->GetCurrentFirmwareIdxRun() == DevAmsSystemFirmwareSwitch::IDX_AMS_AMS2_AMSHT);
+
+    // fun bit 10 enables motor-noise calibration, bit 11 user presets; the O1D profile has both false.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","home_flag":0,"cfg":"0","fun":"41AFFF9CFF","aux":"0","stat":"0")");
+    CHECK(object.is_support_motor_noise_cali);
+    CHECK(object.is_support_user_preset);
+    CHECK(object.is_support_update_remain); // firmware guard: AMS/AMS2/AMSHT supports remain
+
+    object.reload_printer_settings();
+    CHECK(object.is_support_motor_noise_cali);
+    CHECK(object.is_support_user_preset);
+    CHECK(object.is_support_update_remain);
+}
+
+TEST_CASE("A manifest chamber-edit object keeps its normalized capability and range through refresh",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs dirs;
+    dirs.write_printer("chamber-model", R"({"00.00.00.00":{"print":{"support_chamber_temp_edit":false}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "chamber-model";
+    bambu.raw_status_report(R"("gcode_state":"IDLE")");
+    REQUIRE_FALSE(object.GetConfig()->SupportChamberEdit());
+
+    REQUIRE(object.parse_json("lan",
+        R"({"info":{"command":"get_capabilities","capabilities":{"flags":{"support_chamber_temp_edit":{"min":35,"max":65}}}}})") == 0);
+    CHECK(object.GetConfig()->SupportChamberEdit());
+    CHECK(object.GetConfig()->GetChamberTempEditMin() == 35);
+    CHECK(object.GetConfig()->GetChamberTempEditMax() == 65);
+
+    object.reload_printer_settings();
+    CHECK(object.GetConfig()->SupportChamberEdit());
+    CHECK(object.GetConfig()->GetChamberTempEditMin() == 35);
+    CHECK(object.GetConfig()->GetChamberTempEditMax() == 65);
+}
+
+TEST_CASE("Reloading printer settings refreshes overlays without synthetic traffic", "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"reload-model", {"reload-model", "Reload Model"}}});
+    dirs.write_printer("reload-model", R"({"00.00.00.00":{"print":{"support_prompt_sound":false}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "reload-model";
+    bambu.raw_status_report(R"("gcode_state":"IDLE","mc_percent":10)");
+    REQUIRE(object.print_json.has_status_base());
+
+    object.set_online_state(false);
+    object.xcam_ai_monitoring_hold_start = time(nullptr) - 10;
+    object.camera_recording_ctl_start    = time(nullptr) - 10;
+    object.jobState_                     = 2;
+    const auto update_before     = object.last_update_time;
+    const int  parse_count_before = object.parse_msg_count;
+    const int  job_starts_before = object.job_start_count;
+    const time_t monitor_hold_before = object.xcam_ai_monitoring_hold_start;
+    const time_t camera_hold_before  = object.camera_recording_ctl_start;
+    const std::string status_before = object.print_status;
+
+    dirs.write_printer("reload-model", R"({"00.00.00.00":{"print":{"support_prompt_sound":true,"support_timelapse":true}}})");
+    object.reload_printer_settings();
+
+    CHECK_FALSE(object.is_online());                       // no synthetic report marks it online
+    CHECK(object.last_update_time == update_before);       // no fake traffic
+    CHECK(object.parse_msg_count == parse_count_before);
+    CHECK(object.job_start_count == job_starts_before);    // no job transition
+    CHECK(object.print_status == status_before);
+    CHECK(object.xcam_ai_monitoring_hold_start == monitor_hold_before);
+    CHECK(object.camera_recording_ctl_start == camera_hold_before);
+    CHECK(object.jobState_ == 2);
+    CHECK(bambu.agent->sent.empty());                      // no acks or commands
+    CHECK(bambu.agent->published_message.is_null());
+    CHECK(object.last_command_refusal.empty());
+
+    const json& merged = object.print_json.merged();
+    REQUIRE(merged.contains("print"));
+    CHECK(merged["print"]["support_prompt_sound"] == true);
+    CHECK(merged["print"]["support_timelapse"] == true);
+
+    // Native OPCP refreshes without legacy overlay and without synthetic side effects either.
+    StatusRig      opcp;
+    MachineObject& native = *opcp.object;
+    opcp.report(0, R"("gcode_state":"IDLE")");
+    native.set_online_state(false);
+    native.xcam_ai_monitoring_hold_start = time(nullptr) - 10;
+    const auto native_update_before = native.last_update_time;
+    const int  native_parse_before  = native.parse_msg_count;
+    const int  native_jobs_before   = native.job_start_count;
+    const time_t native_hold_before = native.xcam_ai_monitoring_hold_start;
+    native.reload_printer_settings();
+    CHECK_FALSE(native.is_online());
+    CHECK(native.last_update_time == native_update_before);
+    CHECK(native.parse_msg_count == native_parse_before);
+    CHECK(native.job_start_count == native_jobs_before);
+    CHECK(native.xcam_ai_monitoring_hold_start == native_hold_before);
+    CHECK(opcp.agent->sent.empty());
+    CHECK(opcp.agent->published_message.is_null());
+}
+
+TEST_CASE("Native manifests replace capabilities while failed manifests leave state untouched",
+          "[DeviceManager][OPCP]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"C11", {"C11", "Bambu Lab P1P"}},
+                                             {"C12", {"C12", "Bambu Lab P1P + Upgrade Kit"}}});
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}) +
+                      R"(,"support_prompt_sound":true)");
+    REQUIRE(object.GetFilaSystem()->GetAmsById("0") != nullptr);
+
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20004","result":0,"capabilities":{
+        "machine_model":{"model_id":"Bambu Lab P1P"},
+        "flags":{"support_timelapse":true,"support_aux_fan":true},
+        "topology":{"tools":[{"id":"T0"}],"material_units":[{"ams_id":0,"model":"Box","lane_count":4,"feeds":["T0"]}]}}}})") == 0);
+    CHECK(object.printer_type == "C11");
+    CHECK(object.has_advertised_printer_model());
+    CHECK(object.reported_printer_model == "Bambu Lab P1P");
+    CHECK(object.is_support_timelapse);
+    CHECK(object.is_support_prompt_sound); // status-level flag replayed after manifest flags
+    CHECK(object.GetFan()->HasManifestFans());
+    CHECK(object.GetFan()->ManifestAuxFan());
+    REQUIRE(object.GetFilaSystem()->GetAmsById("0") != nullptr);
+    CHECK(object.GetFilaSystem()->GetAmsById("0")->GetBindedExtruderSet() == std::set<int>{0});
+
+    // A failed manifest advertises nothing and changes no model, flag, fan or topology.
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-19,"reason":"busy","capabilities":{
+        "machine_model":{"model_id":"Bambu Lab P1P + Upgrade Kit"},
+        "flags":{"support_timelapse":false,"support_aux_fan":false},
+        "topology":{"tools":[{"id":"T0"}],"material_units":[{"ams_id":0,"model":"Box","lane_count":6,"feeds":["T1"]}]}}}})") == 0);
+    CHECK(object.printer_type == "C11");
+    CHECK(object.reported_printer_model == "Bambu Lab P1P");
+    CHECK(object.is_support_timelapse);
+    CHECK(object.GetFan()->ManifestAuxFan());
+    REQUIRE(object.GetFilaSystem()->GetAmsById("0") != nullptr);
+    CHECK(object.GetFilaSystem()->GetAmsById("0")->GetBindedExtruderSet() == std::set<int>{0});
+}
+
+TEST_CASE("A compatible capability reply updates only its fields and manufactures no manifest",
+          "[DeviceManager][OPCP]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"C11", {"C11", "Bambu Lab P1P"}}});
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.is_support_prompt_sound = false;
+    object.is_support_timelapse    = true;
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","result":"success","capabilities":{
+        "machine_model":{"model_id":"Bambu Lab P1P"},
+        "flags":{"support_prompt_sound":true,"support_aux_fan":true},
+        "topology":{"tools":[{"id":"T0"}],"material_units":[{"ams_id":0,"model":"Box","lane_count":4,"feeds":["T0"]}]}}}})") == 0);
+    CHECK(object.printer_type == "C11");
+    CHECK(object.is_support_prompt_sound);
+    CHECK(object.is_support_timelapse); // omitted flag preserved by the partial update
+    CHECK_FALSE(object.GetFan()->HasManifestFans());
+    CHECK(object.GetFilaSystem()->GetTopologyUnit(0) == nullptr);
+
+    // A nonempty unrecognized model is a claim and clears the trusted identity.
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","capabilities":{"machine_model":{"model_id":"NoSuchModel"}}}})") == 0);
+    CHECK(object.printer_type.empty());
+    CHECK_FALSE(object.has_advertised_printer_model());
+    CHECK(object.reported_printer_model == "NoSuchModel");
+    CHECK(object.is_support_prompt_sound);
+
+    // A failed compatible manifest leaves state untouched.
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","result":-1,"capabilities":{"machine_model":{"model_id":"Bambu Lab P1P"},"flags":{"support_prompt_sound":false}}}})") == 0);
+    CHECK(object.printer_type.empty());
+    CHECK(object.is_support_prompt_sound);
+}
+
+TEST_CASE("Only the compatible legacy stream applies legacy compatibility overlays", "[DeviceManager][OPCP]")
+{
+    ScopedDeviceDirs                 dirs;
+    const ScopedPrinterModelRegistry models({{"C12", {"C12", "Bambu Lab P1P + Upgrade Kit"}}});
+    dirs.write_printer("C12", R"({"00.00.00.00":{"print":{"legacy_overlay_field":true}}})");
+
+    StatusRig opcp;
+    opcp.manifest(R"({"machine_model":{"model_id":"Bambu Lab P1P + Upgrade Kit"}})");
+    opcp.report(0, R"("gcode_state":"IDLE")");
+    CHECK(opcp.object->printer_type == "C12");
+    CHECK_FALSE(opcp.object->print_json.merged()["print"].contains("legacy_overlay_field"));
+    REQUIRE(opcp.object->parse_json("lan", R"({"info":{"command":"get_version","result":0,"module":[
+        {"name":"ota","sw_ver":"01.00.00.00","sn":"SN-1"}]}})") == 0);
+    CHECK_FALSE(opcp.object->print_json.merged()["print"].contains("legacy_overlay_field"));
+
+    StatusRig bambu(BBL_PRINTER_AGENT_ID);
+    bambu.object->printer_type = "C12";
+    bambu.raw_status_report(R"("gcode_state":"IDLE")");
+    CHECK(bambu.object->print_json.merged()["print"]["legacy_overlay_field"] == true);
+}
+
+TEST_CASE("Version reports parse modules, keep failed modules, and preserve version fallbacks",
+          "[DeviceManager][integration]")
+{
+    ScopedDeviceDirs dirs;
+    DevPrinterConfigUtil::InitFilePath(resources_dir());
+
+    StatusRig      opcp;
+    MachineObject& object = *opcp.object;
+    object.get_version_retry = 4;
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","sequence_id":"20003","result":0,"module":[
+        {"name":"ota","sw_ver":"01.09.01.00","sw_new_ver":"01.10.00.00","sn":"SN-OTA","hw_ver":"OTA","flag":15,
+         "product_name":"Bambu Lab P1S","visible":true},
+        {"name":"mcu","sw_ver":"1.0","sn":"SN-MCU","visible":true,"new_ver":"1.1"},
+        {"name":"bootloader","sw_ver":"3.0","sn":"SN-BOOT"},
+        {}]}})") == 0);
+    REQUIRE(object.module_vers.size() == 3);
+    CHECK(object.get_version_retry == 0); // valid modules reset retries
+    const DevFirmwareVersionInfo& ota = object.module_vers.at("ota");
+    CHECK(ota.sw_ver == "01.09.01.00");
+    CHECK(ota.sw_new_ver == "01.10.00.00");
+    CHECK(ota.sn == "SN-OTA");
+    CHECK(ota.hw_ver == "OTA");
+    CHECK(ota.firmware_flag == 15);
+    CHECK(ota.visible);
+    CHECK(ota.product_name == wxString::FromUTF8("Bambu Lab P1S"));
+    const DevFirmwareVersionInfo& mcu = object.module_vers.at("mcu");
+    CHECK(mcu.sw_new_ver == "1.1"); // visible + new_ver override
+    CHECK(mcu.visible);
+    CHECK_FALSE(object.module_vers.at("bootloader").visible);
+    CHECK(object.parse_version() == "01.09.01.00");
+    CHECK(object.get_ota_version() == "01.09.01.00");
+
+    // Numeric failure keeps modules and the retry counter.
+    object.get_version_retry = 4;
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","sequence_id":"20004","result":-6020,"reason":"firmware not connected"}})") == 0);
+    CHECK(object.module_vers.size() == 3);
+    CHECK(object.get_version_retry == 4);
+
+    // Compatible legacy reply: string success parses modules; string fail keeps them and retries.
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& compat = *bambu.object;
+    REQUIRE(compat.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"ota","sw_ver":"02.00.00.00","sn":"SN-C"}]}})") == 0);
+    CHECK(compat.module_vers.at("ota").sw_ver == "02.00.00.00");
+    compat.get_version_retry = 3;
+    REQUIRE(compat.parse_json("lan", R"({"info":{"command":"get_version","result":"fail","module":[
+        {"name":"ota","sw_ver":"09.99.99.99","sn":"SN-BAD"}]}})") == 0);
+    CHECK(compat.module_vers.at("ota").sw_ver == "02.00.00.00");
+    CHECK(compat.get_version_retry == 3);
+
+    // parse_version() keeps the X1/P1P module fallbacks when OTA is absent.
+    compat.module_vers.clear();
+    compat.printer_type = "C11";
+    compat.module_vers["esp32"].sw_ver = "01.16.37.24";
+    CHECK(compat.parse_version() == "01.16.37.24");
+    compat.module_vers["ota"].sw_ver = "01.09.01.00";
+    CHECK(compat.parse_version() == "01.09.01.00");
+    compat.module_vers.erase("ota");
+    compat.module_vers["rv1126"].sw_ver = "02.00.00.00";
+    compat.module_vers.erase("esp32");
+    CHECK(compat.parse_version().empty()); // P1P does not fall back to rv1126
+    compat.printer_type = "BL-P001";
+    CHECK(compat.parse_version() == "02.00.00.00");
 }
 
 TEST_CASE("An OPCP unit's drying offers Stop only while it checks, dries or has failed", "[DeviceManager][OPCP]")
@@ -5224,7 +6138,7 @@ TEST_CASE("A control the printer answers \"unsupported command\" hides for the s
     StatusRig      rig;
     MachineObject& object = *rig.object;
     const auto     reply  = [&object](const std::string& command, const std::string& sequence_id, const std::string& tail) {
-        REQUIRE(object.parse_report("lan", R"({"print":{"command":")" + command + R"(","sequence_id":")" + sequence_id + R"(",)" + tail +
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":")" + command + R"(","sequence_id":")" + sequence_id + R"(",)" + tail +
                                                "}}") == 0);
     };
     for (const char* command : {"print.emergency_stop", "print.motors_off", "print.gcode_line"})
@@ -5275,7 +6189,7 @@ TEST_CASE("The console logs what it sent and what the printer answered, oldest f
         return rig.agent->published_message["print"]["sequence_id"].get<std::string>();
     };
     const auto reply = [&object](const std::string& sequence_id, const std::string& tail) {
-        REQUIRE(object.parse_report("lan", R"({"print":{"command":"gcode_line","sequence_id":")" + sequence_id + R"(",)" + tail + "}}") ==
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"gcode_line","sequence_id":")" + sequence_id + R"(",)" + tail + "}}") ==
                 0);
     };
 
@@ -5475,7 +6389,7 @@ TEST_CASE("The History view asks for the print history and takes only the reply 
     const int asked = object.print_history_updates;
 
     const auto reply = [&object](const std::string& sequence, const std::string& tail) {
-        REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + sequence + R"(",)" + tail + "}}") == 0);
+        REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + sequence + R"(",)" + tail + "}}") == 0);
     };
     // Another client's reply is not this view's.
     reply("31", R"("result":0,"stats":{},"jobs":[{"id":"1","file_name":"a.gcode","status":"completed","started_time":1,"ended_time":2,"duration_seconds":1}],"truncated":false)");
@@ -5627,7 +6541,7 @@ TEST_CASE("The History view pages the print history and deletes only under the m
     CHECK(sent["info"]["limit"] == 2);
     CHECK_FALSE(sent["info"].contains("offset"));
     const std::string first_sequence = sent["info"]["sequence_id"].get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + first_sequence +
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + first_sequence +
                                           R"(","result":0,"stats":{},"total":3,"jobs":[{"id":"3","file_name":"benchy.gcode","status":"failed","started_time":30,"ended_time":31,"duration_seconds":1},{"id":"2","file_name":"benchy.gcode","status":"failed","started_time":20,"ended_time":21,"duration_seconds":1}],"truncated":true}})") == 0);
     CHECK(object.print_history_state() == MachineObject::PrintHistoryState::Ready);
     CHECK(object.print_history_total == 3);
@@ -5640,7 +6554,7 @@ TEST_CASE("The History view pages the print history and deletes only under the m
     CHECK(sent["info"]["filter"] == "benchy");
     CHECK(sent["info"]["status"] == json::array({"failed"}));
     const std::string second_sequence = sent["info"]["sequence_id"].get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + second_sequence +
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_print_history","sequence_id":")" + second_sequence +
                                           R"(","result":0,"stats":{},"total":3,"jobs":[{"id":"1","file_name":"benchy.gcode","status":"failed","started_time":10,"ended_time":11,"duration_seconds":1}],"truncated":false}})") == 0);
     CHECK(object.print_history_received == 3);
     CHECK(object.print_history.size() == 3);
@@ -5673,7 +6587,7 @@ TEST_CASE("The History view pages the print history and deletes only under the m
     CHECK(sent["info"]["command"] == "delete_print_history");
     CHECK(sent["info"]["ids"] == json::array({"000014", "000013"}));
     const std::string delete_sequence = sent["info"]["sequence_id"].get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + delete_sequence +
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + delete_sequence +
                                           R"j(","result":-19,"reason":"not deleted: 000014 (the job is still running)","failed":["000014"]}})j") == 0);
     CHECK(object.print_history_delete_state() == MachineObject::PrintHistoryDeleteState::Ready);
     CHECK(object.print_history_delete.result == -19);
@@ -5686,7 +6600,7 @@ TEST_CASE("The History view pages the print history and deletes only under the m
     CHECK_FALSE(sent["info"].contains("until"));
     CHECK_FALSE(sent["info"].contains("ids"));
     const std::string range_sequence = sent["info"]["sequence_id"].get<std::string>();
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + range_sequence +
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + range_sequence +
                                           R"(","result":0,"deleted":4}})") == 0);
     CHECK(object.print_history_delete.deleted == 4);
     CHECK(object.print_history_delete.failed.empty());
@@ -5700,7 +6614,7 @@ TEST_CASE("The History view pages the print history and deletes only under the m
     // A printer that answers "unsupported command" loses the control and records the refusal.
     const std::string last_sequence = sent["info"]["sequence_id"].get<std::string>();
     object.last_command_refusal.clear();
-    REQUIRE(object.parse_report("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + last_sequence +
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"delete_print_history","sequence_id":")" + last_sequence +
                                           R"(","result":-19,"reason":"unsupported command"}})") == 0);
     CHECK_FALSE(object.offers_command("info.delete_print_history"));
     CHECK_FALSE(object.supports_print_history_delete());
@@ -6943,11 +7857,11 @@ TEST_CASE("An independent command failure with a D err_code keeps status, refusa
     {
         object.command_set_door_open_check(MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
         const std::string accepted = rig.agent->published_message.at("system").at("sequence_id").get<std::string>();
-        REQUIRE(object.parse_report("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + accepted +
+        REQUIRE(object.parse_json("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + accepted +
                                                R"(","result":0}})") == 0);
         object.command_set_door_open_check(MachineObject::DOOR_OPEN_CHECK_ENABLE_WARNING);
         const std::string refused = rig.agent->published_message.at("system").at("sequence_id").get<std::string>();
-        REQUIRE(object.parse_report("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + refused +
+        REQUIRE(object.parse_json("lan", R"({"system":{"command":"set_door_stat","sequence_id":")" + refused +
                                                R"(","result":-19,"reason":"door sensor not ready","err_code":50384897}})") == 0);
         CHECK(object.get_door_open_check_state() == MachineObject::DOOR_OPEN_CHECK_ENABLE_PAUSE_PRINT);
         CHECK(object.last_command_refusal == opcp_refusal_notice("system.set_door_stat", "door sensor not ready"));
@@ -6957,7 +7871,7 @@ TEST_CASE("An independent command failure with a D err_code keeps status, refusa
 
     SECTION("A refused files reply records its refusal and leaves status alone")
     {
-        REQUIRE(object.parse_report("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root","err_code":50384897}})") == 0);
+        REQUIRE(object.parse_json("lan", R"({"files":{"command":"mkdir","sequence_id":"20001","result":-19,"reason":"path leaves the root","err_code":50384897}})") == 0);
         CHECK(object.last_command_refusal == opcp_refusal_notice("files.mkdir", "path leaves the root"));
         CHECK_FALSE(object.last_command_refusal.Contains("persistent status detail"));
         CHECK(object.print_error == 117538833u);
@@ -6966,7 +7880,7 @@ TEST_CASE("An independent command failure with a D err_code keeps status, refusa
 
     SECTION("A refused home reply records its reason without the persistent status detail")
     {
-        REQUIRE(object.parse_report("lan", R"({"print":{"command":"home","sequence_id":"20001","result":-19,"reason":"a job is printing","err_code":50384897}})") == 0);
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"home","sequence_id":"20001","result":-19,"reason":"a job is printing","err_code":50384897}})") == 0);
         CHECK(object.last_command_refusal == wxString("The printer refused to home: a job is printing"));
         CHECK_FALSE(object.last_command_refusal.Contains("persistent status detail"));
         CHECK(object.print_error == 117538833u);
@@ -7084,4 +7998,1311 @@ TEST_CASE("Only an unbound or another preset's LAN entry moves to the active pri
     machine.dev_connection_type = connection;
 
     CHECK(DeviceManager::local_machine_needs_rebind(machine, "snapmaker") == expected);
+}
+
+namespace {
+std::string test_hex64(unsigned long long value)
+{
+    static const char digits[] = "0123456789ABCDEF";
+    std::string       out;
+    bool              started = false;
+    for (int shift = 60; shift >= 0; shift -= 4) {
+        const int nibble = static_cast<int>((value >> shift) & 0xF);
+        if (nibble != 0 || started || shift == 0) {
+            out.push_back(digits[nibble]);
+            started = true;
+        }
+    }
+    return out;
+}
+} // namespace
+
+TEST_CASE("Native OPCP reports read message-level additives, job-status alternatives and mapping once",
+          "[DeviceManager][OPCP][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    // The AMS firmware switch list is read before the support_update_remain firmware guard.
+    rig.report(0, R"("gcode_state":"IDLE","support_update_remain":false,"upgrade_state":{"mc_for_ams_firmware":{
+        "firmware":[{"id":1,"name":"AMS","version":"1.0"}],"current_run_firmware_id":1}})");
+    CHECK(object.is_support_update_remain);
+    auto firmware = object.GetFilaSystem()->GetAmsFirmwareSwitch().lock();
+    REQUIRE(firmware);
+    CHECK(firmware->GetCurrentFirmwareIdxRun() == DevAmsSystemFirmwareSwitch::IDX_AMS_AMS2_AMSHT);
+
+    // DevStatus::ParseStatus remains message-level for any print object.
+    rig.report(1, R"("job":{"job_state":4})");
+    REQUIRE(object.GetStatus()->GetJobState().has_value());
+    CHECK(*object.GetStatus()->GetJobState() == DevJobState::JobStateRunning);
+
+    // project_prepare's ack runs at the message level.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"project_prepare","job_id":"77","result":0}})") == 0);
+    CHECK(object.job_id_ == "77");
+
+    // Filament-switch device data is retained on a non-status print message.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"get_fila","device":{"fila_switch":{
+        "in":[-1,-1],"out":[1,2],"stat":1,"info":1}}}})") == 0);
+    CHECK(object.GetFilaSwitch()->GetOutA_ExtruderId() == std::optional<int>{2});
+    CHECK(object.GetFilaSwitch()->GetOutB_ExtruderId() == std::optional<int>{1});
+
+    // Legacy job/status alternatives, including mc_percent/mc_remaining_time when print_percent
+    // is absent from a full snapshot.
+    rig.report(0, R"("gcode_state":"IDLE","mc_percent":42,"mc_remaining_time":"7","mc_print_stage":2,
+        "mc_print_sub_stage":3,"mc_print_error_code":7,"mc_print_line_number":"42","stg_cd":11,
+        "hw_switch_state":1,"link_th_state":"1","link_ams_state":"2",
+        "mess_production_state":"engineer","lifecycle":"product","filam_bak":[1,2])");
+    CHECK(object.mc_print_percent == 42);
+    CHECK(object.mc_left_time == 7 * 60);
+    CHECK(object.mc_print_stage == 2);
+    CHECK(object.mc_print_sub_stage == 3);
+    CHECK(object.mc_print_error_code == 7);
+    CHECK(object.mc_print_line_number == 42);
+    CHECK(object.stage_remaining_seconds == 11);
+    CHECK(object.hw_switch_state == 1);
+    CHECK(object.link_th == "1");
+    CHECK(object.link_ams == "2");
+    CHECK(object.firmware_type == PrinterFirmwareType::FIRMWARE_TYPE_ENGINEER);
+    CHECK(object.lifecycle == PrinterFirmwareType::FIRMWARE_TYPE_PRODUCTION);
+    const auto tool = object.GetExtderSystem()->GetExtderById(0);
+    REQUIRE(tool.has_value());
+    CHECK(tool->GetFilamBackup() == std::vector<int>{1, 2});
+
+    // Canonical OPCP progress/time fields win over their raw alternatives.
+    rig.report(0, R"("print_percent":30,"mc_percent":80,"print_remain_time":5,"mc_remaining_time":9)");
+    CHECK(object.mc_print_percent == 30);
+    CHECK(object.mc_left_time == 5 * 60);
+
+    // Mapping is read on every accepted status without marker or capability gates.
+    rig.report(0, R"("mapping":[0,1])");
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{0, 1});
+    rig.report(1, R"("print_percent":31)");
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{0, 1});
+    rig.report(1, R"("mapping":[])");
+    CHECK(object.print_job_filament_mapping.empty());
+    rig.report(1, R"("mapping":[2,3])");
+    rig.report(1, R"("mapping":[2,-1])");
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{2, 3});
+
+    // AMS enrichment from DevFilaSystemParser::ParseAdditive is applied once after the status.
+    json fields = json::parse("{" + slot_group({{0, 4}}) + "}");
+    fields["ams"]["ams"][0]["info"] = "40000"; // dry_fan1 bits 18-19 = 1
+    rig.report_fields(0, fields);
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    CHECK(unit->GetFan1Status() == std::optional<DevAms::DryFanStatus>{DevAms::DryFanStatus::On});
+}
+
+TEST_CASE("Native OPCP homing, options and capabilities read raw alternatives with canonical precedence",
+          "[DeviceManager][OPCP][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    // home_flag zero counts as all axes homed; signed bit patterns and optional homed_axes hold.
+    rig.report(0, R"("home_flag":0)");
+    CHECK(object.is_axis_at_home("X"));
+    rig.report(0, R"("home_flag":259)");
+    CHECK(object.is_axis_at_home("X"));
+    CHECK(object.is_axis_at_home("Y"));
+    CHECK_FALSE(object.is_axis_at_home("Z"));
+    rig.report(1, R"("home_flag":-1)");
+    CHECK(object.is_axis_at_home("Z"));
+    rig.report(0, R"("homed_axes":"x","home_flag":0)");
+    CHECK(object.is_axis_at_home("X"));
+    CHECK_FALSE(object.is_axis_at_home("Y"));
+
+    // Raw cfg option bits, with canonical print_options winning when both are present.
+    const unsigned long long cfg = (1ULL << 16) | (1ULL << 18) | (1ULL << 22) | (1ULL << 23) | (1ULL << 24);
+    rig.report_fields(0, json{{"cfg", test_hex64(cfg)}});
+    CHECK(object.xcam_auto_recovery_step_loss);
+    CHECK(object.xcam_allow_prompt_sound);
+    CHECK(object.xcam_filament_tangle_detect);
+    CHECK(object.nozzle_blob_detection_enabled);
+    CHECK(object.GetFilaSystem()->IsAutoRefillEnabled());
+
+    rig.report_fields(0, json{{"cfg", test_hex64(cfg)}, {"print_options", {{"sound_enable", false}}}});
+    CHECK_FALSE(object.xcam_allow_prompt_sound);
+    CHECK(object.xcam_auto_recovery_step_loss);
+
+    // A hold prevents a report from undoing a just-made user change.
+    object.xcam_prompt_sound_hold_start = time(nullptr);
+    rig.report_fields(0, json{{"print_options", {{"sound_enable", true}}}});
+    CHECK_FALSE(object.xcam_allow_prompt_sound);
+    object.xcam_prompt_sound_hold_start = 0;
+
+    // Raw fun capability bits and flag3 capabilities.
+    const unsigned long long fun = (1ULL << 8) | (1ULL << 9) | (1ULL << 10) | (1ULL << 11) | (1ULL << 31) |
+                                   (1ULL << 46);
+    rig.report_fields(0, json{{"fun", test_hex64(fun)}});
+    CHECK(object.is_support_prompt_sound);
+    CHECK(object.is_support_filament_tangle_detect);
+    CHECK(object.is_support_motor_noise_cali);
+    CHECK(object.is_support_user_preset);
+    CHECK(object.m_additive_support_brtc);
+    CHECK_FALSE(object.is_support_brtc); // live Bambu routing flag stays separate
+    CHECK(object.GetFan()->GetAirDuctData().IsSupportCoolingFilter());
+
+    const unsigned long long flag3 = (1ULL << 3) | (1ULL << 9) | (1ULL << 13) | (1ULL << 16) | (1ULL << 17);
+    rig.report_fields(0, json{{"flag3", static_cast<long long>(flag3)}});
+    CHECK(object.is_support_filament_setting_inprinting);
+    CHECK(object.is_enable_ams_np);
+    CHECK(object.is_support_fila_change_abort);
+    CHECK(object.is_support_ext_change_assist_old);
+    CHECK(object.is_support_filament_32_colors);
+
+    // Named status capability fields win over raw fun bits, and Agora excludes the tunnel flag.
+    rig.report_fields(0, json{{"fun", test_hex64(1ULL << 1)}, {"support_tunnel_mqtt", true}});
+    CHECK(object.is_support_agora);
+    CHECK_FALSE(object.is_support_tunnel_mqtt);
+
+    // Manifest-owned gates stay manifest-owned once a manifest has arrived, even against raw bits.
+    rig.manifest(R"({"flags":{"support_pa_calibration":true,"support_flow_ratio_calibration":true,
+                             "support_nozzle_blob_detect":true}})");
+    rig.report_fields(0, json{{"home_flag", 1 << 29}, {"fun", "0"}});
+    CHECK(object.is_support_pa_calibration);
+    CHECK(object.is_support_flow_calibration);
+    CHECK(object.is_support_nozzle_blob_detection);
+}
+
+TEST_CASE("Native OPCP temperatures, fans, upgrade, camera and device alternatives keep precedence",
+          "[DeviceManager][OPCP][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    // Packed device.bed_temp and device.ctc temperatures sync MachineObject and DevChamber.
+    rig.report_fields(0, json{{"device", {{"bed_temp", 55 | (60 << 16)},
+                                          {"ctc", {{"state", 0}, {"info", {{"temp", 42 | (55 << 16)}}}}}}}});
+    CHECK(object.GetBed()->GetBedTemp() == 55.0f);
+    CHECK(object.GetBed()->GetBedTempTarget() == 60.0f);
+    CHECK(object.chamber_temp == 42.0f);
+    CHECK(object.chamber_temp_target == 55.0f);
+    CHECK(object.chamber_temp_reported);
+    CHECK(object.GetChamber()->GetChamberTemp() == 42.0f);
+    CHECK(object.GetChamber()->GetChamberTempTarget() == 55.0f);
+
+    // Canonical flat chamber_temper/ctt win and stay synced with the chamber module.
+    rig.report_fields(0, json{{"chamber_temper", 31.5}, {"ctt", 61},
+                              {"device", {{"ctc", {{"state", 0}, {"info", {{"temp", 42 | (55 << 16)}}}}}}}});
+    CHECK(object.chamber_temp == 31.5f);
+    CHECK(object.chamber_temp_target == 61.0f);
+    CHECK(object.GetChamber()->GetChamberTemp() == 31.5f);
+    CHECK(object.GetChamber()->GetChamberTempTarget() == 61.0f);
+
+    // device.airduct airflow modes and fun[46] cooling-filter support.
+    rig.report_fields(0, json{{"fun", test_hex64(1ULL << 46)},
+                              {"device", {{"airduct", {{"modeCur", 1}, {"subMode", 2},
+                                   {"modeList", json::array({{{"modeId", 1}, {"ctrl", json::array({16})}, {"off", json::array({0})}}})},
+                                   {"parts", json::array()}}}}}});
+    CHECK(object.GetFan()->GetSupportAirduct());
+    CHECK(object.GetFan()->GetAirDuctData().curren_mode == 1);
+    CHECK(object.GetFan()->GetAirDuctData().m_sub_mode == 2);
+    CHECK(object.GetFan()->GetAirDuctData().modes.count(1) == 1);
+    CHECK(object.GetFan()->GetAirDuctData().IsSupportCoolingFilter());
+
+    // Upgrade additive fields, cfg[2] forced update, and canonical force_upgrade precedence.
+    rig.report_fields(0, json{{"cfg", "4"},
+                              {"upgrade_state", {{"status", "IDLE"}, {"new_version_state", 1},
+                                  {"force_upgrade", false}, {"ams_new_version_number", "1.2"},
+                                  {"ahb_new_version_number", "3.4"}, {"consistency_request", true}}}});
+    CHECK(object.upgrade_new_version);
+    CHECK_FALSE(object.upgrade_force_upgrade); // canonical field beats cfg[2]
+    CHECK(object.ams_new_version_number == "1.2");
+    CHECK(object.ahb_new_version_number == "3.4");
+    CHECK(object.upgrade_consistency_request);
+
+    rig.report_fields(0, json{{"cfg", "4"}, {"upgrade_state", {{"status", "IDLE"}}}});
+    CHECK(object.upgrade_force_upgrade);
+    // The dis_state version refresh is guarded when no wx app is running.
+    rig.report_fields(1, json{{"upgrade_state", {{"dis_state", 3}}}});
+
+    // Raw cfg/stat camera alternatives, with canonical ipcam fields winning when both exist.
+    const unsigned long long camera_cfg = (1ULL << 3) | (1ULL << 4) | (1ULL << 5) | (1ULL << 6);
+    rig.report_fields(0, json{{"cfg", test_hex64(camera_cfg)}, {"stat", "80"}});
+    CHECK(object.camera_recording);
+    CHECK(object.camera_recording_when_printing);
+    CHECK(object.camera_timelapse);
+    CHECK(object.camera_resolution == "1080p");
+    CHECK(object.tutk_state == "disable");
+
+    rig.report_fields(0, json{{"cfg", test_hex64(camera_cfg)},
+                              {"ipcam", {{"ipcam_record", "disable"}, {"timelapse", "disable"},
+                                         {"resolution", "720p"}, {"tutk_server", ""}}}});
+    CHECK_FALSE(object.camera_recording_when_printing);
+    CHECK_FALSE(object.camera_timelapse);
+    CHECK(object.camera_resolution == "720p");
+    CHECK(object.tutk_state.empty());
+
+    // ipcam additive fields, and camera-absent stream_url precedence.
+    rig.report_fields(0, json{{"ipcam", {{"ipcam_dev", "1"},
+                                         {"liveview", {{"local", "rtsp"}, {"remote", "tutk"}}},
+                                         {"file", {{"local", "local"}, {"remote", "tutk"}, {"model_download", "enabled"}}},
+                                         {"virtual_camera", "enabled"}, {"stream_url", "rtsp://printer"},
+                                         {"tutk_server", "disable"}}}});
+    CHECK(object.liveview_local == LVL_Rtsp);
+    CHECK(object.liveview_remote == LVR_Tutk);
+    CHECK(object.file_local == FL_Local);
+    CHECK(object.file_remote == FR_Tutk);
+    CHECK(object.file_model_download);
+    CHECK(object.virtual_camera);
+    CHECK(object.webcam_stream_url == "rtsp://printer");
+    CHECK(object.tutk_state == "disable");
+
+    rig.report_fields(0, json{{"ipcam", {{"ipcam_dev", "0"}, {"stream_url", "rtsp://printer"}}}});
+    CHECK_FALSE(object.has_ipcam);
+    CHECK(object.webcam_stream_url.empty());
+
+    // Raw xcam.cfg detectors and AI-display suppression; additive xcam_cfg_valid:false invalidates.
+    const int xcam_cfg = (1 << 7) | (1 << 8) | (1 << 10);
+    object.xcam_ai_monitoring_hold_start = 0;
+    rig.report_fields(0, json{{"xcam", {{"cfg", xcam_cfg}}}});
+    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_spaghetti_detection_sensitivity == "medium");
+    CHECK(object.xcam_purgechutepileup_detection);
+    CHECK(object.xcam_disable_ai_detection_display);
+    rig.report_fields(0, json{{"xcam", {{"cfg", xcam_cfg}}}, {"bambu_additive", {{"xcam_cfg_valid", false}}}});
+    CHECK_FALSE(object.xcam_spaghetti_detection);
+    CHECK_FALSE(object.xcam_disable_ai_detection_display);
+
+    // Snapshot from raw cfg when no ipcam block exists; canonical cap_pic wins when present.
+    PrintOptionData* snapshot = object.GetPrintOptions()->GetDetectionOption(PrintOptionEnum::Snapshot_Detection);
+    REQUIRE(snapshot != nullptr);
+    snapshot->detect_hold_start = 0;
+    rig.report_fields(0, json{{"cfg", test_hex64(2ULL << 38)}});
+    CHECK(snapshot->is_support_detect);
+    CHECK(snapshot->current_detect_value == 2);
+    rig.report_fields(0, json{{"ipcam", {{"cap_pic", "disable"}}}});
+    CHECK(snapshot->is_support_detect);
+    CHECK(snapshot->current_detect_value == 1);
+
+    // Device extras: mode, extension tool, lamp recheck and nozzle replacement fields.
+    rig.report_fields(0, json{{"stat", test_hex64(1ULL << 36)},
+                              {"device", {{"type", 16},
+                                          {"ext_tool", {{"mount_3d", 1}, {"type", "F000"}}},
+                                          {"nozzle", {{"state", 0}, {"src_id", 4}, {"tar_id", 5}}}}}});
+    CHECK_FALSE(object.is_fdm_type());
+    CHECK(object.m_device_mode == MachineObject::DEVICE_MODE_LASER);
+    CHECK(object.GetLamp()->HasLampCloseRecheck());
+    const auto extension_tool = object.GetExtensionTool().lock();
+    REQUIRE(extension_tool);
+    CHECK(extension_tool->IsToolTypeFanF000());
+    CHECK(extension_tool->IsMounted());
+    CHECK(object.GetNozzleSystem()->GetReplaceNozzleSrc() == std::optional<int>{4});
+    CHECK(object.GetNozzleSystem()->GetReplaceNozzleTar() == std::optional<int>{5});
+}
+
+TEST_CASE("Compatible legacy streams keep their ordered cfg/fun/stat/home_flag overrides",
+          "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    // home_flag would turn these on; the later fun/stat/cfg packed fields override them.
+    const int home_flag = (1 << 4) | (1 << 5) | (1 << 18);
+    bambu.raw_status_report(R"("gcode_state":"IDLE","home_flag":)" + std::to_string(home_flag) +
+                            R"(,"cfg":"0","fun":"0","aux":"0","stat":"0")");
+    CHECK_FALSE(object.xcam_auto_recovery_step_loss);
+    CHECK_FALSE(object.camera_recording);
+    CHECK_FALSE(object.is_support_prompt_sound);
+}
+
+TEST_CASE("Compatible packed capability claims follow explicitly updated sources", "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    // fun 0xC00 sets motor-noise calibration (bit 10) and user-preset (bit 11).
+    bambu.raw_status_report(R"("gcode_state":"IDLE","cfg":"0","fun":"C00","aux":"0","stat":"0")");
+    CHECK(object.is_support_motor_noise_cali);
+    CHECK(object.is_support_user_preset);
+
+    // A delta that updates only cfg does not decide the fun-backed claims; they remain.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"cfg":"1"}})") == 0);
+    CHECK(object.is_support_motor_noise_cali);
+    CHECK(object.is_support_user_preset);
+
+    // A delta that updates fun clears both in the reconstructed parser and in provenance.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"fun":"0"}})") == 0);
+    CHECK_FALSE(object.is_support_motor_noise_cali);
+    CHECK_FALSE(object.is_support_user_preset);
+}
+
+TEST_CASE("Compatible xcam-derived marker support survives provenance refresh", "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.xcam_buildplate_marker_hold_start = 0;
+    bambu.raw_status_report(R"("gcode_state":"IDLE","xcam":{"buildplate_marker_detector":true})");
+    CHECK(object.is_support_build_plate_marker_detect);
+    // A settings reload refreshes provenance without the marker flag disappearing.
+    object.reload_printer_settings();
+    CHECK(object.is_support_build_plate_marker_detect);
+
+    // An xcam report without the marker clears it and keeps it cleared through refresh.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","xcam":{"printing_monitor":true})");
+    CHECK_FALSE(object.is_support_build_plate_marker_detect);
+}
+
+TEST_CASE("Compatible provenance reapplies the Agora tunnel exclusion", "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    bambu.raw_status_report(R"("gcode_state":"IDLE","home_flag":1073741824)");
+    CHECK(object.is_support_agora);
+    CHECK_FALSE(object.is_support_tunnel_mqtt);
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"support_tunnel_mqtt":true}})") == 0);
+    CHECK(object.is_support_agora);
+    CHECK_FALSE(object.is_support_tunnel_mqtt);
+}
+
+TEST_CASE("Compatible status reads mapping without marker gates", "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    bambu.raw_status_report(R"("gcode_state":"IDLE","mapping":[2])");
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{2});
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mc_percent":5}})") == 0);
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{2});
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mapping":[]}})") == 0);
+    CHECK(object.print_job_filament_mapping.empty());
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mapping":[1,2]}})") == 0);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"mapping":[1,-1]}})") == 0);
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{1, 2});
+}
+
+TEST_CASE("Raw home_flag air-print state respects the option hold", "[DeviceManager][integration][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.manifest(R"({"flags":{"support_air_print_detect":true}})");
+    rig.report(0, R"("gcode_state":"IDLE")");
+    REQUIRE(object.command_ams_air_print_detect(true) == 0);
+    CHECK(object.ams_air_print_status);
+
+    // The printer's stale home_flag bit arrives during the hold and must not flip it back.
+    rig.report(1, R"("home_flag":0)");
+    CHECK(object.ams_air_print_status);
+    object.ams_air_print_hold_start = time(nullptr) - 10;
+    rig.report(1, R"("home_flag":0)");
+    CHECK_FALSE(object.ams_air_print_status);
+
+    // Compatible legacy home_flag obeys the same hold.
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& legacy = *bambu.object;
+    REQUIRE(legacy.command_ams_air_print_detect(true) == 0);
+    CHECK(legacy.ams_air_print_status);
+    bambu.raw_status_report(R"("gcode_state":"IDLE","home_flag":0)");
+    CHECK(legacy.ams_air_print_status);
+}
+
+TEST_CASE("Native settings refresh preserves genuine native temperature limits", "[DeviceManager][OPCP][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE","bed_temperature_limit":90,"nozzle_temp_range":[0,300],
+        "bed_temp_range":[0,120])");
+    CHECK(object.bed_temperature_limit == 90);
+    CHECK(object.nozzle_temp_range == std::vector<int>{0, 300});
+    CHECK(object.bed_temp_range == std::vector<int>{0, 120});
+
+    object.reload_printer_settings();
+    CHECK(object.bed_temperature_limit == 90);
+    CHECK(object.nozzle_temp_range == std::vector<int>{0, 300});
+    CHECK(object.bed_temp_range == std::vector<int>{0, 120});
+}
+
+TEST_CASE("AI-display suppression is recomputed from xcam metadata", "[DeviceManager][OPCP][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    object.xcam_ai_monitoring_hold_start = 0;
+    rig.report_fields(0, json{{"xcam", {{"cfg", (1 << 7)}}}});
+    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.xcam_disable_ai_detection_display);
+
+    // A full snapshot with named-only xcam metadata has no refined detector cfg, so the generic
+    // AI-monitoring switch is shown again.
+    rig.report_fields(0, json{{"xcam", {{"printing_monitor", true}}}});
+    CHECK(object.xcam_ai_monitoring);
+    CHECK_FALSE(object.xcam_disable_ai_detection_display);
+}
+
+TEST_CASE("Malformed airduct parts are ignored without touching the fan state", "[DeviceManager][OPCP][additive]")
+{
+    StatusRig rig;
+    DevFan&   fan = *rig.object->GetFan();
+    rig.report_fields(0, json{{"device", {{"airduct", {{"modeCur", 0}, {"subMode", 0},
+                                                         {"parts", json::array({json::object()})}}}}}});
+    CHECK(fan.GetSupportAirduct());
+    CHECK(fan.GetAirDuctData().parts.empty());
+}
+
+TEST_CASE("Canonical air purification wins once over raw cfg bits", "[DeviceManager][OPCP][additive]")
+{
+    StatusRig        rig;
+    MachineObject&   object = *rig.object;
+    PrintOptionData* purify = object.GetPrintOptions()->GetDetectionOption(PrintOptionEnum::Purify_Air_At_Print_End);
+    REQUIRE(purify != nullptr);
+    purify->detect_hold_start = 0;
+    // cfg bits 36-37 = 2 while print_options.air_purification = 1; canonical wins.
+    rig.report_fields(0, json{{"cfg", test_hex64(2ULL << 36)}, {"print_options", {{"air_purification", 1}}}});
+    CHECK(purify->current_detect_value == 1);
+
+    // Without the canonical key the raw cfg alternative applies.
+    purify->detect_hold_start = 0;
+    rig.report_fields(0, json{{"cfg", test_hex64(2ULL << 36)}});
+    CHECK(purify->current_detect_value == 2);
+}
+
+TEST_CASE("Compatible xcam marker support is retained across partial nested diffs", "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.xcam_buildplate_marker_hold_start = 0;
+    bambu.raw_status_report(R"("gcode_state":"IDLE","xcam":{"buildplate_marker_detector":true})");
+    CHECK(object.is_support_build_plate_marker_detect);
+
+    // A nested xcam diff that omits the marker keeps the merged marker and its support.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"xcam":{"printing_monitor":true}}})") == 0);
+    CHECK(object.xcam_ai_monitoring);
+    CHECK(object.is_support_build_plate_marker_detect);
+
+    // Only a full replacement without the marker clears it.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","xcam":{"printing_monitor":true})");
+    CHECK_FALSE(object.is_support_build_plate_marker_detect);
+}
+
+TEST_CASE("Completing the packed marker bundle records newly active packed decisions",
+          "[DeviceManager][integration][additive]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    // Packed parsing is not active yet (stat missing), so fun C00 does not apply.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","home_flag":0,"cfg":"0","fun":"C00","aux":"0")");
+    CHECK_FALSE(object.is_support_motor_noise_cali);
+    CHECK_FALSE(object.is_support_user_preset);
+
+    // The arriving stat completes the marker bundle; the stale home-flag claims must not mask
+    // the now-active packed fun decisions.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"stat":"0"}})") == 0);
+    CHECK(object.is_support_motor_noise_cali);
+    CHECK(object.is_support_user_preset);
+}
+
+TEST_CASE("Compatible packed reports do not mask a profile tunnel capability", "[DeviceManager][integration][additive]")
+{
+    ScopedDeviceDirs dirs;
+    dirs.write_printer("C12", R"({
+        "00.00.00.00":{"print":{"support_tunnel_mqtt":false}},
+        "01.03.50.01":{"print":{"support_tunnel_mqtt":true}}
+    })");
+    DevPrinterConfigUtil::InitFilePath(resources_dir());
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "C12";
+    bambu.raw_status_report(R"("gcode_state":"IDLE","home_flag":0)");
+    CHECK_FALSE(object.is_support_tunnel_mqtt);
+
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"ota","sw_ver":"01.03.50.01","sn":"SN-OTA"}]}})") == 0);
+    CHECK(object.is_support_tunnel_mqtt);
+}
+
+TEST_CASE("Raw xcam cfg metadata stays valid during the AI-monitoring hold", "[DeviceManager][OPCP][additive]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    object.xcam_ai_monitoring_hold_start = 0;
+    rig.report_fields(0, json{{"xcam", {{"cfg", (1 << 7)}, {"printing_monitor", true}}}});
+    CHECK(object.xcam_disable_ai_detection_display);
+
+    // During the hold, value updates are suppressed but the cfg still proves refined detector
+    // metadata is present, so generic AI monitoring stays hidden.
+    object.xcam_ai_monitoring_hold_start = time(nullptr);
+    rig.report(1, R"("print_percent":5)");
+    CHECK(object.xcam_disable_ai_detection_display);
+}
+
+TEST_CASE("Rejected native tool block retains tools and does not fall through to flat readers",
+          "[DeviceManager][OPCP][phase5]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    // Seed the single flat tool.
+    rig.report_fields(0, json{{"nozzle_temper", 20.0}, {"nozzle_target_temper", 25.0},
+                              {"ams", {{"tray_now", "255"}, {"tray_tar", "255"}}},
+                              {"hw_switch_state", 1}, {"filam_bak", json::array({1, 2})}});
+    REQUIRE(object.GetExtderSystem()->GetTotalExtderCount() == 1);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetCurrentTemp() == 20);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->HasFilamentInExt());
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetFilamBackup() == std::vector<int>{1, 2});
+
+    // A gapped canonical block is rejected; the flat fields in the same report must not apply.
+    json bad = opcp_tools(2);
+    bad["info"][1]["id"] = 2;
+    json bad_fields = json::parse("{" + device_fields(bad) + "}");
+    bad_fields["nozzle_temper"] = 99.0;
+    bad_fields["nozzle_target_temper"] = 99.0;
+    // Rejection also protects the flat tool's filament presence and backup state.
+    bad_fields["hw_switch_state"] = 0;
+    bad_fields["filam_bak"] = json::array();
+    rig.report_fields(0, bad_fields);
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 1);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetCurrentTemp() == 20);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetTargetTemp() == 25);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->HasFilamentInExt());
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetFilamBackup() == std::vector<int>{1, 2});
+    CHECK(object.hw_switch_state == 1);
+    CHECK(object.is_filament_at_extruder());
+
+    // A later valid canonical block replaces the tools normally.
+    rig.report_fields(0, json::parse("{" + device_fields(opcp_tools(2, 1)) + "}"));
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 2);
+    CHECK(object.GetExtderSystem()->GetCurrentExtderId() == 1);
+    // Its full withdrawal returns to one tool.
+    rig.report_fields(0, json{{"gcode_state", "IDLE"}});
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 1);
+}
+
+TEST_CASE("Compatible legacy flat single-tool slots and packed gapped tools are preserved",
+          "[DeviceManager][integration][phase5]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    bambu.report_fields(0, json{{"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"},
+                                {"nozzle_temper", 31.5}, {"nozzle_target_temper", 210.0},
+                                {"ams", {{"tray_now", "0"}, {"tray_tar", "1"}}}});
+    const auto tool = object.GetExtderSystem()->GetExtderById(0);
+    REQUIRE(tool.has_value());
+    CHECK(tool->GetCurrentTemp() == 31.5f);
+    CHECK(tool->GetSlotNow().ams_id == "0");
+    CHECK(tool->GetSlotNow().slot_id == "0");
+    CHECK(tool->GetSlotTarget().ams_id == "0");
+    CHECK(tool->GetSlotTarget().slot_id == "1");
+
+    // Gapped generic tool IDs still parse through the marker-enabled packed reader.
+    json extruder = {{"state", 2}, {"info", json::array({
+        {{"id", 0}, {"info", 8}, {"temp", 25 | (200 << 16)}, {"snow", 0}, {"star", 0}, {"spre", 0}, {"stat", 0}, {"hnow", 0}},
+        {{"id", 2}, {"info", 8}, {"temp", 30 | (205 << 16)}, {"snow", 0}, {"star", 0}, {"spre", 0}, {"stat", 0}, {"hnow", 2}}})}};
+    bambu.report_fields(0, json{{"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"},
+                                {"device", {{"extruder", extruder}}}});
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 2);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetExtId() == 0);
+    CHECK(object.GetExtderSystem()->GetExtderById(1)->GetExtId() == 2);
+}
+
+TEST_CASE("OPCP spare nozzles reuse accepted-entry decoding and keep canonical IDs",
+          "[DeviceManager][OPCP][phase5]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    json nozzle = json::object();
+    nozzle["info"] = json::array({
+        json{{"id", 0}, {"diameter", 0.4}, {"type", "HS01"}, {"stat", 0}, {"wear", 0.25},
+             {"fila_id", "GFA00"}, {"color_m", "FF0000FF"}, {"p_t", 12}, {"temp", 120}},
+        json{{"id", 16}, {"diameter", 0.6}, {"type", "HH01"}, {"stat", 0}, {"wear", 0.5},
+             {"fila_id", "GFB00"}, {"color_m", "00FF00FF"}, {"p_t", 34}, {"temp", 130}}});
+    rig.report_fields(0, json::parse(std::string("{") + device_fields(opcp_tools(1), nozzle) + "}"));
+    const auto& mounted = object.GetNozzleSystem()->GetExtNozzles();
+    REQUIRE(mounted.size() == 1);
+    const auto& spares = object.GetNozzleSystem()->GetOpcpSpareNozzles();
+    REQUIRE(spares.size() == 1);
+    const DevNozzle& spare = spares.at(16);
+    CHECK(spare.GetNozzleId() == 16);
+    CHECK(spare.GetNozzleDiameter() == 0.6f);
+    CHECK(spare.GetNozzleWear() == 0.5f);
+    CHECK(spare.GetFilamentId() == "GFB00");
+    CHECK(spare.GetFilamentColor() == "00FF00FF");
+    CHECK(spare.GetNozzlePrintTime() == 34);
+    CHECK(object.GetNozzleSystem()->GetRackNozzles().empty());
+}
+
+TEST_CASE("Flat nozzle diameter/type and flag3 E3D fallback work on the native path",
+          "[DeviceManager][OPCP][phase5]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report_fields(0, json{{"nozzle_diameter", "0.4"}, {"nozzle_type", "HS01"},
+                              {"flag3", static_cast<long long>(1ULL << 10)}});
+    const DevNozzle nozzle = object.GetNozzleSystem()->GetExtNozzle(0);
+    CHECK(nozzle.GetNozzleDiameter() == 0.4f);
+    CHECK(nozzle.GetNozzleFlowType() == NozzleFlowType::H_FLOW);
+    CHECK(nozzle.GetNozzleType() == NozzleType::ntE3D);
+    CHECK(object.has_extra_flow_type);
+}
+
+TEST_CASE("Legacy AMS binding sees the installed filament switch before units bind",
+          "[DeviceManager][integration][phase5]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    // aux bit 29 installs the filament switch; unit info reports extruder 0xE (bind_switch_in=0).
+    json fields = {
+        {"cfg", "0"}, {"fun", "0"}, {"aux", "20000000"}, {"stat", "0"},
+        {"ams", {{"ams_exist_bits", "1"}, {"tray_exist_bits", "1"},
+                 {"ams", json::array({
+                     {{"id", "0"}, {"info", "00000E01"}, {"temp", "30.0"}, {"humidity", "1"},
+                      {"zone_info", json::array({{{"zone_id", 7}, {"zone_slots", json::array({0})}, {"temp", "29.0"}, {"humidity", "1"}}})},
+                      {"tray", json::array({
+                          {{"id", "0"}, {"tag_uid", "1234000000000000"}, {"tray_type", "PLA"},
+                           {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FF0000FF"},
+                           {"nozzle_temp_min", "190"}, {"nozzle_temp_max", "230"}}})}}})}}}};
+    bambu.report_fields(0, fields);
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    CHECK(object.GetFilaSwitch()->IsInstalled());
+    CHECK(unit->GetBindedExtruderSet() == std::set<int>{MAIN_EXTRUDER_ID, DEPUTY_EXTRUDER_ID});
+    CHECK(unit->GetSwitcherPos() == std::optional<DevFilaSwitch::SwitchPos>{DevFilaSwitch::POS_IN_B});
+    CHECK(unit->GetZones().size() == 1);
+    CHECK(unit->GetTrays().count("0") == 1);
+    CHECK(unit->GetTrays().at("0")->tag_uid == "1234000000000000");
+    CHECK(object.ams_exist_bits == 1);
+}
+
+TEST_CASE("Native AMS additive masks and zones apply once without deciding tray existence",
+          "[DeviceManager][OPCP][phase5]")
+{
+    StatusRig rig;
+    json fields = json::parse("{" + slot_group({{0, 4}}) + "}");
+    fields["ams"]["ams_exist_bits"] = "ff";
+    fields["ams"]["tray_exist_bits"] = "0";
+    fields["ams"]["ams"][0]["zone_info"] = json::array({
+        {{"zone_id", 3}, {"zone_slots", json::array({0, 1})}, {"temp", "28.5"}, {"humidity", "2"}}});
+    rig.report_fields(0, fields);
+    DevAms* unit = rig.object->GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    // Four listed trays exist even though the additive mask claims none.
+    CHECK(unit->GetTrays().size() == 4);
+    CHECK(unit->GetTrays().at("0")->is_exists);
+    CHECK(unit->GetTrays().at("3")->is_exists);
+    // Additive mask and zone were consumed once by the native domain reader.
+    CHECK(rig.object->ams_exist_bits == 0xff);
+    CHECK(rig.object->tray_exist_bits == 0);
+    REQUIRE(unit->GetZones().count(3) == 1);
+    CHECK(unit->GetZones().at(3).zone_slots == std::set<int>{0, 1});
+}
+
+TEST_CASE("External slot omission differs between native replacement and legacy retention",
+          "[DeviceManager][integration][phase5]")
+{
+    // Native: omitted holders are removed and recreated as placeholders.
+    StatusRig rig;
+    rig.report_fields(0, json{{"vir_slot", json::array({
+        {{"id", "255"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FF0000FF"}},
+        {{"id", "254"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "00FF00FF"}}})}});
+    REQUIRE(rig.object->vt_slot.size() >= 2);
+    rig.report_fields(1, json{{"vir_slot", json::array({
+        {{"id", "255"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FF0000FF"}}})}});
+    CHECK(rig.object->vt_slot.size() == 1);
+    CHECK_FALSE(rig.object->vt_slot[0].is_slot_placeholder);
+
+    // Compatible legacy: vt_tray updates the main holder and existing holders are retained.
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    bambu.report_fields(0, json{{"vir_slot", json::array({
+        {{"id", "255"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FF0000FF"}},
+        {{"id", "254"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "00FF00FF"}}})}});
+    REQUIRE(object.vt_slot.size() >= 2);
+    const std::string retained_setting = object.vt_slot[1].setting_id;
+    bambu.report_fields(0, json{{"vt_tray", {{"tray_type", "PETG"}, {"tray_info_idx", "OFYPdQJh"},
+                                              {"tray_color", "0000FFFF"}}}});
+    REQUIRE(object.vt_slot.size() >= 2);
+    CHECK(object.vt_slot[0].setting_id == "OFYPdQJh");
+    CHECK(object.vt_slot[1].setting_id == retained_setting);
+
+    // A legacy vir_slot report that leaves the deputy holder out keeps it as well.
+    bambu.report_fields(0, json{{"vir_slot", json::array({
+        {{"id", "255"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"}, {"tray_color", "FF0000FF"}}})}});
+    CHECK(object.vt_slot.size() >= 2);
+    CHECK(object.vt_slot[1].setting_id == retained_setting);
+}
+
+TEST_CASE("Native flat nozzle survives additive-only nozzle state diffs", "[DeviceManager][OPCP][phase5]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report_fields(0, json{{"nozzle_diameter", "0.4"}, {"nozzle_type", "HS01"}});
+    const DevNozzle flat = object.GetNozzleSystem()->GetExtNozzle(0);
+    CHECK(flat.GetNozzleDiameter() == 0.4f);
+    CHECK(flat.GetNozzleType() == NozzleType::ntHardenedSteel);
+
+    // Additive state/src/tar fields are not a canonical nozzle list and must not clear the flat nozzle.
+    rig.report(1, R"("device":{"nozzle":{"state":0,"src_id":4,"tar_id":5}})");
+    const auto& ext = object.GetNozzleSystem()->GetExtNozzles();
+    REQUIRE(ext.size() == 1);
+    CHECK(ext.at(0).GetNozzleDiameter() == 0.4f);
+    CHECK(ext.at(0).GetNozzleType() == NozzleType::ntHardenedSteel);
+    CHECK(object.GetNozzleSystem()->GetReplaceNozzleSrc() == std::optional<int>{4});
+    CHECK(object.GetNozzleSystem()->GetReplaceNozzleTar() == std::optional<int>{5});
+
+    // A rejected canonical list also retains the flat nozzle.
+    rig.report(1, R"("device":{"nozzle":{"info":[{"id":0,"diameter":0.4,"type":"HS01"},{"id":0,"diameter":0.4,"type":"HS01"}]}})");
+    REQUIRE(object.GetNozzleSystem()->GetExtNozzles().size() == 1);
+    CHECK(object.GetNozzleSystem()->GetExtNozzles().at(0).GetNozzleDiameter() == 0.4f);
+}
+
+TEST_CASE("Legacy xcam marker decision overrides an installed profile capability", "[DeviceManager][integration][phase5]")
+{
+    ScopedDeviceDirs dirs;
+    dirs.write_printer("O1D", R"({"00.00.00.00":{"print":{"support_build_plate_marker_detect":true}}})");
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "O1D";
+    object.xcam_buildplate_marker_hold_start = 0;
+    bambu.raw_status_report(R"("gcode_state":"IDLE")");
+    REQUIRE(object.is_support_build_plate_marker_detect);
+
+    // Full replacement xcam without the marker clears the legacy decision despite the profile.
+    bambu.raw_status_report(R"("gcode_state":"IDLE","xcam":{"printing_monitor":true})");
+    CHECK_FALSE(object.is_support_build_plate_marker_detect);
+}
+
+TEST_CASE("Packed fun nozzle-rack bit works without a device block", "[DeviceManager][integration][phase5]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    bambu.report_fields(0, json{{"cfg", "0"}, {"fun", "1000000000000000"}, {"aux", "0"}, {"stat", "0"}});
+    CHECK(object.GetNozzleSystem()->GetNozzleRack()->IsSupported());
+}
+
+TEST_CASE("Malformed packed tools are locally contained and do not suppress AMS or slots",
+          "[DeviceManager][integration][phase5]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    json fields = {
+        {"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"},
+        {"mc_percent", 7},
+        {"device", {{"extruder", {{"state", "bad"}, {"info", json::array()}}}}},
+        {"ams", {{"ams_exist_bits", "1"}, {"tray_exist_bits", "1"},
+                 {"ams", json::array({{{"id", "0"}, {"temp", "30.0"}, {"humidity", "1"},
+                     {"tray", json::array({{{"id", "0"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"},
+                                                       {"tray_color", "FF0000FF"}, {"tag_uid", "0000000000000000"}}})}}})}}},
+        {"vir_slot", json::array({{{"id", "255"}, {"tray_type", "PLA"}, {"tray_info_idx", "OFDSrzZ8"},
+                                   {"tray_color", "FF0000FF"}}})}};
+    bambu.report_fields(0, fields);
+    CHECK(object.mc_print_percent == 7);
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    CHECK(unit->GetTrays().count("0") == 1);
+    REQUIRE(!object.vt_slot.empty());
+    CHECK(object.vt_slot[0].setting_id == "OFDSrzZ8");
+}
+
+TEST_CASE("Empty packed markers make no packed capability claim before a profile loads",
+          "[DeviceManager][integration][phase5]")
+{
+    ScopedDeviceDirs dirs;
+    dirs.write_printer("C12", R"({
+        "00.00.00.00":{"print":{"support_user_preset":false}},
+        "01.04.50.01":{"print":{"support_user_preset":true}}
+    })");
+    DevPrinterConfigUtil::InitFilePath(resources_dir());
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.printer_type = "C12";
+    bambu.report_fields(0, json{{"gcode_state", "IDLE"}, {"cfg", ""}, {"fun", ""}, {"aux", ""}, {"stat", ""}});
+    CHECK_FALSE(object.is_support_user_preset);
+
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_version","result":"success","module":[
+        {"name":"ota","sw_ver":"01.04.50.01","sn":"SN-OTA"}]}})") == 0);
+    CHECK(object.is_support_user_preset);
+}
+
+TEST_CASE("Manifest topology replay does not consume native tray holds", "[DeviceManager][OPCP][phase5]")
+{
+    StatusRig rig;
+    MachineObject& object = *rig.object;
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    rig.report_fields(0, json::parse("{" + slot_group({{0, 4}}) + "}"));
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    REQUIRE(unit->GetTrays().count("0") == 1);
+    unit->GetTrays().at("0")->hold_count = 2;
+
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    CHECK(unit->GetTrays().at("0")->hold_count == 2);
+}
+
+TEST_CASE("Print replies keep numeric results and err_code independent and string outcomes command-specific",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    // A successful result carrying a D err_code still applies its successful state update.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20064",
+        "result":0,"err_code":50384898,"nozzle_diameter":"0.4","filaments":[
+            {"filament_id":"OFDSrzZ8","setting_id":"","ams_id":0,"slot_id":1,"k_value":"0.038","n_coef":"0","confidence":0}]}})") == 0);
+    CHECK(object.get_pa_calib_result);
+    REQUIRE(object.pa_calib_results.size() == 1);
+
+    // A legacy string outcome is not synthesized into an OPCP integer result or generic refusal.
+    object.last_command_refusal.clear();
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali","sequence_id":"20061",
+        "result":"fail","reason":"Selected diameter and machine diameter do not match"}})") == 0);
+    CHECK(object.last_command_refusal.empty());
+}
+
+TEST_CASE("AMS slot edit acknowledgments resolve the pair, recompute empty state and keep optimistic holds",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    json group = json::parse("{" + slot_group({{0, 4}}) + "}");
+    json empty_tray = opcp_tray(2);
+    // A configured, explicitly empty slot: empty type/id, zero colour and zero temperatures.
+    empty_tray["tray_type"]        = "";
+    empty_tray["tray_info_idx"]    = "";
+    empty_tray["tray_color"]       = "00000000";
+    empty_tray["nozzle_temp_min"]  = "0";
+    empty_tray["nozzle_temp_max"]  = "0";
+    group["ams"]["ams"][0]["tray"][2] = empty_tray;
+    rig.report_fields(0, group);
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    REQUIRE(unit->GetTrays().count("0") == 1);
+    REQUIRE(unit->GetTrays().count("2") == 1);
+    DevAmsTray* slot0 = unit->GetTrays().at("0");
+    DevAmsTray* slot2 = unit->GetTrays().at("2");
+    REQUIRE(slot2->is_exists);
+    REQUIRE(slot2->is_empty);
+    const std::string slot0_color = slot0->color;
+    const std::string slot0_setting = slot0->setting_id;
+    slot0->hold_count = 0;
+    slot2->hold_count = 0;
+
+    // OPCP may omit tray_id; ams_id/slot_id name the stored slot alone.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"ams_filament_setting","sequence_id":"20001",
+        "result":0,"ams_id":0,"slot_id":2,"setting_id":"preset-2","tray_info_idx":"OFDSrzZ8","tray_type":"PLA",
+        "tray_color":"FF0000FF","nozzle_temp_min":190,"nozzle_temp_max":230}})") == 0);
+    CHECK(object.ams_version == -1);
+    CHECK(slot2->setting_id == "OFDSrzZ8");
+    CHECK(slot2->filament_setting_id == "preset-2");
+    CHECK(slot2->color == "FF0000FF");
+    CHECK(slot2->wx_color.Red() == 0xFF);
+    CHECK(slot2->wx_color.Green() == 0);
+    CHECK(slot2->wx_color.Blue() == 0);
+    CHECK(slot2->nozzle_temp_min == "190");
+    CHECK(slot2->nozzle_temp_max == "230");
+    CHECK(slot2->is_exists);
+    CHECK_FALSE(slot2->is_empty);
+    CHECK(slot2->hold_count > 0);
+    // Slot 0 was not the addressed slot.
+    CHECK(slot0->setting_id == slot0_setting);
+    CHECK(slot0->color == slot0_color);
+    CHECK(slot0->hold_count == 0);
+}
+
+TEST_CASE("Native print option, xcam, camera media and upgrade acknowledgments are echoed once",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    object.xcam_ai_monitoring_hold_start = 0;
+    REQUIRE(object.parse_json("lan", R"({"xcam":{"command":"xcam_control_set","sequence_id":"20002",
+        "module_name":"printing_monitor","control":true,"halt_print_sensitivity":"high"}})") == 0);
+    CHECK(object.xcam_ai_monitoring);
+    CHECK(object.xcam_ai_monitoring_sensitivity == "high");
+
+    object.xcam_auto_recovery_hold_start = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"print_option","sequence_id":"20003",
+        "auto_recovery":true}})") == 0);
+    CHECK(object.xcam_auto_recovery_step_loss);
+
+    REQUIRE(object.parse_json("lan", R"({"camera":{"command":"ipcam_get_media_info","sub_command":"is_timelapse_storage_enough",
+        "result":-1,"is_enough":true,"file_count":3}})") == 0);
+    CHECK(object.timelapse_storage_check_done);
+    CHECK(object.timelapse_storage_check_result == -1);
+    CHECK(object.timelapse_storage_file_count == 3);
+
+    REQUIRE(object.parse_json("lan", R"({"upgrade":{"command":"upgrade_confirm","sequence_id":"20004","result":0}})") == 0);
+    CHECK(object.upgrade_display_state == DevFirmwareUpgradingState::UpgradingInProgress);
+    CHECK(object.upgrade_display_hold_count == HOLD_COUNT_MAX);
+}
+
+TEST_CASE("Project preparation and project file guards keep existing job state",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"project_prepare","job_id":"77","result":0}})") == 0);
+    CHECK(object.job_id_ == "77");
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"project_prepare","job_id":"88","result":-19,"reason":"busy"}})") == 0);
+    CHECK(object.job_id_ == "77");
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"project_prepare","job_id":"99","result":"FAIL"}})") == 0);
+    CHECK(object.job_id_ == "77");
+
+    object.last_command_refusal.clear();
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"project_file","sequence_id":"20005","result":"FAIL"}})") == 0);
+    CHECK(object.last_command_refusal.empty());
+}
+
+TEST_CASE("Calibration row readers preserve nozzle metadata without inventing missing slot addresses",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, device_fields(opcp_tools(1)));
+    object.cali_version = 3;
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string sequence_id = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
+        R"(","result":0,"filaments":[
+          {"filament_id":"OFDSrzZ8","name":"PLA 0.4","cali_idx":3,"nozzle_diameter":"0.4","nozzle_pos":7,
+           "nozzle_sn":"SN-7","nozzle_id":"HS00-0.4","k_value":"0.040","n_coef":"0.001","confidence":2},
+          {"filament_id":"OFDSrzZ8","name":"ams only","ams_id":1,"nozzle_diameter":"0.4","k_value":0.03,"n_coef":0},
+          {"filament_id":"OFDSrzZ8","name":"slot pair","ams_id":1,"slot_id":2,"nozzle_diameter":"0.4","k_value":0.02,"n_coef":0},
+          {"filament_id":"OFDSrzZ8","name":"null ams","ams_id":null,"slot_id":2,"nozzle_diameter":"0.4","k_value":0.01,"n_coef":0}]}})") == 0);
+    REQUIRE(object.pa_calib_tab.size() == 4);
+    const PACalibResult& first = object.pa_calib_tab[0];
+    CHECK(first.nozzle_pos_id == 7);
+    CHECK(first.nozzle_sn == "SN-7");
+    CHECK(first.nozzle_id == "HS00-0.4");
+    CHECK(first.confidence == 2);
+    CHECK_THAT(first.k_value, Catch::Matchers::WithinAbs(0.040, 1e-6));
+    CHECK_THAT(first.n_coef, Catch::Matchers::WithinAbs(0.001, 1e-6));
+    CHECK(first.tray_id == -1); // no slot address reported
+    CHECK(first.ams_id == -1);
+    CHECK(first.slot_id == -1);
+    CHECK(object.pa_calib_tab[1].tray_id == -1); // ams_id alone does not invent slot 0
+    CHECK(object.pa_calib_tab[1].ams_id == 1);
+    CHECK(object.pa_calib_tab[1].slot_id == -1);
+    CHECK(object.pa_calib_tab[1].confidence == 0); // omitted confidence is a usable result
+    CHECK(object.pa_calib_tab[2].tray_id == opcp_slot_key(1, 2));
+    CHECK(object.pa_calib_tab[3].tray_id == -1); // explicit null ams_id never packs a negative slot
+    CHECK(object.pa_calib_tab[3].ams_id == -1);
+    CHECK(object.pa_calib_tab[3].slot_id == 2);
+
+    // A history edit keeps a known pair but does not fabricate one for a missing address.
+    PACalibResult edited = object.pa_calib_tab[0];
+    edited.tray_id = -1;
+    REQUIRE(object.command_set_pa_calibration({edited}, true) == 0);
+    const json missing = rig.agent->published_message.at("print").at("filaments").at(0);
+    CHECK_FALSE(missing.contains("ams_id"));
+    CHECK_FALSE(missing.contains("slot_id"));
+    edited = object.pa_calib_tab[2];
+    edited.tray_id = -1;
+    REQUIRE(object.command_set_pa_calibration({edited}, true) == 0);
+    const json known = rig.agent->published_message.at("print").at("filaments").at(0);
+    CHECK(known.at("ams_id") == 1);
+    CHECK(known.at("slot_id") == 2);
+
+    // Flow results likewise keep an unknown address unknown instead of defaulting to slot 0,0.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20067","result":0,
+        "nozzle_diameter":"0.4","filaments":[{"filament_id":"OFDSrzZ8","flow_ratio":"0.975"}]}})") == 0);
+    REQUIRE(object.flow_ratio_results.size() == 1);
+    CHECK(object.flow_ratio_results[0].tray_id == -1);
+    CHECK(object.flow_ratio_results[0].confidence == 0);
+}
+
+TEST_CASE("key_field_only keeps partial status fields and defers detailed parsing and state changes",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    object.m_gcode_file = "auto_cali_for_user.gcode";
+    object.print_job_filament_mapping.clear();
+    const std::string payload = R"({"print":{"command":"push_status","msg":0,"gcode_state":"FINISH",
+        "gcode_file":"auto_cali_for_user.gcode","mapping":[5],"stg_cur":66,
+        "upgrade_state":{"status":"DOWNLOADING"},"print_options":{"sound_enable":true},"chamber_temper":40}})";
+    REQUIRE(object.parse_json("lan", payload, true) == 0);
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{5});
+    CHECK(object.stage_curr == 66);
+    CHECK(object.upgrade_status == "DOWNLOADING");
+    CHECK_FALSE(object.xcam_allow_prompt_sound);
+    CHECK(object.chamber_temp != 40.0f);
+    CHECK_FALSE(object.calibration_done);
+
+    REQUIRE(object.parse_json("lan", payload, false) == 0);
+    CHECK(object.calibration_done);
+    CHECK(object.xcam_allow_prompt_sound);
+    CHECK(object.chamber_temp == 40.0f);
+}
+
+TEST_CASE("A malformed packed tool entry leaves the previous tools and later flat reports work",
+          "[DeviceManager][integration][phase5]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    json initial = {{"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"}, {"nozzle_temper", 210}};
+    bambu.report_fields(0, initial);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetCurrentTemp() == 210);
+
+    // State is an integer and the list is non-empty, but the entry is malformed after the old
+    // implementation would have cleared the live tool vector.
+    json bad = {{"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"}, {"nozzle_temper", 999},
+                {"device", {{"extruder", {{"state", 1}, {"info", json::array({{{"id", "bad"}}})}}}}}};
+    bambu.report_fields(0, bad);
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 1);
+    CHECK(object.GetExtderSystem()->GetExtderById(0).has_value());
+
+    // A count that names one tool with an empty list must not commit a mismatched vector.
+    json mismatched = {{"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"},
+                       {"device", {{"extruder", {{"state", 1}, {"info", json::array()}}}}}};
+    bambu.report_fields(0, mismatched);
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 1);
+    CHECK(object.GetExtderSystem()->GetExtderById(0).has_value());
+
+    json next = {{"cfg", "0"}, {"fun", "0"}, {"aux", "0"}, {"stat", "0"}, {"nozzle_temper", 225}};
+    bambu.report_fields(0, next);
+    CHECK(object.GetExtderSystem()->GetExtderById(0)->GetCurrentTemp() == 225);
+}
+
+TEST_CASE("Virtual-tray replies are safe when the printer reported no external slots",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, device_fields(opcp_tools(1)));
+    REQUIRE(object.vt_slot.empty());
+
+    object.extrusion_cali_set_tray_id = -1;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_set","sequence_id":"20001",
+        "result":0,"tray_id":255,"k_value":"0.040","n_coef":"0.0"}})") == 0);
+    CHECK(object.extrusion_cali_set_tray_id == 255);
+    CHECK(object.vt_slot.empty());
+
+    object.ams_version = 5;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"ams_filament_setting","sequence_id":"20002",
+        "result":0,"ams_id":255,"slot_id":0,"tray_info_idx":"OFDSrzZ8","tray_type":"PLA",
+        "tray_color":"FF0000FF","nozzle_temp_min":190,"nozzle_temp_max":230}})") == 0);
+    CHECK(object.ams_version == -1);
+    CHECK(object.vt_slot.empty());
+}
+
+TEST_CASE("Compatible numeric reply results do not throw and keep later processing",
+          "[DeviceManager][integration][phase6]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+
+    object.camera_timelapse             = false;
+    object.camera_timelapse_hold_count   = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"project_file","sequence_id":"20005","result":0},
+        "camera":{"command":"ipcam_timelapse","control":"enable"}})") == 0);
+    CHECK(object.camera_timelapse);
+
+    object.camera_timelapse           = false;
+    object.camera_timelapse_hold_count = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali","sequence_id":"20061",
+        "result":-19,"reason":"x"},"camera":{"command":"ipcam_timelapse","control":"enable"}})") == 0);
+    CHECK(object.camera_timelapse);
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20064",
+        "result":0,"reason":"ok","nozzle_diameter":"0.4","filaments":[
+            {"filament_id":"OFDSrzZ8","k_value":"0.030","n_coef":"0","tray_id":5}]}})") == 0);
+    CHECK(object.get_pa_calib_result);
+    REQUIRE(object.pa_calib_results.size() == 1);
+    CHECK(object.pa_calib_results[0].confidence == 0);
+    CHECK(object.pa_calib_results[0].tray_id == 5);
+
+    object.request_tab_from_bbs = true;
+    object.pa_calib_tab.clear();
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":"20065",
+        "result":0,"reason":"ok","nozzle_diameter":"0.4","filaments":[
+            {"filament_id":"OFDSrzZ8","k_value":"0.031","n_coef":"0","ams_id":0,"slot_id":1,"extruder_id":0}]}})") == 0);
+    CHECK(object.has_get_pa_calib_tab);
+    REQUIRE(object.pa_calib_tab.size() == 1);
+    CHECK(object.pa_calib_tab[0].confidence == 0);
+    CHECK(object.pa_calib_tab[0].ams_id == 0);
+    CHECK(object.pa_calib_tab[0].slot_id == 1);
+    CHECK_FALSE(object.request_tab_from_bbs);
+
+    // Numeric failures leave the table/results unavailable while legacy string failures keep their path.
+    object.cali_version      = 4;
+    object.last_cali_version = -2;
+    object.request_tab_from_bbs = true;
+    object.pa_calib_tab.clear();
+    object.has_get_pa_calib_tab = false;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":"20066",
+        "result":-19,"reason":"busy","nozzle_diameter":"0.4","filaments":[
+            {"filament_id":"OFDSrzZ8","k_value":"0.032","n_coef":"0","ams_id":0,"slot_id":1,"extruder_id":0}]}})") == 0);
+    CHECK_FALSE(object.has_get_pa_calib_tab);
+    CHECK(object.pa_calib_tab.empty());
+    CHECK(object.last_cali_version == -2);
+    CHECK_FALSE(object.request_tab_from_bbs);
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get_result","sequence_id":"20067",
+        "result":-19,"reason":"busy","nozzle_diameter":"0.4","filaments":[
+            {"filament_id":"OFDSrzZ8","k_value":"0.032","n_coef":"0","ams_id":0,"slot_id":1}]}})") == 0);
+    CHECK_FALSE(object.get_pa_calib_result);
+    CHECK(object.pa_calib_results.empty());
+}
+
+TEST_CASE("Compatible flow results map special AMS tray ids without flat multiplication",
+          "[DeviceManager][integration][phase6]")
+{
+    StatusRig      rig(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *rig.object;
+    rig.app_config.config.set_bool("use_printer_agents", true);
+    rig.report(0, h2c_report());
+    rig.report(0, h2c_report());
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20067",
+        "result":0,"reason":"ok","nozzle_diameter":"0.4","filaments":[
+            {"ams_id":128,"slot_id":0,"tray_id":128,"filament_id":"OFDSrzZ8","setting_id":"","flow_ratio":"0.975","confidence":0}]}})") == 0);
+    REQUIRE(object.flow_ratio_results.size() == 1);
+    CHECK(object.flow_ratio_results[0].tray_id == 128);
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20068",
+        "result":0,"reason":"ok","nozzle_diameter":"0.4","filaments":[
+            {"ams_id":128,"slot_id":0,"filament_id":"OFDSrzZ8","setting_id":"","flow_ratio":"0.980","confidence":0}]}})") == 0);
+    REQUIRE(object.flow_ratio_results.size() == 1);
+    CHECK(object.flow_ratio_results[0].tray_id == 128);
+
+    // A failed numeric reply does not make results available or import its rows.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20069",
+        "result":-19,"reason":"busy","nozzle_diameter":"0.4","filaments":[
+            {"ams_id":128,"slot_id":0,"tray_id":128,"filament_id":"OFDSrzZ8","setting_id":"","flow_ratio":"0.990","confidence":0}]}})") == 0);
+    CHECK_FALSE(object.get_flow_calib_result);
+    CHECK(object.flow_ratio_results.empty());
+
+    // Legacy string outcomes keep their existing semantics and still import rows, including a
+    // string "fail" with a reason and err_code.
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20070",
+        "result":"success","nozzle_diameter":"0.4","filaments":[
+            {"ams_id":128,"slot_id":0,"tray_id":128,"filament_id":"OFDSrzZ8","setting_id":"","flow_ratio":"0.995","confidence":0}]}})") == 0);
+    CHECK(object.get_flow_calib_result);
+    REQUIRE(object.flow_ratio_results.size() == 1);
+    CHECK(object.flow_ratio_results[0].tray_id == 128);
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"flowrate_get_result","sequence_id":"20071",
+        "result":"fail","reason":"busy","err_code":50384898,"nozzle_diameter":"0.4","filaments":[
+            {"ams_id":128,"slot_id":0,"tray_id":128,"filament_id":"OFDSrzZ8","setting_id":"","flow_ratio":"0.997","confidence":0}]}})") == 0);
+    CHECK(object.get_flow_calib_result);
+    REQUIRE(object.flow_ratio_results.size() == 1);
+    CHECK(object.flow_ratio_results[0].tray_id == 128);
+}
+
+TEST_CASE("Failed native replies do not apply echoed settings or unrelated xcam commands",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    rig.report_fields(0, json::parse("{" + slot_group({{0, 4}}) + "}"));
+    DevAms* unit = object.GetFilaSystem()->GetAmsById("0");
+    REQUIRE(unit != nullptr);
+    DevAmsTray* slot = unit->GetTrays().at("1");
+    const std::string old_setting = slot->setting_id;
+    const std::string old_color   = slot->color;
+    const int         old_cali    = slot->cali_idx;
+    slot->hold_count = 0;
+    object.ams_version = 5;
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"ams_filament_setting","sequence_id":"20001",
+        "result":-19,"ams_id":0,"slot_id":1,"tray_info_idx":"OFYPdQJh","tray_type":"PETG",
+        "tray_color":"00FF00FF","nozzle_temp_min":240,"nozzle_temp_max":260}})") == 0);
+    CHECK(object.ams_version == 5);
+    CHECK(slot->setting_id == old_setting);
+    CHECK(slot->color == old_color);
+    CHECK(slot->hold_count == 0);
+
+    object.xcam_ai_monitoring             = false;
+    object.xcam_ai_monitoring_sensitivity = "low";
+    object.xcam_ai_monitoring_hold_start  = 0;
+    REQUIRE(object.parse_json("lan", R"({"xcam":{"command":"xcam_control_set","sequence_id":"20002",
+        "result":-19,"module_name":"printing_monitor","control":true,"halt_print_sensitivity":"high"}})") == 0);
+    CHECK_FALSE(object.xcam_ai_monitoring);
+    CHECK(object.xcam_ai_monitoring_sensitivity == "low");
+
+    // An unrelated xcam command carrying detector-like fields changes nothing.
+    object.xcam_ai_monitoring_hold_start = 0;
+    REQUIRE(object.parse_json("lan", R"({"xcam":{"command":"xcam_get","sequence_id":"20003",
+        "module_name":"printing_monitor","control":true,"halt_print_sensitivity":"high"}})") == 0);
+    CHECK_FALSE(object.xcam_ai_monitoring);
+    CHECK(object.xcam_ai_monitoring_sensitivity == "low");
+
+    object.xcam_auto_recovery_step_loss = false;
+    object.xcam_auto_recovery_hold_start = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"print_option","sequence_id":"20004",
+        "result":-19,"auto_recovery":true}})") == 0);
+    CHECK_FALSE(object.xcam_auto_recovery_step_loss);
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_sel","sequence_id":"20005",
+        "result":-19,"ams_id":0,"slot_id":1,"cali_idx":4}})") == 0);
+    CHECK(slot->cali_idx == old_cali);
+
+    DevAmsTray* vt = object.get_vt_slot("255");
+    REQUIRE(vt != nullptr);
+    const float old_k = vt->k;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_set","sequence_id":"20007",
+        "result":-19,"tray_id":255,"k_value":"0.040","n_coef":"0.0"}})") == 0);
+    CHECK(vt->k == old_k);
+
+    object.upgrade_display_state       = DevFirmwareUpgradingState::UpgradingUnavaliable;
+    object.upgrade_display_hold_count  = 0;
+    REQUIRE(object.parse_json("lan", R"({"upgrade":{"command":"upgrade_confirm","sequence_id":"20006","result":-19}})") == 0);
+    CHECK(object.upgrade_display_state == DevFirmwareUpgradingState::UpgradingUnavaliable);
+}
+
+TEST_CASE("Malformed sequence ids do not consume a pending pressure-advance read",
+          "[DeviceManager][OPCP][phase6]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, device_fields(opcp_tools(1)));
+    object.cali_version = 3;
+    REQUIRE(object.command_get_opcp_pa_table() == 0);
+    const std::string sequence_id = json::parse(rig.agent->sent.back().second).at("print").at("sequence_id");
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
+        R"(junk","result":0,"filaments":[{"filament_id":"OFDSrzZ8","k_value":"0.040","n_coef":"0"}]}})") == 0);
+    CHECK(object.pa_calib_tab.empty());
+
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"extrusion_cali_get","sequence_id":")" + sequence_id +
+        R"(","result":0,"filaments":[{"filament_id":"OFDSrzZ8","k_value":"0.040","n_coef":"0"}]}})") == 0);
+    CHECK(object.pa_calib_tab.size() == 1);
+}
+
+TEST_CASE("A Bambu studio-owned temperature reply is presented only once",
+          "[DeviceManager][Errors][integration][phase6]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    REQUIRE(object.command_set_chamber(45) == 0);
+    const std::string sequence_id = bambu.agent->published_message.at("print").at("sequence_id").get<std::string>();
+
+    object.command_notice_presentations = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"set_ctt","sequence_id":")" + sequence_id +
+        R"(","result":-19,"errno":-2}})") == 0);
+    CHECK(object.command_notice_presentations == 1);
+
+    object.command_notice_presentations = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"ams_change_filament","sequence_id":")" + sequence_id +
+        R"(","result":-19,"errno":-2,"soft_temp":45}})") == 0);
+    CHECK(object.command_notice_presentations == 1);
+
+    // A distinct valid err_code+err_index keeps its independent actionable condition.
+    object.command_notice_presentations      = 0;
+    object.last_requested_command_error_code = 0;
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"set_ctt","sequence_id":")" + sequence_id +
+        R"(","result":-19,"errno":-2,"err_code":50348038,"err_index":7}})") == 0);
+    CHECK(object.command_notice_presentations == 1);
+    CHECK(object.last_requested_command_error_code == 50348038u);
+}
+
+TEST_CASE("Direct GUI report entry keeps key_field_only semantics for the compatible stream",
+          "[DeviceManager][integration][phase7]")
+{
+    StatusRig      bambu(BBL_PRINTER_AGENT_ID);
+    MachineObject& object = *bambu.object;
+    object.curr_layer = 0;
+    const std::string payload = R"({"print":{"command":"push_status","msg":0,"gcode_state":"IDLE",
+        "print_percent":42,"mapping":[5],"stg_cur":66,"upgrade_state":{"status":"DOWNLOADING"},
+        "chamber_temper":40,"layer_num":12}})";
+    REQUIRE(object.parse_json("cloud", payload, true) == 0);
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{5});
+    CHECK(object.stage_curr == 66);
+    CHECK(object.upgrade_status == "DOWNLOADING");
+    CHECK_FALSE(object.chamber_temp == 40.0f);
+    CHECK(object.curr_layer == 0);
+
+    REQUIRE(object.parse_json("cloud", payload, false) == 0);
+    CHECK(object.chamber_temp == 40.0f);
+    CHECK(object.curr_layer == 12);
 }

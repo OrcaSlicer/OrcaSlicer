@@ -2212,7 +2212,8 @@ int OrcaPrinterAgent::print_through_cloud(PrintParams& params, const OnUpdateSta
     // hears, so it waits for the reply.
     const auto reply = frames.next(sequence_id, COMMAND_REPLY_TIMEOUT);
     if (reply && reply->stored && !*reply->stored) {
-        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the start was refused dev_id=" << params.dev_id << " reason=" << reply->reason;
+        BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: the start was refused dev_id=" << params.dev_id
+                                   << " reason=" << redact_diagnostic_field(reply->reason);
         return BAMBU_NETWORK_ERR_PRINT_LP_PUBLISH_MSG_FAILED;
     }
     return BAMBU_NETWORK_SUCCESS;
@@ -2311,7 +2312,7 @@ int OrcaPrinterAgent::store_through_cloud(const PrintParams& params, const OnUpd
                 continue;
             }
             BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: the printer answered the download of " << name << " stored=" << *frame->stored
-                                    << " reason=" << frame->reason;
+                                    << " reason=" << redact_diagnostic_field(frame->reason);
             if (*frame->stored)
                 return BAMBU_NETWORK_SUCCESS;
             // The printer's own words, such as a full storage, go beside the message of the result.
@@ -2739,7 +2740,7 @@ FileCommandAnswer file_command_answer(const char* what, std::optional<nlohmann::
     }
     if (classification.kind == FilesReplyKind::rejection) {
         BOOST_LOG_TRIVIAL(warning) << "OrcaPrinterAgent: " << what << " failed result=" << classification.code
-                                   << " reason=" << json_string(*reply, "reason");
+                                   << " reason=" << redact_diagnostic_field(json_string(*reply, "reason"));
         return {ORCA_NETWORK_ERR_REQUEST_FAILED, std::nullopt};
     }
     return {BAMBU_NETWORK_SUCCESS, std::move(reply)};
@@ -3729,7 +3730,7 @@ int OrcaPrinterAgent::dispatch_file_change(const std::string& dev_id, const char
     std::thread([replies = m_file_replies, sequence_id, what, queue, callback = std::move(callback)]() {
         const PrinterFileChange change = read_file_change_reply(replies->wait(sequence_id, COMMAND_REPLY_TIMEOUT));
         BOOST_LOG_TRIVIAL(info) << "OrcaPrinterAgent: " << what << " answered=" << change.answered << " result=" << change.result
-                                << " reason=" << change.reason;
+                                << " reason=" << redact_diagnostic_field(change.reason);
         if (!callback)
             return;
         if (queue)

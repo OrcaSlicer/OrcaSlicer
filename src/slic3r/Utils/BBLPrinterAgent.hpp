@@ -3,6 +3,7 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
@@ -14,6 +15,58 @@
 namespace Slic3r { class ICloudServiceAgent; class AppConfig; }
 
 namespace Slic3r {
+
+// Translates one Bambu printer session's vendor payloads into Orca Printing Communication
+// Protocol (OPCP) envelopes. State is keyed by device, connection generation and transport.
+// Full snapshots and deltas are reconstructed from the vendor representation before the
+// canonical projection is built; raw packed vendor keys never leave this boundary.
+class BambuToOpcpAdapter {
+public:
+    struct IngestResult {
+        int                      status             = 0;      // 0 processed, -1 rejected status diff
+        bool                     accepted           = true;
+        bool                     needs_pushall      = false;  // rate-limited recovery request
+        std::uint64_t            session_generation = 0;      // active session generation for these envelopes
+        std::vector<std::string> envelopes;                  // ordered canonical OPCP JSON envelopes
+    };
+
+    BambuToOpcpAdapter();
+    ~BambuToOpcpAdapter();
+
+    BambuToOpcpAdapter(const BambuToOpcpAdapter&)            = delete;
+    BambuToOpcpAdapter& operator=(const BambuToOpcpAdapter&) = delete;
+
+    // expected_generation == 0 accepts the current session; a nonzero value drops a callback
+    // from an older connection generation without mutating the active session.
+    IngestResult ingest(const std::string& dev_id, const std::string& transport, const std::string& message,
+                        std::uint64_t expected_generation = 0);
+
+    // Session lifecycle: reconnect, disconnect/removal, selection and route changes forget the
+    // session's reconstructed state and manifests. begin_connection returns the generation owned
+    // by the new session.
+    std::uint64_t begin_connection(const std::string& dev_id, const std::string& transport);
+    std::uint64_t begin_cloud_connection(const std::string& dev_id);
+    void end_connection(const std::string& dev_id = {});
+    void end_transport_connection(const std::string& transport);
+    void end_connection_if_transport(const std::string& dev_id, const std::string& transport,
+                                     std::uint64_t expected_generation = 0);
+    void reset_all();
+    void select_machine(const std::string& dev_id);
+    std::uint64_t session_generation(const std::string& dev_id) const;
+    // Trusted discovery/connection identity; used to resolve the installed model profile.
+    void set_device_identity(const std::string& dev_id, const std::string& reported_model);
+
+    // Inspection helpers for the translation boundary and its tests.
+    std::optional<nlohmann::json> merged_raw_state(const std::string& dev_id) const;
+    std::optional<nlohmann::json> active_raw_state() const;
+    std::optional<nlohmann::json> projected_status(const std::string& dev_id) const;
+    std::optional<nlohmann::json> manifest(const std::string& dev_id) const;
+
+    struct State;
+
+private:
+    std::unique_ptr<State> m_state;
+};
 
 /**
  * BBLPrinterAgent - BBL DLL wrapper implementation of IPrinterAgent.
@@ -113,6 +166,12 @@ public:
     int set_on_user_message_fn(OnMessageFn fn) override;
     int set_on_local_connect_fn(OnLocalConnectedFn fn) override;
     int set_on_local_message_fn(OnMessageFn fn) override;
+
+    // Private camera state for the device layer, read from the cached vendor status without
+    // exposing vendor transport fields in canonical status.
+    CameraStreamMode get_camera_stream_mode() const override;
+    std::string get_camera_url() const override;
+    bool get_camera_orientation(bool& flip_horizontal, bool& flip_vertical, int& rotation) const override;
     int set_queue_on_main_fn(QueueOnMainFn fn) override;
     FilamentSyncMode get_filament_sync_mode() const override;
 
@@ -126,12 +185,24 @@ public:
     // agent, or none, is live.
     static std::string bambu_filament_id(const std::string& orca_filament_id);
 
-    // Rewrite every string under "tray_info_idx", "filament_id" or "filamentId", at any depth,
-    // in a JSON document (an MQTT payload or PrintParams::ams_mapping_info). Text that does not
-    // parse, or contains none of the keys, is returned unchanged.
+    // Compatibility helper for the tests and legacy callers: rewrites Bambu filament ids in a
+    // JSON document, and canonicalizes Bambu status/reply envelopes into native OPCP. Text that
+    // does not parse, or contains none of the keys and no known Bambu fields, is returned unchanged.
     // Taken by value: most outbound traffic carries no filament id and is moved straight back out.
     static std::string to_orca_payload(std::string json_text);
     static std::string from_orca_payload(std::string json_text);
+
+    // The per-session vendor-to-OPCP translation boundary and its lifecycle entry points.
+    std::shared_ptr<BambuToOpcpAdapter> opcp_adapter() const { return m_opcp_adapter; }
+    BambuToOpcpAdapter::IngestResult ingest_opcp(const std::string& dev_id, const std::string& transport, std::string json_text,
+                                                std::uint64_t expected_generation = 0);
+    std::vector<std::string> to_opcp_envelopes(const std::string& dev_id, const std::string& transport, std::string json_text);
+    void reset_opcp_session(const std::string& dev_id = {});
+    // Seeds the adapter with the trusted model identity from discovery/connection setup.
+    void set_device_identity(const std::string& dev_id, const std::string& reported_model);
+
+    // Per-agent callback ownership and ordering state shared with the plugin wrappers.
+    struct CallbackOwnership;
 
     // The plug-in checks LAN MQTT and FTPS certificates against <cert folder>/printer.cer. A printer
     // behind a proxy with its own CA (the "HTTPS CA File" of the connect dialog) needs that CA there
@@ -148,7 +219,15 @@ private:
     int publish(const std::string& dev_id, const nlohmann::json& j, bool lan_mode);
 
     struct BblErrorLookupState;
+    void install_cloud_message_callback();
+    void install_local_message_callback();
+    void install_local_connect_callback();
+    void install_connected_callback();
+    void install_ssdp_callback();
+
     std::unique_ptr<BblErrorLookupState> m_error_lookup;
+    std::shared_ptr<BambuToOpcpAdapter>  m_opcp_adapter;
+    std::shared_ptr<CallbackOwnership>   m_callback_ownership;
 };
 
 } // namespace Slic3r

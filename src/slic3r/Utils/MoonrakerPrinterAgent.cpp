@@ -1572,8 +1572,8 @@ void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::str
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::submit_ams_payload: boundary boxes " << ams_array.size()
                             << " trays [" << box_trays.str() << "]";
 
-    // Call the parser to populate DevFilaSystem
-    DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
+    // TODO: Legacy DevFilaSystemParser::ParseV1_0 was removed; migrate Moonraker to the canonical parser.
+    // DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
 
     // External spools reported by the filament sync, applied after ParseV1_0's placeholder pass
     // and before the placeholder flags below so an empty reported tray is still marked synthetic.
@@ -4401,7 +4401,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
         }
     }
 
-    // MachineObject::parse_new_info() only parses device.extruder when the four
+    // The packed compatibility reader only parses device.extruder when the four
     // legacy new-protocol fields are present. Moonraker has no equivalents, so
     // empty values act as compatibility markers without enabling any features.
     const auto extruder_status = collect_extruder_status();

@@ -123,11 +123,6 @@ std::string resolve_filament_printer_model(const std::string& printer_type, Pres
 const Preset* resolve_filament_printer_preset(const std::string& printer_type, const std::string& nozzle_diameter_str,
                                               PresetBundle* preset_bundle);
 
-// Whether a reply from this agent should go through the common OPCP command-reply
-// handler. A Bambu reply that is not a valid OPCP reply stays on its legacy path;
-// every non-Bambu reply is routed so malformed OPCP replies are still reported.
-bool should_route_agent_command_reply(const std::string& printer_agent_id, const nlohmann::json& reply);
-
 constexpr bool is_opcp_notice(uint32_t code) noexcept
 {
     return (code & 0x0000F000u) == 0x0000D000u;
@@ -217,12 +212,12 @@ public:
 
     void set_agent(NetworkAgent* agent) { m_agent = agent; }
     NetworkAgent* get_agent() const { return m_agent; } // Orca: needed by DeviceCore modules
+    const std::vector<std::tuple<std::string, uint64_t, uint64_t>>& get_message_delay() const { return message_delay; }
 
     // Orca: these DeviceCore module accessors are unwired on the read side — axis/chamber/status
     // are fed every MQTT push but no GUI consumer reads them yet, and for calib/upgrade the inline
-    // parse in DeviceManager.cpp remains authoritative. Do not wire DevUpgrade naively: its
-    // ParseUpgradeDisplayState would duplicate the inline block's dis_state==3 ->
-    // command_get_version CallAfter side effect.
+    // parse in DeviceManager.cpp remains authoritative. Do not wire DevUpgrade naively: its parser
+    // would duplicate the inline block's dis_state==3 -> command_get_version CallAfter side effect.
     std::shared_ptr<DevAxis>    GetAxis() const { return m_axis; }
     std::shared_ptr<DevChamber> GetChamber() const { return m_chamber; }
     DevCalib*                   GetCalib() const { return m_calib; }
@@ -436,15 +431,15 @@ public:
     bool has_extra_flow_type{false};
 
     // The device reported a nozzle type that names a flow variant (the "S"/"H" in
-    // HS00/HH00). The NP markers alone are not a capability: some agents fill
-    // cfg/fun/aux/stat as compatibility stubs.
+    // HS00/HH00).
     bool has_nozzle_flow_type_info{false};
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent, which speaks OPCP. Its
-    // reports are read in OPCP's forms whatever markers they carry, so is_enable_np keeps meaning a
-    // report in Bambu's format.
+    // True when the printer is connected through the Orca printer agent, which speaks OPCP. The
+    // translated BBL stream uses the same canonical report grammar through its own agent, so
+    // is_enable_np/is_enable_ams_np mark that canonical modern grammar while is_opcp stays tied
+    // to the Orca agent's command dialect.
     [[nodiscard]] bool is_opcp() const;
     // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
     // device.extruder block: Bambu's multi-tool format or OPCP's.
@@ -587,13 +582,11 @@ public:
     int     mc_print_line_number;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
-    int     last_mc_print_stage;
     // The gcode_state an OPCP printer last reported, whose change ends its built-in calibration
     // (parse_state_changed_event()).
     std::string last_opcp_print_status;
-    int     m_home_flag = 0;
     // The axes an OPCP printer reports homed (homed_axes), "" when none is; unset for a
-    // printer that has not sent the field, whose homing state comes from m_home_flag.
+    // printer that has not sent the field, which is treated as every axis homed.
     std::optional<std::string> m_homed_axes;
     // The outcome of an OPCP printer's print.home (home_state): "homing", "idle" or "failed";
     // unset for a printer that has not sent the field.
@@ -715,13 +708,12 @@ public:
     std::size_t                  console_lines_logged = 0;
 
     void parse_state_changed_event();
-    void parse_home_flag(int flag);
     void parse_opcp_printer_state(const nlohmann::json& print);
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
-    bool parse_opcp_message(nlohmann::json& j_pre, bool key_field_only, nlohmann::json* accepted_message = nullptr);
+    void parse_opcp_message(nlohmann::json& j, bool key_field_only);
     OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
-    void parse_opcp_info(nlohmann::json& info);
+    bool parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
     void parse_opcp_command_notices(nlohmann::json& print, const std::string& command, int sequence_id, bool key_field_only,
                                     OpcpReplyFeedback feedback);
@@ -731,9 +723,12 @@ public:
     void parse_opcp_camera_state(nlohmann::json& print);
     void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only,
                                 OpcpReplyFeedback feedback);
+    void handle_ams_filament_setting_ack(const nlohmann::json& reply);
+    void handle_legacy_xcam_control_echo(const nlohmann::json& reply);
+    static bool fill_pa_calibration_common(const nlohmann::json& row, PACalibResult& result,
+                                           float default_diameter, float default_k, float default_n);
     void parse_opcp_camera_reply(nlohmann::json& camera);
     void parse_opcp_upgrade_reply(nlohmann::json& upgrade);
-    void parse_opcp_virtual_slots(const nlohmann::json& print);
     // A print.gcode_line reply to the console's request: its output, notes and refusal go to the log.
     void parse_opcp_console_reply(const nlohmann::json& print, int sequence_id);
     void log_console(ConsoleLine::Kind kind, const std::string& text);
@@ -874,12 +869,15 @@ public:
     int  opcp_nozzle_offset_calibration{0};
     bool is_support_agora{false};
     bool is_support_upgrade_kit{false};
+    bool is_support_zone_drying{false};
+    bool is_support_consistency_recovery{false};
+    bool is_support_remote_liveview{false};
+    bool is_support_remote_file_transfer{false};
+    bool is_support_model_download{false};
     bool is_support_filament_setting_inprinting{false};
-    bool is_support_internal_timelapse { false };// fun[28], support timelapse without SD card
-    bool m_support_mqtt_homing { false };// fun[32]
-    bool is_support_brtc{false};                 // fun[31], support tcp and upload protocol
-    // Additive named capability storage stays separate from legacy outbound BRTC routing.
-    bool m_additive_support_brtc{false};
+    bool is_support_internal_timelapse { false };
+    bool m_support_mqtt_homing { false };
+    bool is_support_brtc{false};
     bool is_support_ext_change_assist{false};
     bool is_support_partskip{false};
     bool is_support_skip_objects{false}; // OPCP manifest support_skip_objects
@@ -909,7 +907,7 @@ public:
     std::optional<std::uint64_t> timelapse_free_kb;
     std::optional<std::uint64_t> timelapse_total_kb;
 
-    // fun2
+    // capability / job-option flags
     bool is_support_print_with_emmc{false};
     bool is_support_remote_dry = false;
     bool is_support_check_track_switch_match_slice_printer{false};
@@ -1267,11 +1265,9 @@ public:
     int publish_json(const std::string& json_str, int qos = 0, int flag = 0) = delete;
     int cloud_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int local_publish_json(std::string json_str, int qos = 0, int flag = 0);
-    int parse_json(std::string tunnel, std::string payload, bool key_filed_only = false);
-    int parse_additional(const nlohmann::json& jj, const nlohmann::json& j, bool key_field_only = false);
-    // A printer's report or reply: an OPCP printer's goes to parse_opcp_json, every other one to parse_json.
-    int parse_report(std::string tunnel, std::string payload, bool key_field_only = false);
-    int parse_opcp_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
+    // A printer's OPCP report or reply, accepted and reconstructed from the connection's native
+    // OPCP stream. This is the single production entry.
+    int parse_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
     int publish_gcode(std::string gcode_str);
     void update_device_cert_state(bool ready);
 
@@ -1303,7 +1299,7 @@ public:
     /**
      * Virtual Tray (vt_slot) - External/manual filament loading slots.
      *
-     * Data Flow: Populated from printer JSON via parse_vt_tray() during MachineObject::parse_json().
+     * Data Flow: Populated from printer JSON via parse_vt_tray() during report parsing.
      * Used by: Sidebar::build_filament_ams_list() when ams_support_virtual_tray is true.
      *
      * Virtual trays represent filament that is manually loaded into the extruder
@@ -1335,8 +1331,6 @@ public:
     DevAmsTray get_tray(const std::string &ams_id, const std::string &tray_id) const;/*use contains_tray() check first*/
 
     /*for parse new info*/
-    bool check_enable_np(const nlohmann::json& print) const;
-    void parse_new_info(nlohmann::json print);
     void parse_new_info2(const nlohmann::json& info);
     void parse_opcp_manifest(const nlohmann::json& capabilities);
     int  get_flag_bits(std::string str, int start, int count = 1) const;
@@ -1372,28 +1366,26 @@ public:
     [[nodiscard]] std::vector<DevFirmwareVersionInfo> visible_extra_modules() const;
 
     // Tells the user that the printer refused a command, as a notification of the running app, or with
-    // a `title` as a warning the user confirms. The latest notice is kept, for the Device tab's tests
-    // to read.
+    // a `title` as a warning the user confirms. The latest notice and the number of presented reply
+    // notices are kept, for the Device tab's tests to read.
     void notify_command_refused(const wxString& text, const wxString& title = wxEmptyString,
                                 OpcpReplyFeedback feedback = OpcpReplyFeedback::Fallback);
     wxString last_command_refusal;
+    int      command_notice_presentations = 0;
+    uint32_t last_requested_command_error_code = 0;
 
 private:
+    void update_utc_timing(const nlohmann::json& incoming_frame);
+    void parse_status_tools_nozzles(const nlohmann::json& print);
+    void parse_status_ams(const nlohmann::json& print, bool key_field_only, bool consume_tray_holds = true);
+    void parse_external_slots(const nlohmann::json& print, bool key_field_only);
+    void apply_manifest_info(const nlohmann::json& info);
+    bool parse_version_info(const nlohmann::json& info);
+    bool apply_advertised_printer_model(const std::string& reported_model, const char* source);
     int command_with_dialog(int cmd_result);
-    // Shared with legacy parse_json()/parse_new_info() so parse_additional() does not duplicate them.
-    void parse_status_additional(const nlohmann::json& jj, bool key_field_only);
-    void parse_filament_mapping(const nlohmann::json& print);
-    void parse_upgrade_state_additional(const nlohmann::json& jj, bool new_info_fields_enabled);
-    void parse_ipcam_additional(const nlohmann::json& ipcam);
-    bool parse_xcam_cfg_detectors(const nlohmann::json& xcam, bool update_values = true);
-    void parse_xcam_cfg_additive(const nlohmann::json& additive, bool& valid_xcam_cfg);
-    bool new_info_fields_enabled_from_additive(const nlohmann::json& jj) const;
-    std::optional<long long> json_integer_value(const nlohmann::json& value) const;
+    // Shared canonical OPCP status/device readers.
+    void parse_status_additional(const nlohmann::json& jj);
     void parse_device_additional(const nlohmann::json& device);
-    void parse_fun_legacy(const std::string& fun);
-    void parse_aux_legacy(const std::string& aux);
-    void parse_stat_legacy(const std::string& stat);
-    void parse_new_info_additional(const nlohmann::json& jj);
     void parse_project_prepare_ack(const nlohmann::json& jj);
     // Sends one info.delete_print_history request and records its pending state.
     int send_print_history_delete_request(int sequence_id, const nlohmann::json& request);
@@ -1418,6 +1410,12 @@ private:
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.
     std::set<std::string> m_opcp_unsupported_commands;
     OpcpNoticeState m_opcp_notices;
+    // Whether a native OPCP manifest has been accepted in this session; manifest-only gates stay
+    // owned by it once present.
+    bool m_opcp_manifest_received = false;
+    // Set when a native device.extruder block was present but rejected; flat readers must not
+    // fall through over the retained tools for the rest of that status.
+    bool m_tools_block_rejected = false;
     // The sequence ids of the console's print.gcode_line requests whose reply has yet to come.
     std::set<int> m_console_requests;
     // The latest info.get_print_history request, which alone a reply answers, and when it went.

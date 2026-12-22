@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
 #include <ios>
@@ -185,7 +186,7 @@ struct RecordedPrinter
         if (report.contains("printer_type"))
             object->printer_type = report.at("printer_type").get<std::string>();
         // What the app does with a LAN message an agent delivers.
-        agent->set_on_local_message_fn([this](std::string, std::string payload) { CHECK(object->parse_report("lan", payload) == 0); });
+        agent->set_on_local_message_fn([this](std::string, std::string payload) { CHECK(object->parse_json("lan", payload) == 0); });
     }
 
     // The recorded report, as the printer's session delivers it.
@@ -198,9 +199,10 @@ struct RecordedPrinter
         } else if (auto* generic = dynamic_cast<GenericAgent*>(agent.get())) {
             play_generic(*generic);
         } else {
-            // The Bambu plug-in hands each message to the device layer as it is.
+            // The Bambu plug-in wraps each message with to_orca_payload() before the device layer
+            // sees it, as production does; explicit raw-message tests stay separate.
             for (const json& message : report.at("messages"))
-                REQUIRE(object->parse_report("lan", message.dump()) == 0);
+                REQUIRE(object->parse_json("lan", BBLPrinterAgent::to_orca_payload(message.dump())) == 0);
         }
     }
 
@@ -288,6 +290,36 @@ void check_recorded_answers(const std::string& name)
 }
 
 } // namespace
+
+TEST_CASE("The recorded H2D's missing-msg report replays through the Bambu translation", "[DeviceManager][answers]")
+{
+    const json recorded = read_json(report_path("bambu-h2d-ams-and-ht.json"));
+    REQUIRE(recorded.at("messages").size() == 2);
+    const json& status = recorded.at("messages").at(1);
+    REQUIRE_FALSE(status.at("print").contains("msg"));
+
+    ScopedSelectedPreset selected(SelectedPreset::none);
+    RecordedPrinter      printer("bambu-h2d-ams-and-ht", true);
+    const json           translated = json::parse(BBLPrinterAgent::to_orca_payload(status.dump()));
+    CHECK(translated.at("print").at("bambu_additive").at("xcam_spaghetti_detection").get<bool>());
+    CHECK_FALSE(translated.at("print").at("bambu_additive").at("is_support_spaghetti_detection").get<bool>());
+
+    printer.play();
+    printer.play();
+    MachineObject& object = *printer.object;
+    CHECK(object.print_status == "RUNNING");
+    CHECK(object.mc_print_stage == 2);
+    CHECK(object.mc_print_percent == 0);
+    CHECK(object.mc_left_time == 115 * 60);
+    // The compatible packed reader reads the packed device.ctc temp after the flat chamber_temper, and
+    // keeps that existing precedence: low 16 bits of 3932208 = 48.
+    CHECK(object.chamber_temp == 48.0f);
+    CHECK(object.print_job_filament_mapping == std::vector<uint16_t>{32768});
+    CHECK(object.xcam_spaghetti_detection);
+    CHECK(object.GetExtderSystem()->GetTotalExtderCount() == 2);
+    CHECK(object.GetNozzleSystem()->GetExtNozzles().size() == 2);
+    CHECK(object.GetFilaSystem()->GetAmsList().size() == 2);
+}
 
 TEST_CASE("The device layer's answers for each recorded printer are as stored", "[DeviceManager][answers]")
 {
