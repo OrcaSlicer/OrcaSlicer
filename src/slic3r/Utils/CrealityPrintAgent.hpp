@@ -37,6 +37,7 @@ public:
         std::string filament_type; // "PLA", "ABS", "PETG", ... or "" if the printer cannot name the spool
         std::string brand_name;    // "Hyper PLA", ... or ""
         std::string vendor;        // "Creality", "eSUN", or "" if unknown
+        int         remain = -1;   // Filament left on the spool, 0..100; -1 when the box did not measure it
     };
 
     explicit CrealityPrintAgent(std::string log_dir);
@@ -75,6 +76,9 @@ public:
     bool requires_upload_check() const override { return false; }
     // Readiness is driven by the AMS payload this agent only produces on request.
     bool needs_status_pull_before_ready() const override { return true; }
+    // command_ams_refresh_rfid() only works on a box this agent knows how to command.
+    bool supports_ams_slot_refresh() const override { return can_command_box; }
+    std::string ams_unit_name(int ams_id) const override { return "CFS " + std::to_string(ams_id + 1); }
     bool upload_gcode(const std::string& local_path,
                       const std::string& filename,
                       const std::string& directory,

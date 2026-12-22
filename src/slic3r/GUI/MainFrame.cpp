@@ -465,7 +465,8 @@ DPIFrame(NULL, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, BORDERLESS_FRAME_
 
     //reset log level
     auto loglevel = wxGetApp().app_config->get("log_severity_level");
-    Slic3r::set_logging_level(Slic3r::level_string_to_boost(loglevel));
+    const unsigned int preference = Slic3r::level_string_to_boost(loglevel);
+    Slic3r::set_logging_level(Slic3r::command_line_logging_level(preference));
 
     // BBS
     m_recent_projects.SetMenuPathStyle(wxFH_PATH_SHOW_ALWAYS);
@@ -1473,6 +1474,8 @@ void MainFrame::shutdown()
         // Store the device parameter database back to appconfig.
         m_plater->get_mouse3d_controller().save_config(*wxGetApp().app_config);
     }
+    if (PrinterWebView* view = PrinterWebView::if_built())
+        view->save_zoom();
 
     // stop agent
     NetworkAgent* agent = wxGetApp().getAgent();
@@ -3141,7 +3144,7 @@ wxMenu* MainFrame::generate_help_menu()
     // Check New Version
     append_menu_item(helpMenu, wxID_ANY, _L("Check for Updates"), _L("Check for Updates"),
         [](wxCommandEvent&) {
-            wxGetApp().check_new_version_sf(true, 1);
+            wxGetApp().check_new_version_sf(1);
         }, "", nullptr, []() {
             return true;
         });
@@ -4943,7 +4946,7 @@ void MainFrame::refresh_printer_url()
                     machine = machines.begin()->second;
             }
             if (machine && !machine->get_dev_ip().empty())
-                cfg.opt_string("print_host") = machine->get_dev_ip();
+                cfg.opt_string("print_host") = machine->get_web_ui_host();
         }
     }
     wxString url = from_u8(PrintHost::get_print_host_webui(&cfg));

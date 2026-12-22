@@ -107,8 +107,8 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
         return false;
     }
 
-    // 4. Build the AMS payload
-    build_ams_payload(box_count, box_count * 4 - 1, trays, external_spool ? &*external_spool : nullptr);
+    // 4. Build the AMS payload. A Qidi Box is a four-slot box, so it uses the AMS view like the CFS.
+    build_ams_payload(box_count, box_count * 4 - 1, trays, external_spool ? &*external_spool : nullptr, DevAmsType::AMS);
     return true;
 }
 
