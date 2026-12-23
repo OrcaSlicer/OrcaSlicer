@@ -1064,10 +1064,12 @@ void register_view_tools(CommandCatalog& catalog)
                         if (!viewer_holds(viewer, plater.get_partplate_list().get_curr_plate()->get_slice_result()))
                             throw ToolFailure("The overhang view_type needs this plate's toolpaths in the Preview, "
                                               "which are not loaded yet; slice it, or call again once the Preview "
-                                              "shows them");
+                                              "shows them",
+                                              {{"code", "no_toolpaths"}});
                         if (!viewer.has_overhang_metadata())
                             throw ToolFailure("The overhang view_type needs G-code with overhang metadata; slice "
-                                              "with gcode_overhangs on, or load G-code that carries it");
+                                              "with gcode_overhangs on, or load G-code that carries it",
+                                              {{"code", "precondition"}});
                     }
                     const bool show_layers = args.contains("layer") || args.contains("layer_range") || args.contains("layer_z") ||
                                              args.contains("layer_percent");
