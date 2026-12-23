@@ -2157,11 +2157,12 @@ wxBoxSizer *StatusBasePanel::create_temp_control(wxWindow *parent)
     m_tempCtrl_nozzle = create_nozzle_temp_control(parent, m_nozzle_temp_control_id);
     m_tempCtrl_nozzle_deputy = create_nozzle_temp_control(parent, m_nozzle_temp_control_id);
 
-    sizer->Add(m_tempCtrl_nozzle_deputy, 0, wxEXPAND | wxALL, 1);
-    // Studio's active-hotend badge (rack position, "0.4 mm / Standard"), shown only for a direct-connected rack
+    // Studio's active-hotend badge (rack position, "0.4 mm / Standard"), shown only for a direct-connected rack.
+    // First in the column: ensure_nozzle_temp_controls() inserts the nozzle rows right below it.
     m_h3c_nozzle_badge = new RackNozzleBadge(parent);
     m_h3c_nozzle_badge->Hide();
     sizer->Add(m_h3c_nozzle_badge, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(6));
+    sizer->Add(m_tempCtrl_nozzle_deputy, 0, wxEXPAND | wxALL, 1);
     sizer->Add(m_tempCtrl_nozzle, 0, wxEXPAND | wxALL, 1);
     m_tempCtrl_nozzle_deputy->Hide();
 
@@ -2240,7 +2241,7 @@ void StatusBasePanel::ensure_nozzle_temp_controls(size_t count)
     while (m_tempCtrl_nozzles.size() < count) {
         TempInput* temp_ctrl = create_nozzle_temp_control(m_temp_nozzle_parent, m_nozzle_temp_control_id);
         temp_ctrl->Hide();
-        m_temp_nozzle_sizer->Insert(m_tempCtrl_nozzles.size(), temp_ctrl, 0, wxEXPAND | wxALL, 1);
+        m_temp_nozzle_sizer->Insert(m_tempCtrl_nozzles.size() + 1, temp_ctrl, 0, wxEXPAND | wxALL, 1); // below the hotend badge
         m_tempCtrl_nozzles.push_back(temp_ctrl);
         m_temp_nozzle_timeouts.push_back(0);
         changed = true;
