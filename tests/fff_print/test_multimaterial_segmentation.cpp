@@ -829,4 +829,69 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
         CHECK(layer_filament_area_mm2(object, 17, 2) > 250.0);
         CHECK(layer_filament_area_mm2(object, 15, 2) == 0.0);
     }
+
+    // Part C: Continuous same-color step (upper max_x wall + horizontal step ledge + lower max_x wall all painted Extruder 2):
+    // (1) Upper wall right above the step (layer 40) must NOT be pinched thinner than mid-upper-stage (layer 50);
+    // (2) Step top layer (layer 39) must overlap underneath the upper wall (span > 11.0 mm, not disconnected at 10.0 mm).
+    {
+        DynamicPrintConfig config = Test::multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "3"},
+            {"top_color_penetration_layers", "3"},
+            {"top_shell_thickness", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "30"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "1"},
+            {"gcode_comments", "1"},
+        });
+
+        TriangleMesh lower = make_cube(20., 20., 8.);
+        TriangleMesh upper = make_cube(10., 20., 4.);
+        const auto   lbb   = lower.bounding_box();
+        const auto   ubb   = upper.bounding_box();
+        upper.translate(float(lbb.min.x() - ubb.min.x()), float(lbb.min.y() - ubb.min.y()), float(lbb.max.z() - ubb.min.z()));
+
+        Print print;
+        Model model;
+        Test::init_print({lower}, print, model, config);
+        ModelObject *mo    = model.objects.front();
+        ModelVolume *v_low = mo->volumes.front();
+        ModelVolume *v_up  = mo->add_volume(upper);
+
+        {
+            const TriangleMesh &m = v_low->mesh();
+            const auto mbb = m.bounding_box();
+            TriangleSelector sel(m);
+            for (int i = 0; i < int(m.its.indices.size()); ++i) {
+                bool on_max_x = true, on_top = true;
+                for (int j = 0; j < 3; ++j) {
+                    const auto &v = m.its.vertices[m.its.indices[i][j]];
+                    on_max_x = on_max_x && std::abs(double(v.x()) - mbb.max.x()) < EPSILON;
+                    on_top   = on_top   && std::abs(double(v.z()) - mbb.max.z()) < EPSILON;
+                }
+                if (on_max_x || on_top)
+                    sel.set_facet(i, EnforcerBlockerType::Extruder2);
+            }
+            REQUIRE(v_low->mmu_segmentation_facets.set(sel));
+        }
+        paint_max_x_side(*v_up);
+
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 60);
+
+        const double up_mid   = layer_filament_x_span_mm(object, 50, 2);
+        const double up_step  = layer_filament_x_span_mm(object, 40, 2);
+        const double step_top = layer_filament_x_span_mm(object, 39, 2);
+        const double low_mid  = layer_filament_x_span_mm(object, 5, 2);
+        CHECK(up_mid   > 1.35);
+        CHECK(up_step  >= up_mid - 0.10); // Bug 1 guard: zero false pinching above the step.
+        CHECK(step_top > 11.2);           // Bug 2 guard: overlaps under upper wall (10 mm ledge + ~1.5 mm upper wall).
+        CHECK(low_mid  < 3.5);
+    }
 }
