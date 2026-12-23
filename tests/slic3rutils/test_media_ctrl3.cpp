@@ -66,3 +66,40 @@ TEST_CASE("An agent's RTSP camera stops as the URL stream it is, not as a Bambu 
     CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::webrtc));
     CHECK_FALSE(plays_agent_camera_url(CameraStreamMode::none));
 }
+
+TEST_CASE("A stream replaced by the next camera's Load() ends without resetting the size or reporting a stop", "[MediaCtrl3][Camera]")
+{
+    MediaStreamGeneration generations;
+    const int camera_a = generations.next(); // Load(camera A)
+    generations.next();                      // Stop() of the camera switch
+    generations.next();                      // Load(camera B), which camera A's play thread sees only once it exits
+
+    int    last_error = 0;
+    wxSize frame_size(640, 360);
+    wxSize video_size(1280, 720);
+    CHECK_FALSE(finish_stream(generations, camera_a, 1, last_error, frame_size, video_size));
+    CHECK(last_error == 0);
+    CHECK(frame_size == wxSize(640, 360));
+    CHECK(video_size == wxSize(1280, 720));
+
+    // The stream still current failing to open resets them and reports the stop
+    CHECK(finish_stream(generations, generations.current(), 2, last_error, frame_size, video_size));
+    CHECK(last_error == 2);
+    CHECK(frame_size == wxDefaultSize);
+    CHECK(video_size == wxDefaultSize);
+}
+
+TEST_CASE("The stopped event of a camera switch's Stop() is stale once the next camera loads", "[MediaCtrl3][MediaPlayCtrl][Camera]")
+{
+    MediaStreamGeneration generations;
+    generations.next();                          // Load(camera A)
+    const int stop_event = generations.next();   // Stop(): its stopped event waits in the UI queue
+    CHECK(generations.is_current(stop_event));   // a plain Stop() is still reported
+
+    generations.next();                          // Load(camera B) before the UI handles the stopped event
+    CHECK_FALSE(generations.is_current(stop_event));
+
+    // Camera B's own events: its first frame sized, or its open failing
+    const int camera_b = generations.current();
+    CHECK(generations.is_current(camera_b));
+}

@@ -914,6 +914,12 @@ void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
     auto last_state = m_last_state;
     if (m_active_media_controller != m_media_ctrl)
         return;
+    // Posted for a stream since replaced, such as the stopped event of the Stop() before a camera switch's Load():
+    // handled while the next camera loads, it would read as that camera failing to open
+    if (event.GetEventObject() == m_media_ctrl && !m_media_ctrl->IsCurrentStream(event.GetInt())) {
+        BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::onStateChanged: skip event of a replaced stream";
+        return;
+    }
     auto state      = m_active_media_controller->GetState();
     BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::onStateChanged: " << state << ", last_state: " << last_state;
     if ((int) state < 0) return;
