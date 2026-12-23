@@ -21,6 +21,7 @@
 #include <string>
 #include "slic3r/GUI/GLModel.hpp"
 #include "libslic3r/Point.hpp"
+#include "libslic3r/Polygon.hpp"
 #include <utility>
 #include "slic3r/GUI/Gizmos/GLGizmoBase.hpp"
 #include "libslic3r/Model.hpp"

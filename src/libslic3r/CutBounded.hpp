@@ -13,6 +13,7 @@
 
 #include "ExPolygon.hpp"
 #include "Point.hpp"
+#include "Polygon.hpp"
 #include "CutUtils.hpp"
 
 #include <cstddef>

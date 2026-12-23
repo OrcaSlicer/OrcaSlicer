@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/CutBounded.hpp"
 #include "libslic3r/CutUtils.hpp"
