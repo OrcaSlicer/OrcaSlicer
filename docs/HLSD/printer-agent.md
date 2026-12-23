@@ -473,8 +473,9 @@ start a print, Snapmaker its camera.
 A Klipper printer does not speak OPCP, so `MoonrakerOpcp` translates: Klipper's state into OPCP messages,
 and OPCP's commands into G-code or Moonraker calls. It is a set of plain functions over one struct,
 `PrinterState`, and has no network, lock, wx or `MachineObject`, so that it can be tested without a
-printer. The agent fills that struct, sends what the functions return, and has no other way into the
-device layer than an OPCP message.
+printer. The agent fills that struct and sends what the functions return. The printer's state reaches the
+device layer only in an OPCP message; discovery and the connect callbacks tell it of the printer and the
+connection.
 
 ### Reports
 
@@ -486,18 +487,26 @@ the configuration again before each subscription, since a restart of Klipper can
 A report is the capability manifest, when it differs from the last one sent, and then a full
 `print.push_status`. The manifest comes unasked, and first because the status depends on it. A stream
 update, a filament read and a heartbeat only ask for a report. It is built on the main thread at the moment
-it is delivered, from the state of that moment, so an older report never follows a newer one. A connection
-to another printer, a disconnect and the end of the agent invalidate the reports still queued.
+it is delivered, from the state of that moment, so an older report never follows a newer one. An agent
+without a queue function for the main thread builds it on the calling thread. A connection to another
+printer, a disconnect and the end of the agent invalidate the reports still queued.
 
 - **Tools** are numbered from 0 without gaps, in the order of Klipper's extruder numbers, so `extruder4` can
   be tool 1. Commands and filament lanes are matched through Klipper's own names and numbers. OPCP's status
   holds 15 tools, so a printer with more reports tool 0 alone, and only the topology lists them all.
 - **Errors** have one `print_error` code each: a cancelled print, a failed print, a Klipper that is shut down
-  or has a configuration error, and one that Moonraker cannot reach. Klipper's text is the `message`, except
-  for a cancel. An error the user dismissed is reported as 0 until it changes.
-- **While Klipper starts or is away** the last readings stay, because Klipper reports 0 °C while it starts.
-  `homed_axes` is empty then, and with a configuration error. A Klipper that is shut down still tells its
-  axes, and they are reported as it tells them.
+  or has a configuration error, and one that Moonraker cannot reach. Klipper's text is the `message`; a
+  cancel and a Klipper that cannot be reached have none. An error the user dismissed is reported as 0 until
+  it changes.
+- **While Klipper is away** the last readings stay. While it starts they are replaced by what it tells,
+  except by a temperature of 0 °C, which it reports until it has measured one. `homed_axes` is empty in both
+  cases, and with a configuration error. A Klipper that is shut down still tells its axes, and they are
+  reported as it tells them.
+- **A Klipper that goes away** is most often restarting. So a printer whose state is known is reported as
+  while Klipper starts: the job as last read and no error, also when Klipper was shut down before. That
+  Klipper cannot be reached is reported at the fourth subscription Moonraker refuses in one connection,
+  after about 8 s, and at the first when the printer's state was never read. It then stays until Klipper
+  answers, also through a new connection.
 - **Fans** are recognised by name, because Klipper lets the owner name them. The manifest offers the
   auxiliary and the chamber fan only when one is found, and never a fan that Klipper runs by itself.
 
@@ -505,10 +514,11 @@ to another printer, a disconnect and the end of the agent invalidate the reports
 
 The slots come from the first source that has any: the Creality CFS or the Qidi Box on those agents, then
 Moonraker's lane data (AFC, Happy Hare), Happy Hare's own object, Klipper's object for a CFS, and
-`print_task_config`, which tells of one spool per tool. The Qidi agent asks only for its Box. Every report
-carries the slots whole, as `ams` and `vir_slot` with a spool holder for each reported tool. An empty slot
-has OPCP's empty form, and a holder the printer says nothing about has its `id` alone. A box is named after
-its source, and the topology in the manifest says which tools it feeds.
+`print_task_config`, which tells of one spool per tool. Lane data with no filament loaded gives way to
+either object after it when that reports filament, and is used when neither does. The Qidi agent asks only
+for its Box. Every report carries the slots whole, as `ams` and `vir_slot` with a spool holder for each
+reported tool. An empty slot has OPCP's empty form, and a holder the printer says nothing about has its
+`id` alone. A box is named after its source, and the topology in the manifest says which tools it feeds.
 
 `FilamentSyncMode` says who starts a read:
 
@@ -521,11 +531,11 @@ its source, and the topology in the manifest says which tools it feeds.
   the version when the device has none, the manifest and the status. An ordinary report follows, so that an
   older one still queued does not have the last word.
 
-A pull asks the printer for its status first when the agent has none. It hands messages over whenever the
-printer answered any of its requests, be it with an error, or its filament was found: stock Creality
-firmware takes uploads and starts prints on its own ports and may not offer Moonraker's status, while the
-print and send dialogs wait for a report. When nothing answered, nothing is handed over, because any message marks the
-printer connected.
+A pull reads the filament, then the printer's status when the agent has none yet, and then hands its
+messages over. It does so whenever the printer answered any of its requests, be it with an error, or its
+filament was found: stock Creality firmware takes uploads and starts prints on its own ports and may not
+offer Moonraker's status, while the print and send dialogs wait for a report. When nothing answered,
+nothing is handed over, because any message marks the printer connected.
 
 The manifest is also handed over directly before a printer is reported connected, so that the dialogs a
 connection opens know its model and tools.
@@ -541,7 +551,8 @@ printer.
 The reply to a command that is sent waits for Moonraker's answer and carries Klipper's own text when it
 refuses. A command that went out whole but got no answer counts as accepted, since the printer may have run
 it. Pause, resume and stop go out one at a time, in order, to the printer they were given for, also after a
-disconnect or a switch to another printer. The emergency stop does not wait for them.
+disconnect or a switch to another printer. When the agent ends, those that still wait are not sent and are
+answered as when the printer cannot be reached. The emergency stop does not wait for them.
 
 A name the printer's owner chose goes into G-code only when it consists of letters, digits, `_`, `-` and `.`.
 
