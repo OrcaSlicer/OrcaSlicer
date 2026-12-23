@@ -705,21 +705,21 @@ private:
     class DeviceDialogGuard
     {
     public:
-        DeviceDialogGuard(StatusPanel* owner, bool activation, bool is_extrusion);
+        DeviceDialogGuard(StatusPanel* owner, bool activation, const std::string& calibration_id);
         ~DeviceDialogGuard();
         StatusPanel* owner() const;
 
     private:
         wxWeakRef<wxWindow> panel;
         bool                activation{false};
-        bool                is_extrusion{false};
+        std::string         m_calibration_id;
     };
 
     void wire_controls();
     bool load_thumbnail_from_url(const wxString &url, MachineObject *obj);
     wxDialog* ensure_device_dialog(DeviceDialogSlot& slot, const CalibrationEntryHandle& entry, wxWindow* parent,
                                    const DeviceDialogGuard& guard);
-    void update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine);
+    void update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine, const std::string& calibration_id);
     bool activate_hardware_calibration(CalibrationEntryHandle entry);
     bool activate_extrusion_calibration(CalibrationEntryHandle entry);
     void retire_removed_device_dialogs();
@@ -734,9 +734,9 @@ protected:
     PrinterPartsDialog*  print_parts_dlg { nullptr };
     PrintOptionsDialog*     print_options_dlg { nullptr };
     SafetyOptionsDialog*    safety_options_dlg { nullptr };
-    DeviceDialogSlot        m_hardware_calibration;
-    CalibrationSubscription m_device_calibration_subscription;
-    AMSMaterialsSetting*    m_filament_setting_dlg{nullptr};
+    std::map<std::string, DeviceDialogSlot> m_device_calibration_dialogs;
+    CalibrationSubscription                 m_device_calibration_subscription;
+    AMSMaterialsSetting*                    m_filament_setting_dlg{nullptr};
 
     DeviceErrorDialog* m_print_error_dlg = nullptr;
     SecondaryCheckDialog* abort_dlg = nullptr;
@@ -747,7 +747,6 @@ protected:
 
     FanControlPopupNew* m_fan_control_popup{nullptr};
 
-    DeviceDialogSlot        m_extrusion_calibration;
     PartSkipDialog*         m_partskip_dlg{nullptr};
 
     wxString     m_request_url;

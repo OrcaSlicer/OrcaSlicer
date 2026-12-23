@@ -20,14 +20,17 @@ shared registration handle; `entries()`, `hosted_pages()` and
 `device_dialogs()` return ordered snapshots of handles. Removing an entry
 prevents subsequent lookups from finding it without invalidating retained
 handles. Registering the same identifier again creates a distinct
-registration. A snapshot remains valid across reentrant registry changes.
+registration. `replace()` atomically installs a registration over an existing
+identifier and returns the previous handle, which remains valid and can be
+restored by replacing the identifier again. A snapshot remains valid across
+reentrant registry changes.
 
 `subscribe()` returns a move-only `CalibrationSubscription` that unsubscribes
-when destroyed. The registry calls the callback after each successful add or
-remove, on the mutating thread. A subscriber removed during notification is
-not called later in that notification; a callback already running may finish.
-A refused registration changes nothing and notifies no one. The application
-registers, removes and notifies on the UI
+when destroyed. The registry calls the callback after each successful add,
+replace or remove, on the mutating thread. A subscriber removed during
+notification is not called later in that notification; a callback already
+running may finish. A refused registration changes nothing and notifies no one.
+The application registers, replaces, removes and notifies on the UI
 thread, so the registry has no lock. `MainFrame` subscribes when it builds the
 Calibration menu. A change schedules one idle refresh, which rebuilds that menu
 from a fresh snapshot and is coalesced across several changes. The refresh is
@@ -96,12 +99,11 @@ completion and errors return to the originating wizard even if tabs change.
 
 `DeviceCalibration` provides dialog construction, machine updates and
 presentation. `device_dialogs()` enumerates registered device workflows.
-`StatusPanel` routes its existing hardware calibration button and AMS
-extrusion-calibration event through `activate_calibration_session()` using
-their fixed registration identifiers and the shared `activate_device`
-callback. It maintains independent cached dialogs for those actions.
-Device registration does not create a control, a Calibration menu item or
-a hosted wizard page.
+`StatusPanel` keys its cached dialog slots by calibration identifier and
+routes its existing hardware calibration button and AMS extrusion-calibration
+event through `activate_calibration_session()` using their fixed registration
+identifiers and the shared `activate_device` callback. Device registration
+does not create a control, a Calibration menu item or a hosted wizard page.
 
 The device Calibration button activates the hardware calibration workflow.
 Its `CalibrationDialog` presents the printer's supported calibration steps
@@ -117,21 +119,27 @@ initialization.
 
 Each cached window is associated with its originating registration.
 `StatusPanel` holds a weak window reference and routes updates through the
-retained provider. Removing a registration does not redirect an active
-dialog to its replacement. Obsolete windows are retired outside their
-active modal dispatch, and a window retains its registration through
-deferred wxWidgets destruction.
+retained provider; periodic machine updates refresh every active slot.
+Removing or replacing a registration does not redirect an active dialog to
+its replacement. Obsolete windows are retired outside their active modal
+dispatch, and a window retains its registration through deferred wxWidgets
+destruction. A replacement can be installed and later restored by identifier
+through the registry.
+
+Plugin-supplied device calibration capabilities and dialogs are not
+implemented; the registry and `StatusPanel` provide the generic foundation
+for hosting device calibration entries and their dialogs.
 
 ## Extension boundary
 
-Runtime providers register and remove entries through the same registry as
-the built-ins. They implement the workflow interface appropriate to their
-host and may supply their own UI. The registry provides discovery and
-dispatch, not a separate plugin workflow or plugin loader.
+Runtime providers register, replace and remove entries through the same
+registry as the built-ins. They implement the workflow interface appropriate
+to their host and may supply their own UI. The registry provides discovery
+and dispatch, not a separate plugin workflow or plugin loader.
 
 Registration handles retain workflow objects, not dynamically loaded code.
-Removal does not wait for active dispatches, background work or deferred
-window destruction. A plugin integration must keep its code loaded until
+Removal or replacement does not wait for active dispatches, background work or
+deferred window destruction. A plugin integration must keep its code loaded until
 those operations and provider-owned windows have finished. The registry
 does not provide plugin unload synchronization.
 

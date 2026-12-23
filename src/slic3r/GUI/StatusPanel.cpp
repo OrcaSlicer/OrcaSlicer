@@ -80,6 +80,7 @@
 #include <wx/arrstr.h>
 #include <unordered_map>
 #include <wx/display.h>
+#include <wx/dialog.h>
 #include <wx/image.h>
 #include <wx/gdicmn.h>
 #include <wx/event.h>
@@ -2759,12 +2760,12 @@ void StatusPanel::update_camera_state(MachineObject* obj)
     m_setting_button->Show(!use_webview);
 }
 
-StatusPanel::DeviceDialogGuard::DeviceDialogGuard(StatusPanel* panel_owner, bool activation_flag, bool extrusion_flag)
-    : panel(panel_owner), activation(activation_flag), is_extrusion(extrusion_flag)
+StatusPanel::DeviceDialogGuard::DeviceDialogGuard(StatusPanel* panel_owner, bool activation_flag, const std::string& calibration_id)
+    : panel(panel_owner), activation(activation_flag), m_calibration_id(calibration_id)
 {
     if (panel_owner == nullptr)
         return;
-    DeviceDialogSlot& slot = is_extrusion ? panel_owner->m_extrusion_calibration : panel_owner->m_hardware_calibration;
+    DeviceDialogSlot& slot = panel_owner->m_device_calibration_dialogs[m_calibration_id];
     if (activation)
         slot.dispatching = true;
     else
@@ -2776,7 +2777,10 @@ StatusPanel::DeviceDialogGuard::~DeviceDialogGuard()
     StatusPanel* panel_owner = owner();
     if (panel_owner == nullptr)
         return;
-    DeviceDialogSlot& slot = is_extrusion ? panel_owner->m_extrusion_calibration : panel_owner->m_hardware_calibration;
+    const auto it = panel_owner->m_device_calibration_dialogs.find(m_calibration_id);
+    if (it == panel_owner->m_device_calibration_dialogs.end())
+        return;
+    DeviceDialogSlot& slot = it->second;
     if (activation)
         slot.dispatching = false;
     else
@@ -2836,7 +2840,7 @@ wxDialog* StatusPanel::ensure_device_dialog(DeviceDialogSlot& slot, const Calibr
     return dialog;
 }
 
-void StatusPanel::update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine)
+void StatusPanel::update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine, const std::string& calibration_id)
 {
     if (machine == nullptr || slot.updating)
         return;
@@ -2852,8 +2856,7 @@ void StatusPanel::update_device_dialog(DeviceDialogSlot& slot, MachineObject* ma
     wxWeakRef<StatusPanel> self(this);
     if (self.get() == nullptr)
         return;
-    const bool is_extrusion = &slot == &m_extrusion_calibration;
-    DeviceDialogGuard guard(this, false, is_extrusion);
+    DeviceDialogGuard guard(this, false, calibration_id);
     if (guard.owner() == nullptr)
         return;
     if (slot.entry != entry || slot.dialog.get() != dialog || dialog->IsBeingDeleted() ||
@@ -2879,8 +2882,8 @@ void StatusPanel::retire_removed_device_dialogs()
         slot.dialog = nullptr;
         slot.entry.reset();
     };
-    retire(m_extrusion_calibration);
-    retire(m_hardware_calibration);
+    for (auto& entry : m_device_calibration_dialogs)
+        retire(entry.second);
 }
 
 void StatusPanel::schedule_device_dialog_retirement()
@@ -2903,7 +2906,8 @@ bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
     const auto device = entry->device_calibration();
     if (device == nullptr)
         return false;
-    DeviceDialogSlot& slot = m_hardware_calibration;
+    const std::string calibration_id = HARDWARE_CALIBRATION_ID;
+    DeviceDialogSlot& slot = m_device_calibration_dialogs[calibration_id];
     if (slot.dispatching || slot.updating)
         return false;
     wxWeakRef<StatusPanel> self(this);
@@ -2911,7 +2915,7 @@ bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
         return false;
 
     MachineObject* const selected_machine = obj;
-    DeviceDialogGuard guard(this, true, false);
+    DeviceDialogGuard guard(this, true, calibration_id);
     wxDialog* dialog = ensure_device_dialog(slot, entry, this, guard);
     StatusPanel* live = guard.owner();
     if (live == nullptr)
@@ -2920,7 +2924,7 @@ bool StatusPanel::activate_hardware_calibration(CalibrationEntryHandle entry)
         dialog->IsBeingDeleted() || wxGetApp().IsScheduledForDestruction(dialog))
         return false;
 
-    update_device_dialog(slot, selected_machine);
+    update_device_dialog(slot, selected_machine, calibration_id);
     live = guard.owner();
     if (live == nullptr)
         return false;
@@ -2943,7 +2947,8 @@ bool StatusPanel::activate_extrusion_calibration(CalibrationEntryHandle entry)
     const auto device = entry->device_calibration();
     if (device == nullptr)
         return false;
-    DeviceDialogSlot& slot = m_extrusion_calibration;
+    const std::string calibration_id = EXTRUSION_CALIBRATION_ID;
+    DeviceDialogSlot& slot = m_device_calibration_dialogs[calibration_id];
     if (slot.dispatching || slot.updating)
         return false;
     wxWeakRef<StatusPanel> self(this);
@@ -2951,7 +2956,7 @@ bool StatusPanel::activate_extrusion_calibration(CalibrationEntryHandle entry)
         return false;
 
     MachineObject* const selected_machine = obj;
-    DeviceDialogGuard guard(this, true, true);
+    DeviceDialogGuard guard(this, true, calibration_id);
     wxDialog* dialog = ensure_device_dialog(slot, entry, (wxWindow*) this, guard);
     StatusPanel* live = guard.owner();
     if (live == nullptr)
@@ -3499,16 +3504,12 @@ void StatusPanel::update(MachineObject *obj)
         //nozzle ui
         //m_button_left_of_extruder->SetSelected();
 
-        // update extrusion calibration
         wxWeakRef<StatusPanel> self(this);
-        update_device_dialog(m_extrusion_calibration, obj);
-        if (self.get() == nullptr || self->obj != obj)
-            return;
-
-        // update calibration status
-        update_device_dialog(m_hardware_calibration, obj);
-        if (self.get() == nullptr || self->obj != obj)
-            return;
+        for (auto& [calibration_id, slot] : m_device_calibration_dialogs) {
+            update_device_dialog(slot, obj, calibration_id);
+            if (self.get() == nullptr || self->obj != obj)
+                return;
+        }
 
         std::string current_printer_type = obj->printer_type;
         bool supports_safety = DevPrinterConfigUtil::support_safety_options(current_printer_type);
@@ -4337,7 +4338,10 @@ void StatusPanel::update_cali(MachineObject *obj)
 
     if (obj->is_calibration_running()) {
         m_calibration_btn->SetLabel(_L("Calibrating"));
-        if (wxDialog* dialog = m_hardware_calibration.dialog.get(); dialog != nullptr && dialog->IsShown()) {
+        wxDialog* dialog = nullptr;
+        if (const auto it = m_device_calibration_dialogs.find(HARDWARE_CALIBRATION_ID); it != m_device_calibration_dialogs.end())
+            dialog = it->second.dialog.get();
+        if (dialog != nullptr && dialog->IsShown()) {
             m_calibration_btn->Disable();
         } else {
             m_calibration_btn->Enable();

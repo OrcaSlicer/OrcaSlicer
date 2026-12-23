@@ -62,6 +62,26 @@ std::shared_ptr<const DeviceCalibration> CalibrationEntry::device_calibration() 
     return nullptr;
 }
 
+namespace {
+
+bool valid_calibration_entry(const CalibrationEntry& entry)
+{
+    const bool has_calibration = std::visit([](const auto& calibration) { return calibration != nullptr; }, entry.workflow);
+    if (!has_calibration || entry.id().empty() || entry.provider().empty())
+        return false;
+
+    const auto printer = entry.printer_calibration();
+    const auto device  = entry.device_calibration();
+    if (printer != nullptr)
+        return entry.menu_label.empty() && !entry.panel_label.empty();
+    if (device != nullptr)
+        return entry.menu_label.empty() && entry.panel_label.empty() && entry.tooltip.empty() &&
+               entry.menubar_tooltip.empty() && entry.submenu.empty() && entry.menu_group.empty();
+    return !entry.menu_label.empty();
+}
+
+} // namespace
+
 struct CalibrationSubscription::State
 {
     std::map<std::uint64_t, std::function<void()>> callbacks;
@@ -104,23 +124,8 @@ CalibrationRegistry::CalibrationRegistry() : m_subscribers(std::make_shared<Cali
 
 bool CalibrationRegistry::add(CalibrationEntry entry)
 {
-    const bool has_calibration = std::visit([](const auto& calibration) { return calibration != nullptr; }, entry.workflow);
-    if (!has_calibration || entry.id().empty() || entry.provider().empty())
+    if (!valid_calibration_entry(entry))
         return false;
-
-    const auto printer = entry.printer_calibration();
-    const auto device  = entry.device_calibration();
-    if (printer != nullptr) {
-        if (!entry.menu_label.empty() || entry.panel_label.empty())
-            return false;
-    } else if (device != nullptr) {
-        if (!entry.menu_label.empty() || !entry.panel_label.empty() || !entry.tooltip.empty() ||
-            !entry.menubar_tooltip.empty() || !entry.submenu.empty() || !entry.menu_group.empty())
-            return false;
-    } else {
-        if (entry.menu_label.empty())
-            return false;
-    }
 
     for (const CalibrationEntryHandle& existing : m_entries)
         if (existing->id() == entry.id())
@@ -129,6 +134,22 @@ bool CalibrationRegistry::add(CalibrationEntry entry)
     m_entries.push_back(std::make_shared<const CalibrationEntry>(std::move(entry)));
     notify_changed();
     return true;
+}
+
+CalibrationEntryHandle CalibrationRegistry::replace(std::string_view id, CalibrationEntry entry)
+{
+    if (!valid_calibration_entry(entry) || entry.id() != id)
+        return nullptr;
+
+    const auto it = std::find_if(m_entries.begin(), m_entries.end(),
+                                 [id](const CalibrationEntryHandle& existing) { return existing->id() == id; });
+    if (it == m_entries.end())
+        return nullptr;
+
+    CalibrationEntryHandle previous = *it;
+    *it = std::make_shared<const CalibrationEntry>(std::move(entry));
+    notify_changed();
+    return previous;
 }
 
 bool CalibrationRegistry::remove(std::string_view id)

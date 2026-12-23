@@ -576,10 +576,9 @@ TEST_CASE("A calibration wizard keeps the selected entry when its open callback 
     int selected_opens = 0;
     selected->set_on_open([&](const CalibrationEntryHandle& opened) {
         ++selected_opens;
-        REQUIRE(registry.remove(id));
         CalibrationEntry replacement_entry = test_entry(id);
         replacement_entry.workflow         = replacement;
-        REQUIRE(registry.add(std::move(replacement_entry)));
+        REQUIRE(registry.replace(id, std::move(replacement_entry)) != nullptr);
         selected_handle.reset();
         CHECK(selected_handle == nullptr);
         CHECK_FALSE(weak_observed.expired());
@@ -1061,6 +1060,133 @@ TEST_CASE("A removed device calibration stays alive through a retained handle an
     CHECK(registry.device_dialogs()[0] == second_handle);
 }
 
+TEST_CASE("Replacing a device calibration by id is atomic and restorable", "[CalibrationRegistry]")
+{
+    CalibrationRegistry& registry = Slic3r::GUI::calibration_registry();
+    const std::string    id       = "orca.calibration.test.device.replace";
+    const ScopedRegistryEntry cleanup(registry, id);
+    REQUIRE(registry.add(test_device_entry(id)));
+    const CalibrationEntryHandle original = registry.find(id);
+    REQUIRE(original != nullptr);
+    const std::shared_ptr<const DeviceCalibration> original_facet = original->device_calibration();
+    REQUIRE(original_facet != nullptr);
+
+    int                          changes = 0;
+    CalibrationEntryHandle       seen;
+    const CalibrationSubscription subscription = registry.subscribe([&] {
+        ++changes;
+        seen = registry.find(id);
+    });
+
+    const std::vector<CalibrationEntryHandle> devices_before = registry.device_dialogs();
+    const size_t                              device_count   = devices_before.size();
+    CHECK(std::find(devices_before.begin(), devices_before.end(), original) != devices_before.end());
+
+    CalibrationEntry replacement_entry = test_device_entry(id);
+    const std::shared_ptr<const DeviceCalibration> replacement_facet = replacement_entry.device_calibration();
+    const CalibrationEntryHandle replaced = registry.replace(id, std::move(replacement_entry));
+    REQUIRE(replaced == original);
+    CHECK(changes == 1);
+    const CalibrationEntryHandle current = registry.find(id);
+    REQUIRE(current != nullptr);
+    CHECK(seen == current);
+    CHECK(current != original);
+    CHECK(current->id() == std::string_view(id));
+    CHECK(current->device_calibration() == replacement_facet);
+    CHECK(original->id() == std::string_view(id));
+    CHECK(original->device_calibration() == original_facet);
+    const std::vector<CalibrationEntryHandle> devices_after = registry.device_dialogs();
+    REQUIRE(devices_after.size() == device_count);
+    CHECK(std::find(devices_after.begin(), devices_after.end(), current) != devices_after.end());
+    CHECK(std::find(devices_after.begin(), devices_after.end(), original) == devices_after.end());
+
+    int                   activations = 0;
+    CalibrationEntryHandle activated;
+    CalibrationSessionHost host;
+    host.activate_device = [&](const CalibrationSession& session) {
+        ++activations;
+        activated = session.entry;
+        return true;
+    };
+    CHECK(activate_calibration_session(id, host));
+    CHECK(activations == 1);
+    REQUIRE(activated == current);
+    REQUIRE(activated->device_calibration() == replacement_facet);
+
+    CalibrationEntry restored = *original;
+    const CalibrationEntryHandle previous = registry.replace(id, std::move(restored));
+    REQUIRE(previous == current);
+    CHECK(changes == 2);
+    const CalibrationEntryHandle restored_handle = registry.find(id);
+    REQUIRE(restored_handle != nullptr);
+    CHECK(restored_handle != current);
+    CHECK(restored_handle != original);
+    CHECK(restored_handle->device_calibration() == original_facet);
+    const std::vector<CalibrationEntryHandle> devices_restored = registry.device_dialogs();
+    REQUIRE(devices_restored.size() == device_count);
+    CHECK(std::find(devices_restored.begin(), devices_restored.end(), restored_handle) != devices_restored.end());
+}
+
+TEST_CASE("An invalid calibration replacement is rejected without changing the registry", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    const std::string   id = "orca.calibration.test.device.invalid";
+    REQUIRE(registry.add(test_device_entry(id)));
+    const CalibrationEntryHandle original = registry.find(id);
+    REQUIRE(original != nullptr);
+
+    int changes = 0;
+    const CalibrationSubscription subscription = registry.subscribe([&changes] { ++changes; });
+
+    CHECK_FALSE(registry.add(test_device_entry(id)));
+    CHECK(registry.replace("orca.calibration.test.device.unknown",
+                           test_device_entry("orca.calibration.test.device.unknown")) == nullptr);
+    CHECK(registry.find("orca.calibration.test.device.unknown") == nullptr);
+
+    CalibrationEntry bad_metadata = test_device_entry(id);
+    bad_metadata.menu_label = "Calibration";
+    CHECK(registry.replace(id, bad_metadata) == nullptr);
+
+    CalibrationEntry missing_facet = test_device_entry(id);
+    missing_facet.workflow = std::shared_ptr<const DeviceCalibration>{};
+    CHECK(registry.replace(id, missing_facet) == nullptr);
+
+    CalibrationEntry wrong_id = test_device_entry("orca.calibration.test.device.other");
+    CHECK(registry.replace(id, std::move(wrong_id)) == nullptr);
+    CHECK(registry.find("orca.calibration.test.device.other") == nullptr);
+
+    CHECK(changes == 0);
+    CHECK(registry.find(id) == original);
+    REQUIRE(registry.device_dialogs().size() == 1);
+    CHECK(registry.device_dialogs().front() == original);
+}
+
+TEST_CASE("Replacing a project calibration by id updates id lookup and dispatch", "[CalibrationRegistry]")
+{
+    CalibrationRegistry registry;
+    const std::string   id = "example.calibration.replace";
+    REQUIRE(registry.add(test_entry(id)));
+    const CalibrationEntryHandle original = registry.find(id);
+    REQUIRE(original != nullptr);
+
+    auto replacement_calibration = std::make_shared<TestCalibration>(id, "replacement-provider");
+    int opens = 0;
+    replacement_calibration->set_on_open([&opens](const CalibrationEntryHandle&) { ++opens; });
+    CalibrationEntry replacement_entry = test_entry(id);
+    replacement_entry.workflow         = replacement_calibration;
+    const CalibrationEntryHandle replaced = registry.replace(id, std::move(replacement_entry));
+    REQUIRE(replaced == original);
+    const CalibrationEntryHandle current = registry.find(id);
+    REQUIRE(current != nullptr);
+    CHECK(current != original);
+    CHECK(current->provider() == std::string_view("replacement-provider"));
+    CHECK(current->project_calibration() == replacement_calibration);
+    CHECK(registry.entries().size() == 1);
+    CHECK(registry.entries().front() == current);
+    CHECK(run_calibration_wizard(current, nullptr, nullptr));
+    CHECK(opens == 1);
+}
+
 TEST_CASE("The calibration session boundary dispatches device sessions only to the device callback", "[CalibrationRegistry]")
 {
     const std::optional<CalibrationSession> hardware = find_calibration_session("orca.calibration.device.hardware");
@@ -1147,8 +1273,7 @@ TEST_CASE("Device activation retains the resolved registration through replaceme
         if (session.entry == original_handle) {
             ++outer_callbacks;
             observed_outer = session.entry;
-            REQUIRE(registry.remove(id));
-            REQUIRE(registry.add(std::move(replacement_entry)));
+            REQUIRE(registry.replace(id, std::move(replacement_entry)) == original_handle);
             CHECK(session.entry == original_handle);
             CHECK(session.entry->device_calibration() == original_facet);
             // Reentrant dispatch resolves the replacement while the original callback is running.

@@ -88,8 +88,8 @@ struct CalibrationSessionHost
     std::function<bool(const CalibrationSession&)> activate_device;
 };
 
-// A subscription to registry changes. The callback runs after an add or remove has completed, on the
-// thread that changed the registry (the UI thread in the application). The subscription is move-only
+// A subscription to registry changes. The callback runs after an add, replace or remove has completed,
+// on the thread that changed the registry (the UI thread in the application). The subscription is move-only
 // and unsubscribes when it is destroyed; it may be destroyed after its registry or from inside its own
 // callback.
 class CalibrationSubscription
@@ -119,8 +119,10 @@ private:
 // The registered calibrations: Orca's built-in menu wizards in menu order, then the hosted
 // printer-wizard pages in panel order, followed by anything registered at runtime. Registration
 // refuses an entry whose id is already present, so a duplicate never replaces or shadows an existing
-// calibration. The registry holds entries by shared handle: find() and entries() return handles that
-// stay valid when the entry is removed, and removing an entry only drops the registry's own handle.
+// calibration; an explicit replace() installs a replacement for an existing id and returns the
+// previous handle. The registry holds entries by shared handle: find() and entries() return handles
+// that stay valid when the entry is removed or replaced, and removing or replacing an entry only
+// drops the registry's own handle.
 //
 // Mutate the registry only on the thread that owns the UI. There is no lock: change notifications run
 // synchronously on the mutating thread, and the menu rebuild a notification schedules runs on the idle
@@ -140,15 +142,22 @@ public:
     // provider is empty, when the metadata does not match the workflow kind, or when the id is
     // already registered.
     bool add(CalibrationEntry entry);
+    // Atomically replaces the registered entry with `id` by `entry`, returning the replaced handle or
+    // null when `id` is not registered or `entry` is invalid (the same checks as add(), and entry's id
+    // must equal `id`). The returned handle stays valid; replace(id, *previous) installs a distinct
+    // registration with the previous entry's content rather than restoring that handle. Subscribers
+    // are notified once after the replacement is visible through find(), entries() and
+    // device_dialogs(); there is no transient gap.
+    CalibrationEntryHandle replace(std::string_view id, CalibrationEntry entry);
     // Removes the entry with `id`. Returns false when no entry has it. A handle the caller already
     // holds keeps the entry alive.
     bool remove(std::string_view id);
 
-    // Calls `on_change` after every successful add or remove. An empty callback returns an inactive
-    // subscription. Destroy the subscription to stop receiving changes.
+    // Calls `on_change` after every successful add, replace or remove. An empty callback returns an
+    // inactive subscription. Destroy the subscription to stop receiving changes.
     [[nodiscard]] CalibrationSubscription subscribe(std::function<void()> on_change);
 
-    // The entry with `id`, or null. The handle keeps the entry alive after a later removal.
+    // The entry with `id`, or null. The handle keeps the entry alive after a later removal or replacement.
     CalibrationEntryHandle find(std::string_view id) const;
     // A snapshot of the entries in registration order. The snapshot and its handles stay valid if the
     // registry changes while the caller iterates it.
@@ -157,8 +166,9 @@ public:
     // reconciles active pages by entry handle against this snapshot: new handles append a page, and
     // removed handles' pages are detached and retained by the panel until the panel is destroyed.
     std::vector<CalibrationEntryHandle> hosted_pages() const;
-    // The currently registered device-dialog entries, in registration order. StatusPanel resolves its
-    // hardware and extrusion entry points through this snapshot and keeps their handles cached.
+    // The currently registered device-dialog entries, in registration order. StatusPanel keys its
+    // cached device dialogs by calibration id and resolves its existing hardware and extrusion entry
+    // points through this snapshot.
     std::vector<CalibrationEntryHandle> device_dialogs() const;
 
 private:
@@ -176,7 +186,7 @@ CalibrationRegistry& calibration_registry();
 std::shared_ptr<const ProjectCalibration> find_calibration(std::string_view id);
 
 // Resolves one calibration invocation by its stable id. Returns nothing when no registry entry has
-// `id`. The session holds the entry handle, so it stays usable if the entry is removed afterwards.
+// `id`. The session holds the entry handle, so it stays usable if the entry is removed or replaced afterwards.
 std::optional<CalibrationSession> find_calibration_session(const std::string& id);
 
 // Activates a resolved session through the host callback for its target. The host owns UI placement,
