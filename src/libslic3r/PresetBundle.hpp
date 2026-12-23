@@ -664,6 +664,7 @@ public:
     // Call when the edited printer has other lanes than previous_lane_feeds, the configured_lane_feeds() before the
     // change. When lanes start to pick its toolheads, every toolhead gets the flush multiplier of the first one, unless
     // one of the others has a value other than the 1 that resize_flush_volumes_matrix() gives a new toolhead without lanes.
+    // When the lanes no longer pick them, the others go back to 1, unless one of them differs from the first one.
     void                        update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds);
 
     // Multi nozzle diameter mode (mixed nozzle sizes on one plate), a project setting.

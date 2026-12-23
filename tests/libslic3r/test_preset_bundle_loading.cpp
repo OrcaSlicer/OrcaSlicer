@@ -27,6 +27,7 @@
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/ParallelResolve.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
@@ -3320,16 +3321,20 @@ TEST_CASE("A new toolhead gets the first one's flush multiplier only where the l
                         {0.3, added_multiplier, added_multiplier, added_multiplier});
 }
 
-TEST_CASE("Lanes that start to pick the toolheads share the first flush multiplier unless another one was set", "[Preset][Bundle][LaneFeeds]")
+TEST_CASE("Toolheads share the first flush multiplier only while the lanes pick them unless another one was set", "[Preset][Bundle][LaneFeeds]")
 {
     const std::vector<double> added{0.3, 1., 1.};
+    const std::vector<double> shared{0.3, 0.3, 0.3};
     const auto [previous_lane_feeds, lane_feeds, multipliers, expected] =
         GENERATE_COPY(table<std::vector<int>, std::string, std::vector<double>, std::vector<double>>({
-            { {}, "1,1,2,3", added, {0.3, 0.3, 0.3} },
+            { {}, "1,1,2,3", added, shared },
             { {}, "1,1,2,3", {0.3, 1., 0.8}, {0.3, 1., 0.8} },
             // The lanes picked the toolheads before, so the user can have set these multipliers.
             { {1, 2, 2, 3}, "1,1,2,3", added, added },
+            { {1, 1, 2, 3}, "", shared, added },
+            { {1, 1, 2, 3}, "", {0.3, 0.3, 0.8}, {0.3, 0.3, 0.8} },
             { {}, "", added, added },
+            { {}, "", shared, shared },
         }));
     CAPTURE(previous_lane_feeds, lane_feeds, multipliers);
 
@@ -3341,6 +3346,25 @@ TEST_CASE("Lanes that start to pick the toolheads share the first flush multipli
     bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
 
     CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values == expected);
+}
+
+TEST_CASE("A printer without lanes does not take over the flush multiplier the lanes of the previous printer shared", "[Preset][Bundle][LaneFeeds]")
+{
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 4, false);
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = {0.3, 0.3, 0.3, 0.3};
+    const std::vector<int> previous_lane_feeds = configured_lane_feeds(printer_config);
+    REQUIRE(previous_lane_feeds == std::vector<int>{1, 1, 2, 3, 4});
+
+    // The steps of a printer switch in the GUI, to a printer the app config remembers nothing for.
+    select_multi_nozzle_printer(bundle, 2, true);
+    bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
+    AppConfig app_config;
+    bundle.update_selections(app_config);
+
+    check_double_vector(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.3, 1.});
 }
 
 TEST_CASE("A project opens with its own flush multipliers on a printer whose lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")

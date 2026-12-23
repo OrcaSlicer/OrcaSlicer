@@ -9221,11 +9221,14 @@ void PresetBundle::update_multi_material_filament_presets(size_t to_delete_filam
 
 void PresetBundle::update_flush_multipliers_on_lane_change(const std::vector<int> &previous_lane_feeds)
 {
-    if (!previous_lane_feeds.empty() || configured_lane_feeds(this->printers.get_edited_preset().config).empty())
+    const bool           lanes_pick_toolheads = !configured_lane_feeds(this->printers.get_edited_preset().config).empty();
+    std::vector<double> &multipliers          = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
+    if (lanes_pick_toolheads == !previous_lane_feeds.empty() || multipliers.empty())
         return;
-    std::vector<double> &multipliers = this->project_config.option<ConfigOptionFloats>("flush_multiplier")->values;
-    if (!multipliers.empty() && std::all_of(multipliers.begin() + 1, multipliers.end(), [](double multiplier) { return multiplier == 1.; }))
-        std::fill(multipliers.begin() + 1, multipliers.end(), multipliers.front());
+    const double from = lanes_pick_toolheads ? 1. : multipliers.front();
+    const double to   = lanes_pick_toolheads ? multipliers.front() : 1.;
+    if (std::all_of(multipliers.begin() + 1, multipliers.end(), [from](double multiplier) { return multiplier == from; }))
+        std::fill(multipliers.begin() + 1, multipliers.end(), to);
 }
 
 // Rewrite a preset-name-list field (compatible_printers / compatible_prints) so references to a
