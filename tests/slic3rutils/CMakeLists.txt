@@ -17,6 +17,7 @@ add_executable(${_TEST_NAME}_tests
     test_dev_extder_system.cpp
     test_tool_display_order.cpp
     test_device_access.cpp
+    test_moonraker_opcp.cpp
     test_moonraker_printer_agent.cpp
     test_moonraker_filament_sources.cpp
     test_snapmaker_filament_match.cpp
