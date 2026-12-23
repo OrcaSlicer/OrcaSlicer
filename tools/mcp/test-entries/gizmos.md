@@ -327,7 +327,7 @@ the camera at `iso` and fitted to them.
 | 0 | start | A, B: one part each, `mesh_volume` 8000 | |
 | 1 | `part_boolean {objects: [0, 1]}` | as after 0 | reply `gizmo` "MeshBoolean", `objects` A and B; `gizmo()` MeshBoolean; `selected()` objects [0, 1] |
 | 2 | `{imgui_name: "Union"}`, a click at `{object: 0, spot: "front"}`, then at `{object: 1, point: [5, 5, 10]}`, on B's top outside A (the middle of B's top is A's top corner) | as after 0 | the panel's texts hold "A" and "B", A first |
-| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 1 | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
+| 3 | `{imgui_name: "btn"}`, then idle | one object, named "A - union", one part, `mesh_volume` 14000 to 2, since MCUT shifts B by up to 0.0035 mm on each axis (1e-4 of its bounding box's diagonal), which changes the volume by up to 1.75 mm³ | its `bbox` is x 90–120, y 90–120, z 0–20, to 0.01 mm as in the scenario above: the new object takes A's instance, its offset (100, 100, 10) to 0.01 mm, since the object is put on the bed after MCUT's shift, and holds the mesh in its frame; `gizmo()` none: one object of one part is selected, neither of the gizmo's modes |
 | 4 | `undo` | as after 0 | the operation is one undo step |
 | 5 | `redo` | as after 3 | |
 
