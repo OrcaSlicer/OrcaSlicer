@@ -1666,6 +1666,39 @@ TEST_CASE("Precomputed infill footprints match the footprint built on demand", "
         Catch::Matchers::WithinAbs(100.0, 1e-6));
 }
 
+namespace {
+
+// A straight path along x, 5 mm to either side of the middle.
+ExtrusionPath straight_path(ExtrusionRole role, float width, double y)
+{
+    ExtrusionPath path(role, 0.2 * width, width, 0.2f);
+    path.polyline.points = {Point3::new_scale(-5., y, 0.), Point3::new_scale(5., y, 0.)};
+    return path;
+}
+
+// Slices a 20 mm square plate into `print`, leaves only `lower` in its first layer and `upper` in its second one, and
+// returns the second.
+Layer *second_layer_with_paths(Print &print, Model &model, const ExtrusionPath &lower, const ExtrusionPath &upper)
+{
+    init_print({make_cube(20., 20., 0.6)}, print, model,
+        {{"layer_height", 0.2}, {"initial_layer_print_height", 0.2}, {"gcode_overhangs", 1}});
+    print.process();
+    PrintObject *object = print.get_object(0);
+    REQUIRE(object->layer_count() >= 2);
+    for (const auto &[id, path] : {std::make_pair(0, &lower), std::make_pair(1, &upper)}) {
+        for (LayerRegion *region : object->get_layer(id)->regions()) {
+            region->perimeters.clear();
+            region->fills.clear();
+        }
+        ExtrusionEntityCollection island;
+        island.append(*path);
+        object->get_layer(id)->get_region(0)->fills.append(std::move(island));
+    }
+    return object->get_layer(1);
+}
+
+} // namespace
+
 // Orca: Uniting every bead of a large sparse infill for a small surface above it is slow, so the footprint holds only
 // what the measured paths reach. They must read the same as against the whole layer: also over straight beads that end
 // far from them, printed either way, and along a fitted path that keeps only the end points of its quarter turn: along
@@ -1740,6 +1773,71 @@ TEST_CASE("Infill footprints leave out the lower beads the measured paths do not
         INFO("reading " << i);
         CHECK_THAT(actual[i], Catch::Matchers::WithinAbs(expected[i], 1e-2));
     }
+}
+
+// Orca: How far a measured path reaches depends on the widths of both beads. A bead that overlaps the path's by a
+// twentieth of a millimetre has to be kept, on whichever side it lies. Here one straight bead lies below the path.
+// The bead is looked for among 1 mm cells that start at the lowest measured path. A second path 3 mm below the first
+// puts the first at the edge of its cell nearest to the bead, so that the width of a cell does not make up for a short
+// reach.
+TEST_CASE("Infill footprints keep a lower bead that a measured path only grazes", "[ExtrusionProcessor][Overhang]")
+{
+    constexpr double overlap = 0.05;
+    const auto [lower_width, width] = GENERATE(table<float, float>({{0.4f, 0.4f}, {1.2f, 0.4f}, {0.4f, 1.2f}}));
+    const double side = GENERATE(-1., 1.);
+    CAPTURE(lower_width, width, side);
+    const double y = side * (0.5 * (lower_width + width) - overlap);
+    Print print;
+    Model model;
+    Layer *layer = second_layer_with_paths(print, model, straight_path(erInternalInfill, lower_width, 0.),
+        straight_path(erTopSolidInfill, width, y));
+    layer->get_region(0)->fills.append(straight_path(erTopSolidInfill, width, y - (side > 0. ? 3. : 2.99)));
+    const PrintObject *object = print.objects().front();
+    const auto reached = precompute_overhang_layer(object, *layer, false, true).lower_infill_footprint;
+    REQUIRE(reached);
+    for (const auto &footprint : {reached, infill_support_footprint(layer->lower_layer, true)}) {
+        ExtrusionQualityEstimator estimator;
+        estimator.set_current_object(object);
+        estimator.prepare_for_infill_layer(object, layer->lower_layer, footprint);
+        CHECK_THAT(line_overhang_maximum(estimator, Vec3d(-2., y, 0.), Vec3d(2., y, 0.), width, false),
+            Catch::Matchers::WithinAbs(100. * (width - overlap) / width, 0.1));
+    }
+}
+
+// Orca: A footprint may hold no bead at all: where the measured path runs over air, which then reads fully unsupported,
+// and where the path over the bead extrudes nothing, so that nothing is measured.
+TEST_CASE("Infill footprints hold no bead that no measured path reaches", "[ExtrusionProcessor][Overhang]")
+{
+    enum class Surface { OverAir, NoExtrusion, NoFlow, NoWidth };
+    const Surface surface = GENERATE(Surface::OverAir, Surface::NoExtrusion, Surface::NoFlow, Surface::NoWidth);
+    CAPTURE(int(surface));
+    constexpr float width = 0.4f;
+    constexpr double over_air_y = 4.;
+    ExtrusionPath path = straight_path(erTopSolidInfill, width, surface == Surface::OverAir ? over_air_y : 0.);
+    if (surface == Surface::NoExtrusion)
+        path.set_force_no_extrusion(true);
+    else if (surface == Surface::NoFlow)
+        path.mm3_per_mm = 0.;
+    else if (surface == Surface::NoWidth)
+        path.width = 0.f;
+    Print print;
+    Model model;
+    Layer *layer = second_layer_with_paths(print, model, straight_path(erInternalInfill, width, 0.), path);
+    const PrintObject *object = print.objects().front();
+    const auto footprint = precompute_overhang_layer(object, *layer, false, true).lower_infill_footprint;
+    REQUIRE(footprint);
+    CHECK(footprint->get_lines().empty());
+    // The whole layer below holds the bead.
+    CHECK_FALSE(infill_support_footprint(layer->lower_layer, true)->get_lines().empty());
+
+    ExtrusionQualityEstimator estimator;
+    estimator.set_current_object(object);
+    estimator.prepare_for_infill_layer(object, layer->lower_layer, footprint);
+    const std::vector<float> readings =
+        line_overhang_profile(estimator, Vec3d(-2., over_air_y, 0.), Vec3d(2., over_air_y, 0.), width, false);
+    REQUIRE_FALSE(readings.empty());
+    for (const float reading : readings)
+        CHECK_THAT(reading, Catch::Matchers::WithinAbs(100., 1e-6));
 }
 
 // Orca: A wall bead fully over air slopes only from a lower edge of its own, met along its inward normal inside the
@@ -2734,6 +2832,57 @@ TEST_CASE("Overhang metadata leaves moves that extrude nothing unmarked", "[Extr
     });
     REQUIRE(inward_moves > 0);
     CHECK(marked.empty());
+}
+
+// With a flow ratio of zero a wall's moves extrude nothing either.
+TEST_CASE("Overhang metadata leaves walls without flow unmarked", "[ExtrusionProcessor][Overhang][Regression]")
+{
+    const char *flow_ratio = GENERATE("1", "0");
+    CAPTURE(flow_ratio);
+    const bool has_flow = std::string_view(flow_ratio) == "1";
+    DynamicPrintConfig config = overhang_metadata_config("classic", false, true);
+    config.set_deserialize_strict({{"set_other_flow_ratios", "1"}, {"outer_wall_flow_ratio", flow_ratio}});
+    // Two walls lean out at one end only, by 0.1 mm a layer: along them the overhang changes, which takes markers.
+    const float lean = float(0.1 / shallow_layer_height);
+    indexed_triangle_set twisted = its_make_cube(10., 10., 1.);
+    for (stl_vertex &vertex : twisted.vertices)
+        if (vertex.z() > 0.5f && vertex.y() > 5.f)
+            vertex.x() += vertex.x() > 5.f ? lean : -lean;
+    Print print;
+    Model model;
+    init_print({TriangleMesh(std::move(twisted))}, print, model, config, nullptr, false);
+    // gcode() prints for a printer that is not a Bambu one.
+    const std::string role_tag     = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Role, false);
+    const std::string overhang_tag = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Overhang, false);
+    const std::string wall_role    = role_tag + ExtrusionEntity::role_to_string(erExternalPerimeter);
+    const auto starts_with = [](const std::string &line, const std::string &prefix) {
+        return line.compare(0, prefix.size(), prefix) == 0;
+    };
+    bool   on_wall = false;
+    size_t moves   = 0;
+    size_t extrusions = 0;
+    size_t scalars = 0;
+    size_t markers = 0;
+    GCodeReader reader;
+    reader.parse_buffer(gcode(print), [&](GCodeReader &, const GCodeReader::GCodeLine &line) {
+        if (starts_with(line.raw(), role_tag))
+            on_wall = starts_with(line.raw(), wall_role);
+        if (!on_wall)
+            return;
+        if (starts_with(line.raw(), overhang_tag))
+            ++scalars;
+        if (GCodeProcessor::has_inline_tag(line.comment(), GCodeProcessor::ETags::Overhang_Line_Apply))
+            ++markers;
+        if (line.cmd_is("G1") && (line.has_x() || line.has_y())) {
+            ++moves;
+            if (line.has_e())
+                ++extrusions;
+        }
+    });
+    CHECK(moves > 0);
+    CHECK((extrusions > 0) == has_flow);
+    CHECK((scalars > 0) == has_flow);
+    CHECK((markers > 0) == has_flow);
 }
 
 TEST_CASE("Mild overhang speed is interpolated from the supported wall speed", "[ExtrusionProcessor][Regression]")
@@ -4457,6 +4606,12 @@ struct OverhangExportVariant
 // An adaptive pressure advance model whose value falls with the flow, so it changes with the speed of a line.
 constexpr const char *speed_dependent_pa_model = "0.08,0.1,100\n0.02,5,100\n0.08,0.1,100000\n0.02,5,100000";
 
+// Two filaments and a prime tower inside the 200 x 200 mm test bed.
+const std::vector<std::pair<std::string, std::string>> prime_tower_settings{
+    {"filament_diameter", "1.75,1.75"}, {"filament_colour", "#FF0000;#00FF00"}, {"flush_volumes_matrix", "0,280,280,0"},
+    {"wall_loops", "2"}, {"inner_wall_filament_id", "2"}, {"enable_prime_tower", "1"}, {"wipe_tower_x", "50"},
+    {"wipe_tower_y", "50"}};
+
 // The shallow prism exported with overhang speed on, the variant's settings and overhang metadata on or off.
 std::string shallow_overhang_variant_gcode(const OverhangExportVariant &variant, bool gcode_overhangs)
 {
@@ -4544,8 +4699,9 @@ std::vector<std::string> without_overhang_metadata(const std::vector<std::string
 // Overhang metadata is for the preview alone. Turned on, it adds its comment lines and the markers binding a profile
 // to its move, and nothing else changes, byte for byte. The variants pass the G-code through the stages after the
 // generator that move, split or rewrite lines (pressure equalizer, fan mover, cooling slowdown, adaptive pressure
-// advance, spiral vase) or write the moves another way (arc fitting, comments, a wipe before the outer wall, objects
-// printed one after the other). The Bambu dialect spells every tag differently.
+// advance, spiral vase), write the moves another way (arc fitting, comments, a wipe before the outer wall, objects
+// printed one after the other) or come between the model's lines (prime tower). The Bambu dialect spells every tag
+// differently.
 TEST_CASE("Overhang metadata adds only its own comment lines and markers to the G-code", "[ExtrusionProcessor][Overhang][Regression]")
 {
     const OverhangExportVariant variant = GENERATE(values<OverhangExportVariant>({
@@ -4580,12 +4736,18 @@ TEST_CASE("Overhang metadata adds only its own comment lines and markers to the 
         {"spiral vase", false, false, {{"spiral_mode", "1"}, {"top_shell_layers", "0"}}},
         {"spiral vase", true, false, {{"spiral_mode", "1"}, {"top_shell_layers", "0"}}},
         {"two objects by object", false, true, {{"print_sequence", "by object"}}},
+        // Another filament prints the inner wall, so every layer returns from the tower to the model.
+        {"prime tower", false, false, prime_tower_settings},
+        {"prime tower", true, false, prime_tower_settings},
     }));
     CAPTURE(variant.name, variant.bbl_printer);
     const std::string off = shallow_overhang_variant_gcode(variant, false);
     const std::string on  = shallow_overhang_variant_gcode(variant, true);
     // The metadata was written.
     REQUIRE(on != off);
+    const std::string &tower_tag =
+        GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Wipe_Tower_Start, variant.bbl_printer);
+    REQUIRE((off.find(tower_tag) != std::string::npos) == (std::string_view(variant.name) == "prime tower"));
     const std::vector<std::string> off_lines = comparable_gcode_lines(off);
     const std::vector<std::string> on_lines  = without_overhang_metadata(comparable_gcode_lines(on), variant.bbl_printer);
     const auto [on_line, off_line] =
