@@ -1,11 +1,18 @@
 #include "FilamentMapPanel.hpp"
 #include "GUI_App.hpp"
 #include "I18N.hpp"
+#include "PartPlate.hpp"
 #include "Plater.hpp"
 #include "Widgets/MultiNozzleSync.hpp" // manuallySetNozzleCount producer for extruder_nozzle_stats
 #include <algorithm>
 #include <wx/colour.h>
 #include "libslic3r/Config.hpp"
+#include "libslic3r/Machine.hpp"
+#include "libslic3r/MachineTopology.hpp"
+#include "libslic3r/MultiNozzleUtils.hpp"
+#include "libslic3r/Print.hpp"
+#include "slic3r/GUI/format.hpp"
+#include "slic3r/Utils/CalibUtils.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include <map>
@@ -25,6 +32,7 @@
 #include <wx/object.h>
 #include <wx/string.h>
 #include <wx/sizer.h>
+#include <wx/panel.h>
 #include <wx/gdicmn.h>
 #include <wx/utils.h>
 #include <wx/window.h>
@@ -59,6 +67,237 @@ static std::vector<int> max_nozzle_counts(const PresetBundle &preset_bundle)
 static bool printer_has_multi_nozzle_extruder()
 {
     return has_multi_nozzle_extruder(max_nozzle_counts(*wxGetApp().preset_bundle));
+}
+
+bool selected_printer_assigns_tools()
+{
+    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    Plater       *plater        = wxGetApp().plater();
+    if (preset_bundle == nullptr)
+        return false;
+    const bool groups_onto_nozzles = Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles();
+    const bool takes_mapping = plater != nullptr && plater->get_partplate_list().get_current_fff_print().takes_filament_mapping();
+    // The plate icons ask on every frame. Either flag answers without the topology, and only a printer that can hold
+    // several nozzles on a tool needs it.
+    if (groups_onto_nozzles || takes_mapping)
+        return true;
+    const DynamicPrintConfig &printer_config = preset_bundle->printers.get_edited_preset().config;
+    return has_multi_nozzle_extruder(printer_config) && filament_map_assigns_tools(printer_config, false, false);
+}
+
+bool selected_printer_has_one_tool_rack()
+{
+    const PresetBundle *preset_bundle = wxGetApp().preset_bundle;
+    if (preset_bundle == nullptr)
+        return false;
+    const DynamicPrintConfig &printer_config = preset_bundle->printers.get_edited_preset().config;
+    const auto               *nozzles        = printer_config.option<ConfigOptionFloats>("nozzle_diameter");
+    return nozzles != nullptr && nozzles->size() == 1 && has_multi_nozzle_extruder(printer_config);
+}
+
+RackHotends selected_printer_rack_hotends()
+{
+    if (!selected_printer_has_one_tool_rack())
+        return {};
+    const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config();
+    PrintConfig              config;
+    config.apply(full_config, true);
+    const MachineTopology topology = describe_topology(config, full_config);
+    RackHotends           rack;
+    rack.hotends    = MultiNozzleUtils::build_nozzle_list(topology);
+    rack.capacities = MultiNozzleUtils::rack_hotend_capacities(topology, rack.hotends);
+    return rack;
+}
+
+bool selected_printer_shows_filament_map()
+{
+    if (!selected_printer_assigns_tools())
+        return false;
+    return wxGetApp().preset_bundle->get_printer_extruder_count() == 2 || selected_printer_has_one_tool_rack();
+}
+
+FilamentMapMode selected_printer_custom_map_mode() { return selected_printer_has_one_tool_rack() ? fmmNozzleManual : fmmManual; }
+
+FilamentMapRackPanel::FilamentMapRackPanel(wxWindow                       *parent,
+                                           const std::vector<std::string> &color,
+                                           const std::vector<std::string> &type,
+                                           const std::vector<int>         &filament_list,
+                                           const std::vector<int>         &filament_nozzle_map,
+                                           const std::vector<int>         &filament_volume_map,
+                                           const RackHotends              &rack)
+    : wxPanel(parent), m_rack(rack), m_filament_nozzle_map(filament_nozzle_map), m_filament_volume_map(filament_volume_map)
+{
+    // DragDropPanel tells the ancestor of this name that a drop finished.
+    SetName(wxT("FilamentMapManualPanel"));
+    SetBackgroundColour(BgNormalColor);
+    m_filament_nozzle_map.resize(color.size(), 0);
+    m_filament_volume_map.resize(color.size(), 0);
+
+    std::vector<unsigned int> used_filaments;
+    for (int filament_id : filament_list)
+        if (filament_id >= 1)
+            used_filaments.push_back(unsigned(filament_id - 1));
+    // Each filament's variants as slicing reads them. Slicing keeps only the tool's flow types of the printer's variant
+    // list; each hotend here has its own flow type, so the whole list is kept.
+    const DynamicPrintConfig full_config = wxGetApp().preset_bundle->full_config(false);
+    if (const auto *variants = full_config.option<ConfigOptionStrings>("printer_extruder_variant"))
+        m_unprintable_flow = filament_unprintable_flow(full_config, variants->values, used_filaments);
+
+    auto top_sizer   = new wxBoxSizer(wxVERTICAL);
+    auto description = new Label(this, _L("We will slice according to this grouping method:"));
+    description->Wrap(FromDIP(520));
+    top_sizer->Add(description, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+    top_sizer->AddSpacer(FromDIP(8));
+
+    // The zones stay direct children of this panel: a drop lays out the zone's grandparent.
+    auto zone_sizer = new wxGridSizer(3, FromDIP(8), FromDIP(8));
+    m_zones.assign(m_rack.hotends.size(), nullptr);
+    for (size_t idx = 0; idx < m_rack.hotends.size(); ++idx) {
+        const MultiNozzleUtils::NozzleInfo &hotend = m_rack.hotends[idx];
+        if (!hotend.installed)
+            continue;
+        // TRN Title of a drop zone in the filament grouping dialog for a printer with a hotend rack. %1% is the hotend's
+        // number, %2% its nozzle diameter in mm, %3% its flow type, such as Standard or High Flow.
+        const wxString title = format_wxstr(_L("Hotend %1% (%2% mm, %3%)"), idx + 1, hotend.diameter,
+                                            get_nozzle_volume_type_name(hotend.volume_type));
+        m_zones[idx]         = new DragDropPanel(this, title, false, true, true);
+        // A fixed width only: the height follows the zone's filaments.
+        m_zones[idx]->SetMinSize({FromDIP(170), -1});
+        zone_sizer->Add(m_zones[idx], 0, wxEXPAND);
+    }
+
+    // A filament keeps its hotend while that hotend has room and suits it, so a map from an earlier slice or the
+    // project's default of the first hotend for all is a starting point. Otherwise it takes the first hotend with room
+    // that it can print with, else the first it can print with, else the first hotend.
+    std::vector<int> filaments_on(m_zones.size(), 0);
+    for (unsigned int filament : used_filaments) {
+        if (filament >= color.size())
+            continue;
+        int hotend = m_filament_nozzle_map[filament];
+        if (!installed(hotend) || filaments_on[size_t(hotend)] >= m_rack.capacities[size_t(hotend)] || !prints_with(filament, hotend)) {
+            hotend = -1;
+            for (int pass = 0; pass < 3 && hotend < 0; ++pass)
+                for (size_t idx = 0; idx < m_zones.size() && hotend < 0; ++idx)
+                    if (m_zones[idx] != nullptr && (pass == 2 || prints_with(filament, int(idx))) &&
+                        (pass > 0 || filaments_on[idx] < m_rack.capacities[idx]))
+                        hotend = int(idx);
+            if (hotend < 0)
+                continue;
+        }
+        ++filaments_on[size_t(hotend)];
+        m_zones[size_t(hotend)]->AddColorBlock(Hex2Color(color[filament]), type[filament], int(filament) + 1);
+    }
+    top_sizer->Add(zone_sizer, 0, wxEXPAND | wxLEFT | wxRIGHT, FromDIP(15));
+
+    auto tips = new Label(this, _L("Tip: You can drag the filaments to reassign them to different nozzles."));
+    tips->SetFont(Label::Body_14);
+    tips->SetForegroundColour(TextNormalGreyColor);
+    tips->Wrap(FromDIP(520));
+    top_sizer->AddSpacer(FromDIP(20));
+    top_sizer->Add(tips, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+
+    m_errors = new Label(this, "");
+    m_errors->SetFont(Label::Body_13);
+    m_errors->SetForegroundColour(TextErrorColor);
+    top_sizer->AddSpacer(FromDIP(10));
+    top_sizer->Add(m_errors, 0, wxALIGN_LEFT | wxLEFT, FromDIP(15));
+    m_errors->Hide();
+
+    Bind(wxEVT_DRAG_DROP_COMPLETED, [this](wxCommandEvent &event) {
+        CheckMap();
+        event.Skip();
+    });
+
+    SetSizer(top_sizer);
+    SetMinSize(wxSize(FromDIP(580), -1));
+    Layout();
+    Fit();
+    GUI::wxGetApp().UpdateDarkUIWin(this);
+}
+
+bool FilamentMapRackPanel::prints_with(unsigned int filament, int hotend) const
+{
+    const auto unprintable = m_unprintable_flow.find(int(filament));
+    return unprintable == m_unprintable_flow.end() || unprintable->second.count(m_rack.hotends[size_t(hotend)].volume_type) == 0;
+}
+
+bool FilamentMapRackPanel::installed(int hotend) const
+{
+    return hotend >= 0 && size_t(hotend) < m_zones.size() && m_zones[size_t(hotend)] != nullptr;
+}
+
+wxString FilamentMapRackPanel::MapError() const
+{
+    if (std::none_of(m_zones.begin(), m_zones.end(), [](const DragDropPanel *zone) { return zone != nullptr; }))
+        return _L("The rack has no hotend installed. Install a hotend, or sync the hotends from the printer.");
+    for (size_t idx = 0; idx < m_zones.size(); ++idx) {
+        if (m_zones[idx] == nullptr)
+            continue;
+        const std::vector<int> filaments = m_zones[idx]->GetAllFilaments();
+        for (int filament_id : filaments)
+            if (filament_id >= 1 && !prints_with(unsigned(filament_id - 1), int(idx)))
+                // TRN %1% is a filament's number, %2% a hotend's number, %3% the hotend's flow type, such as TPU285.
+                return format_wxstr(_L("Filament %1% has no settings for Hotend %2% (%3%). Move it to another hotend."),
+                                    filament_id, idx + 1, get_nozzle_volume_type_name(m_rack.hotends[idx].volume_type));
+        const int capacity = m_rack.capacities[idx];
+        if (int(filaments.size()) > capacity)
+            // TRN %1% is a hotend's number. %2% is how many filaments it can hold in one print: one for each lane
+            // that feeds it.
+            return format_wxstr(_L_PLURAL("Hotend %1% can hold %2% filament in one print. Move the others to another hotend.",
+                                          "Hotend %1% can hold %2% filaments in one print. Move the others to another hotend.",
+                                          capacity),
+                                idx + 1, capacity);
+    }
+    return {};
+}
+
+void FilamentMapRackPanel::CheckMap()
+{
+    const wxString error = MapError();
+    m_errors->SetLabel(error);
+    m_errors->Wrap(FromDIP(520));
+    m_errors->Show(!error.empty());
+    Layout();
+    Fit();
+    if (GetParent()) {
+        GetParent()->Layout();
+        GetParent()->Fit();
+    }
+    wxCommandEvent event(wxEVT_INVALID_MANUAL_MAP);
+    event.SetInt(error.empty() ? 1 : 0);
+    event.SetEventObject(this);
+    GetEventHandler()->ProcessEvent(event);
+}
+
+bool FilamentMapRackPanel::Show(bool show)
+{
+    const bool changed = wxPanel::Show(show);
+    if (show)
+        CheckMap();
+    return changed;
+}
+
+std::vector<int> FilamentMapRackPanel::GetFilamentMaps() const { return std::vector<int>(m_filament_nozzle_map.size(), 1); }
+
+std::vector<int> FilamentMapRackPanel::GetFilamentNozzleMaps() const
+{
+    std::vector<int> nozzle_map = m_filament_nozzle_map;
+    for (size_t idx = 0; idx < m_zones.size(); ++idx)
+        if (m_zones[idx] != nullptr)
+            for (int filament_id : m_zones[idx]->GetAllFilaments())
+                if (filament_id >= 1 && size_t(filament_id) <= nozzle_map.size())
+                    nozzle_map[size_t(filament_id) - 1] = int(idx);
+    return nozzle_map;
+}
+
+std::vector<int> FilamentMapRackPanel::GetFilamentVolumeMaps() const
+{
+    std::vector<int>       volume_map = m_filament_volume_map;
+    const std::vector<int> nozzle_map = GetFilamentNozzleMaps();
+    for (size_t idx = 0; idx < nozzle_map.size(); ++idx)
+        if (nozzle_map[idx] >= 0 && size_t(nozzle_map[idx]) < m_rack.hotends.size())
+            volume_map[idx] = int(m_rack.hotends[size_t(nozzle_map[idx])].volume_type);
+    return volume_map;
 }
 
 NozzleInventory nozzle_inventory(const PresetBundle &preset_bundle)

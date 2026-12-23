@@ -32,8 +32,6 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
-#include "libslic3r/Machine.hpp"
-#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
 #include <cstdlib>
@@ -90,6 +88,7 @@
 
 #include "I18N.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "libslic3r/AppConfig.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "BackgroundSlicingProcess.hpp"
@@ -795,7 +794,7 @@ void PartPlate::refresh_imex_icon()
     if (!m_plater) return;
     PresetBundle* preset = wxGetApp().preset_bundle;
     if (!preset) return;
-    bool dual_bbl = preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2;
+    bool dual_bbl = selected_printer_shows_filament_map();
     auto* is_imex_opt = preset->printers.get_edited_preset().config.option<ConfigOptionBool>("is_imex");
     if (is_imex_opt && is_imex_opt->value) {
         int imex_slot = dual_bbl ? 7 : 6;
@@ -2600,8 +2599,7 @@ void PartPlate::render_icons(bool bottom, bool only_name, int hover_id)
                     render_icon_texture(m_lock_icon.model, m_partplate_list->m_lockopen_texture);
             }
 
-            PresetBundle* preset = wxGetApp().preset_bundle;
-            bool dual_bbl = (preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+            bool dual_bbl = selected_printer_shows_filament_map();
             if (dual_bbl) {
                 if (hover_id == PLATE_FILAMENT_MAP_ID){
                     render_icon_texture(m_plate_filament_map_icon.model, m_partplate_list->m_plate_set_filament_map_hovered_texture);
@@ -2994,9 +2992,9 @@ void PartPlate::register_raycasters_for_picking(GLCanvas3D &canvas)
 		register_model_for_picking(canvas, m_plate_name_edit_icon, picking_id_component(6));
     register_model_for_picking(canvas, m_move_front_icon, picking_id_component(7));
 
-    // Only register filament map button for H2D (dual-extruder Bambu Lab) printers
+    // Only register the filament map button for printers that show the filament map dialog.
     PresetBundle* preset = wxGetApp().preset_bundle;
-    bool dual_bbl = (preset && preset->is_bbl_vendor() && preset->get_printer_extruder_count() == 2);
+    bool dual_bbl = selected_printer_shows_filament_map();
     if (dual_bbl)
         register_model_for_picking(canvas, m_plate_filament_map_icon, picking_id_component(PLATE_FILAMENT_MAP_ID));
 
@@ -3546,12 +3544,7 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
 
     const std::vector<int> configured_map = get_real_filament_maps(g_config);
     const FilamentMapMode map_mode = get_real_filament_map_mode(g_config);
-    // Reads the selected printer, since a print has the previous printer's settings until its next apply().
-    PresetBundle *preset_bundle = wxGetApp().preset_bundle;
-    const bool assigns_tools = preset_bundle != nullptr &&
-        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config,
-                                   Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles(),
-                                   m_plater != nullptr && m_plater->get_partplate_list().get_current_fff_print().takes_filament_mapping());
+    const bool assigns_tools = selected_printer_assigns_tools();
     const bool automatic = is_auto_filament_map_mode(map_mode);
     const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
     for (size_t filament_id = 0; filament_id < filament_count; ++filament_id) {
@@ -5907,8 +5900,46 @@ void PartPlate::on_extruder_count_changed(int extruder_count)
     }
 }
 
+// The hotend a per-hotend map gives a new filament: the first installed hotend of the selected printer's rack with room
+// for one more of the filaments nozzle_map places, else the first installed one, with its flow type. None when the
+// printer's one tool has no rack or no hotend is installed.
+static std::optional<std::pair<int, int>> new_filament_hotend(const RackHotends &rack, const std::vector<int> &nozzle_map)
+{
+    int first = -1;
+    for (size_t idx = 0; idx < rack.hotends.size(); ++idx) {
+        if (!rack.hotends[idx].installed)
+            continue;
+        if (first < 0)
+            first = int(idx);
+        if (std::count(nozzle_map.begin(), nozzle_map.end(), int(idx)) < rack.capacities[idx])
+            return std::make_pair(int(idx), int(rack.hotends[idx].volume_type));
+    }
+    if (first < 0)
+        return std::nullopt;
+    return std::make_pair(first, int(rack.hotends[size_t(first)].volume_type));
+}
+
+// Puts the filaments added to a per-hotend map from index first on a hotend of the rack.
+static void place_new_filaments_on_hotends(DynamicPrintConfig &config, size_t first)
+{
+    if (!config.has("filament_nozzle_map") || !config.has("filament_volume_map"))
+        return;
+    std::vector<int> &nozzle_map = config.option<ConfigOptionInts>("filament_nozzle_map")->values;
+    std::vector<int> &volume_map = config.option<ConfigOptionInts>("filament_volume_map")->values;
+    if (first >= nozzle_map.size())
+        return;
+    const RackHotends rack = selected_printer_rack_hotends();
+    for (size_t idx = first; idx < nozzle_map.size() && idx < volume_map.size(); ++idx)
+        if (const auto hotend = new_filament_hotend(rack, std::vector<int>(nozzle_map.begin(), nozzle_map.begin() + idx))) {
+            nozzle_map[idx] = hotend->first;
+            volume_map[idx] = hotend->second;
+        }
+}
+
 void PartPlate::set_filament_count(int filament_count)
 {
+    const size_t old_count = m_config.has("filament_nozzle_map") ? m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() : 0;
+
     if (m_config.has("filament_map")) {
         std::vector<int>& filament_maps = m_config.option<ConfigOptionInts>("filament_map")->values;
         filament_maps.resize(filament_count, 1);
@@ -5923,6 +5954,9 @@ void PartPlate::set_filament_count(int filament_count)
         std::vector<int>& filament_volume_map = m_config.option<ConfigOptionInts>("filament_volume_map")->values;
         filament_volume_map.resize(filament_count, static_cast<int>(NozzleVolumeType::nvtStandard));
     }
+
+    if (get_filament_map_mode() == fmmNozzleManual)
+        place_new_filaments_on_hotends(m_config, old_count);
 }
 
 void PartPlate::on_filament_added()
@@ -5952,6 +5986,9 @@ void PartPlate::on_filament_added()
 
         filament_volume_map.push_back(volume_type);
     }
+
+    if (get_filament_map_mode() == fmmNozzleManual && m_config.has("filament_nozzle_map"))
+        place_new_filaments_on_hotends(m_config, m_config.option<ConfigOptionInts>("filament_nozzle_map")->values.size() - 1);
 }
 
 void PartPlate::on_filament_deleted(int filament_count, int filament_id)

@@ -103,6 +103,7 @@
 #include "WipeTowerDialog.hpp"
 #include "ToolbarCustomizeDialog.hpp"
 #include "GUI_App.hpp"
+#include "FilamentMapPanel.hpp"
 #include "Shortcuts.hpp"
 #include "GUI_ObjectList.hpp"
 #include "GUI_Colors.hpp"
@@ -14103,7 +14104,7 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                     return false;
                 };
                 // Only Bambu printers can regroup; without the link the callback is unreachable.
-                const std::string regroup = wxGetApp().preset_bundle->is_bbl_vendor() ? _u8L("Click here to regroup") : "";
+                const std::string regroup = selected_printer_assigns_tools() ? _u8L("Click here to regroup") : "";
                 notification_manager.push_slicing_customize_error_notification(NotificationType::BBLFilamentPrintableError, NotificationLevel::ErrorNotificationLevel, text,  regroup, callback);
             }
             else

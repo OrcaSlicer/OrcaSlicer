@@ -7,6 +7,7 @@
 #include <vector>
 #include <wx/string.h>
 #include <wx/event.h>
+#include <wx/panel.h>
 #include "CapsuleButton.hpp"
 #include "Widgets/CheckBox.hpp"
 
@@ -52,7 +53,8 @@ public:
         const FilamentMapMode mode,
         bool machine_synced,
         bool show_default=true,
-        bool with_checkbox = false
+        bool with_checkbox = false,
+        const std::vector<int> &filament_nozzle_map = {}
     );
 
     FilamentMapMode get_mode();
@@ -68,6 +70,12 @@ public:
         return {};
     }
 
+    std::vector<int> get_filament_nozzle_maps() const {
+        if (m_page_type == PageType::ptManual)
+            return m_filament_nozzle_map;
+        return {};
+    }
+
     int ShowModal();
     void set_modal_btn_labels(const wxString& left_label, const wxString& right_label);
 private:
@@ -77,9 +85,12 @@ private:
     void on_checkbox(wxCommandEvent &event);
 
     void update_panel_status(PageType page);
+    wxPanel *manual_page() const { return m_rack_map_panel ? static_cast<wxPanel *>(m_rack_map_panel) : m_manual_map_panel; }
 
  private:
-    FilamentMapManualPanel* m_manual_map_panel;
+    // One of the two is built for the Custom page: the rack panel on a one-tool hotend rack, the manual panel otherwise.
+    FilamentMapManualPanel* m_manual_map_panel{nullptr};
+    FilamentMapRackPanel* m_rack_map_panel{nullptr};
     FilamentMapAutoPanel* m_auto_map_panel;
     FilamentMapDefaultPanel* m_default_map_panel;
 
@@ -99,6 +110,7 @@ private:
 private:
     std::vector<int> m_filament_map;
     std::vector<int> m_filament_volume_map;
+    std::vector<int> m_filament_nozzle_map;
     std::vector<std::string> m_filament_color;
     std::vector<std::string> m_filament_type;
 };

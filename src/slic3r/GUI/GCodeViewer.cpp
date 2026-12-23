@@ -1954,8 +1954,8 @@ void GCodeViewer::load_as_gcode(const GCodeProcessorResult& gcode_result, const 
     const PrintRegionConfig& region = print.default_region_config();
     m_reduced_detail_hides_infill = region.top_shell_layers.value > 0 && region.bottom_shell_layers.value > 0 && region.wall_loops.value > 0;
     m_viewer.set_reduced_detail_hide_infill(m_reduced_detail_hides_infill);
-    // Orca hack: Hide filament group for non-bbl printers
-    if (!print.is_BBL_printer()) m_nozzle_nums = 1;
+    // Hide the filament group for printers whose map does not assign tools.
+    if (!print.filament_map_assigns_tools()) m_nozzle_nums = 1;
     std::vector<int>         filament_maps = print.get_filament_maps();
     std::vector<std::string> color_opt     = print.config().option<ConfigOptionStrings>("filament_colour")->values;
     std::vector<std::string> type_opt      = print.config().option<ConfigOptionStrings>("filament_type")->values;
