@@ -795,6 +795,11 @@ TEST_CASE("The topology", "[MoonrakerOpcp]")
     state.slots = units_of_four(1, 3, {}, {"Qidi Box 1"}, "QIDI Box");
     CHECK(topology_of(state)["material_units"][0]["unit_name"] == "Qidi Box 1");
 
+    // Of an unknown make: the app then gives it a title of its own.
+    state.slots = units_by_extruder({spool(0)}, "");
+    CHECK(topology_of(state)["material_units"] ==
+          json::array({{{"ams_id", 0}, {"lane_count", 1}, {"feeds", {"T0"}}, {"dryer", false}, {"rfid", false}}}));
+
     // A unit is on the tool that its extruder is.
     state              = printer(1, {"heater_bed", "toolhead", "print_stats", "extruder4"});
     state.config       = read_config({{"extruder", {{"nozzle_diameter", 0.4}}}, {"extruder4", {{"nozzle_diameter", 0.4}}}},

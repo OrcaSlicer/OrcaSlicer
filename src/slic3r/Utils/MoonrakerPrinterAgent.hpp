@@ -237,6 +237,8 @@ protected:
     // Reads the filament from the systems Moonraker knows, stores what the first of them has, and returns whether
     // there was one. The work of dispatch_filament_fetch().
     bool read_filament_systems(bool apply_inline);
+    // The system that writes Moonraker's lane data, told by its Klipper object; empty when the printer lists none of them.
+    std::string lane_system() const;
     // Notes that the printer answered a request, be it with an error
     void note_answer(bool answered) const
     {

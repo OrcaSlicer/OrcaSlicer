@@ -594,8 +594,9 @@ json topology(const PrinterState& state)
         for (const int extruder : unit.feeds)
             if (const int tool = tool_of_extruder(config, extruder); tool >= 0)
                 feeds.push_back("T" + std::to_string(tool));
-        json entry = {{"ams_id", i}, {"model", unit.model}, {"lane_count", unit.trays.size()}, {"feeds", std::move(feeds)},
-                      {"dryer", false}, {"rfid", false}};
+        json entry = {{"ams_id", i}, {"lane_count", unit.trays.size()}, {"feeds", std::move(feeds)}, {"dryer", false}, {"rfid", false}};
+        if (!unit.model.empty())
+            entry["model"] = unit.model;
         if (!unit.name.empty())
             entry["unit_name"] = unit.name;
         units.push_back(std::move(entry));

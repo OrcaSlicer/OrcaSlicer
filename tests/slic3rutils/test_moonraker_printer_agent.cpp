@@ -2113,6 +2113,14 @@ public:
     using MoonrakerPrinterAgent::dispatch_status;
 
     std::function<MachineObject*(const std::string&)> devices;
+    std::function<void(const std::string&)> on_feature_asked; // By the app, with the device's id
+
+    bool supports_feature(const std::string& dev_id, const std::string& feature) const override
+    {
+        if (on_feature_asked)
+            on_feature_asked(dev_id);
+        return Agent::supports_feature(dev_id, feature);
+    }
 
     // As when a connection begins, before the printer was asked anything.
     void set_printer(const std::string& base_url, const std::string& address = {})
@@ -2259,7 +2267,7 @@ std::string closed_address()
     return "http://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port());
 }
 
-const nlohmann::json LANE_BOX = {{"AFC", {0}, {"PLA", "PETG"}}};
+const nlohmann::json LANE_BOX = {{"AMS-1", {0}, {"PLA", "PETG"}}};
 
 // Only the request for `target` is answered, and that with a refusal.
 template<class Agent> void check_ready_after_one_answer(const std::string& target)
@@ -2373,6 +2381,7 @@ TEST_CASE("Each filament system arrives as its own box", "[MoonrakerPrinterAgent
 
     SECTION("AFC's lanes, on the tool its objects name")
     {
+        answer_objects(f.printer, {"print_stats", "toolhead", "webhooks", "extruder", "extruder1", "AFC", "AFC_lane lane1"});
         answer_lanes(f.printer);
         f.printer.answer("/printer/objects/query?AFC", 200, objects_answer({{"AFC", {{"lanes", {"lane1", "lane2"}}}}}));
         f.printer.answer("/printer/objects/query?AFC_lane%20lane1&AFC_lane%20lane2", 200,
@@ -2418,6 +2427,32 @@ TEST_CASE("Each filament system arrives as its own box", "[MoonrakerPrinterAgent
         CHECK(boxes_of(*f.device).empty());
         CHECK(holders_of(*f.device) == std::vector<std::string>{"", "PETG"});
     }
+}
+
+TEST_CASE("Lanes are named after the system that reports them", "[MoonrakerPrinterAgent][Pull]")
+{
+    struct System
+    {
+        std::set<std::string> objects;
+        std::string           first, second; // The titles of its boxes
+    };
+    const System system = GENERATE(System{{"AFC", "AFC_lane lane1", "AFC_lane lane2"}, "AFC 1", "AFC 2"},
+                                   System{{"mmu", "mmu_machine"}, "Happy Hare 1", "Happy Hare 2"}, System{{}, "AMS-1", "AMS-2"});
+    const std::string material = GENERATE("PLA", ""); // Empty lanes are read as another source
+    CAPTURE(system.first, material);
+
+    DeviceFixture<> f;
+    describe_two_tools(f.printer);
+    f.printer.answer(LANE_DATA, 200,
+                     {{"result", {{"namespace", "lane_data"},
+                                  {"value", {{"lane1", {{"lane", "0"}, {"extruder_index", 0}, {"material", material}}},
+                                             {"lane2", {{"lane", "1"}, {"extruder_index", 1}, {"material", material}}}}}}}});
+    std::set<std::string> objects = {"print_stats", "toolhead", "webhooks", "extruder", "extruder1"};
+    objects.insert(system.objects.begin(), system.objects.end());
+    answer_objects(f.printer, objects);
+    f.connect_to(f.printer);
+    CHECK(f.pull());
+    CHECK(boxes_of(*f.device) == nlohmann::json{{system.first, {0}, {material}}, {system.second, {1}, {material}}});
 }
 
 TEST_CASE("A Qidi Box and the spool beside it arrive together", "[MoonrakerPrinterAgent][QidiPrinterAgent][Pull]")
@@ -2479,6 +2514,47 @@ TEST_CASE("An older report in the queue does not win over a pull", "[MoonrakerPr
     f.queue.run_pending();
     f.read_inbox();
     CHECK(boxes_of(*f.device) == LANE_BOX);
+}
+
+TEST_CASE("A pull during which the app turns to another printer sends nothing of that one as its own", "[MoonrakerPrinterAgent][Pull]")
+{
+    FakePrinter next(Behavior::AnswersPings); // Outlives the agent, which is connected to it at the end
+    DeviceFixture<> f;
+    const ScopeGuard release_next([&next] { next.release(); });
+    MachineObject* next_device = f.add_device("next");
+    describe_printer(next, 1);
+    next.set_server_model("Model of the next");
+    f.agent->set_printer(f.printer.base_url());
+
+    // As a dialog does that the app opens in the middle of the pull.
+    bool switched            = false;
+    const auto switch_printer = [&](const std::string& dev_id) {
+        if (dev_id != "printer" || std::exchange(switched, true))
+            return;
+        f.connect_to(next, "next");
+        f.agent->fetch_filament_info("next", FilamentSyncMode::pull);
+    };
+    // Before the messages are built, and while the device reads the manifest.
+    const bool at_look_up = GENERATE(true, false);
+    CAPTURE(at_look_up);
+    if (at_look_up)
+        f.agent->devices = [&, find = f.agent->devices](const std::string& dev_id) {
+            switch_printer(dev_id);
+            return find(dev_id);
+        };
+    else
+        f.agent->on_feature_asked = switch_printer;
+
+    f.pull();
+    REQUIRE(switched);
+    f.queue.run_pending();
+    REQUIRE_FALSE(f.inbox.empty());
+    for (const auto& [dev_id, payload] : f.inbox) {
+        CAPTURE(payload);
+        CHECK(dev_id == "next");
+    }
+    CHECK(f.device->reported_printer_model.empty());
+    CHECK(next_device->reported_printer_model == "Model of the next");
 }
 
 TEST_CASE("A box that is gone disappears", "[MoonrakerPrinterAgent][Pull]")

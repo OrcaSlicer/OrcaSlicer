@@ -1180,9 +1180,9 @@ void MoonrakerPrinterAgent::commit_slots(bool apply_inline, std::vector<AmsTrayD
         if (resolve_tray_ids)
             resolve_tray_ids(trays, external_spool ? &*external_spool : nullptr);
         MoonrakerOpcp::Slots slots = arrange(std::move(trays));
-        // The app shows an unnamed box by its model, which does not tell several of them apart
+        // The app shows an unnamed box by its model, which does not tell several of them apart. Without one it numbers them.
         for (size_t i = 0; slots.units.size() > 1 && i < slots.units.size(); ++i) {
-            if (MoonrakerOpcp::SlotUnit& unit = slots.units[i]; unit.name.empty())
+            if (MoonrakerOpcp::SlotUnit& unit = slots.units[i]; unit.name.empty() && !unit.model.empty())
                 unit.name = unit.model + " " + std::to_string(i + 1);
         }
         if (external_spool)
@@ -1262,6 +1262,8 @@ bool MoonrakerPrinterAgent::finish_pull(bool found)
         return found;
     }
 
+    // What the app does while it reads the messages may turn the agent to another printer, and pull from that one
+    const uint64_t           generation = m_pull_generation;
     const ConnectionSettings connection = get_connection_settings();
     const auto               has_status = [this] {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
@@ -1283,7 +1285,7 @@ bool MoonrakerPrinterAgent::finish_pull(bool found)
     std::vector<std::string> messages;
     {
         std::lock_guard<std::mutex> gate_lock(m_report_gate->mutex);
-        if (!m_report_gate->lets_in(m_pull_generation)) {
+        if (!m_report_gate->lets_in(generation)) {
             return found;
         }
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
@@ -1302,7 +1304,7 @@ bool MoonrakerPrinterAgent::finish_pull(bool found)
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
         m_sent_capabilities = nullptr;
     }
-    dispatch_status(connection.dev_id, m_pull_generation);
+    dispatch_status(connection.dev_id, generation);
     return found;
 }
 
@@ -1386,6 +1388,15 @@ bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSync
     return dispatch_filament_fetch(sync_mode, [this](bool apply_inline) { return read_filament_systems(apply_inline); });
 }
 
+std::string MoonrakerPrinterAgent::lane_system() const
+{
+    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    if (m_printer.available.count("AFC") != 0) {
+        return "AFC";
+    }
+    return m_printer.available.count("mmu") != 0 ? "Happy Hare" : std::string();
+}
+
 bool MoonrakerPrinterAgent::read_filament_systems(bool apply_inline)
 {
     const ConnectionSettings connection = get_connection_settings();
@@ -1415,7 +1426,7 @@ bool MoonrakerPrinterAgent::read_filament_systems(bool apply_inline)
     case MoonrakerFilamentSource::Lanes:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
                                 << (max_lane_index + 1) << " lanes";
-        build_ams_payload_grouped("AFC", trays, apply_inline, resolve_tray_ids);
+        build_ams_payload_grouped(lane_system(), trays, apply_inline, resolve_tray_ids);
         return true;
     case MoonrakerFilamentSource::HappyHare:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Happy Hare MMU with "
@@ -1430,7 +1441,7 @@ bool MoonrakerPrinterAgent::read_filament_systems(bool apply_inline)
     case MoonrakerFilamentSource::EmptyLanes:
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Preserving empty lane_data topology with "
                                 << (max_lane_index + 1) << " lanes";
-        build_ams_payload_grouped("AFC", lane_trays, apply_inline, resolve_tray_ids);
+        build_ams_payload_grouped(lane_system(), lane_trays, apply_inline, resolve_tray_ids);
         return true;
     case MoonrakerFilamentSource::None:
         break;

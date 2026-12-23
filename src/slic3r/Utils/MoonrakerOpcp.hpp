@@ -60,7 +60,7 @@ struct AmsTrayData {
 };
 
 struct SlotUnit {
-    std::string              model;        // "AFC", "Happy Hare", "CFS", "QIDI Box"
+    std::string              model;        // "AFC", "Happy Hare", "CFS", "QIDI Box"; empty when unknown
     std::string              name;         // Shown instead of the default, "Qidi Box 1"; may be empty
     std::vector<int>         feeds;        // Klipper extruder numbers
     std::vector<AmsTrayData> trays;        // In slot order; an empty slot has has_filament false
