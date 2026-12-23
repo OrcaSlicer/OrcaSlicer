@@ -60,6 +60,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
 #include <boost/lexical_cast.hpp>
+#include <boost/lexical_cast/try_lexical_convert.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -1126,6 +1127,9 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
         return;
     }
 
+    // The printer labels a direct-connected rack's slots and external spools by hotend.
+    DeviceManager* dev       = wxGetApp().getDeviceManager();
+    MachineObject* label_obj = dev ? dev->get_selected_machine() : nullptr;
     for (auto f = result.begin(); f != result.end(); f++) {
         BOOST_LOG_TRIVIAL(trace) << "ams_mapping f id = " << f->id << ", tray_id = " << f->tray_id << ", color = " << f->color << ", type = " << f->type;
 
@@ -1139,11 +1143,8 @@ void SelectMachineDialog::sync_ams_mapping_result(std::vector<FilamentInfo> &res
                 wxString ams_id;
                 wxColour ams_col;
 
-                if (f->tray_id == VIRTUAL_TRAY_MAIN_ID || f->tray_id == VIRTUAL_TRAY_DEPUTY_ID)
-                {
-                    ams_id = _L("Ext");
-                }else if (f->tray_id >= 0) {
-                    ams_id = wxGetApp().transition_tridid(f->tray_id);
+                if (f->tray_id >= 0) {
+                    ams_id = wxGetApp().transition_tridid(f->tray_id, label_obj);
                 } else {
                     ams_id = "-";
                 }
@@ -1557,11 +1558,18 @@ int SelectMachineDialog::convert_filament_map_nozzle_id_to_task_nozzle_id(int no
 // H3C: hotends are numbered from 1 for the user ("Hotend 1").
 static constexpr int kNozzleDisplayOffset = 1;
 
+// The AMS slot or external spool a filament is mapped to.
+static std::optional<DevAmsSlotId> s_mapped_slot(const FilamentInfo& fila)
+{
+    if (fila.tray_id < 0 || fila.ams_id.empty() || fila.get_ams_id() < 0) return std::nullopt;
+    return DevAmsSlotId{fila.get_ams_id(), std::max(fila.get_slot_id(), 0)};
+}
+
 // The rack address of the hotend a mapped filament prints on, from the AMS slot it is mapped to.
 static std::optional<int> s_mapped_nozzle_addr_id(MachineObject* obj_, const FilamentInfo& fila)
 {
-    if (!obj_ || fila.tray_id < 0 || fila.ams_id.empty() || fila.get_ams_id() < 0) return std::nullopt;
-    return obj_->GetNozzleSystem()->GetAddrIdByBindSlot(DevAmsSlotId{fila.get_ams_id(), std::max(fila.get_slot_id(), 0)});
+    const auto slot = s_mapped_slot(fila);
+    return obj_ && slot ? obj_->GetNozzleSystem()->GetAddrIdByBindSlot(*slot) : std::nullopt;
 }
 
 // Physical nozzle(s) a mapped filament prints on. key: nozzle pos id, value: nozzle.
@@ -1645,7 +1653,11 @@ wxString SelectMachineDialog::get_mapped_nozzle_str(int fila_id) const
         return "?";
 
     if (fila_switch_installed || rack_supported) {
-        if (rack_supported) {
+        if (rack_supported && nozzle_system->GetNozzleRack()->IsDirectConnectedRack()) {
+            const auto nozzles = get_mapped_nozzles(fila_id);
+            if (nozzles.empty()) return "?";
+            return wxString::Format("R%d", nozzles.begin()->first - RACK_NOZZLE_POS_BASE + kNozzleDisplayOffset);
+        } else if (rack_supported) {
             return obj_->get_nozzle_mapping_result()->GetMappedNozzlePosStrByFilaId(fila_id);
         } else {
             const auto& nozzle_map = get_mapped_nozzles(fila_id);
@@ -1870,6 +1882,9 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
 
     if (use_dynamic_nozzle_map())
         return true; // handled by the V1 path
+
+    if (obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack())
+        return true; // the AMS slot decides the hotend, see CheckErrorSlotHotendWithSlicing()
 
     auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
     if (nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
@@ -4624,18 +4639,20 @@ static wxString _check_kval_not_default(const MachineObject* obj, const std::vec
 {
     if (!obj) { return wxEmptyString;}
 
+    // On a direct-connected rack the external spools are labelled by hotend, not by side.
+    const bool rack_labels = obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
     wxString ams_names;
     for (const auto& info : mapping_result) {
         if (!obj->contains_tray(info.ams_id, std::to_string(info.tray_id))) { continue; }
         if (obj->get_tray(info.ams_id, std::to_string(info.tray_id)).cali_idx == -1) { continue; } /*-1 means default*/
 
         wxString ams_name;
-        if (info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
+        if (!rack_labels && info.tray_id == VIRTUAL_TRAY_MAIN_ID) {
             ams_name = _L("Right-Ext");
-        } else if (info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
+        } else if (!rack_labels && info.tray_id == VIRTUAL_TRAY_DEPUTY_ID) {
             ams_name = _L("Left-Ext");
         } else {
-            ams_name = wxGetApp().transition_tridid(info.tray_id);
+            ams_name = wxGetApp().transition_tridid(info.tray_id, obj);
         }
 
         if (!ams_names.empty()) { ams_names += ", ";}
@@ -4858,9 +4875,9 @@ void SelectMachineDialog::CheckWarningRackStatus(MachineObject* obj_)
         return;// there are no slicing data when print from sdcard
     }
 
-    const auto& nozzle_vec = nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID);
+    const auto& nozzle_vec = nozzle_group_res->get_used_nozzles_in_extruder(nozzle_sys->GetRackLogicExtruderId());
     if (nozzle_vec.empty()) {
-        return;// no need to check if no right nozzles used in slicing
+        return;// no need to check if no rack nozzles used in slicing
     }
 
     std::unordered_map<NozzleDef, int> need_nozzle_map;
@@ -5027,6 +5044,51 @@ bool SelectMachineDialog::CheckErrorExtruderNozzleWithSlicing(MachineObject* obj
                     continue;
                 }
             }
+        }
+    }
+
+    return true;
+}
+
+bool SelectMachineDialog::CheckErrorSlotHotendWithSlicing(MachineObject* obj_)
+{
+    if (!obj_ || m_print_type != FROM_NORMAL)
+        return true; // there is no slicing data when printing from sdcard
+
+    const DevNozzleSystem* nozzle_sys = obj_->GetNozzleSystem();
+    if (!nozzle_sys->GetNozzleRack()->IsDirectConnectedRack())
+        return true;
+
+    const auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
+    if (!nozzle_group_res)
+        return true;
+
+    for (const auto& fila : m_ams_mapping_result) {
+        // The position, not the hotend: an empty position must block too.
+        const auto slot    = s_mapped_slot(fila);
+        const auto addr_id = slot ? nozzle_sys->GetRackPositionByBindSlot(*slot) : std::nullopt;
+        if (!addr_id)
+            continue; // cannot tell which position the slot feeds
+
+        for (const auto& slicing_nozzle : nozzle_group_res->get_nozzles_for_filament(fila.id)) {
+            if (slicing_nozzle.extruder_id != nozzle_sys->GetRackLogicExtruderId())
+                continue;
+
+            float diameter = 0.0f;
+            if (!boost::conversion::try_lexical_convert(slicing_nozzle.diameter, diameter))
+                continue;
+
+            const NozzleFlowType flow_type = DevNozzle::ToNozzleFlowType(slicing_nozzle.volume_type);
+            if (nozzle_sys->IsMatchingHotendAt(*addr_id, flow_type, diameter))
+                continue;
+
+            const wxString nozzle_str = DevNozzle::GetNozzleFlowTypeStr(flow_type) + wxString::Format(" %.1fmm", diameter);
+            const wxString msg = format_wxstr(
+                // TRN %1% is the number of a hotend rack position, %2% the nozzle the file was sliced for, e.g. "Standard 0.4mm".
+                _L("Hotend %1% is missing or does not match the slicing file (%2%). Please install a matching hotend there, or map the filament to another slot."),
+                *addr_id + kNozzleDisplayOffset, nozzle_str);
+            show_status(PrintDialogStatus::PrintStatusNozzleNoMatchedHotends, { msg });
+            return false;
         }
     }
 
@@ -5355,6 +5417,9 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
         return;
     }
+
+    // Uses the validated AMS mapping too: the slot picks the hotend on a direct-connected rack.
+    if (!CheckErrorSlotHotendWithSlicing(obj_)) return;
 
     // Rack print-dispatch nozzle mapping (static rack V0): consumes the validated AMS mapping, so it
     // runs after the AMS-validity check and before the per-nozzle blacklist loop (which needs the result).
