@@ -3343,6 +3343,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     Slic3r::ScopeGuard profiler_guard([this]() { m_frame_profiler.end_frame(); });
     if (!reuse_scene) {
         _render_scene(camera, cnv_size);
+        ++m_frame_counts.scene;
         if (!overlay_tick)
             m_render_stats.increment_scene_fps_counter();
     }
@@ -3469,9 +3470,12 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     m_frame_profiler.mark("imgui end");
 
     if (reuse_scene) {
+        ++m_frame_counts.reused;
         // A reused scene under an unchanged overlay is the frame already on screen.
-        if (signature.has_value() && signature == m_presented_signature)
+        if (signature.has_value() && signature == m_presented_signature) {
+            ++m_frame_counts.unchanged;
             return;
+        }
         m_scene_cache.render(m_background);
     }
 
@@ -3512,7 +3516,7 @@ void GLCanvas3D::_render_frame(bool scene_dirty, bool only_init)
     // already issued before this point cannot be redirected - only this swap is protected.
     if (m_canvas->IsShownOnScreen() && _set_current()) {
         m_canvas->SwapBuffers();
-        ++m_presented_frames;
+        ++m_frame_counts.presented;
         m_frame_profiler.mark("swap");
         if (!overlay_tick)
             m_render_stats.increment_fps_counter();
@@ -5191,6 +5195,8 @@ static bool key_repeats(int key)
 
 static void key_released(int key) { s_keys_down.erase(key); }
 
+const std::set<int>& GLCanvas3D::keys_down() { return s_keys_down; }
+
 void GLCanvas3D::release_held_modifiers()
 {
     for (const int key : { WXK_SHIFT, WXK_CONTROL, WXK_ALT }) {
@@ -5266,7 +5272,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                    set_cursor(Standard);
                 }
                 else if (keyCode == WXK_CONTROL)
-                    m_dirty = true;
+                    // Ctrl changes only the picking pass's hover, which overlay frames update and the scene cache key tracks.
+                    _set_overlay_as_dirty();
                 else if (m_selection_edit.kind != SelectionEdit::None && keyCode == m_selection_edit.key)
                     finish_selection_edit();
             }
@@ -5290,8 +5297,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                        set_cursor(Cross);
                     }
                 }
-                else if (keyCode == WXK_CONTROL)
-                    m_dirty = true;
+                else if (keyCode == WXK_CONTROL && !m_key_down.repeat)
+                    _set_overlay_as_dirty();
             }
         }
         else return;
@@ -5442,6 +5449,15 @@ void GLCanvas3D::on_fps_overlay_timer(wxTimerEvent& evt)
     m_fps_overlay_tick = true;
     _set_overlay_as_dirty();
     wxWakeUpIdle();
+}
+
+bool GLCanvas3D::has_frame_pending() const
+{
+    if (!m_initialized || !m_enable_render || m_canvas == nullptr || !m_canvas->IsShownOnScreen())
+        return false;
+    // Leaves out m_extra_frame_requested, which on_idle() acts on only after another frame, and the render timer, which
+    // a notification runs until its next change.
+    return m_dirty || m_overlay_dirty || m_preview_settle_pending || wxGetApp().imgui()->requires_extra_frame();
 }
 
 void GLCanvas3D::schedule_extra_frame(int milliseconds)
@@ -9991,7 +10007,9 @@ void GLCanvas3D::_render_bed(const Transform3d& view_matrix, const Transform3d& 
         // With the other plates hidden, the axes go to the current plate as in Preview.
         m_bed.set_axes_mode(m_main_toolbar.is_enabled() && !_hides_inactive_plates());
     }
-    m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes);
+    const AppConfig* cfg      = wxGetApp().app_config;
+    const bool       textured = _is_realistic_view_enabled() && cfg != nullptr && cfg->get_bool(SETTING_OPENGL_REALISTIC_TEXTURED_BED);
+    m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes, textured, _static_light_dir_eye());
 }
 
 bool GLCanvas3D::_is_below_plate_view_active() const

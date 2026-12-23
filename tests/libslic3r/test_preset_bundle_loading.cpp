@@ -27,6 +27,7 @@
 #include "libslic3r/IMEXHelpers.hpp"
 #include "libslic3r/ParallelResolve.hpp"
 #include "libslic3r/AppConfig.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libslic3r/Utils.hpp"
@@ -449,6 +450,27 @@ TEST_CASE("A preset bundle builds its full config before its presets load", "[Pr
 
     REQUIRE(config.has("filament_type"));
     CHECK(config.option<ConfigOptionStrings>("filament_type")->values == std::vector<std::string>{ "PETG" });
+}
+
+TEST_CASE("The full config of a printer with lane_feeds sets the filament map and keeps the project's map mode", "[Preset][Bundle][LaneFeeds]")
+{
+    PresetBundle bundle;
+    add_inmemory_preset(bundle.filaments, "PLA A");
+    bundle.filament_presets.assign(5, "PLA A");
+    bundle.printers.get_edited_preset().config.set_deserialize_strict(
+        {{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2,3,4"}});
+    bundle.project_config.set_key_value("filament_map_mode", new ConfigOptionEnum<FilamentMapMode>(fmmAutoForFlush));
+
+    std::vector<Preset> filaments(5, *bundle.filaments.find_preset("PLA A"));
+    const bool calibration = GENERATE(false, true);
+    CAPTURE(calibration);
+    const DynamicPrintConfig config = calibration
+        ? PresetBundle::construct_full_config(bundle.printers.get_edited_preset(), bundle.prints.get_edited_preset(),
+                                              bundle.project_config, filaments, false, std::nullopt)
+        : bundle.full_config_secure();
+
+    CHECK(config.option<ConfigOptionInts>("filament_map")->values == std::vector<int>{1, 1, 2, 3, 4});
+    CHECK(config.option("filament_map_mode")->getInt() == int(fmmAutoForFlush));
 }
 
 // A per-variant key that no profile in the chain sets keeps the length of the one-nozzle root. The
@@ -2341,9 +2363,20 @@ TEST_CASE("Plugin capability override keys are scoped per preset type", "[Preset
         }
 }
 
-TEST_CASE("G-code precision belongs only to print presets", "[Preset]")
+TEST_CASE("G-code precision and reduced cyclic purging belong only to print presets", "[Preset]")
 {
-    const std::string key = "high_precision_gcode";
+    const std::string key = GENERATE(as<std::string>{}, "high_precision_gcode", "toolchange_cyclic_reduce_purge");
+    CAPTURE(key);
+    CHECK(contains(Preset::print_options(), key));
+    CHECK_FALSE(contains(Preset::printer_options(), key));
+    CHECK_FALSE(contains(Preset::filament_options(), key));
+}
+
+// Orca: Overhang preview metadata is a slicing-process choice. Keep it in print presets so the
+// opt-in survives preset changes without leaking into printer or filament preset schemas.
+TEST_CASE("Overhang metadata belongs only to print presets", "[Preset][Overhang]")
+{
+    const std::string key = "gcode_overhangs";
     CHECK(contains(Preset::print_options(), key));
     CHECK_FALSE(contains(Preset::printer_options(), key));
     CHECK_FALSE(contains(Preset::filament_options(), key));
@@ -3258,6 +3291,98 @@ TEST_CASE("A tool changer keeps a shorter filament list", "[Preset][Bundle]")
     bundle.update_multi_material_filament_presets();
 
     CHECK(bundle.filament_presets.size() == 1);
+}
+
+TEST_CASE("A new toolhead gets the first one's flush multiplier only where the lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")
+{
+    const auto [lane_feeds, single_extruder_multi_material, added_multiplier] = GENERATE(table<std::string, bool, double>({
+        { "1,1,2,3,4", false, 0.3 },
+        { "", false, 1. },
+        { "1,1,2,3,4", true, 1. },
+    }));
+    const bool in_project = GENERATE(true, false);
+    CAPTURE(lane_feeds, single_extruder_multi_material, in_project);
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 4, single_extruder_multi_material);
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.set_deserialize_strict("lane_feeds", lane_feeds);
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = {0.3};
+
+    // The project settings do not hold lane_feeds, the full config of a print does.
+    DynamicPrintConfig full_config = printer_config;
+    full_config.apply(bundle.project_config);
+    if (in_project)
+        bundle.update_multi_material_filament_presets();
+    else
+        resize_flush_volumes_matrix(full_config, 1, 4);
+
+    check_double_vector((in_project ? bundle.project_config : full_config).option<ConfigOptionFloats>("flush_multiplier")->values,
+                        {0.3, added_multiplier, added_multiplier, added_multiplier});
+}
+
+TEST_CASE("Toolheads share the first flush multiplier only while the lanes pick them unless another one was set", "[Preset][Bundle][LaneFeeds]")
+{
+    const std::vector<double> added{0.3, 1., 1.};
+    const std::vector<double> shared{0.3, 0.3, 0.3};
+    const auto [previous_lane_feeds, lane_feeds, multipliers, expected] =
+        GENERATE_COPY(table<std::vector<int>, std::string, std::vector<double>, std::vector<double>>({
+            { {}, "1,1,2,3", added, shared },
+            { {}, "1,1,2,3", {0.3, 1., 0.8}, {0.3, 1., 0.8} },
+            // The lanes picked the toolheads before, so the user can have set these multipliers.
+            { {1, 2, 2, 3}, "1,1,2,3", added, added },
+            { {1, 1, 2, 3}, "", shared, added },
+            { {1, 1, 2, 3}, "", {0.3, 0.3, 0.8}, {0.3, 0.3, 0.8} },
+            { {}, "", added, added },
+            { {}, "", shared, shared },
+        }));
+    CAPTURE(previous_lane_feeds, lane_feeds, multipliers);
+
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 3, false);
+    bundle.printers.get_edited_preset().config.set_deserialize_strict("lane_feeds", lane_feeds);
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = multipliers;
+
+    bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
+
+    CHECK(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values == expected);
+}
+
+TEST_CASE("A printer without lanes does not take over the flush multiplier the lanes of the previous printer shared", "[Preset][Bundle][LaneFeeds]")
+{
+    PresetBundle bundle;
+    select_multi_nozzle_printer(bundle, 4, false);
+    DynamicPrintConfig &printer_config = bundle.printers.get_edited_preset().config;
+    printer_config.set_deserialize_strict("lane_feeds", "1,1,2,3,4");
+    bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values = {0.3, 0.3, 0.3, 0.3};
+    const std::vector<int> previous_lane_feeds = configured_lane_feeds(printer_config);
+    REQUIRE(previous_lane_feeds == std::vector<int>{1, 1, 2, 3, 4});
+
+    // The steps of a printer switch in the GUI, to a printer the app config remembers nothing for.
+    select_multi_nozzle_printer(bundle, 2, true);
+    bundle.update_flush_multipliers_on_lane_change(previous_lane_feeds);
+    AppConfig app_config;
+    bundle.update_selections(app_config);
+
+    check_double_vector(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.3, 1.});
+}
+
+TEST_CASE("A project opens with its own flush multipliers on a printer whose lanes pick the toolheads", "[Preset][Bundle][LaneFeeds]")
+{
+    DynamicPrintConfig config = published_pla_file_config();
+    config.set_deserialize_strict({{"nozzle_diameter", "0.4,0.4,0.4"},
+                                   {"single_extruder_multi_material", "0"},
+                                   {"lane_feeds", "1,1,2,3"},
+                                   {"flush_multiplier", "0.3,1,1"},
+                                   {"flush_volumes_matrix", "0,0,0"}});
+    // The GUI normalizes the config before load; mirror that so only the production path runs.
+    Preset::normalize(config);
+
+    PresetBundle bundle;
+    bundle.load_config_model("test.3mf", std::move(config));
+
+    REQUIRE(bundle.printers.get_edited_preset().config.opt_string("lane_feeds") == "1,1,2,3");
+    check_double_vector(bundle.project_config.option<ConfigOptionFloats>("flush_multiplier")->values, {0.3, 1., 1.});
 }
 
 // Slot count is managed independently of the tools on a non-SEMM multi-tool printer: the same

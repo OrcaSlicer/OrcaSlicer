@@ -563,6 +563,8 @@ public:
     // Compare the slicing file's nozzle requirements (validity, flow, diameter) against the
     // printer; the rack extruder is checked against its whole inventory (mounted + rack).
     bool CheckErrorExtruderNozzleWithSlicing(MachineObject* obj_);//return true if no errors
+    // Direct-connected rack: the hotend each mapped slot feeds must match the slicing file. Returns true if no errors.
+    bool CheckErrorSlotHotendWithSlicing(MachineObject* obj_);
     // Orca: a nozzle diameter differing from the one the printer remembers is a non-blocking
     // warning shown in the message board with an acknowledgement checkbox; Send stays disabled
     // until the user ticks it. m_nozzle_diameter_mismatch_msg is the current mismatch text (empty
@@ -576,6 +578,19 @@ public:
     // Recommends switching nozzle clumping detection to Auto when the file has stringing-prone
     // filament and the printer isn't in Auto.
     bool CheckWarningSmartNozzleBlobAuto(MachineObject* obj_);
+    // H3C (hotend rack wired to an AMS 3H): warn when a mapped filament has to go into a hotend whose
+    // inlet holds AMS 3H filament, which the printer cannot unload on its own. Returns false and
+    // fills warning_msg when the warning applies.
+    bool CheckWarningRackAmsNeedManualUnload(MachineObject* obj_, wxString& warning_msg);
+    // H3C: warn when one hotend is mapped both AMS 3H and external AMS filament, which needs a manual
+    // filament change because the AMS 3H cannot unload on its own.
+    bool CheckWarningRackAmsMixExtAms(MachineObject* obj_, wxString& warning_msg);
+    // H3C: warn when TPU is mapped to the hotend position the printer config marks as one where TPU
+    // may slip out during a tool change (tpu_slip_on_toolchange_nozzle).
+    bool CheckWarningTpuSlipOnToolChange(MachineObject* obj_, wxString& warning_msg);
+    // H3C: warn when a high-temperature (chamber >= 40 C) print will use a hotend that still holds
+    // low-temperature filament, which can clog it.
+    bool CheckWarningHotendLowTempResidue(MachineObject* obj_, wxString& warning_msg);
     // AMS best-switch-position popup: suggests the filament arrangement that minimizes
     // filament-change time on filament-switcher printers; no-op for printers without a switcher.
     void on_reselect_dialog_btn_clicked(wxMouseEvent&);

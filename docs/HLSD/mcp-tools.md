@@ -102,7 +102,7 @@ schema's conditional parts as sentences, and says whether other arguments are ac
 
 | Command | What it does | Variants and main arguments |
 |---|---|---|
-| `app_state` | A snapshot of the app, its view, the project and the selection, and what is going on: open dialogs read as shown, notifications, uploads, the open gizmo, running jobs and a recording; the call to make first |  |
+| `app_state` | A snapshot of the app, its view, the project and the selection, and what is going on: open dialogs read as shown, notifications, uploads, the open gizmo, running jobs, a recording and the frames each 3D view has drawn; the call to make first |  |
 | `app_wait` | Wait until the app is ready or idle, a dialog opens or closes, or a job ends | `for`: ready, idle, dialog, no_dialog, job; `job`, `timeout_s` (at most 50) |
 | `app_log` | The last lines of the app's log (50 by default), in whole entries, from a level up | `lines`, `level` |
 | `undo`, `redo` | Take back the last change of a history, or put it back, as Edit > Undo and Redo do | `history`: project, design |
@@ -366,7 +366,7 @@ whose plugin has unloaded, or loaded again since, is refused.
 | `widget_click` | Click an element as a person would | `target`; `x`, `y`; `button`, `double`, `modifiers`; `popup_item` |
 | `widget_set_value` | Set a widget's value, with the events a person's edit sends | `target`, `value`; `submit` |
 | `keyboard_press` | Send a key chord, or type text | `keys`, `text`; `target`; `popup_item` |
-| `mouse_gesture` | Move, click, drag or turn the wheel on a 3D view, at a point of the model or at a pixel | `action`: move, down, up, click, drag, wheel; `at`, or `x` and `y`; `to`, `waypoints`; `canvas`; `button`, `modifiers`, `delta` |
+| `mouse_gesture` | Move, click, drag or turn the wheel on a 3D view, at a point of the model or at a pixel | `action`: move, down, up, click, drag, wheel; `at`, or `x` and `y`; `to`, `waypoints`; `canvas`; `button`, `modifiers`, `delta`; `natural_frames` |
 | `gizmo_pick_file` | Do what a file picker inside the open gizmo does, with a path in place of its dialog | `action`: svg_change, svg_save_as, texture_import; `path`, `overwrite` |
 | `dialog_answer` | Press a button of the topmost modal dialog, or of the one whose title is given | `button`; `dialog` |
 | `dialog_auto_answer` | Answer modal dialogs whose title or message matches a rule, from now on | `rules` |
@@ -381,7 +381,10 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   is on as its value.
 - **Locators.** A ref may also be given as `{ref: "w12"}`. A widget of the main window takes no `within`, since that
   window's title follows the project name. A label that matches both a row and the one field it names resolves to the
-  field. A web view itself is named by its kind, `{class: "webview"}`, since its class differs per platform;
+  field. A text field with no setting or row label is named by its hint, without the dots that end it, ahead of its
+  text and its tooltip but after a label of its own, such as a unit. The settings search's field is `Search in
+  preset`, as is the icon that opens it, which hides while the field shows. A web view itself is named by its kind,
+  `{class: "webview"}`, since its class differs per platform;
   `widget_click` and `widget_set_value` refuse a web view's own ref and point to its page's elements, and
   `keyboard_press` aimed at it types into its page's focused element. A control that draws a part of itself, as a
   settings row draws its publish tick, lists that part under itself with the name the setting key gives it, and
@@ -399,6 +402,14 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   A `popup_item` of the 3D view's right-click menu that opens a dialog leaves it open when the call returns, and the
   reply lists it under `dialogs`. The items of an object's context menu that no command does are reached by a right
   click on the object in the 3D view, or on its row of the object list, with `popup_item`.
+- **Focus.** A click in a text field gives it the focus, as a person's does, so keys sent after it with no target go
+  into that field.
+- **Search popups.** A click on a settings page's search icon, or in the object list's search field, opens its search
+  popup as a person's click does, and it stays open while calls list it, capture the window it opened from or type
+  into its field with `widget_set_value`. `widget_list {target: "popup"}` lists it as a `SearchDialog` or
+  `SearchObjectDialog`, without its results, which it draws itself. On Windows and macOS the field is the one in the
+  sidebar, outside the popup, so Escape typed there does not reach the popup; `keyboard_press Escape` with the popup
+  as target closes it on every platform, as its own handler does on Linux, where the field is inside the popup.
 - **Rows.** A row locator's labels go from the top, joined with `>`, or as an array when a label holds `>`, and may
   leave out the labels above (the plate above an object). The object list's rows show only while the sidebar's
   Global/Objects switch is on Objects (a switch `widget_list` names by the "Process" beside it). In the object list a
@@ -441,8 +452,38 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
   it. A pixel given as `x`/`y` is not checked, except in a painting gizmo, where a down or drag that starts off the
   object being painted is refused, naming the first pixel along the stroke that lands on it, so a stroke swept in from
   outside is retried in one call.
+- **The frames an input costs.** `app_state.frames` counts, for each 3D view by the name `canvas` takes, the frames it
+  has drawn since it was made: `presented` to the screen, `scene` that drew the 3D scene, `reused` that took the scene
+  drawn last instead, and `unchanged`, the reused frames identical to the one on screen, which are not presented; and
+  `pending`, whether the view is shown and has a frame asked for that it has yet to draw. A frame a timer asks for
+  later, as a notification that fades or the FPS overlay does, is not pending until then. The counts only grow, unlike
+  the FPS overlay's rates for the last second, so a client reads them, acts, waits until `pending` is false and reads
+  them again. Reading them asks for no frame, but it wakes the app, and the notification a slice leaves has the view
+  of an active window draw an overlay frame at each wake, so a client that slices waits for it to go first. A
+  `mouse_gesture` draws a frame after each of its events by default, so that the handlers of the next one see a
+  settled view, and those frames are ones a person's input does not cause. With `natural_frames` the gesture draws
+  nothing itself: each event goes in a UI call of its own once the view owes no frame and the app has no event queued,
+  so the view's handlers and idle loop draw what they would for a person, and a wheel turned where the pointer already
+  is, for the view and for ImGui, gets no move before it. Whether an ImGui window covers a model point is judged from
+  the last frame drawn, which the gesture waits for, where one with frames of its own draws one to judge by. A menu a
+  person opens during the gesture shows as usual: only a click's or an up's button-up takes a menu for the reply, and
+  the object list reads the real mouse and keys between the events. The reply comes once the last event's frames are
+  drawn, with `settled` false when the view still owed a frame after 10 s, after which the rest go without waiting.
+  Each event gets the checks the gesture had at its start (no dialog open, the view shown, the client still
+  connected), and one that fails them, or a cancelled call, stops the gesture: its buttons and keys are let go, and
+  the call fails naming how many events went. Until it returns, other input is refused as busy, since it would clear
+  what the gesture holds, except in an open dialog, and the view gets no event of the real mouse, touchpad or keyboard,
+  which could end the gesture's drag. The view's own shortcuts do nothing meanwhile, while those the main window handles
+  (Save, switching tabs) still work, and a modifier a person holds still counts where the view asks for the state of the
+  keyboard, as in any gesture. A person going to another program could end the drag too, since it takes the keyboard
+  focus and the mouse capture from the view: the view takes the capture again at the drag's next event, and hears of a
+  focus still gone once the gesture has ended. A press the view ignored, of a button or a key, stays ignored until it is
+  let go, and a key held since before the gesture and let go during it is let go for the view once the gesture has
+  ended. `natural_frames` is refused while a person holds a mouse button in the view. A call made from the app itself (a
+  person's pick) is refused `natural_frames`, since its waits need the UI thread free.
 - **Held presses.** A held press also ends when a gesture fails, when the replay or script that pressed it ends, and
-  when the client that pressed it disconnects. A press on a web page also ends with any click, `dialog_answer` or
+  when the client that pressed it disconnects. The menu a right button opens as it is let go then goes to
+  `app_state.closed_menus`, not to the screen. A press on a web page also ends with any click, `dialog_answer` or
   auto-answer press, even one then refused, while keys and typing leave it held. Only the press is hit tested, so a
   drag split across calls may move and end outside the element.
 - **A dialog's message.** A dialog's message is at most 2000 bytes, cut at a character with `...`. A list shows up to
@@ -513,7 +554,7 @@ How the server sees and drives the GUI is in mcp-server.md, GUI automation. What
 | `view_set` | `camera` | iso, top, bottom, front, rear, left, right, default, fit_bed, fit_objects, fit_selection, sketch_normal |
 | `view_set` | `canvas` | 3d, preview, assemble |
 | `view_set` | `projection` | perspective, orthographic, toggle |
-| `view_set` | `view_type` | the Preview legend's color schemes: summary, feature_type, color_print, speed, actual_speed, height, width, volumetric_flow_rate, actual_volumetric_flow_rate, layer_time_linear, layer_time_logarithmic, fan_speed, temperature, pressure_advance, acceleration, jerk |
+| `view_set` | `view_type` | the Preview legend's color schemes: summary, feature_type, color_print, speed, actual_speed, height, width, volumetric_flow_rate, actual_volumetric_flow_rate, layer_time_linear, layer_time_logarithmic, fan_speed, temperature, pressure_advance, acceleration, jerk, overhang (only for G-code with overhang metadata) |
 | `window_open` | `window` | preferences, plugins, action_replay, preset_bundle, keyboard_shortcuts, setup_wizard, network_test, troubleshoot, tip_of_the_day, about |
 | `window_set` | `state` | normal, maximized, minimized |
 | `recording_start` | `target` | main, canvas |
@@ -1009,9 +1050,15 @@ set as it is):
   by `view_set`, unless the Preview shows a belt printer's G-code; `idex_toolhead`, the View menu's Show IDEX/IQEX Toolhead, is an app setting that only an IDEX or
   IQEX printer's Preview draws. `view_set` changes the Preview as the legend's own controls do, so a `view_type`
   it picks is also saved as the "Last used" preview default (`preview_last_view_type`), and before a slice it only
-  sets the type the next toolpaths show. Every legend key and the time mode are checked before anything changes, and
-  a row the print lacks is ignored, so a caller can hide everything but one feature by naming rows from the whole
-  list.
+  sets the type the next toolpaths show. `overhang` is the exception: the legend offers that view only for G-code with
+  overhang metadata, so it is refused unless the Preview holds the current plate's toolpaths and they carry it: also
+  before a slice, while the Preview still holds another plate's, and in a call whose `tab` or `canvas` opens the
+  Preview before it holds them, as it loads them only after the call. Every legend key and the time mode are
+  checked before anything changes, and a row the print lacks is ignored, so a caller can hide everything but one
+  feature by naming rows from the whole list. For files with overhang metadata, `plate_slice_stats` includes
+  `view.ranges.overhang` in the selected units, [0, 90] for degrees or [0, 100] for percent. No `view_set` argument
+  sets the Overhang view's own options: the units, the logarithmic scale and Hide supports, which keeps supports out
+  of that view even while their `legend` rows are on.
 - **Scripts.** `script_run` returns at most 256 KiB of output. A `result` that is not JSON makes code sent as text
   `raised`; in a file run, where a standalone script may well have a variable of that name, it is no result, and the
   output says so. `SystemExit` with code 0 or None finishes the run. `timeout_s` and `job_cancel` don't interrupt a
