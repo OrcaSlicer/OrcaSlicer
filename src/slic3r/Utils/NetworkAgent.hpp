@@ -194,6 +194,13 @@ public:
     bool owns_agent(const std::string& expected_agent_id) const;
     bool supports_command(const std::string& expected_agent_id, const std::string& dev_id, const std::string& command) const;
     bool supports_feature(const std::string& expected_agent_id, const std::string& dev_id, const std::string& feature) const;
+    // Seeds the owning printer agent's trusted model identity from a known/discovered model.
+    bool set_device_identity(const std::string& expected_agent_id, const std::string& dev_id,
+                             const std::string& reported_model);
+    // Private vendor camera/file transport selection for the active printer agent. Never enters
+    // canonical status, replies or logs.
+    bool get_private_transport_state(const std::string& expected_agent_id, const std::string& dev_id,
+                                     PrinterPrivateTransportState& out) const;
     int command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode);
     int command_ams_calibrate(std::string dev_id, int ams_id, int sequence_id, bool lan_mode);
     int command_ams_select_tray(std::string dev_id, std::string tray_id, int sequence_id, bool lan_mode);

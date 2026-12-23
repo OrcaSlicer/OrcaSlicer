@@ -1563,7 +1563,8 @@ static TimelapseLayers timelapse_layers(const std::string &gcode, const Print &p
     TimelapseLayers result;
     size_t frames_in_layer   = 0;
     bool   extruded_in_layer = false, awaiting_run = false, in_run = false, in_tower = false;
-    const std::string layer_change = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, print.is_BBL_printer());
+    // The dialect is a global the exporter sets from the printer, so the tag is read after the slice.
+    const std::string layer_change = ";" + GCodeProcessor::reserved_tag(GCodeProcessor::ETags::Layer_Change, false);
     GCodeReader parser;
     parser.apply_config(print.config());
     parser.parse_buffer(gcode, [&](GCodeReader &self, const GCodeReader::GCodeLine &line) {

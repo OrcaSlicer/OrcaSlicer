@@ -144,7 +144,7 @@ struct PrinterStatus
     std::string              printer_type; // the model's id, as the printer reports it
     bool                     online = false;
     std::string              state; // print_status: IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...
-    int                      stage = 0; // mc_print_stage, a number: its name is translated
+    int                      stage = 0; // compatibility alias of stage_code
     int                      percent = 0;
     int                      remaining_seconds = 0;
     int                      layer = 0, total_layers = 0;
@@ -153,7 +153,7 @@ struct PrinterStatus
     std::vector<Temperature> nozzles; // one per nozzle
     Temperature              bed, chamber;
     // The rest of what the Device tab draws from the printer's reports.
-    int                                              stage_code = 0; // the current stage (stg_cur)
+    int                                              stage_code = 0; // the current stage (stg_cur), 255 when unavailable
     std::string                                      print_type;     // "local", "cloud", "system"...
     int                                              current_tool = 0;
     std::vector<ToolStatus>                          tools;

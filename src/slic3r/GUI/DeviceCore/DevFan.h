@@ -26,7 +26,12 @@ enum AIR_FUN : int {
     FAN_MC_BOARD_0_IDX        = 5,
     FAN_INNNER_LOOP_FAN_0_IDX = 6,
     FAN_TOTAL_COUNT           = 7,
-    FAN_REMOTE_COOLING_1_IDX  = 10
+    FAN_REMOTE_COOLING_1_IDX  = 10,
+    AIR_FUN_FILTER            = 11,
+    AIR_FUN_CHAMBER_DAMPER    = 12,
+    AIR_FUN_RECIRCULATION_DAMPER = 13,
+    AIR_FUN_TOP_DAMPER        = 14,
+    AIR_FUN_OTHER             = 15
 };
 
 enum AIR_DOOR { AIR_DOOR_FUNC_CHAMBER = 0, AIR_DOOR_FUNC_INNERLOOP, AIR_DOOR_FUNC_TOP };
@@ -122,6 +127,8 @@ public:
      bool is_at_cooling_mode() const { return m_air_duct_data.curren_mode == AIR_DUCT_COOLING_FILT; };
 
      void SetSupportCoolingFilter(bool enable) { m_air_duct_data.m_support_cooling_filter = enable; }
+     void SetSupportAirflow(bool enable) { is_support_airduct = enable; }
+     void SetSupportFans(bool aux, bool chamber) { is_support_aux_fan = aux; is_support_chamber_fan = chamber; }
      AirDuctData GetAirDuctData() { return m_air_duct_data; };
 
      void converse_to_duct(bool is_suppt_part_fun, bool is_suppt_aux_fun, bool is_suppt_cham_fun); // Convert the data to duct type to make the newand old protocols consistent
@@ -146,9 +153,8 @@ public:
      // status flags name.
      void PrepareFanControls();
 
-     void ParseV1_0(const nlohmann::json &print_json);
-     void ParseV2_0(const nlohmann::json &print_json);
-     void ParseV3_0(const nlohmann::json &print_json);
+     void ParseOpcpFan(const nlohmann::json &print_json);
+     void ParseOpcpAirflow(const nlohmann::json &print_json);
 
  public:
      bool     GetSupportAirduct() { return is_support_airduct; };

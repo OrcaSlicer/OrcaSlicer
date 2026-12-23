@@ -2039,14 +2039,14 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV1(MachineObject* obj
         return false;
     }
 
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "failed") {
-        const auto& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
-        show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-        return false;
-    }
-
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "fail") {
-        const wxString& err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), obj_nozzle_mapping_ptr->GetErrno());
+    if (obj_nozzle_mapping_ptr->IsFailed()) {
+        wxString err_msg;
+        if (obj_nozzle_mapping_ptr->GetErrno() == 0 && obj_nozzle_mapping_ptr->GetResultCode() == -1) {
+            err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
+        } else {
+            const int code = obj_nozzle_mapping_ptr->GetErrno() != 0 ? obj_nozzle_mapping_ptr->GetErrno() : obj_nozzle_mapping_ptr->GetResultCode();
+            err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), code);
+        }
         show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
         return false;
     }
@@ -2114,14 +2114,14 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
         return false;
     }
 
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "failed") {
-        const auto& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
-        show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-        return false;
-    }
-
-    if (obj_nozzle_mapping_ptr->GetResultStr() == "fail") {
-        const wxString& err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), obj_nozzle_mapping_ptr->GetErrno());
+    if (obj_nozzle_mapping_ptr->IsFailed()) {
+        wxString err_msg;
+        if (obj_nozzle_mapping_ptr->GetErrno() == 0 && obj_nozzle_mapping_ptr->GetResultCode() == -1) {
+            err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), obj_nozzle_mapping_ptr->GetMqttReason());
+        } else {
+            const int code = obj_nozzle_mapping_ptr->GetErrno() != 0 ? obj_nozzle_mapping_ptr->GetErrno() : obj_nozzle_mapping_ptr->GetResultCode();
+            err_msg = wxString::Format(_L("The printer failed to build the nozzle auto-mapping table { code: %d }. Please refresh nozzle information."), code);
+        }
         show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
         return false;
     }
@@ -2268,7 +2268,7 @@ bool SelectMachineDialog::CheckWarningSmartNozzleBlobAuto(MachineObject* obj_)
     for (const auto& fila : m_filaments) {
         if (fila.filament_id.empty()) continue;
         for (double d : opt_nozzle_diameters->values) {
-            if (Slic3r::is_stringing_prone_filament(fila.filament_id, static_cast<float>(d)))
+            if (Slic3r::is_stringing_prone_filament(fila.filament_id, static_cast<float>(d), obj_->get_agent()))
                 return false;
         }
     }
@@ -2594,12 +2594,6 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintStatusNozzleTypeMismatch) {
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
-    } else if (status == PrintStatusColorQuantityExceed) {
-        Enable_Refresh_Button(true);
-        Enable_Send_Button(false);
-        // Fill the real per-printer max color count into the %s template.
-        if (!params.empty())
-            msg = wxString::Format(m_pre_print_checker.get_pre_state_msg(status), params[0], params[0]);
     } else if (status == PrintDialogStatus::PrintStatusAmsMappingU0Invalid) {
         wxString msg_text;
         if (params.size() > 1)
@@ -4625,7 +4619,6 @@ void SelectMachineDialog::on_timer(wxTimerEvent &event)
     }
 
     if (!obj_->GetFilaSystem()->HasAms()
-        || obj_->ams_exist_bits == 0
         || !obj_->is_support_filament_backup
         || !obj_->GetExtderSystem()->HasFilamentBackup()
         || !obj_->GetFilaSystem()->IsAutoRefillEnabled()
@@ -5421,19 +5414,6 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusNoSdcard);
         return;
     }
-    // Gate against the printer's real max filament-color count, floored at 16 so printers that
-    // report 0 (e.g. series X/O) keep that limit. The max is passed as a param so the %s message
-    // shows the actual count.
-    int max_color = obj_->get_max_filament_color_count();
-    if (max_color < 16) max_color = 16;
-    if (wxGetApp().preset_bundle->filament_presets.size() > (size_t)max_color && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
-        if (!obj_->is_enable_ams_np && !obj_->is_enable_np)
-        {
-            show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_color)});
-            return;
-        }
-    }
-
     /*check sdcard when if lan mode printer*/
     if (obj_->is_lan_mode_printer()) {
         if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD

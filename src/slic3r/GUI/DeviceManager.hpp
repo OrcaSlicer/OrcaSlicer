@@ -112,6 +112,8 @@ struct DevPrintTaskRatingInfo;
 // Returns true when filament_id (e.g. "GFA11", "GFU00") is on the stringing-prone list for the
 // given nozzle diameter (mm), bucketed per nozzle size to mirror the printer firmware.
 bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter);
+bool is_stringing_prone_filament(const std::string& filament_id, float nozzle_diameter,
+                                 const NetworkAgent* agent);
 
 // The printer model filament presets are matched against for a connected machine. OrcaSonar's
 // model id is optional, so a device with no installed vendor model falls back to the selected
@@ -122,11 +124,6 @@ std::string resolve_filament_printer_model(const std::string& printer_type, Pres
 // nullptr when no such preset is installed.
 const Preset* resolve_filament_printer_preset(const std::string& printer_type, const std::string& nozzle_diameter_str,
                                               PresetBundle* preset_bundle);
-
-// Whether a reply from this agent should go through the common OPCP command-reply
-// handler. A Bambu reply that is not a valid OPCP reply stays on its legacy path;
-// every non-Bambu reply is routed so malformed OPCP replies are still reported.
-bool should_route_agent_command_reply(const std::string& printer_agent_id, const nlohmann::json& reply);
 
 constexpr bool is_opcp_notice(uint32_t code) noexcept
 {
@@ -168,6 +165,9 @@ private:
     std::string dev_name;
     std::string dev_ip;
     std::string access_code;
+    // Sequence ids of outstanding system.get_access_code requests; only a reply matching one may
+    // supply a credential, so unsolicited replies on the report topic are ignored.
+    std::set<int> m_access_code_requests;
     std::string ca_file;
     bool m_access_revoked = false;
 
@@ -217,12 +217,12 @@ public:
 
     void set_agent(NetworkAgent* agent) { m_agent = agent; }
     NetworkAgent* get_agent() const { return m_agent; } // Orca: needed by DeviceCore modules
+    const std::vector<std::tuple<std::string, uint64_t, uint64_t>>& get_message_delay() const { return message_delay; }
 
     // Orca: these DeviceCore module accessors are unwired on the read side — axis/chamber/status
     // are fed every MQTT push but no GUI consumer reads them yet, and for calib/upgrade the inline
-    // parse in DeviceManager.cpp remains authoritative. Do not wire DevUpgrade naively: its
-    // ParseUpgradeDisplayState would duplicate the inline block's dis_state==3 ->
-    // command_get_version CallAfter side effect.
+    // parse in DeviceManager.cpp remains authoritative. Do not wire DevUpgrade naively: its parser
+    // would duplicate the inline block's dis_state==3 -> command_get_version CallAfter side effect.
     std::shared_ptr<DevAxis>    GetAxis() const { return m_axis; }
     std::shared_ptr<DevChamber> GetChamber() const { return m_chamber; }
     DevCalib*                   GetCalib() const { return m_calib; }
@@ -436,23 +436,29 @@ public:
     bool has_extra_flow_type{false};
 
     // The device reported a nozzle type that names a flow variant (the "S"/"H" in
-    // HS00/HH00). The NP markers alone are not a capability: some agents fill
-    // cfg/fun/aux/stat as compatibility stubs.
+    // HS00/HH00).
     bool has_nozzle_flow_type_info{false};
 
     [[nodiscard]] bool is_nozzle_flow_type_supported() const;
 
-    // True when the printer is connected through the Orca printer agent, which speaks OPCP. Its
-    // reports are read in OPCP's forms whatever markers they carry, so is_enable_np keeps meaning a
-    // report in Bambu's format.
+    // True when the printer is connected through the Orca printer agent, which speaks OPCP. The
+    // translated BBL stream uses the same canonical report grammar through its own agent, so
+    // is_enable_np marks that canonical modern grammar while is_opcp stays tied to the Orca
+    // agent's command dialect. is_enable_ams_np stays a separate legacy capability flag and is not
+    // a report-grammar marker or a capacity limit.
     [[nodiscard]] bool is_opcp() const;
     // Whether the printer reports its tools, with each one's slots and loading state, in the per-tool
     // device.extruder block: Bambu's multi-tool format or OPCP's.
     [[nodiscard]] bool reports_tool_block() const { return is_enable_np || is_opcp(); }
+    [[nodiscard]] bool supports_per_tool_commands() const;
+    [[nodiscard]] bool supports_addressed_ams_commands() const;
     // Whether a silent printer is sent the pushing.start probe. An OPCP printer publishes at least
     // every 10 s (OPCP 02, Keep-alive and liveness), so it never is; another printer is until it
-    // reports support_mqtt_alive.
-    [[nodiscard]] bool probed_when_silent() const { return !is_opcp() && !is_support_mqtt_alive; }
+    // reports support_mqtt_alive, in its status or its agent's features.
+    [[nodiscard]] bool probed_when_silent() const
+    {
+        return !is_opcp() && !is_support_mqtt_alive && !printer_supports_feature("support_mqtt_alive");
+    }
     // The agent this printer belongs to: its own, or for a machine saved before agent ids existed, the
     // agent that connects it now. Empty when neither is known.
     [[nodiscard]] std::string effective_printer_agent_id() const;
@@ -578,6 +584,9 @@ public:
     std::string print_type;
     //float   nozzle { 0.0f };        // default is 0.0f as initial value
     bool    is_220V_voltage { false };
+    // True once a canonical device.power.input_voltage_v measurement set is_220V_voltage. An X1
+    // with no measured voltage keeps the conservative 110 °C limit rather than assuming 120 V.
+    bool    is_220V_voltage_measured { false };
 
     int     mc_print_stage;
     int     mc_print_sub_stage;
@@ -587,13 +596,11 @@ public:
     int     mc_print_line_number;
     int     mc_print_percent;       /* left print progess in percent */
     int     mc_left_time;           /* left time in seconds */
-    int     last_mc_print_stage;
     // The gcode_state an OPCP printer last reported, whose change ends its built-in calibration
     // (parse_state_changed_event()).
     std::string last_opcp_print_status;
-    int     m_home_flag = 0;
     // The axes an OPCP printer reports homed (homed_axes), "" when none is; unset for a
-    // printer that has not sent the field, whose homing state comes from m_home_flag.
+    // printer that has not sent the field, which is treated as every axis homed.
     std::optional<std::string> m_homed_axes;
     // The outcome of an OPCP printer's print.home (home_state): "homing", "idle" or "failed";
     // unset for a printer that has not sent the field.
@@ -660,9 +667,15 @@ public:
     int                        pa_tab_whole_read { -1 };
     bool                       pa_tab_by_diameter { false };
     std::set<long>             pa_tab_diameters;
-    // full-table extrusion_cali_get (multi-extruder / nozzle rack): rows are filtered client-side by these, -1 = no filter
-    float                      pa_calib_tab_filter_dia { -1.0f };
-    int                        pa_calib_tab_filter_ext { -1 };
+    // Full-table extrusion_cali_get filters, keyed by the request sequence id so concurrent reads do
+    // not overwrite each other. -1 diameter / -1 extruder means no filter on that field.
+    struct PaTabFilter
+    {
+        float nozzle_diameter = -1.0f;
+        bool  use_extruder_id = false;
+        int   extruder_id     = -1;
+    };
+    std::map<int, PaTabFilter> pa_tab_filters;
     std::vector<PACalibResult> pa_calib_tab;
     bool                       get_pa_calib_result { false };
     std::vector<PACalibResult> pa_calib_results;
@@ -719,13 +732,15 @@ public:
     std::size_t                  console_lines_logged = 0;
 
     void parse_state_changed_event();
-    void parse_home_flag(int flag);
     void parse_opcp_printer_state(const nlohmann::json& print);
     void parse_opcp_tools(const nlohmann::json& print);
     void parse_opcp_topology(const nlohmann::json& topology);
-    bool parse_opcp_message(nlohmann::json& j_pre, bool key_field_only);
+    void parse_opcp_message(nlohmann::json& j, bool key_field_only);
+    // Reads the private vendor transport/profile state the printer agent keeps outside canonical
+    // status. It never enters serialized status/replies/logs.
+    void refresh_private_transport_state();
     OpcpReplyFeedback present_opcp_reply_condition(const nlohmann::json& reply, bool key_field_only, bool print_namespace);
-    void parse_opcp_info(nlohmann::json& info);
+    bool parse_opcp_info(nlohmann::json& info);
     void parse_opcp_capability_flags(const nlohmann::json& print);
     void parse_opcp_command_notices(nlohmann::json& print, const std::string& command, int sequence_id, bool key_field_only,
                                     OpcpReplyFeedback feedback);
@@ -735,9 +750,12 @@ public:
     void parse_opcp_camera_state(nlohmann::json& print);
     void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only,
                                 OpcpReplyFeedback feedback);
+    void handle_ams_filament_setting_ack(const nlohmann::json& reply);
+    void handle_legacy_xcam_control_echo(const nlohmann::json& reply);
+    static bool fill_pa_calibration_common(const nlohmann::json& row, PACalibResult& result,
+                                           float default_diameter, float default_k, float default_n);
     void parse_opcp_camera_reply(nlohmann::json& camera);
     void parse_opcp_upgrade_reply(nlohmann::json& upgrade);
-    void parse_opcp_virtual_slots(const nlohmann::json& print);
     // A print.gcode_line reply to the console's request: a refusal goes to the log.
     void parse_opcp_console_reply(const nlohmann::json& print);
     void log_console(ConsoleLine::Kind kind, const std::string& text);
@@ -878,10 +896,15 @@ public:
     int  opcp_nozzle_offset_calibration{0};
     bool is_support_agora{false};
     bool is_support_upgrade_kit{false};
+    bool is_support_zone_drying{false};
+    bool is_support_consistency_recovery{false};
+    bool is_support_remote_liveview{false};
+    bool is_support_remote_file_transfer{false};
+    bool is_support_model_download{false};
     bool is_support_filament_setting_inprinting{false};
-    bool is_support_internal_timelapse { false };// fun[28], support timelapse without SD card
-    bool m_support_mqtt_homing { false };// fun[32]
-    bool is_support_brtc{false};                 // fun[31], support tcp and upload protocol
+    bool is_support_internal_timelapse { false };
+    bool m_support_mqtt_homing { false };
+    bool is_support_brtc{false};
     bool is_support_ext_change_assist{false};
     bool is_support_partskip{false};
     bool is_support_skip_objects{false}; // OPCP manifest support_skip_objects
@@ -911,7 +934,7 @@ public:
     std::optional<std::uint64_t> timelapse_free_kb;
     std::optional<std::uint64_t> timelapse_total_kb;
 
-    // fun2
+    // capability / job-option flags
     bool is_support_print_with_emmc{false};
     bool is_support_remote_dry = false;
     bool is_support_check_track_switch_match_slice_printer{false};
@@ -949,9 +972,6 @@ public:
     boost::thread* get_slice_info_thread { nullptr };
     boost::thread* get_model_task_thread { nullptr };
 
-    // Per-filament-index AMS slot mapping reported by the printer in print.mapping. Up to
-    // 32 entries, each value packs (ams_id << 8) | slot_id; 0xFFFF means unused.
-    std::vector<uint16_t> print_job_filament_mapping;
     bool any_loaded_filament_is_stringing_prone() const;
 
     /* job attr */
@@ -1136,8 +1156,8 @@ public:
     // the job's plate labels its objects is known only from the project, which the skip dialog reads
     // (OPCP 07, Objects of a job).
     [[nodiscard]] bool offers_part_skip() const;
-    // Whether an entry of an OPCP printer's pressure-advance table is for the nozzle tool `extruder_id`
-    // holds now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
+    // Whether an entry of a pressure-advance table is for the nozzle tool `extruder_id` holds
+    // now: the entry's tool, diameter and flow. An entry that names no nozzle fits any flow, and
     // a nozzle that reports none takes an entry of any (OPCP 05, Calibration).
     [[nodiscard]] bool pa_entry_fits_tool(const PACalibResult& entry, int extruder_id) const;
     // Whether this printer speaks Bambu's protocol and layout (AMS ids, external slots, nozzles,
@@ -1269,10 +1289,9 @@ public:
     int publish_json(const std::string& json_str, int qos = 0, int flag = 0) = delete;
     int cloud_publish_json(std::string json_str, int qos = 0, int flag = 0);
     int local_publish_json(std::string json_str, int qos = 0, int flag = 0);
-    int parse_json(std::string tunnel, std::string payload, bool key_filed_only = false);
-    // A printer's report or reply: an OPCP printer's goes to parse_opcp_json, every other one to parse_json.
-    int parse_report(std::string tunnel, std::string payload, bool key_field_only = false);
-    int parse_opcp_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
+    // A printer's OPCP report or reply, accepted and reconstructed from the connection's native
+    // OPCP stream. This is the single production entry.
+    int parse_json(const std::string& tunnel, std::string payload, bool key_field_only = false);
     int publish_gcode(std::string gcode_str);
     void update_device_cert_state(bool ready);
 
@@ -1294,17 +1313,13 @@ public:
     /*for more extruder*/
     bool                        is_enable_np{ false };
     bool                        is_enable_ams_np{ false };
-    bool                        is_support_filament_32_colors{ false };
     bool                        is_support_fila_change_abort{ false }; // filament-change Stop button
     bool                        is_support_ext_change_assist_old{ false }; // A/P-series multi-color external change assist
-
-    // Max filament color count for the send gate; returns 0 when there is no explicit upper bound.
-    int get_max_filament_color_count() const;
 
     /**
      * Virtual Tray (vt_slot) - External/manual filament loading slots.
      *
-     * Data Flow: Populated from printer JSON via parse_vt_tray() during MachineObject::parse_json().
+     * Data Flow: Populated from printer JSON via parse_vt_tray() during report parsing.
      * Used by: Sidebar::build_filament_ams_list() when ams_support_virtual_tray is true.
      *
      * Virtual trays represent filament that is manually loaded into the extruder
@@ -1336,9 +1351,7 @@ public:
     DevAmsTray get_tray(const std::string &ams_id, const std::string &tray_id) const;/*use contains_tray() check first*/
 
     /*for parse new info*/
-    bool check_enable_np(const nlohmann::json& print) const;
-    void parse_new_info(nlohmann::json print);
-    void parse_new_info2(const nlohmann::json& info);
+    void apply_capability_manifest(const nlohmann::json& info);
     void parse_opcp_manifest(const nlohmann::json& capabilities);
     int  get_flag_bits(std::string str, int start, int count = 1) const;
     uint32_t get_flag_bits_no_border(std::string str, int start_idx, int count = 1) const;
@@ -1373,14 +1386,27 @@ public:
     [[nodiscard]] std::vector<DevFirmwareVersionInfo> visible_extra_modules() const;
 
     // Tells the user that the printer refused a command, as a notification of the running app, or with
-    // a `title` as a warning the user confirms. The latest notice is kept, for the Device tab's tests
-    // to read.
+    // a `title` as a warning the user confirms. The latest notice and the number of presented reply
+    // notices are kept, for the Device tab's tests to read.
     void notify_command_refused(const wxString& text, const wxString& title = wxEmptyString,
                                 OpcpReplyFeedback feedback = OpcpReplyFeedback::Fallback);
     wxString last_command_refusal;
+    int      command_notice_presentations = 0;
+    uint32_t last_requested_command_error_code = 0;
 
 private:
+    void update_utc_timing(const nlohmann::json& incoming_frame);
+    void parse_status_tools_nozzles(const nlohmann::json& print);
+    void parse_status_ams(const nlohmann::json& print, bool key_field_only, bool consume_tray_holds = true);
+    void parse_external_slots(const nlohmann::json& print, bool key_field_only);
+    void apply_manifest_info(const nlohmann::json& info);
+    bool parse_version_info(const nlohmann::json& info);
+    bool apply_advertised_printer_model(const std::string& reported_model, const char* source);
     int command_with_dialog(int cmd_result);
+    // Shared canonical OPCP status/device readers.
+    void parse_status_additional(const nlohmann::json& jj);
+    void parse_device_additional(const nlohmann::json& device);
+    void parse_project_prepare_ack(const nlohmann::json& jj);
     // Sends one info.delete_print_history request and records its pending state.
     int send_print_history_delete_request(int sequence_id, const nlohmann::json& request);
     // Sends one extrusion_cali_get; an OPCP printer's reply is then awaited by its sequence id.
@@ -1404,6 +1430,12 @@ private:
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.
     std::set<std::string> m_opcp_unsupported_commands;
     OpcpNoticeState m_opcp_notices;
+    // Whether a native OPCP manifest has been accepted in this session; manifest-only gates stay
+    // owned by it once present.
+    bool m_opcp_manifest_received = false;
+    // Set when a native device.extruder block was present but rejected; flat readers must not
+    // fall through over the retained tools for the rest of that status.
+    bool m_tools_block_rejected = false;
     // The sequence ids of the console's print.gcode_line requests whose reply has yet to come.
     std::set<int> m_console_requests;
     // The latest info.get_print_history request, which alone a reply answers, and when it went.

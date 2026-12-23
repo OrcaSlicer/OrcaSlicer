@@ -875,7 +875,7 @@ void MachineInfoPanel::update_ams_ext(MachineObject *obj)
     }
 
     //ams
-    if (obj->ams_exist_bits != 0)
+    if (obj->GetFilaSystem()->HasAms())
     {
         std::string extra_ams_str = (boost::format("ams_f1/%1%") % 0).str();
         auto extra_ams_it = obj->module_vers.find(extra_ams_str);

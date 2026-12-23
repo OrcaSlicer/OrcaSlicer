@@ -640,9 +640,10 @@ void PressureAdvanceWizard::update(MachineObject* obj)
         if (obj->cali_version != -1 && obj->cali_version != cali_version) {
             cali_version = obj->cali_version;
             PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter = obj->GetExtderSystem()->GetNozzleDiameter(0);
-            cali_info.use_extruder_id        = false;
-            cali_info.use_nozzle_volume_type = false;
+            cali_info.nozzle_diameter          = obj->GetExtderSystem()->GetNozzleDiameter(0);
+            cali_info.use_extruder_id          = false;
+            cali_info.use_nozzle_volume_type   = false;
+            cali_info.full_table_unfiltered    = true;
             CalibUtils::emit_get_PA_calib_infos(cali_info);
         }
     }

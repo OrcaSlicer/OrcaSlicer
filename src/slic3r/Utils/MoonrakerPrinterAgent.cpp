@@ -1573,8 +1573,8 @@ void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::str
     BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::submit_ams_payload: boundary boxes " << ams_array.size()
                             << " trays [" << box_trays.str() << "]";
 
-    // Call the parser to populate DevFilaSystem
-    DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
+    // TODO: Legacy DevFilaSystemParser::ParseV1_0 was removed; migrate Moonraker to the canonical parser.
+    // DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
 
     // External spools reported by the filament sync, applied after ParseV1_0's placeholder pass
     // and before the placeholder flags below so an empty reported tray is still marked synthetic.
@@ -2676,7 +2676,10 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
     if (json.contains("system") && json["system"].contains("command")) {
         const auto& command = json["system"]["command"];
         if (command.is_string() && command.get<std::string>() == "get_access_code") {
-            return send_access_code(dev_id);
+            std::string sequence_id;
+            if (json["system"].contains("sequence_id") && json["system"]["sequence_id"].is_string())
+                sequence_id = json["system"]["sequence_id"].get<std::string>();
+            return send_access_code(dev_id, sequence_id);
         }
         if (command.is_string() && command.get<std::string>() == "ledctrl") {
             const auto& system = json["system"];
@@ -3575,11 +3578,13 @@ int MoonrakerPrinterAgent::send_version_info(const std::string& dev_id)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-int MoonrakerPrinterAgent::send_access_code(const std::string& dev_id)
+int MoonrakerPrinterAgent::send_access_code(const std::string& dev_id, const std::string& sequence_id)
 {
     nlohmann::json payload;
     payload["system"]["command"]     = "get_access_code";
     payload["system"]["access_code"] = snapshot_device_info().api_key;
+    if (!sequence_id.empty())
+        payload["system"]["sequence_id"] = sequence_id;
     dispatch_message(dev_id, payload.dump());
     return BAMBU_NETWORK_SUCCESS;
 }
@@ -4402,7 +4407,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
         }
     }
 
-    // MachineObject::parse_new_info() only parses device.extruder when the four
+    // The packed compatibility reader only parses device.extruder when the four
     // legacy new-protocol fields are present. Moonraker has no equivalents, so
     // empty values act as compatibility markers without enabling any features.
     const auto extruder_status = collect_extruder_status();

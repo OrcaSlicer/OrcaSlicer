@@ -35,7 +35,7 @@ struct DevFilamentDryingPreset;
  * This class is used in two contexts with different population paths:
  *
  * 1. AMS Trays (within DevFilaSystem):
- *    NetworkAgent → MachineObject::parse_json() → DevFilaSystemParser::ParseV1_0()
+ *    NetworkAgent → MachineObject::parse_json() → DevFilaSystemParser::ParseOpcp()
  *
  * 2. Virtual Trays (MachineObject::vt_slot for external/manual filament):
  *    NetworkAgent → MachineObject::parse_json() → MachineObject::parse_vt_tray()
@@ -427,7 +427,7 @@ struct DevTopologyUnit
  *       ↓
  *   MachineObject::parse_json() (delegates to DevFilaSystemParser)
  *       ↓
- *   DevFilaSystemParser::ParseV1_0() (populates this DevFilaSystem instance)
+ *   DevFilaSystemParser::ParseOpcp() (populates this DevFilaSystem instance)
  *       ↓
  *   GUI functions like build_filament_ams_list() read from here
  *
@@ -497,6 +497,11 @@ public:
     const DevTopologyUnit* GetTopologyUnit(int ams_id) const;
     const std::map<int, DevTopologyUnit>& GetTopologyUnits() const { return m_topology_units; }
 
+    // Canonical ams.backup_groups: refill candidate slots by tool index (0 = T0). The slots are
+    // unordered hints; an empty map means no candidate groups are reported (or they were cleared).
+    const std::map<int, std::vector<DevAmsSlotId>>& GetBackupGroups() const { return m_backup_groups; }
+    bool HasBackupGroups() const { return !m_backup_groups.empty(); }
+
     // A slot's name by its unit's position among the printer's units: a letter and the lane number
     // for each of the first 26 units (A5), then the unit's number and the lane (27-3). Empty when no
     // unit has `ams_id`. Non-Bambu printers name their slots this way, whatever a unit's width.
@@ -527,6 +532,9 @@ private:
 
     std::map<int, DevTopologyUnit> m_topology_units;
 
+    // Canonical ams.backup_groups, keyed by tool index (0 = T0).
+    std::map<int, std::vector<DevAmsSlotId>> m_backup_groups;
+
     std::map<std::string, DevAms*, NumericStrCompare> amsList;// key: ams[id], start with 0
 
     DevAmsSystemSetting m_ams_system_setting{ this };
@@ -549,20 +557,18 @@ private:
 class DevFilaSystemParser
 {
 public:
-    static void ParseV1_0(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
-
-    static void ParseAgentFilament(const nlohmann::json& data, MachineObject* obj, DevFilaSystem* system);
-
     // Reads the units of an OPCP manifest's capabilities.topology (OPCP 06, Topology). Anything but an
     // object describes no unit.
     static void ParseTopology(const nlohmann::json& topology, DevFilaSystem* system);
     static void ParseOpcpDrying(const nlohmann::json& unit_json, DevAms* curr_ams);
 
-    // An OPCP printer's units and slots (OPCP 06); ParseV1_0 reads every other printer's.
-    static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only);
+    // An OPCP printer's units and slots (OPCP 06).
+    static void ParseOpcp(const nlohmann::json& print_json, MachineObject* obj, DevFilaSystem* system, bool key_field_only,
+                          bool consume_tray_holds = true);
 
 private:
-    static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id, int lane_count);
+    static void ParseOpcpTrays(const nlohmann::json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id,
+                               int lane_count, bool consume_tray_holds = true);
 };
 
 struct DevFilamentDryingPreset

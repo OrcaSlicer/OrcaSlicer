@@ -505,6 +505,8 @@ TEST_CASE("Diagnostic text is redacted wherever it appears in a payload", "[OPCP
             "hms": [{"attr": 50663936, "code": 201268, "message": "nozzle fault"}],
             "print": {"print_error": 2147483648, "message": "door open"},
             "reply": {"reason": "permission denied", "errno": 7},
+            "system": {"command": "get_access_code", "sequence_id": "7", "access_code": "secret-code"},
+            "auth": {"access_token": "oauth-token", "expires_in": 60},
             "visible": "keep me"
         }
     )json");
@@ -514,10 +516,22 @@ TEST_CASE("Diagnostic text is redacted wherever it appears in a payload", "[OPCP
     CHECK(payload["hms"][0]["message"] == "<redacted>");
     CHECK(payload["print"]["message"] == "<redacted>");
     CHECK(payload["reply"]["reason"] == "<redacted>");
+    CHECK(payload["system"]["access_code"] == "<redacted>");
+    CHECK(payload["auth"]["access_token"] == "<redacted>");
+    CHECK(payload["system"]["command"] == "get_access_code");
+    CHECK(payload["system"]["sequence_id"] == "7");
     CHECK(payload["hms"][0]["code"] == 201268);
     CHECK(payload["print"]["print_error"] == 2147483648u);
     CHECK(payload["reply"]["errno"] == 7);
+    CHECK(payload["auth"]["expires_in"] == 60);
     CHECK(payload["visible"] == "keep me");
+    CHECK(redact_diagnostic_field("printer internal reason") == "<redacted>");
+    CHECK(redact_diagnostic_field("").empty());
+    CHECK(redact_diagnostic_field_value("message", "nested fault") == "\"<redacted>\"");
+    CHECK(redact_diagnostic_field_value("access_code", "secret") == "\"<redacted>\"");
+    CHECK(redact_diagnostic_field_value("print", nlohmann::json{{"message", "fault"}, {"code", 7}}) ==
+          "{\"code\":7,\"message\":\"<redacted>\"}");
+    CHECK(redact_diagnostic_text(nlohmann::json("scalar secret")) == "<redacted>");
 }
 
 TEST_CASE("A redacted payload string keeps protocol fields and hides diagnostic text", "[OPCPErrors][PayloadLogRedaction]")

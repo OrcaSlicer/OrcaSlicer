@@ -32,6 +32,7 @@
 
 // TODO: remove this include
 #include "slic3r/GUI/DeviceManager.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 #include "slic3r/GUI/Monitor.hpp"
@@ -114,10 +115,27 @@ namespace {
             return reported;
         return stored.substr(scheme_end + 3) == reported ? stored : reported;
     }
+
 }
 
 namespace Slic3r
 {
+    namespace
+    {
+        // Seed the owning agent with the model already known from storage, cloud listing or
+        // discovery so it can load the printer profile needed for private transport/feature
+        // capability. This does not change the MachineObject's own provenance flag.
+        void seed_agent_device_identity(NetworkAgent* agent, const std::string& expected_agent_id,
+                                        const MachineObject& machine)
+        {
+            if (!agent || machine.get_dev_id().empty())
+                return;
+            const std::string& model = !machine.printer_type.empty() ? machine.printer_type : machine.reported_printer_model;
+            if (!model.empty())
+                agent->set_device_identity(expected_agent_id, machine.get_dev_id(), model);
+        }
+    }
+
     DeviceManager::DeviceManager(NetworkAgent* agent, bool enable_refresher, AppConfig* app_config)
     {
         m_agent      = agent;
@@ -162,6 +180,7 @@ namespace Slic3r
             obj->set_access_code(get_access_code_with_legacy_fallback(config, m.dev_id, obj->printer_agent_id), false);
             obj->set_ca_file(m.ca_file, false);
             if (obj->has_access_right()) {
+                seed_agent_device_identity(m_agent, obj->printer_agent_id, *obj);
                 localMachineList.insert(std::make_pair(m.dev_id, obj));
             } else {
                 config->erase_local_machine(m.dev_id);
@@ -199,6 +218,7 @@ namespace Slic3r
         if (!model_id.empty() && machine.printer_agent_id == agent_id && machine.printer_type == model_name &&
             machine.printer_type != model_id && !machine.has_advertised_printer_model()) {
             machine.printer_type = model_id;
+            seed_agent_device_identity(m_agent, machine.printer_agent_id, machine);
             update_local_machine(machine, get_app_config());
         }
     }
@@ -279,6 +299,12 @@ namespace Slic3r
         if (first_real_agent) {
             load_local_machines_from_config();
         }
+        for (auto& it : localMachineList)
+            if (it.second)
+                seed_agent_device_identity(agent, it.second->printer_agent_id, *it.second);
+        for (auto& it : userMachineList)
+            if (it.second)
+                seed_agent_device_identity(agent, it.second->printer_agent_id, *it.second);
     }
 
     std::string DeviceManager::get_current_printer_agent_id() const
@@ -568,6 +594,7 @@ namespace Slic3r
                 // here since the object was already online in the common case.
                 obj->set_online_state(true);
                 obj->set_dev_name(dev_name);
+                seed_agent_device_identity(m_agent, obj->printer_agent_id, *obj);
                 /* if (!obj->dev_ip.empty()) {
                 Slic3r::GUI::wxGetApp().app_config->set_str("ip_address", obj->dev_id, obj->dev_ip);
                 Slic3r::GUI::wxGetApp().app_config->save();
@@ -580,6 +607,7 @@ namespace Slic3r
                 obj->printer_type              = reported_printer_type;
                 obj->printer_model_advertised  = !reported_printer_type.empty();
                 obj->reported_printer_model    = printer_type_str;
+                seed_agent_device_identity(m_agent, obj->printer_agent_id, *obj);
                 if (clear_printer_model)
                     BOOST_LOG_TRIVIAL(warning) << "Printer identity: unrecognized advertised model, leaving printer_type unknown: "
                                                << printer_type_str;
@@ -675,6 +703,7 @@ namespace Slic3r
             obj->printer_model_advertised = false;
             obj->reported_printer_model.clear();
         }
+        seed_agent_device_identity(m_agent, obj->printer_agent_id, *obj);
         obj->dev_connection_type = connection_type == "farm" ? "lan":connection_type;
         obj->bind_state          = connection_type == "farm" ? "free":bind_state;
         obj->bind_sec_link = "secure";
@@ -897,6 +926,9 @@ namespace Slic3r
             it->second->printer_agent_id = get_current_printer_agent_id();
             m_unconfirmed_owner          = dev_id;
         }
+
+        if (m_agent && it != my_machine_list.end() && it->second)
+            seed_agent_device_identity(m_agent, printer_owner_agent_id(*it->second), *it->second);
 
         // connect curr
         if (it != my_machine_list.end())
@@ -1382,6 +1414,7 @@ namespace Slic3r
                         obj->printer_model_advertised = false;
                         obj->reported_printer_model.clear();
                     }
+                    seed_agent_device_identity(m_agent, obj->printer_agent_id, *obj);
                     if (!elem["task_status"].is_null())
                         obj->iot_print_status = elem["task_status"].get<std::string>();
                     if (elem.contains("dev_product_name") && !elem["dev_product_name"].is_null())

@@ -432,12 +432,15 @@ not a JSON object goes on to the device layer, which repairs bad UTF-8 before it
 Messages are handed to the device layer on the UI thread. LAN messages from a session that has since been
 replaced are dropped.
 
-`MachineObject::parse_report` hands an OPCP Printer's messages to `parse_opcp_json` and every other
-printer's to `parse_json`. The OPCP parser reads only what OPCP defines, into the same device state, so the
-Device tab shows both alike; its units, tools and spool holders go to OPCP parsers of their own
+`MachineObject::parse_opcp_json` is the single report entry for every printer; it fixes the input
+contract once from the connection's identity and dispatches the shared OPCP path or the compatible
+legacy path. The OPCP path reads canonical OPCP fields plus additive legacy alternatives
+(`bambu_additive` names and packed `home_flag`/`cfg`/`fun`/`fun2`/`flag3` and `device` temperature
+blocks) into the same device state, with canonical OPCP fields taking precedence, so the Device tab
+shows both alike; its units, tools and spool holders go to OPCP parsers of their own
 (`DevFilaSystemParser::ParseOpcp`, `ExtderSystemParser::ParseOpcp`, `DevNozzleSystemParser::ParseOpcp`).
-Bambu's parsers are not changed for OPCP: keeping them as upstream wrote them is what lets a Bambu printer
-read exactly as before.
+The compatible stream keeps Bambu's packed readers for its own fields, so a Bambu printer reads
+exactly as before.
 
 ### The merged status document
 
@@ -456,8 +459,11 @@ whole and a key the new group leaves out, such as `ams.cfs` after a feeder is re
 ([The slot group](../OPCP/opcp/06-filament.md#the-slot-group)). Bambu printers keep the key-by-key merge.
 
 Fields are read with typed reads: a field of the wrong JSON type ends the parse of its block, and an
-error in the box list also skips the external slots parsed after it. `t_utc` is not read, so messages
-are timed on arrival ([Timestamps](../OPCP/opcp/03-message-envelope.md#timestamps)). A Printer's `net.info` addresses
+error in the box list also skips the external slots parsed after it. `t_utc` is envelope metadata,
+not printer state: it is read from the incoming frame only (never from restored status) to update
+timing and delay bookkeeping and is stripped before the status document is merged, so a report
+without it is timed on arrival
+([Timestamps](../OPCP/opcp/03-message-envelope.md#timestamps)). A Printer's `net.info` addresses
 replace the stored device address in turn.
 
 ### Homing and print-option state
@@ -606,10 +612,12 @@ manifest and `push_status` ends up with the `push_status` value, as a gate that 
 ([Summary](../OPCP/opcp/05-commands.md#summary)). In status an absent or `null` flag keeps the value the
 device has. The fan flags are the manifest's alone.
 
-OPCP defines no `home_flag`, so for an OPCP Printer the manifest's flags stand. A printer that sent one
-would add a further source, read after the `support_*` fields on every report: its bits set the
-prompt-sound, tangle, blob and air-printing detection, the motor-noise, flow-ratio and pressure-advance
-calibration and the user-preset flags, whatever the manifest says.
+Legacy bitfield alternatives (`home_flag`, `cfg`, `fun`, `fun2`, `flag3`, `aux`, `stat` and the packed
+`device` temperature blocks) are read as additive status alternatives for a native OPCP Printer too.
+Canonical named OPCP fields in the same report take precedence over them, while compatible legacy streams
+keep their ordered overrides. Manifest-only gates stay the manifest's once a usable manifest has been
+accepted; before one arrives raw alternatives can seed them, preserving the legacy series N/O/P
+calibration and AMS firmware exceptions and hold timers.
 
 | Flags | Read from | What they change in OrcaSlicer |
 | --- | --- | --- |
@@ -650,10 +658,10 @@ when the manifest's flag for each, above, is `true`, and the part-cooling fan un
 `part_fan` in the manifest's `topology` is `false`, each tool's entry matched by its `id`; an id past the
 listed tools or past T14 is ignored.
 
-OPCP has no airflow modes, so the fan panel shows no mode buttons for an OPCP Printer, and a
-`capabilities.airduct` or `device.airduct` it sends is not read. After a print, while the Printer
-reports stage `66`, the stage text reads "Purifying the chamber air" and, when the manifest reports
-`support_air_purification` `1` or more, offers to stop the purification.
+The manifest's `capabilities.airduct` is not read for an OPCP Printer, while a status `device.airduct`
+additive block keeps its airflow modes and legacy fun bit 46 keeps cooling-filter support. After a
+print, while the Printer reports stage `66`, the stage text reads "Purifying the chamber air" and,
+when the manifest reports `support_air_purification` `1` or more, offers to stop the purification.
 
 ## Filament
 
@@ -671,12 +679,13 @@ below.
 A slot edit sends `print.ams_filament_setting` with `setting_id` (the chosen preset's, or empty when it has
 none), and with `tray_id` 254 for an external slot. The page shows the new colour at once and ignores the edited box slot in the next three
 status frames, so a report sent before the Printer applied the edit does not put the old record back; the
-reply is read only for a refusal. An external slot is taken from the next frame. While a job runs a slot
-can be edited once the manifest reports `support_filament_slots`. The dialog takes a filament's per-nozzle
-values, its temperature range among them, from the installed printer preset of the Printer's model, or of
-the selected printer profile's model when the Printer's model id names no installed model. A slot whose
-`tag_uid` holds any non-zero digit is read-only and its edit sends nothing
-([Slot editing](../OPCP/opcp/06-filament.md#slot-editing)).
+edit's reply updates the addressed slot's metadata, colour and temperature range and re-arms its hold,
+while a refusal leaves the old record and is told like any other. An external slot is also taken from the
+next frame. While a job runs a slot can be edited once the manifest reports `support_filament_slots`.
+The dialog takes a filament's per-nozzle values, its temperature range among them, from the installed
+printer preset of the Printer's model, or of the selected printer profile's model when the Printer's
+model id names no installed model. A slot whose `tag_uid` holds any non-zero digit is read-only and its
+edit sends nothing ([Slot editing](../OPCP/opcp/06-filament.md#slot-editing)).
 
 Loading sends `print.ams_change_filament` with the slot's pair, the tool in `extruder_id`, and the
 temperature hints `curr_temp` and `tar_temp`: for a spool holder both the middle of its own nozzle range,

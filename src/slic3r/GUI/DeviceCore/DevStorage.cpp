@@ -1,4 +1,5 @@
 #include "DevStorage.h"
+#include <cstdint>
 #include <nlohmann/json.hpp>
 #include <string>
 
@@ -18,7 +19,7 @@ DevStorage::SdcardState Slic3r::DevStorage::set_sdcard_state(int state)
     return m_sdcard_state;
 }
 
- void DevStorage::ParseV1_0(const json &print_json, DevStorage *system)
+ void DevStorage::ParseOpcp(const json &print_json, DevStorage *system)
 {
      if (system)
      {
@@ -32,32 +33,25 @@ DevStorage::SdcardState Slic3r::DevStorage::set_sdcard_state(int state)
                 system->m_sdcard_state = DevStorage::SdcardState::NO_SDCARD;
             }
 
-            // parse timelapse storage space from cam push data
+            // Timelapse storage room from canonical device.cam.
             if (print_json.contains("device") && print_json["device"].is_object()) {
                 const auto& device_json = print_json["device"];
                 if (device_json.contains("cam") && device_json["cam"].is_object()) {
                     const auto& cam_data = device_json["cam"];
-                    if (cam_data.contains("tl_internal_free_kb"))
-                        system->tl_internal_free_kb  = cam_data["tl_internal_free_kb"].get<int>();
-                    if (cam_data.contains("tl_internal_total_kb"))
-                        system->tl_internal_total_kb = cam_data["tl_internal_total_kb"].get<int>();
-                    if (cam_data.contains("tl_external_free_kb"))
-                        system->tl_external_free_kb  = cam_data["tl_external_free_kb"].get<int>();
-                    if (cam_data.contains("tl_external_total_kb"))
-                        system->tl_external_total_kb = cam_data["tl_external_total_kb"].get<int>();
+                    if (const auto it = cam_data.find("tl_free_kb"); it != cam_data.end() && it->is_number_integer())
+                        system->tl_free_kb = it->get<std::int64_t>();
+                    if (const auto it = cam_data.find("tl_total_kb"); it != cam_data.end() && it->is_number_integer())
+                        system->tl_total_kb = it->get<std::int64_t>();
                 }
             }
         } catch (...) {}
      }
 }
 
-bool DevStorage::is_timelapse_storage_low(const std::string& storage) const
+bool DevStorage::is_timelapse_storage_low(const std::string& /*storage*/) const
 {
-    const int THRESHOLD_KB = 20480; // Orca: 20MB (20480 KB; corrected mislabeled comment)
-    if (storage == "internal")
-        return tl_internal_free_kb >= 0 && tl_internal_free_kb < THRESHOLD_KB;
-    else
-        return tl_external_free_kb >= 0 && tl_external_free_kb < THRESHOLD_KB;
+    constexpr std::int64_t THRESHOLD_KB = 20480; // Orca: 20MB (20480 KB; corrected mislabeled comment)
+    return tl_free_kb >= 0 && tl_free_kb < THRESHOLD_KB;
 }
 
 } // namespace Slic3r

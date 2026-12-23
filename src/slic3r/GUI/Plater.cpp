@@ -3217,11 +3217,20 @@ bool Sidebar::priv::sync_extruder_list(bool &only_external_material, bool is_man
                 // pre-switch counts.
                 if (switch_ready) {
                     auto switcher_pos = ams.second->GetSwitcherPos();
-                    if (!switcher_pos)
-                        continue;
-                    int switcher_id = obj->is_main_extruder_on_left() ? (1 - static_cast<int>(switcher_pos.value()))
-                                                                      : static_cast<int>(switcher_pos.value());
-                    if (extruder_id != switcher_id)
+                    int  attributed_extruder = -1;
+                    if (switcher_pos) {
+                        attributed_extruder = obj->is_main_extruder_on_left() ? (1 - static_cast<int>(switcher_pos.value()))
+                                                                              : static_cast<int>(switcher_pos.value());
+                    } else {
+                        // Canonical switch status does not map route ports back to AMS units. Attribute a
+                        // switched unit to the tool it is routed to now (or its first bound tool) so no
+                        // unit is dropped from the per-extruder counts.
+                        const auto& bindings = ams.second->GetBindedExtruderSet();
+                        attributed_extruder = ams.second->GetExtruderId();
+                        if (!bindings.empty() && bindings.count(attributed_extruder) == 0)
+                            attributed_extruder = *bindings.begin();
+                    }
+                    if (extruder_id != attributed_extruder)
                         continue;
                 }
                 const bool is_n3s = ams.second->GetAmsType() == DevAms::N3S;
@@ -3570,12 +3579,17 @@ std::vector<ExtruderSyncState> Sidebar::priv::compare_sync(const MachineObject *
         // yields the same attribution as before.
         if (fila_switch_flag) {
             auto switcher_pos = item.second->GetSwitcherPos();
-            if (!switcher_pos) {
-                ams_topology_usable = false;
-                continue;
+            if (switcher_pos) {
+                extruder_id = obj->is_main_extruder_on_left() ? (1 - static_cast<int>(switcher_pos.value()))
+                                                              : static_cast<int>(switcher_pos.value());
+            } else {
+                // Canonical switched units have topology bindings and tool_now but no vendor inlet
+                // mapping: keep the unit attributed to its routed/first bound tool instead of skipping it.
+                const auto& bindings = item.second->GetBindedExtruderSet();
+                extruder_id = item.second->GetExtruderId();
+                if (!bindings.empty() && bindings.count(extruder_id) == 0)
+                    extruder_id = *bindings.begin();
             }
-            extruder_id = obj->is_main_extruder_on_left() ? (1 - static_cast<int>(switcher_pos.value()))
-                                                          : static_cast<int>(switcher_pos.value());
         } else {
             const auto &uniq_extruder_id = item.second->GetUniqueBindedExtruderId();
             if (!uniq_extruder_id) {

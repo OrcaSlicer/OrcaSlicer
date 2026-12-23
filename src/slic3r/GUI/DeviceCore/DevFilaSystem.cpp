@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cassert>
+#include <cctype>
 #include <exception>
 #include <boost/log/trivial.hpp>
 #include <map>
@@ -35,7 +36,6 @@
 #include "DevUtilBackend.h"
 #include "DevSelectedPreset.h"
 #include "slic3r/GUI/DeviceCore/DevFilaAmsSetting.h"
-#include "slic3r/GUI/DeviceCore/DevFilaSwitch.h"
 
 using namespace nlohmann;
 
@@ -379,7 +379,7 @@ DevAmsType DevAms::GetDryPresetType() const { return m_opcp_dry_range ? N3F : Ge
 
 bool DevAms::CanStopDrying(const MachineObject* obj) const
 {
-    if (!m_dry_status)
+    if (!m_dry_status || !IsSupportRemoteDry(obj))
         return false;
     if (obj && obj->is_opcp())
         return *m_dry_status == DryStatus::Checking || *m_dry_status == DryStatus::Drying || *m_dry_status == DryStatus::Error;
@@ -633,6 +633,12 @@ void DevFilaSystemParser::ParseTopology(const json& topology, DevFilaSystem* sys
         }
     }
     system->SetTopologyUnits(std::move(units));
+
+    for (auto& entry : system->amsList) {
+        DevAms* curr_ams = entry.second;
+        if (curr_ams && (curr_ams->m_opcp_dry_range.has_value() || curr_ams->m_dry_status.has_value()))
+            curr_ams->m_zones.clear();
+    }
 }
 
 int DevFilaSystem::GetTrayIdByAmsSlotId(int ams_id, int slot_id)
@@ -675,609 +681,47 @@ bool DevFilaSystem::IsBBL_Filament(std::string tag_uid)
     return false;
 }
 
-void DevFilaSystemParser::ParseV1_0(const json& jj, MachineObject* obj, DevFilaSystem* system, bool key_field_only)
+// Canonical topology names a unit by its model; map the fixed Bambu model families back to the
+// unit types the existing slot addressing and UI use. A2L/N9's AMS-Lite id 16 keeps its mixed
+// tray-index layout; explicit model names win over the numeric fallback.
+static DevAms::AmsType s_ams_type_from_opcp_unit(const DevTopologyUnit* unit, int ams_id, bool bbl_vendor)
 {
-    if (jj.contains("ams"))
-    {
-        if (jj["ams"].contains("ams"))
-        {
-            if (jj["ams"].contains("ams_exist_bits"))
-            {
-                DevJsonValParser::ParseLongLongVal(jj["ams"]["ams_exist_bits"], obj->ams_exist_bits, 16);
-            }
-
-            if (jj["ams"].contains("tray_exist_bits"))
-            {
-                DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_exist_bits"], obj->tray_exist_bits, 16);
-            }
-
-            if (jj["ams"].contains("cali_stat")) { system->m_ams_cali_stat = jj["ams"]["cali_stat"].get<int>(); }
-
-            if (!key_field_only)
-            {
-                // Newer firmware sends the exact filament-change step sequence in ams.cfs, so the
-                // client no longer hardcodes the steps per model. Absent on current firmware, which
-                // keeps the list empty and the legacy hardcoded/ams_status_sub step path in effect.
-                if (jj["ams"].contains("cfs")) {
-                    system->m_filament_change_steps = DevJsonValParser::GetVal<std::vector<DevFilamentStep>>(jj["ams"], "cfs");
-                } else {
-                    system->m_filament_change_steps.clear();
-                }
-
-                if (jj["ams"].contains("tray_read_done_bits"))
-                {
-                    DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_read_done_bits"], obj->tray_read_done_bits, 16);
-                }
-                if (jj["ams"].contains("tray_reading_bits"))
-                {
-                    DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_reading_bits"], obj->tray_reading_bits, 16);
-                }
-                if (jj["ams"].contains("tray_is_bbl_bits"))
-                {
-                    DevJsonValParser::ParseLongLongVal(jj["ams"]["tray_is_bbl_bits"], obj->tray_is_bbl_bits, 16);
-                }
-                if (jj["ams"].contains("version"))
-                {
-                    if (jj["ams"]["version"].is_number())
-                    {
-                        obj->ams_version = jj["ams"]["version"].get<int>();
-                    }
-                }
-
-#if 0
-                if (jj["ams"].contains("ams_rfid_status")) { }
-#endif
-
-                if (time(nullptr) - obj->ams_user_setting_start > HOLD_TIME_3SEC)
-                {
-                    if (jj["ams"].contains("insert_flag"))
-                    {
-                        system->m_ams_system_setting.SetDetectOnInsertEnabled(jj["ams"]["insert_flag"].get<bool>());
-                    }
-                    if (jj["ams"].contains("power_on_flag"))
-                    {
-                        system->m_ams_system_setting.SetDetectOnPowerupEnabled(jj["ams"]["power_on_flag"].get<bool>());
-                    }
-                    if (jj["ams"].contains("calibrate_remain_flag"))
-                    {
-                        system->m_ams_system_setting.SetDetectRemainEnabled(jj["ams"]["calibrate_remain_flag"].get<bool>());
-                    }
-                }
-
-                json j_ams = jj["ams"]["ams"];
-                std::set<std::string> ams_id_set;
-
-                for (auto it = system->amsList.begin(); it != system->amsList.end(); it++)
-                {
-                    ams_id_set.insert(it->first);
-                }
-
-                // Bambu trays index their exist bit as ams_id*4+tray_id; a generic (non-Bambu) unit
-                // reports its own lane count, so its trays carry a cumulative lane index instead.
-                // Same index DevFilaSystem::GetTrayIndexMap() builds and the agent sets bits with.
-                const bool is_bbl_vendor = is_bbl_agent_printer(obj);
-                int generic_tray_base = 0;
-
-                for (auto it = j_ams.begin(); it != j_ams.end(); it++)
-                {
-                    if (!it->contains("id")) continue;
-                    std::string ams_id = (*it)["id"].get<std::string>();
-
-                    int extuder_id = MAIN_EXTRUDER_ID; // Default nozzle id
-                    int type_id = 1;   // 0:dummy 1:ams 2:ams-lite 3:n3f 4:n3s
-
-                    /*ams info*/
-                    std::set<int> binded_extruder_set;
-                    std::optional<DevFilaSwitch::SwitchPos> binded_switcher_pos;
-                    bool rack_connected = false; // a rack AMS reporting extruder 0xE without a filament switch: the rack's own AMS
-                    if (it->contains("info")) {
-                        const std::string& info = (*it)["info"].get<std::string>();
-                        type_id = DevUtil::get_flag_bits(info, 0, 4);
-                        extuder_id = DevUtil::get_flag_bits(info, 8, 4);
-                        if (extuder_id == 0xE && obj->GetFilaSwitch()->IsInstalled()) {
-                            int bind_switch_in = DevUtil::get_flag_bits(info, 24, 4);
-                            if (bind_switch_in == 0 || bind_switch_in == 1) {
-                                binded_extruder_set = { MAIN_EXTRUDER_ID, DEPUTY_EXTRUDER_ID };
-                            }
-
-                            if (bind_switch_in == 0) {
-                                binded_switcher_pos = DevFilaSwitch::SwitchPos::POS_IN_B;
-                            } else if (bind_switch_in == 1) {
-                                binded_switcher_pos = DevFilaSwitch::SwitchPos::POS_IN_A;
-                            }
-
-                            // Orca: the switch feeds every AMS to both extruders; pin a deterministic
-                            // single-extruder id so legacy GetExtruderId() consumers keep a valid value
-                            // while switch-aware code reads the binding set instead.
-                            extuder_id = MAIN_EXTRUDER_ID;
-                        } else if (extuder_id == 0xE && (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)) {
-                            // Rack AMS (H3C AMS-3H / AMS-3P) reports extruder 0xE; Bambu Studio binds it to the
-                            // main extruder, so it is kept instead of being dropped as uninitialized below.
-                            binded_extruder_set = { MAIN_EXTRUDER_ID };
-                            extuder_id = MAIN_EXTRUDER_ID;
-                            rack_connected = true;
-                        } else if (extuder_id == 0xE && obj->GetNozzleSystem() && obj->GetNozzleSystem()->GetNozzleRack() &&
-                                   obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack()) {
-                            // Any other unit reporting extruder 0xE on a printer with a direct-connected rack (an
-                            // AMS 2 Pro or AMS HT) is bound to the main extruder too, as in Bambu Studio. It isn't
-                            // the rack's own AMS: Studio feeds hotends from it through each hotend's bind_ams list
-                            // (DevAmsTray::get_nozzle_addr_id()), not by slot index, so it isn't rack-connected.
-                            binded_extruder_set = { MAIN_EXTRUDER_ID };
-                            extuder_id = MAIN_EXTRUDER_ID;
-                        } else if (extuder_id != 0xE) {
-                            binded_extruder_set = { extuder_id };
-                        }
-                    } else {
-                        if (!obj->is_enable_ams_np && obj->get_printer_ams_type() == "f1") {
-                            type_id = DevAms::AMS_LITE;
-                        }
-                        binded_extruder_set = { MAIN_EXTRUDER_ID };
-                    }
-
-                    /*AMS without initialization*/
-                    // Orca: an AMS reporting extruder 0xE without a Filament Track Switch installed has
-                    // no usable extruder binding; drop it, preserving the existing display for
-                    // half-initialized printers. With the switch installed the 0xE case is remapped
-                    // above to both extruders and falls through to normal handling.
-                    if (extuder_id == 0xE)
-                    {
-                        ams_id_set.erase(ams_id);
-                        system->amsList.erase(ams_id);
-                        continue;
-                    }
-
-                    ams_id_set.erase(ams_id);
-                    DevAms* curr_ams = nullptr;
-                    auto ams_it = system->amsList.find(ams_id);
-                    if (ams_it == system->amsList.end())
-                    {
-                        DevAms* new_ams = new DevAms(ams_id, extuder_id, type_id);
-                        system->amsList.insert(std::make_pair(ams_id, new_ams));
-                        // new ams added event
-                        curr_ams = new_ams;
-                    }
-                    else
-                    {
-                        if (extuder_id != ams_it->second->GetExtruderId())
-                        {
-                            ams_it->second->m_ext_id = extuder_id;
-                        }
-
-                        curr_ams = ams_it->second;
-                    }
-                    if (!curr_ams) continue;
-
-                    /*set ams type flag*/
-                    curr_ams->SetAmsType(type_id);
-
-                    DevJsonValParser::ParseVal(*it, "display_name", curr_ams->m_display_name, std::string());
-
-                    // Refresh the switch-aware extruder binding on every push (both create and
-                    // update paths) so it can't go stale after an AMS is re-homed to another
-                    // extruder. Without the switch the set holds the single bound extruder and
-                    // the track position stays empty.
-                    curr_ams->m_binded_extruder_set = binded_extruder_set;
-                    curr_ams->m_binded_switcher_pos = binded_switcher_pos;
-                    curr_ams->m_rack_connected = rack_connected;
-
-
-                    /*set ams exist flag*/
-                    try
-                    {
-                        if (!ams_id.empty())
-                        {
-                            int ams_id_int = atoi(ams_id.c_str());
-
-                            if (type_id < 4)
-                            {
-                                curr_ams->m_exist = (obj->ams_exist_bits & (1LL << ams_id_int)) != 0 ? true : false;
-                            }
-                            else if (type_id == DevAms::AMS_LITE_MIXED)
-                            {
-                                // Mixed AMS-Lite (A2L / N9) exist flag lives at bit 12.
-                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, 12);
-                            }
-                            else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
-                            {
-                                // Rack AMS: AMS-3H exist flag at bit 13, AMS-3P at bit 14 (Bambu Studio DevAms::IsExist).
-                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, type_id == DevAms::ZMULTI_A ? 13 : 14);
-                            }
-                            else
-                            {
-                                curr_ams->m_exist = DevUtil::get_flag_bits(obj->ams_exist_bits, 4 + (ams_id_int - 128));
-                            }
-                        }
-                    }
-                    catch (...)
-                    {
-                        ;
-                    }
-
-
-                    if (it->contains("temp"))
-                    {
-                        std::string temp = (*it)["temp"].get<std::string>();
-                        try
-                        {
-                            curr_ams->m_current_temperature = DevUtil::string_to_float(temp);
-                        }
-                        catch (...)
-                        {
-                            curr_ams->m_current_temperature = INVALID_AMS_TEMPERATURE;
-                        }
-                    }
-
-                    if (it->contains("humidity"))
-                    {
-                        try
-                        {
-                            std::string humidity = (*it)["humidity"].get<std::string>();
-                            curr_ams->m_humidity_level = atoi(humidity.c_str());
-                        }
-                        catch (...)
-                        {
-                            ;
-                        }
-                    }
-
-                    if (it->contains("humidity_raw"))
-                    {
-                        try
-                        {
-                            std::string humidity_raw = (*it)["humidity_raw"].get<std::string>();
-                            curr_ams->m_humidity_percent = atoi(humidity_raw.c_str());
-                        }
-                        catch (...)
-                        {
-                            ;
-                        }
-                    }
-
-                    if (it->contains("dry_time") && (*it)["dry_time"].is_number())
-                    {
-                        curr_ams->m_left_dry_time = (*it)["dry_time"].get<int>();
-                    }
-
-                    // Drying status — only parse if printer supports remote drying
-                    if (obj->is_support_remote_dry) {
-                        if (it->contains("info")) {
-                            const std::string& info = (*it)["info"].get<std::string>();
-                            curr_ams->m_dry_status = (DevAms::DryStatus)DevUtil::get_flag_bits(info, 4, 4);
-                            curr_ams->m_dry_fan1_status = (DevAms::DryFanStatus)DevUtil::get_flag_bits(info, 18, 2);
-                            curr_ams->m_dry_fan2_status = (DevAms::DryFanStatus)DevUtil::get_flag_bits(info, 20, 2);
-                            curr_ams->m_dry_sub_status = (DevAms::DrySubStatus)DevUtil::get_flag_bits(info, 22, 2);
-                        }
-
-                        if (it->contains("dry_setting")) {
-                            const auto& j_dry_settings = (*it)["dry_setting"];
-                            DevAms::DrySettings dry_settings;
-                            DevJsonValParser::ParseVal(j_dry_settings, "dry_filament", dry_settings.dry_filament);
-                            DevJsonValParser::ParseVal(j_dry_settings, "dry_temperature", dry_settings.dry_temp);
-                            DevJsonValParser::ParseVal(j_dry_settings, "dry_duration", dry_settings.dry_hour);
-                            curr_ams->m_dry_settings = dry_settings;
-                        }
-
-                        if (it->contains("dry_sf_reason")) {
-                            curr_ams->m_dry_cannot_reasons = DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>((*it), "dry_sf_reason");
-                        }
-                    }
-
-                    // zone_info (Bambu Studio DevFilaSystemParser, DevFilaSystem.cpp 1560-1630)
-                    curr_ams->m_zones.clear();
-                    if (it->contains("zone_info") && (*it)["zone_info"].is_array()) {
-                        for (const auto& j_zone : (*it)["zone_info"]) {
-                            DevAms::DevAmsZone zone;
-                            DevJsonValParser::ParseVal(j_zone, "zone_id", zone.zone_id);
-                            if (j_zone.contains("zone_slots") && j_zone["zone_slots"].is_array()) {
-                                for (const auto& j_slot : j_zone["zone_slots"]) {
-                                    try {
-                                        if (j_slot.is_number_integer()) zone.zone_slots.insert(j_slot.get<int>());
-                                        else if (j_slot.is_string()) zone.zone_slots.insert(std::stoi(j_slot.get<std::string>()));
-                                    } catch (...) {}
-                                }
-                            }
-                            try {
-                                if (j_zone.contains("temp") && j_zone["temp"].is_string()) zone.current_temperature = DevUtil::string_to_float(j_zone["temp"].get<std::string>());
-                            } catch (...) { zone.current_temperature = INVALID_AMS_TEMPERATURE; }
-                            if (j_zone.contains("humidity") && j_zone["humidity"].is_string()) zone.humidity_level = atoi(j_zone["humidity"].get<std::string>().c_str());
-                            if (j_zone.contains("humidity_raw") && j_zone["humidity_raw"].is_string()) zone.humidity_percent = atoi(j_zone["humidity_raw"].get<std::string>().c_str());
-                            DevJsonValParser::ParseVal(j_zone, "dry_time", zone.left_dry_time);
-                            if (j_zone.contains("info") && j_zone["info"].is_string()) {
-                                zone.info = j_zone["info"].get<std::string>();
-                                zone.dry_status      = (DevAms::DryStatus) DevUtil::get_flag_bits(zone.info, 4, 4);
-                                zone.dry_fan1_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 18, 2);
-                                zone.dry_fan2_status = (DevAms::DryFanStatus) DevUtil::get_flag_bits(zone.info, 20, 2);
-                                zone.dry_sub_status  = (DevAms::DrySubStatus) DevUtil::get_flag_bits(zone.info, 22, 2);
-                            }
-                            if (j_zone.contains("dry_setting")) {
-                                const auto& j_ds = j_zone["dry_setting"];
-                                DevAms::DrySettings ds;
-                                DevJsonValParser::ParseVal(j_ds, "dry_filament", ds.dry_filament);
-                                DevJsonValParser::ParseVal(j_ds, "dry_temperature", ds.dry_temp);
-                                DevJsonValParser::ParseVal(j_ds, "dry_duration", ds.dry_hour);
-                                zone.dry_settings = ds;
-                            }
-                            if (j_zone.contains("dry_sf_reason")) {
-                                zone.dry_cannot_reasons = DevJsonValParser::GetVal<std::vector<DevAms::CannotDryReason>>(j_zone, "dry_sf_reason");
-                            }
-                            curr_ams->m_zones[zone.zone_id] = zone;
-                        }
-                    }
-
-                    if (it->contains("tray"))
-                    {
-                        std::set<std::string> tray_id_set;
-                        for (auto it = curr_ams->GetTrays().cbegin(); it != curr_ams->GetTrays().cend(); it++)
-                        {
-                            tray_id_set.insert(it->first);
-                        }
-                        for (auto tray_it = (*it)["tray"].begin(); tray_it != (*it)["tray"].end(); tray_it++)
-                        {
-                            if (!tray_it->contains("id")) continue;
-                            std::string tray_id = (*tray_it)["id"].get<std::string>();
-                            tray_id_set.erase(tray_id);
-                            // compare tray_list
-                            DevAmsTray* curr_tray = nullptr;
-                            auto tray_iter = curr_ams->GetTrays().find(tray_id);
-                            if (tray_iter == curr_ams->GetTrays().end())
-                            {
-                                DevAmsTray* new_tray = new DevAmsTray(tray_id);
-                                curr_ams->m_trays.insert(std::make_pair(tray_id, new_tray));
-                                curr_tray = new_tray;
-                            }
-                            else
-                            {
-                                curr_tray = tray_iter->second;
-                            }
-                            if (!curr_tray) continue;
-
-                            if (curr_tray->hold_count > 0)
-                            {
-                                curr_tray->hold_count--;
-                                continue;
-                            }
-
-                            curr_tray->id = (*tray_it)["id"].get<std::string>();
-                            if (tray_it->contains("tag_uid"))
-                                curr_tray->tag_uid = (*tray_it)["tag_uid"].get<std::string>();
-                            else
-                                curr_tray->tag_uid = "0";
-                            if (tray_it->contains("tray_info_idx") && tray_it->contains("tray_type"))
-                            {
-                                curr_tray->setting_id = (*tray_it)["tray_info_idx"].get<std::string>();
-                                //std::string type            = (*tray_it)["tray_type"].get<std::string>();
-                                std::string type = MachineObject::setting_id_to_type(curr_tray->setting_id, (*tray_it)["tray_type"].get<std::string>());
-                                // curr_tray->setting_id is our OF id; GFS00/GFS01 are the printer's own support-filament ids.
-                                auto* agent = wxTheApp != nullptr ? GUI::wxGetApp().getAgent() : nullptr;
-                                const std::string printer_filament_id = agent ? agent->from_orca_filament_id(curr_tray->setting_id) : curr_tray->setting_id;
-                                if (printer_filament_id == "GFS00")
-                                {
-                                    curr_tray->m_fila_type = "PLA-S";
-                                }
-                                else if (printer_filament_id == "GFS01")
-                                {
-                                    curr_tray->m_fila_type = "PA-S";
-                                }
-                                else
-                                {
-                                    curr_tray->m_fila_type = type;
-                                }
-                            }
-                            else
-                            {
-                                curr_tray->setting_id = "";
-                                curr_tray->m_fila_type = "";
-                            }
-                            if (tray_it->contains("tray_sub_brands"))
-                                curr_tray->sub_brands = (*tray_it)["tray_sub_brands"].get<std::string>();
-                            else
-                                curr_tray->sub_brands = "";
-                            if (tray_it->contains("tray_weight"))
-                                curr_tray->weight = (*tray_it)["tray_weight"].get<std::string>();
-                            else
-                                curr_tray->weight = "";
-                            if (tray_it->contains("tray_diameter"))
-                                curr_tray->diameter = (*tray_it)["tray_diameter"].get<std::string>();
-                            else
-                                curr_tray->diameter = "";
-                            if (tray_it->contains("tray_temp"))
-                                curr_tray->temp = (*tray_it)["tray_temp"].get<std::string>();
-                            else
-                                curr_tray->temp = "";
-                            if (tray_it->contains("tray_time"))
-                                curr_tray->time = (*tray_it)["tray_time"].get<std::string>();
-                            else
-                                curr_tray->time = "";
-                            if (tray_it->contains("bed_temp_type"))
-                                curr_tray->bed_temp_type = (*tray_it)["bed_temp_type"].get<std::string>();
-                            else
-                                curr_tray->bed_temp_type = "";
-                            if (tray_it->contains("bed_temp"))
-                                curr_tray->bed_temp = (*tray_it)["bed_temp"].get<std::string>();
-                            else
-                                curr_tray->bed_temp = "";
-                            if (tray_it->contains("tray_color"))
-                            {
-                                auto color = (*tray_it)["tray_color"].get<std::string>();
-                                curr_tray->UpdateColorFromStr(color);
-                            }
-                            else
-                            {
-                                curr_tray->color = "";
-                            }
-                            if (tray_it->contains("nozzle_temp_max"))
-                            {
-                                curr_tray->nozzle_temp_max = (*tray_it)["nozzle_temp_max"].get<std::string>();
-                            }
-                            else
-                                curr_tray->nozzle_temp_max = "";
-                            if (tray_it->contains("nozzle_temp_min"))
-                                curr_tray->nozzle_temp_min = (*tray_it)["nozzle_temp_min"].get<std::string>();
-                            else
-                                curr_tray->nozzle_temp_min = "";
-                            if (tray_it->contains("xcam_info"))
-                                curr_tray->xcam_info = (*tray_it)["xcam_info"].get<std::string>();
-                            else
-                                curr_tray->xcam_info = "";
-                            if (tray_it->contains("tray_uuid"))
-                                curr_tray->uuid = (*tray_it)["tray_uuid"].get<std::string>();
-                            else
-                                curr_tray->uuid = "0";
-
-                            if (tray_it->contains("ctype"))
-                                curr_tray->ctype = (*tray_it)["ctype"].get<int>();
-                            else
-                                curr_tray->ctype = 0;
-                            curr_tray->cols.clear();
-                            if (tray_it->contains("cols"))
-                            {
-                                if ((*tray_it)["cols"].is_array())
-                                {
-                                    for (auto it = (*tray_it)["cols"].begin(); it != (*tray_it)["cols"].end(); it++)
-                                    {
-                                        curr_tray->cols.push_back(it.value().get<std::string>());
-                                    }
-                                }
-                            }
-
-                            if (tray_it->contains("remain"))
-                            {
-                                curr_tray->remain = (*tray_it)["remain"].get<int>();
-                            }
-                            else
-                            {
-                                curr_tray->remain = -1;
-                            }
-                            curr_tray->UpdateEmptyState(tray_it->contains("tray_info_idx") && tray_it->contains("tray_type"),
-                                                        obj->printer_agent_id == ORCA_PRINTER_AGENT_ID);
-                            // The tray objects are reused across status updates. Reset this
-                            // state when a previously empty slot receives a filament again.
-                            curr_tray->is_slot_placeholder = tray_it->contains("tray_slot_placeholder");
-                            int ams_id_int = 0;
-                            int tray_id_int = 0;
-                            try
-                            {
-                                if (!ams_id.empty() && !curr_tray->id.empty())
-                                {
-                                    ams_id_int = atoi(ams_id.c_str());
-                                    tray_id_int = atoi(curr_tray->id.c_str());
-
-                                    if (type_id < 4)
-                                    {
-                                        if (is_bbl_vendor)
-                                        {
-                                            curr_tray->is_exists = (obj->tray_exist_bits & (1LL << (ams_id_int * 4 + tray_id_int))) != 0 ? true : false;
-                                        }
-                                        else
-                                        {
-                                            // A generic unit is not four slots wide, so its trays carry a
-                                            // cumulative lane index across units instead of ams_id*4+tray_id.
-                                            const int tray_bit = generic_tray_base + tray_id_int;
-                                            curr_tray->is_exists = tray_bit >= 0 && tray_bit < 32 &&
-                                                                   (obj->tray_exist_bits & (1UL << tray_bit)) != 0;
-                                        }
-                                    }
-                                    else if (type_id == DevAms::AMS_LITE_MIXED)
-                                    {
-                                        // Mixed AMS-Lite (A2L / N9) trays occupy tray-exist bits 24..27.
-                                        curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int);
-                                    }
-                                    else if (type_id == DevAms::ZMULTI_A || type_id == DevAms::ZMULTI_B)
-                                    {
-                                        // Rack AMS: bit 28+slot (AMS-3H) / 37+slot (AMS-3P), Bambu Studio DevAms::GetTrayId.
-                                        curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, curr_ams->GetTrayId(tray_id_int));
-                                    }
-                                    else
-                                    {
-                                        curr_tray->is_exists = DevUtil::get_flag_bits(obj->tray_exist_bits, 16 + (ams_id_int - 128));
-                                    }
-
-                                }
-                            }
-                            catch (...)
-                            {
-                            }
-                            if (tray_it->contains("setting_id"))
-                            {
-                                curr_tray->filament_setting_id = (*tray_it)["setting_id"].get<std::string>();
-                            }
-                            auto curr_time = std::chrono::system_clock::now();
-                            auto diff = std::chrono::duration_cast<std::chrono::milliseconds>(curr_time - obj->extrusion_cali_set_hold_start);
-                            if (diff.count() > HOLD_TIMEOUT || diff.count() < 0
-                                || ams_id_int != (obj->extrusion_cali_set_tray_id / 4)
-                                || tray_id_int != (obj->extrusion_cali_set_tray_id % 4))
-                            {
-                                if (tray_it->contains("k"))
-                                {
-                                    curr_tray->k = (*tray_it)["k"].get<float>();
-                                }
-                                if (tray_it->contains("n"))
-                                {
-                                    curr_tray->n = (*tray_it)["n"].get<float>();
-                                }
-                            }
-
-                            std::string temp = tray_it->dump();
-
-                            if (tray_it->contains("cali_idx"))
-                            {
-                                curr_tray->cali_idx = (*tray_it)["cali_idx"].get<int>();
-                            }
-                        }
-                        // remove not in trayList
-                        for (auto tray_it = tray_id_set.begin(); tray_it != tray_id_set.end(); tray_it++)
-                        {
-                            std::string tray_id = *tray_it;
-                            auto tray = curr_ams->GetTrays().find(tray_id);
-                            if (tray != curr_ams->GetTrays().end())
-                            {
-                                curr_ams->m_trays.erase(tray_id);
-                                BOOST_LOG_TRIVIAL(trace) << "parse_json: remove ams_id=" << ams_id << ", tray_id=" << tray_id;
-                            }
-                        }
-                    }
-                    if (!is_bbl_vendor && it->contains("tray") && (*it)["tray"].is_array()) {
-                        generic_tray_base += static_cast<int>((*it)["tray"].size());
-                    }
-                }
-                // remove not in amsList
-                for (auto it = ams_id_set.begin(); it != ams_id_set.end(); it++)
-                {
-                    std::string ams_id = *it;
-                    auto ams = system->amsList.find(ams_id);
-                    if (ams != system->amsList.end())
-                    {
-                        BOOST_LOG_TRIVIAL(trace) << "parse_json: remove ams_id=" << ams_id;
-                        system->amsList.erase(ams_id);
-                    }
-                }
-            }
-        }
+    std::string model = unit ? unit->model : std::string();
+    std::transform(model.begin(), model.end(), model.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto has = [&model](const char* text) { return model.find(text) != std::string::npos; };
+    if (has("ams 2 pro") || has("ams 2pro") || has("ams2 pro") || has("ams2pro") || has("n3f"))
+        return DevAms::N3F;
+    if (has("ams ht") || has("ams-ht") || has("amsht") || has("n3s"))
+        return DevAms::N3S;
+    if (has("ams-3h") || has("ams 3h") || has("zmulti_a"))
+        return DevAms::ZMULTI_A;
+    if (has("ams-3p") || has("ams 3p") || has("zmulti_b"))
+        return DevAms::ZMULTI_B;
+    if (has("ams lite") || has("ams-lite") || has("amslite") || has("ams_f1")) {
+        // Bambu A2L/N9 reports its mixed AMS-Lite under ams_id 16 (0x10); its trays occupy the
+        // mixed Lite indices 24..27 instead of id*4.
+        return ams_id == 16 ? DevAms::AMS_LITE_MIXED : DevAms::AMS_LITE;
     }
-
-    // Give every live device extruder an external virtual tray slot (non-Bambu) so a plugin agent
-    // that reaches the model only through this parser also gets the shared external-slot topology.
-    if (obj)
-        obj->ensure_external_virtual_tray_slots();
-
-    // Diagnostic: summarize the AMS state this production parse produced, so the agent boundary
-    // (submit_ams_payload) box/tray counts can be correlated with what actually landed in the model.
-    if (obj && system) {
-        size_t parsed_trays = 0;
-        for (const auto& kv : system->amsList)
-            parsed_trays += kv.second->GetTrays().size();
-        BOOST_LOG_TRIVIAL(info) << "DevFilaSystemParser::ParseV1_0: parsed units " << system->amsList.size()
-                                << " trays " << parsed_trays;
+    if (model.empty() && bbl_vendor) {
+        // Fallback only when a translated BBL manifest lacks the model: keep Bambu's numeric
+        // AMS-HT and mixed-Lite families addressable until a topology describes them.
+        if (ams_id == 16)
+            return DevAms::AMS_LITE_MIXED;
+        if (ams_id >= 128 && ams_id < 153)
+            return DevAms::N3S;
     }
+    return DevAms::AMS;
 }
 
 // An OPCP printer lists the units and trays present now in ams and describes each unit in its
 // manifest's topology, linked by ams_id; it sends no masks and no packed unit info (OPCP 06, Units).
 // A unit the topology lists and ams does not is absent now.
-void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaSystem* system, bool key_field_only)
+void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaSystem* system, bool key_field_only,
+                                    bool consume_tray_holds)
 {
     auto remove_unit = [system](const std::string& ams_id) {
-        BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: remove ams_id=" << ams_id;
+        BOOST_LOG_TRIVIAL(trace) << "parse_json: remove ams_id=" << ams_id;
         system->amsList.erase(ams_id);
     };
 
@@ -1294,6 +738,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 ams_ids.push_back(entry.first);
             for (const std::string& ams_id : ams_ids)
                 remove_unit(ams_id);
+            system->m_backup_groups.clear();
         }
     } else {
         const json& ams_json = *ams_group_it;
@@ -1301,6 +746,43 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
             system->m_ams_cali_stat = ams_json["cali_stat"].get<int>();
 
         if (!key_field_only) {
+            // backup_groups belongs to the whole slot group: a report that omits it, or a group it
+            // leaves out, drops that candidate state. Parse before the units so the complete
+            // present-slot list is available when consumers look groups up.
+            system->m_backup_groups.clear();
+            if (const auto backup_it = ams_json.find("backup_groups");
+                backup_it != ams_json.end() && backup_it->is_array()) {
+                for (const json& group : *backup_it) {
+                    if (!group.is_object())
+                        continue;
+                    const int tool = group.contains("tool_id") ? OPCP::tool_index(group["tool_id"]) : -1;
+                    const auto slots_it = group.find("slots");
+                    if (tool < 0 || slots_it == group.end() || !slots_it->is_array())
+                        continue;
+                    std::vector<DevAmsSlotId> slots;
+                    for (const json& slot : *slots_it) {
+                        if (!slot.is_object())
+                            continue;
+                        const auto ams_it = slot.find("ams_id");
+                        const auto slot_id_it = slot.find("slot_id");
+                        if (ams_it == slot.end() || !ams_it->is_number_integer() ||
+                            slot_id_it == slot.end() || !slot_id_it->is_number_integer())
+                            continue;
+                        const long long ams_id = ams_it->get<long long>();
+                        const long long slot_id = slot_id_it->get<long long>();
+                        if (ams_id < 0 || ams_id > 255 || slot_id < 0 || slot_id > 63)
+                            continue;
+                        if (ams_id >= 241 && slot_id != 0)
+                            continue;
+                        const DevAmsSlotId ref{static_cast<int>(ams_id), static_cast<int>(slot_id)};
+                        if (std::find(slots.begin(), slots.end(), ref) == slots.end())
+                            slots.push_back(ref);
+                    }
+                    if (slots.size() >= 2 && system->m_backup_groups.count(tool) == 0)
+                        system->m_backup_groups.emplace(tool, std::move(slots));
+                }
+            }
+
             // The steps the printer runs for a filament change, in run order, each as its ams_status
             // sub code from 0x02 to 0x08, which the Device tab lists (OPCP 06, The ams object). An
             // entry that is not such a code is left out; the rest of the slot group still reads.
@@ -1337,6 +819,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 // reply, shows without its details and bound to no tool until a manifest describes it;
                 // the agent asks for one (OPCP 06, Topology changes).
                 const DevTopologyUnit* unit = system->GetTopologyUnit(ams_id_int);
+                const DevAms::AmsType ams_type = s_ams_type_from_opcp_unit(unit, ams_id_int, is_bbl_agent_printer(obj));
 
                 // A unit reaches the tools its topology entry names. A switched unit names the tool it
                 // is routed to now.
@@ -1358,11 +841,12 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 DevAms* curr_ams = nullptr;
                 auto    ams_it   = system->amsList.find(ams_id);
                 if (ams_it == system->amsList.end()) {
-                    curr_ams = new DevAms(ams_id, extruder_id, DevAms::AMS);
+                    curr_ams = new DevAms(ams_id, extruder_id, ams_type);
                     system->amsList.insert(std::make_pair(ams_id, curr_ams));
                 } else {
                     curr_ams          = ams_it->second;
                     curr_ams->m_ext_id = extruder_id;
+                    curr_ams->SetAmsType(ams_type);
                 }
 
                 // A topology entry with another serial under this id describes another unit (OPCP 06,
@@ -1374,7 +858,7 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                         tray->hold_count = 0;
                 curr_ams->m_serial = serial;
 
-                curr_ams->SetAmsType(DevAms::AMS);
+                curr_ams->m_rack_connected      = (ams_type == DevAms::ZMULTI_A || ams_type == DevAms::ZMULTI_B);
                 curr_ams->m_display_name        = unit ? (!unit->unit_name.empty() ? unit->unit_name : unit->model) : std::string();
                 curr_ams->m_lane_tools          = unit ? unit->lane_feeds : std::vector<int>{};
                 curr_ams->m_lane_nozzles        = unit ? unit->lane_nozzles : std::vector<int>{};
@@ -1404,9 +888,12 @@ void DevFilaSystemParser::ParseOpcp(const json& jj, MachineObject* obj, DevFilaS
                 curr_ams->m_opcp_dry_range = unit && unit->dryer ?
                                                  std::make_optional(std::make_pair(unit->dry_temp_min, unit->dry_temp_max)) :
                                                  std::nullopt;
+                if (curr_ams->m_opcp_dry_range.has_value() || curr_ams->m_dry_status.has_value())
+                    curr_ams->m_zones.clear();
 
                 if (unit_json.contains("tray"))
-                    ParseOpcpTrays(unit_json["tray"], obj, curr_ams, ams_id, unit ? unit->lane_count : 64);
+                    ParseOpcpTrays(unit_json["tray"], obj, curr_ams, ams_id, unit ? unit->lane_count : 64,
+                                   consume_tray_holds);
             }
 
             for (const std::string& ams_id : ams_id_set)
@@ -1453,7 +940,8 @@ void DevFilaSystemParser::ParseOpcpDrying(const json& unit_json, DevAms* curr_am
 
 // A unit's trays: each slot status lists is present, and its id names one of the unit's
 // `lane_count` lanes (OPCP 06, The ams object).
-void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id, int lane_count)
+void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* obj, DevAms* curr_ams, const std::string& ams_id,
+                                         int lane_count, bool consume_tray_holds)
 {
     std::set<std::string> tray_id_set;
     for (const auto& [id, tray] : curr_ams->GetTrays())
@@ -1477,9 +965,11 @@ void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* 
         } else {
             curr_tray = tray_iter->second;
         }
-        // A slot the user just set keeps its new setting for a few reports.
+        // A slot the user just set keeps its new setting for a few reports. A manifest topology
+        // replay re-reads the stored status without consuming a status hold.
         if (curr_tray->hold_count > 0) {
-            curr_tray->hold_count--;
+            if (consume_tray_holds)
+                curr_tray->hold_count--;
             continue;
         }
 
@@ -1526,10 +1016,14 @@ void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* 
             for (const json& col : tray_json["cols"])
                 curr_tray->cols.push_back(col.get<std::string>());
         curr_tray->remain = tray_json.contains("remain") ? tray_json["remain"].get<int>() : -1;
-        curr_tray->UpdateEmptyState(configured, obj->printer_agent_id == ORCA_PRINTER_AGENT_ID);
+        const bool explicit_placeholder = tray_json.contains("tray_slot_placeholder");
+        const bool classify_empty = obj &&
+            (obj->is_opcp() || obj->printer_agent_id == BBL_PRINTER_AGENT_ID) &&
+            !explicit_placeholder;
+        curr_tray->UpdateEmptyState(configured, classify_empty);
         // The tray objects are reused across reports, so a slot that held a placeholder and now has
         // filament again drops the mark.
-        curr_tray->is_slot_placeholder = tray_json.contains("tray_slot_placeholder");
+        curr_tray->is_slot_placeholder = explicit_placeholder;
         // A tray status lists is present.
         curr_tray->is_exists = true;
         if (tray_json.contains("setting_id"))
@@ -1549,16 +1043,8 @@ void DevFilaSystemParser::ParseOpcpTrays(const json& trays_json, MachineObject* 
 
     for (const std::string& tray_id : tray_id_set) {
         curr_ams->m_trays.erase(tray_id);
-        BOOST_LOG_TRIVIAL(trace) << "parse_opcp_json: remove ams_id=" << ams_id << ", tray_id=" << tray_id;
+        BOOST_LOG_TRIVIAL(trace) << "parse_json: remove ams_id=" << ams_id << ", tray_id=" << tray_id;
     }
-}
-
-static DevAms::AmsType ams_type_from_string(const std::string& s)
-{
-    if (s == "ams_lite" || s == "ams-lite") return DevAms::AMS_LITE;
-    if (s == "n3f")                          return DevAms::N3F;
-    if (s == "n3s")                          return DevAms::N3S;
-    return DevAms::AMS; // default
 }
 
 void grow_virtual_tray_slots(std::vector<DevAmsTray>& slots, std::size_t tray_id)
@@ -1576,172 +1062,6 @@ void grow_virtual_tray_slots(std::vector<DevAmsTray>& slots, std::size_t tray_id
         // overwrite the target entry with reported metadata, which clears this marker.
         slots.back().is_slot_placeholder = true;
     }
-}
-
-void DevFilaSystemParser::ParseAgentFilament(const json& data, MachineObject* obj, DevFilaSystem* system)
-{
-    if (!system || !data.is_object())
-        return;
-
-    // --- AMS units ---
-    if (data.contains("units") && data["units"].is_array())
-    {
-        std::set<std::string> seen_units;
-
-        for (const auto& u : data["units"])
-        {
-            if (!u.is_object() || !u.contains("id"))
-                continue;
-            const std::string ams_id = u.value("id", std::string());
-            if (ams_id.empty())
-                continue;
-            seen_units.insert(ams_id);
-
-            const int             ext_id = u.value("extruder", MAIN_EXTRUDER_ID);
-            const DevAms::AmsType type   = ams_type_from_string(u.value("type", std::string("ams")));
-
-            DevAms* ams = nullptr;
-            auto    it  = system->amsList.find(ams_id);
-            if (it == system->amsList.end())
-            {
-                ams = new DevAms(ams_id, ext_id, type);
-                system->amsList.insert(std::make_pair(ams_id, ams));
-            }
-            else
-            {
-                ams           = it->second;
-                ams->m_ext_id = ext_id;
-                ams->SetAmsType(type);
-            }
-
-            ams->m_exist               = true;
-            ams->m_binded_extruder_set = {ext_id};
-            ams->m_binded_switcher_pos.reset();
-            ams->m_current_temperature = u.value("temperature", (float) INVALID_AMS_TEMPERATURE);
-            ams->m_humidity_percent    = u.value("humidity_percent", -1);
-            ams->m_left_dry_time       = u.value("dry_time_min", 0);
-
-            // --- slots / trays ---
-            std::set<std::string> seen_slots;
-            if (u.contains("slots") && u["slots"].is_array())
-            {
-                for (const auto& s : u["slots"])
-                {
-                    if (!s.is_object())
-                        continue;
-                    const std::string tray_id = std::to_string(s.value("index", -1));
-                    seen_slots.insert(tray_id);
-
-                    DevAmsTray* tray = nullptr;
-                    auto        tit  = ams->m_trays.find(tray_id);
-                    if (tit == ams->m_trays.end())
-                    {
-                        tray = new DevAmsTray(tray_id);
-                        ams->m_trays.insert(std::make_pair(tray_id, tray));
-                    }
-                    else
-                    {
-                        tray = tit->second;
-                    }
-
-                    tray->is_exists       = s.value("loaded", false);
-                    tray->m_fila_type     = s.value("material", std::string());
-                    tray->setting_id      = s.value("preset_id", std::string());
-                    tray->UpdateColorFromStr(s.value("color", std::string()));
-                    tray->nozzle_temp_min = std::to_string(s.value("nozzle_temp_min", 0));
-                    tray->nozzle_temp_max = std::to_string(s.value("nozzle_temp_max", 0));
-                    tray->remain          = s.value("remain_percent", -1);
-                    tray->k               = s.value("k", 0.0f);
-                    if (s.contains("diameter_mm") && s["diameter_mm"].is_number())
-                        tray->diameter = std::to_string(s["diameter_mm"].get<double>());
-                    if (s.contains("weight_g") && s["weight_g"].is_number())
-                        tray->weight = std::to_string(s["weight_g"].get<int>());
-
-                    tray->cols.clear();
-                    if (s.contains("colors") && s["colors"].is_array())
-                    {
-                        for (const auto& c : s["colors"])
-                            if (c.is_string())
-                                tray->cols.push_back(c.get<std::string>());
-                    }
-                    tray->ctype = tray->cols.size() > 1 ? 1 : 0;
-                }
-            }
-
-            // prune trays no longer reported
-            for (auto tit = ams->m_trays.begin(); tit != ams->m_trays.end();)
-            {
-                if (seen_slots.count(tit->first) == 0)
-                {
-                    delete tit->second;
-                    tit = ams->m_trays.erase(tit);
-                }
-                else
-                {
-                    ++tit;
-                }
-            }
-        }
-
-        // prune units no longer reported
-        for (auto it = system->amsList.begin(); it != system->amsList.end();)
-        {
-            if (seen_units.count(it->first) == 0)
-            {
-                delete it->second;
-                it = system->amsList.erase(it);
-            }
-            else
-            {
-                ++it;
-            }
-        }
-    }
-
-    // --- external / direct spools -> obj->vt_slot ---
-    // Keep one virtual slot per extruder. The legacy two-extruder mapping uses
-    // 255 for extruder 0 and 254 for extruder 1; continue that sequence for
-    // additional extruders (253, 252, ...).
-    if (obj && data.contains("external") && data["external"].is_array())
-    {
-        std::map<int, DevAmsTray> external_slots;
-        for (const auto& e : data["external"])
-        {
-            if (!e.is_object())
-                continue;
-            const int  ext   = e.value("extruder", MAIN_EXTRUDER_ID);
-            if (ext < MAIN_EXTRUDER_ID || ext >= VIRTUAL_TRAY_MAIN_ID)
-                continue;
-
-            const int  vt_id = VIRTUAL_TRAY_MAIN_ID - ext;
-            DevAmsTray tray(std::to_string(vt_id));
-            tray.is_exists       = e.value("loaded", false);
-            tray.m_fila_type     = e.value("material", std::string());
-            tray.setting_id      = e.value("preset_id", std::string());
-            tray.UpdateColorFromStr(e.value("color", std::string()));
-            tray.nozzle_temp_min = std::to_string(e.value("nozzle_temp_min", 0));
-            tray.nozzle_temp_max = std::to_string(e.value("nozzle_temp_max", 0));
-            tray.remain          = e.value("remain_percent", -1);
-            external_slots.insert_or_assign(ext, std::move(tray));
-        }
-
-        // Place each reported spool at its own index (VIRTUAL_TRAY_MAIN_ID - extruder_id) instead of
-        // appending in report order: a sparse or out-of-order report must not compact the vector and
-        // shift the slot -> extruder association.
-        obj->vt_slot.clear();
-        for (const auto& entry : external_slots)
-        {
-            // entry.first is the extruder id; its virtual tray id is VIRTUAL_TRAY_MAIN_ID - extruder_id
-            // and the slot lives at vector index extruder_id (the id <-> index mapping grow applies).
-            grow_virtual_tray_slots(obj->vt_slot, static_cast<std::size_t>(VIRTUAL_TRAY_MAIN_ID - entry.first));
-            obj->vt_slot[entry.first] = entry.second;
-        }
-    }
-
-    // Fill any extruder still missing a slot so the model always has one external slot per live
-    // extruder, even when the agent reported no external data at all. Preserves reported metadata.
-    if (obj)
-        obj->ensure_external_virtual_tray_slots();
 }
 
 const DevAms::DevAmsZone* DevAms::FindZoneBySlot(int slot_id) const

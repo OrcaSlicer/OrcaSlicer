@@ -4338,9 +4338,10 @@ void StatusPanel::update_ams(MachineObject *obj)
             obj->command_get_opcp_pa_table();
         } else {
             PACalibExtruderInfo cali_info;
-            cali_info.nozzle_diameter        = obj->GetExtderSystem()->GetNozzleDiameter(0);
-            cali_info.use_extruder_id        = false;
-            cali_info.use_nozzle_volume_type = false;
+            cali_info.nozzle_diameter          = obj->GetExtderSystem()->GetNozzleDiameter(0);
+            cali_info.use_extruder_id          = false;
+            cali_info.use_nozzle_volume_type   = false;
+            cali_info.full_table_unfiltered    = true;
             CalibUtils::emit_get_PA_calib_infos(cali_info);
         }
     }
@@ -4381,7 +4382,7 @@ void StatusPanel::update_ams(MachineObject *obj)
         show_ams_group(true);
         //show_filament_load_group(true);
 
-        if (obj->GetFilaSystem()->GetAmsList().empty() || obj->ams_exist_bits == 0) {
+        if (obj->GetFilaSystem()->GetAmsList().empty()) {
             m_ams_control->show_auto_refill(false);
         } else {
             m_ams_control->show_auto_refill(true);
@@ -4495,19 +4496,23 @@ void StatusPanel::update_ams(MachineObject *obj)
                         }
                     } else if (ams_it->second->IsAmsLiteMixed()) {
                         // Mixed AMS-Lite (A2L / N9) RFID-reading bits occupy positions 24..27.
-                        if ((obj->tray_reading_bits & (1LL << (AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int))) != 0) {
+                        const int bit = AMS_LITE_MIXED_TRAY_INDEX_OFFSET + tray_id_int;
+                        if (bit >= 0 && bit < 64 && (obj->tray_reading_bits & (1LL << bit)) != 0) {
                             m_ams_control->PlayRridLoading(ams_id, tray_id);
                         } else {
                             m_ams_control->StopRridLoading(ams_id, tray_id);
                         }
-                    } else if ((obj->tray_reading_bits & (1LL << (ams_id_int * 4 + tray_id_int))) != 0) {
-                        m_ams_control->PlayRridLoading(ams_id, tray_id);
                     } else {
-                        m_ams_control->StopRridLoading(ams_id, tray_id);
+                        const int bit = ams_id_int * 4 + tray_id_int;
+                        if (bit >= 0 && bit < 64 && (obj->tray_reading_bits & (1LL << bit)) != 0) {
+                            m_ams_control->PlayRridLoading(ams_id, tray_id);
+                        } else {
+                            m_ams_control->StopRridLoading(ams_id, tray_id);
+                        }
                     }
                 } else {
-                    long long check_flag = (1LL << (16 + ams_id_int - 128));
-                    if ((obj->tray_reading_bits & check_flag) != 0) {
+                    const int bit = 16 + ams_id_int - 128;
+                    if (bit >= 0 && bit < 64 && (obj->tray_reading_bits & (1LL << bit)) != 0) {
                         m_ams_control->PlayRridLoading(ams_id, tray_id);
                     } else {
                         m_ams_control->StopRridLoading(ams_id, tray_id);
@@ -4574,8 +4579,8 @@ void StatusPanel::h3c_compute_load_errors(const std::string& ams_id, const std::
                     load_error_info = _L("Current slot has already been loaded.");
                 }
             }
-            // An empty OPCP slot has nothing to load (OPCP 06, Empty, unknown and unconfigured slots).
-            if (const DevAmsTray* holder = obj->get_external_virtual_tray(ams_id); obj->is_opcp() && holder && holder->is_empty)
+            // An explicitly empty canonical slot has nothing to load (OPCP 06, Empty, unknown and unconfigured slots).
+            if (const DevAmsTray* holder = obj->get_external_virtual_tray(ams_id); holder && holder->is_empty)
                 load_error_info = _L("The selected slot is empty.");
         } else {
             for (auto ext : obj->GetExtderSystem()->GetExtruders()) {
@@ -4600,7 +4605,7 @@ void StatusPanel::h3c_compute_load_errors(const std::string& ams_id, const std::
                 {
                     load_error_info = _L("Choose an AMS slot then press \"Load\" or \"Unload\" button to automatically load or unload filament.");
                 }
-                else if (!tray_item->is_exists || (obj->is_opcp() && tray_item->is_empty))
+                else if (!tray_item->is_exists || tray_item->is_empty)
                 {
                     load_error_info = _L("The selected slot is empty.");
                 }
@@ -5216,7 +5221,7 @@ void StatusPanel::on_axis_ctrl_e_up_10(wxCommandEvent &event)
     if (obj) {
         auto ext = obj->GetExtderSystem()->GetCurrentExtder();
         if (ext && ext->GetCurrentTemp() >= TEMP_THRESHOLD_ALLOW_E_CTRL)
-            if (obj->reports_tool_block()) {
+            if (obj->supports_per_tool_commands()) {
                 obj->command_extruder_control(ext->GetExtId(), -10.0f);
             } else {
                 obj->command_axis_control("E", 1.0, -10.0f, 900);
@@ -5232,7 +5237,7 @@ void StatusPanel::on_axis_ctrl_e_down_10(wxCommandEvent &event)
     if (obj) {
         auto ext = obj->GetExtderSystem()->GetCurrentExtder();
         if (ext && ext->GetCurrentTemp() >= TEMP_THRESHOLD_ALLOW_E_CTRL)
-            if (obj->reports_tool_block()) {
+            if (obj->supports_per_tool_commands()) {
                 obj->command_extruder_control(ext->GetExtId(), 10.0f);
             } else {
                 obj->command_axis_control("E", 1.0, 10.0f, 900);
@@ -5513,7 +5518,7 @@ void StatusPanel::on_ams_load_curr()
                 ;
             }
 
-            if (is_bbl_vendor && !obj->reports_tool_block() && !obj->is_enable_ams_np) {
+            if (is_bbl_vendor && !obj->supports_addressed_ams_commands() && !obj->is_enable_ams_np) {
                 // Legacy Bambu protocol loads the external spool through the fixed deputy id.
                 obj->command_ams_change_filament(true, "254", "0", old_temp, new_temp, extruder_id);
             } else if (!curr_ams_id.empty() && !curr_can_id.empty()) {
@@ -5553,16 +5558,12 @@ void StatusPanel::on_ams_load_curr()
 
         int tray_index = atoi(curr_ams_id.c_str()) * 4 + atoi(tray_it->second->id.c_str());
 
-        if (obj->is_enable_np) {
-            try {
-                if (!curr_ams_id.empty() && !curr_can_id.empty()) {
-                    obj->command_ams_change_filament(true, curr_ams_id, curr_can_id, old_temp, new_temp, extruder_id);
-                }
+        try {
+            if (!curr_ams_id.empty() && !curr_can_id.empty()) {
+                obj->command_ams_change_filament(true, curr_ams_id, curr_can_id, old_temp, new_temp, extruder_id);
             }
-            catch (...){}
-        } else {
-            obj->command_ams_change_filament(true, curr_ams_id, curr_can_id, old_temp, new_temp, extruder_id);
         }
+        catch (...) {}
     }
 }
 
@@ -5587,15 +5588,15 @@ void StatusPanel::on_ams_unload(SimpleEvent &event)
         std::string curr_ams_id = m_ams_control->GetCurentAms();
         std::string curr_can_id = m_ams_control->GetCurrentCan(curr_ams_id);
 
-        if (obj->is_enable_np) {
+        if (obj->is_opcp()) {
+            // The selected lane picks the tool to unload: the one holding it, else the one it feeds.
+            obj->command_ams_change_filament(false, curr_ams_id, curr_can_id);
+        } else if (obj->supports_per_tool_commands()) {
             try {
                 for (auto ext : obj->GetExtderSystem()->GetExtruders()) {
                     if (ext.GetSlotNow().ams_id == curr_ams_id && ext.GetSlotNow().slot_id == curr_can_id) { obj->command_ams_change_filament(false, curr_ams_id, "255"); }
                 }
             } catch (...) {}
-        } else if (obj->is_opcp()) {
-            // The selected lane picks the tool to unload: the one holding it, else the one it feeds.
-            obj->command_ams_change_filament(false, curr_ams_id, curr_can_id);
         } else {
             obj->command_ams_change_filament(false, curr_ams_id, "255");
         }
@@ -5848,13 +5849,17 @@ void StatusPanel::on_ams_refresh_rfid(wxCommandEvent &event)
         auto has_filament_at_extruder = false;
         auto use_new_command = false;
 
-        if (obj->is_opcp()) {
-            // Only a unit that reads tags is asked to, whatever its lanes feed: a printer that cannot
-            // read a lane that feeds a tool refuses with its reason, which the Device tab shows (OPCP
-            // 06, print.ams_get_rfid).
+        const bool has_canonical_units = obj->is_opcp() || obj->is_enable_np ||
+                                         !obj->GetFilaSystem()->GetTopologyUnits().empty();
+        if (has_canonical_units) {
+            // A canonical unit reads tags only when its topology says so; never fall back to the
+            // legacy flat-index RFID command when canonical unit data is available.
             if (!obj->opcp_unit_reads_tags(std::atoi(curr_ams_id.c_str())))
                 return;
             use_new_command = true;
+            if (!obj->is_opcp() && it->second->GetExtruderId() < obj->GetExtderSystem()->GetTotalExtderSize()) {
+                has_filament_at_extruder = obj->GetExtderSystem()->HasFilamentInExt(it->second->GetExtruderId());
+            }
         } else if (obj->is_enable_np || obj->is_enable_ams_np) {
             use_new_command = true;
             if (it->second->GetExtruderId() < obj->GetExtderSystem()->GetTotalExtderSize()) {

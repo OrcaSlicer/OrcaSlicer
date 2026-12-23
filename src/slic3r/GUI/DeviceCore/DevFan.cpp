@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include "DevFan.h"
 #include "DevExtruderSystem.h"
+#include <map>
 #include <string>
 #include <vector>
 #include <wx/app.h>
@@ -123,7 +124,7 @@ int Slic3r::DevFan::command_control_air_duct(int mode_id, int submode, const Com
     return m_owner->publish_json(j);
 }
 
-void Slic3r::DevFan::ParseV1_0(const json &print_json)
+void Slic3r::DevFan::ParseOpcpFan(const json &print_json)
 {
     if (print_json.contains("fan_gear")) {
         fan_gear          = print_json["fan_gear"].get<std::uint32_t>();
@@ -157,76 +158,127 @@ void Slic3r::DevFan::ParseV1_0(const json &print_json)
 
 }
 
-void Slic3r::DevFan::ParseV2_0(const json &print_json) {
-
-     if (print_json.contains("support_aux_fan")) {
-        if (print_json["support_aux_fan"].is_boolean())
-            is_support_aux_fan = print_json["support_aux_fan"].get<bool>();
-     }
-
-    if (print_json.contains("support_chamber_fan")) {
-        if (print_json["support_chamber_fan"].is_boolean())
-            is_support_chamber_fan = print_json["support_chamber_fan"].get<bool>();
-    }
-}
-
-
-
-
-void Slic3r::DevFan::ParseV3_0(const json &device)
+void Slic3r::DevFan::ParseOpcpAirflow(const json &print_json)
 {
-    if (device.contains("airduct")) {
-        is_support_airduct = true;
-        m_air_duct_data.curren_mode = -1;
-        m_air_duct_data.modes.clear();
+    if (!print_json.is_object())
+        return;
+    const auto device_it = print_json.find("device");
+    if (device_it == print_json.end() || !device_it->is_object())
+        return;
+    const auto airflow_it = device_it->find("airflow");
+    if (airflow_it == device_it->end() || !airflow_it->is_object())
+        return;
+    const json &airflow = *airflow_it;
+
+    // Reported airflow state only. Control permission is the manifest's support_airflow_control
+    // (and support_cooling_filter), applied by apply_capability_manifest, never telemetry in status.
+    m_air_duct_data.curren_mode = AIR_DUCT_NONE;
+    if (const auto mode_it = airflow.find("mode"); mode_it != airflow.end() && mode_it->is_string()) {
+        const std::string &mode = mode_it->get_ref<const std::string &>();
+        if (mode == "cooling")
+            m_air_duct_data.curren_mode = AIR_DUCT_COOLING_FILT;
+        else if (mode == "heating")
+            m_air_duct_data.curren_mode = AIR_DUCT_HEATING_INTERNAL_FILT;
+        else if (mode == "exhaust")
+            m_air_duct_data.curren_mode = AIR_DUCT_EXHAUST;
+        else if (mode == "full_cooling")
+            m_air_duct_data.curren_mode = AIR_DUCT_FULL_COOLING;
+    }
+    if (const auto filter_it = airflow.find("cooling_filter_enabled");
+        filter_it != airflow.end() && filter_it->is_boolean())
+        m_air_duct_data.m_sub_mode = filter_it->get<bool>() ? 1 : 0;
+
+    const auto mode_from_string = [](const std::string &mode) -> int {
+        if (mode == "cooling")
+            return AIR_DUCT_COOLING_FILT;
+        if (mode == "heating")
+            return AIR_DUCT_HEATING_INTERNAL_FILT;
+        if (mode == "exhaust")
+            return AIR_DUCT_EXHAUST;
+        if (mode == "full_cooling")
+            return AIR_DUCT_FULL_COOLING;
+        return -1;
+    };
+    const auto function_from_string = [](const std::string &function) -> int {
+        if (function == "controller")
+            return AIR_FUN::FAN_MC_BOARD_0_IDX;
+        if (function == "recirculation")
+            return AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX;
+        if (function == "filter")
+            return AIR_FUN::AIR_FUN_FILTER;
+        if (function == "chamber_damper")
+            return AIR_FUN::AIR_FUN_CHAMBER_DAMPER;
+        if (function == "recirculation_damper")
+            return AIR_FUN::AIR_FUN_RECIRCULATION_DAMPER;
+        if (function == "top_damper")
+            return AIR_FUN::AIR_FUN_TOP_DAMPER;
+        if (function == "other")
+            return AIR_FUN::AIR_FUN_OTHER;
+        return -1;
+    };
+
+    std::map<std::string, int> part_ids;
+    if (const auto parts_it = airflow.find("parts"); parts_it != airflow.end() && parts_it->is_array()) {
         m_air_duct_data.parts.clear();
-
-        const json &airduct = device["airduct"];
-        if (airduct.contains("modeCur")) { m_air_duct_data.curren_mode = airduct["modeCur"].get<int>(); }
-        if (airduct.contains("subMode")) { m_air_duct_data.m_sub_mode = airduct["subMode"].get<int>(); }
-        if (airduct.contains("modeList") && airduct["modeList"].is_array()) {
-            auto list = airduct["modeList"].get<std::vector<json>>();
-
-            for (int i = 0; i < list.size(); ++i) {
-                // only show 2 mode for o
-                if (m_owner->is_series_o() && i >= 2) { break; }
-
-                json    mode_json = list[i];
-                AirMode mode;
-                if (mode_json.contains("modeId")) mode.id = mode_json["modeId"].get<int>();
-                if (mode_json.contains("ctrl")) {
-                    for (auto it_mode_ctrl = mode_json["ctrl"].begin(); it_mode_ctrl != mode_json["ctrl"].end(); it_mode_ctrl++) {
-                        mode.ctrl.push_back((*it_mode_ctrl).get<int>() >> 4);
-                    }
-                }
-
-                if (mode_json.contains("off")) {
-                    for (auto it_mode_off = mode_json["off"].begin(); it_mode_off != mode_json["off"].end(); *it_mode_off++) {
-                        mode.off.push_back((*it_mode_off).get<int>() >> 4);
-                    }
-                }
-
-                if (AIR_DUCT(mode.id) == AIR_DUCT::AIR_DUCT_EXHAUST) { continue; }
-                m_air_duct_data.modes[mode.id] = mode;
-            }
-        }
-
-        if (airduct.contains("parts") && airduct["parts"].is_array()) {
-            for (auto it_part = airduct["parts"].begin(); it_part != airduct["parts"].end(); it_part++) {
-                int state = (*it_part)["state"].get<int>();
-                int range = (*it_part)["range"].get<int>();
-
-                AirParts part;
-                part.type        = m_owner->get_flag_bits((*it_part)["id"].get<int>(), 0, 4);
-                part.id          = m_owner->get_flag_bits((*it_part)["id"].get<int>(), 4, 8);
-                part.func        = (*it_part)["func"].get<int>();
-                part.state       = m_owner->get_flag_bits(state, 0, 8);
-                part.range_start = m_owner->get_flag_bits(range, 0, 16);
-                part.range_end   = m_owner->get_flag_bits(range, 16, 16);
-
-                m_air_duct_data.parts.push_back(part);
-            }
+        for (const auto &part_json : *parts_it) {
+            if (!part_json.is_object())
+                continue;
+            const auto id_it = part_json.find("id");
+            const auto function_it = part_json.find("function");
+            const auto kind_it = part_json.find("kind");
+            if (id_it == part_json.end() || !id_it->is_string() ||
+                function_it == part_json.end() || !function_it->is_string() ||
+                kind_it == part_json.end() || !kind_it->is_string())
+                continue;
+            const std::string& kind = kind_it->get_ref<const std::string &>();
+            if (kind != "fan" && kind != "damper")
+                continue;
+            const int function = function_from_string(function_it->get_ref<const std::string &>());
+            if (function < 0)
+                continue;
+            AirParts part;
+            part.type = kind == "damper" ? int(AIR_DOOR_TYPE) : int(AIR_FAN_TYPE);
+            part.id   = function;
+            part.func = function;
+            if (const auto it = part_json.find("state_percent"); it != part_json.end() && it->is_number_integer())
+                part.state = it->get<int>();
+            if (const auto it = part_json.find("min_percent"); it != part_json.end() && it->is_number_integer())
+                part.range_start = it->get<int>();
+            if (const auto it = part_json.find("max_percent"); it != part_json.end() && it->is_number_integer())
+                part.range_end = it->get<int>();
+            m_air_duct_data.parts.push_back(part);
+            part_ids[id_it->get<std::string>()] = function;
         }
     }
 
+    if (const auto modes_it = airflow.find("modes"); modes_it != airflow.end() && modes_it->is_array()) {
+        m_air_duct_data.modes.clear();
+        for (const auto &mode_json : *modes_it) {
+            if (!mode_json.is_object())
+                continue;
+            const auto mode_it = mode_json.find("mode");
+            if (mode_it == mode_json.end() || !mode_it->is_string())
+                continue;
+            const int id = mode_from_string(mode_it->get_ref<const std::string &>());
+            if (id < 0)
+                continue;
+            AirMode mode;
+            mode.id = id;
+            const auto append_parts = [&mode_json, &part_ids](const char *key, std::vector<int> &out) {
+                const auto it = mode_json.find(key);
+                if (it == mode_json.end() || !it->is_array())
+                    return;
+                for (const auto &part_it : *it) {
+                    if (!part_it.is_string())
+                        continue;
+                    const auto mapped = part_ids.find(part_it.get_ref<const std::string &>());
+                    if (mapped != part_ids.end())
+                        out.push_back(mapped->second);
+                }
+            };
+            append_parts("manual_parts", mode.ctrl);
+            append_parts("off_parts", mode.off);
+            m_air_duct_data.modes[id] = mode;
+        }
+    }
 }

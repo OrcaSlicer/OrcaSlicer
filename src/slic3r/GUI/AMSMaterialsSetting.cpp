@@ -748,7 +748,7 @@ void AMSMaterialsSetting::on_select_reset(wxCommandEvent& event) {
             int tray_id = obj->GetFilaSystem()->GetTrayIdByAmsSlotId(ams_id, slot_id); // as Bambu Studio (rack AMS: 28+slot / 37+slot)
             if (is_virtual_tray()) {
                 tray_id = ams_id;
-                if (obj->is_bbl_agent_printer() && !obj->is_enable_np) {
+                if (obj->is_bbl_agent_printer() && !obj->supports_per_tool_commands()) {
                     tray_id = VIRTUAL_TRAY_DEPUTY_ID;
                 }
             }
@@ -1011,7 +1011,7 @@ void AMSMaterialsSetting::on_select_ok(wxCommandEvent &event)
         }
 
         auto vt_tray = ams_id;
-        if (obj->is_bbl_agent_printer() && !obj->is_enable_np) {
+        if (obj->is_bbl_agent_printer() && !obj->supports_per_tool_commands()) {
             vt_tray = VIRTUAL_TRAY_DEPUTY_ID;
         }
 
@@ -1959,9 +1959,10 @@ void AMSMaterialsSetting::on_select_filament(wxCommandEvent &evt)
         std::vector<PACalibResult> cali_history = this->obj->pa_calib_tab;
         for (auto cali_item : cali_history) {
             if (cali_item.filament_id == ams_filament_id) {
-                // An OPCP printer's table holds every tool's and diameter's entries.
-                if (obj->is_opcp() ? !obj->pa_entry_fits_tool(cali_item, extruder_id)
-                                   : obj->is_multi_extruders() && (cali_item.extruder_id != extruder_id || cali_item.nozzle_volume_type != nozzle_volume_type)) {
+                // Every table holds entries by tool, diameter and flow; legacy entries without a
+                // nozzle label still carry their volume type.
+                if (!obj->pa_entry_fits_tool(cali_item, extruder_id) ||
+                    (!obj->is_opcp() && cali_item.nozzle_volume_type != nozzle_volume_type)) {
                     continue;
                 }
                 items.push_back(from_u8(cali_item.name));

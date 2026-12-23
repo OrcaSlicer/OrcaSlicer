@@ -459,10 +459,10 @@ void register_printer_tools(CommandCatalog& catalog)
         "printer_status", L("Printer status"),
         "Read what the Device tab shows of the printer it is connected to, without sending it anything. Reply: connected; "
         "with a printer, name, model (null where the tab would say Unknown), `printer_type` (the model's id), online, state "
-        "(IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a number), percent, `remaining_seconds`, layer, "
+        "(IDLE, PREPARE, RUNNING, PAUSE, FINISH, FAILED...), stage (a compatibility alias of `stage_code`), percent, `remaining_seconds`, layer, "
         "`total_layers`, file (the job's name), `error_code`, and temperatures: nozzles (one `{current, target}` each), bed and "
         "chamber, null where the tab shows none. Then what the tab draws from the rest of the printer's reports: `stage_code` "
-        "(the current stage's number), `print_type`, `current_tool`, tools (each `{id, temperature, nozzle: {diameter, type}, "
+        "(the canonical current stage number, 255 when unavailable), `print_type`, `current_tool`, tools (each `{id, temperature, nozzle: {diameter, type}, "
         "filament, slot: {ams_id, slot_id} or null}`), units (each `{id, tools, slots, humidity_percent, temperature, "
         "dry_status, dry_minutes_left}`, each slot `{ams_id, slot_id, empty, type, color, rfid_state}`), `spool_holders` "
         "(slots), fans (`{part, aux, chamber}` in percent as the fan panel shows them), light (the chamber light on), speed "

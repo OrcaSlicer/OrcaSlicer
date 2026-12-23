@@ -2569,10 +2569,10 @@ void GUI_App::init_networking_callbacks()
                 if (MachineObject* obj = this->m_device_manager->get_user_machine(dev_id, provider)) {
                     auto sel = this->m_device_manager->get_selected_machine();
                     if (sel && sel->get_dev_id() == dev_id) {
-                        obj->parse_report("cloud", msg);
+                        obj->parse_json("cloud", msg);
                         GUI::wxGetApp().sidebar().load_ams_list(obj);
                     } else {
-                        obj->parse_report("cloud", msg, true);
+                        obj->parse_json("cloud", msg, true);
                     }
                 }
 
@@ -2617,7 +2617,7 @@ void GUI_App::init_networking_callbacks()
                 }
 
                 if (MachineObject* obj = m_device_manager->get_my_machine(dev_id)) {
-                    obj->parse_report("lan", msg);
+                    obj->parse_json("lan", msg);
                     // Orca: skip it if it doesn't support subscription based filament sync
                     if (this->m_device_manager->get_selected_machine() == obj &&
                         m_agent->get_filament_sync_mode() == FilamentSyncMode::subscription) {

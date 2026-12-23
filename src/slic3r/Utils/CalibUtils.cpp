@@ -342,7 +342,7 @@ void get_tray_ams_and_slot_id(MachineObject* obj, int in_tray_id, int &ams_id, i
         ams_id  = in_tray_id;
         slot_id = 0;
         tray_id = ams_id;
-        if (!obj->is_enable_np)
+        if (!obj->supports_per_tool_commands())
             tray_id = VIRTUAL_TRAY_DEPUTY_ID;
     } else {
         // decode through the printer's tray map, as Bambu Studio: rack AMS trays are 28+slot / 37+slot
