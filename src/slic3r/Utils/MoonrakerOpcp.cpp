@@ -351,7 +351,37 @@ void add_tools(json& print, const PrinterState& state)
     print["device"]["nozzle"]   = {{"info", std::move(nozzles)}};
 }
 
-// A URL every client of the printer may read and open: absolute, without a password, and not the printer's own host.
+// Whether a query key is one of OPCP 08's credential names, or has one as a part.
+bool is_credential_key(std::string_view key)
+{
+    static const std::set<std::string_view> names = {"token", "apitoken", "accesstoken", "authtoken", "key", "apikey", "authkey",
+        "accesskey", "pass", "pwd", "password", "passwd", "secret", "auth", "code", "accesscode", "sid", "sig", "signature",
+        "session", "sessionid", "bearer", "credential", "credentials"};
+    const std::string low = lower(key);
+    if (names.count(low) != 0)
+        return true;
+    constexpr const char* alphanumeric = "abcdefghijklmnopqrstuvwxyz0123456789";
+    for (size_t start = low.find_first_of(alphanumeric); start != std::string::npos;) {
+        const size_t end = low.find_first_not_of(alphanumeric, start);
+        if (names.count(std::string_view(low).substr(start, end - start)) != 0)
+            return true;
+        start = low.find_first_of(alphanumeric, end);
+    }
+    return false;
+}
+
+bool has_credential_query(const std::string& url)
+{
+    const std::string_view address = std::string_view(url).substr(0, url.find('#'));
+    for (size_t at = address.find('?'); at != std::string_view::npos; at = address.find('&', at + 1)) {
+        const std::string_view pair = address.substr(at + 1);
+        if (is_credential_key(pair.substr(0, pair.find_first_of("=&"))))
+            return true;
+    }
+    return false;
+}
+
+// A URL every client of the printer may read and open: absolute, without a credential, and not the printer's own host.
 bool shareable_url(const std::string& url)
 {
     const size_t scheme = url.find("://");
@@ -359,7 +389,7 @@ bool shareable_url(const std::string& url)
         return false;
     const size_t      start     = scheme + 3;
     const std::string authority = lower(std::string_view(url).substr(start, url.find_first_of("/?#", start) - start));
-    if (authority.find('@') != std::string::npos)
+    if (authority.find('@') != std::string::npos || has_credential_query(url))
         return false;
     const std::string host = !authority.empty() && authority.front() == '[' ? authority.substr(0, authority.find(']') + 1) :
                                                                             authority.substr(0, authority.find(':'));

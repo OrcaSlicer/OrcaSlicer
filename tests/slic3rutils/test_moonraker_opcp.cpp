@@ -21,7 +21,7 @@ namespace {
 PrinterState printer(int extruders = 1, std::set<std::string> others = {"heater_bed", "toolhead", "print_stats"})
 {
     std::set<std::string> objects = std::move(others);
-    json                  settings = {{"heater_bed", {{"max_temp", 120}}}};
+    json                  settings = {{"heater_bed", {{"max_temp", 110}}}};
     PrinterState          state;
     for (int i = 0; i < extruders; ++i) {
         const std::string name = i == 0 ? "extruder" : "extruder" + std::to_string(i);
@@ -307,7 +307,7 @@ TEST_CASE("Temperature limits come from the config", "[MoonrakerOpcp]")
     state.objects["extruder"]["target"] = 210.0;
     const json print = report(state);
     CHECK(print["nozzle_temp_range"] == json({0, 270}));
-    CHECK(print["bed_temp_range"] == json({0, 120}));
+    CHECK(print["bed_temp_range"] == json({0, 110}));
     CHECK(print["nozzle_temper"] == 25.0);
     CHECK(print["nozzle_target_temper"] == 210.0);
     CHECK(print["bed_temper"] == 60.5);
@@ -376,7 +376,8 @@ TEST_CASE("The light and the camera", "[MoonrakerOpcp]")
     CHECK(report(state)["ipcam"]["streams"] == json({{{"mode", name}, {"url", state.webcam_url}}}));
 
     for (const char* url : {"http://user:pass@192.168.1.5/webcam", "http://localhost/webcam", "http://127.0.0.1:8080/?action=stream",
-                            "rtsp://[::1]:8554/cam", "http://0.0.0.0/webcam", "/webcam/?action=stream"}) {
+                            "rtsp://[::1]:8554/cam", "http://0.0.0.0/webcam", "/webcam/?action=stream",
+                            "http://cam/videostream.cgi?user=a&pwd=b", "http://cam/s?access_token=x"}) {
         CAPTURE(url);
         state.webcam_url = url;
         CHECK(report(state)["ipcam"] == json({{"ipcam_dev", "1"}, {"streams", json::array()}}));
