@@ -2318,7 +2318,7 @@ TEST_CASE("a cloud printer's web address is its cloud printer page",
     CHECK(agent.get_printer_web_url("printer-uuid-1").empty());
     REQUIRE(agent.set_user_selected_machine("printer-uuid-1") == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("printer-uuid-1") ==
-          "https://cloud.orcaslicer.com/app/printers?printer=printer-uuid-1");
+          "https://cloud.orcaslicer.com/app/printers?printer=printer-uuid-1&source=orcaslicer");
     CHECK(agent.get_printer_web_url("printer-uuid-2").empty());
     CHECK(agent.get_printer_web_url("").empty());
 }

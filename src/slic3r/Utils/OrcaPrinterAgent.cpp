@@ -1710,7 +1710,7 @@ std::string OrcaPrinterAgent::get_printer_web_url(const std::string& dev_id) con
     if (base.empty())
         return {};
     // The cloud printer page is the printer's web interface in the cloud.
-    return base + "/app/printers?printer=" + Http::url_encode(dev_id);
+    return base + "/app/printers?printer=" + Http::url_encode(dev_id) + "&source=orcaslicer";
 }
 
 std::string OrcaPrinterAgent::seq(int n) { return std::to_string(20000 + (n % 10000)); }
