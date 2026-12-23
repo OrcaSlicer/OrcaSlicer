@@ -2027,6 +2027,7 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
 
         preset.loaded = true;
         out.complete = true;
+        out.install = true;
     } catch (const std::ifstream::failure &err) {
         out.errors.push_back((boost::format("The user-config cannot be loaded: %1%. Reason: %2%") % preset.file % err.what()).str());
         //throw Slic3r::RuntimeError(std::string("The selected preset cannot be loaded: ") + preset.file + "\n\tReason: " + err.what());
@@ -2034,7 +2035,6 @@ PresetCollection::UserPresetLoad PresetCollection::resolve_user_preset(
         out.errors.push_back((boost::format("Failed loading the user-config file: %1%. Reason: %2%") % preset.file % err.what()).str());
         //throw Slic3r::RuntimeError(std::string("Failed loading the preset file: ") + preset.file + "\n\tReason: " + err.what());
     }
-    out.install = true;
     return out;
 }
 
@@ -2207,7 +2207,6 @@ void PresetCollection::load_presets(
                     return;
                 }
                 const bool leave_files = read_only || (! lock_path.empty() && ! instance_lock.locked());
-                // Report an unreadable preset without stopping the rest of the directory.
                 try {
                     this->commit_user_preset(std::move(loaded), presets_loaded, substitutions, preset_loaded_fn, leave_files);
                 } catch (const std::runtime_error &err) {
