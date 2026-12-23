@@ -144,6 +144,13 @@ TEST_CASE("The chamber's heater and sensor", "[MoonrakerOpcp]")
         CHECK(config.chamber_sensor == "heater_generic Chamber");
         CHECK(config.chamber_max_temp == 65);
     }
+    SECTION("Qidi's thermistor that protects the heater")
+    {
+        const PrinterConfig config = read_config(json::object(), {"heater_generic chamber", "temperature_sensor Chamber_Thermal_Protection_Sensor"});
+        CHECK(config.chamber_heater == "heater_generic chamber");
+        CHECK(config.chamber_sensor == "heater_generic chamber");
+        CHECK(read_config(json::object(), {"temperature_sensor Chamber_Thermal_Protection_Sensor"}).chamber_sensor.empty());
+    }
     SECTION("SET_CTT")
     {
         CHECK_FALSE(read_config(json::object(), {"gcode_macro M106"}).has_set_ctt);

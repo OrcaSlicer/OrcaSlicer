@@ -163,7 +163,8 @@ void read_chamber(PrinterConfig& config, const json& settings, const std::set<st
         const bool       chamber = parts.name.find("chamber") != std::string::npos;
         if (parts.type == "heater_generic" && chamber && config.chamber_heater.empty())
             config.chamber_heater = object;
-        else if (parts.type == "temperature_sensor" && chamber && sensor.empty())
+        // Qidi's thermistor that protects the heater does not measure the chamber.
+        else if (parts.type == "temperature_sensor" && chamber && parts.name.find("protection") == std::string::npos && sensor.empty())
             sensor = object;
         else if (parts.type == "temperature_sensor" && parts.name == "cavity")
             cavity = object; // Snapmaker's name for it
