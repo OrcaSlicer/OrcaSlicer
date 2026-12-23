@@ -12,6 +12,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <thread>
@@ -374,8 +375,8 @@ private:
                       nlohmann::json&              settings,
                       std::string&                 error,
                       const std::function<bool()>& cancelled) const;
-    // Re-reads the printer's objects and config, which change when Klipper restarts, and returns whether the config
-    // was read. What cannot be read stays as it was.
+    // Re-reads the printer's objects and config, which change when Klipper restarts, and returns whether both were
+    // read. What cannot be read stays as it was.
     bool refresh_config(const ConnectionSettings& connection, const std::function<bool()>& cancelled);
     bool fetch_has_free_storage(const ConnectionSettings& connection, bool& has_free, std::string& error) const;
     bool query_printer_status(const ConnectionSettings&    connection,
@@ -424,6 +425,8 @@ private:
     void refresh_thumbnail_url(const ConnectionSettings& connection);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const ConnectionSettings& connection);
+    // Has the stream ask for the config and the subscription again, later each time.
+    void retry_subscription();
     // The manifest when it is not the last one sent, then the status. Whoever builds a report delivers it.
     std::vector<std::string> build_report();
     // A text of Klipper's print_stats, empty when there is none. With payload_mutex held.
@@ -533,11 +536,12 @@ private:
     std::atomic<uint64_t> ws_last_dispatch_ms{0};
     std::string last_print_state;  // Track state for immediate dispatch on change
 
-    // What the stream's connection missed because Klipper was away. Only the stream thread uses these.
-    static constexpr int MAX_READY_RECONNECTS = 3;
-    bool m_config_unread         = false;
-    bool m_subscription_refused  = false;
-    int  m_ready_reconnects      = 0;  // In a row, for a printer that announces itself ready but never tells its config
+    // What the stream's connection missed because Klipper was away or still starting, and has to ask for again.
+    // Only the stream thread uses these.
+    bool               m_config_unread        = false; // Or the object list
+    bool               m_subscription_refused = false;
+    int                m_subscribe_retries    = 0;
+    std::optional<int> m_subscribe_in; // The wait before the next try, as a multiple of reconnect_delay. For the stream loop
 
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};

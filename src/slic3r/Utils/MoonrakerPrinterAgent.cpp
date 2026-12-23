@@ -112,6 +112,9 @@ constexpr const char* MOONRAKER_DEFAULT_TLS_PORT = "7130";
 // The JSON-RPC id of the status subscription, which its answer carries.
 constexpr int SUBSCRIPTION_ID = 1;
 
+// How often the stream doubles reconnect_delay between its tries.
+constexpr int MAX_DELAY_DOUBLINGS = 5;
+
 // Decimal value of a string that is nothing but digits, or -1 when it is empty or not a number.
 int decimal_number(const std::string& digits)
 {
@@ -3392,16 +3395,18 @@ bool MoonrakerPrinterAgent::fetch_config(const ConnectionSettings&    connection
         return false;
     }
 
-    // An old Klipper has no settings, and one that has not loaded its config yet has both, but empty
-    for (const char* key : {"/result/status/configfile/settings", "/result/status/configfile/config"}) {
-        const nlohmann::json::json_pointer sections(key);
-        if (json.contains(sections) && json[sections].is_object() && !json[sections].empty()) {
-            settings = std::move(json[sections]);
-            return true;
-        }
+    // Only an old Klipper has no settings, not even empty ones: they stay empty while Klipper starts and when it finds an
+    // error in the config, although it has already read the file then
+    const nlohmann::json::json_pointer checked("/result/status/configfile/settings");
+    const nlohmann::json::json_pointer sections = json.contains(checked) ?
+                                                      checked :
+                                                      nlohmann::json::json_pointer("/result/status/configfile/config");
+    if (!json.contains(sections) || !json[sections].is_object() || json[sections].empty()) {
+        error = "Klipper has no config to tell";
+        return false;
     }
-    error = "Klipper has no config to tell";
-    return false;
+    settings = std::move(json[sections]);
+    return true;
 }
 
 bool MoonrakerPrinterAgent::refresh_config(const ConnectionSettings& connection, const std::function<bool()>& cancelled)
@@ -3431,7 +3436,7 @@ bool MoonrakerPrinterAgent::refresh_config(const ConnectionSettings& connection,
         m_settings = std::move(settings);
     }
     m_printer.config = MoonrakerOpcp::read_config(m_settings, m_printer.available);
-    return has_settings;
+    return has_objects && has_settings;
 }
 
 std::set<std::string> MoonrakerPrinterAgent::status_objects(const std::set<std::string>&        available,
@@ -3704,7 +3709,6 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
 
     // Reconnection logic
     ws_reconnect_requested.store(false); // Reset reconnect flag
-    m_ready_reconnects = 0;
     int retry_count = 0;
 
     while (!ws_stop.load()) {
@@ -3716,6 +3720,10 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
         bool                              closing          = false;
         bool                              deadline_pending = false;
         auto                              last_message     = std::chrono::steady_clock::now();
+        std::string                       subscription; // The request, which has to outlive its write
+        bool                              subscribing      = false;
+        net::steady_timer                 subscribe_timer{ioc};
+        int                               subscribe_waits  = 0;
         // Sends a close frame if the websocket is open, and drops the socket when the printer has not answered within timings.close
         const auto close_politely = [&](websocket::close_code code) {
             if (!ws || !ws->is_open() || closing) {
@@ -3747,6 +3755,42 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
             }
         };
         const ScopeGuard clear_connection_abort([&] { abort_connection = nullptr; });
+
+        // Reads the config, which a restart of Klipper may have changed, and makes the request that fits it
+        const auto prepare_subscription = [&] {
+            m_config_unread = !refresh_config(connection, [this] { return ws_stop.load(); });
+            nlohmann::json objects = nlohmann::json::object();
+            {
+                std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+                for (const std::string& name : status_objects(m_printer.available, m_printer.config)) {
+                    objects[name] = nullptr;
+                }
+            }
+            nlohmann::json subscribe;
+            subscribe["jsonrpc"]           = "2.0";
+            subscribe["method"]            = "printer.objects.subscribe";
+            subscribe["params"]["objects"] = std::move(objects);
+            subscribe["id"]                = SUBSCRIPTION_ID;
+            subscription                   = subscribe.dump();
+        };
+        // On the same websocket, which goes on receiving meanwhile: Moonraker says there when Klipper gets ready, and
+        // replaces the subscription by the new one
+        const auto subscribe_again_in = [&](std::chrono::milliseconds delay) {
+            ++subscribe_waits;
+            subscribe_timer.expires_after(delay); // Ends the wait under way
+            subscribe_timer.async_wait([&](beast::error_code ec) {
+                --subscribe_waits;
+                if (ec || subscribing || !ws->is_open()) {
+                    return;
+                }
+                prepare_subscription();
+                if (ws_stop.load()) {
+                    return;
+                }
+                subscribing = true;
+                ws->async_write(subscription, [&](beast::error_code, std::size_t) { subscribing = false; });
+            });
+        };
 
         try {
             ws = std::make_unique<AsyncWebsocket>(ioc, endpoint.secure, connection.api_key, TlsTrust::ca_file_or_none(connection.ca_file));
@@ -3809,14 +3853,10 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
                 throw beast::system_error{ec};
             }
 
-            // Read with every connection, since a restart of Klipper, which may have changed them, ends the one before
             m_subscription_refused = false;
-            m_config_unread        = !refresh_config(connection, [this] { return ws_stop.load(); });
-            std::set<std::string> subscribe_objects;
-            {
-                std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-                subscribe_objects = status_objects(m_printer.available, m_printer.config);
-            }
+            m_subscribe_retries    = 0;
+            m_subscribe_in.reset();
+            prepare_subscription();
 
             // Queried before the subscription, so the first status push already carries the storage state
             if (!ws_stop.load()) {
@@ -3824,17 +3864,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
             }
             auto last_storage_check = std::chrono::steady_clock::now();
 
-            nlohmann::json subscribe;
-            subscribe["jsonrpc"]   = "2.0";
-            subscribe["method"]    = "printer.objects.subscribe";
-            nlohmann::json objects = nlohmann::json::object();
-            for (const auto& name : subscribe_objects) {
-                objects[name] = nullptr;
-            }
-            subscribe["params"]["objects"] = std::move(objects);
-            subscribe["id"]                = SUBSCRIPTION_ID;
-            const std::string subscribe_payload = subscribe.dump();
-            if (const auto ec = run([&](auto&& handler) { ws->async_write(subscribe_payload, handler); })) {
+            if (const auto ec = run([&](auto&& handler) { ws->async_write(subscription, handler); })) {
                 throw beast::system_error{ec};
             }
 
@@ -3884,6 +3914,9 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
                     connection_lost = true;
                     break;
                 }
+                if (const std::optional<int> delays = std::exchange(m_subscribe_in, std::nullopt)) {
+                    subscribe_again_in(timings.reconnect_delay * *delays);
+                }
                 // Moonraker sends no free space updates, so they are re-read here; its proc stats arrive every second
                 if (last_message - last_storage_check >= timings.storage_check && !ws_stop.load()) {
                     last_storage_check = last_message;
@@ -3901,9 +3934,13 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
         }
 
         close_politely(ws_stop.load() ? websocket::close_code::going_away : websocket::close_code::normal);
+        if (ws && !closing) {
+            ws->close_socket(); // Ends a write that a broken connection left under way
+        }
+        subscribe_timer.cancel();
         ioc.restart();
-        // Both handlers refer to this connection, so neither may be left queued for the next one
-        while ((closing || deadline_pending) && ioc.run_one() != 0) {}
+        // The handlers refer to this connection, so none may be left queued for the next one
+        while ((closing || deadline_pending || subscribing || subscribe_waits != 0) && ioc.run_one() != 0) {}
 
         // Exit loop on clean shutdown
         if (!connection_lost) {
@@ -3916,7 +3953,7 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
         }
 
         // Exponential backoff before reconnection, capped at 32 times reconnect_delay so a printer that comes back is found again
-        const auto delay = timings.reconnect_delay * (1 << std::min(retry_count, 5));
+        const auto delay = timings.reconnect_delay * (1 << std::min(retry_count, MAX_DELAY_DOUBLINGS));
         BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: Reconnecting in " << delay.count() << "ms (attempt " << (retry_count + 1) << ")";
         backoff.expires_after(delay);
         run([&](auto&& handler) { backoff.async_wait(handler); });
@@ -3940,13 +3977,24 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         update_status_cache(json["result"]["status"]);
         updated     = true;
         is_critical = true; // Initial subscription response - dispatch immediately
-        if (!m_config_unread) {
-            m_ready_reconnects = 0;
+        if (std::exchange(m_subscription_refused, false)) {
+            m_subscribe_retries = 0;
+        }
+        // Once more after each delay, because some printers never tell
+        if (m_config_unread && m_subscribe_retries <= MAX_DELAY_DOUBLINGS) {
+            retry_subscription();
         }
     } else if (json.contains("error") && json.contains("id") && json["id"] == SUBSCRIPTION_ID) {
-        // As it does while Klipper is away, and then never takes the subscription up by itself
+        // Klipper is away. Moonraker never takes the subscription up by itself, and tells only of a Klipper that comes back
+        // ready, not of one with an error
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: status subscription refused: " << json["error"].dump();
         m_subscription_refused = true;
+        retry_subscription();
+        nlohmann::json updates;
+        updates["webhooks"]["state"] = "disconnected";
+        update_status_cache(updates);
+        updated     = true;
+        is_critical = true;
     }
 
     // Check for status update notifications
@@ -3961,17 +4009,16 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
             is_critical = json["params"][0].contains("webhooks");
         } else if (method == "notify_klippy_ready") {
             nlohmann::json updates;
-            updates["webhooks"]["state"]    = "ready";
-            updates["print_stats"]["state"] = "standby";
+            updates["webhooks"]["state"] = "ready";
+            // Klipper answers now what it did not before. Until it has, what is known of the job is from before its restart
+            if (m_config_unread || m_subscription_refused) {
+                updates["print_stats"]["state"] = "standby";
+                m_subscribe_retries             = 0;
+                m_subscribe_in                  = 0;
+            }
             update_status_cache(updates);
             updated     = true;
             is_critical = true; // Klippy events are critical
-            // Klipper answers now what it did not answer when this connection opened
-            if ((m_config_unread || m_subscription_refused) && m_ready_reconnects < MAX_READY_RECONNECTS) {
-                ++m_ready_reconnects;
-                ws_reconnect_requested.store(true);
-                BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: Klippy ready, reconnecting to read what was missed";
-            }
         } else if (method == "notify_klippy_shutdown") {
             nlohmann::json updates;
             updates["webhooks"]["state"] = "shutdown";
@@ -3989,7 +4036,6 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
             is_critical = true; // Klippy events are critical
             // Set flag to trigger reconnection after dispatching the status update
             ws_reconnect_requested.store(true);
-            m_ready_reconnects = 0;
             BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: Klippy disconnected, triggering reconnection";
         }
     }
@@ -4025,6 +4071,8 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         // else: skip dispatch, cache is updated for next dispatch cycle
     }
 }
+
+void MoonrakerPrinterAgent::retry_subscription() { m_subscribe_in = 1 << std::min(m_subscribe_retries++, MAX_DELAY_DOUBLINGS); }
 
 void MoonrakerPrinterAgent::send_heartbeat_if_due(const std::string& dev_id, std::chrono::milliseconds interval)
 {
