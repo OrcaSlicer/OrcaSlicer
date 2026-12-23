@@ -1,13 +1,16 @@
+#include <algorithm>
 #include <boost/log/trivial.hpp>
 #include <boost/format.hpp>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
+#include <iterator>
 #include <nlohmann/json.hpp>
 #include "DevFan.h"
 #include "DevExtruderSystem.h"
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include <wx/app.h>
 #include "slic3r/GUI/DeviceManager.hpp"
@@ -68,6 +71,34 @@ void Slic3r::DevFan::PrepareFanControls()
         return;
     const DevExtderSystem* tools = m_owner ? m_owner->GetExtderSystem() : nullptr;
     converse_to_duct(ToolPartFan(tools ? tools->GetCurrentExtderId() : 0), ManifestAuxFan(), ManifestChamberFan());
+}
+
+Slic3r::AirDuctData Slic3r::DevFan::GetFanPanelData() const
+{
+    AirDuctData data = m_air_duct_data;
+    if (data.modes.empty())
+        return data;
+
+    std::vector<AirParts> parts;
+    const auto add_fan = [&data, &parts](AIR_FUN fan, int speed) {
+        // In steps of 10 %, as the panel shows a speed.
+        const int percent = static_cast<int>(std::round(speed / 25.5f)) * 10;
+        parts.push_back(AirParts{int(AirDuctType::AIR_FAN_TYPE), fan, fan, percent, 0, 100});
+        for (auto& [id, mode] : data.modes)
+            mode.ctrl.push_back(fan);
+    };
+    const DevExtderSystem* tools = m_owner ? m_owner->GetExtderSystem() : nullptr;
+    if (ToolPartFan(tools ? tools->GetCurrentExtderId() : 0))
+        add_fan(AIR_FUN::FAN_COOLING_0_AIRDOOR, cooling_fan_speed);
+    if (ManifestAuxFan())
+        add_fan(AIR_FUN::FAN_REMOTE_COOLING_0_IDX, big_fan1_speed);
+    if (ManifestChamberFan())
+        add_fan(AIR_FUN::FAN_CHAMBER_0_IDX, big_fan2_speed);
+    // The fans PrepareFanControls() put there before the modes arrived are already in the list.
+    std::copy_if(data.parts.begin(), data.parts.end(), std::back_inserter(parts),
+                 [](const AirParts& part) { return part.id > AIR_FUN::FAN_CHAMBER_0_IDX; });
+    data.parts = std::move(parts);
+    return data;
 }
 
 // Old protocol

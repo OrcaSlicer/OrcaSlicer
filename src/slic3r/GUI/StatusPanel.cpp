@@ -5572,7 +5572,7 @@ void StatusPanel::on_nozzle_fan_switch(wxCommandEvent &event)
     if (!obj) { return; }
     obj->GetFan()->PrepareFanControls();
 
-    m_fan_control_popup = new FanControlPopupNew(this, obj, obj->GetFan()->GetAirDuctData());
+    m_fan_control_popup = new FanControlPopupNew(this, obj, obj->GetFan()->GetFanPanelData());
 
     auto pos = m_switch_fan->GetScreenPosition();
     pos.y = pos.y + m_switch_fan->GetSize().y;

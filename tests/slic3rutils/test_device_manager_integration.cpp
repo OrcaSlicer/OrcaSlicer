@@ -3495,6 +3495,45 @@ TEST_CASE("An OPCP printer's fan panel keeps its manifest fans while status airf
                                  int(AIR_FUN::FAN_CHAMBER_0_IDX)});
 }
 
+TEST_CASE("The fan panel of a printer with airflow modes also offers the fans of its manifest", "[DeviceManager][OPCP]")
+{
+    StatusRig rig;
+    DevFan&   fan = *rig.object->GetFan();
+    const auto states = [&fan] {
+        std::vector<std::pair<int, int>> out;
+        for (const auto& part : fan.GetFanPanelData().parts)
+            out.emplace_back(part.id, part.state);
+        return out;
+    };
+    const int part_fan = AIR_FUN::FAN_COOLING_0_AIRDOOR, aux_fan = AIR_FUN::FAN_REMOTE_COOLING_0_IDX, inner = AIR_FUN::FAN_INNNER_LOOP_FAN_0_IDX;
+    using States = std::vector<std::pair<int, int>>;
+
+    rig.manifest(R"({"flags":{"support_airflow_control":true,"support_aux_fan":true}})");
+    fan.PrepareFanControls();
+    CHECK(states() == States{{part_fan, 0}, {aux_fan, 0}});
+
+    // Modes that arrive while the panel is open, with no part of their own: each fan stays listed once.
+    rig.report(0, R"("fan_gear":13311,"device":{"airflow":{"mode":"cooling","modes":[{"mode":"cooling"},{"mode":"heating"}]}})");
+    CHECK(states() == States{{part_fan, 100}, {aux_fan, 20}});
+
+    const std::string airflow = R"("device":{"airflow":{"mode":"cooling",
+        "parts":[{"id":"inner","kind":"fan","function":"recirculation","state_percent":50}],
+        "modes":[{"mode":"cooling","manual_parts":["inner"]},{"mode":"heating","off_parts":["inner"]}]}})";
+    rig.report(0, R"("fan_gear":13311,)" + airflow);
+    fan.PrepareFanControls();
+    CHECK(states() == States{{part_fan, 100}, {aux_fan, 20}, {inner, 50}});
+    // The user sets them in every mode; the reported part keeps what each mode says about it.
+    const AirDuctData panel = fan.GetFanPanelData();
+    REQUIRE(panel.modes.size() == 2);
+    CHECK(panel.modes.at(AIR_DUCT_COOLING_FILT).ctrl == std::vector<int>{inner, part_fan, aux_fan});
+    CHECK(panel.modes.at(AIR_DUCT_HEATING_INTERNAL_FILT).ctrl == std::vector<int>{part_fan, aux_fan});
+    CHECK(panel.modes.at(AIR_DUCT_HEATING_INTERNAL_FILT).off == std::vector<int>{inner});
+
+    // The next report, which the open panel is refreshed from.
+    rig.report(0, R"("fan_gear":0,)" + airflow);
+    CHECK(states() == States{{part_fan, 0}, {aux_fan, 0}, {inner, 50}});
+}
+
 TEST_CASE("An OPCP printer's air purification may be skipped while it reports stage 66", "[DeviceManager][OPCP]")
 {
     StatusRig      rig;

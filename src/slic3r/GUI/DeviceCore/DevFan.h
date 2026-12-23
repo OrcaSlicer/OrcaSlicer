@@ -147,11 +147,13 @@ public:
      void SetToolPartFans(std::vector<std::optional<bool>> tool_part_fans) { m_tool_part_fans = std::move(tool_part_fans); }
      // A tool's part-cooling fan is offered unless its part_fan is false.
      bool ToolPartFan(int tool) const;
-     // Fills the fan controls the fan panel offers. An OPCP printer's come from its manifest alone (OPCP
-     // 05, print.set_fan): the current tool's part-cooling fan, and the auxiliary and chamber fans only
-     // once a manifest names them. Another printer that describes no airflow modes offers the fans its
-     // status flags name.
+     // Fills the fan controls the fan panel offers a printer without airflow modes. They come from the
+     // manifest alone (OPCP 05, print.set_fan): the current tool's part-cooling fan, and the auxiliary and
+     // chamber fans only once a manifest names them.
      void PrepareFanControls();
+     // What the fan panel shows: with airflow modes, the reported modes and parts and the manifest's fans.
+     // Status never lists those fans among the airflow parts, and print.set_fan sets them in every mode.
+     AirDuctData GetFanPanelData() const;
 
      void ParseOpcpFan(const nlohmann::json &print_json);
      void ParseOpcpAirflow(const nlohmann::json &print_json);

@@ -845,8 +845,8 @@ void FanControlPopupNew::update_fan_data(MachineObject *obj)
         return;
     }
 
-    if (!obj->GetFan()->GetAirDuctData().modes.empty()) {
-        update_fan_data(obj->GetFan()->GetAirDuctData());
+    if (const AirDuctData data = obj->GetFan()->GetFanPanelData(); !data.modes.empty()) {
+        update_fan_data(data);
     } else {
         int cooling_fan_speed = round(obj->GetFan()->GetCoolingFanSpeed() / float(25.5));
         int big_fan1_speed    = round(obj->GetFan()->GetBigFan1Speed() / float(25.5));
