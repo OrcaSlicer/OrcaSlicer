@@ -722,10 +722,6 @@ public:
     void parse_opcp_system_reply(const nlohmann::json& system);
     void parse_opcp_status(nlohmann::json& print, bool key_field_only);
     void parse_opcp_upgrade_state(nlohmann::json& print);
-    // Custom fields and flags: ones outside the OPCP specification that a printer sends for behaviour
-    // of its own.
-    void parse_custom_opcp_fields(const nlohmann::json& print);
-    void parse_custom_opcp_flags(const nlohmann::json& extensions);
     void parse_opcp_camera_state(nlohmann::json& print);
     void parse_opcp_print_reply(nlohmann::json& print, const std::string& command, bool key_field_only,
                                 OpcpReplyFeedback feedback);

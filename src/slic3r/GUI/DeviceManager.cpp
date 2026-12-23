@@ -5504,8 +5504,6 @@ void MachineObject::parse_opcp_status(json& jj, bool key_field_only)
     parse_status_ams(jj, key_field_only);
     parse_external_slots(jj, key_field_only);
     parse_status_additional(jj);
-    if (!key_field_only)
-        parse_custom_opcp_fields(jj);
     // Every tool has a spool holder even before the printer reports one.
     ensure_external_virtual_tray_slots();
 }
@@ -5584,14 +5582,6 @@ void MachineObject::parse_opcp_upgrade_state(json& jj)
         }
     } catch (...) {}
 }
-
-// Custom fields: status fields outside the OPCP specification that a printer sends for behaviour of
-// its own, under print.extensions (OPCP 12, Extensions). The device layer reads none yet.
-void MachineObject::parse_custom_opcp_fields(const json& /*print*/) {}
-
-// Custom flags: what a printer's manifest says of behaviour of its own, in the extensions object beside
-// its capabilities (OPCP 12, Extensions). The device layer reads none yet.
-void MachineObject::parse_custom_opcp_flags(const json& /*extensions*/) {}
 
 // ipcam's recording, timelapse and resolution settings and xcam's detectors (OPCP 08). The agent
 // reads the stream and the picture's orientation itself.
@@ -6825,9 +6815,6 @@ void MachineObject::apply_capability_manifest(const json& info)
 
     m_config->ParseConfig(device_config);
     m_fan->SetSupportFans(read_flag_bool("support_aux_fan"), read_flag_bool("support_chamber_fan"));
-
-    const auto extensions_it = info.find("extensions");
-    parse_custom_opcp_flags(extensions_it != info.end() && extensions_it->is_object() ? *extensions_it : none);
 }
 
 // An OPCP printer's hardware, from its manifest's topology (OPCP 06, Topology): the units and each
