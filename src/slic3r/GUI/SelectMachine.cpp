@@ -1,6 +1,5 @@
 #include "SelectMachine.hpp"
 #include "I18N.hpp"
-#include "format.hpp"
 
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/Thread.hpp"
@@ -516,21 +515,8 @@ SelectMachineDialog::SelectMachineDialog(Plater *plater)
     m_filament_panel->SetMaxSize(wxSize(FromDIP(670), -1));
     m_filament_panel_sizer = new wxBoxSizer(wxVERTICAL);
 
-    m_nozzle_selector = new ::ComboBox(m_filament_panel, wxID_ANY, wxEmptyString, wxDefaultPosition,
-                                       wxSize(FromDIP(200), -1), 0, nullptr, wxCB_READONLY);
-    m_nozzle_selector->Hide();
-    m_nozzle_selector->Bind(wxEVT_COMBOBOX, [this](wxCommandEvent& event) {
-        update_nozzle_filter();
-        event.Skip();
-    });
-    m_filament_panel_sizer->Add(m_nozzle_selector, 0, wxLEFT | wxRIGHT | wxTOP, FromDIP(10));
     m_sizer_ams_mapping = new wxGridSizer(0, 10, FromDIP(7), FromDIP(7));
     m_filament_panel_sizer->Add(m_sizer_ams_mapping, 0, wxEXPAND|wxALL, FromDIP(10));
-    m_empty_nozzle_notice = new Label(m_filament_panel, _L("No filaments are assigned to this sliced nozzle."));
-    m_empty_nozzle_notice->SetFont(::Label::Body_13);
-    m_empty_nozzle_notice->SetBackgroundColour(wxColour("#F8F8F8"));
-    m_empty_nozzle_notice->Hide();
-    m_filament_panel_sizer->Add(m_empty_nozzle_notice, 0, wxLEFT | wxRIGHT | wxBOTTOM, FromDIP(10));
     m_filament_panel->SetSizer(m_filament_panel_sizer);
     m_filament_panel->Layout();
     m_filament_panel->Fit();
@@ -1264,7 +1250,6 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
 
     if (m_print_type == FROM_NORMAL) {
         m_filaments_map = wxGetApp().plater()->get_partplate_list().get_curr_plate()->get_real_filament_maps(project_config);
-        update_nozzle_filter();
     }
     const auto& mapping_config = m_print_type == FROM_NORMAL ? full_config : m_required_data_config;
     // Card prints must choose the split from the same config the mapping will use. If the card
@@ -1274,6 +1259,24 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
         ? mapping_nozzle_option->values.size()
         : nozzle_nums;
     const int   device_tool_count = obj_->GetExtderSystem()->GetTotalExtderCount();
+
+    // SD-card payloads are indexed by filament_map. Keep every card unmapped if
+    // the file cannot represent all used filaments, rather than display a partial match.
+    if (m_print_type == FROM_SDCARD_VIEW &&
+        std::any_of(m_filaments.begin(), m_filaments.end(), [this](const FilamentInfo& filament) {
+            return filament.id < 0 || static_cast<size_t>(filament.id) >= m_filaments_map.size();
+        })) {
+        m_ams_mapping_result.clear();
+        for (const auto& filament : m_filaments) {
+            auto unmapped = filament;
+            unmapped.tray_id = -1;
+            unmapped.ams_id.clear();
+            unmapped.slot_id.clear();
+            m_ams_mapping_result.push_back(std::move(unmapped));
+        }
+        sync_ams_mapping_result(m_ams_mapping_result);
+        return false;
+    }
 
     int filament_result = 0;
     std::vector<bool> map_opt;  //four values: use_left_ams, use_right_ams, use_left_ext, use_right_ext
@@ -1430,13 +1433,26 @@ bool SelectMachineDialog::do_ams_mapping(MachineObject *obj_,bool use_ams)
                 }
                 int result_second = DevMappingUtil::ams_filament_mapping(obj_, m_filament_right, m_ams_mapping_result_right, map_opt);
 
-                //m_ams_mapping_result.clear();
-                m_ams_mapping_result.resize(m_ams_mapping_result_left.size() + m_ams_mapping_result_right.size());
-                std::merge(m_ams_mapping_result_left.begin(), m_ams_mapping_result_left.end(), m_ams_mapping_result_right.begin(),
-                    m_ams_mapping_result_right.end(), m_ams_mapping_result.begin(),
-                    [](const FilamentInfo& f1, const FilamentInfo& f2) {
-                        return f1.id < f2.id; // Merge based on age
-                    });
+                // Keep filaments with unresolved sides in the result as unmapped, so a
+                // partial automatic match cannot be treated as a complete mapping. Preserve
+                // the input order even when the imported filament list is not sorted by ID.
+                m_ams_mapping_result.clear();
+                for (const auto& filament : m_filaments) {
+                    const auto find_filament = [&](const FilamentInfo& result) { return result.id == filament.id; };
+                    const auto left = std::find_if(m_ams_mapping_result_left.begin(), m_ams_mapping_result_left.end(), find_filament);
+                    const auto right = std::find_if(m_ams_mapping_result_right.begin(), m_ams_mapping_result_right.end(), find_filament);
+                    if (left != m_ams_mapping_result_left.end()) {
+                        m_ams_mapping_result.push_back(*left);
+                    } else if (right != m_ams_mapping_result_right.end()) {
+                        m_ams_mapping_result.push_back(*right);
+                    } else {
+                        auto unmapped = filament;
+                        unmapped.tray_id = -1;
+                        unmapped.ams_id.clear();
+                        unmapped.slot_id.clear();
+                        m_ams_mapping_result.push_back(std::move(unmapped));
+                    }
+                }
                 filament_result = (result_first && result_second);
             }
         }
@@ -1570,7 +1586,12 @@ bool SelectMachineDialog::get_ams_mapping_result(const MachineObject* obj, std::
                     if (m_ams_mapping_result[k].id == i) {
                         tray_id                      = m_ams_mapping_result[k].tray_id;
                         mapping_item["ams"]          = tray_id;
-                        mapping_item["filamentType"] = m_filaments[k].type;
+                        const auto filament = std::find_if(m_filaments.begin(), m_filaments.end(),
+                                                           [i](const FilamentInfo& f) { return f.id == i; });
+                        if (filament != m_filaments.end()) {
+                            mapping_item["filamentType"] = filament->type;
+                            mapping_item["sourceColor"] = filament->color;
+                        }
                         if (i >= 0 && i < wxGetApp().preset_bundle->filament_presets.size()) {
                             auto it = wxGetApp().preset_bundle->filaments.find_preset(wxGetApp().preset_bundle->filament_presets[i]);
                             if (it != nullptr) { mapping_item["filamentId"] = it->filament_id; }
@@ -1582,7 +1603,6 @@ bool SelectMachineDialog::get_ams_mapping_result(const MachineObject* obj, std::
                                 mapping_item["nozzleId"] = task_nozzle_id;
                         }
                         // convert #RRGGBB to RRGGBBAA
-                        mapping_item["sourceColor"] = m_filaments[k].color;
                         mapping_item["targetColor"] = m_ams_mapping_result[k].color;
                         // The legacy v0 mapping array encodes an external spool as -1, a BBL-firmware
                         // contract. A generic printer keeps the virtual tray id (255 - extruder) so
@@ -3044,7 +3064,7 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 
         for (auto fs : m_filaments) {
             if (fs.id == m_ams_mapping_result[i].id) {
-                filament_brand = m_filaments[i].brand;
+                filament_brand = fs.brand;
             }
         }
 
@@ -3142,8 +3162,8 @@ void SelectMachineDialog::on_ok_btn(wxCommandEvent &event)
 
         for (auto fs : m_filaments) {
             if (fs.id == m_ams_mapping_result[i].id) {
-                filament_brand = m_filaments[i].brand;
-                filament_id = m_filaments[i].filament_id;
+                filament_brand = fs.brand;
+                filament_id = fs.filament_id;
             }
         }
 
@@ -3287,16 +3307,9 @@ void SelectMachineDialog::EnableEditing(bool enable)
         if (item) {item->GetWindow()->Enable(enable);}
     }
 
-    if (m_display_nozzle_count > 2) {
-        // Filtered-out cards are detached from the grid but must keep the same
-        // enabled state when they become visible again.
-        for (const auto& entry : m_materialList)
-            entry.second->item->Enable(enable);
-    } else {
-        for (size_t i = 0; i < m_sizer_ams_mapping->GetItemCount(); ++i) {
-            wxSizerItem *item = m_sizer_ams_mapping->GetItem(i);
-            if (item) { item->GetWindow()->Enable(enable); }
-        }
+    for (size_t i = 0; i < m_sizer_ams_mapping->GetItemCount(); ++i) {
+        wxSizerItem *item = m_sizer_ams_mapping->GetItem(i);
+        if (item) { item->GetWindow()->Enable(enable); }
     }
 
     /*mapping link*/
@@ -4236,18 +4249,21 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
         MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
         if (!validate_manual_mapping(obj, old_filament_id, evt.GetInt(), wxAtoi(selection_data_arr[6]), wxAtoi(selection_data_arr[7])))
             return;
-        if (m_mapping_popup.m_tool_filter) {
-            // Keep missing automatic results explicitly unmapped, so validation still covers every filament.
-            for (const auto& filament : m_filaments) {
-                const auto found = std::find_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(),
-                                                [&](const FilamentInfo& result) { return result.id == filament.id; });
-                if (found == m_ams_mapping_result.end()) {
-                    auto unmapped = filament;
-                    unmapped.tray_id = -1;
-                    unmapped.ams_id.clear();
-                    unmapped.slot_id.clear();
-                    m_ams_mapping_result.push_back(std::move(unmapped));
-                }
+        const auto selected_filament = std::find_if(m_filaments.begin(), m_filaments.end(),
+                                                    [&](const FilamentInfo& filament) { return filament.id == old_filament_id; });
+        if (selected_filament == m_filaments.end())
+            return;
+        // Keep missing automatic results explicitly unmapped, so validation covers every
+        // filament and the selected result can always be updated.
+        for (const auto& filament : m_filaments) {
+            const auto found = std::find_if(m_ams_mapping_result.begin(), m_ams_mapping_result.end(),
+                                            [&](const FilamentInfo& result) { return result.id == filament.id; });
+            if (found == m_ams_mapping_result.end()) {
+                auto unmapped = filament;
+                unmapped.tray_id = -1;
+                unmapped.ams_id.clear();
+                unmapped.slot_id.clear();
+                m_ams_mapping_result.push_back(std::move(unmapped));
             }
         }
         if (m_print_type == PrintFromType::FROM_NORMAL) {//todo:support sd card
@@ -5563,7 +5579,7 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         std::string filament_brand;
 
         for (auto& fs : m_filaments) {
-            if (fs.id == m_ams_mapping_result[i].id) { filament_brand = m_filaments[i].brand; }
+            if (fs.id == m_ams_mapping_result[i].id) { filament_brand = fs.brand; }
         }
 
         DevFilaBlacklist::CheckFilamentInfo check_info;
@@ -5943,8 +5959,6 @@ void SelectMachineDialog::on_dpi_changed(const wxRect &suggested_rect)
     }
 
     m_mapping_popup.msw_rescale();
-    m_nozzle_selector->Rescale();
-    m_nozzle_selector->SetMinSize(wxSize(FromDIP(200), -1));
 
     Fit();
     Refresh();
@@ -6267,40 +6281,37 @@ void SelectMachineDialog::reset_and_sync_ams_list()
         m_filament_panel_sizer->Layout();
     }
 
-    configure_nozzle_selector(nozzle_nums);
+    advance_manual_mapping_generation();
+    m_display_nozzle_count = nozzle_nums;
     // Orca: a filament switch feeds both extruders, so the per-nozzle material items collapse into
     // the single panel. Reposition once the selected machine's switch state is known (no-op otherwise).
     DeviceManager* dev_for_update = wxGetApp().getDeviceManager();
     update_material_item_pos(dev_for_update ? dev_for_update->get_selected_machine() : nullptr);
+    m_scroll_area->Layout();
+    m_scroll_area->FitInside();
 
     // reset_ams_material();//show "-"
 }
 
 // Orca: collapse the per-nozzle material items into the single panel when the printer has one
 // extruder or a filament switch (both feed a single logical mapping surface), or when the plate is
-// sliced for one nozzle (it has no left/right filament map); otherwise keep the left/right split.
+// sliced for a count other than two; otherwise keep the left/right split.
 // Early-returns unless an item is actually in the wrong panel.
 void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
 {
-    if (m_display_nozzle_count > 2) {
-        update_nozzle_filter();
-        return;
-    }
     if (!obj_) {
         return;
     }
 
     const bool is_single_head = obj_->GetExtderSystem()->GetTotalExtderCount() < 2;
     const bool has_switcher = obj_->GetFilaSwitch()->IsInstalled();
-    // reset_and_sync_ams_list() fills m_filaments_map only for a multi-nozzle plate
-    const auto& full_config = wxGetApp().preset_bundle->full_config();
-    const bool single_nozzle_plate = full_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size() < 2;
-    const bool use_single_panel = is_single_head || has_switcher || single_nozzle_plate;
+    const auto& full_config = m_print_type == FROM_SDCARD_VIEW ? m_required_data_config : wxGetApp().preset_bundle->full_config();
+    const bool use_single_panel = is_single_head || has_switcher || m_display_nozzle_count != 2;
     const int  device_tool_count = obj_->GetExtderSystem()->GetTotalExtderCount();
 
     // Device side of a filament. The two-tool identity/reversal rule comes from the shared helper;
-    // map 1/2 keeps the previous fallback for non-two-tool printers, and other values stay in
-    // whatever panel they were created in.
+    // map 1/2 keeps the previous fallback for non-two-tool printers. Unresolved assignments
+    // stay visible on the right, as when the cards are initially created.
     const auto side_of = [&](int filament_id) {
         const int side = dual_tool_display_side(m_filaments_map, filament_id, full_config, obj_, device_tool_count);
         if (side != INVALID_EXTRUDER_ID)
@@ -6319,15 +6330,13 @@ void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
         const auto& material_id = iter.second->id;
         const auto& material_item = iter.second->item;
         if (use_single_panel) {
-            if (!m_sizer_ams_mapping->IsShown(material_item)) {
+            if (material_item->GetContainingSizer() != m_sizer_ams_mapping) {
                 to_change_pos = true;
             }
+        } else if (side_of(material_id) == DEPUTY_EXTRUDER_ID) {
+            to_change_pos = material_item->GetContainingSizer() != m_sizer_ams_mapping_left;
         } else {
-            if (side_of(material_id) == DEPUTY_EXTRUDER_ID && !m_sizer_ams_mapping_left->IsShown(material_item)) {
-                to_change_pos = true;
-            } else if (side_of(material_id) == MAIN_EXTRUDER_ID && !m_sizer_ams_mapping_right->IsShown(material_item)) {
-                to_change_pos = true;
-            }
+            to_change_pos = material_item->GetContainingSizer() != m_sizer_ams_mapping_right;
         }
 
         if (to_change_pos) break;
@@ -6348,17 +6357,15 @@ void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
         const auto& material_id = iter.second->id;
         const auto& material_item = iter.second->item;
         if (use_single_panel) {
-            if (!m_sizer_ams_mapping->IsShown(material_item)) {
-                material_item->Reparent(m_filament_panel);
-                m_sizer_ams_mapping->Add(material_item, 0, wxALL, FromDIP(5));
-                sizer_count++;
-            }
+            material_item->Reparent(m_filament_panel);
+            m_sizer_ams_mapping->Add(material_item, 0, wxALL, FromDIP(5));
+            sizer_count++;
         } else {
             if (side_of(material_id) == DEPUTY_EXTRUDER_ID) {
                 material_item->Reparent(m_filament_left_panel);
                 m_sizer_ams_mapping_left->Add(material_item, 0, wxALL, FromDIP(5));
                 left_sizer_count++;
-            } else if (side_of(material_id) == MAIN_EXTRUDER_ID) {
+            } else {
                 material_item->Reparent(m_filament_right_panel);
                 m_sizer_ams_mapping_right->Add(material_item, 0, wxALL, FromDIP(5));
                 right_sizer_count++;
@@ -6392,49 +6399,6 @@ void SelectMachineDialog::update_material_item_pos(MachineObject* obj_)
     Layout();
 }
 
-void SelectMachineDialog::configure_nozzle_selector(size_t nozzle_count)
-{
-    advance_manual_mapping_generation();
-    const int previous = m_nozzle_selector->GetSelection();
-    const size_t old_count = m_display_nozzle_count;
-    const bool count_changed = m_display_nozzle_count != nozzle_count;
-    m_display_nozzle_count = nozzle_count;
-    if (nozzle_count > 2) {
-        const auto& map = nozzle_display_map();
-        int first_used = -1;
-        bool previous_used = false;
-        for (const auto& entry : m_materialList) {
-            const int id = entry.second->id;
-            if (id >= 0 && static_cast<size_t>(id) < map.size() && map[id] > 0 && static_cast<size_t>(map[id]) <= nozzle_count) {
-                if (first_used < 0)
-                    first_used = map[id] - 1;
-                if (map[id] - 1 == previous)
-                    previous_used = true;
-            }
-        }
-        if (count_changed) {
-            m_nozzle_selector->CloseDropdown();
-            m_nozzle_selector->Clear();
-            for (size_t i = 0; i < nozzle_count; ++i)
-                // TRN: This is the nozzle number in the sliced project, not necessarily the physical printer nozzle.
-                m_nozzle_selector->Append(format_wxstr(_L("Sliced nozzle %1%"), i + 1));
-        }
-        const bool previous_valid = old_count > 2 && previous >= 0 && static_cast<size_t>(previous) < nozzle_count;
-        const int selection = previous_valid && (previous_used || first_used < 0) ? previous : first_used;
-        if (count_changed || selection != previous)
-            m_nozzle_selector->SetSelection(selection >= 0 ? selection : 0);
-        m_nozzle_selector->Show();
-        update_nozzle_filter();
-    } else {
-        m_nozzle_selector->CloseDropdown();
-        m_nozzle_selector->Hide();
-        m_empty_nozzle_notice->Hide();
-    }
-    m_filament_panel_sizer->Layout();
-    m_scroll_area->Layout();
-    m_scroll_area->FitInside();
-}
-
 const std::vector<int>& SelectMachineDialog::nozzle_display_map() const
 {
     if (m_print_type == FROM_SDCARD_VIEW && m_filaments_map.empty()) {
@@ -6459,6 +6423,10 @@ std::optional<int> SelectMachineDialog::manual_mapping_tool(MachineObject* obj, 
 
 bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filament_id, int tray_id, int ams_id, int slot_id) const
 {
+    // SD-card payloads are indexed by filament_map; an absent index cannot be sent.
+    if (m_print_type == FROM_SDCARD_VIEW &&
+        (filament_id < 0 || static_cast<size_t>(filament_id) >= m_filaments_map.size()))
+        return false;
     const auto tool = manual_mapping_tool(obj, filament_id);
     if (!tool)
         return !m_mapping_popup.m_tool_filter;
@@ -6494,57 +6462,6 @@ bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filame
             return false;
     }
     return true;
-}
-
-void SelectMachineDialog::update_nozzle_filter()
-{
-    if (m_display_nozzle_count <= 2)
-        return;
-    const int nozzle = m_nozzle_selector->GetSelection() + 1;
-    const auto& display_map = nozzle_display_map();
-    Material* first_visible = nullptr;
-    bool selected_visible = false;
-    bool visibility_changed = false;
-    bool any_visible = false;
-    for (const auto& entry : m_materialList) {
-        const int id = entry.second->id;
-        const int mapped = id >= 0 && static_cast<size_t>(id) < display_map.size() ? display_map[id] : 0;
-        // Keep unresolved assignments visible so they can still be inspected.
-        const bool visible = mapped <= 0 || static_cast<size_t>(mapped) > m_display_nozzle_count || mapped == nozzle;
-        any_visible |= visible;
-        if (entry.second->item->IsShown() != visible) {
-            entry.second->item->Show(visible);
-            visibility_changed = true;
-        }
-        if (visible && entry.second->item->m_enable) {
-            if (!first_visible)
-                first_visible = entry.second;
-            if (id == m_current_filament_id)
-                selected_visible = true;
-        }
-    }
-    if (m_empty_nozzle_notice->IsShown() == any_visible) {
-        m_empty_nozzle_notice->Show(!any_visible);
-        visibility_changed = true;
-    }
-    if (!selected_visible) {
-        for (const auto& entry : m_materialList)
-            entry.second->item->on_normal();
-        m_current_filament_id = first_visible ? first_visible->id : -1;
-        if (first_visible)
-            first_visible->item->on_selected();
-    }
-    if (visibility_changed) {
-        // A hidden wxGridSizer item still occupies its grid cell. Keep only visible
-        // cards in the sizer so each nozzle's cards start at the first column.
-        m_sizer_ams_mapping->Clear(false);
-        for (const auto& entry : m_materialList)
-            if (entry.second->item->IsShown())
-                m_sizer_ams_mapping->Add(entry.second->item, 0, wxALL, FromDIP(5));
-        m_filament_panel_sizer->Layout();
-        m_scroll_area->Layout();
-        m_scroll_area->FitInside();
-    }
 }
 
 void SelectMachineDialog::clone_thumbnail_data() {
@@ -6972,13 +6889,10 @@ void SelectMachineDialog::set_default_from_sdcard()
             const bool map_says_left = side == DEPUTY_EXTRUDER_ID ||
                                        (side == INVALID_EXTRUDER_ID && fo.id >= 0 && (size_t) fo.id < m_filaments_map.size() &&
                                         m_filaments_map[fo.id] == 1);
-            const bool map_says_right = side == MAIN_EXTRUDER_ID ||
-                                        (side == INVALID_EXTRUDER_ID && fo.id >= 0 && (size_t) fo.id < m_filaments_map.size() &&
-                                         m_filaments_map[fo.id] == 2);
             if (map_says_left) {
                 item = new MaterialItem(m_filament_left_panel, wxColour(fo.color), fo.get_display_filament_type());
                 m_sizer_ams_mapping_left->Add(item, 0, wxALL, FromDIP(5));
-            } else if (map_says_right) {
+            } else {
                 item = new MaterialItem(m_filament_right_panel, wxColour(fo.color), fo.get_display_filament_type());
                 m_sizer_ams_mapping_right->Add(item, 0, wxALL, FromDIP(5));
             }
@@ -7002,6 +6916,12 @@ void SelectMachineDialog::set_default_from_sdcard()
         item->Bind(wxEVT_LEFT_DOWN, [this, obj_, item, materials, fo](wxMouseEvent& e) {
             if (!item->m_enable) {return;}
             if (!m_check_flag || m_print_status == PrintDialogStatus::PrintStatusUnsupportedPrinter) { return; } /*STUDIO-11301*/
+            if (fo.id < 0 || static_cast<size_t>(fo.id) >= m_filaments_map.size()) {
+                MessageDialog dialog(this, _L("Re-slice the file to restore the missing filament mapping for this color."),
+                                     "", wxICON_WARNING | wxOK);
+                dialog.ShowModal();
+                return;
+            }
 
             MaterialHash::iterator iter = m_materialList.begin();
             while (iter != m_materialList.end()) {
@@ -7056,7 +6976,9 @@ void SelectMachineDialog::set_default_from_sdcard()
         m_filaments.push_back(fo);
     }
 
-    if (m_required_data_plate_data_list[m_print_plate_idx]->slice_filaments_info.size() <= 4) {
+    if (diameters_count > 2) {
+        m_sizer_ams_mapping->SetCols(8);
+    } else if (m_required_data_plate_data_list[m_print_plate_idx]->slice_filaments_info.size() <= 4) {
         m_sizer_ams_mapping->SetCols(m_required_data_plate_data_list[m_print_plate_idx]->slice_filaments_info.size());
     }
     else {
@@ -7074,7 +6996,14 @@ void SelectMachineDialog::set_default_from_sdcard()
         first_enabled->on_selected();
     }
 
-    configure_nozzle_selector(diameters_count);
+    advance_manual_mapping_generation();
+    m_display_nozzle_count = diameters_count;
+    update_material_item_pos(obj_);
+    m_filament_panel_sizer->Layout();
+    m_filament_panel_left_sizer->Layout();
+    m_filament_panel_right_sizer->Layout();
+    m_scroll_area->Layout();
+    m_scroll_area->FitInside();
     reset_ams_material();
 
     // basic info
