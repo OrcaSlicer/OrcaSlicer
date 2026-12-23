@@ -24,6 +24,7 @@ add_executable(${_TEST_NAME}_tests
 	test_gcodewriter.cpp
 	test_imex_mode_gcode.cpp
 	test_imex_slice_offset.cpp
+	test_lane_feeds.cpp
 	test_cardinality.cpp
 	test_model.cpp
 	test_multifilament.cpp
@@ -32,6 +33,7 @@ add_executable(${_TEST_NAME}_tests
 	test_perimeters.cpp
 	# Seam geometry and pipeline regressions share the existing Print fixtures.
 	test_precise_seam.cpp
+	test_pressure_equalizer.cpp
 	test_print.cpp
 	test_printobject.cpp
 	test_mixed_filament.cpp

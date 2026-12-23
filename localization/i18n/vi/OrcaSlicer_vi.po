@@ -6751,6 +6751,10 @@ msgstr "Chiều cao lớp"
 msgid "Line Width"
 msgstr "Độ rộng đường"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Phần nhô"
+
 msgid "Actual Speed"
 msgstr "Tốc độ thực tế"
 
@@ -40341,3 +40345,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "nhập svg thất bại: không thể phân tích dữ liệu svg đã nhập."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Siêu dữ liệu phần nhô"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Chỉ ghi dữ liệu phần nhô của thành, bề mặt trên, bề mặt dưới và cầu bên ngoài vào G-code. Thao tác này bật chế độ xem Phần nhô trong tab Xem trước. Các lệnh máy in không thay đổi, nhưng quá trình slice có thể lâu hơn và tệp G-code có thể lớn hơn."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Phần nhô: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Phần nhô: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Phần nhô: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Phần nhô (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Phần nhô (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Chỉ thành, bề mặt trên, bề mặt dưới và cầu bên ngoài có dữ liệu phần nhô."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Hiển thị theo phần trăm"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Hiển thị theo thang logarit"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Ẩn support"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Bật: tỷ lệ chiều rộng của mỗi đường không có vật liệu bên dưới. Các thành vươn ra quá một chiều rộng đường sẽ hiển thị tỷ lệ tối đa.\n"
+"Tắt: góc. Thành ngoài hiển thị góc của bề mặt, thành trong hiển thị góc của cạnh ngoài riêng. Bề mặt trên, bề mặt dưới và cầu bên ngoài hiển thị góc tương đương, nhảy lên 90° khi hoàn toàn không có vật liệu đỡ bên dưới."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Phân bố màu trên các giá trị nhỏ để phần nhô nhẹ dễ nhận thấy hơn, còn phần nhô dốc dùng chung các màu cuối."

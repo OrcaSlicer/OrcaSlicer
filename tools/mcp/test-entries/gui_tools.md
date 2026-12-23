@@ -3,9 +3,11 @@
 The design of this area's sweep tests. The rules every entry follows and the grades are in
 [TESTS.md](../TESTS.md).
 
-Four tests:
+Five tests:
 
 - `test_gui_tools` drives the app's own menus, rows, popups and web dialogs with the generic GUI tools.
+- `test_search_popups` opens, types into and closes the settings search and the object list's search, two popups
+  that close themselves unless the pointer is over them.
 - `test_canvas_toolbar` drives the 3D views' own round buttons, sliders and menus, which ImGui draws, by the refs
   `widget_list` gives them, and the Preview's view state `app_state` and `view_set` give.
 - `test_recording` makes and encodes recordings. What it can check depends on the machine's
@@ -14,18 +16,20 @@ Four tests:
   action's arguments doing what a person's pick does. Part of that needs the Design tab, which every app the sweep
   launches has.
 
-Each runs in its job's app after the tests before it.
+Each runs in its job's app after the tests before it; `test_search_popups` runs in the serial phase, since it moves
+the system pointer.
 
 ## `test_gui_tools`
 `test_gui_tools.py` · Python
 
 **Tests:** The generic GUI tools on the app's own widgets, as an agent drives any of them: context menus and a
-button's menu listed and run by path without being shown, the Edit menu's items, the rows of the object list, of
-Compare presets and of the parameter table, the print button's popup, a drop-down list, and Orca's web dialogs (the
-preset bundle dialog with the Export dialog above it, the colour picker over the filament picker, the setup wizard
-and its pages' navigation, the Flushing volumes dialog), with the web view `webview_run_javascript` runs in while
-they are open. Every menu item, row and page element the test runs or clicks is checked by what it does to the
-project, the selection, the camera or the settings; a menu's listing is checked by the items it holds.
+button's menu listed and run by path without being shown, a person's own menu left open right after a call, the Edit
+menu's items, the rows of the object list, of Compare presets and of the parameter table, the print button's popup, a
+drop-down list, and Orca's web dialogs (the preset bundle dialog with the Export dialog above it, the colour picker
+over the filament picker, the setup wizard and its pages' navigation, the Flushing volumes dialog), with the web view
+`webview_run_javascript` runs in while they are open. Every menu item, row and page element the test runs or clicks is
+checked by what it does to the project, the selection, the camera or the settings; a menu's listing is checked by the
+items it holds.
 
 **Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
 filaments: [GENERIC_PLA]}`, on which every scenario runs. The web dialogs scenario starts with `start(c,
@@ -113,6 +117,50 @@ Hell`, then `Add Models`, `Paste` and `Show Labels`.
 | 20 | the same with `popup_item: "Delete"` | as after 16 | reply `ran` `Delete`; `app_state.presets.filaments` has 1 entry and `colours()` is `#0000FF`: the slot whose button was clicked is the one deleted |
 | 21 | `object_select {all: true}`, then `C` | as after 16 | `selection()` objects `[0, 1]` after the select; the items hold `Assemble`, `Align/Distribute>Align left (-X)` and `Delete`, and not `Add Part>Cube`: the menu is the multi-selection's, not one object's |
 | 22 | `C` with `popup_item: "Delete"` | none | reply `ran` `Delete`: the multi-selection's Delete removes both objects; `app_state.objects` 0, `closed_menus` `[]`, `dialogs()` `[]` |
+
+**Scenario: a person's menu right after a call** (Windows)
+
+A menu that a call opens is taken instead of shown. One that a person opens is shown, also right after a call. The
+scenario runs on the empty project with the iso view (`view_set {camera: "iso"}`), so that the menu is the empty
+space's.
+
+It runs only when named, `test_gui_tools.py --only "a person's menu"`, and a run without it, as the sweep's, prints
+SKIP with the reason: the system shows these menus over every window on the desktop, also those of other apps, so they
+would disturb whoever works there. Run it after a change to the app's idle handlers or to how the inspector takes
+menus, with no other test showing menus at the same time.
+
+`P` is a person's right click at `E`'s pixel, sent through Windows and not by a call: `WM_RBUTTONDOWN` and
+`WM_RBUTTONUP` posted to the 3D view's window, the app's visible window whose class starts with `wxGLCanvas`. It moves
+no pointer, so other tests can run beside it. `shown()` is whether the app has a visible window of the system's menu
+class, `#32768`. `close()` sends `WM_CANCELMODE` to the window that owns the menu (`GetGUIThreadInfo`), which closes
+it, and waits up to 30 s for `shown()` to be false. The scenario ends with `close()` also when a step fails, since
+`start()` closes no menu.
+
+`person(call)` makes the call and then `P`, and holds when `shown()` comes true less than 1 s after the call was sent
+and is still true after `app_state` is called three times. The 1 s is the app's own limit (`kMenuWindowGrace`): it
+takes no menu that opens later than that after a call, so only a menu shown sooner proves that the call's hold ended
+with the call. An attempt that does not hold is closed and made again until one holds or 30 s pass. On a busy machine
+a menu can come too late to prove anything, a click can come before the app's first idle after the call, which counts
+as the call's, and another app that comes to the front closes the menu.
+
+`elsewhere()` is a person's right click at another place while a menu is open, which closes that menu and opens one
+there. With a person's menu open it calls `app_state`, then posts `WM_CANCELMODE` to the menu's owner and the click at
+pixel `{x: 900, y: 200}` of the view together, so that the app has no idle in between. It holds when a menu whose
+window is at another place than the first one's is shown less than 1 s after the call was sent, and is still shown
+after one more `app_state`. An attempt with no menu open first waits 1 s without a call and opens one with `P`.
+Attempts repeat as for `person(call)`.
+
+| # | Step | Checked after |
+|---|---|---|
+| 1 | `person(app_state)` | holds within 30 s: a call that only reads leaves the next menu to the person |
+| 2 | `elsewhere()` | holds within 30 s: a call made while a person's menu is open leaves the next menu to the person too |
+| 3 | `close()` | no menu is shown |
+| 4 | `E` | the reply's menu is `DEFAULT` with `Paste` disabled, and `shown()` is false: the click of a call still lists its menu unseen |
+| 5 | `person(E)`, `E` made without its wait for idle | holds within 30 s: a call that took a menu leaves the next one to the person |
+| 6 | `close()`, then `app_state` | no menu is shown; `dialogs` `[]` |
+
+On other systems the scenario prints SKIP with the reason: the test has no way there to click in one app without
+moving the pointer the other tests share.
 
 **Scenario: rows of the object list**
 
@@ -233,7 +281,7 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
 
 | # | Step | Checked after |
 |---|---|---|
-| 1 | `widget_click {target: {class: "ComboBox", label: "Smooth Cool Plate"}}` | the popup's rows are exactly, in order, `Smooth Cool Plate`, `Engineering Plate`, `Smooth High Temp Plate`, `Textured PEI Plate`, `Textured Cool Plate`, `Cool Plate (SuperTack)` |
+| 1 | `widget_click {target: {class: "ComboBox", label: "Smooth Cool Plate"}}` | the popup's rows are exactly, in order, `Cool Plate (SuperTack)`, `Smooth Cool Plate`, `Textured Cool Plate`, `Engineering Plate`, `Smooth High Temp Plate`, `Textured PEI Plate`: the order of the filament settings' bed temperatures |
 | 2 | `widget_click {target: {row: "Textured PEI Plate"}}` | reply `clicked` `Textured PEI Plate`; the project's `curr_bed_type` `Textured PEI Plate`, and `plate_list` gives plate 0 that type |
 | 3 | `project_save {path: OUT/plate_type.3mf}` | `project_file()` of it gives `curr_bed_type` `Textured PEI Plate`: the pick is kept in the project file |
 | 4 | `widget_set_value {target: {class: "ComboBox", label: "Textured PEI Plate"}, value: "Smooth Cool Plate"}` | `curr_bed_type` `Cool Plate` |
@@ -334,6 +382,12 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
 - The menu items only listed, not run (the other add submenus, `Auto Drop`, the handy models, `Add Models`): the
   commands behind them are other tests' (`test_speed_dial` runs one handy model's action, and `object_add_primitive`
   is run throughout the objects tests).
+- A person's menu in the sweep, which leaves that scenario out, and on macOS and Linux, where it can't run. The same
+  code decides it on every system: the app's idle handler, `UiInspector::on_idle()` and `UiInspector::on_menu()`.
+- Which menu `P` opens: only that one is shown. Step 4 lists the menu of the same pixel.
+- How often a person's menu is taken: one attempt that holds passes, so a menu that is taken now and then does too.
+- A menu that a call's queued work opens after the call has returned, which is closed unseen: the unit test "a menu
+  opened while a call acts on the UI is listed, run by its path or closed unseen, never shown" covers it.
 - What the labels show: the canvas captures are compared with each other only, so a label drawn wrong but drawn
   passes.
 - `closed_menus` is checked empty with no control: a call fills it only when it opens a second menu, which the unit
@@ -775,3 +829,107 @@ is checked: `objects()` is one object, on plate 0, `bbox.size` `[20, 20, 20]` to
 
 **Strength:** Strong — each form is shown by what the call did to the project, the view or the reply, not by the call
 going through.
+
+## `test_search_popups`
+`test_search_popups.py` · Python
+
+**Tests:** The two search popups of the sidebar, driven with the generic GUI tools as a person uses them: the settings
+search, which the process preset's search icon opens in place of its preset row, and the object list's search, which
+opens when its field takes the focus. On Windows each closes itself as it opens unless the system pointer is over the
+field or the panel it opened from (`SearchDialog::Dismiss()`, `SearchObjectDialog::Dismiss()`), so a click must leave
+its pointer there until what the click queued has run (mcp-server.md, GUI automation). The test checks that
+`widget_click` opens each and it stays open, that `widget_list` lists it and its field, the sidebar's field named by
+its hint, that a screenshot of the main window shows it, that `widget_set_value` types into its field while it stays
+open and changes what it shows, and that `keyboard_press` Escape sent to the popup closes it and puts the sidebar back
+as it was. The system pointer is parked away from the sidebar first, so a Windows run tests the click's own pointer
+and not the real one.
+
+**Starts from:** `start(c)`, compared with `{printer: KLIPPER, process: KLIPPER_STD, filaments: [GENERIC_PLA]}`;
+`start()` leaves the sidebar on Global, the Prepare view and the main window 1600 × 900. Then, as `test_speed_dial_open`
+does, `window_set {position}` places the main window at the top left of the primary display's work area (`x` and `y` of
+the primary one in `app_state.displays`), and `park_pointer()` moves the system pointer to (0, 0) and reads it back
+there; (0, 0) is then the window's top bar or outside it, never the sidebar. On a native Wayland display, which takes
+no position and where an app neither moves nor reads the pointer, both are left out and print SKIP; every other check
+still runs, since the popups close there by the focus (`focus_left_popup()`), not by the pointer. The test runs
+exclusive in the sweep, since it moves the pointer.
+
+**Leaves:** The second scenario's project, its two objects from the Orca Cube handy model, and the sidebar on Objects,
+which the next `start()` replaces and resets. The settings search's field keeps its last text, hidden, until the
+search next opens and clears it. The main window at the top left of the primary display's work area, which
+`start()` does not move back, and the system pointer at (0, 0). Nothing in the data folder.
+
+**Reads:** `popups()` gives the popups `widget_list {target: "popup"}` lists, its nodes of kind `popup` (the walk also
+lists what each holds), each as its class and its `@x,y wxh` box. `node(text, kind)` gives the one shown node of
+`widget_list {target: "main", query: text}` whose kind and label are those, as its ref, value, flags and box, or none;
+`combo()` the one `TabPresetComboBox`; `canvas()` the `OrcaSceneCanvas`. `shot(name)` writes `window_screenshot {target:
+"main", include_image: false, save_path: OUT/<name>.png}` and decodes it (8-bit RGB or RGBA, rows defiltered).
+`box(a, b)` is the bounding box of the pixels that differ between two such pictures within `CROP`, or none. `CROP` is
+the columns left of the 3D view's left edge or of the open popup's right edge, whichever is further right (the popup's
+screen box less the window's `x`, which overshoots by the window's border): the sidebar and the popup, apart from
+the 3D view, where notifications and the arranged objects of the tests before may still change. Boxes from
+`widget_list` are in the app's units and pictures in pixels: each box is multiplied by `SCALE`, the first picture's
+width over the main window's `width` in `window_list`, rounded to a quarter: 1 on Windows, where wx's units are the
+screen's pixels, and the display's scale on macOS and GTK, where they are logical. `FIELD_S` is the settings search's field and
+`FIELD_O` the object search's: on Windows and macOS the sidebar's field, `{label: "Search in preset"}` and `{label:
+"Search plate, object and part."}`, named by their hints; on Linux, where GTK puts the field inside the popup, the ref
+of the one `TextInput` `widget_list {target: "popup"}` lists. Waits are `until()` with 30 s.
+
+**Scenario: the settings search**
+
+| # | Step | Checked after |
+|---|---|---|
+| 1 | the start | `node("Search in preset", "button")` is listed; `node("Search in preset", "text")` is not; `combo()` reads `0.20mm Standard @MyKlipper`, its box `ROW`; `popups()` `[]`; `shot("closed")` |
+| 2 | `widget_click {target: {label: "Search in preset"}}` | reply `{clicked: "Search in preset"}`; within 30 s `popups()` lists a popup; then `app_wait {for: idle}`, and `popups()` is one node of class `SearchDialog`: it stays open past what the click queued; no `combo()` and no `Search in preset` button listed; on Windows and macOS `node("Search in preset", "text")` is listed with no value and its top within `ROW`'s height of `ROW`'s top: the field takes the preset row; on Linux the popup lists one `TextInput`, with no value |
+| 3 | `shot("open")` | `box(closed, open)` is at least the popup's width and height (each times `SCALE`, less 2 px, and cut at the picture's edges, the popup's screen box less the window's `x` and `y`), and its top no higher than `ROW`'s top less 2 px: the popup is drawn, and nothing above the row changed |
+| 4 | `widget_set_value {target: FIELD_S, value: "brim", submit: false}` | reply `value` `brim`; `FIELD_S` reads `brim`; `popups()` still the one `SearchDialog`; `box(open, shot("typed"))` is not none and lies inside step 3's box, or starts at most 2 px above it where the field's focus border is painted after step 3's picture: the list in the popup changed |
+| 5 | `keyboard_press {target: {class: "SearchDialog"}, keys: "Escape"}` | reply `to` `SearchDialog`; within 30 s `popups()` `[]`; the `Search in preset` button and `combo()`, reading `0.20mm Standard @MyKlipper`, are listed again, and no `Search in preset` field; `box(closed, shot("after"))` is none or lies within `ROW`'s band, its top to its bottom: where the popup was is as before, and the row may differ by the focus the popup gives the search icon and by the delete button (see **Not checked**); `app_state.presets.process` `0.20mm Standard @MyKlipper`, `preset_list` marks no process preset modified, and `app_state.dialogs` `[]` |
+
+**Scenario: the object list's search**
+
+It starts where the first ends, with any popup `popups()` lists closed by `keyboard_press Escape` sent to it, so a
+first scenario that broke off with its popup open does not fail this one too; then `object_add_handy_model {model:
+"orca_cube"}`, the jobs `app_state.jobs` lists running waited out, and the sidebar's switch on Objects
+(`widget_set_value {target: {class: "SwitchButton", label: "Process"}, value: true}`, then `app_wait {for: idle}`).
+The start is checked: `objects()` is `([(0, "OrcaCube_v2.drc"), (0, "OrcaPlug_v2.drc")], [])`.
+
+| # | Step | Checked after |
+|---|---|---|
+| 6 | the start | `node("Search plate, object and part.", "text")` is listed, enabled and with no value, its box `BAR`; `popups()` `[]`; `shot("closed_o")` |
+| 7 | `widget_click {target: {label: "Search plate, object and part."}}` | reply `{clicked: "Search plate, object and part."}`; within 30 s `popups()` lists a popup; then `app_wait {for: idle}`, and `popups()` is one node of class `SearchObjectDialog`; on Linux the sidebar's field reads `[disabled]`, as the search disables it while its own field is open, and the popup lists one `TextInput`, with no value |
+| 8 | `shot("open_o")` | `box(closed_o, open_o)` is at least the popup's width and height, each times `SCALE` less 2 px and cut at the picture's edges as in step 3, and its top no higher than `BAR`'s top less 2 px |
+| 9 | `widget_set_value {target: FIELD_O, value: "plug", submit: false}` | reply `value` `plug`; `FIELD_O` reads `plug`; `popups()` still the one `SearchObjectDialog`; `box(open_o, shot("typed_o"))` is not none and lies inside step 8's box, or starts at most 2 px above it as in step 4: the list lost the cube's row |
+| 10 | `keyboard_press {target: {class: "SearchObjectDialog"}, keys: "Escape"}` | reply `to` `SearchObjectDialog`; within 30 s `popups()` `[]`; `node("Search plate, object and part.", "text")` is listed, enabled and with no value, as the search empties it on closing; `objects()` as at the start; `app_state.dialogs` `[]` |
+
+**To settle in review:**
+- The Linux and macOS runs. The test was run on Windows only. On Linux the field is looked up inside the popup, as the
+  GTK branches of `Search.cpp` build it, and the sweep's CI run on Linux is the first run of that branch; there step
+  10's empty sidebar field holds whether or not the search empties it, as `plug` went into the popup's field. In the
+  first Linux run, on a 1600 × 900 screen, the object search's popup ran 22 px past the screen's bottom edge, which is
+  why steps 3 and 8 cut the popup's box at the picture's edges.
+- Moving the pointer during a sweep on a desktop, as `test_speed_dial_open` does: exclusive in the sweep, but a person
+  using the machine sees the pointer jump.
+- A Windows run's other windows: once the click's pointer goes, the system's, at (0, 0), is the one a popup judges by,
+  so a toast or another window taking the activation during steps 3 to 5 or 8 to 9 closes the popup, as it would a
+  person's with the mouse off the sidebar. Exclusive narrows this but does not remove it.
+- The picture checks and the field's place. Measured on Windows at 100 % scale: opening the settings search changes a
+  box of 382 × 432 px, the popup's 382 × 402 and the row above it, and 23 % of the pixels inside the popup; typing
+  `brim` changes pixels only inside that box; after Escape the picture equals the one before the click outside the
+  preset row, where main shows the delete button. The field's
+  top and the preset row's are both 368. The test checks the box's extent and where the changes lie, not how many
+  pixels change.
+
+**Not checked:**
+- A person's Escape on Windows and macOS: their key goes to the field, which is outside the popup there, and does not
+  close it (`close_on_escape()` in `Search.cpp` is reached only where GTK puts the field inside the popup). The test
+  sends Escape to the popup, which its own handler closes on every platform.
+- The search's results: the popups draw their rows themselves and `widget_list` lists none, so a result is neither
+  read nor picked. Typing is checked by the field's value and by the popup's picture changing.
+- Closing a popup by a click outside it, and the object list's filtering by the text typed.
+- The settings search of the printer and filament settings, which opens from the same code in their own windows.
+- The preset row's delete button: whether the search's closing shows it is another change's to test. On main the
+  closing shows it for a system preset, so step 5 compares the picture outside the preset row only.
+- The pointer during the clicks: the test does not read whether a click moved the system pointer.
+- A Windows run with the system pointer over the sidebar: there a popup stays open without the click's own pointer.
+
+**Strength:** Partial — opening, listing, typing and closing are checked exactly, and the Windows run catches a click
+that leaves no pointer behind, but the popups' pictures are checked by where they change, and their results not at all.

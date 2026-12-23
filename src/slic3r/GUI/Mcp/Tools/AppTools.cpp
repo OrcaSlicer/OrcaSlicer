@@ -233,6 +233,13 @@ json app_state(AutomationRuntime& runtime)
     if (GLCanvas3D* canvas = shown_canvas(); canvas != nullptr && canvas->get_wxglcanvas()->IsShownOnScreen())
         state["camera"] = camera_state(plater->get_camera(), canvas->get_scale());
     state["view"] = view_state(*plater);
+    json frames = json::object();
+    for (GLCanvas3D* c : ui_canvases()) {
+        const GLCanvas3D::FrameCounts& n = c->frame_counts();
+        frames[canvas_name(c)] = {{"presented", n.presented}, {"scene", n.scene},       {"reused", n.reused},
+                                  {"unchanged", n.unchanged}, {"pending", c->has_frame_pending()}};
+    }
+    state["frames"] = std::move(frames);
     // The open gizmo, on the canvas shown first.
     state["gizmo"] = nullptr;
     std::vector<GLCanvas3D*> canvases = live_canvases();
@@ -495,7 +502,11 @@ void register_app_tools(CommandCatalog& catalog, [[maybe_unused]] bool cad)
         "view it belongs to), slicing state, "
         "the Preview's view type, time mode, layer range (1-based, with their Z) and moves slider (moves: the top layer's last "
         "move drawn, as the slider's label shows it, and the layer's count), and the camera of the 3D view shown "
-        "(camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). What "
+        "(camera: type, `look_at`, position, zoom, `click_px_per_mm`, elevation and azimuth, as `view_set` replies with it). "
+        "The frames each 3D view has drawn since it was made (frames, by view: `presented` to the screen; `scene`, which "
+        "drew the 3D scene; `reused`, which took the scene drawn last instead; `unchanged`, reused frames identical to the "
+        "one on screen, so not presented; `pending`: the view is shown and has a frame asked for that it has yet to "
+        "draw); reading them asks for none. What "
         "is going on: open modal "
         "dialogs, each with its title, buttons (`enabled: false` when disabled) and a message that reads it as shown: its "
         "text and its controls row by row, fields `[value]`, choices [value ▾], checkboxes `[x]` / [ ] / [-], radio and "

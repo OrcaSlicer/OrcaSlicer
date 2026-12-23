@@ -50,6 +50,7 @@
 #include "libslic3r/Utils.hpp"
 #include "Plater.hpp"
 #include "PartPlate.hpp"
+#include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 
 namespace Slic3r { namespace GUI {
@@ -129,8 +130,11 @@ int calib_filament_extruder(size_t filament_id)
     Plater&             plater  = *wxGetApp().plater();
     const auto*         nozzles = bundle.printers.get_edited_preset().config.option<ConfigOptionFloats>("nozzle_diameter");
     const bool          assigns_tools = selected_printer_assigns_tools();
-    return bed_exclusion_extruder_for_filament(filament_id, plater.get_global_filament_map(), plater.get_global_filament_map_mode(),
-                                               assigns_tools, false, nozzles != nullptr ? nozzles->size() : 1);
+    // The printer's lanes fix the toolhead of their filaments, whatever the project's map says.
+    std::vector<int>    filament_map  = plater.get_global_filament_map();
+    const bool          lanes_fix_map = apply_lane_feeds(bundle.printers.get_edited_preset().config, filament_map);
+    return bed_exclusion_extruder_for_filament(filament_id, filament_map, plater.get_global_filament_map_mode(),
+                                               assigns_tools, lanes_fix_map, nozzles != nullptr ? nozzles->size() : 1);
 }
 
 CalibFilamentSelector::CalibFilamentSelector(wxWindow* parent) : m_parent(parent)
