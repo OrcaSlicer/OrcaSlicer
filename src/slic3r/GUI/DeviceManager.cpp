@@ -2714,7 +2714,8 @@ bool MachineObject::uses_bambu_agent() const
 // Asks the current printer agent when it is the one that connects this device; otherwise only Bambu's agent is known to.
 static bool device_agent_supports(const MachineObject& obj, bool (IPrinterAgent::*query)() const)
 {
-    NetworkAgent* agent         = GUI::wxGetApp().getAgent();
+    // No app (unit tests): only Bambu's agent is known to support it
+    NetworkAgent* agent         = wxTheApp != nullptr ? GUI::wxGetApp().getAgent() : nullptr;
     const auto    printer_agent = agent ? agent->get_printer_agent() : nullptr;
     if (printer_agent && printer_agent->get_agent_info().id == obj.agent_id())
         return ((*printer_agent).*query)();
