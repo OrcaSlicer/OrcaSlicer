@@ -246,6 +246,8 @@ public:
     // BBS
     void on_bed_type_change(BedType bed_type);
     void load_ams_list(MachineObject* obj);
+    // Shows, beside each synced filament, the level its slot on the selected printer reports now.
+    void update_filament_levels();
     std::map<int, DynamicPrintConfig> build_filament_ams_list(MachineObject* obj);
     // Synchronize Filament List from AMS: the printer's slots read again, the sync dialog where it asks, and the sync
     // with its choice (Ops::apply_ams_sync()). Returns why it did not sync, after the warning it showed the person, or

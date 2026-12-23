@@ -20,6 +20,7 @@
 #include "Point.hpp"
 #include "PrintConfig.hpp"
 #include "MachineTopology.hpp"
+#include "FilamentGroupUtils.hpp"
 #include "Slicing.hpp"
 #include "TriangleMesh.hpp"
 #include "TriangleMeshSlicer.hpp"
@@ -516,6 +517,8 @@ public:
     static bool                 has_raft(const PrintObjectConfig &config)             { return config.raft_layers > 0; }
     static bool                 has_support_material(const PrintObjectConfig &config) { return has_support(config) || has_raft(config); }
     bool                        has_support()           const { return has_support(m_config); }
+    // Whether the supports read the walls and the infill areas: to leave out bridges or to make room for thick ones.
+    bool                        supports_depend_on_walls() const;
     bool                        has_raft()              const { return has_raft(m_config); }
     bool                        has_support_material()  const { return has_support_material(m_config); }
     // Checks if the model object is painted using the multi-material painting gizmo.
@@ -1275,6 +1278,21 @@ public:
         m_extruder_filament_info_pending = true;
     }
 
+    // What the printer reports loaded at each rack hotend (the hotend's own filament, a lane or spool that feeds it, or
+    // the trays of a unit bound to it), which the Auto For Match mode matches filaments against. Two-phase like
+    // set_extruder_filament_info(). Kept by hotend, each hotend's entries in the order given (the filament feeding it
+    // first), so the same spools listed from another hotend first, as after a hotend change, are no change.
+    const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo>& get_nozzle_loaded_filament_info() const { return m_nozzle_loaded_filament_info; }
+    void set_nozzle_loaded_filament_info(std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> info)
+    {
+        std::stable_sort(info.begin(), info.end(), [](const FilamentGroupUtils::NozzleLoadedFilamentInfo &lhs,
+                                                      const FilamentGroupUtils::NozzleLoadedFilamentInfo &rhs) {
+            return lhs.nozzle_id < rhs.nozzle_id;
+        });
+        m_pending_nozzle_loaded_filament_info = std::move(info);
+        m_nozzle_loaded_filament_info_pending = true;
+    }
+
     void set_geometric_unprintable_filaments(const std::vector<std::set<int>> &unprintables_filament_ids) { m_geometric_unprintable_filaments = unprintables_filament_ids; }
     std::vector<std::set<int>> get_geometric_unprintable_filaments() const { return m_geometric_unprintable_filaments;}
 
@@ -1401,7 +1419,10 @@ public:
     // Whether the printer reports that it takes a filament_mapping when a print starts.
     bool takes_filament_mapping() const { return m_takes_filament_mapping.load(); }
     // Whether filament_map says which extruder prints each filament; if not, filament n prints on extruder n.
-    bool filament_map_assigns_tools() const { return Slic3r::filament_map_assigns_tools(*topology(), is_BBL_printer(), takes_filament_mapping()); }
+    bool filament_map_assigns_tools() const
+    {
+        return Slic3r::filament_map_assigns_tools(*topology(), m_machine.groups_filaments_onto_nozzles(), takes_filament_mapping());
+    }
     // Whether a toolhead changes between filaments of its own, flushing with its flush volumes in the change G-code
     // while the tower only primes. It does on a printer with several toolheads that takes a filament_mapping.
     bool flushes_per_toolhead() const
@@ -1608,6 +1629,9 @@ private:
     // Payload handed to set_extruder_filament_info(), installed by Print::apply(). See the setter.
     std::vector<std::vector<DynamicPrintConfig>> m_pending_extruder_filament_info;
     bool                                       m_extruder_filament_info_pending { false };
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> m_nozzle_loaded_filament_info;
+    std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> m_pending_nozzle_loaded_filament_info;
+    bool                                       m_nozzle_loaded_filament_info_pending { false };
     std::shared_ptr<const MachineTopology>     m_topology { std::make_shared<const MachineTopology>() };
     // Read and written by apply() only; the slicing reads the two flags after it.
     std::optional<ReportedCapabilities>        m_reported_capabilities;
