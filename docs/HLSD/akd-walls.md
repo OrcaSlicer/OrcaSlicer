@@ -35,6 +35,9 @@ wall is better than one more loop.
   that gets gap infill, the outer wall takes the rest, up to its own maximum. It stays nominal where the strip goes
   to infill instead, as its width can show on the surface. It also stays nominal in a taper sharper than 18 degrees,
   where the strip is so short that the wall would widen and narrow again at once.
+- **A separate outer wall.** The options for one wall on top or bottom surfaces generate the outer wall on its own and
+  the inner ones inside it afterwards. The outer wall is then told how many follow (`later_walls`), so it leaves them
+  the same room, or widens as much, as when all are generated together.
 - **Precise outer wall.** The distance that `precise_outer_wall` adds between the outer and the first inner wall
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are

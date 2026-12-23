@@ -20,6 +20,8 @@ struct AkdWallsParams
     Width   outer;
     Width   inner;
     size_t  wall_count = 0;
+    // Walls generated separately inside these ones, which leave them their share of a thin part.
+    size_t  later_walls = 0;
     // Keeps the inner walls this far from the outer one, see precise_outer_wall.
     coord_t outer_wall_clearance = 0;
     // The thinnest part to print.

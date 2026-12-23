@@ -1195,7 +1195,7 @@ AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
     double view_length = 0.;
     for (size_t depth = 0; depth < params.wall_count && ! out.inner_area.empty(); ++depth) {
         const bool   outer = depth == 0;
-        const int    left  = int(params.wall_count - depth);
+        const int    left  = int(params.wall_count + params.later_walls - depth);
         Sharing      sharing{ outer ? params.outer : params.inner, left, 0., 0. };
         const AkdWallsParams::Width &width = sharing.width;
         if (outer && left > 1) {

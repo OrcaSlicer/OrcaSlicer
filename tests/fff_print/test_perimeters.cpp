@@ -2828,6 +2828,35 @@ TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap
         CHECK(length < 1.);
 }
 
+TEST_CASE("AKD closes a strip under a partly covered top surface without gap fill", "[Perimeters]")
+{
+    // Four 0.4mm walls leave 0.6mm of the 2.1mm rim, and walls of 160% close it. The outer wall is generated on its own here.
+    TriangleMesh part = make_cube(40., 2.1, 2.);
+    TriangleMesh top  = make_cube(10., 2.1, 2.);
+    top.translate(0.f, 0.f, 2.f);
+    part.merge(top);
+    DynamicPrintConfig config = base_config("akd");
+    config.set_deserialize_strict({
+        { "nozzle_diameter",       "0.4" },
+        { "outer_wall_line_width", 0.4 },
+        { "inner_wall_line_width", 0.4 },
+        { "wall_loops",            2 },
+        { "only_one_wall_top",     true },
+        { "gap_infill_speed",      "50" },
+        { "filter_out_gap_fill",   0 },
+        { "akd_max_line_width",    "160%" },
+    });
+    Print print;
+    init_and_process_print({ part }, print, config);
+    double length = 0.;
+    for (const Layer *layer : print.objects().front()->layers())
+        for (const LayerRegion *region : layer->regions())
+            for (const ExtrusionEntity *entity : region->fills.flatten().entities)
+                if (entity->role() == erGapFill)
+                    length += unscaled(entity->length());
+    CHECK(length < 1.);
+}
+
 TEST_CASE("AKD limits the line width by the nozzle diameter, whatever the wall line width", "[Perimeters]")
 {
     const double line_width = GENERATE(0.4, 0.5);

@@ -173,6 +173,24 @@ TEST_CASE("AKD widens the outer walls only where that avoids gap fill", "[AkdWal
     CHECK((area_mm2(walls.inner_area) + area_mm2(walls.gaps) < 0.01 * 30. * thickness) == filled);
 }
 
+TEST_CASE("AKD widens an outer wall generated on its own as it does with its inner walls", "[AkdWalls]")
+{
+    // Three strips where the outer walls shrink, stay and widen for the inner ones.
+    const double thickness = GENERATE(1.3, 1.7, 2.3);
+    CAPTURE(thickness);
+    AkdWallsParams params = akd_params(2);
+    params.max_gap = scaled<coord_t>(0.6);
+    const AkdWalls together = generate_akd_walls(rectangle(30., thickness), params);
+    params.wall_count  = 1;
+    params.later_walls = 1;
+    const AkdWalls alone = generate_akd_walls(rectangle(30., thickness), params);
+
+    REQUIRE(together.walls.size() == 2);
+    REQUIRE(alone.walls.size() == 1);
+    REQUIRE(alone.walls[0].size() == together.walls[0].size());
+    CHECK(alone.walls[0][0].junctions == together.walls[0][0].junctions);
+}
+
 TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdWalls]")
 {
     const double thickness = GENERATE(1.9, 2.1, 2.17);

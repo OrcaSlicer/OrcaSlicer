@@ -2848,8 +2848,8 @@ void PerimeterGenerator::process_arachne()
         akd_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
     // AKD rounds the widths, so walls that touch can seem a few microns apart.
     const double         touch_slack = akd ? scaled<double>(0.01) + akd_params.outer_wall_clearance : 0.;
-    // outer: whether the first wall is the outer one.
-    const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params) {
+    // outer: whether the first wall is the outer one. later_walls: how many another call generates inside these.
+    const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params, int later_walls = 0) {
         VariableWidthWalls out;
         if (akd) {
             AkdWallsParams walls_params = akd_params;
@@ -2857,7 +2857,8 @@ void PerimeterGenerator::process_arachne()
                 walls_params.outer                = walls_params.inner;
                 walls_params.outer_wall_clearance = 0;
             }
-            walls_params.wall_count = size_t(std::max(count, 0));
+            walls_params.wall_count  = size_t(std::max(count, 0));
+            walls_params.later_walls = size_t(later_walls);
             AkdWalls akd_walls = generate_akd_walls(union_ex(outline), walls_params);
             out.walls          = std::move(akd_walls.walls);
             out.inner_contour  = to_polygons(akd_walls.inner_area);
@@ -2946,7 +2947,7 @@ void PerimeterGenerator::process_arachne()
             input_params_tmp.keep_last_printed_line = true;
 
             Polygons   last_p = to_polygons(last);
-            VariableWidthWalls first_walls = generate_walls(last_p, true, loop_number + 1, wall_0_inset, input_params_tmp);
+            VariableWidthWalls first_walls = generate_walls(last_p, true, loop_number + 1, wall_0_inset, input_params_tmp, inner_loop_number + 1);
             std::vector<Arachne::VariableWidthLines>   perimeters = std::move(first_walls.walls);
             ExPolygons  infill_contour = union_ex(first_walls.inner_contour);
             ExPolygons  gaps           = std::move(first_walls.gaps);
