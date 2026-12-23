@@ -172,7 +172,6 @@ protected:
         // True once /server/info has been read for this connection, so an empty advertised_model
         // means "the printer did not advertise a model" instead of "not queried yet".
         bool        identity_fetched = false;
-        float       nozzle_diameter = 0.0f;
         bool        use_ssl = false;
         std::string ca_file;
         // The connection is the selected preset's printer. False for a printer connected on the Device page
@@ -261,7 +260,6 @@ protected:
     // must use this instead of reading device_info directly.
     MoonrakerDeviceInfo snapshot_device_info() const;
     void configure_http(Http& http, const ConnectionSettings& connection) const;
-    static float parse_nozzle_diameter(const nlohmann::json& response);
     // The connection is copied when the stream starts, so changes apply to the next start.
     void start_status_stream(const std::string& dev_id, ConnectionSettings connection);
     void stop_status_stream();
@@ -325,12 +323,14 @@ protected:
                                   const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits,
                                   const nlohmann::json& external_slots = nlohmann::json());
 
-    // The printer objects the status stream subscribes to, given the ones the printer lists. An empty
-    // argument stands for a list that could not be read.
-    static std::set<std::string> status_objects(const std::set<std::string>& available);
+    // The printer objects a status is built from, given the ones the printer lists and what its config
+    // makes of them. An empty list stands for one that could not be read.
+    static std::set<std::string> status_objects(const std::set<std::string>& available, const MoonrakerOpcp::PrinterConfig& config);
 
-    // Merges Moonraker printer objects into the status cache, and sends the status message built from it.
+    // Merges Moonraker printer objects into the printer's state.
     void update_status_cache(const nlohmann::json& updates);
+    // Asks for a report. It is built when the main thread delivers it, so an older one never follows a newer
+    // one. Not to be called with payload_mutex held: without a main thread the report is delivered at once.
     void dispatch_status(const std::string& dev_id);
     // Snapshot Moonraker "extruder"/"extruderN" status objects from the cache, keyed by extruder id.
     std::map<int, nlohmann::json> collect_extruder_status() const;
@@ -366,7 +366,17 @@ private:
                   const std::function<bool()>& cancelled,
                   nlohmann::json&              json,
                   std::string&                 error) const;
-    bool fetch_object_list(const ConnectionSettings& connection, std::set<std::string>& objects, std::string& error) const;
+    bool fetch_object_list(const ConnectionSettings&    connection,
+                           std::set<std::string>&       objects,
+                           std::string&                 error,
+                           const std::function<bool()>& cancelled) const;
+    bool fetch_config(const ConnectionSettings&    connection,
+                      nlohmann::json&              settings,
+                      std::string&                 error,
+                      const std::function<bool()>& cancelled) const;
+    // Re-reads the printer's objects and config, which change when Klipper restarts, and returns whether the config
+    // was read. What cannot be read stays as it was.
+    bool refresh_config(const ConnectionSettings& connection, const std::function<bool()>& cancelled);
     bool fetch_has_free_storage(const ConnectionSettings& connection, bool& has_free, std::string& error) const;
     bool query_printer_status(const ConnectionSettings&    connection,
                               nlohmann::json&              status,
@@ -378,6 +388,19 @@ private:
     void announce_printhost_device();
     void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg);
     void dispatch_printer_connected(const std::string& dev_id);
+
+    // What work queued for the main thread captures instead of `this`, so that it does nothing once the agent is gone
+    // or has turned to another printer. The mutex is taken before payload_mutex, never after it.
+    struct ReportGate
+    {
+        explicit ReportGate(MoonrakerPrinterAgent* agent) : agent(agent) {}
+        // With the mutex held: whether work queued in this generation still counts
+        bool lets_in(uint64_t queued_in) const { return agent != nullptr && generation.load() == queued_in; }
+
+        std::mutex             mutex;
+        MoonrakerPrinterAgent* agent;         // Null once the agent shuts down
+        std::atomic<uint64_t>  generation{0}; // Raised whenever m_printer is another printer's, and by a disconnect
+    };
 
     // Self-contained snapshot of the message callbacks. Async completions capture this
     // by value so they never dereference `this` after the agent may have been destroyed.
@@ -401,7 +424,10 @@ private:
     void refresh_thumbnail_url(const ConnectionSettings& connection);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const ConnectionSettings& connection);
-    nlohmann::json build_print_payload_locked() const;
+    // The manifest when it is not the last one sent, then the status. Whoever builds a report delivers it.
+    std::vector<std::string> build_report();
+    // A text of Klipper's print_stats, empty when there is none. With payload_mutex held.
+    std::string print_stats_text(const char* key) const;
 
     // File upload
     virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
@@ -413,8 +439,8 @@ private:
                                    ConnectionSettings connection,
                                    uint64_t generation);
 
-    void refresh_webcam_info() const;
-    bool fetch_webcam_info(const ConnectionSettings& connection, uint64_t generation) const;
+    void refresh_webcam_info();
+    bool fetch_webcam_info(const ConnectionSettings& connection, uint64_t generation);
 
     // System-specific filament fetch methods
     bool fetch_hh_filament_info(const ConnectionSettings& connection, std::vector<AmsTrayData>& trays, int& max_lane_index);
@@ -466,24 +492,23 @@ private:
     QueueOnMainFn        queue_on_main_fn;
     OnServerErrFn        on_server_err_fn;
 
+    // connect_mutex and state_mutex are never taken while it is held.
     mutable std::recursive_mutex payload_mutex;
-    nlohmann::json     status_cache;
-    // note: guarded by payload_mutex; filled by refresh_thumbnail_url(), empty url = looked up, none found
-    std::string        thumbnail_filename;
-    std::string        thumbnail_url;
-    mutable std::string        webcam_stream_url;
-    mutable CameraStreamMode   webcam_stream_mode = CameraStreamMode::none;
+    // All guarded by payload_mutex. A connection to another printer starts with new ones.
+    MoonrakerOpcp::PrinterState m_printer;
+    nlohmann::json              m_settings;          // The printer's configfile.settings, null until they were read
+    nlohmann::json              m_sent_capabilities; // Of the last manifest, null before the first
+    std::string                 thumbnail_filename;  // The job m_printer.thumbnail_url was looked up for
+    unsigned                    thumbnail_lookup_attempts = 0;
+
+    std::shared_ptr<ReportGate> m_report_gate = std::make_shared<ReportGate>(this);
     // Next time the status loop may look the webcam up again (steady_clock ms).
-    mutable std::atomic<uint64_t> webcam_info_next_attempt_ms{0};
-    unsigned            thumbnail_lookup_attempts = 0;
+    std::atomic<uint64_t> webcam_info_next_attempt_ms{0};
 
     static constexpr uint64_t WEBCAM_INFO_REFRESH_INTERVAL_MS = 30000;
     static constexpr uint64_t WEBCAM_INFO_FAILURE_BACKOFF_MS  = 60000;
 
     std::atomic<int>       next_jsonrpc_id{1};
-    std::set<std::string>  available_objects;  // Track for feature detection
-    bool                   assumed_light_on = false;
-    std::atomic<bool>      has_storage{false}; // The gcodes root has free space
     std::atomic<bool>      sync_subscription{false}; // Snapshotted from use_printer_agents on the GUI thread
 
     std::atomic<bool>   ws_stop{false};
@@ -508,13 +533,15 @@ private:
     std::atomic<uint64_t> ws_last_dispatch_ms{0};
     std::string last_print_state;  // Track state for immediate dispatch on change
 
+    // What the stream's connection missed because Klipper was away. Only the stream thread uses these.
+    static constexpr int MAX_READY_RECONNECTS = 3;
+    bool m_config_unread         = false;
+    bool m_subscription_refused  = false;
+    int  m_ready_reconnects      = 0;  // In a row, for a printer that announces itself ready but never tells its config
+
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};
     std::thread            connect_thread;
-
-    // Orders GUI-thread applications of the printer's advertised model and invalidates those queued
-    // for a connection that has since been replaced or for an agent that has been destroyed.
-    std::shared_ptr<std::atomic<uint64_t>> model_apply_generation = std::make_shared<std::atomic<uint64_t>>(0);
 
     void run_command_worker();
     std::thread cmd_thread;

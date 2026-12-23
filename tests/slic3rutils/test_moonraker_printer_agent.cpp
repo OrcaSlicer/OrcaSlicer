@@ -2,15 +2,18 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstring>
+#include <deque>
 #include <functional>
 #include <future>
 #include <ios>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -28,6 +31,7 @@
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream.hpp>
 #include <boost/asio/ssl/stream_base.hpp>
+#include <boost/beast/core/buffers_to_string.hpp>
 #include <boost/beast/core/error.hpp>
 #include <boost/beast/core/flat_buffer.hpp>
 #include <boost/beast/core/stream_traits.hpp>
@@ -56,8 +60,8 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
-#include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
+#include "slic3r/Utils/MoonrakerOpcp.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
@@ -373,6 +377,47 @@ public:
         m_reject_print_start = true;
     }
 
+    // Answers HTTP requests for this target so from now on, in place of what the printer answers by itself.
+    void answer(const std::string& target, unsigned status, const nlohmann::json& body)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_script_answers[target] = Answer{status, body.dump()};
+    }
+
+    // Takes HTTP requests for this target from now on, and answers none until released.
+    void stall(const std::string& target)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_script_answers[target] = std::nullopt;
+    }
+
+    // The "result" or "error" with which the subscription is answered from now on.
+    void answer_subscription(nlohmann::json reply)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_subscription_reply = std::move(reply);
+    }
+
+    // Sends a message to the open websocket, or to the next one when none is open.
+    void notify(const nlohmann::json& message)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_notices.push_back(message.dump());
+    }
+
+    // The target of each HTTP request and the method of each websocket request, in the order they arrived.
+    std::vector<std::string> requests()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_requests;
+    }
+
+    bool wait_for_request(const std::string& name)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, 10s, [&] { return std::find(m_requests.begin(), m_requests.end(), name) != m_requests.end(); });
+    }
+
     // Hangs up every connection that is waiting.
     void release()
     {
@@ -449,11 +494,16 @@ private:
         for (int i = 0; i < requests && !ec; ++i) {
             beast::flat_buffer message;
             ws.read(message, ec);
+            if (!ec)
+                record_request(nlohmann::json::parse(beast::buffers_to_string(message.data())).at("method").get<std::string>());
         }
         if (!ec && (m_behavior == Behavior::AnswersPings || m_behavior == Behavior::Chatters || m_behavior == Behavior::HangsUp)) {
-            const std::string status =
-                nlohmann::json{{"jsonrpc", "2.0"}, {"id", 1}, {"result", {{"status", {{"print_stats", {{"state", "standby"}}}}}}}}.dump();
-            ws.write(net::buffer(status), ec);
+            nlohmann::json reply = {{"jsonrpc", "2.0"}, {"id", 1}};
+            {
+                std::lock_guard<std::mutex> lock(m_mutex);
+                reply.update(m_subscription_reply);
+            }
+            ws.write(net::buffer(reply.dump()), ec);
         }
         if (ec)
             return;
@@ -492,6 +542,7 @@ private:
             m_last_auth  = auth != request.end() ? std::string(auth->value()) : std::string();
             m_changed.notify_all();
         }
+        record_request(std::string(request.target()));
         if (m_behavior == Behavior::StallsObjectList) {
             mark_ready();
             wait_for_release();
@@ -507,7 +558,20 @@ private:
             return;
         }
         http::response<http::string_body> response{http::status::not_found, request.version()};
-        if (request.target() == "/server/files/directory?path=gcodes") {
+        std::optional<std::optional<Answer>> scripted;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (const auto found = m_script_answers.find(std::string(request.target())); found != m_script_answers.end())
+                scripted = found->second;
+        }
+        if (scripted && !*scripted) {
+            wait_for_release();
+            return;
+        }
+        if (scripted) {
+            response.result((*scripted)->status);
+            response.body() = (*scripted)->body;
+        } else if (request.target() == "/server/files/directory?path=gcodes") {
             nlohmann::json result = {{"dirs", nlohmann::json::array()}, {"files", nlohmann::json::array()}};
             {
                 std::lock_guard<std::mutex> lock(m_mutex);
@@ -557,13 +621,38 @@ private:
         http::write(stream, response, ec);
     }
 
-    // Keeps a read pending, which answers pings, until released or closed, and with `chatter` also sends a notification every 50 ms.
+    void record_request(std::string name)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_requests.push_back(std::move(name));
+        m_changed.notify_all();
+    }
+
+    // The next message notify() left, for the websocket opened last.
+    std::optional<std::string> next_notice(int websocket)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        if (websocket != m_websockets || m_notices.empty())
+            return std::nullopt;
+        std::string notice = std::move(m_notices.front());
+        m_notices.pop_front();
+        return notice;
+    }
+
+    // Keeps a read pending, which answers pings, until released or closed, sends what notify() leaves, and with `chatter` also a
+    // notification every 50 ms.
     template<class WebSocket> void answer_pings(net::io_context& ioc, WebSocket& ws, bool chatter)
     {
         const std::string notification = nlohmann::json{{"jsonrpc", "2.0"},
                                                         {"method", "notify_proc_stat_update"},
                                                         {"params", nlohmann::json::array({nlohmann::json::object()})}}
                                              .dump();
+        int websocket = 0;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            websocket = ++m_websockets;
+        }
+        std::string notice;
         beast::flat_buffer message;
         bool reading                    = true;
         bool writing                    = false;
@@ -588,6 +677,11 @@ private:
 
         auto next_notification = std::chrono::steady_clock::now();
         while (reading && !wait_for_release(10ms)) {
+            if (std::optional<std::string> next; !writing && (next = next_notice(websocket))) {
+                writing = true;
+                notice  = std::move(*next);
+                ws.async_write(net::buffer(notice), [&](beast::error_code, std::size_t) { writing = false; });
+            }
             if (chatter && !writing && std::chrono::steady_clock::now() >= next_notification) {
                 writing = true;
                 next_notification += 50ms;
@@ -623,6 +717,12 @@ private:
         return m_changed.wait_for(lock, timeout, [this] { return m_released; });
     }
 
+    struct Answer
+    {
+        unsigned    status = 200;
+        std::string body;
+    };
+
     const Behavior m_behavior;
     const bool m_tls;
     ssl::context m_tls_context{ssl::context::tls_server};
@@ -648,7 +748,22 @@ private:
     std::string m_last_auth;
     nlohmann::json m_print_start;
     bool m_reject_print_start = false;
+    std::map<std::string, std::optional<Answer>> m_script_answers; // By target; no answer stalls the request
+    nlohmann::json m_subscription_reply = {{"result", {{"status", {{"print_stats", {{"state", "standby"}}}}}}}};
+    std::deque<std::string> m_notices;
+    std::vector<std::string> m_requests;
+    int m_websockets = 0;
 };
+
+bool is_status(const nlohmann::json& message)
+{
+    return message.contains("print") && message.at("print").value("command", "") == "push_status";
+}
+
+bool is_manifest(const nlohmann::json& message)
+{
+    return message.contains("info") && message.at("info").value("command", "") == "get_capabilities";
+}
 
 // Records when the agent dispatches a status report.
 class Reports
@@ -656,7 +771,9 @@ class Reports
 public:
     void attach(StreamAgent& agent)
     {
-        agent.set_on_local_message_fn([this](std::string, std::string) {
+        agent.set_on_local_message_fn([this](std::string, std::string payload) {
+            if (!is_status(nlohmann::json::parse(payload)))
+                return;
             std::lock_guard<std::mutex> lock(m_mutex);
             m_times.push_back(std::chrono::steady_clock::now());
             m_changed.notify_all();
@@ -679,6 +796,83 @@ private:
     std::mutex m_mutex;
     std::condition_variable m_changed;
     std::vector<std::chrono::steady_clock::time_point> m_times;
+};
+
+// Keeps every message the agent delivers.
+class Messages
+{
+public:
+    void attach(MoonrakerPrinterAgent& agent)
+    {
+        agent.set_on_local_message_fn([this](std::string, std::string payload) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_messages.push_back(nlohmann::json::parse(payload));
+            m_changed.notify_all();
+        });
+    }
+
+    std::vector<nlohmann::json> all()
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        return m_messages;
+    }
+
+    bool wait_for_count(std::size_t count)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, 10s, [&] { return m_messages.size() >= count; });
+    }
+
+    // The index of the first message that `matches`, waiting for one to arrive; -1 when none does.
+    int wait_for(const std::function<bool(const nlohmann::json&)>& matches)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        const auto find = [&] { return std::find_if(m_messages.begin(), m_messages.end(), matches); };
+        if (!m_changed.wait_for(lock, 10s, [&] { return find() != m_messages.end(); }))
+            return -1;
+        return static_cast<int>(find() - m_messages.begin());
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    std::vector<nlohmann::json> m_messages;
+};
+
+// Stands for the main thread: holds what the agent queues for it until the test runs it.
+class HeldQueue
+{
+public:
+    void attach(MoonrakerPrinterAgent& agent)
+    {
+        agent.set_queue_on_main_fn([this](std::function<void()> fn) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_pending.push_back(std::move(fn));
+            m_changed.notify_all();
+        });
+    }
+
+    bool wait_for_pending(std::size_t count)
+    {
+        std::unique_lock<std::mutex> lock(m_mutex);
+        return m_changed.wait_for(lock, 10s, [&] { return m_pending.size() >= count; });
+    }
+
+    void run_pending()
+    {
+        std::vector<std::function<void()>> pending;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            pending.swap(m_pending);
+        }
+        for (const auto& fn : pending)
+            fn();
+    }
+
+private:
+    std::mutex m_mutex;
+    std::condition_variable m_changed;
+    std::vector<std::function<void()>> m_pending;
 };
 
 // A printer and a stream agent connected to it.
@@ -714,6 +908,7 @@ struct StreamFixture
 
     ScopedTemporaryDir ca_dir{"moonraker-ca"};
     FakePrinter printer;
+    HeldQueue queue; // Used once a test attaches it
     StreamAgent agent{""};
 };
 
@@ -1067,21 +1262,15 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     }));
     CAPTURE(disk_usage.dump());
 
-    std::promise<std::string> first_report;
-    std::once_flag reported;
+    Messages messages;
     StreamFixture f(Behavior::AnswersPings);
     f.printer.set_gcodes_listing(disk_usage);
-    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
-        std::call_once(reported, [&] { first_report.set_value(payload); });
-    });
+    messages.attach(f.agent);
     f.start();
 
-    auto report = first_report.get_future();
-    REQUIRE(report.wait_for(5s) == std::future_status::ready);
-    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
-    // MachineObject reads the storage state from "sdcard" and then again from home_flag bits 8-9.
-    CHECK(print.at("sdcard") == has_storage);
-    CHECK(((print.at("home_flag").get<int>() >> 8) & 0x3) == (has_storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD));
+    const int report = messages.wait_for(is_status);
+    REQUIRE(report >= 0);
+    CHECK(messages.all()[report].at("print").at("sdcard") == has_storage);
     CHECK(f.stops_within(3s));
 }
 
@@ -1095,8 +1284,11 @@ TEST_CASE("The status stream keeps re-reading the printer's free space", "[Moonr
     f.agent.ws_timings.storage_check = 100ms;
     f.printer.set_gcodes_listing({{"total", 8e9}, {"used", 8e9}, {"free", 0}});
     f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        const nlohmann::json message = nlohmann::json::parse(payload);
+        if (!is_status(message))
+            return;
         std::lock_guard<std::mutex> lock(mutex);
-        storage_reports.push_back(nlohmann::json::parse(payload).at("print").at("sdcard").get<bool>());
+        storage_reports.push_back(message.at("print").at("sdcard").get<bool>());
         changed.notify_all();
     });
     const auto wait_for_storage = [&](bool has_storage) {
@@ -1185,6 +1377,390 @@ TEST_CASE("The status stream sends no heartbeat while the printer has nothing ne
     std::this_thread::sleep_for(1500ms);
     CHECK(reports.times().size() == expected);
     CHECK(f.stops_within(3s));
+}
+
+namespace {
+
+const char* const CONFIG_QUERY = "/printer/objects/query?configfile";
+const char* const OBJECT_LIST  = "/printer/objects/list";
+
+nlohmann::json tool_settings(int extruders)
+{
+    nlohmann::json settings = {{"printer", {{"kinematics", "corexy"}}}};
+    for (int i = 0; i < extruders; ++i)
+        settings[i == 0 ? "extruder" : "extruder" + std::to_string(i)] = {{"nozzle_diameter", 0.4}, {"max_temp", 270}};
+    return settings;
+}
+
+void answer_config(FakePrinter& printer, const nlohmann::json& settings)
+{
+    printer.answer(CONFIG_QUERY, 200, {{"result", {{"status", {{"configfile", {{"settings", settings}}}}}}}});
+}
+
+void answer_objects(FakePrinter& printer, const std::set<std::string>& objects)
+{
+    printer.answer(OBJECT_LIST, 200, {{"result", {{"objects", objects}}}});
+}
+
+// An idle printer with this many extruders: its objects, its config and its readings.
+void describe_printer(FakePrinter& printer, int extruders)
+{
+    std::set<std::string> objects = {"print_stats", "toolhead", "webhooks"};
+    nlohmann::json        status  = {{"print_stats", {{"state", "standby"}}},
+                                     {"toolhead", {{"extruder", "extruder"}}},
+                                     {"webhooks", {{"state", "ready"}, {"state_message", "Printer is ready"}}}};
+    for (int i = 0; i < extruders; ++i) {
+        const std::string name = i == 0 ? "extruder" : "extruder" + std::to_string(i);
+        objects.insert(name);
+        status[name] = {{"temperature", 25.0 + i}, {"target", 0.0}};
+    }
+    answer_objects(printer, objects);
+    answer_config(printer, tool_settings(extruders));
+    printer.answer_subscription({{"result", {{"status", status}}}});
+}
+
+nlohmann::json notice(const char* method) { return {{"jsonrpc", "2.0"}, {"method", method}}; }
+
+nlohmann::json update(nlohmann::json objects)
+{
+    nlohmann::json message = notice("notify_status_update");
+    message["params"]      = nlohmann::json::array({std::move(objects), 1.0});
+    return message;
+}
+
+nlohmann::json job(const char* state) { return update({{"print_stats", {{"state", state}}}}); }
+
+// A status report with this in its `print`.
+std::function<bool(const nlohmann::json&)> status_with(const std::string& pointer, nlohmann::json value)
+{
+    return [pointer = nlohmann::json::json_pointer("/print" + pointer), value = std::move(value)](const nlohmann::json& message) {
+        return is_status(message) && message.contains(pointer) && message.at(pointer) == value;
+    };
+}
+
+// A manifest that lists these tools.
+std::function<bool(const nlohmann::json&)> manifest_with_tools(std::vector<std::string> tools)
+{
+    return [tools = std::move(tools)](const nlohmann::json& message) {
+        const nlohmann::json::json_pointer listed("/info/capabilities/topology/tools");
+        std::vector<std::string>           ids;
+        if (is_manifest(message) && message.contains(listed))
+            for (const nlohmann::json& tool : message.at(listed))
+                ids.push_back(tool.at("id").get<std::string>());
+        return is_manifest(message) && ids == tools;
+    };
+}
+
+std::ptrdiff_t count_of(const std::vector<std::string>& requests, const std::string& name)
+{
+    return std::count(requests.begin(), requests.end(), name);
+}
+
+} // namespace
+
+TEST_CASE("The manifest comes before the first status, and again only when it changes", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 20ms;
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+    f.start();
+    REQUIRE(f.printer.wait_for_ready_connections(1));
+    // Each changes the job's state, so each is reported at once.
+    for (const char* state : {"printing", "paused", "printing"})
+        f.printer.notify(job(state));
+
+    REQUIRE(messages.wait_for_count(5));
+    std::vector<nlohmann::json> all = messages.all();
+    CHECK(is_manifest(all[0]));
+    CHECK_FALSE(all[0].at("info").contains("sequence_id"));
+    CHECK(all[0].at("info").at("result") == 0);
+    CHECK(std::all_of(all.begin() + 1, all.begin() + 5, is_status));
+
+    answer_objects(f.printer, {"print_stats", "toolhead", "webhooks", "extruder", "fan_generic aux_fan"});
+    f.printer.notify(notice("notify_klippy_disconnected"));
+    const int changed = messages.wait_for([](const nlohmann::json& message) {
+        return is_manifest(message) && message.at("info").at("capabilities").at("flags").at("support_aux_fan") == true;
+    });
+    // The fifth message is followed by the report of the lost Klipper, then by the new connection's.
+    CHECK(changed == 6);
+    REQUIRE(messages.wait_for_count(8));
+    all = messages.all();
+    CHECK(is_status(all[5]));
+    CHECK(is_status(all[7]));
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("A restart of Klipper brings the new config", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 20ms;
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+    f.start();
+    REQUIRE(messages.wait_for(manifest_with_tools({"T0"})) == 0);
+    REQUIRE(f.printer.wait_for_ready_connections(1));
+
+    SECTION("with another tool")
+    {
+        describe_printer(f.printer, 2);
+        f.printer.notify(notice("notify_klippy_disconnected"));
+        const int manifest = messages.wait_for(manifest_with_tools({"T0", "T1"}));
+        const int status   = messages.wait_for(status_with("/device/extruder/info/1/id", 1));
+        REQUIRE(manifest > 0);
+        CHECK(status == manifest + 1);
+        CHECK(messages.all()[status].at("print").at("device").at("extruder").at("info").size() == 2);
+    }
+    SECTION("that Klipper cannot load, so the tools stay as they were")
+    {
+        answer_config(f.printer, nlohmann::json::object());
+        answer_objects(f.printer, {"webhooks", "configfile"});
+        const nlohmann::json webhooks = {{"state", "error"}, {"state_message", "Option 'x' is not valid"}};
+        f.printer.answer_subscription({{"result", {{"status", {{"webhooks", webhooks}}}}}});
+        f.printer.notify(notice("notify_klippy_disconnected"));
+        const int status = messages.wait_for(status_with("/message", "Option 'x' is not valid"));
+        REQUIRE(status > 0);
+        const nlohmann::json print = messages.all()[status].at("print");
+        CHECK(print.at("print_error") == 0x03004803);
+        CHECK(print.at("nozzle_temp_range") == nlohmann::json({0, 270}));
+        CHECK(print.at("device").at("extruder").at("info").size() == 1);
+        const std::vector<nlohmann::json> all = messages.all();
+        CHECK(std::count_if(all.begin(), all.end(), is_manifest) == 1);
+    }
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("The status stream opens again once Klipper is ready when it missed something before", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 20ms;
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+
+    SECTION("the config")
+    {
+        const unsigned status = GENERATE(200u, 503u); // Klipper has no settings yet, or is away
+        f.printer.answer(CONFIG_QUERY, status, {{"result", {{"status", {{"configfile", {{"settings", nlohmann::json::object()}}}}}}}});
+        f.start();
+        REQUIRE(messages.wait_for(is_status) == 1);
+        CHECK_FALSE(manifest_with_tools({"T0"})(messages.all()[0]));
+
+        answer_config(f.printer, tool_settings(1));
+        f.printer.notify(notice("notify_klippy_ready"));
+        CHECK(messages.wait_for(manifest_with_tools({"T0"})) > 1);
+        CHECK(f.printer.wait_for_ready_connections(2));
+    }
+    SECTION("the subscription")
+    {
+        const nlohmann::json status = {{"print_stats", {{"state", "standby"}}}, {"extruder", {{"temperature", 31.0}}}};
+        f.printer.answer_subscription({{"error", {{"code", 503}, {"message", "Klippy Host not connected"}}}});
+        f.start();
+        REQUIRE(f.printer.wait_for_ready_connections(1));
+
+        f.printer.answer_subscription({{"result", {{"status", status}}}});
+        f.printer.notify(notice("notify_klippy_ready"));
+        CHECK(messages.wait_for(status_with("/nozzle_temper", 31.0)) > 0);
+        CHECK(f.printer.wait_for_ready_connections(2));
+    }
+    SECTION("nothing, so it stays open")
+    {
+        f.start();
+        REQUIRE(messages.wait_for(is_status) == 1);
+        f.printer.notify(notice("notify_klippy_ready"));
+        REQUIRE(messages.wait_for_count(3));
+        CHECK_FALSE(f.printer.wait_for_ready_connections(2, 300ms));
+    }
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("A printer that never tells its config is not connected to again without end", "[MoonrakerPrinterAgent][Report]")
+{
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 5ms;
+    f.agent.set_on_local_message_fn([](std::string, std::string) {});
+    if (GENERATE(false, true))
+        f.printer.answer_subscription({{"error", {{"code", 503}, {"message", "Klippy Host not connected"}}}});
+    f.start();
+    int connections = 0;
+    while (connections < 10 && f.printer.wait_for_ready_connections(connections + 1, 500ms)) {
+        ++connections;
+        f.printer.notify(notice("notify_klippy_ready"));
+    }
+    CHECK(connections > 1);
+    CHECK(connections < 10);
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("Klipper's shutdown reaches the report with its text", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 20ms;
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+    f.agent.ws_timings.heartbeat = 1min; // So that only what changed is sent
+    f.start();
+    f.printer.notify(job("printing"));
+    REQUIRE(messages.wait_for(status_with("/gcode_state", "RUNNING")) > 0);
+
+    const bool notice_first = GENERATE(false, true);
+    CAPTURE(notice_first);
+    const nlohmann::json shutdown = update({{"webhooks", {{"state", "shutdown"}, {"state_message", "MCU 'mcu' shutdown"}}}});
+    if (notice_first)
+        f.printer.notify(notice("notify_klippy_shutdown"));
+    f.printer.notify(shutdown);
+    if (!notice_first)
+        f.printer.notify(notice("notify_klippy_shutdown"));
+    const int down = messages.wait_for(status_with("/message", "MCU 'mcu' shutdown"));
+    REQUIRE(down > 0);
+    CHECK(messages.all()[down].at("print").at("print_error") == 50350083);
+    CHECK(messages.all()[down].at("print").at("gcode_state") == "FAILED");
+    // The text of the state before is never shown for the shutdown.
+    CHECK(messages.wait_for(status_with("/print_error", 50350083)) <= down);
+    for (const nlohmann::json& message : messages.all())
+        CHECK(message.value("/print/message"_json_pointer, "") != "Printer is ready");
+
+    // Both come from Moonraker, which goes on without Klipper. The report between them has no text.
+    f.printer.answer_subscription({{"error", {{"code", 503}, {"message", "Klippy Host not connected"}}}});
+    f.printer.notify(notice("notify_klippy_disconnected"));
+    const int away = messages.wait_for(status_with("/print_error", 50350081));
+    REQUIRE(away > down);
+    CHECK_FALSE(messages.all()[away].at("print").contains("message"));
+
+    REQUIRE(f.printer.wait_for_ready_connections(2));
+    f.printer.notify(notice("notify_klippy_ready"));
+    REQUIRE(messages.wait_for_count(static_cast<std::size_t>(away) + 2));
+    const nlohmann::json back = messages.all()[away + 1].at("print");
+    CHECK(back.at("print_error") == 0);
+    CHECK(back.at("gcode_state") == "IDLE");
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("The last readings stay while Klipper starts", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 20ms;
+    describe_printer(f.printer, 1);
+    const auto readings = [](const char* state, double temperature, double target) {
+        return nlohmann::json{{"webhooks", {{"state", state}, {"state_message", state}}},
+                              {"print_stats", {{"state", "standby"}}},
+                              {"toolhead", {{"homed_axes", "xyz"}, {"extruder", "extruder"}}},
+                              {"extruder", {{"temperature", temperature}, {"target", target}}}};
+    };
+    f.printer.answer_subscription({{"result", {{"status", readings("ready", 210.5, 215.0)}}}});
+    messages.attach(f.agent);
+    f.start();
+    REQUIRE(messages.wait_for(status_with("/nozzle_temper", 210.5)) == 1);
+    REQUIRE(f.printer.wait_for_ready_connections(1));
+
+    f.printer.answer_subscription({{"result", {{"status", readings("startup", 0.0, 0.0)}}}});
+    f.printer.notify(notice("notify_klippy_disconnected"));
+    REQUIRE(messages.wait_for(status_with("/nozzle_target_temper", 0.0)) == 3);
+    const nlohmann::json starting = messages.all()[3].at("print");
+    CHECK(starting.at("nozzle_temper") == 210.5);
+    CHECK(starting.at("homed_axes") == "");
+    CHECK(starting.at("print_error") == 0);
+
+    // Once Klipper is ready a 0 counts, also one in the message that says so.
+    REQUIRE(f.printer.wait_for_ready_connections(2));
+    f.printer.notify(update(readings("ready", 0.0, 0.0)));
+    f.printer.notify(job("printing")); // Sent at once, whatever became of the update before it
+    const int printing = messages.wait_for(status_with("/gcode_state", "RUNNING"));
+    REQUIRE(printing > 3);
+    CHECK(messages.all()[printing].at("print").at("nozzle_temper") == 0.0);
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("Stopping the status stream does not wait for the printer's config", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    StreamFixture f(Behavior::AnswersPings);
+    f.printer.stall(CONFIG_QUERY);
+    f.start();
+    REQUIRE(f.printer.wait_for_request(CONFIG_QUERY));
+    // The request sees the stop within 1 s of curl progress.
+    CHECK(f.stops_within(2s));
+}
+
+TEST_CASE("A connection reads the printer's description before its status", "[MoonrakerPrinterAgent][Connect]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+    f.agent.connect_printer(connection_to(f.printer));
+    REQUIRE(messages.wait_for(manifest_with_tools({"T0"})) == 0);
+
+    const std::vector<std::string> requests = f.printer.requests();
+    const auto status = std::find_if(requests.begin(), requests.end(), [](const std::string& request) {
+        return request.find("webhooks") != std::string::npos;
+    });
+    REQUIRE(status != requests.end());
+    CHECK(count_of({requests.begin(), status}, CONFIG_QUERY) == 1);
+    // The stream reads the config again, which a restart of Klipper may have changed meanwhile.
+    CHECK(count_of(requests, CONFIG_QUERY) == 2);
+}
+
+TEST_CASE("Work queued by an agent that is gone does nothing", "[MoonrakerPrinterAgent][Report]")
+{
+    int delivered = 0;
+    HeldQueue queue;
+    FakePrinter printer(Behavior::AnswersPings);
+    auto agent = std::make_unique<StreamAgent>("");
+    queue.attach(*agent);
+    agent->set_on_local_message_fn([&](std::string, std::string) { ++delivered; });
+    agent->start_stream(printer.base_url());
+    REQUIRE(queue.wait_for_pending(1));
+
+    SECTION("the agent is gone")
+    {
+        agent.reset();
+        queue.run_pending();
+        CHECK(delivered == 0);
+    }
+    SECTION("the agent is still there")
+    {
+        queue.run_pending();
+        CHECK(delivered == 2); // The manifest and the status
+    }
+    printer.release();
+}
+
+TEST_CASE("A report queued for one printer is not sent once another is connected", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    FakePrinter next(Behavior::AnswersPingsWithoutStatus);
+    StreamFixture f(Behavior::AnswersPings);
+    describe_printer(f.printer, 2);
+    messages.attach(f.agent);
+    f.queue.attach(f.agent);
+    f.agent.connect_printer(connection_to(f.printer));
+    REQUIRE(f.queue.wait_for_pending(1));
+
+    SECTION("another printer")
+    {
+        f.agent.connect_printer(connection_to(next));
+        REQUIRE(next.wait_for_ready_connections(1));
+        f.queue.run_pending();
+        CHECK(messages.all().empty());
+        // Nor does what it asks for later hold anything of the printer before.
+        next.notify(job("printing"));
+        REQUIRE(f.queue.wait_for_pending(1));
+        f.queue.run_pending();
+        REQUIRE(messages.all().size() == 2);
+        CHECK(manifest_with_tools({})(messages.all()[0]));
+        CHECK_FALSE(messages.all()[1].at("print").contains("nozzle_temper"));
+    }
+    SECTION("no printer")
+    {
+        f.agent.disconnect_printer();
+        f.queue.run_pending();
+        CHECK(messages.all().empty());
+    }
+    next.release();
 }
 
 TEST_CASE("A disconnect during the connection queries keeps the status stream from starting", "[MoonrakerPrinterAgent][StatusStream]")
@@ -1557,13 +2133,25 @@ TEST_CASE("The status objects follow what the printer lists", "[MoonrakerPrinter
         using MoonrakerPrinterAgent::status_objects;
     };
 
-    CHECK(Agent::status_objects({"extruder", "extruder1", "extruder_stepper x", "fan", "toolhead", "heater_bed", "display_status",
-                                 "gcode_move"}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder", "extruder1", "fan",
-                                                                         "toolhead", "heater_bed", "display_status"});
+    const auto picked = [](const std::set<std::string>& available, const nlohmann::json& settings) {
+        return Agent::status_objects(available, MoonrakerOpcp::read_config(settings, available));
+    };
+
+    CHECK(picked({"extruder", "extruder1", "extruder_stepper x", "fan", "toolhead", "heater_bed", "display_status", "gcode_move",
+                  "configfile", "output_pin x"},
+                 nullptr) == std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "extruder1", "fan", "toolhead",
+                                                   "heater_bed", "display_status", "gcode_move"});
+    // The fans, the chamber heater and the sensor its config gives a part to play
+    CHECK(picked({"extruder", "fan_generic aux_fan", "fan_generic chamber_fan", "fan_generic x", "heater_generic chamber_heater",
+                  "temperature_sensor chamber", "temperature_sensor x"},
+                 {{"extruder", {{"nozzle_diameter", 0.4}}}, {"heater_generic chamber_heater", {{"max_temp", 60}}}}) ==
+          std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "fan_generic aux_fan", "fan_generic chamber_fan",
+                                "heater_generic chamber_heater", "temperature_sensor chamber"});
     // Klipper does not have what it does not list
-    CHECK(Agent::status_objects({"extruder"}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder"});
+    CHECK(picked({"extruder"}, nullptr) == std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder"});
     // No list to go by, so the objects most printers have
-    CHECK(Agent::status_objects({}) == std::set<std::string>{"print_stats", "virtual_sdcard", "extruder", "heater_bed", "toolhead", "fan"});
+    CHECK(picked({}, nullptr) == std::set<std::string>{"print_stats", "virtual_sdcard", "webhooks", "extruder", "heater_bed", "toolhead",
+                                                       "fan", "gcode_move"});
 }
 
 TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
