@@ -1385,6 +1385,8 @@ public:
     void parse_opcp_extensions(const nlohmann::json& info);
     void parse_opcp_extension_status(const nlohmann::json& print, bool full_snapshot);
     void parse_opcp_extension_reply(const nlohmann::json& system);
+    // Hook for forks and extension implementations after a system.ext_cmd reply has been parsed.
+    void handle_opcp_extension_reply(const nlohmann::json& system);
     void prune_opcp_extensions();
     void reset_opcp_extensions();
     int  get_flag_bits(std::string str, int start, int count = 1) const;

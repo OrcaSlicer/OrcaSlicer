@@ -5357,8 +5357,10 @@ void MachineObject::parse_opcp_system_reply(const json& system)
 {
     const std::string command     = opcp_string(system, "command");
     const int         sequence_id = opcp_reply_sequence_id(system);
-    if (command == "ext_cmd")
+    if (command == "ext_cmd") {
         parse_opcp_extension_reply(system);
+        handle_opcp_extension_reply(system);
+    }
     const int failure = OPCP::reply_failure(system);
     if (failure >= 0 || !m_agent || !is_studio_cmd(sequence_id))
         return;
@@ -7192,6 +7194,10 @@ void MachineObject::parse_opcp_extension_reply(const json& system)
     if (const auto extension_it = system.find("extension"); extension_it != system.end() && extension_it->is_object())
         reply.extension = *extension_it;
     m_opcp_extension_replies[reply.name] = std::move(reply);
+}
+
+void MachineObject::handle_opcp_extension_reply(const json& /*system*/)
+{
 }
 
 void MachineObject::prune_opcp_extensions()
