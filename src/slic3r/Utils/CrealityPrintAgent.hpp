@@ -71,6 +71,13 @@ public:
     // it reports none, and nothing when the reply names no box.
     static std::optional<int> parse_loaded_slot(const std::string& response);
 
+    // Whether a K1-family box can read a slot's tag again. That moves the slot's filament, so not
+    // while a print runs or is paused, nor for the slot feeding the toolhead.
+    enum class SlotRefresh { Allowed, Printing, Loaded, Unknown };
+    // `response` is the reply for the `box` and `print_stats` objects; `slot` counts four per box.
+    // Unknown when the reply does not tell.
+    static SlotRefresh check_slot_refresh(const std::string& response, int slot);
+
     // K2 firmware uploads to /upload/<file>; Moonraker's free space is not queried, so it
     // is unknown rather than absent.
     bool queries_free_space() const override { return false; }
@@ -139,6 +146,9 @@ private:
     // Tells the device page whether the box is changing filament; main thread only.
     void report_filament_change(const std::string& dev_id);
     bool is_changing_filament(const std::string& dev_id) const;
+
+    // Tells the user why a slot's tag is not read again. Safe to call from any thread.
+    void report_refused_refresh(const std::string& dev_id, SlotRefresh reason);
 
     // Tells the device page which slot feeds the toolhead.
     void report_loaded_slot(int loaded_slot);

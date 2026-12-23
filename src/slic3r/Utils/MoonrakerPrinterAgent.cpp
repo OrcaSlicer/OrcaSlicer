@@ -967,9 +967,9 @@ std::string MoonrakerPrinterAgent::map_filament_type_to_generic_id(const std::st
     return UNKNOWN_FILAMENT_ID;
 }
 
-std::string MoonrakerPrinterAgent::query_box_object(const MoonrakerDeviceInfo& device)
+std::string MoonrakerPrinterAgent::query_objects(const MoonrakerDeviceInfo& device, const std::string& objects)
 {
-    const std::string url = join_url(device.base_url, "/printer/objects/query?box");
+    const std::string url = join_url(device.base_url, "/printer/objects/query?" + objects);
     std::string response_body;
     auto http = Http::get(url);
     if (!device.api_key.empty())
@@ -985,7 +985,7 @@ std::string MoonrakerPrinterAgent::query_box_object(const MoonrakerDeviceInfo& d
 
 bool MoonrakerPrinterAgent::fetch_creality_cfs_data(const MoonrakerDeviceInfo& device, std::vector<AmsTrayData>& trays, int& max_lane_index)
 {
-    const std::string response_body = query_box_object(device);
+    const std::string response_body = query_objects(device, "box");
     std::vector<CrealityCfsSlot> slots;
     if (response_body.empty() || !parse_creality_cfs_response(response_body, slots) || slots.empty())
         return false;

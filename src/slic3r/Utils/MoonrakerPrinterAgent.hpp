@@ -217,8 +217,9 @@ protected:
     // is not the active one. Safe to call from any thread.
     void run_on_main(std::function<void()> fn) const;
 
-    // The raw reply for Moonraker's `box` printer object; empty when the printer has none.
-    static std::string query_box_object(const MoonrakerDeviceInfo& device);
+    // Moonraker's raw reply for the printer objects named in `objects` ("box&print_stats"); empty
+    // when it gives none.
+    static std::string query_objects(const MoonrakerDeviceInfo& device, const std::string& objects);
 
     // Called once the connection to the printer is up.
     virtual void on_printer_connected(const std::string& /*dev_id*/) {}

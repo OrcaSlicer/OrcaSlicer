@@ -10,6 +10,7 @@
 #include "slic3r/Utils/Http.hpp"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
+#include "slic3r/GUI/MsgDialog.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
@@ -21,6 +22,7 @@
 #include "libslic3r/Config.hpp"
 #include <exception>
 #include <nlohmann/json.hpp>
+#include <wx/defs.h>
 #include <wx/string.h>
 
 #include <algorithm>
@@ -413,6 +415,22 @@ std::optional<int> CrealityPrintAgent::parse_loaded_slot(const std::string& resp
     return loaded;
 }
 
+CrealityPrintAgent::SlotRefresh CrealityPrintAgent::check_slot_refresh(const std::string& response, int slot)
+{
+    const std::optional<int> loaded = parse_loaded_slot(response);
+    if (!loaded)
+        return SlotRefresh::Unknown;
+
+    const json        status = json::parse(response)["result"]["status"];
+    const auto        stats  = status.find("print_stats");
+    const std::string state  = stats != status.end() ? safe_json_string(*stats, "state") : "";
+    if (state.empty())
+        return SlotRefresh::Unknown;
+    if (state == "printing" || state == "paused")
+        return SlotRefresh::Printing;
+    return *loaded == slot ? SlotRefresh::Loaded : SlotRefresh::Allowed;
+}
+
 void CrealityPrintAgent::report_loaded_slot(int loaded_slot)
 {
     auto*          dev_manager = GUI::wxGetApp().getDeviceManager();
@@ -610,7 +628,7 @@ CrealityPrintAgent::SlotReading CrealityPrintAgent::read_slots(const MoonrakerDe
     // Only a K1-family `box` object is known to take the commands Load, Unload and the slot refresh
     // send, and it alone names the slot feeding the toolhead, whichever way the slots are read.
     if (info.reachable && host->is_k1_family_board())
-        reading.loaded_slot = parse_loaded_slot(query_box_object(device));
+        reading.loaded_slot = parse_loaded_slot(query_objects(device, "box"));
 
     const auto defer_to_base = [&] {
         reading.base = read_filament_slots(device);
@@ -797,14 +815,55 @@ int CrealityPrintAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id,
     if (is_changing_filament(dev_id))
         return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
 
-    const std::string gcode = refresh_slot_gcode(ams_id, slot_id);
-    BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: reading a CFS tag: " << gcode;
-    send_gcode_async(dev_id, gcode, [this, dev_id](bool success) {
-        if (!success)
-            BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: the CFS did not read the slot's tag again";
-        refresh_slots_async(dev_id);
-    }, 120);
+    const MoonrakerDeviceInfo device = device_snapshot();
+    if (device.dev_id != dev_id)
+        return BAMBU_NETWORK_ERR_SEND_MSG_FAILED;
+
+    // The printer is asked first: a filament loaded at the printer or by a print is not known here.
+    auto proceed = while_alive([this, dev_id, ams_id, slot_id](SlotRefresh check) {
+        // A filament change or another printer may have been picked meanwhile.
+        if (is_changing_filament(dev_id) || device_snapshot().dev_id != dev_id)
+            return;
+        if (check != SlotRefresh::Allowed) {
+            report_refused_refresh(dev_id, check);
+            return;
+        }
+        const std::string gcode = refresh_slot_gcode(ams_id, slot_id);
+        BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: reading a CFS tag: " << gcode;
+        send_gcode_async(dev_id, gcode, [this, dev_id](bool success) {
+            if (!success)
+                BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: the CFS did not read the slot's tag again";
+            refresh_slots_async(dev_id);
+        }, 120);
+    });
+    std::thread([device, slot = ams_id * 4 + slot_id, proceed]() mutable {
+        SlotRefresh check = SlotRefresh::Unknown;
+        try {
+            check = check_slot_refresh(query_objects(device, "box&print_stats"), slot);
+        } catch (const std::exception& e) {
+            BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent: checking the printer failed: " << e.what();
+        }
+        proceed(check);
+    }).detach();
     return BAMBU_NETWORK_SUCCESS;
+}
+
+void CrealityPrintAgent::report_refused_refresh(const std::string& dev_id, SlotRefresh reason)
+{
+    BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: not reading a CFS tag, reason " << static_cast<int>(reason);
+    if (reason == SlotRefresh::Loaded)
+        refresh_slots_async(dev_id); // The device page may not show the slot as loaded yet
+
+    run_on_main([reason] {
+        // Shown from a later event, as run_on_main() holds off the agent's other callbacks meanwhile.
+        GUI::wxGetApp().CallAfter([reason] {
+            const wxString text = reason == SlotRefresh::Printing ? _L("The printer is busy with another print job.") :
+                                  reason == SlotRefresh::Loaded ?
+                                      _L("Cannot read filament info: the filament is loaded to the tool head. Please unload the filament and try again.") :
+                                      _L("Failed to connect to printer.");
+            GUI::MessageDialog(nullptr, text, wxEmptyString, wxICON_WARNING | wxOK).ShowModal();
+        });
+    });
 }
 
 } // namespace Slic3r

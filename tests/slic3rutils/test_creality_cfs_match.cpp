@@ -308,6 +308,30 @@ TEST_CASE("A reply without a connected K1 box leaves the loaded slot unknown", "
     CHECK_FALSE(CrealityPrintAgent::parse_loaded_slot("").has_value());
 }
 
+TEST_CASE("A K1 box slot is not read again during a print, nor while it feeds the toolhead", "[CFS][Creality]")
+{
+    using SlotRefresh = CrealityPrintAgent::SlotRefresh;
+    const auto reply = [](const std::string& state, const std::string& filament) {
+        return R"({"result":{"status":{"print_stats":{"state":")" + state + R"("},"box":{"T1":{"state":"connect","filament":")" +
+               filament + R"("}}}}})";
+    };
+
+    CHECK(CrealityPrintAgent::check_slot_refresh(reply("standby", "None"), 0) == SlotRefresh::Allowed);
+    CHECK(CrealityPrintAgent::check_slot_refresh(reply("complete", "B"), 0) == SlotRefresh::Allowed);
+    CHECK(CrealityPrintAgent::check_slot_refresh(reply("complete", "B"), 1) == SlotRefresh::Loaded);
+    // Neither the loaded slot nor any other one.
+    CHECK(CrealityPrintAgent::check_slot_refresh(reply("printing", "B"), 1) == SlotRefresh::Printing);
+    CHECK(CrealityPrintAgent::check_slot_refresh(reply("printing", "B"), 0) == SlotRefresh::Printing);
+    CHECK(CrealityPrintAgent::check_slot_refresh(reply("paused", "None"), 0) == SlotRefresh::Printing);
+}
+
+TEST_CASE("A K1 box slot is not read again when the printer's state is unknown", "[CFS][Creality]")
+{
+    using SlotRefresh = CrealityPrintAgent::SlotRefresh;
+    CHECK(CrealityPrintAgent::check_slot_refresh("", 0) == SlotRefresh::Unknown);
+    CHECK(CrealityPrintAgent::check_slot_refresh(box_reply(R"({"T1":{"state":"connect","filament":"None"}})"), 0) == SlotRefresh::Unknown);
+}
+
 TEST_CASE("A spool the printer cannot name matches no preset", "[CFS][Creality]")
 {
     CHECK(match(k2_stock_nozzle, "", "", "").empty());
