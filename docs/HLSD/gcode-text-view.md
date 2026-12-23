@@ -121,8 +121,8 @@ the panel clears pending requests and selection as well as its viewport.
 - Wheel and scrollbar input affect only the text viewport, reading newly visible lines on
   demand. They do not change toolpath progress, the layer range or the camera. Extra frames for
   browsing are requested only when the first visible source line changes. Wheel events consumed
-  by the text window redraw the overlay using the existing scene cache when it is valid. Pending
-  scene updates, slider input and click navigation still refresh the scene as needed.
+  by ImGui redraw the overlay using the existing scene cache when it is valid. Consumers that
+  change the scene request its redraw, including slider input and click navigation.
 - While the pointer hovers over the text window or an active row or scrollbar owns the mouse,
   its width can grow but cannot shrink. Otherwise it fits the visible text. This keeps the
   right-anchored window from shrinking away from the pointer during browsing.

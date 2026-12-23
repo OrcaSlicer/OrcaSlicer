@@ -5335,21 +5335,14 @@ void GLCanvas3D::on_mouse_wheel(wxMouseEvent& evt)
     // A marker's details move with the view, so zooming can bring them under the mouse, where the wheel keeps zooming.
     if (wxGetApp().imgui()->update_mouse_data(evt) && !m_center_of_mass.details_hovered()) {
         if (m_canvas_type == CanvasPreview) {
-            const ImGuiWindow* hovered = ImGui::GetCurrentContext()->HoveredWindow;
-            if (m_render_preview && wxGetApp().show_gcode_window() && hovered != nullptr &&
-                hovered == ImGui::FindWindowByName("G-code")) {
-                // Text browsing changes only the overlay. Preserve pending scene updates.
-                _render_frame(m_dirty || m_extra_frame_requested);
-                wxWakeUpIdle();
-                return;
-            }
             IMSlider* m_layers_slider = get_gcode_viewer().get_layers_slider();
             IMSlider* m_moves_slider = get_gcode_viewer().get_moves_slider();
             m_layers_slider->on_mouse_wheel(evt);
             m_moves_slider->on_mouse_wheel(evt);
         }
-        render();
-        m_dirty = true;
+        // ImGui wheel consumers request scene updates when they change the scene.
+        _render_frame(m_dirty || m_extra_frame_requested);
+        wxWakeUpIdle();
         return;
     }
 
