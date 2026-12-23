@@ -29,6 +29,7 @@
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/ip/address.hpp>
 #include <boost/asio/ip/tcp.hpp>
+#include <boost/asio/socket_base.hpp>
 #include <boost/asio/ssl/context.hpp>
 #include <boost/asio/ssl/stream.hpp>
 #include <boost/asio/ssl/stream_base.hpp>
@@ -421,6 +422,13 @@ public:
         m_script_answers[target] = Answer{status, body.dump(), true};
     }
 
+    // Takes HTTP requests for this target from now on, and closes or resets the connection instead of answering.
+    void hang_up_on(const std::string& target, bool reset)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_script_answers[target] = Answer{reset ? RESET : HANG_UP};
+    }
+
     // Takes HTTP requests for this target from now on, and answers none until released.
     void stall(const std::string& target)
     {
@@ -648,8 +656,14 @@ private:
         }
         if (scripted && (!*scripted || (*scripted)->on_release))
             wait_for_release();
-        if (scripted && !*scripted)
+        if (scripted && (!*scripted || (*scripted)->status == HANG_UP))
             return;
+        if (scripted && (*scripted)->status == RESET) {
+            beast::error_code ec;
+            beast::get_lowest_layer(stream).set_option(net::socket_base::linger(true, 0), ec);
+            beast::get_lowest_layer(stream).close(ec);
+            return;
+        }
         if (scripted) {
             response.result((*scripted)->status);
             response.body() = (*scripted)->body;
@@ -828,6 +842,10 @@ private:
         std::unique_lock<std::mutex> lock(m_mutex);
         return m_changed.wait_for(lock, timeout, [this] { return m_released; });
     }
+
+    // In place of an HTTP status
+    static constexpr unsigned HANG_UP = 0;
+    static constexpr unsigned RESET   = 1;
 
     struct Answer
     {
@@ -2131,6 +2149,7 @@ public:
 
     using MoonrakerPrinterAgent::command_timings;
     using MoonrakerPrinterAgent::dispatch_status;
+    using MoonrakerPrinterAgent::enqueue_command;
     using MoonrakerPrinterAgent::ws_timings;
 
     std::function<MachineObject*(const std::string&)> devices;
@@ -2719,6 +2738,7 @@ TEST_CASE("The model is in place before the connected callback", "[MoonrakerPrin
 namespace {
 
 const char* const PAUSE_PRINT    = "/printer/print/pause";
+const char* const CANCEL_PRINT   = "/printer/print/cancel";
 const char* const EMERGENCY_STOP = "/printer/emergency_stop";
 
 const nlohmann::json SET_FAN  = {{"command", "set_fan"}, {"fan_index", 1}, {"speed", 50}};
@@ -2782,8 +2802,12 @@ struct CommandFixture : DeviceFixture<>
 
     nlohmann::json wait_for_reply(int to)
     {
-        REQUIRE(queue.run_until([this, to] { return !replies(to).empty(); }));
-        return replies(to).front();
+        // The stream may keep the main thread busy without end
+        const auto give_up = std::chrono::steady_clock::now() + 10s;
+        queue.run_until([&] { return !replies(to).empty() || std::chrono::steady_clock::now() >= give_up; });
+        const std::vector<nlohmann::json> found = replies(to);
+        REQUIRE_FALSE(found.empty());
+        return found.front();
     }
 
     // Sends a request that the agent takes, and returns the reply.
@@ -2870,13 +2894,74 @@ TEST_CASE("A command that Moonraker cannot pass on did not reach the printer", "
 TEST_CASE("A script that is still running is no refusal", "[MoonrakerPrinterAgent][Command]")
 {
     CommandFixture f;
-    f.agent->command_timings = {1s, 2s};
+    f.agent->command_timings = {1s, 1s};
     f.printer.stall(RUN_SCRIPT);
     f.printer.stall(PAUSE_PRINT);
     REQUIRE(f.send("print", SET_FAN) == BAMBU_NETWORK_SUCCESS);
     REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
     CHECK(f.wait_for_reply(1) == reply_to(1, "print", "set_fan", 0));
     CHECK(f.wait_for_reply(2) == reply_to(2, "print", "pause", 0));
+}
+
+// Klipper runs it, and a second try would move or extrude twice.
+TEST_CASE("A command the printer has read counts as taken when the connection breaks", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    const bool reset = GENERATE(false, true);
+    CAPTURE(reset);
+    for (const char* target : {RUN_SCRIPT, PAUSE_PRINT, EMERGENCY_STOP})
+        f.printer.hang_up_on(target, reset);
+    CHECK(f.ask("print", EXTRUDE) == reply_to(1, "print", "set_extrusion_length", 0));
+    CHECK(f.ask("print", {{"command", "pause"}}) == reply_to(2, "print", "pause", 0));
+    CHECK(f.ask("print", {{"command", "emergency_stop"}}) == reply_to(3, "print", "emergency_stop", 0));
+    CHECK(f.printer.scripts().size() == 1);
+}
+
+TEST_CASE("A command that was not sent as a whole did not reach the printer", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    // The fake printer reads no body over 1 MiB: it hangs up once it has seen the size. This one fits into no socket buffer.
+    const nlohmann::json reply = f.ask("print", {{"command", "gcode_line"}, {"param", std::string(std::size_t(16) << 20, ' ')}});
+    CHECK(reply == refusal_of(1, "print", "gcode_line", -1, "cannot reach the printer"));
+    CHECK(f.printer.scripts().empty());
+}
+
+TEST_CASE("A queued print action outlives the connection it was accepted on", "[MoonrakerPrinterAgent][Command]")
+{
+    FakePrinter next(Behavior::AnswersPings); // Outlives the agent, which may be connected to it at the end
+    CommandFixture f;
+    const ScopeGuard release_next([&next] { next.release(); });
+    f.add_device("next");
+    describe_commanded_printer(next);
+    f.printer.answer_on_release(PAUSE_PRINT, 200, {{"result", "ok"}});
+    f.printer.answer(CANCEL_PRINT, 200, {{"result", "ok"}});
+
+    REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.printer.wait_for_stalled_request());
+    std::atomic<bool> other_work_ran{false};
+    f.agent->enqueue_command([&other_work_ran] { other_work_ran = true; });
+    REQUIRE(f.send("print", {{"command", "stop"}}) == BAMBU_NETWORK_SUCCESS);
+
+    // As the app does when the user picks a printer, be it the same one.
+    const bool same_printer = GENERATE(true, false);
+    CAPTURE(same_printer);
+    f.agent->disconnect_printer();
+    f.connect_to(same_printer ? f.printer : next, same_printer ? "printer" : "next");
+    const std::size_t connected = f.inbox.size();
+    f.printer.release();
+    CHECK(f.wait_for_reply(2) == reply_to(2, "print", "stop", 0));
+
+    CHECK(f.replies(1) == std::vector<nlohmann::json>{reply_to(1, "print", "pause", 0)});
+    CHECK(f.replies(2).size() == 1);
+    CHECK(count_of(f.printer.requests(), PAUSE_PRINT) == 1);
+    CHECK(count_of(f.printer.requests(), CANCEL_PRINT) == 1);
+    CHECK(count_of(next.requests(), CANCEL_PRINT) == 0);
+    CHECK_FALSE(other_work_ran); // It would have run before the stop
+    for (std::size_t i = connected; i < f.inbox.size(); ++i) {
+        CAPTURE(f.inbox[i].second);
+        const bool replies = f.inbox[i].first == "printer" && !is_status(nlohmann::json::parse(f.inbox[i].second));
+        CHECK((same_printer || f.inbox[i].first == "next" || replies));
+    }
 }
 
 TEST_CASE("A refusal is a reply, an unknown command a return code", "[MoonrakerPrinterAgent][Command]")

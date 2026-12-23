@@ -770,7 +770,7 @@ void MoonrakerPrinterAgent::shutdown()
     }
 }
 
-void MoonrakerPrinterAgent::enqueue_command(std::function<void()> fn)
+void MoonrakerPrinterAgent::enqueue_command(std::function<void()> fn, bool outlives_connection)
 {
     {
         std::lock_guard<std::mutex> lock(cmd_mutex);
@@ -780,9 +780,17 @@ void MoonrakerPrinterAgent::enqueue_command(std::function<void()> fn)
         if (!cmd_thread.joinable()) {
             cmd_thread = std::thread(&MoonrakerPrinterAgent::run_command_worker, this);
         }
-        cmd_queue.emplace_back(std::move(fn));
+        cmd_queue.push_back({std::move(fn), outlives_connection});
     }
     cmd_cv.notify_one();
+}
+
+void MoonrakerPrinterAgent::drop_queued_commands()
+{
+    std::lock_guard<std::mutex> lock(cmd_mutex);
+    cmd_queue.erase(std::remove_if(cmd_queue.begin(), cmd_queue.end(),
+                                   [](const QueuedCommand& command) { return !command.outlives_connection; }),
+                    cmd_queue.end());
 }
 
 void MoonrakerPrinterAgent::run_command_worker()
@@ -795,7 +803,7 @@ void MoonrakerPrinterAgent::run_command_worker()
             if (cmd_stop && cmd_queue.empty()) {
                 return;
             }
-            command = std::move(cmd_queue.front());
+            command = std::move(cmd_queue.front().run);
             cmd_queue.pop_front();
         }
         // why: an exception escaping a worker thread is std::terminate; the old synchronous
@@ -868,10 +876,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         previous_connect_thread.join();
     }
     stop_status_stream();
-    {
-        std::lock_guard<std::mutex> lock(cmd_mutex);
-        cmd_queue.clear();
-    }
+    drop_queued_commands();
     {
         // Both at once, and only now that the old connection's threads have ended: what they queued belongs to the
         // old generation, and nothing of the old printer is left for the new one.
@@ -926,10 +931,7 @@ int MoonrakerPrinterAgent::disconnect_printer()
         m_printer_there = false;
         m_identified_device.clear();
     }
-    {
-        std::lock_guard<std::mutex> lock(cmd_mutex);
-        cmd_queue.clear();
-    }
+    drop_queued_commands();
     return BAMBU_NETWORK_SUCCESS;
 }
 
@@ -2376,9 +2378,10 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
                          });
         break;
     case Kind::print_action:
-        enqueue_command([this, respond, script = action.script, connection = get_connection_settings()] {
-            respond(post_print_action(script, connection));
-        });
+        // The app was told that it is accepted, so it goes to this printer also once the agent has turned to another one
+        enqueue_command([this, respond, script = action.script,
+                         connection = get_connection_settings()] { respond(post_print_action(script, connection)); },
+                        true);
         break;
     case Kind::emergency_stop:
         // Not in the queue, where it would wait for the command that is running
@@ -2809,10 +2812,9 @@ bool MoonrakerPrinterAgent::fetch_webcam_info(const ConnectionSettings& connecti
 Http MoonrakerPrinterAgent::command_request(const ConnectionSettings& connection, const CommandTimings& timings, const std::string& path,
                                             const nlohmann::json& body, OnOutcomeFn on_outcome)
 {
-    // A command that ends before this without an answer did not get through. One that lasts longer has reached the printer,
-    // which is still busy with it. Halfway between the two limits, as neither ends to the millisecond.
-    const auto connected_after = std::chrono::steady_clock::now() +
-                                 (std::chrono::milliseconds(timings.connect) + std::chrono::milliseconds(timings.total)) / 2;
+    // Http reports the bytes of the body that were sent, also of a request that fails. Every command has a body, at least "{}".
+    const std::string payload = body.dump();
+    const auto        sent    = std::make_shared<std::size_t>(0);
 
     auto http = Http::post(join_url(connection.base_url, path));
     configure_http(http, connection);
@@ -2820,18 +2822,20 @@ Http MoonrakerPrinterAgent::command_request(const ConnectionSettings& connection
         http.header("X-Api-Key", connection.api_key);
     }
     http.header("Content-Type", "application/json")
-        .set_post_body(body.dump())
+        .set_post_body(payload)
         .timeout_connect(static_cast<long>(timings.connect.count()))
         .timeout_max(static_cast<long>(timings.total.count()))
+        .on_progress([sent](Http::Progress progress, bool&) { *sent = progress.ulnow; })
         .on_complete([on_outcome](std::string, unsigned) {
             if (on_outcome) {
                 on_outcome({Outcome::accepted, {}});
             }
         })
-        .on_error([on_outcome, path, connected_after](std::string answer, std::string error, unsigned status_code) {
+        .on_error([on_outcome, path, sent, size = payload.size()](std::string answer, std::string error, unsigned status_code) {
             Outcome outcome;
             if (status_code == 0) {
-                if (std::chrono::steady_clock::now() >= connected_after) {
+                // The printer may be running what was sent as a whole, and a second try would run it twice
+                if (*sent >= size) {
                     outcome.kind = Outcome::accepted;
                 } else {
                     outcome.reason = "cannot reach the printer";

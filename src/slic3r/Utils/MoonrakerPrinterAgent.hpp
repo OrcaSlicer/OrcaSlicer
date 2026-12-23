@@ -201,8 +201,7 @@ protected:
         std::chrono::milliseconds storage_check{std::chrono::seconds(30)};  // How often the free space of the gcodes root is re-read
     } ws_timings;
 
-    // How long a command may take. Http takes whole seconds, and 0 as no limit. `connect` has to be the shorter one: how
-    // long a command without an answer took then tells whether the printer has it.
+    // How long a command may take. Http takes whole seconds, and 0 as no limit.
     struct CommandTimings
     {
         std::chrono::seconds connect{5};
@@ -212,8 +211,8 @@ protected:
     // How a command sent to the printer ended
     struct Outcome
     {
-        enum { accepted, refused, unreachable } kind = unreachable; // Accepted also when it is still running
-        std::string reason;                                         // Why it was not accepted
+        enum { accepted, refused, unreachable } kind = unreachable; // Accepted also when the printer has it but gave no answer
+        std::string reason; // Why it was not accepted
     };
     using OnOutcomeFn = std::function<void(const Outcome&)>;
 
@@ -356,8 +355,9 @@ protected:
     virtual void on_status_loop_tick(const std::string& dev_id) {}
 
     // Queue work that may use agent state. The command worker is joined during
-    // destruction, so queued commands cannot outlive the agent.
-    void enqueue_command(std::function<void()> fn);
+    // destruction, so queued commands cannot outlive the agent. A disconnect and a new
+    // connection drop what is still queued, except what `outlives_connection`.
+    void enqueue_command(std::function<void()> fn, bool outlives_connection = false);
     // Also read by the const get_printer_web_url().
     mutable std::recursive_mutex connect_mutex;
 
@@ -560,9 +560,15 @@ private:
     std::atomic<uint64_t>  connect_generation{0};
     std::thread            connect_thread;
 
+    struct QueuedCommand
+    {
+        std::function<void()> run;
+        bool                  outlives_connection = false;
+    };
     void run_command_worker();
+    void drop_queued_commands();
     std::thread cmd_thread;
-    std::deque<std::function<void()>> cmd_queue;
+    std::deque<QueuedCommand> cmd_queue;
     std::mutex cmd_mutex;
     std::condition_variable cmd_cv;
     bool cmd_stop = false;
