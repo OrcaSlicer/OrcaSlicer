@@ -470,6 +470,25 @@ TEST_CASE("AKD walls keep their full width up to the joint with a thinner part",
     CHECK(along_bar > 0);
 }
 
+TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[AkdWalls]")
+{
+    // At 45 degrees the walls are too thin in the middle to widen.
+    auto [degrees, thickness, filled] = GENERATE(table<double, double, bool>({ { 30., 1.3, true }, { 45., 1.2, false } }));
+    CAPTURE(degrees);
+    Polygon bar({ Point::new_scale(-8., -0.5 * thickness), Point::new_scale(8., -0.5 * thickness), Point::new_scale(8., 0.5 * thickness), Point::new_scale(-8., 0.5 * thickness) });
+    Polygon other = bar;
+    other.rotate(degrees * PI / 180.);
+    AkdWallsParams params = default_params();
+    params.outer.max = params.inner.max = 597079;
+    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, other }), params);
+
+    REQUIRE(walls.walls.size() == 2);
+    CHECK(walls.walls[0].size() == 1);
+    CHECK(walls.walls[1].size() == 1);
+    if (filled)
+        CHECK(area_mm2(walls.inner_area) < 0.1);
+}
+
 TEST_CASE("AKD walls stay at the maximum width where they leave only a slit", "[AkdWalls]")
 {
     // Two walls can fill 1.2.

@@ -100,6 +100,10 @@ calm:
   rounded or straight side.
 - Where a thin part leans, one of its sides ends before the other. The walls of that side still run on beyond the corner
   before they turn, by the depth of all the walls, so those facing them stay wide until there or up to their own corner.
+- In the joint of thin parts, as where two bars cross, the sides are further apart than in the parts. Straight sides there
+  widen to the radius of the largest circle that fits, if that closes the pocket between them and it is not just a small
+  bump in the thickness. Corners keep their width, as a wider wall there would close the mouth of the part beside it. If
+  the wider walls would split a loop in the narrowest part of a joint, the area keeps the walls it has without this rule.
 
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`), which
 takes a second width for the edge that leaves a corner. In turn the widths of a wall are read along each of its edges,

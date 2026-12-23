@@ -200,6 +200,29 @@ void measure_thickness(Sample &sample, const AABBTreeLines::LinesDistancer<Line>
         sample.thickness = clearance > 0.95 * radius ? open : unknown;
 }
 
+// The diameter of the largest circle inside the contours that touches them at a point, whatever else it touches, or
+// max_diameter if that is larger.
+double inscribed_circle(const Point &point, const Vec2d &normal, const AABBTreeLines::LinesDistancer<Line> &contours, double max_diameter)
+{
+    const Vec2d p      = point.cast<double>();
+    double      radius = 0.5 * max_diameter;
+    for (const size_t idx : contours.all_lines_in_radius((p + normal * radius).cast<coord_t>(), radius)) {
+        const Line  &line   = contours.get_line(idx);
+        const Vec2d  a      = line.a.cast<double>() - p, b = line.b.cast<double>() - p;
+        const Vec2d  facing = left_normal(line.a, line.b);
+        // The circle touches the line itself or one of its ends.
+        if (const double turn = 1. - normal.dot(facing), distance = -a.dot(facing); turn > EPSILON && distance > SCALED_EPSILON) {
+            const double r = distance / turn;
+            if (const double t = ((normal - facing) * r - a).dot(b - a); t >= 0. && t <= (b - a).squaredNorm())
+                radius = std::min(radius, r);
+        }
+        for (const Vec2d &end : { a, b })
+            if (const double ahead = end.dot(normal); ahead > SCALED_EPSILON)
+                radius = std::min(radius, end.squaredNorm() / (2. * ahead));
+    }
+    return 2. * radius;
+}
+
 double step_length(const Samples &samples, size_t i)
 {
     return (samples[(i + 1) % samples.size()].point - samples[i].point).cast<double>().norm();
@@ -435,6 +458,40 @@ void bridge_corners(Samples &samples, double room_from, double min_step)
     }
 }
 
+// Widens the walls in the joint of thin parts, where they are further apart, if that closes the pocket between them. Returns
+// whether it did.
+bool fill_joints(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
+{
+    bool         filled = false;
+    const size_t n      = samples.size();
+    const auto   known  = [&samples, n](size_t i) { return samples[i % n].thickness != unknown; };
+    for (size_t i = 0; i < n; ++i) {
+        if (! known(i) || known(i + 1))
+            continue;
+        size_t count = 1;
+        while (! known(i + count))
+            ++count;
+        const Sample &from = samples[i], &to = samples[(i + count) % n];
+        if (from.level > sharing.loops || from.level != to.level || from.room || to.room)
+            continue;
+        const double        most = 2. * from.level * sharing.width.max;
+        std::vector<double> circles(count, 0.);
+        for (size_t k = 1; k < count; ++k) {
+            // At a corner a wider wall would close the thin part beside it.
+            if (const Sample &sample = samples[(i + k) % n]; sample.normal != Vec2d::Zero())
+                circles[k] = inscribed_circle(sample.point, sample.normal, contours, 1.2 * most);
+        }
+        const double widest = *std::max_element(circles.begin(), circles.end());
+        // Otherwise there is no pocket, or infill has room in it.
+        if (widest < 1.15 * 2. * from.level * std::max(from.width, to.width) || widest > 1.1 * most)
+            continue;
+        for (size_t k = 1; k < count; ++k)
+            samples[(i + k) % n].width = std::max(samples[(i + k) % n].width, std::min(circles[k], most) / (2. * from.level));
+        filled = true;
+    }
+    return filled;
+}
+
 // A corner where a thin part ends on one of its sides.
 struct ThinEnd
 {
@@ -600,9 +657,10 @@ public:
     // Contours of the area cut into steps, and the wall width at each of their points.
     ExPolygon area;
     Widths    widths;
+    bool      joints_filled = false;
 
     // Returns nothing if all walls are nominal.
-    static std::optional<WidthField> fit(const ExPolygon &area, const Sharing &sharing)
+    static std::optional<WidthField> fit(const ExPolygon &area, const Sharing &sharing, bool allow_filling_joints)
     {
         const double                              nominal = sharing.width.nominal;
         const AABBTreeLines::LinesDistancer<Line> contours(to_lines(area));
@@ -661,6 +719,8 @@ public:
             Samples &samples = all[i];
             extend_thin_ends(samples, thin_ends, sharing);
             smooth_widths(samples, nominal);
+            if (allow_filling_joints)
+                out.joints_filled |= fill_joints(samples, sharing, contours);
             Points      &points = (i == 0 ? out.area.contour : out.area.holes[i - 1]).points;
             const size_t n      = samples.size();
             const auto   leaving = [&samples, n](size_t j) { return samples[j].step ? samples[(j + 1) % n].width : samples[j].width; };
@@ -1087,15 +1147,26 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
         VariableWidthLines lines;
         ExPolygons         covered, inside;
         for (const ExPolygon &area : walled) {
-            if (const std::optional<WidthField> field = WidthField::fit(area, sharing); ! field) {
+            if (std::optional<WidthField> field = WidthField::fit(area, sharing, true); ! field) {
                 ExPolygons centerlines = without_narrow_loops(offset_ex(area, -half_nominal), half_min);
                 append(covered, offset_ex(centerlines, half_nominal + ClipperSafetyOffset, jtMiter, corner_miter_limit));
                 append(inside, offset_ex(centerlines, -half_nominal));
                 for (const ExPolygon &centerline : centerlines)
                     append_walls(centerline, depth, Widths(centerline, float(width.nominal)), lines);
             } else {
-                const Widths offsets = field->widths.scaled(-0.5f);
-                ExPolygons centerlines = without_narrow_loops(variable_offset_inner_ex(field->area, offsets.arriving, DefaultMiterLimit, &offsets.leaving), half_min);
+                const auto centerlines_of = [half_min](const WidthField &field) {
+                    const Widths offsets = field.widths.scaled(-0.5f);
+                    return without_narrow_loops(variable_offset_inner_ex(field.area, offsets.arriving, DefaultMiterLimit, &offsets.leaving), half_min);
+                };
+                ExPolygons centerlines = centerlines_of(*field);
+                if (field->joints_filled) {
+                    // Wider walls may leave no room for a loop in the narrowest part of a joint, which would split it.
+                    std::optional<WidthField> plain = WidthField::fit(area, sharing, false);
+                    if (ExPolygons fewer = centerlines_of(*plain); number_polygons(fewer) < number_polygons(centerlines)) {
+                        centerlines = std::move(fewer);
+                        field       = std::move(plain);
+                    }
+                }
                 VariableWidthLines walls;
                 for (const ExPolygon &centerline : centerlines) {
                     const Widths widths = field->along(centerline);
