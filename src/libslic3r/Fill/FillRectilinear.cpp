@@ -36,6 +36,7 @@
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/Flow.hpp"
+#include "libslic3r/PortableRandom.hpp"
 #include "FillRectilinear.hpp"
 
 // #define SLIC3R_DEBUG
@@ -1069,6 +1070,7 @@ static void connect_segment_intersections_by_contours(
 	const ExPolygonWithOffset &poly_with_offset, std::vector<SegmentedIntersectionLine> &segs,
 	const FillParams &params, const coord_t link_max_length)
 {
+    const bool full_bridge = params.full_infill() && params.extrusion_role == erBridgeInfill;
     for (size_t i_vline = 0; i_vline < segs.size(); ++ i_vline) {
 	    SegmentedIntersectionLine       &il      = segs[i_vline];
 	    const SegmentedIntersectionLine *il_prev = i_vline > 0 ? &segs[i_vline - 1] : nullptr;
@@ -1197,17 +1199,22 @@ static void connect_segment_intersections_by_contours(
 					itsct.prev_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
 				if (itsct.next_on_contour_quality == SegmentIntersection::LinkQuality::Valid)
 					itsct.next_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
-			} else if (link_max_length > 0) {
+			} else {
+				// Orca: a long link along the outer side of a bridge would print its last line twice.
+				const coord_t side_max_length = full_bridge && poly_with_offset.is_contour_ccw(itsct.iContour) ?
+					scaled<coord_t>(3. * params.flow.spacing()) : link_max_length;
+				const coord_t prev_max_length = same_prev ? side_max_length : link_max_length;
+				const coord_t next_max_length = same_next ? side_max_length : link_max_length;
             	// Measure length of the links.
-				if (itsct.prev_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
+				if (prev_max_length > 0 && itsct.prev_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
             	    (same_prev ? 
             		 	measure_perimeter_segment_on_vertical_line_length(poly_with_offset, segs, i_vline, iprev, i_intersection, forward) :
-            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline - 1, iprev, i_intersection)) > link_max_length)
+            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline - 1, iprev, i_intersection)) > prev_max_length)
 	    			itsct.prev_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
-				if (itsct.next_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
+				if (next_max_length > 0 && itsct.next_on_contour_quality == SegmentIntersection::LinkQuality::Valid &&
             		(same_next ?
             			measure_perimeter_segment_on_vertical_line_length(poly_with_offset, segs, i_vline, i_intersection, inext, forward) :
-            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline, i_intersection, inext)) > link_max_length)
+            			measure_perimeter_horizontal_segment_length(poly_with_offset, segs, i_vline, i_intersection, inext)) > next_max_length)
 	    			itsct.next_on_contour_quality = SegmentIntersection::LinkQuality::TooLong;
             }
 	    }
@@ -2436,7 +2443,7 @@ static std::vector<MonotonicRegionLink> chain_monotonic_regions(
             // Pick randomly the first from the queue at random orientation.
             //FIXME picking the 1st monotonic region should likely be done based on accumulated pheromone level as well,
             // but the inefficiency caused by the random pick of the 1st monotonic region is likely insignificant.
-            int first_idx = std::uniform_int_distribution<>(0, int(queue.size()) - 1)(rng);
+            int first_idx = int(portable::random_below(rng, queue.size()));
             path.emplace_back(MonotonicRegionLink{ queue[first_idx], rng() > rng.max() / 2 });
             *(queue.begin() + first_idx) = std::move(queue.back());
             queue.pop_back();
@@ -2750,6 +2757,73 @@ static void polylines_from_paths(const std::vector<MonotonicRegionLink> &path, c
     }
 }
 
+// Produce the lines from left to right in a single sweep across the holes, each vertical line in the direction opposite to the one before,
+// or all of them in the same direction.
+static void polylines_from_global_sweep(const ExPolygonWithOffset &poly_with_offset, const std::vector<SegmentedIntersectionLine> &segs, bool one_way, Polylines &polylines_out)
+{
+    auto outer_point = [](const SegmentedIntersectionLine &vline, int inner) {
+        return Point(vline.pos, vline.intersections[vline.intersections[inner].is_low() ? inner - 1 : inner + 1].pos());
+    };
+    bool going_up = true;
+    // Where the previous vertical line ended, -1 if it has no lines.
+    int  prev_end = -1;
+    for (int i_vline = 0; i_vline < int(segs.size()); ++ i_vline) {
+        const SegmentedIntersectionLine &vline = segs[i_vline];
+        // First and last inner intersections of the lines, in the order they are printed.
+        std::vector<std::pair<int, int>> lines;
+        for (int low = 0, i = 0; i < int(vline.intersections.size()); ++ i)
+            if (vline.intersections[i].type == SegmentIntersection::OUTER_HIGH) {
+                // Like the monotonic regions, skip what does not reach into the inner contour.
+                if (i - low > 1 && vline.intersections[i].pos() - vline.intersections[low].pos() > SCALED_EPSILON)
+                    lines.emplace_back(low + 1, i - 1);
+                low = i + 1;
+            }
+        if (! going_up) {
+            std::reverse(lines.begin(), lines.end());
+            for (auto &line : lines)
+                std::swap(line.first, line.second);
+        }
+        for (const auto &[start, end] : lines) {
+            const SegmentIntersection *prev = prev_end == -1 ? nullptr : &segs[i_vline - 1].intersections[prev_end];
+            if (prev != nullptr && prev->right_horizontal() == start && prev->next_on_contour_quality == SegmentIntersection::LinkQuality::Valid) {
+                // Turn along the contour.
+                Polyline &polyline = polylines_out.back();
+                polyline.points.back() = Point(segs[i_vline - 1].pos, prev->pos());
+                emit_perimeter_prev_next_segment(poly_with_offset, segs, i_vline - 1, prev->iContour, prev_end, start, polyline, true);
+                polyline.points.emplace_back(outer_point(vline, end));
+            } else
+                polylines_out.emplace_back(outer_point(vline, start), outer_point(vline, end));
+            prev_end = -1;
+        }
+        prev_end = lines.empty() ? -1 : lines.back().second;
+        if (! lines.empty() && ! one_way)
+            going_up = ! going_up;
+    }
+}
+
+// Orca: left and right side of a bridge printed along Y. The short parts where it widens over its supports do not count.
+static std::pair<coord_t, coord_t> bridge_sides(const Polygon &contour)
+{
+    // Position and length along Y of the edges of each side, the outermost first.
+    std::multimap<coord_t, double> left, right;
+    for (const Line &line : contour.lines()) {
+        const double  length = double(line.b.y() - line.a.y());
+        const coord_t x      = line.midpoint().x();
+        if (length < 0.)
+            left.emplace(x, - length);
+        else if (length > 0.)
+            right.emplace(- x, length);
+    }
+    auto side = [](const std::multimap<coord_t, double> &edges) {
+        double outside = 0.25 * std::accumulate(edges.begin(), edges.end(), 0., [](double sum, const auto &edge) { return sum + edge.second; });
+        for (const auto &[x, length] : edges)
+            if ((outside -= length) <= 0.)
+                return x;
+        return coord_t(0);
+    };
+    return { side(left), - side(right) };
+}
+
 bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillParams &params, float angleBase, float pattern_shift, Polylines &polylines_out)
 {
     // At the end, only the new polylines will be rotated back.
@@ -2766,7 +2840,26 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
         rotate_vector.first += float(M_PI/2.);
     rotate_vector.first += angleBase;
 
-    assert(params.density > 0.0001f && params.density <= 1.f);
+    const bool fit_bridge = params.full_infill() && params.extrusion_role == erBridgeInfill;
+    coord_t    bridge_min = 0, bridge_width = 0;
+    if (fit_bridge) {
+        Polygon contour = surface->expolygon.contour;
+        contour.rotate(- rotate_vector.first);
+        const auto [left, right] = bridge_sides(contour);
+        // Orca: the sides are not perfectly straight, so keep the outer lines just inside them.
+        bridge_min   = left + scaled<coord_t>(RESOLUTION);
+        bridge_width = right - left - 2 * scaled<coord_t>(RESOLUTION);
+        // Orca: add the line that does not fit and narrow them all to keep the density, by 20% at most and not below the layer height.
+        const double width       = unscale<double>(bridge_width);
+        const double n_intervals = std::ceil((width - this->spacing) * params.density / this->spacing - EPSILON);
+        const double new_spacing = width / (1. + n_intervals / params.density);
+        const double line_width  = params.flow.width();
+        const double max_change  = params.flow.bridge() ? line_width : line_width - params.flow.height();
+        if (n_intervals > 0. && new_spacing < this->spacing && new_spacing > this->spacing - std::min(0.2 * line_width, max_change))
+            this->spacing = new_spacing;
+    }
+
+    assert(params.density > 0.0001f && (params.density <= 1.f || is_bridge(params.extrusion_role)));
     coord_t line_spacing = coord_t(scale_(this->spacing) / params.density);
 
     // On the polygons of poly_with_offset, the infill lines will be connected.
@@ -2794,8 +2887,21 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     // define flow spacing according to requested density
     if (params.full_infill() && !params.dont_adjust) {
+        const coord_t original_line_spacing = line_spacing;
         line_spacing = this->_adjust_solid_spacing(bounding_box_src.size().x(), line_spacing);
-        this->spacing = unscale<double>(line_spacing);
+        // Preserve the original flow spacing at 100% density if no adjustment is needed.
+        if (params.density != 1.f || line_spacing != original_line_spacing)
+            this->spacing = unscale<double>(line_spacing);
+    } else if (fit_bridge) {
+        // Orca: space the lines evenly between both sides of the bridge, the outer ones next to the walls.
+        const coord_t spacing     = scaled<coord_t>(this->spacing);
+        const coord_t n_intervals = std::max<coord_t>(0, coord_t(std::floor(double(bridge_width - spacing) / double(line_spacing) + EPSILON)));
+        const coord_t slack       = (bridge_width - spacing - n_intervals * line_spacing) / (n_intervals + 1);
+        line_spacing += std::max<coord_t>(0, slack);
+        coord_t first = bridge_min + (spacing + slack) / 2;
+        // Orca: and go on with them where the bridge is wider.
+        first -= line_spacing * std::max<coord_t>(0, (first - bounding_box.min.x()) / line_spacing);
+        bounding_box.min.x() = first - (line_spacing + coord_t(SCALED_EPSILON)) / 2;
     } else {
         // extend bounding box so that our pattern will be aligned with other layers
         // Transform the reference point to the rotated coordinate system.
@@ -2860,7 +2966,24 @@ bool FillRectilinear::fill_surface_by_lines(const Surface *surface, const FillPa
 
     //FIXME this is a hack to get the monotonic infill rolling. We likely want a smarter switch, likely based on user decison.
     bool monotonic_infill = params.monotonic; // || params.density > 0.99;
-    if (monotonic_infill) {
+    if (params.global_fill) {
+        polylines_from_global_sweep(poly_with_offset, segs, params.pattern == ipOneWayRectilinear, polylines_out);
+        if (params.pattern == ipOneWayRectilinear && params.lower_slices != nullptr) {
+            // Start where the bridge is held.
+            BoundingBox bbox = get_extents(surface->expolygon);
+            bbox.offset(SCALED_EPSILON);
+            const ExPolygons lower = union_ex(ClipperUtils::clip_clipper_polygons_with_subject_bbox(*params.lower_slices, bbox));
+            auto held = [&lower, angle = double(rotate_vector.first)](const Point &point) {
+                return int(std::any_of(lower.begin(), lower.end(), [point = point.rotated(angle)](const ExPolygon &ex) { return ex.contains(point); }));
+            };
+            int  more_starts_held = 0;
+            for (auto it = polylines_out.begin() + n_polylines_out_initial; it != polylines_out.end(); ++ it)
+                more_starts_held += held(it->first_point()) - held(it->last_point());
+            if (more_starts_held < 0)
+                for (auto it = polylines_out.begin() + n_polylines_out_initial; it != polylines_out.end(); ++ it)
+                    it->reverse();
+        }
+    } else if (monotonic_infill) {
         // Sometimes the outer contour pinches the inner contour from both sides along a single vertical line.
         // This situation is not handled correctly by generate_montonous_regions().
         // Insert phony OUTER_HIGH / OUTER_LOW pairs at the position where the contour is pinched.

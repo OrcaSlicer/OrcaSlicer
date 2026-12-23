@@ -1,0 +1,13 @@
+{
+  "type": "filament",
+  "name": "Namma N-PLX @Namma EVA 1000 - 3DF09 - 2.5 nozzle",
+  "inherits": "fdm_filament_plx",
+  "from": "system",
+  "setting_id": "TDLyQGzhKMcgB0DY",
+  "filament_id": "OF2dBu39",
+  "instantiation": "true",
+  "pressure_advance": ["0"],
+  "filament_max_volumetric_speed": ["75"],
+  "compatible_printers": ["Namma EVA 1000 - 3DF09 - 2.5 nozzle"],
+  "filament_diameter": ["2.85"]
+}

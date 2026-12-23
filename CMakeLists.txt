@@ -149,10 +149,11 @@ if(WIN32)
     set(ORCA_UV_BINARY "${ORCA_UV_DOWNLOAD_DIR}/uv.exe")
 endif()
 
-# Older configures FORCE-cached the auto-downloaded path; any cache entry
-# under .uv/ is that legacy value -- clear it so auto-download re-resolves
-# (user-provided paths never live under .uv/).
-if(ORCA_BUNDLED_UV_EXECUTABLE MATCHES "/\\.uv/")
+# Clear the uv path older configures FORCE-cached, which is always under this
+# tree's own .uv/; a path anywhere else was set by the user.
+string(FIND "${ORCA_BUNDLED_UV_EXECUTABLE}" "${CMAKE_BINARY_DIR}/.uv/" _orca_uv_legacy_pos)
+if(_orca_uv_legacy_pos EQUAL 0)
+    message(STATUS "Clearing the old auto-downloaded uv path from the cache: ${ORCA_BUNDLED_UV_EXECUTABLE}")
     set(ORCA_BUNDLED_UV_EXECUTABLE "" CACHE FILEPATH "Path to the auto-downloaded uv executable" FORCE)
 endif()
 
@@ -166,6 +167,9 @@ if(FLATPAK AND NOT ORCA_BUNDLED_UV_EXECUTABLE AND EXISTS "${ORCA_UV_FLATPAK_BINA
 endif()
 
 if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
+    # Removes what a configure killed during the extract left behind.
+    set(_orca_uv_extract_dir "${ORCA_UV_DOWNLOAD_DIR}/extract")
+    file(REMOVE_RECURSE "${_orca_uv_extract_dir}")
     if(NOT EXISTS "${ORCA_UV_BINARY}")
         # Select uv by TARGET arch. On macOS universal builds each leg sets a single
         # CMAKE_OSX_ARCHITECTURES (and the x86_64 leg cross-builds on an arm64 runner),
@@ -204,12 +208,25 @@ if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
             set(ORCA_UV_ARCHIVE "${ORCA_UV_DOWNLOAD_DIR}/uv-archive.${ORCA_UV_EXT}")
             file(MAKE_DIRECTORY "${ORCA_UV_DOWNLOAD_DIR}")
             message(STATUS "Downloading uv ${ORCA_UV_VERSION} from ${ORCA_UV_URL} ...")
-            file(DOWNLOAD "${ORCA_UV_URL}" "${ORCA_UV_ARCHIVE}" STATUS ORCA_UV_DL_STATUS TLS_VERIFY ON)
-            list(GET ORCA_UV_DL_STATUS 0 ORCA_UV_DL_CODE)
-            list(GET ORCA_UV_DL_STATUS 1 ORCA_UV_DL_MSG)
+            set(_orca_uv_attempts 2)
+            foreach(_orca_uv_attempt RANGE 1 ${_orca_uv_attempts})
+                file(DOWNLOAD "${ORCA_UV_URL}" "${ORCA_UV_ARCHIVE}" STATUS ORCA_UV_DL_STATUS TLS_VERIFY ON INACTIVITY_TIMEOUT 60)
+                list(GET ORCA_UV_DL_STATUS 0 ORCA_UV_DL_CODE)
+                list(GET ORCA_UV_DL_STATUS 1 ORCA_UV_DL_MSG)
+                if(ORCA_UV_DL_CODE EQUAL 0 OR _orca_uv_attempt EQUAL _orca_uv_attempts)
+                    break()
+                endif()
+                message(STATUS "uv download failed, trying again: ${ORCA_UV_DL_MSG}")
+            endforeach()
             if(NOT ORCA_UV_DL_CODE EQUAL 0)
                 file(REMOVE "${ORCA_UV_ARCHIVE}")
-                message(FATAL_ERROR "Failed to download uv: ${ORCA_UV_DL_MSG}")
+                message(FATAL_ERROR
+                    "Failed to download uv: ${ORCA_UV_DL_MSG}\n"
+                    "To get past this, download\n"
+                    "  ${ORCA_UV_URL}\n"
+                    "extract uv from it to\n"
+                    "  ${ORCA_UV_BINARY}\n"
+                    "and configure again.")
             else()
                 file(SHA256 "${ORCA_UV_ARCHIVE}" _orca_uv_actual_sha256)
                 if(NOT _orca_uv_actual_sha256 STREQUAL "${ORCA_UV_SHA256_${ORCA_UV_ARCH}}")
@@ -221,16 +238,18 @@ if(NOT ORCA_BUNDLED_UV_EXECUTABLE)
                         "Possible tampering or a stale pin; refusing to bundle.")
                 endif()
                 message(STATUS "Extracting uv ...")
-                file(ARCHIVE_EXTRACT INPUT "${ORCA_UV_ARCHIVE}" DESTINATION "${ORCA_UV_DOWNLOAD_DIR}")
+                # Only a complete uv is renamed to ORCA_UV_BINARY, because later
+                # configures trust any file there.
+                file(ARCHIVE_EXTRACT INPUT "${ORCA_UV_ARCHIVE}" DESTINATION "${_orca_uv_extract_dir}")
                 file(REMOVE "${ORCA_UV_ARCHIVE}")
-                # Pinned archives have a fixed layout: the tarballs hold
-                # uv-<triple>/uv, the Windows zip holds uv.exe at the root
-                # (already at ORCA_UV_BINARY). A layout change implies a new
-                # archive, hence a hash bump -- and RENAME fails loudly.
-                if(NOT WIN32)
-                    file(RENAME "${ORCA_UV_DOWNLOAD_DIR}/uv-${ORCA_UV_ARCH}/uv" "${ORCA_UV_BINARY}")
-                    file(REMOVE_RECURSE "${ORCA_UV_DOWNLOAD_DIR}/uv-${ORCA_UV_ARCH}")
+                # The tarballs hold uv-<triple>/uv and the Windows zip holds
+                # uv.exe at the root; RENAME fails if a new pin changes that.
+                if(WIN32)
+                    file(RENAME "${_orca_uv_extract_dir}/uv.exe" "${ORCA_UV_BINARY}")
+                else()
+                    file(RENAME "${_orca_uv_extract_dir}/uv-${ORCA_UV_ARCH}/uv" "${ORCA_UV_BINARY}")
                 endif()
+                file(REMOVE_RECURSE "${_orca_uv_extract_dir}")
             endif()
         endif()
     endif()
@@ -409,6 +428,9 @@ if (MSVC)
             message(FATAL_ERROR "Visual Studio 2019 16.8 (MSVC 19.28) or newer is required; detected MSVC ${MSVC_VERSION}.")
         endif ()
         add_compile_options(/Zc:lambda)
+        # Omit unreferenced inline definitions to keep libslic3r_gui.lib below
+        # the 4 GiB archive limit. Without this, MSVC fails with LNK1248.
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:/Zc:inline>")
     endif ()
     # /bigobj (Increase Number of Sections in .Obj file)
     add_compile_options(-bigobj)
@@ -516,6 +538,7 @@ endif ()
 
 # Add our own cmake module path.
 list(APPEND CMAKE_MODULE_PATH ${PROJECT_SOURCE_DIR}/cmake/modules/)
+include(OrcaSparkle)
 message(STATUS "PROJECT_SOURCE_DIR: ${PROJECT_SOURCE_DIR}")
 message(STATUS "CMAKE_MODULE_PATH: ${CMAKE_MODULE_PATH}")
 
@@ -872,6 +895,12 @@ if (SLIC3R_GUI)
     endif()
 
     find_package(LibDataChannel CONFIG REQUIRED)
+
+    # Header-only MQTT protocol layer used by OrcaMqttConnection.
+    find_path(ASYNC_MQTT_INCLUDE_DIR async_mqtt/protocol/rv_connection.hpp)
+    if (NOT ASYNC_MQTT_INCLUDE_DIR)
+        message(FATAL_ERROR "async_mqtt not found; build the dependencies (the dep_AsyncMqtt target).")
+    endif()
 endif()
 
 
@@ -1378,8 +1407,7 @@ set (CPACK_PACKAGE_VERSION_MAJOR "${ORCA_VERSION_MAJOR}")
 set (CPACK_PACKAGE_VERSION_MINOR "${ORCA_VERSION_MINOR}")
 set (CPACK_PACKAGE_VERSION_PATCH "${ORCA_VERSION_PATCH}")
 set (CPACK_PACKAGE_FILE_NAME "OrcaSlicer_Windows_Installer_V${SoftFever_VERSION}")
-# Suffix the Windows installer with its target arch so the x64 and arm64 builds
-# produce distinct filenames (matches ARCH_SUFFIX in build_orca.yml). Same
+# Suffix the name with the target arch so the x64 and arm64 builds differ. Same
 # CMAKE_SYSTEM_PROCESSOR mapping used by orcaslicer_copy_dlls() above.
 if (WIN32)
     if (CMAKE_SYSTEM_PROCESSOR STREQUAL "ARM64")
@@ -1391,47 +1419,17 @@ endif ()
 set (CPACK_PACKAGE_DESCRIPTION_SUMMARY "Orca Slicer is an open source slicer for FDM printers")
 set (CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/OrcaSlicer/OrcaSlicer")
 set (CPACK_PACKAGE_INSTALL_DIRECTORY ${CPACK_PACKAGE_NAME})
-set (CPACK_PACKAGE_ICON "${CMAKE_SOURCE_DIR}/resources/images\\\\OrcaSlicer.ico")
-set (CPACK_NSIS_MUI_ICON "${CPACK_PACKAGE_ICON}")
-set (CPACK_NSIS_MUI_UNIICON "${CPACK_PACKAGE_ICON}")
-# Relative to the install dir: CPack's NSIS template prefixes $INSTDIR itself.
-set (CPACK_NSIS_INSTALLED_ICON_NAME "orca-slicer.exe")
 set (CPACK_PACKAGE_CHECKSUM SHA256)
+# Name of the Apps & features entry the installer writes.
 set (CPACK_PACKAGE_INSTALL_REGISTRY_KEY "OrcaSlicer")
-set (CPACK_NSIS_ENABLE_UNINSTALL_BEFORE_INSTALL ON)
-set (CPACK_NSIS_EXECUTABLES_DIRECTORY ".")
-# set (CPACK_NSIS_MODIFY_PATH "ON")
 set(CPACK_PACKAGE_EXECUTABLES "orca-slicer;OrcaSlicer")
 set(CPACK_CREATE_DESKTOP_LINKS "orca-slicer")
 set (CPACK_RESOURCE_FILE_LICENSE ${CMAKE_SOURCE_DIR}/LICENSE.txt) # must also include in install command
+set (CPACK_WIX_UPGRADE_GUID "058245e8-20e0-4a95-9ab7-1acfe17ad511")
 
-# CI release builds Authenticode-sign the installer as makensis builds it: the payload before it is
-# compressed, the uninstaller the installer writes, and the installer itself. Only a configure run
-# with ORCA_SIGN_KMS_KEY in its environment (build_orca.yml) wires this in; scripts/sign_windows.ps1
-# lists what signing needs. The commands go into an included file because CPack writes
-# CPACK_NSIS_* values into CPackConfig.cmake unescaped. !include needs a native path, with its
-# backslashes doubled for CPackConfig.cmake. PowerShell 7 is preferred: Windows PowerShell started
-# under a PowerShell 7 session (CI runs cpack from one) inherits its module path and cannot load
-# Get-AuthenticodeSignature.
-if (WIN32 AND DEFINED ENV{ORCA_SIGN_KMS_KEY})
-    find_program(ORCA_SIGN_PWSH pwsh)
-    if (ORCA_SIGN_PWSH)
-        set(_orca_sign_shell pwsh)
-    else ()
-        set(_orca_sign_shell powershell)
-    endif ()
-    set(ORCA_SIGN_COMMAND "${_orca_sign_shell} -NoProfile -ExecutionPolicy Bypass -File \"${CMAKE_SOURCE_DIR}/scripts/sign_windows.ps1\" -Path")
-    string(CONFIGURE [=[
-!system '@ORCA_SIGN_COMMAND@ "${INST_DIR}"' = 0
-!uninstfinalize '@ORCA_SIGN_COMMAND@ "%1"' = 0
-!finalize '@ORCA_SIGN_COMMAND@ "%1"' = 0
-]=] _orca_sign_nsh @ONLY)
-    file(WRITE "${CMAKE_BINARY_DIR}/sign_windows.nsh" "${_orca_sign_nsh}")
-    file(TO_NATIVE_PATH "${CMAKE_BINARY_DIR}/sign_windows.nsh" _orca_sign_nsh_path)
-    string(REPLACE "\\" "\\\\" _orca_sign_nsh_path "${_orca_sign_nsh_path}")
-    set(CPACK_NSIS_EXTRA_PREINSTALL_COMMANDS "!include \\\"${_orca_sign_nsh_path}\\\"")
-endif ()
-
-set(CPACK_WIX_UPGRADE_GUID "058245e8-20e0-4a95-9ab7-1acfe17ad511")
-set(CPACK_GENERATOR NSIS)
+# The Windows installer is not a CPack generator: makensis runs
+# packaging/windows/orca-slicer.nsi over a tree staged with "cmake --install",
+# which is what lets it choose a per-user or a machine-wide install. See
+# build_win.bat and build_orca.yml. CPack is kept for the metadata above and for
+# other platforms' generators.
 include(CPack)

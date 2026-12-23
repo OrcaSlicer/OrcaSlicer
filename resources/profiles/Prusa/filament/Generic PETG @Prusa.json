@@ -46,9 +46,15 @@
 		"230"
 	],
 	"hot_plate_temp": [
-		"85"
+		"90"
+	],
+	"textured_plate_temp": [
+		"90"
 	],
 	"hot_plate_temp_initial_layer": [
+		"85"
+	],
+	"textured_plate_temp_initial_layer": [
 		"85"
 	],
 	"filament_start_gcode": [
@@ -58,10 +64,6 @@
 		"Prusa MK3S 0.25 nozzle",
 		"Prusa MK3S 0.4 nozzle",
 		"Prusa MK3S 0.6 nozzle",
-		"Prusa MK3S 0.8 nozzle",
-		"Prusa MINI 0.25 nozzle",
-		"Prusa MINI 0.4 nozzle",
-		"Prusa MINI 0.6 nozzle",
-		"Prusa MINI 0.8 nozzle"
+		"Prusa MK3S 0.8 nozzle"
 	]
 }

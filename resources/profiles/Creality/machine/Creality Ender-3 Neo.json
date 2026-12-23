@@ -8,6 +8,6 @@
 	"family": "Creality",
 	"hotend_model": "",
 	"machine_tech": "FFF",
-	"model_id": "Creality_Ender_3_Neo",
+	"model_id": "creality-creality-ender-3-neo",
 	"default_materials": "Generic PETG @Ender-3 Neo-all;Generic ABS @Ender-3 Neo-all;Generic PLA @Ender-3 Neo-all"
 }

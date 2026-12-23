@@ -27,6 +27,7 @@
 #include <libvgcode/include/Types.hpp>
 
 #include <array>
+#include <cassert>
 #include <optional>
 #include <cstdint>
 #include <float.h>
@@ -45,6 +46,8 @@ class TriangleMesh;
 class PresetBundle;
 
 namespace GUI {
+
+enum class UIColorSet : unsigned char; // GUI_Colors.hpp
 
 class PartPlateList;
 class OpenGLManager;
@@ -131,7 +134,8 @@ public:
             void set_color(const ColorRGBA& color) { m_model.set_color(color); }
 
             void render(int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
-            void render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
+            // Orca: Hide overhang properties when the loaded file has no metadata, rather than reporting false zeros.
+            void render_position_window(const libvgcode::Viewer* viewer, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type, bool has_overhang_metadata);
             void on_change_color_mode(bool is_dark) { m_is_dark = is_dark; }
         };
 
@@ -184,7 +188,7 @@ public:
         // The tool marker at the current move, drawn in 3D.
         void render_marker(const bool has_render_path, int canvas_width, int canvas_height, const libvgcode::EViewType& view_type);
         // The marker's position window and the G-code window, both ImGui.
-        void render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type);
+        void render_overlay(const bool has_render_path, float legend_height, const libvgcode::Viewer* viewer, uint32_t gcode_id, int canvas_width, int canvas_height, int right_margin, const libvgcode::EViewType& view_type, bool has_overhang_metadata);
     };
     struct ExtruderFilament
     {
@@ -204,6 +208,9 @@ public:
         bool previewing{false};
         // the prime tower was loaded with the objects, for the solid model
         bool with_wipe_tower{false};
+        // per object volume, by index: the world normal z past which the solid model's faces count
+        // as flat; the prime tower's, added after the objects, are past the end
+        std::vector<float> flat_face_normal_z;
     };
     //BBS
     ConflictResultOpt m_conflict_result;
@@ -220,7 +227,8 @@ private:
     // Belt printers: the print Z of each viewer layer, in the viewer's layer numbering.
     std::vector<double> m_belt_layer_zs;
     //BBS: save m_gcode_result as well
-    const GCodeProcessorResult* m_gcode_result;
+    const GCodeProcessorResult* m_gcode_result{ nullptr };
+    bool m_has_overhang_metadata{ false };
     std::array<unsigned int, static_cast<size_t>(EMoveType::Count)> m_move_type_counts{};
     std::array<std::array<float, static_cast<size_t>(PrintEstimatedStatistics::ETimeMode::Count)>, static_cast<size_t>(EMoveType::Count)> m_move_type_times{};
     std::array<float, static_cast<size_t>(EMoveType::Count)> m_move_type_distances{};
@@ -333,6 +341,8 @@ private:
     bool m_legend_enabled{ true };
     // what the preview draws while the user drags, as the preference has it
     libvgcode::EReducedDetailMode m_reduced_detail_mode{ libvgcode::EReducedDetailMode::Off };
+    // whether the shell mode has infill to hide in the loaded print
+    bool m_reduced_detail_hides_infill{ false };
     void read_reduced_detail_preferences();
     static libvgcode::EReducedDetailMode reduced_detail_mode_from_string(const std::string& mode);
     // in the solid model mode, the sliced objects are drawn as solid shapes instead of toolpaths
@@ -394,6 +404,9 @@ private:
             std::optional<ColorRGBA> body;
             // the bottom and top caps, then the section view's, sampled over every layer of the solid
             std::array<std::optional<ColorRGBA>, 3> caps;
+            // the faces that point up and down: the top surfaces' and the bridges' or bottom
+            // surfaces', sampled with the body
+            std::array<std::optional<ColorRGBA>, 2> faces;
         };
         std::vector<Body> bodies;
     };
@@ -416,10 +429,12 @@ private:
     bool m_contained_in_bed{ true };
 mutable bool m_no_render_path { false };
     bool m_is_dark = false;
+    // ORCA: color set of the palette in use, see update_ranges_colors()
+    UIColorSet m_ui_color_set{};
 
     bool  m_belt_view_enabled = false;
     bool  m_belt_show_designed = true;   // Designed (upright, back-transformed) view by default; off shows
-                                         // the raw machine-frame G-code (canvas view menu, hotkey B).
+                                         // the raw machine-frame G-code (preview menu, hotkey B).
     float m_belt_angle_deg = 0.f;
 
     libvgcode::Viewer m_viewer;
@@ -478,6 +493,11 @@ public:
     // void _render_calibration_thumbnail_framebuffer(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, OpenGLManager& opengl_manager);
     // void render_calibration_thumbnail(ThumbnailData& thumbnail_data, unsigned int w, unsigned int h, const ThumbnailsParams& thumbnail_params, PartPlateList& partplate_list, OpenGLManager& opengl_manager);
     bool has_data() const { return m_viewer.get_extrusion_roles_count() != 0; }
+    // Orca: Whether the loaded G-code carries overhang metadata, which the Overhang view needs.
+    bool has_overhang_metadata() const { return m_has_overhang_metadata; }
+    // The id of the slice result last loaded, which tells whose toolpaths and layers the viewer and its
+    // layer slider hold.
+    unsigned int last_result_id() const { return m_last_result_id; }
 
     bool can_export_toolpaths() const;
     std::vector<int> get_plater_extruder();
@@ -515,6 +535,12 @@ public:
     /* BBS IMSlider */
     IMSlider *get_moves_slider() { return m_moves_slider; }
     IMSlider *get_layers_slider() { return m_layers_slider; }
+    // Shows layers `low`..`high` (slider ticks) with every move of the top one, as dragging the layer
+    // slider's thumbs does: the upper thumb, then the lower one. Where the slider shows one layer at a
+    // time the two are one, so that layer is `low`. Without `low` the upper thumb alone is moved, and the
+    // slider brings the lower one to `high` as it does under the mouse: when `high` is at or below it,
+    // and always where it shows one layer at a time.
+    void show_layer_range(std::optional<int> low, int high);
     void enable_moves_slider(bool enable) const;
     void update_moves_slider(bool set_to_max = false);
     void update_layers_slider_mode();
@@ -533,14 +559,69 @@ public:
     }
     // ORCA: select a view type in the preview combo box and apply it
     void select_view_type(libvgcode::EViewType type);
+    // What picking a view type in the legend's combo box does: it also shows every feature type again and
+    // is remembered for the "Last used" preview default. Only for the combo's types, and only once
+    // toolpaths were loaded, since it refits the moves slider to them.
+    void pick_view_type(libvgcode::EViewType type);
+    // What clicking a legend row does: show or hide those toolpaths, and fit the moves slider to what shows.
+    void toggle_extrusion_role_visibility(libvgcode::EGCodeExtrusionRole role) { m_viewer.toggle_extrusion_role_visibility(role); update_moves_slider(); }
+    void toggle_option_visibility(libvgcode::EOptionType type) { m_viewer.toggle_option_visibility(type); update_moves_slider(); }
+    // The legend offers the other time estimate only when the two read differently.
+    bool can_switch_time_mode() const;
+    // What the legend's "Show stealth mode" / "Show normal mode" button does.
+    void set_time_mode(libvgcode::ETimeMode mode);
+    // The legend folded to its title row, as its fold button leaves it; picking a view type unfolds it.
+    bool is_legend_folded() const { return m_fold; }
+    void fold_legend(bool fold) { m_fold = fold; }
     // ORCA: apply the "preview_default_view_type" preference, or the view of the calibration being previewed
     void apply_default_view_type(std::optional<libvgcode::EViewType> calibration_view = std::nullopt);
 
     // ORCA: stable, locale independent name of a view type, as stored in the application config
     static std::string view_type_to_config_name(libvgcode::EViewType type);
     static bool view_type_from_config_name(const std::string& name, libvgcode::EViewType& type);
-    // ORCA: (config value, translated label) pairs for the "preview_default_view_type" preference combo box
+    // ORCA: (config value, English label marked for translation) pairs for the "preview_default_view_type" preference
     static std::vector<std::pair<std::string, std::string>> default_view_type_choices();
+    // Orca: The view types the legend's menu offers, in order, without the first layer inspection entry. The Overhang
+    // view needs G-code with overhang metadata.
+    static std::vector<libvgcode::EViewType> view_type_menu(bool has_overhang_metadata);
+    static std::vector<libvgcode::EViewType> range_view_types(bool has_overhang_metadata);
+    // Orca: The view type the preview shows when `type` is asked for: Line Type for the Overhang view of G-code without
+    // overhang metadata, otherwise `type`.
+    static libvgcode::EViewType available_view_type(libvgcode::EViewType type, bool has_overhang_metadata);
+    // Orca: A line's overhang in percent and in degrees.
+    struct LineOverhang
+    {
+        float share;
+        float degree;
+    };
+    // Orca: The overhang of vertex `id`'s G-code line, none when no vertex of the line is measured. A line with a local
+    // profile is drawn as several vertices, each with the value and the width of its part, and reads as its largest one
+    // in each unit, which may be different parts. `vertex_at(i)` gives the vertex `i` of `count`.
+    template<typename VertexAt>
+    static std::optional<LineOverhang> line_overhang(size_t id, size_t count, const VertexAt &vertex_at)
+    {
+        assert(id < count);
+        const libvgcode::PathVertex &line = vertex_at(id);
+        const auto on_line = [&line, &vertex_at](size_t i) {
+            const libvgcode::PathVertex &vertex = vertex_at(i);
+            return vertex.gcode_id == line.gcode_id && vertex.type == line.type;
+        };
+        size_t first = id;
+        while (first > 0 && on_line(first - 1))
+            --first;
+        std::optional<LineOverhang> largest;
+        for (size_t i = first; i < count && on_line(i); ++i) {
+            const libvgcode::PathVertex &vertex = vertex_at(i);
+            if (!vertex.has_overhang())
+                continue;
+            const LineOverhang value{vertex.overhang_share(), vertex.overhang_degree()};
+            if (!largest)
+                largest = value;
+            else
+                largest = LineOverhang{std::max(largest->share, value.share), std::max(largest->degree, value.degree)};
+        }
+        return largest;
+    }
     void reset_visible(libvgcode::EViewType type) {
         if (type == libvgcode::EViewType::FeatureType) {
             auto roles = m_viewer.get_extrusion_roles();
@@ -554,6 +635,8 @@ public:
     }
 
     libvgcode::EViewType get_view_type() const { return m_viewer.get_view_type(); }
+    // What the legend draws from (time mode, visible feature types and options, colour ranges), for reads.
+    const libvgcode::Viewer& get_viewer() const { return m_viewer; }
 
     // ORCA: darken the layers not scrubbed to while using the preview layer slider
     void set_dim_previous_layers(bool value) { m_viewer.set_dim_previous_layers(value); }
@@ -563,12 +646,24 @@ public:
     float get_dim_previous_layers_brightness() const { return m_viewer.get_dim_previous_layers_brightness(); }
     // ORCA: draw the toolpaths of translucent filament colors translucent
     void set_translucent_filaments(bool value) { m_viewer.set_translucent_filaments(value); }
+    // ORCA: gives the range views (speed, flow, layer time...) the palette of the color set
+    void update_ranges_colors();
 
     // whether the mouse is holding either slider's handle
     bool is_slider_dragging() const { return m_layers_slider->is_dragging() || m_moves_slider->is_dragging(); }
     // while the user drags the camera or a slider, draw the reduced set, if the preference asks for one
     void set_interacting(bool interacting);
     bool is_reduced_detail() const { return m_viewer.is_reduced_detail(); }
+    // whether each drag mode would draw less than the full toolpaths; the OpenGL ES path has no reduced set
+#if SLIC3R_OPENGL_ES
+    bool shell_mode_hides_infill() const { return false; }
+    bool solid_mode_usable() const { return false; }
+#else
+    bool shell_mode_hides_infill() const { return m_reduced_detail_hides_infill; }
+    // whether the solid model can stand in for the toolpaths: it needs shells, and a single height to cut
+    // them at, which a belt printer's tilted layers do not have
+    bool solid_mode_usable() const { return !m_shells.volumes.empty() && m_layers_z_rising && !m_belt_view_enabled; }
+#endif
     // the preference's string value: "off", "solid" or "shell"
     void set_reduced_detail_mode(const std::string& mode);
 

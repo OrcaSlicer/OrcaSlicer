@@ -1374,7 +1374,7 @@ void ViewerImpl::update_enabled_entities()
                 continue;
         }
         else if (v.is_extrusion()) {
-            if (!m_settings.extrusion_roles_visibility[size_t(v.role)])
+            if (!m_settings.role_drawn(v.role))
                 continue;
         }
         else
@@ -1613,7 +1613,46 @@ void ViewerImpl::set_tone(float exposure, float saturation)
 
 void ViewerImpl::set_view_type(EViewType type)
 {
+    const bool visibility_changed = m_settings.hide_overhang_supports &&
+        ((type == EViewType::Overhang) != (m_settings.view_type == EViewType::Overhang));
     m_settings.view_type = type;
+    if (visibility_changed) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+    }
+    m_settings.update_colors = true;
+}
+
+void ViewerImpl::set_hide_overhang_supports(bool value)
+{
+    if (m_settings.hide_overhang_supports == value)
+        return;
+    m_settings.hide_overhang_supports = value;
+    if (m_settings.view_type == EViewType::Overhang) {
+        update_view_full_range();
+        m_settings.update_enabled_entities = true;
+        m_settings.update_colors = true;
+    }
+}
+
+// Orca: Changing overhang units only recolors existing vertices; metadata and geometry stay unchanged.
+void ViewerImpl::set_overhang_percentage(bool value)
+{
+    if (m_settings.overhang_percentage == value)
+        return;
+    m_settings.overhang_percentage = value;
+    m_settings.update_colors = true;
+}
+
+// Orca: Preserve bounds and palettes while switching both unit modes; only cached colors need rebuilding.
+void ViewerImpl::set_overhang_logarithmic(bool value)
+{
+    if (m_settings.overhang_logarithmic == value)
+        return;
+    m_settings.overhang_logarithmic = value;
+    const EColorRangeType type = value ? EColorRangeType::LogarithmicWithZero : EColorRangeType::Linear;
+    m_overhang_percentage_range.set_type(type);
+    m_overhang_degree_range.set_type(type);
     m_settings.update_colors = true;
 }
 
@@ -1825,6 +1864,8 @@ std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
     case EViewType::PressureAdvance:          return v.pressure_advance;
     case EViewType::Acceleration:             return v.acceleration;
     case EViewType::Jerk:                     return v.jerk;
+    // Orca: A line without overhang data has no grade, as in a view that grades none: it is greyed.
+    case EViewType::Overhang:                 return v.overhang_view_value(m_settings.overhang_percentage);
     case EViewType::VolumetricFlowRate:       return v.volumetric_rate();
     case EViewType::ActualVolumetricFlowRate: return v.actual_volumetric_rate();
     case EViewType::LayerTimeLinear:
@@ -1835,25 +1876,31 @@ std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
 
 // The extrusion of the role that stands for the layers, or the vertex count. A view that grades
 // by a value takes the length-weighted median of it over the role's extrusions in up to
-// VERTEX_SAMPLE_LAYERS layers spread evenly over the interval, so that neither the ramp a wall
-// starts on nor one odd layer sets the colour; any other view takes the first extrusion found.
-// A layer's vertices lie between its first and last ids, with those of other layers among them
-// in a print by object. Only the extrusions that end inside the box count, so that one object's
-// walls can be told from another's on the same layers.
+// VERTEX_SAMPLE_LAYERS of the interval's layers that have the role, spread evenly over them, so
+// that neither the ramp a wall starts on nor one odd layer sets the colour, or, where none of
+// those has the role inside the box, in the first other layer that has; any other view takes the
+// first extrusion found, see sample_role_layers(). A layer's vertices lie between its first and
+// last ids, with those of other layers among them in a print by object. Only the extrusions that
+// end inside the box count, so that one object's walls can be told from another's on the same
+// layers.
 size_t ViewerImpl::find_extrusion_vertex(const Interval& layers, EGCodeExtrusionRole role, const XYBox& box) const
 {
+    if (m_layers.empty() || layers[0] > layers[1])
+        return m_vertices.size();
+    const Interval range = { layers[0], std::min(layers[1], m_layers.count() - 1) };
     std::vector<std::pair<float, float>> samples;
     std::vector<size_t> ids;
-    const size_t count = (layers[1] >= layers[0]) ? layers[1] - layers[0] + 1 : 0;
-    const size_t steps = std::min(count, VERTEX_SAMPLE_LAYERS);
     const auto value_of = [this](const PathVertex& v) { return get_vertex_value(v); };
-    for (size_t step = 0; step < steps; ++step) {
-        const size_t layer_id = layers[0] + ((steps > 1) ? step * (count - 1) / (steps - 1) : 0);
-        const std::optional<size_t> first = collect_role_samples(m_vertices, m_layers.get_layer_vertex_range(layer_id),
+    const auto has_role = [this, role](size_t layer_id) { return m_layers.layer_has_role(layer_id, role); };
+    const auto sample_layer = [&](size_t layer_id) {
+        return collect_role_samples(m_vertices, m_layers.get_layer_vertex_range(layer_id),
             static_cast<uint32_t>(layer_id), role, box, value_of, samples, ids);
-        if (first.has_value())
-            return *first;
-    }
+    };
+    const auto has_samples = [&samples]() { return !samples.empty(); };
+    const std::optional<size_t> first = sample_role_layers(range, VERTEX_SAMPLE_LAYERS, has_role, sample_layer,
+        has_samples);
+    if (first.has_value())
+        return *first;
     return samples.empty() ? m_vertices.size() : ids[weighted_median_index(samples)];
 }
 
@@ -1878,6 +1925,14 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     case EViewType::Width:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) : m_width_range.get_color_at(v.width);
+    }
+    // Orca: Color the same metadata by percentage or its geometric angle, preserving travel colors.
+    case EViewType::Overhang:
+    {
+        if (v.is_travel())
+            return get_option_color(move_type_to_option(v.type));
+        const std::optional<float> value = v.overhang_view_value(m_settings.overhang_percentage);
+        return value ? get_color_range(EViewType::Overhang).get_color_at(*value) : NO_OVERHANG_COLOR;
     }
     case EViewType::Speed:
     {
@@ -2017,6 +2072,8 @@ const ColorRange& ViewerImpl::get_color_range(EViewType type) const
     {
     case EViewType::Height:                   { return m_height_range; }
     case EViewType::Width:                    { return m_width_range; }
+    // Orca: The legend and toolpaths must use the same fixed range for the selected units.
+    case EViewType::Overhang:                { return m_settings.overhang_percentage ? m_overhang_percentage_range : m_overhang_degree_range; }
     case EViewType::Speed:                    { return m_speed_range; }
     case EViewType::ActualSpeed:              { return m_actual_speed_range; }
     case EViewType::FanSpeed:                 { return m_fan_speed_range; }
@@ -2041,6 +2098,12 @@ void ViewerImpl::set_color_range_palette(EViewType type, const Palette& palette)
     {
     case EViewType::Height:                   { m_height_range.set_palette(palette);          break; }
     case EViewType::Width:                    { m_width_range.set_palette(palette);           break; }
+    case EViewType::Overhang:
+    {
+        m_overhang_percentage_range.set_palette(palette);
+        m_overhang_degree_range.set_palette(palette);
+        break;
+    }
     case EViewType::Speed:                    { m_speed_range.set_palette(palette);           break; }
     case EViewType::ActualSpeed:              { m_actual_speed_range.set_palette(palette);    break; }
     case EViewType::FanSpeed:                 { m_fan_speed_range.set_palette(palette);       break; }
@@ -2088,6 +2151,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_valid_lines_bitset.size_in_bytes_cpu();
     ret += m_height_range.size_in_bytes_cpu();
     ret += m_width_range.size_in_bytes_cpu();
+    ret += m_overhang_percentage_range.size_in_bytes_cpu();
+    ret += m_overhang_degree_range.size_in_bytes_cpu();
     ret += m_speed_range.size_in_bytes_cpu();
     ret += m_actual_speed_range.size_in_bytes_cpu();
     ret += m_fan_speed_range.size_in_bytes_cpu();
@@ -2100,7 +2165,8 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_jerk_range.size_in_bytes_cpu();
     ret += m_volumetric_rate_range.size_in_bytes_cpu();
     ret += m_actual_volumetric_rate_range.size_in_bytes_cpu();
-    for (size_t i = 0; i < COLOR_RANGE_TYPES_COUNT; ++i) {
+    // Orca: Count only the actual Layer Time ranges, independent of the available color scale types.
+    for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
         ret += m_layer_time_range[i].size_in_bytes_cpu();
     }
     ret += STDVEC_MEMSIZE(m_tool_colors, ColorWithAlpha);
@@ -2138,7 +2204,7 @@ static bool is_visible(const PathVertex& v, const Settings& settings)
     try
     {
         return (option_type == EOptionType::COUNT) ?
-            (v.type == EMoveType::Extrude) ? settings.extrusion_roles_visibility[size_t(v.role)] : false :
+            (v.type == EMoveType::Extrude) ? settings.role_drawn(v.role) : false :
             settings.options_visibility[size_t(option_type)];
     }
     catch (...)
@@ -2257,6 +2323,15 @@ void ViewerImpl::update_color_ranges()
         return;
 
     m_width_range.reset();
+    m_overhang_percentage_range.reset();
+    m_overhang_degree_range.reset();
+    // Orca: Seed absolute endpoints and midpoints so both legends remain stable across models.
+    m_overhang_percentage_range.update(0.0f);
+    m_overhang_percentage_range.update(50.0f);
+    m_overhang_percentage_range.update(100.0f);
+    m_overhang_degree_range.update(0.0f);
+    m_overhang_degree_range.update(45.0f);
+    m_overhang_degree_range.update(90.0f);
     m_height_range.reset();
     m_speed_range.reset();
     m_actual_speed_range.reset();
