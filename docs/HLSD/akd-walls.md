@@ -73,7 +73,7 @@ left.
 `WidthField` cuts the contours of an area into steps of half a spacing and measures the thickness at each sample:
 the diameter of the circle that touches the contour there and another side facing it. Sides face each other up to
 an angle of 30 degrees, which includes the sharp tips that would otherwise get a short gap infill line. In a wider
-wedge the walls turn around the corner and leave no such gap. An area with no facing sides takes a plain offset,
+wedge the walls turn around the corner and leave no such gap. An area without facing sides or necks (below) takes a plain offset,
 with the same result as the classic generator.
 
 A thickness measured at each point alone gives walls that jump at every corner and junction. These rules keep them
@@ -109,6 +109,10 @@ calm:
   widen to the radius of the largest circle that fits, if that closes the pocket between them and it is not just a small
   bump in the thickness. Corners keep their width, as a wider wall there would close the mouth of the part beside it. If
   the wider walls would split a loop in the narrowest part of a joint, the area keeps the walls it has without this rule.
+- Where a corner points at a side, as beside a hexagonal hole, the nominal walls may leave a strip in the neck with room for
+  infill before and after it. The innermost walls widen there if that closes the strip, as gap infill would print short
+  lines. Between two corners the strip is usually too short for gap infill. It stays open, as closing it would cut the
+  infill into small areas that print solid.
 - Around a sharp corner between thin parts, the centerline runs out to a point that the round line does not reach, which
   leaves a small gap before the next wall. Such a corner is cut flat, by two corners 4 um apart in its place. The walls on
   the other side then have more to fill, so only corners with inner walls that have width to spare are tried, and those

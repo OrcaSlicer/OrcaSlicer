@@ -530,6 +530,39 @@ TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[Ak
         CHECK(area_mm2(walls.inner_area) < 0.1);
 }
 
+TEST_CASE("AKD inner walls close the neck between a corner and a side", "[AkdWalls]")
+{
+    // The nominal walls leave a strip of 0.25 in both necks: between the left side and a hole, and between the corners of two holes.
+    const double neck = 1.86, radius = 4.;
+    const auto   hole = [radius](double center) {
+        Polygon hexagon;
+        for (int i = 0; i < 6; ++i)
+            hexagon.points.push_back(Point::new_scale(center + radius * std::cos(-i * PI / 3.), radius * std::sin(-i * PI / 3.)));
+        return hexagon;
+    };
+    ExPolygon part({ Point::new_scale(0., -10.), Point::new_scale(26., -10.), Point::new_scale(26., 10.), Point::new_scale(0., 10.) });
+    part.holes = { hole(neck + radius), hole(2. * neck + 3. * radius) };
+    AkdWallsParams params = printer_params();
+    params.outer.min = params.inner.min = 257079;
+    params.outer.max = params.inner.max = 597079;
+    const AkdWalls walls = generate_akd_walls({ part }, params);
+
+    const auto open_area = [&walls](double from) {
+        const ExPolygons window{ ExPolygon({ Point::new_scale(from, -0.2), Point::new_scale(from + 1.86, -0.2), Point::new_scale(from + 1.86, 0.2), Point::new_scale(from, 0.2) }) };
+        return area_mm2(intersection_ex(walls.inner_area, window)) + area_mm2(intersection_ex(walls.gaps, window));
+    };
+    CHECK(open_area(0.) < 0.01);
+    CHECK(open_area(neck + 2. * radius) > 0.04);
+
+    // Only the inner walls widen, and only in the neck.
+    REQUIRE(walls.walls.size() == 2);
+    for (size_t depth = 0; depth < 2; ++depth)
+        for (const Arachne::ExtrusionLine &line : walls.walls[depth])
+            for (const Arachne::ExtrusionJunction &junction : line.junctions)
+                if (depth == 0 || std::abs(unscaled(junction.p.y())) > 2.)
+                    CHECK_THAT(unscaled(junction.w), WithinAbs(unscaled(depth == 0 ? params.outer.nominal : params.inner.nominal), 0.006));
+}
+
 TEST_CASE("AKD cuts the wall at a sharp corner only where the other walls fill the space", "[AkdWalls]")
 {
     auto [degrees, thickness, cut] = GENERATE(table<double, double, bool>({ { 60., 1.3, true }, { 45., 1.6, false } }));

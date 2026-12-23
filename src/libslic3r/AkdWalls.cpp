@@ -200,27 +200,38 @@ void measure_thickness(Sample &sample, const AABBTreeLines::LinesDistancer<Line>
         sample.thickness = clearance > 0.95 * radius ? open : unknown;
 }
 
-// The diameter of the largest circle inside the contours that touches them at a point, whatever else it touches, or
-// max_diameter if that is larger.
-double inscribed_circle(const Point &point, const Vec2d &normal, const AABBTreeLines::LinesDistancer<Line> &contours, double max_diameter)
+// The largest circle inside the contours that touches them at a point, whatever else it touches.
+struct InscribedCircle
 {
-    const Vec2d p      = point.cast<double>();
-    double      radius = 0.5 * max_diameter;
-    for (const size_t idx : contours.all_lines_in_radius((p + normal * radius).cast<coord_t>(), radius)) {
+    double diameter;
+    // Where it touches something else, seen from the point.
+    Vec2d  touch     = Vec2d::Zero();
+    bool   at_corner = false;
+};
+
+InscribedCircle inscribed_circle(const Point &point, const Vec2d &normal, const AABBTreeLines::LinesDistancer<Line> &contours, double max_diameter)
+{
+    const Vec2d     p = point.cast<double>();
+    InscribedCircle out{ max_diameter };
+    const auto      shrink = [&out](double diameter, const Vec2d &touch, bool at_corner) {
+        if (diameter < out.diameter)
+            out = { diameter, touch, at_corner };
+    };
+    for (const size_t idx : contours.all_lines_in_radius((p + normal * (0.5 * max_diameter)).cast<coord_t>(), 0.5 * max_diameter)) {
         const Line  &line   = contours.get_line(idx);
         const Vec2d  a      = line.a.cast<double>() - p, b = line.b.cast<double>() - p;
         const Vec2d  facing = left_normal(line.a, line.b);
         // The circle touches the line itself or one of its ends.
         if (const double turn = 1. - normal.dot(facing), distance = -a.dot(facing); turn > EPSILON && distance > SCALED_EPSILON) {
-            const double r = distance / turn;
-            if (const double t = ((normal - facing) * r - a).dot(b - a); t >= 0. && t <= (b - a).squaredNorm())
-                radius = std::min(radius, r);
+            const Vec2d touch = (normal - facing) * (distance / turn);
+            if (const double t = (touch - a).dot(b - a); t >= 0. && t <= (b - a).squaredNorm())
+                shrink(2. * distance / turn, touch, false);
         }
         for (const Vec2d &end : { a, b })
             if (const double ahead = end.dot(normal); ahead > SCALED_EPSILON)
-                radius = std::min(radius, end.squaredNorm() / (2. * ahead));
+                shrink(end.squaredNorm() / ahead, end, true);
     }
-    return 2. * radius;
+    return out;
 }
 
 double step_length(const Samples &samples, size_t i)
@@ -290,6 +301,51 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
             for (size_t k = 1; k < count; ++k)
                 samples[(i + k) % n].thickness = unknown;
     }
+}
+
+// Where a corner points at a side, the last walls may leave a strip in the neck between them, with room for infill before and
+// after it. Measures the thickness on both sides there, if walls within the limits close the strip. Returns whether it did.
+bool measure_necks(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
+{
+    if (sharing.nominal_depth > sharing.width.nominal)
+        return false;
+    const size_t n       = samples.size();
+    const auto   is_open = [&samples, n](size_t i) { return samples[i % n].thickness == open; };
+    std::vector<std::pair<size_t, InscribedCircle>> necks;
+    for (size_t i = 0; i < n; ++i) {
+        if (! is_open(i) || is_open(i + 1))
+            continue;
+        size_t count = 1;
+        while (samples[(i + count) % n].thickness == unknown)
+            ++count;
+        if (! is_open(i + count))
+            continue;
+        for (size_t k = 1; k < count; ++k) {
+            const size_t at     = (i + k) % n;
+            Vec2d        normal = samples[at].normal;
+            const bool   corner = normal == Vec2d::Zero();
+            if (corner) {
+                const Vec2d in = left_normal(samples[(at + n - 1) % n].point, samples[at].point), on = left_normal(samples[at].point, samples[(at + 1) % n].point);
+                // Only a corner that points into the part.
+                if (cross2(in, on) >= 0. || in.dot(on) < -0.99)
+                    continue;
+                normal = (in + on).normalized();
+            }
+            const InscribedCircle circle = inscribed_circle(samples[at].point, normal, contours, 2. * sharing.width.max);
+            // The other side is up to 45 degrees off square, as one further off belongs to another corner beside this point.
+            // Between two corners the strip is usually too short for gap fill, so infill goes on through it.
+            if (corner != circle.at_corner && circle.diameter > 2. * sharing.width.nominal && circle.diameter < 2. * sharing.width.max &&
+                circle.touch.dot(normal) > 0.85 * circle.diameter)
+                necks.emplace_back(at, circle);
+        }
+    }
+    for (const auto &[at, circle] : necks)
+        // The sides of a corner are as close to the other side as the corner itself.
+        for (const size_t i : samples[at].normal == Vec2d::Zero() ? std::vector<size_t>{ (at + n - 1) % n, at, (at + 1) % n } : std::vector<size_t>{ at }) {
+            samples[i].thickness = circle.diameter;
+            samples[i].facing    = samples[at].point + circle.touch.cast<coord_t>();
+        }
+    return ! necks.empty();
 }
 
 // Keeps the wall count up to the end of a side whose last samples are only slightly thicker than these walls fill.
@@ -479,7 +535,7 @@ bool fill_joints(Samples &samples, const Sharing &sharing, const AABBTreeLines::
         for (size_t k = 1; k < count; ++k) {
             // At a corner a wider wall would close the thin part beside it.
             if (const Sample &sample = samples[(i + k) % n]; sample.normal != Vec2d::Zero())
-                circles[k] = inscribed_circle(sample.point, sample.normal, contours, 1.2 * most);
+                circles[k] = inscribed_circle(sample.point, sample.normal, contours, 1.2 * most).diameter;
         }
         const double widest = *std::max_element(circles.begin(), circles.end());
         // Otherwise there is no pocket, or infill has room in it.
@@ -675,13 +731,14 @@ public:
                 if (sample.thickness > sharing.widen_from && sample.thickness < sharing.widen_to && in_sharp_taper(sample))
                     sample.thickness = sharing.widen_to;
             }
+            ignore_views(samples, sharing, contours);
+            varies |= measure_necks(samples, sharing, contours);
         }
         if (! varies)
             return std::nullopt;
 
         WidthField out;
         for (Samples &samples : all) {
-            ignore_views(samples, sharing, contours);
             const auto known = std::find_if(samples.begin(), samples.end(), [](const Sample &s) { return s.thickness != unknown; });
             // A corner continues the side before it.
             if (known != samples.end())
@@ -919,10 +976,10 @@ std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const Akd
                 if (! contours)
                     contours.emplace(to_lines(area));
                 const Vec2d  middle = (in + on).normalized();
-                const double circle = inscribed_circle(corner, middle, *contours, limit);
+                const double circle = inscribed_circle(corner, middle, *contours, limit).diameter;
                 const auto   beside = [&](const Point &end, const Vec2d &normal) {
                     const Vec2d along = (end - corner).cast<double>();
-                    return inscribed_circle(corner + (along * std::min(0.5, circle / along.norm())).cast<coord_t>(), normal, *contours, limit);
+                    return inscribed_circle(corner + (along * std::min(0.5, circle / along.norm())).cast<coord_t>(), normal, *contours, limit).diameter;
                 };
                 if (circle <= most && std::min(beside(before, in), beside(after, on)) >= inner_from)
                     out.push_back({ corner, middle, circle });
