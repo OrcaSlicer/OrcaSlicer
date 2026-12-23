@@ -8,6 +8,7 @@
 #include "CameraPopup.hpp"
 #include "GUI.hpp"
 #include "ThermalPreconditioningDialog.hpp"
+#include <slic3r/GUI/CalibrationInterface.hpp>
 #include <string>
 #include <vector>
 #include <set>
@@ -45,7 +46,10 @@
 #include "WebMediaController.hpp"
 #include "AMSSetting.hpp"
 #include "Calibration.hpp"
+#include "CalibrationRegistry.hpp"
 #include "CalibrationWizardPage.hpp"
+#include <wx/dialog.h>
+#include <wx/weakref.h>
 #include "PrintOptionsDialog.hpp"
 #include "SafetyOptionsDialog.hpp"
 #include "AMSMaterialsSetting.hpp"
@@ -690,8 +694,36 @@ class StatusPanel : public StatusBasePanel
 {
 private:
     friend class MonitorPanel;
+    struct DeviceDialogSlot
+    {
+        CalibrationEntryHandle entry;
+        wxWeakRef<wxDialog>    dialog;
+        bool                   dispatching{false};
+        bool                   updating{false};
+    };
+
+    class DeviceDialogGuard
+    {
+    public:
+        DeviceDialogGuard(StatusPanel* owner, bool activation, const std::string& calibration_id);
+        ~DeviceDialogGuard();
+        StatusPanel* owner() const;
+
+    private:
+        wxWeakRef<wxWindow> panel;
+        bool                activation{false};
+        std::string         m_calibration_id;
+    };
+
     void wire_controls();
     bool load_thumbnail_from_url(const wxString &url, MachineObject *obj);
+    wxDialog* ensure_device_dialog(DeviceDialogSlot& slot, const CalibrationEntryHandle& entry, wxWindow* parent,
+                                   const DeviceDialogGuard& guard);
+    void update_device_dialog(DeviceDialogSlot& slot, MachineObject* machine, const std::string& calibration_id);
+    bool activate_hardware_calibration(CalibrationEntryHandle entry);
+    bool activate_extrusion_calibration(CalibrationEntryHandle entry);
+    void retire_removed_device_dialogs();
+    void schedule_device_dialog_retirement();
 
 protected:
     std::shared_ptr<SliceInfoPopup> m_slice_info_popup;
@@ -700,10 +732,11 @@ protected:
     std::set<int> rated_model_id;
     AMSSetting *m_ams_setting_dlg{nullptr};
     PrinterPartsDialog*  print_parts_dlg { nullptr };
-    PrintOptionsDialog*  print_options_dlg { nullptr };
-    SafetyOptionsDialog* safety_options_dlg { nullptr };
-    CalibrationDialog*   calibration_dlg {nullptr};
-    AMSMaterialsSetting *m_filament_setting_dlg{nullptr};
+    PrintOptionsDialog*     print_options_dlg { nullptr };
+    SafetyOptionsDialog*    safety_options_dlg { nullptr };
+    std::map<std::string, DeviceDialogSlot> m_device_calibration_dialogs;
+    CalibrationSubscription                 m_device_calibration_subscription;
+    AMSMaterialsSetting*                    m_filament_setting_dlg{nullptr};
 
     DeviceErrorDialog* m_print_error_dlg = nullptr;
     SecondaryCheckDialog* abort_dlg = nullptr;
@@ -714,8 +747,7 @@ protected:
 
     FanControlPopupNew* m_fan_control_popup{nullptr};
 
-    ExtrusionCalibration *m_extrusion_cali_dlg{nullptr};
-    PartSkipDialog       *m_partskip_dlg{nullptr};
+    PartSkipDialog*         m_partskip_dlg{nullptr};
 
     wxString     m_request_url;
     bool         m_start_loading_thumbnail = false;

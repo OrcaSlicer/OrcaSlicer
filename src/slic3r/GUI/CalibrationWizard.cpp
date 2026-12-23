@@ -1,4 +1,5 @@
 #include "CalibrationWizard.hpp"
+#include "HostedCalibrationPage.hpp"
 #include "CalibUtils.hpp"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
@@ -42,7 +43,6 @@ namespace Slic3r { namespace GUI {
 #define CALIBRATION_DEBUG
 
 wxDEFINE_EVENT(EVT_DEVICE_CHANGED, wxCommandEvent);
-wxDEFINE_EVENT(EVT_CALIBRATION_JOB_FINISHED, wxCommandEvent);
 
 static const wxString NA_STR = _L("N/A");
 static const float MIN_PA_K_VALUE_STEP = 0.001;
@@ -102,7 +102,7 @@ bool is_pa_params_valid(const Calib_Params& params)
 }
 
 CalibrationWizard::CalibrationWizard(wxWindow* parent, CalibMode mode, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
-    : wxPanel(parent, id, pos, size, style)
+    : HostedCalibrationPage(parent, id, pos, size, style)
     , m_mode(mode)
 {
     SetBackgroundColour(wxColour(0xEEEEEE));
@@ -128,8 +128,6 @@ CalibrationWizard::CalibrationWizard(wxWindow* parent, CalibMode mode, wxWindowI
     this->SetSizer(main_sizer);
     this->Layout();
     main_sizer->Fit(this);
-
-    Bind(EVT_CALIBRATION_JOB_FINISHED, &CalibrationWizard::on_cali_job_finished, this);
 
 #if !BBL_RELEASE_TO_PUBLIC
     this->Bind(wxEVT_CHAR_HOOK, [this](auto& evt) {
@@ -166,12 +164,6 @@ void CalibrationWizard::add_page_step(CalibrationWizardPageStep*& step, std::fun
         m_all_pages_sizer->Add(step->page, 1, wxEXPAND | wxALL, FromDIP(25));
         step->page->Hide();
     });
-}
-
-void CalibrationWizard::on_cali_job_finished(wxCommandEvent& event)
-{
-    this->on_cali_job_finished(event.GetString());
-    event.Skip();
 }
 
 void CalibrationWizard::show_step(CalibrationWizardPageStep* step)
@@ -244,6 +236,23 @@ void CalibrationWizard::on_device_connected(MachineObject* obj)
     for (int i = 0; i < m_page_steps.size(); i++) {
         if (m_page_steps[i]->page)
             m_page_steps[i]->page->on_device_connected(obj);
+    }
+}
+
+void CalibrationWizard::update_print_error_info(int code, std::string msg, std::string extra)
+{
+    if (is_retired())
+        return;
+    auto page = m_curr_step != nullptr ? m_curr_step->page : nullptr;
+    if (page) {
+        if (page->get_page_type() == CaliPageType::CALI_PAGE_PRESET) {
+            auto preset_page = static_cast<CalibrationPresetPage*>(page);
+            preset_page->update_print_error_info(code, msg, extra);
+        }
+        if (page->get_page_type() == CaliPageType::CALI_PAGE_COARSE_SAVE) {
+            auto corase_page = static_cast<CalibrationFlowCoarseSavePage*>(page);
+            corase_page->update_print_error_info(code, msg, extra);
+        }
     }
 }
 
@@ -517,6 +526,8 @@ void CalibrationWizard::on_cali_go_home()
             go_home_dialog = new SecondaryCheckDialog(this, wxID_ANY, _L("Confirm"));
 
         go_home_dialog->Bind(EVT_SECONDARY_CHECK_CONFIRM, [this](wxCommandEvent &e) {
+            if (is_retired())
+                return;
             if (curr_obj) {
                 curr_obj->command_task_abort();
             } else {
@@ -546,6 +557,8 @@ PressureAdvanceWizard::PressureAdvanceWizard(wxWindow* parent, wxWindowID id, co
 
 void PressureAdvanceWizard::on_cali_job_finished(wxString evt_data)
 {
+    if (is_retired())
+        return;
     int       cali_stage    = 0;
     CalibMode obj_cali_mode = CalibUtils::get_calib_mode_by_name(evt_data.ToStdString(), cali_stage);
 
@@ -584,6 +597,8 @@ void PressureAdvanceWizard::create_pages()
 
 void PressureAdvanceWizard::on_cali_action(wxCommandEvent& evt)
 {
+    if (is_retired())
+        return;
     CaliPageActionType action = static_cast<CaliPageActionType>(evt.GetInt());
     if (action == CaliPageActionType::CALI_ACTION_MANAGE_RESULT) {
         HistoryWindow history_dialog(this, m_calib_results_history, m_show_result_dialog);
@@ -765,6 +780,8 @@ void PressureAdvanceWizard::on_cali_start()
             calib_infos.calib_datas.push_back(calib_info);
         }
         calib_infos.cali_mode = CalibMode::Calib_PA_Line;
+        if (is_retired())
+            return;
         CalibUtils::calib_PA(calib_infos, 0, wx_err_string); // mode = 0 for auto
 
         if (!wx_err_string.empty()) {
@@ -790,6 +807,7 @@ void PressureAdvanceWizard::on_cali_start()
 
             int selected_tray_id = 0;
             CalibInfo calib_info;
+            calib_info.job_target_id     = job_target_id();
             calib_info.dev_id            = curr_obj->get_dev_id();
             get_tray_ams_and_slot_id(curr_obj, selected_filaments.begin()->first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
             calib_info.extruder_id       = preset_page->get_extruder_id_by_tray_id(selected_filaments.begin()->first);
@@ -845,6 +863,10 @@ void PressureAdvanceWizard::on_cali_start()
                 }
             }
 
+            if (is_retired()) {
+                delete temp_filament_preset;
+                return;
+            }
             if (!CalibUtils::calib_generic_PA(calib_info, wx_err_string)) {
                 if (!wx_err_string.empty()) {
                     MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
@@ -874,6 +896,7 @@ void PressureAdvanceWizard::on_cali_start()
 
             int       selected_tray_id = 0;
             CalibInfo calib_info;
+            calib_info.job_target_id = job_target_id();
             calib_info.dev_id = curr_obj->get_dev_id();
             get_tray_ams_and_slot_id(curr_obj, item.first, calib_info.ams_id, calib_info.slot_id, selected_tray_id);
             calib_info.index              = preset_page->get_index_by_tray_id(item.first);
@@ -897,6 +920,11 @@ void PressureAdvanceWizard::on_cali_start()
             calib_infos.emplace_back(calib_info);
         }
 
+        if (is_retired()) {
+            for (const CalibInfo& info : calib_infos)
+                delete info.filament_prest;
+            return;
+        }
         if (!CalibUtils::calib_generic_auto_pa_cali(calib_infos, wx_err_string)) {
             if (!wx_err_string.empty()) {
                 MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
@@ -1130,6 +1158,8 @@ void FlowRateWizard::create_pages()
 
 void FlowRateWizard::on_cali_action(wxCommandEvent& evt)
 {
+    if (is_retired())
+        return;
     CaliPageActionType action = static_cast<CaliPageActionType>(evt.GetInt());
     if (action == CaliPageActionType::CALI_ACTION_MANAGE_RESULT) {
         ;
@@ -1269,6 +1299,8 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
         calib_infos.cali_mode = CalibMode::Calib_Flow_Rate;
 
         wxString wx_err_string;
+        if (is_retired())
+            return;
         CalibUtils::calib_flowrate_X1C(calib_infos, wx_err_string);
         if (!wx_err_string.empty()) {
             MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
@@ -1283,6 +1315,7 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
     else if (m_cali_method == CalibrationMethod::CALI_METHOD_MANUAL) {
         CalibrationFlowCoarseSavePage* coarse_page = (static_cast<CalibrationFlowCoarseSavePage*>(coarse_save_step->page));
         CalibInfo calib_info;
+        calib_info.job_target_id     = job_target_id();
         calib_info.dev_id            = curr_obj->get_dev_id();
         Preset* temp_filament_preset = nullptr;
         int cali_stage = -1;
@@ -1357,6 +1390,10 @@ void FlowRateWizard::on_cali_start(CaliPresetStage stage, float cali_value, Flow
             calib_info.filament_color = filament_list[selected_filaments.begin()->first].opt_string("filament_colour", 0u);
 
             if (cali_stage > 0) {
+                if (is_retired()) {
+                    delete temp_filament_preset;
+                    return;
+                }
                 if (!CalibUtils::calib_flowrate(cali_stage, calib_info, wx_err_string)) {
                     if (!wx_err_string.empty()) {
                         MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
@@ -1588,6 +1625,8 @@ void FlowRateWizard::set_cali_method(CalibrationMethod method)
 
 void FlowRateWizard::on_cali_job_finished(wxString evt_data)
 {
+    if (is_retired())
+        return;
     int       cali_stage = 0;
     CalibMode obj_cali_mode = CalibUtils::get_calib_mode_by_name(evt_data.ToStdString(), cali_stage);
 
@@ -1670,6 +1709,8 @@ void MaxVolumetricSpeedWizard::create_pages()
 
 void MaxVolumetricSpeedWizard::on_cali_action(wxCommandEvent& evt)
 {
+    if (is_retired())
+        return;
     CaliPageActionType action = static_cast<CaliPageActionType>(evt.GetInt());
 
     if (action == CaliPageActionType::CALI_ACTION_START) {
@@ -1726,6 +1767,7 @@ void MaxVolumetricSpeedWizard::on_cali_start()
     }
 
     CalibInfo calib_info;
+    calib_info.job_target_id = job_target_id();
     calib_info.params = params;
     calib_info.dev_id = curr_obj->get_dev_id();
     if (!selected_filaments.empty()) {
@@ -1747,6 +1789,8 @@ void MaxVolumetricSpeedWizard::on_cali_start()
     calib_info.print_prest   = preset_page->get_print_preset();
 
     wxString wx_err_string;
+    if (is_retired())
+        return;
     CalibUtils::calib_max_vol_speed(calib_info, wx_err_string);
     if (!wx_err_string.empty()) {
         MessageDialog msg_dlg(nullptr, wx_err_string, wxEmptyString, wxICON_WARNING | wxOK);
@@ -1799,6 +1843,8 @@ void MaxVolumetricSpeedWizard::on_cali_save()
 
 void MaxVolumetricSpeedWizard::on_cali_job_finished(wxString evt_data)
 {
+    if (is_retired())
+        return;
     int       cali_stage = 0;
     CalibMode obj_cali_mode = CalibUtils::get_calib_mode_by_name(evt_data.ToStdString(), cali_stage);
 

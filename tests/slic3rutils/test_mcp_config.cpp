@@ -17,6 +17,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include "mcp_test_utils.hpp"
+#include "slic3r/GUI/CalibrationBuiltinsHelpers.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
 #include "slic3r/GUI/FilamentMapPanel.hpp"
@@ -1543,6 +1544,62 @@ TEST_CASE("calibration_generate_test arguments map to the dialog's calibration m
     CHECK_THROWS_AS(calib_args({{"test", "flow_ratio"}, {"method", "tower"}}), ToolFailure);
 }
 
+TEST_CASE("flow_ratio arguments select every method and top surface pattern", "[Mcp]")
+{
+    struct Method
+    {
+        const char* name;
+        bool        is_linear;
+        int         pass;
+    };
+    struct Pattern
+    {
+        const char*    name;
+        InfillPattern  value;
+    };
+    const Method  methods[] = {
+        {"pass1", false, 1},
+        {"pass2", false, 2},
+        {"yolo", true, 1},
+        {"yolo_perfectionist", true, 2},
+    };
+    const Pattern patterns[] = {
+        {"archimedeanchords", ipArchimedeanChords},
+        {"monotonic", ipMonotonic},
+    };
+    const DynamicPrintConfig printer = calib_printer();
+
+    for (const Method& method : methods) {
+        INFO(method.name);
+        for (const Pattern& pattern : patterns) {
+            INFO(pattern.name);
+            const json args = {{"test", "flow_ratio"}, {"method", method.name}, {"top_surface_pattern", pattern.name}};
+            const Calib_Params params = calib_args(args, printer);
+            CHECK(params.mode == CalibMode::Calib_Flow_Rate);
+            CHECK(params.is_linear == method.is_linear);
+            CHECK(params.pass == method.pass);
+            CHECK(params.pattern == pattern.value);
+            CHECK(calib_params_json(args, params, printer) ==
+                  json{{"method", method.name}, {"top_surface_pattern", pattern.name}});
+        }
+        const json args = {{"test", "flow_ratio"}, {"method", method.name}};
+        const Calib_Params params = calib_args(args, printer);
+        CHECK(params.is_linear == method.is_linear);
+        CHECK(params.pass == method.pass);
+        CHECK(params.pattern == ipArchimedeanChords);
+        CHECK(calib_params_json(args, params, printer) ==
+              json{{"method", method.name}, {"top_surface_pattern", "archimedeanchords"}});
+    }
+
+    const json omitted_args = {{"test", "flow_ratio"}};
+    const Calib_Params omitted = calib_args(omitted_args, printer);
+    CHECK(omitted.is_linear);
+    CHECK(omitted.pass == 1);
+    CHECK(omitted.pattern == ipArchimedeanChords);
+    CHECK(calib_params_json(omitted_args, omitted, printer) ==
+          json{{"method", "yolo"}, {"top_surface_pattern", "archimedeanchords"}});
+}
+
 TEST_CASE("omitted calibration_generate_test parameters take the dialog defaults", "[Mcp]")
 {
     const Calib_Params temp = calib_args({{"test", "temperature"}});
@@ -1695,7 +1752,47 @@ TEST_CASE("the calibration dialogs' rules refuse what the dialogs refuse", "[Mcp
                       ContainsSubstring("needs start >= 0, step >= 0.001 and end >= start + step; got start 0.01, end 0.05, step 0.051"));
     CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"method", "pattern"}, {"accelerations", {100}}, {"speeds", {200}}}),
                       ContainsSubstring("greater than every speed"));
-    CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"method", "line"}}, belt), ContainsSubstring("use method tower"));
+    CHECK_THROWS_WITH(calib_args({{"test", "pressure_advance"}, {"method", "line"}}, belt), ContainsSubstring("PA Tower method"));
+}
+
+TEST_CASE("calibration_generate_test's belt refusals carry their structured codes and wording", "[Mcp]")
+{
+    using Catch::Matchers::ContainsSubstring;
+    DynamicPrintConfig belt = calib_printer();
+    belt.set_key_value("belt_printer", new ConfigOptionBool(true));
+
+    const auto thrown = [&belt](const json& args) {
+        std::optional<ToolFailure> failure;
+        try {
+            std::vector<std::string> warnings;
+            calib_params_from_args(args, belt, warnings);
+        } catch (const ToolFailure& error) {
+            failure = error;
+        }
+        return failure;
+    };
+
+    Calib_Params unsupported;
+    unsupported.start = 250.0;
+    unsupported.end   = 210.0;
+    const Ops::Refusal belt_model = calibration_belt_temperature_tower_refusal(unsupported);
+    const std::optional<ToolFailure> no_model =
+        thrown({{"test", "temperature"}, {"test_model", "overhang"}, {"start", 250}, {"end", 210}});
+    REQUIRE(no_model.has_value());
+    REQUIRE(no_model->details.contains("code"));
+    CHECK(no_model->details.at("code") == "no_belt_model");
+    CHECK(no_model->details.at("code") == belt_model.code);
+    CHECK(std::string(no_model->what()) == belt_model.english());
+    CHECK_THAT(std::string(no_model->what()), ContainsSubstring("No belt temperature tower"));
+
+    const Ops::Refusal belt_method = calibration_belt_pa_method_refusal();
+    const std::optional<ToolFailure> pa_line = thrown({{"test", "pressure_advance"}, {"method", "line"}});
+    REQUIRE(pa_line.has_value());
+    REQUIRE(pa_line->details.contains("code"));
+    CHECK(pa_line->details.at("code") == "belt_method");
+    CHECK(pa_line->details.at("code") == belt_method.code);
+    CHECK(std::string(pa_line->what()) == belt_method.english());
+    CHECK_THAT(std::string(pa_line->what()), ContainsSubstring("PA Tower method"));
 }
 
 TEST_CASE("VFA's auto-adjust lowers the layer height, else the end speed, to stay within the volumetric limit", "[Mcp]")

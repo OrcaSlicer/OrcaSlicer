@@ -23,6 +23,8 @@ class CalibInfo
 {
 public:
     int                                index = -1;
+    // Identifies the CalibrationWizard that started this job; 0 when there is no wizard target.
+    int                                job_target_id = 0;
     int                                extruder_id = 0;
     int                                ams_id = 0;
     int                                slot_id = 0;

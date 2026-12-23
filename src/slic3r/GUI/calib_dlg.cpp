@@ -3,11 +3,14 @@
 #include "MsgDialog.hpp"
 #include "I18N.hpp"
 #include <algorithm>
+#include <slic3r/GUI/CalibrationInterface.hpp>
+#include <slic3r/GUI/Operations/Outcome.hpp>
 #include <sstream>
 #include <iterator>
 #include "slic3r/GUI/Widgets/CheckBox.hpp"
 #include <wx/anybutton.h>
 #include <wx/checklst.h>
+#include <wx/defs.h>
 #include "libslic3r/Config.hpp"
 #include <cstddef>
 #include "slic3r/GUI/GUI_Utils.hpp"
@@ -28,6 +31,7 @@
 #include "MainFrame.hpp"
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Preset.hpp"
+#include "slic3r/GUI/CalibrationRegistry.hpp"
 #include "format.hpp"
 #include "PresetComboBoxes.hpp"
 #include "Tab.hpp"
@@ -122,7 +126,23 @@ bool is_belt_printer_selected()
     return false;
 }
 
+// Routes a validated dialog's parameters to the selected calibration's preparation. The dialog
+// closes on success and stays open with the refusal's reason shown when preparation refuses.
+void prepare_calibration_from_dialog(wxDialog& dialog, Plater& plater, const CalibrationEntryHandle& entry,
+                                     const Calib_Params& params)
+{
+    if (entry != nullptr && entry->project_calibration() != nullptr) {
+        const Ops::Outcome<Ops::Done> prepared = entry->project_calibration()->prepare(plater, params, Ops::Prompts::Ask);
+        if (!prepared) {
+            MessageDialog msg_dlg(nullptr, prepared.refusal().translated(), wxEmptyString, wxICON_WARNING | wxOK);
+            msg_dlg.ShowModal();
+            return;
+        }
+    }
+    dialog.EndModal(wxID_OK);
 }
+
+} // namespace
 
 int calib_filament_extruder(size_t filament_id)
 {
@@ -151,7 +171,7 @@ CalibFilamentSelector::CalibFilamentSelector(wxWindow* parent) : m_parent(parent
             m_on_change();
         event.Skip();
     });
-    // The dialogs are reused, so the list follows the project's filaments each time one opens.
+    // The list follows the project's filaments on every show, including when a cached dialog is reopened.
     parent->Bind(wxEVT_SHOW, [this](wxShowEvent& event) {
         if (event.IsShown()) {
             refresh();
@@ -236,8 +256,9 @@ std::vector<std::string> shaper_type_values(const DynamicPrintConfig& printer)
     return {"Default"};
 }
 
-PA_Calibration_Dlg::PA_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("PA Calibration"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+PA_Calibration_Dlg::PA_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("PA Calibration"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -444,8 +465,7 @@ void PA_Calibration_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_pa(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 
 }
 void PA_Calibration_Dlg::on_extruder_type_changed(wxCommandEvent& event) {
@@ -483,8 +503,9 @@ void PA_Calibration_Dlg::on_show(wxShowEvent& event) {
 
 // Temp calib dlg
 //
-Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Temperature calibration"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+Temp_Calibration_Dlg::Temp_Calibration_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Temperature calibration"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -657,8 +678,7 @@ void Temp_Calibration_Dlg::on_start(wxCommandEvent& event) {
     // Picker only exists on belt printers; default non-belt to the Standard model.
     m_params.test_model = m_rbModel ? m_rbModel->GetSelection() : 0;
     m_filament->apply_to(m_params);
-    m_plater->calib_temp(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 
 }
 
@@ -686,8 +706,9 @@ void Temp_Calibration_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
 // MaxVolumetricSpeed_Test_Dlg
 //
 
-MaxVolumetricSpeed_Test_Dlg::MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Max volumetric speed test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+MaxVolumetricSpeed_Test_Dlg::MaxVolumetricSpeed_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Max volumetric speed test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -787,8 +808,7 @@ void MaxVolumetricSpeed_Test_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_max_vol_speed(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 
 }
 
@@ -802,9 +822,9 @@ void MaxVolumetricSpeed_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
 // VFA_Test_Dlg
 //
 
-VFA_Test_Dlg::VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
+VFA_Test_Dlg::VFA_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
     : DPIDialog(parent, id, _L("VFA test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE)
-    , m_plater(plater)
+    , m_plater(plater), m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -988,8 +1008,7 @@ void VFA_Test_Dlg::on_start(wxCommandEvent& event)
         }
     }
 
-    m_plater->calib_VFA(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 }
 
 void VFA_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect)
@@ -1003,8 +1022,9 @@ void VFA_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect)
 // Retraction_Test_Dlg
 //
 
-Retraction_Test_Dlg::Retraction_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Retraction"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+Retraction_Test_Dlg::Retraction_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Retraction"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -1106,8 +1126,7 @@ void Retraction_Test_Dlg::on_start(wxCommandEvent& event) {
     }
 
     m_filament->apply_to(m_params);
-    m_plater->calib_retraction(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 
 }
 
@@ -1120,8 +1139,9 @@ void Retraction_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
 // Input_Shaping_Freq_Test_Dlg
 //
 
-Input_Shaping_Freq_Test_Dlg::Input_Shaping_Freq_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Input shaping Frequency test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+Input_Shaping_Freq_Test_Dlg::Input_Shaping_Freq_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Input shaping Frequency test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -1334,8 +1354,7 @@ void Input_Shaping_Freq_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower
     
     m_filament->apply_to(m_params);
-    m_plater->calib_input_shaping_freq(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 }
 
 void Input_Shaping_Freq_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1346,8 +1365,9 @@ void Input_Shaping_Freq_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
 // Input_Shaping_Damp_Test_Dlg
 //
 
-Input_Shaping_Damp_Test_Dlg::Input_Shaping_Damp_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Input shaping Damp test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+Input_Shaping_Damp_Test_Dlg::Input_Shaping_Damp_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Input shaping Damp test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -1537,8 +1557,7 @@ void Input_Shaping_Damp_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection() == 0 ? 0 : 1; // 0 = Ringing Tower, 1 = Fast Tower
     
     m_filament->apply_to(m_params);
-    m_plater->calib_input_shaping_damp(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 }
 
 void Input_Shaping_Damp_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1549,8 +1568,9 @@ void Input_Shaping_Damp_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
 // Cornering_Test_Dlg
 //
 
-Cornering_Test_Dlg::Cornering_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Cornering test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+Cornering_Test_Dlg::Cornering_Test_Dlg(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Cornering test"), wxDefaultPosition, wxDefaultSize, wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -1703,8 +1723,7 @@ void Cornering_Test_Dlg::on_start(wxCommandEvent& event) {
     m_params.test_model = m_rbModel->GetSelection();
 
     m_filament->apply_to(m_params);
-    m_plater->Calib_Cornering(m_params);
-    EndModal(wxID_OK);
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, m_params);
 }
 
 void Cornering_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
@@ -1714,8 +1733,9 @@ void Cornering_Test_Dlg::on_dpi_changed(const wxRect& suggested_rect) {
 
 // FlowRateCalibrationDialog
 //
-FlowRateCalibrationDialog::FlowRateCalibrationDialog(wxWindow* parent, wxWindowID id, Plater* plater)
-    : DPIDialog(parent, id, _L("Flow Ratio Calibration"), wxDefaultPosition, parent->FromDIP(wxSize(-1, 280)), wxDEFAULT_DIALOG_STYLE), m_plater(plater)
+FlowRateCalibrationDialog::FlowRateCalibrationDialog(wxWindow* parent, wxWindowID id, Plater* plater, const CalibrationEntryHandle& entry)
+    : DPIDialog(parent, id, _L("Flow Ratio Calibration"), wxDefaultPosition, parent->FromDIP(wxSize(-1, 280)), wxDEFAULT_DIALOG_STYLE), m_plater(plater),
+      m_entry(entry)
 {
     SetBackgroundColour(*wxWHITE); // make sure background color set for dialog
     SetForegroundColour(wxColour("#363636"));
@@ -1730,8 +1750,9 @@ FlowRateCalibrationDialog::FlowRateCalibrationDialog(wxWindow* parent, wxWindowI
     auto labeled_box_type = new LabeledStaticBox(this, _L("Calibration Test Type"));
     auto type_box = new wxStaticBoxSizer(labeled_box_type, wxVERTICAL);
 
+    const Calib_Params defaults = calib_default_params(CalibMode::Calib_Flow_Rate, edited_printer_config());
     m_rbType = new RadioGroup(this, { _L("Pass 1 (Coarse)"), _L("Pass 2 (Fine)"), _L("YOLO (Recommended)"), _L("YOLO (Perfectionist)") }, wxVERTICAL, 1);
-    m_rbType->SetSelection(2); // Default to YOLO Recommended
+    m_rbType->SetSelection((defaults.is_linear ? 2 : 0) + (defaults.pass == 2 ? 1 : 0));
     type_box->Add(m_rbType, 0, wxALL | wxEXPAND, FromDIP(4));
     v_sizer->Add(type_box, 0, wxTOP | wxRIGHT | wxLEFT | wxEXPAND, FromDIP(10));
 
@@ -1770,9 +1791,10 @@ FlowRateCalibrationDialog::FlowRateCalibrationDialog(wxWindow* parent, wxWindowI
 
     add_pattern_item("archimedeanchords", _L("Archimedean Chords"));
     add_pattern_item("monotonic", _L("Monotonic"));
-    m_rbPattern->SetSelection(0); // Default to Archimedean Chords
+    const int pattern_selection = defaults.pattern == ipMonotonic ? 1 : 0;
+    m_rbPattern->SetSelection(pattern_selection);
     // ORCA: explicit set value to ensure display on Windows
-    m_rbPattern->SetValue(m_rbPattern->GetString(0));
+    m_rbPattern->SetValue(m_rbPattern->GetString(pattern_selection));
     m_rbPattern->GetDropDown().SetUseContentWidth(true);
 
     pattern_sizer->Add(pattern_text, 0, wxALL | wxALIGN_CENTER_VERTICAL, FromDIP(2));
@@ -1822,8 +1844,21 @@ void FlowRateCalibrationDialog::on_start(wxCommandEvent& event) {
     bool is_linear = (type >= 2);
     int pass = (type % 2) + 1;
 
-    m_plater->calib_flowrate(is_linear, pass, pattern, m_filament->filament_id(), m_filament->extruder_id());
-    EndModal(wxID_OK);
+    Calib_Params params;
+    params.mode        = CalibMode::Calib_Flow_Rate;
+    params.is_linear   = is_linear;
+    params.pass        = pass;
+    params.pattern     = pattern;
+    params.filament_id = m_filament->filament_id();
+    params.extruder_id = m_filament->extruder_id();
+
+    if (check_calib_params(params, edited_printer_config()) != CalibParamsError::None) {
+        MessageDialog msg_dlg(nullptr, _L("Invalid input"), wxEmptyString, wxICON_WARNING | wxOK);
+        msg_dlg.ShowModal();
+        return;
+    }
+
+    prepare_calibration_from_dialog(*this, *m_plater, m_entry, params);
 }
 
 void FlowRateCalibrationDialog::on_dpi_changed(const wxRect& suggested_rect) {
