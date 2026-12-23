@@ -360,7 +360,7 @@ TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]
 TEST_CASE("The rack type reported in info2 decides a direct-connected rack", "[DevNozzleRack]")
 {
     // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
-    // hotend picker and re-requests the nozzle mapping when a slot changes.
+    // hotend picker and asks the printer for no nozzle mapping.
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
     auto rack = obj.GetNozzleSystem()->GetNozzleRack();
     CHECK_FALSE(rack->IsDirectConnectedRack()); // nothing reported yet
@@ -378,25 +378,9 @@ TEST_CASE("The rack type reported in info2 decides a direct-connected rack", "[D
     CHECK_FALSE(rack->IsDirectConnectedRack());
 }
 
-TEST_CASE("A nozzle mapping holds for one job only on a direct-connected rack", "[DevNozzleRack]")
-{
-    // The send dialog asks such a printer for a new mapping when it opens and on Refresh; other
-    // printers keep theirs, with any hotend picked by hand.
-    MachineObject no_rack(nullptr, nullptr, "test", "no_rack", "127.0.0.1");
-    CHECK_FALSE(no_rack.GetNozzleSystem()->IsNozzleMappingPerJob());
-
-    MachineObject ab_rack(nullptr, nullptr, "test", "ab_rack", "127.0.0.1");
-    ab_rack.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 1}}); // type AB (0), the H2C's rack
-    CHECK_FALSE(ab_rack.GetNozzleSystem()->IsNozzleMappingPerJob());
-
-    MachineObject direct_rack(nullptr, nullptr, "test", "direct_rack", "127.0.0.1");
-    direct_rack.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 997}}); // type 2, as a P3C reports it
-    CHECK(direct_rack.GetNozzleSystem()->IsNozzleMappingPerJob());
-}
-
 TEST_CASE("A direct-connected rack on the only extruder holds every filament", "[DevNozzleRack]")
 {
-    // The nozzle mapping then treats Orca's logical extruder 0 as the rack's (the printer's right) extruder.
+    // The send dialog's rack checks then look for the rack's nozzles on Orca's logical extruder 0.
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
     CHECK_FALSE(obj.GetNozzleSystem()->IsRackOnSoleExtruder()); // no rack reported yet
 
@@ -481,7 +465,7 @@ TEST_CASE("A hotend left on the toolhead after a cancelled print is not reported
         CHECK_FALSE(nozzle.IsToolLostInHolder());
     }
 
-    // The nozzle mapping request names the toolhead hotend by the rack position it came from.
+    // The toolhead hotend is still found by the rack position it came from.
     CHECK(nozzle_sys->GetReplaceNozzleTar() == std::optional<int>(16));
     const auto at_position_0 = nozzle_sys->GetNozzleByAddrId(0);
     REQUIRE(at_position_0.has_value());

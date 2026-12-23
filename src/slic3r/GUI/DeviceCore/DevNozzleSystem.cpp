@@ -443,11 +443,6 @@ void DevNozzleSystem::ClearNozzles()
     m_nozzle_rack->ClearRackNozzles();
 }
 
-bool DevNozzleSystem::IsNozzleMappingPerJob() const
-{
-    return m_nozzle_rack->IsDirectConnectedRack();
-}
-
 // ---- parsing ----------------------------------------------------------------------------------------
 
 static std::unordered_map<std::string, NozzleFlowType> _str2_nozzle_flow_type = {
