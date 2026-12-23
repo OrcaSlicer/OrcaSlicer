@@ -146,8 +146,8 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
             if (tray.tray_color.empty())
                 tray.tray_color = default_color;
 
-            // A loaded head that reports NONE or no type names no preset, so build_ams_payload marks it
-            // as a placeholder and the sync keeps the project filament in that position.
+            // A loaded head that reports NONE or no type names neither a material nor a preset, so the sync
+            // keeps the project filament in that position.
             const std::string raw_type = safe_at(filament_type, i, empty_str);
             const std::string upper    = trim_and_upper(raw_type);
             if (upper.empty() || upper == "NONE") {
@@ -225,7 +225,7 @@ bool SnapmakerPrinterAgent::parse_filament_status(const nlohmann::json&     stat
             if (nfc_info.is_array() && i < static_cast<int>(nfc_info.size()) && nfc_info[i].is_object()) {
                 auto& nfc_slot = nfc_info[i];
                 tray.bed_temp  = safe_json_int(nfc_slot, "BED_TEMP");
-                // build_ams_payload publishes this as `nozzle_temp_max`, and FIRST_LAYER_TEMP is 0 for external tags.
+                // Reported as `nozzle_temp_max`, and FIRST_LAYER_TEMP is 0 for external tags.
                 tray.nozzle_temp = safe_json_int(nfc_slot, "HOTEND_MAX_TEMP");
             }
 

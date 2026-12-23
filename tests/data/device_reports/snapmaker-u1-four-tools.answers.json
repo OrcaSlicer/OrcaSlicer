@@ -32,16 +32,31 @@
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": false,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "shows_chamber_temp": false
   },
-  "is_bbl_agent_printer": true,
-  "is_opcp": false,
-  "knows_own_agent": false,
-  "nozzles": [],
+  "nozzles": [
+   {
+    "extruder": 0,
+    "id": 0,
+    "logic_extruder": 0
+   },
+   {
+    "extruder": 1,
+    "id": 1,
+    "logic_extruder": 1
+   },
+   {
+    "extruder": 2,
+    "id": 2,
+    "logic_extruder": 2
+   },
+   {
+    "extruder": 3,
+    "id": 3,
+    "logic_extruder": 3
+   }
+  ],
   "tools": {
    "count": 4,
    "display_order": [
@@ -108,16 +123,31 @@
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": false,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "shows_chamber_temp": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": false,
-  "nozzles": [],
+  "nozzles": [
+   {
+    "extruder": 0,
+    "id": 0,
+    "logic_extruder": 0
+   },
+   {
+    "extruder": 1,
+    "id": 1,
+    "logic_extruder": 1
+   },
+   {
+    "extruder": 2,
+    "id": 2,
+    "logic_extruder": 2
+   },
+   {
+    "extruder": 3,
+    "id": 3,
+    "logic_extruder": 3
+   }
+  ],
   "tools": {
    "count": 4,
    "display_order": [
@@ -184,16 +214,31 @@
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": false,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "shows_chamber_temp": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": false,
-  "nozzles": [],
+  "nozzles": [
+   {
+    "extruder": 0,
+    "id": 0,
+    "logic_extruder": 0
+   },
+   {
+    "extruder": 1,
+    "id": 1,
+    "logic_extruder": 1
+   },
+   {
+    "extruder": 2,
+    "id": 2,
+    "logic_extruder": 2
+   },
+   {
+    "extruder": 3,
+    "id": 3,
+    "logic_extruder": 3
+   }
+  ],
   "tools": {
    "count": 4,
    "display_order": [
@@ -261,16 +306,31 @@
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": false,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "shows_chamber_temp": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": true,
-  "nozzles": [],
+  "nozzles": [
+   {
+    "extruder": 0,
+    "id": 0,
+    "logic_extruder": 0
+   },
+   {
+    "extruder": 1,
+    "id": 1,
+    "logic_extruder": 1
+   },
+   {
+    "extruder": 2,
+    "id": 2,
+    "logic_extruder": 2
+   },
+   {
+    "extruder": 3,
+    "id": 3,
+    "logic_extruder": 3
+   }
+  ],
   "tools": {
    "count": 4,
    "display_order": [
@@ -337,16 +397,31 @@
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": false,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "shows_chamber_temp": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": true,
-  "nozzles": [],
+  "nozzles": [
+   {
+    "extruder": 0,
+    "id": 0,
+    "logic_extruder": 0
+   },
+   {
+    "extruder": 1,
+    "id": 1,
+    "logic_extruder": 1
+   },
+   {
+    "extruder": 2,
+    "id": 2,
+    "logic_extruder": 2
+   },
+   {
+    "extruder": 3,
+    "id": 3,
+    "logic_extruder": 3
+   }
+  ],
   "tools": {
    "count": 4,
    "display_order": [
@@ -413,16 +488,31 @@
    "offers_part_skip": false,
    "offers_tool_switch": true,
    "printer_uses_filament_mapping": false,
-   "probed_when_silent": false,
-   "reports_tool_block": true,
    "selects_pa_entry": false,
-   "shows_chamber_temp": false,
-   "supports_extrusion_cali": false
+   "shows_chamber_temp": false
   },
-  "is_bbl_agent_printer": false,
-  "is_opcp": false,
-  "knows_own_agent": true,
-  "nozzles": [],
+  "nozzles": [
+   {
+    "extruder": 0,
+    "id": 0,
+    "logic_extruder": 0
+   },
+   {
+    "extruder": 1,
+    "id": 1,
+    "logic_extruder": 1
+   },
+   {
+    "extruder": 2,
+    "id": 2,
+    "logic_extruder": 2
+   },
+   {
+    "extruder": 3,
+    "id": 3,
+    "logic_extruder": 3
+   }
+  ],
   "tools": {
    "count": 4,
    "display_order": [

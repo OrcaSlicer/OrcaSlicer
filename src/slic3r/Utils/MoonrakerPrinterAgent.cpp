@@ -21,11 +21,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
-#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
-#include "slic3r/GUI/DeviceCore/DevDefs.h"
-#include "../GUI/DeviceCore/DevStorage.h"
-#include "../GUI/DeviceCore/DevFirmware.h"
 #include "nlohmann/json.hpp"
 #include <atomic>
 #include <boost/algorithm/string.hpp>
@@ -90,7 +86,6 @@
 #include <string_view>
 #include <mutex>
 #include <optional>
-#include <sstream>
 #include <regex>
 #include <set>
 #include <vector>
@@ -682,31 +677,6 @@ std::string closest_preset_by_colour(const PresetCollection& filaments, const st
 }
 
 
-// Applies the printer's advertised model to its MachineObject. Must run on the GUI thread. When
-// the printer did not advertise a model, printer_type becomes unknown so no preset-derived id
-// can be mistaken for an advertisement; the selected preset itself is never changed here.
-void apply_printer_identity_to(MachineObject* obj, const std::string& advertised_model)
-{
-    if (!obj)
-        return;
-
-    obj->reported_printer_model    = advertised_model;
-    const std::string model_id     = DevPrinterConfigUtil::resolve_printer_model_id(advertised_model);
-    const bool        advertised   = !model_id.empty();
-    const std::string printer_type = advertised ? model_id : std::string();
-
-    if (obj->printer_type == printer_type && obj->printer_model_advertised == advertised)
-        return;
-
-    if (!advertised) {
-        BOOST_LOG_TRIVIAL(warning) << "Moonraker printer identity: printer did not advertise a usable model, leaving the selected preset unchanged"
-                                   << ", advertised_model=" << advertised_model
-                                   << ", previous printer_type=" << obj->printer_type;
-    }
-    obj->printer_type             = printer_type;
-    obj->printer_model_advertised = advertised;
-}
-
 // Klipper's state as webhooks and Moonraker's klippy_state name it; none for a word of another kind.
 std::optional<MoonrakerOpcp::Klippy> klippy_from_text(const std::string& state)
 {
@@ -720,18 +690,16 @@ std::optional<MoonrakerOpcp::Klippy> klippy_from_text(const std::string& state)
     return found != states.end() ? std::make_optional(found->second) : std::nullopt;
 }
 
-// Looks the device up on the GUI thread, so a queued update for a device that has gone away is dropped.
-void apply_printer_identity(const std::string& dev_id, const std::string& advertised_model)
+// Has the device read these messages now, for a caller that cannot wait for them to arrive the usual way. On the main
+// thread, and with no lock of the agent held: the app may ask the agent something while it reads.
+void hand_over(MachineObject& device, const std::vector<std::string>& messages)
 {
-    // This runs on the GUI thread. Refresh the registry there, so a worker-side report never
-    // reads the preset bundle and a lazily loaded preset bundle is not missed forever.
-    if (auto* preset_bundle = GUI::wxGetApp().preset_bundle)
-        DevPrinterConfigUtil::set_installed_printer_models(*preset_bundle);
-
-    auto* dev_manager = GUI::wxGetApp().getDeviceManager();
-    if (!dev_manager)
-        return;
-    apply_printer_identity_to(dev_manager->get_my_machine(dev_id), advertised_model);
+    // A manifest names a model, which is looked up among the installed ones; these may have been loaded only lately
+    auto* app = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+    if (app != nullptr && app->preset_bundle != nullptr)
+        DevPrinterConfigUtil::set_installed_printer_models(*app->preset_bundle);
+    for (const std::string& message : messages)
+        device.parse_json("lan", message);
 }
 
 } // namespace
@@ -895,6 +863,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         m_printer           = MoonrakerOpcp::PrinterState{};
         m_settings          = nullptr;
         m_sent_capabilities = nullptr;
+        m_identified_device.clear();
         thumbnail_filename.clear();
         thumbnail_lookup_attempts = 0;
     }
@@ -933,6 +902,10 @@ int MoonrakerPrinterAgent::disconnect_printer()
     }
     stop_status_stream();
     ++m_report_gate->generation; // After the stream has ended, so that its last report counts as an old one
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        m_identified_device.clear();
+    }
     {
         std::lock_guard<std::mutex> lock(cmd_mutex);
         cmd_queue.clear();
@@ -1197,439 +1170,140 @@ int MoonrakerPrinterAgent::set_queue_on_main_fn(QueueOnMainFn fn)
     return BAMBU_NETWORK_SUCCESS;
 }
 
-void MoonrakerPrinterAgent::run_ams_payload_commit(bool apply_inline, SubmitAmsPayloadFn commit)
+void MoonrakerPrinterAgent::commit_slots(bool apply_inline, std::vector<AmsTrayData> trays, std::optional<AmsTrayData> external_spool,
+                                         ResolveAmsTrayIdsFn resolve_tray_ids, ArrangeSlotsFn arrange)
 {
-    // This may be called from a background thread (e.g. run_status_stream's read loop,
-    // for subscription-mode agents) as well as from the GUI thread (Sidebar's pull-mode
-    // path). Everything the builder touches in MachineObject/DevFilaSystem must run on the
-    // main thread.
-    //
-    // In the pull path the caller is already the GUI thread and reads DevFilaSystem as soon
-    // as this returns, so the payload is applied inline (apply_inline == true) rather than
-    // posted back through the event queue, which would land after that read. Snapshot
-    // queue_on_main_fn and the device fields we need up front, then defer the rest,
-    // mirroring dispatch_message's existing queue_fn ? queue_fn(x) : x() idiom.
+    const uint64_t generation = apply_inline ? m_pull_generation : m_fetch_generation;
+    // It may run after the agent is gone, so it reaches the agent through the gate only.
+    auto commit = [gate = m_report_gate, generation, trays = std::move(trays), external_spool = std::move(external_spool),
+                   resolve_tray_ids = std::move(resolve_tray_ids), arrange = std::move(arrange)]() mutable {
+        if (resolve_tray_ids)
+            resolve_tray_ids(trays, external_spool ? &*external_spool : nullptr);
+        MoonrakerOpcp::Slots slots = arrange(std::move(trays));
+        // The app shows an unnamed box by its model, which does not tell several of them apart
+        for (size_t i = 0; slots.units.size() > 1 && i < slots.units.size(); ++i) {
+            if (MoonrakerOpcp::SlotUnit& unit = slots.units[i]; unit.name.empty())
+                unit.name = unit.model + " " + std::to_string(i + 1);
+        }
+        if (external_spool)
+            slots.holders.push_back(std::move(*external_spool));
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: the filament read found " << slots.units.size() << " boxes and "
+                                << slots.holders.size() << " spool holders";
+
+        std::lock_guard<std::mutex> gate_lock(gate->mutex);
+        if (!gate->lets_in(generation))
+            return;
+        std::lock_guard<std::recursive_mutex> lock(gate->agent->payload_mutex);
+        gate->agent->m_printer.slots = std::move(slots);
+    };
+    if (apply_inline) {
+        commit();
+        return;
+    }
+
     QueueOnMainFn queue_fn;
-    if (!apply_inline) {
+    {
         std::lock_guard<std::recursive_mutex> lock(state_mutex);
         queue_fn = queue_on_main_fn;
     }
-
-    const MoonrakerDeviceInfo info = snapshot_device_info();
-    // Snapshot the extruder status cache up front as well: submit_ams_payload consumes it inside
-    // the commit, which must not capture `this` (the commit may outlive the agent once queued).
-    const std::map<int, nlohmann::json> extruder_status = collect_extruder_status();
-    // A printer that cannot answer the free-space query is assumed to have usable storage.
-    bool storage = !queries_free_space();
-    {
-        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-        storage = storage || m_printer.has_storage;
-    }
-
-    auto apply = [dev_id = info.dev_id, advertised_model = info.advertised_model,
-                  identity_fetched = info.identity_fetched, extruder_status, storage,
-                  commit = std::move(commit)]() {
-        commit(dev_id, advertised_model, identity_fetched, extruder_status, storage);
-    };
-
-    if (apply_inline) {
-        // Pull path: the caller is the GUI thread and reads DevFilaSystem as soon as this
-        // returns, so apply directly instead of posting back through the event queue.
-        apply();
-    } else if (queue_fn) {
-        queue_fn(apply);
-    }
-    // else: queue_on_main_fn was cleared (e.g. during GUI shutdown) while this background fetch
-    // is still running. Skip the mutation rather than touch MachineObject off the main thread.
+    // Without a queue (during GUI shutdown) nothing may ask the presets for the ids
+    if (!queue_fn)
+        return;
+    queue_fn(std::move(commit));
+    dispatch_status(get_connection_settings().dev_id, generation);
 }
 
-void MoonrakerPrinterAgent::build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays, bool apply_inline,
+void MoonrakerPrinterAgent::build_ams_payload(const std::string& model, int ams_count, int max_lane_index,
+                                             const std::vector<AmsTrayData>& trays, bool apply_inline,
                                              ResolveAmsTrayIdsFn resolve_tray_ids, const AmsTrayData* external_spool)
 {
-    // Unit names come from a virtual, so they are read here rather than inside the commit
+    // Unit names come from a virtual, so they are read here rather than once the agent may be gone
     std::vector<std::string> unit_names;
     for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
         unit_names.push_back(ams_unit_name(ams_id));
     }
-    const std::optional<AmsTrayData> external = external_spool ? std::optional<AmsTrayData>(*external_spool) : std::nullopt;
-
-    run_ams_payload_commit(apply_inline,
-        [trays, resolve_tray_ids, unit_names, ams_count, max_lane_index, external](
-            const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
-            const std::map<int, nlohmann::json>& extruder_status, bool storage) {
-    // Resolve preset-dependent tray ids on the main thread, not on the background fetch thread
-    // that produced `trays`. resolve_tray_ids must not capture `this` (this commit may outlive
-    // the agent once queued).
-    std::vector<AmsTrayData> resolved = trays;
-    std::optional<AmsTrayData> ext   = external;
-    if (resolve_tray_ids) {
-        resolve_tray_ids(resolved, ext ? &*ext : nullptr);
-    }
-
-    const AmsPayload payload = make_ams_payload(ams_count, max_lane_index, resolved, unit_names);
-    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload: Parsed " << resolved.size() << " trays";
-    // MachineObject always holds the main external spool, so it is replaced rather than added.
-    // An empty one keeps no filament, which the mapping dialog shows as an unknown spool.
-    nlohmann::json external_slots = nlohmann::json::array();
-    if (ext) {
-        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID), *ext));
-    }
-    submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage, payload.ams_array,
-                       payload.ams_exist_bits, payload.tray_exist_bits, external_slots);
-    });
+    commit_slots(apply_inline, trays, external_spool ? std::optional<AmsTrayData>(*external_spool) : std::nullopt,
+                 std::move(resolve_tray_ids), [model, ams_count, max_lane_index, unit_names](std::vector<AmsTrayData> resolved) {
+                     return MoonrakerOpcp::units_of_four(ams_count, max_lane_index, resolved, unit_names, model);
+                 });
 }
 
-MoonrakerPrinterAgent::AmsPayload MoonrakerPrinterAgent::make_ams_payload(int ams_count, int max_lane_index,
-                                                                          const std::vector<AmsTrayData>& resolved,
-                                                                          const std::vector<std::string>& unit_names)
-{
-    // Build BBL-format JSON for DevFilaSystemParser::ParseV1_0
-    nlohmann::json ams_array = nlohmann::json::array();
-
-    // Calculate ams_exist_bits and tray_exist_bits
-    unsigned long ams_exist_bits = 0;
-    unsigned long tray_exist_bits = 0;
-
-    for (int ams_id = 0; ams_id < ams_count; ++ams_id) {
-        if (ams_id < 32) {
-            ams_exist_bits |= (1UL << ams_id);
-        }
-
-        nlohmann::json tray_array = nlohmann::json::array();
-        int max_slot_in_this_ams = std::min(3, max_lane_index - ams_id * 4);
-        for (int slot_id = 0; slot_id <= max_slot_in_this_ams; ++slot_id) {
-            int slot_index = ams_id * 4 + slot_id;
-
-            // Find tray with matching slot_index
-            const AmsTrayData* tray = nullptr;
-            for (const auto& t : resolved) {
-                if (t.slot_index == slot_index) {
-                    tray = &t;
-                    break;
-                }
-            }
-
-            if (tray && tray->has_filament && slot_index < 32) {
-                tray_exist_bits |= (1UL << slot_index);
-            }
-
-            static const AmsTrayData empty_tray;
-            tray_array.push_back(make_ams_tray_json(std::to_string(slot_id), tray ? *tray : empty_tray));
-        }
-
-        nlohmann::json ams_unit = nlohmann::json::object();
-        ams_unit["id"] = std::to_string(ams_id);
-        // Generic unit: type 1 (AMS) maps to AMSModel::GENERIC_AMS, which drives the
-        // variable-lane rendering. This is not a real Bambu AMS-Lite.
-        ams_unit["info"] = "0001";
-        if (!unit_names[ams_id].empty()) {
-            ams_unit["display_name"] = unit_names[ams_id];
-        }
-        ams_unit["tray"] = tray_array;
-        ams_array.push_back(ams_unit);
-    }
-
-    return {std::move(ams_array), ams_exist_bits, tray_exist_bits};
-}
-
-void MoonrakerPrinterAgent::build_ams_payload_grouped(const std::vector<AmsTrayData>& trays, bool apply_inline,
+void MoonrakerPrinterAgent::build_ams_payload_grouped(const std::string& model, const std::vector<AmsTrayData>& trays, bool apply_inline,
                                                      ResolveAmsTrayIdsFn resolve_tray_ids)
 {
-    run_ams_payload_commit(apply_inline,
-        [trays, resolve_tray_ids](const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
-                                  const std::map<int, nlohmann::json>& extruder_status, bool storage) {
-    // Resolve preset-dependent tray ids on the main thread, not on the background fetch thread
-    // that produced `trays`. resolve_tray_ids must not capture `this` (this commit may outlive
-    // the agent once queued).
-    std::vector<AmsTrayData> resolved = trays;
-    if (resolve_tray_ids) {
-        resolve_tray_ids(resolved, nullptr);
-    }
-
-    // One AMS box per extruder, best effort. Lane-data changers (AFC, recent Happy Hare) report an
-    // extruder per lane but no physical box layout, so a box here is a logical feed group, not a
-    // discovered unit. Lanes without an extruder fall back to the main extruder.
-    std::map<int, std::vector<const AmsTrayData*>> boxes;
-    for (const auto& tray : resolved) {
-        boxes[tray.extruder_id].push_back(&tray);
-    }
-
-    nlohmann::json ams_array = nlohmann::json::array();
-    unsigned long ams_exist_bits = 0;
-    unsigned long tray_exist_bits = 0;
-
-    int ams_id = 0;
-    // Cumulative lane index across all boxes, in box then slot order. A lane maps to exactly one
-    // extruder, so this is the lane's identity; the parser derives the same index for generic units.
-    int lane_index = 0;
-    for (auto& [extruder_id, lanes] : boxes) {
-        if (ams_id < 32) {
-            ams_exist_bits |= (1UL << ams_id);
-        }
-
-        // Keep a deterministic slot order within the box.
-        std::stable_sort(lanes.begin(), lanes.end(),
-                         [](const AmsTrayData* a, const AmsTrayData* b) { return a->slot_index < b->slot_index; });
-
-        nlohmann::json tray_array = nlohmann::json::array();
-        for (size_t slot = 0; slot < lanes.size(); ++slot) {
-            const AmsTrayData& tray = *lanes[slot];
-            // A logical feed group is not a four-slot Bambu AMS: the bit is the lane's cumulative
-            // index, not ams_id*4+slot. DevFilaSystemParser::ParseV1_0 reads the same index.
-            const int bit = lane_index++;
-            if (tray.has_filament && bit < 32) {
-                tray_exist_bits |= (1UL << bit);
-            }
-            tray_array.push_back(make_ams_tray_json(std::to_string(slot), tray));
-        }
-
-        nlohmann::json ams_unit = nlohmann::json::object();
-        ams_unit["id"] = std::to_string(ams_id);
-        // info: bits 0-3 = unit type (1 = AMS, i.e. AMSModel::GENERIC_AMS), bits 8-11 = bound
-        // extruder id. A logical feed group is a generic unit, not a Bambu AMS-Lite.
-        const int   info_val   = 1 | ((extruder_id & 0x0F) << 8);
-        const char* hex_digits = "0123456789ABCDEF";
-        std::string info       = "0000";
-        info[3] = hex_digits[info_val & 0x0F];
-        info[2] = hex_digits[(info_val >> 4) & 0x0F];
-        info[1] = hex_digits[(info_val >> 8) & 0x0F];
-        info[0] = hex_digits[(info_val >> 12) & 0x0F];
-        ams_unit["info"] = info;
-        ams_unit["tray"] = tray_array;
-        ams_array.push_back(ams_unit);
-        ++ams_id;
-    }
-
-    size_t has_filament_count = 0;
-    for (const auto& tray : resolved) {
-        if (tray.has_filament) ++has_filament_count;
-    }
-    std::ostringstream box_summary;
-    bool first_box = true;
-    for (const auto& [extruder_id, lanes] : boxes) {
-        if (!first_box) box_summary << ", ";
-        box_summary << "ext" << extruder_id << ":" << lanes.size();
-        first_box = false;
-    }
-    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_ams_payload_grouped: input trays " << resolved.size()
-                            << " extruders " << boxes.size() << " has_filament " << has_filament_count
-                            << " boxes [" << box_summary.str() << "]";
-    submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage, ams_array, ams_exist_bits, tray_exist_bits);
+    // Lane-data changers (AFC, recent Happy Hare) report an extruder per lane but no physical box layout, so a box
+    // here is a logical feed group, not a discovered unit.
+    commit_slots(apply_inline, trays, std::nullopt, std::move(resolve_tray_ids), [model](std::vector<AmsTrayData> resolved) {
+        return MoonrakerOpcp::units_by_extruder(std::move(resolved), model);
     });
 }
 
 void MoonrakerPrinterAgent::build_external_payload(const std::vector<AmsTrayData>& trays, bool apply_inline,
                                                    ResolveAmsTrayIdsFn resolve_tray_ids)
 {
-    run_ams_payload_commit(apply_inline,
-        [trays, resolve_tray_ids](const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
-                                  const std::map<int, nlohmann::json>& extruder_status, bool storage) {
-        std::vector<AmsTrayData> resolved = trays;
-        if (resolve_tray_ids)
-            resolve_tray_ids(resolved, nullptr);
-
-        const nlohmann::json external_slots = make_external_slots(resolved);
-
-        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::build_external_payload: input trays " << resolved.size()
-                                << " external slots " << external_slots.size();
-        submit_ams_payload(dev_id, advertised_model, identity_fetched, extruder_status, storage,
-                           nlohmann::json::array(), 0, 0, external_slots);
+    commit_slots(apply_inline, trays, std::nullopt, std::move(resolve_tray_ids), [](std::vector<AmsTrayData> resolved) {
+        MoonrakerOpcp::Slots slots   = MoonrakerOpcp::direct_spools(std::move(resolved));
+        slots.tells_filament_present = true;
+        return slots;
     });
 }
 
-nlohmann::json MoonrakerPrinterAgent::make_external_slots(const std::vector<AmsTrayData>& resolved)
+MachineObject* MoonrakerPrinterAgent::find_device(const std::string& dev_id) const
 {
-    // No AMS unit: each tray is the external spool of its own extruder, addressed by its fixed
-    // virtual tray id (VIRTUAL_TRAY_MAIN_ID - extruder_id).
-    nlohmann::json external_slots = nlohmann::json::array();
-    for (const AmsTrayData& tray : resolved) {
-        if (tray.extruder_id < 0 || tray.extruder_id > VIRTUAL_TRAY_MAIN_ID)
-            continue;
-        external_slots.push_back(make_ams_tray_json(std::to_string(VIRTUAL_TRAY_MAIN_ID - tray.extruder_id), tray));
-    }
-    return external_slots;
+    auto* app     = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+    auto* manager = app != nullptr ? app->getDeviceManager() : nullptr;
+    return manager != nullptr ? manager->get_my_machine(dev_id) : nullptr;
 }
 
-nlohmann::json MoonrakerPrinterAgent::make_ams_tray_json(const std::string& tray_id, const AmsTrayData& tray)
+bool MoonrakerPrinterAgent::finish_pull(bool found)
 {
-    nlohmann::json tray_json = nlohmann::json::object();
-    tray_json["id"] = tray_id;
-    tray_json["tag_uid"] = "0000000000000000";
-
-    if (tray.has_filament) {
-        tray_json["tray_info_idx"] = tray.tray_info_idx;
-        tray_json["tray_type"] = tray.tray_type;
-        tray_json["tray_color"] = MoonrakerOpcp::normalize_color_value(tray.tray_color);
-        // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
-        const bool     multi = tray.tray_colors.size() > 1;
-        nlohmann::json cols  = nlohmann::json::array();
-        if (multi) {
-            for (const std::string& color : tray.tray_colors)
-                cols.push_back(MoonrakerOpcp::normalize_color_value(color));
-        } else {
-            cols.push_back(tray_json["tray_color"]);
-        }
-        tray_json["cols"]  = cols;
-        tray_json["ctype"] = multi && tray.colors_gradient ? 0 : 1;
-
-        // Add temperature data if provided
-        if (tray.bed_temp > 0) {
-            tray_json["bed_temp"] = std::to_string(tray.bed_temp);
-        }
-        if (tray.nozzle_temp > 0) {
-            tray_json["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
-        }
-        // A spool that resolved to no preset (the printer cannot name it, or no preset
-        // of its type is installed) gives the project no filament, so the sync keeps
-        // the project filament in that position as it does for an empty slot. The
-        // tray still exists, so the mapping dialog shows it in its colour.
-        if (tray.tray_info_idx.empty()) {
-            tray_json["tray_slot_placeholder"] = "1";
-        }
-    } else {
-        tray_json["tray_info_idx"] = "";
-        tray_json["tray_type"] = "";
-        tray_json["tray_color"] = "00000000";
-        tray_json["tray_slot_placeholder"] = "1";
+    // A report marks the printer connected, so none is made up for one that is switched off
+    if (!found && !m_answered.load()) {
+        return found;
     }
 
-    return tray_json;
-}
-
-void MoonrakerPrinterAgent::submit_ams_payload(const std::string& dev_id, const std::string& advertised_model, bool identity_fetched,
-                                               const std::map<int, nlohmann::json>& extruder_status, bool has_storage,
-                                               const nlohmann::json& ams_array, unsigned long ams_exist_bits, unsigned long tray_exist_bits,
-                                               const nlohmann::json& external_slots)
-{
-    // Runs on the main thread as part of a build_ams_payload commit; static so the commit never
-    // captures `this`. Everything it needs from the agent arrives snapshotted by value.
-    // Look up MachineObject via DeviceManager
-    auto* dev_manager = GUI::wxGetApp().getDeviceManager();
-    if (!dev_manager) {
-        return;
-    }
-    MachineObject* obj = dev_manager->get_my_machine(dev_id);
-    if (!obj) {
-        return;
-    }
-    apply_ams_payload(obj, advertised_model, identity_fetched, extruder_status, has_storage, ams_array, ams_exist_bits,
-                      tray_exist_bits, external_slots);
-}
-
-void MoonrakerPrinterAgent::apply_ams_payload(MachineObject* obj, const std::string& advertised_model, bool identity_fetched,
-                                              const std::map<int, nlohmann::json>& extruder_status, bool has_storage,
-                                              const nlohmann::json& ams_array, unsigned long ams_exist_bits,
-                                              unsigned long tray_exist_bits, const nlohmann::json& external_slots)
-{
-    // Format as hex strings (matching BBL protocol)
-    std::ostringstream ams_exist_ss;
-    ams_exist_ss << std::hex << std::uppercase << ams_exist_bits;
-    std::ostringstream tray_exist_ss;
-    tray_exist_ss << std::hex << std::uppercase << tray_exist_bits;
-
-    nlohmann::json ams_json = nlohmann::json::object();
-    ams_json["ams"] = ams_array;
-    ams_json["ams_exist_bits"] = ams_exist_ss.str();
-    ams_json["tray_exist_bits"] = tray_exist_ss.str();
-
-    // Wrap in the expected structure for ParseV1_0
-    nlohmann::json print_json = nlohmann::json::object();
-    print_json["ams"] = ams_json;
-
-    // Diagnostic: log the AMS-box boundary input (box count and per-box tray counts) so what the
-    // parser produces can be compared against what the agent actually submitted.
-    std::ostringstream box_trays;
-    for (size_t i = 0; i < ams_array.size(); ++i) {
-        if (i > 0) box_trays << ", ";
-        box_trays << "box" << ams_array[i].value("id", std::string()) << ":"
-                  << ((ams_array[i].contains("tray") && ams_array[i]["tray"].is_array()) ? ams_array[i]["tray"].size() : 0);
-    }
-    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::submit_ams_payload: boundary boxes " << ams_array.size()
-                            << " trays [" << box_trays.str() << "]";
-
-    // TODO: Legacy DevFilaSystemParser::ParseV1_0 was removed; migrate Moonraker to the canonical parser.
-    // DevFilaSystemParser::ParseV1_0(print_json, obj, obj->GetFilaSystem().get(), false);
-
-    // External spools reported by the filament sync, applied after ParseV1_0's placeholder pass
-    // and before the placeholder flags below so an empty reported tray is still marked synthetic.
-    if (external_slots.is_array()) {
-        for (const auto& tray_json : external_slots) {
-            if (!tray_json.is_object() || !tray_json.contains("id") || !tray_json["id"].is_string())
-                continue;
-            const std::string id_str = tray_json["id"].get<std::string>();
-            int tray_id = -1;
-            try {
-                std::size_t consumed = 0;
-                tray_id = std::stoi(id_str, &consumed);
-                if (consumed != id_str.size())
-                    continue;
-            } catch (...) {
-                continue;
-            }
-            if (tray_id < 0 || tray_id > VIRTUAL_TRAY_MAIN_ID)
-                continue;
-            const auto slot_index = static_cast<std::vector<DevAmsTray>::size_type>(VIRTUAL_TRAY_MAIN_ID - tray_id);
-            grow_virtual_tray_slots(obj->vt_slot, static_cast<std::size_t>(tray_id));
-            if (slot_index >= obj->vt_slot.size())
-                continue;
-            DevAmsTray tray = obj->parse_vt_tray(tray_json);
-            tray.is_slot_placeholder = tray_json.contains("tray_slot_placeholder");
-            obj->vt_slot[slot_index] = std::move(tray);
-            obj->ams_support_virtual_tray = true;
+    const ConnectionSettings connection = get_connection_settings();
+    const auto               has_status = [this] {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        return m_printer.objects.contains("print_stats");
+    };
+    nlohmann::json status;
+    std::string    error;
+    if (!has_status() && query_printer_status(connection, status, error, {})) {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        if (!has_status()) { // The stream may have been faster, and then has the newer one
+            update_status_cache(status);
         }
     }
 
-    // ParseV1_0 handles only the AMS boxes, so grow the external-spool slots directly here too:
-    // pull mode bypasses MachineObject::parse_json(), the only place the push-status vir_slot is
-    // applied. Each Moonraker extruder gets one empty native virtual tray (id = 255 - extruder_id),
-    // kept at its id-derived index so a non-contiguous extruder set does not shift slots. Slots that
-    // already carry reported spool metadata are left untouched (only missing slots are added).
-    for (const auto& entry : extruder_status) {
-        const int extruder_id = entry.first;
-        if (extruder_id < 0 || extruder_id > VIRTUAL_TRAY_MAIN_ID) {
-            continue;
+    MachineObject* device = find_device(connection.dev_id);
+    if (device == nullptr) {
+        return found;
+    }
+    std::vector<std::string> messages;
+    {
+        std::lock_guard<std::mutex> gate_lock(m_report_gate->mutex);
+        if (!m_report_gate->lets_in(m_pull_generation)) {
+            return found;
         }
-        // Address the slot by its virtual tray id (VIRTUAL_TRAY_MAIN_ID - extruder_id), which places
-        // it at vector index extruder_id. Append-only, so a reported spool and the extruder
-        // association survive refreshes.
-        grow_virtual_tray_slots(obj->vt_slot, static_cast<std::size_t>(VIRTUAL_TRAY_MAIN_ID - extruder_id));
-        auto& tray = obj->vt_slot[extruder_id];
-        tray.is_slot_placeholder = !tray.is_exists && tray.setting_id.empty() && tray.m_fila_type.empty();
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        if (device->module_vers.empty()) {
+            messages.push_back(MoonrakerOpcp::version(m_printer).dump());
+        }
+        m_sent_capabilities = nullptr; // So that the report has the manifest
+        for (std::string& message : build_report()) {
+            messages.push_back(std::move(message));
+        }
     }
-    if (!extruder_status.empty()) {
-        // A native virtual tray implies external-spool support, matching parse_vt_tray().
-        obj->ams_support_virtual_tray = true;
-    }
+    hand_over(*device, messages);
 
-    // Apply the model the printer itself reported. A preset-derived model is never written here:
-    // when the printer advertises none, printer_type stays unknown and the selected preset is kept.
-    if (identity_fetched)
-        apply_printer_identity_to(obj, advertised_model);
-
-    // Set push counters so is_info_ready() returns true for pull-mode agents.
-    if (obj->m_push_count == 0) {
-        obj->m_push_count = 1;
+    // Reports from before may still be queued, so a whole one follows them
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        m_sent_capabilities = nullptr;
     }
-    if (obj->m_full_msg_count == 0) {
-        obj->m_full_msg_count = 1;
-    }
-    obj->last_push_time = std::chrono::system_clock::now();
-
-    // SelectMachineDialog blocks printing with "No SD card" unless the storage state is normal.
-    // A printer that cannot answer the free-space query is assumed to have usable storage.
-    obj->GetStorage()->set_sdcard_state(has_storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD);
-    // Every Moonraker-family agent uploads into the printer's own storage, so the send
-    // dialog's is_support_send_to_sdcard gate is always satisfied here.
-    obj->is_support_send_to_sdcard = true;
-
-    // Populate module_vers so is_info_ready() passes the version check.
-    // Moonraker printers don't have BBL-style version info, but we need a non-empty map.
-    if (obj->module_vers.empty()) {
-        DevFirmwareVersionInfo ota_info;
-        ota_info.name = "ota";
-        ota_info.sw_ver = "1.0.0";  // Placeholder version for Moonraker printers
-        obj->module_vers.emplace("ota", ota_info);
-    }
+    dispatch_status(connection.dev_id, m_pull_generation);
+    return found;
 }
 
 FilamentSyncMode MoonrakerPrinterAgent::get_filament_sync_mode() const
@@ -1641,8 +1315,11 @@ bool MoonrakerPrinterAgent::dispatch_filament_fetch(FilamentSyncMode sync_mode, 
 {
     if (sync_mode != get_filament_sync_mode())
         return false;
-    if (sync_mode == FilamentSyncMode::pull)
-        return work(/*apply_inline=*/true);
+    if (sync_mode == FilamentSyncMode::pull) {
+        m_pull_generation = m_report_gate->generation.load();
+        m_answered.store(false);
+        return finish_pull(work(/*apply_inline=*/true));
+    }
 
     // Subscription: fire-and-forget, so the status loop does not block on HTTP. Reserve under the
     // same mutex shutdown() waits on.
@@ -1656,6 +1333,8 @@ bool MoonrakerPrinterAgent::dispatch_filament_fetch(FilamentSyncMode sync_mode, 
     }
 
     FilamentFetchSlotGuard guard{*this};
+    m_fetch_generation = m_report_gate->generation.load();
+    m_answered.store(false);
     std::thread([work = std::move(work), guard = std::move(guard)]() mutable {
         try {
             work(/*apply_inline=*/false);
@@ -1704,71 +1383,81 @@ void MoonrakerPrinterAgent::resolve_preset_tray_ids(std::vector<AmsTrayData>& re
 
 bool MoonrakerPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
+    return dispatch_filament_fetch(sync_mode, [this](bool apply_inline) { return read_filament_systems(apply_inline); });
+}
+
+bool MoonrakerPrinterAgent::read_filament_systems(bool apply_inline)
+{
     const ConnectionSettings connection = get_connection_settings();
 
-    // Preset ids are resolved on the main thread inside the payload commit; the fetch itself only
+    // Preset ids are resolved on the main thread as the slots are stored; the fetch itself only
     // reads printer data so subscription mode can run it on a worker thread safely.
     const ResolveAmsTrayIdsFn resolve_tray_ids = &MoonrakerPrinterAgent::resolve_preset_tray_ids;
 
-    auto work = [this, connection, resolve_tray_ids](bool apply_inline) -> bool {
-        std::vector<AmsTrayData> trays;
-        int max_lane_index = 0;
+    std::vector<AmsTrayData> trays;
+    int max_lane_index = 0;
 
-        // Lane data with no filament loaded may be an unpopulated Happy Hare skeleton, so the other
-        // sources are asked first. When none of them reports filament the empty lanes are still shown,
-        // grouped by extruder like populated lane data, so the lane read is kept for that case.
-        std::vector<AmsTrayData> lane_trays;
-        const auto source = select_moonraker_filament_data(trays, max_lane_index,
-            [this, &connection, &lane_trays](auto& out, int& index) {
-                const bool found = fetch_moonraker_filament_data(connection, out, index);
-                if (found)
-                    lane_trays = out;
-                return found;
-            },
-            [this, &connection](auto& out, int& index) { return fetch_hh_filament_info(connection, out, index); },
-            [this, &connection](auto& out, int& index) { return fetch_creality_cfs_data(connection, out, index); });
+    // Lane data with no filament loaded may be an unpopulated Happy Hare skeleton, so the other
+    // sources are asked first. When none of them reports filament the empty lanes are still shown,
+    // grouped by extruder like populated lane data, so the lane read is kept for that case.
+    std::vector<AmsTrayData> lane_trays;
+    const auto source = select_moonraker_filament_data(trays, max_lane_index,
+        [this, &connection, &lane_trays](auto& out, int& index) {
+            const bool found = fetch_moonraker_filament_data(connection, out, index);
+            if (found)
+                lane_trays = out;
+            return found;
+        },
+        [this, &connection](auto& out, int& index) { return fetch_hh_filament_info(connection, out, index); },
+        [this, &connection](auto& out, int& index) { return fetch_creality_cfs_data(connection, out, index); });
 
-        switch (source) {
-        case MoonrakerFilamentSource::Lanes:
-            BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
-                                    << (max_lane_index + 1) << " lanes";
-            build_ams_payload_grouped(trays, apply_inline, resolve_tray_ids);
-            return true;
-        case MoonrakerFilamentSource::HappyHare:
-            BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Happy Hare MMU with "
-                                    << trays.size() << " gates";
-            build_ams_payload_grouped(trays, apply_inline, resolve_tray_ids);
-            return true;
-        case MoonrakerFilamentSource::CrealityCfs:
-            BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Creality CFS with "
-                                    << (max_lane_index + 1) << " slots";
-            build_ams_payload((max_lane_index + 4) / 4, max_lane_index, trays, apply_inline, resolve_tray_ids);
-            return true;
-        case MoonrakerFilamentSource::EmptyLanes:
-            BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Preserving empty lane_data topology with "
-                                    << (max_lane_index + 1) << " lanes";
-            build_ams_payload_grouped(lane_trays, apply_inline, resolve_tray_ids);
-            return true;
-        case MoonrakerFilamentSource::None:
-            break;
-        }
+    switch (source) {
+    case MoonrakerFilamentSource::Lanes:
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Moonraker filament system with "
+                                << (max_lane_index + 1) << " lanes";
+        build_ams_payload_grouped("AFC", trays, apply_inline, resolve_tray_ids);
+        return true;
+    case MoonrakerFilamentSource::HappyHare:
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Happy Hare MMU with "
+                                << trays.size() << " gates";
+        build_ams_payload_grouped("Happy Hare", trays, apply_inline, resolve_tray_ids);
+        return true;
+    case MoonrakerFilamentSource::CrealityCfs:
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected Creality CFS with "
+                                << (max_lane_index + 1) << " slots";
+        build_ams_payload("CFS", (max_lane_index + 4) / 4, max_lane_index, trays, apply_inline, resolve_tray_ids);
+        return true;
+    case MoonrakerFilamentSource::EmptyLanes:
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Preserving empty lane_data topology with "
+                                << (max_lane_index + 1) << " lanes";
+        build_ams_payload_grouped("AFC", lane_trays, apply_inline, resolve_tray_ids);
+        return true;
+    case MoonrakerFilamentSource::None:
+        break;
+    }
 
-        if (fetch_print_task_config_data(connection, trays, max_lane_index)) {
-            BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected print_task_config with "
-                                    << trays.size() << " external spools";
-            build_external_payload(trays, apply_inline, resolve_tray_ids);
-            return true;
-        }
+    if (fetch_print_task_config_data(connection, trays, max_lane_index)) {
+        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: Detected print_task_config with "
+                                << trays.size() << " external spools";
+        build_external_payload(trays, apply_inline, resolve_tray_ids);
+        return true;
+    }
 
-        BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
-        // Still build an empty AMS payload so the push counters, is_support_send_to_sdcard
-        // and module_vers are set for a printer with no filament system; otherwise a printer
-        // without a status stream times out in the send dialogs.
-        build_ams_payload(0, 0, {}, apply_inline, resolve_tray_ids);
-        return false;
-    };
+    BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent::fetch_filament_info: No MMU system detected";
+    // A box that was there before is gone, unless there is no knowing because the printer did not answer
+    if (m_answered.load()) {
+        build_ams_payload({}, 0, 0, {}, apply_inline);
+    }
+    return false;
+}
 
-    return dispatch_filament_fetch(sync_mode, std::move(work));
+bool MoonrakerPrinterAgent::supports_feature(const std::string& dev_id, const std::string& feature) const
+{
+    if (feature != "printer_identity") {
+        return IPrinterAgent::supports_feature(dev_id, feature);
+    }
+    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    return !dev_id.empty() && dev_id == m_identified_device;
 }
 
 CameraStreamMode MoonrakerPrinterAgent::get_camera_stream_mode() const
@@ -1968,9 +1657,11 @@ bool MoonrakerPrinterAgent::fetch_creality_cfs_data(const ConnectionSettings& co
         http.header("X-Api-Key", connection.api_key);
     http.timeout_connect(5).timeout_max(10)
         .on_complete([&](std::string body, unsigned status) {
+            note_answer(status != 0);
             if (status == 200)
                 response_body = std::move(body);
         })
+        .on_error([&](std::string, std::string, unsigned status) { note_answer(status != 0); })
         .perform_sync();
 
     std::vector<CrealityCfsSlot> slots;
@@ -2162,6 +1853,7 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(const ConnectionSettin
     http.timeout_connect(5)
         .timeout_max(10)
         .on_complete([&](std::string body, unsigned status) {
+            note_answer(status != 0);
             if (status == 200) {
                 response_body = body;
                 success = true;
@@ -2170,6 +1862,7 @@ bool MoonrakerPrinterAgent::fetch_moonraker_filament_data(const ConnectionSettin
             }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
+            note_answer(status != 0);
             http_error = err;
             if (status > 0) {
                 http_error += " (HTTP " + std::to_string(status) + ")";
@@ -2303,6 +1996,7 @@ bool MoonrakerPrinterAgent::fetch_hh_filament_info(const ConnectionSettings& con
     http.timeout_connect(5)
         .timeout_max(10)
         .on_complete([&](std::string body, unsigned status) {
+            note_answer(status != 0);
             if (status == 200) {
                 response_body = body;
                 success = true;
@@ -2311,6 +2005,7 @@ bool MoonrakerPrinterAgent::fetch_hh_filament_info(const ConnectionSettings& con
             }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
+            note_answer(status != 0);
             http_error = err;
             if (status > 0) {
                 http_error += " (HTTP " + std::to_string(status) + ")";
@@ -2421,9 +2116,11 @@ bool MoonrakerPrinterAgent::http_get_json(const ConnectionSettings& connection, 
     http.timeout_connect(5)
         .timeout_max(10)
         .on_complete([&](std::string response, unsigned status) {
+            note_answer(status != 0);
             body        = std::move(response);
             status_code = status;
         })
+        .on_error([&](std::string, std::string, unsigned status) { note_answer(status != 0); })
         .perform_sync();
     if (status_code != 200) {
         return false;
@@ -2931,6 +2628,7 @@ bool MoonrakerPrinterAgent::get_json(const ConnectionSettings&    connection,
         .timeout_max(10)
         .on_progress(cancel_when(cancelled))
         .on_complete([&](std::string body, unsigned status) {
+            note_answer(status != 0);
             if (status == 200) {
                 response_body = body;
                 success       = true;
@@ -2939,6 +2637,7 @@ bool MoonrakerPrinterAgent::get_json(const ConnectionSettings&    connection,
             }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
+            note_answer(status != 0);
             http_error = err;
             if (status > 0) {
                 http_error += " (HTTP " + std::to_string(status) + ")";
@@ -4085,7 +3784,7 @@ void MoonrakerPrinterAgent::send_heartbeat_if_due(const std::string& dev_id, std
     dispatch_status(dev_id);
 }
 
-void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id)
+void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id, uint64_t generation)
 {
     // Before the report, which may be delivered right here and then connect to another printer
     ws_last_emit_ms.store(steady_now_ms());
@@ -4098,7 +3797,7 @@ void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id)
         return;
     }
 
-    auto report = [router = std::move(router), gate = m_report_gate, generation = m_report_gate->generation.load()]() {
+    auto report = [router = std::move(router), gate = m_report_gate, generation]() {
         std::vector<std::string> messages;
         {
             std::lock_guard<std::mutex> lock(gate->mutex);
@@ -4187,31 +3886,6 @@ std::string MoonrakerPrinterAgent::print_stats_text(const char* key) const
 {
     const auto stats = m_printer.objects.find("print_stats");
     return stats != m_printer.objects.end() && stats->is_object() ? safe_json_string(*stats, key) : std::string();
-}
-
-// Snapshot Moonraker toolhead status objects ("extruder", "extruder1", ...) keyed by extruder id.
-// An id is the suffix of the object name, so a non-contiguous set keeps its real ids.
-std::map<int, nlohmann::json> MoonrakerPrinterAgent::collect_extruder_status() const
-{
-    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-    std::map<int, nlohmann::json> extruder_status;
-    for (const auto& item : m_printer.objects.items()) {
-        int extruder_id = -1;
-        if (item.key() == "extruder") {
-            extruder_id = 0;
-        } else if (item.key().rfind("extruder", 0) == 0 && item.key().size() > 8 &&
-                   std::all_of(item.key().begin() + 8, item.key().end(), [](unsigned char c) { return std::isdigit(c) != 0; })) {
-            try {
-                extruder_id = std::stoi(item.key().substr(8));
-            } catch (...) {
-                extruder_id = -1;
-            }
-        }
-        if (extruder_id >= 0 && item.value().is_object()) {
-            extruder_status.emplace(extruder_id, item.value());
-        }
-    }
-    return extruder_status;
 }
 
 // why: resolving a thumbnail is a blocking HTTP round-trip, so it must stay OUT of build_report() -
@@ -4526,8 +4200,6 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
 
     int         result = BAMBU_NETWORK_ERR_CONNECTION_TO_PRINTER_FAILED;
     std::string error_msg;
-    std::string advertised_model;
-    bool        identity_fetched = false;
 
     // Early exit if a newer connection was started before we begin
     if (is_stale()) {
@@ -4577,8 +4249,6 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
             device_info.klippy_state     = fetched_info.klippy_state;
             device_info.advertised_model = fetched_info.advertised_model;
             device_info.identity_fetched = fetched_info.identity_fetched;
-            advertised_model             = device_info.advertised_model;
-            identity_fetched             = device_info.identity_fetched;
         }
         {
             // Under payload_mutex, the lock connect_printer replaces the state under, so a superseded connection never
@@ -4589,6 +4259,9 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
             }
             m_printer.model   = fetched_info.advertised_model;
             m_printer.version = fetched_info.version;
+            if (fetched_info.identity_fetched) {
+                m_identified_device = dev_id;
+            }
             nlohmann::json server;
             server["webhooks"]["state"] = fetched_info.klippy_state;
             update_status_cache(server);
@@ -4637,24 +4310,28 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
         // Under connect_mutex, so a superseded connection never reports itself connected
         std::lock_guard<std::recursive_mutex> lock(connect_mutex);
         if (!is_stale()) {
-            // Announce the printer's own model on the GUI thread before any connected callback opens
-            // a dialog that reads it. The gate makes a newer connection or a destroyed agent win.
-            if (identity_fetched) {
-                QueueOnMainFn queue_fn;
-                {
-                    std::lock_guard<std::recursive_mutex> state_lock(state_mutex);
-                    queue_fn = queue_on_main_fn;
-                }
-                if (queue_fn) {
-                    queue_fn([dev_id, advertised_model, gate = m_report_gate, generation = m_report_gate->generation.load()]() {
-                        {
-                            std::lock_guard<std::mutex> gate_lock(gate->mutex);
-                            if (!gate->lets_in(generation))
-                                return;
-                        }
-                        apply_printer_identity(dev_id, advertised_model);
-                    });
-                }
+            // Hand over the printer's own model and tools on the GUI thread before any connected callback opens
+            // a dialog that reads them. The gate makes a newer connection or a destroyed agent win.
+            QueueOnMainFn queue_fn;
+            {
+                std::lock_guard<std::recursive_mutex> state_lock(state_mutex);
+                queue_fn = queue_on_main_fn;
+            }
+            if (queue_fn) {
+                queue_fn([dev_id, gate = m_report_gate, generation = m_report_gate->generation.load()]() {
+                    MachineObject* device = nullptr;
+                    std::string    manifest;
+                    {
+                        std::lock_guard<std::mutex> gate_lock(gate->mutex);
+                        if (!gate->lets_in(generation))
+                            return;
+                        device = gate->agent->find_device(dev_id);
+                        std::lock_guard<std::recursive_mutex> lock(gate->agent->payload_mutex);
+                        manifest = MoonrakerOpcp::manifest(MoonrakerOpcp::capabilities(gate->agent->m_printer)).dump();
+                    }
+                    if (device != nullptr)
+                        hand_over(*device, {manifest});
+                });
             }
             dispatch_local_connect(ConnectStatusOk, dev_id, "0");
             dispatch_printer_connected(dev_id);

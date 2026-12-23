@@ -9,6 +9,7 @@
 #include "slic3r/GUI/GUI_App.hpp"
 
 #include "nlohmann/json.hpp"
+#include <wx/app.h>
 #include <atomic>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/string/predicate.hpp>
@@ -98,23 +99,16 @@ AgentInfo QidiPrinterAgent::get_agent_info_static()
 
 bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
-    // Snapshot what the fetch needs; a reconnect can rewrite device_info meanwhile.
-    ConnectionSettings connection = get_connection_settings();
-    std::string        model_id;
-    std::string        model_name;
-    {
-        std::lock_guard<std::recursive_mutex> lock(connect_mutex);
-        model_id   = device_info.model_id;
-        model_name = device_info.model_name;
-    }
-
     // One implementation for both modes; only where it runs differs. pull is the documented
     // blocking contract (the GUI thread reads DevFilaSystem right after the call), so it runs
-    // on the caller with the payload applied inline. subscription runs on a background thread
-    // so the status loop is not stalled, and the payload is marshalled back to the main thread.
-    auto work = [this, connection = std::move(connection), model_id, model_name](bool apply_inline) -> bool {
+    // on the caller with the slots stored inline. subscription runs on a background thread
+    // so the status loop is not stalled, and the slots are marshalled back to the main thread.
+    auto work = [this](bool apply_inline) -> bool {
         try {
-            std::string error;
+            // Snapshot what the fetch needs; a reconnect can rewrite device_info meanwhile.
+            const ConnectionSettings  connection = get_connection_settings();
+            const MoonrakerDeviceInfo device     = snapshot_device_info();
+            std::string               error;
 
             // 1. Fetch device info and infer series_id
             std::string series_id;
@@ -126,7 +120,7 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
             }
             if (series_id.empty()) {
                 // Fall back to the configured Orca model if Moonraker doesn't expose a usable identifier.
-                series_id = infer_series_id(model_id, model_name);
+                series_id = infer_series_id(device.model_id, device.model_name);
             }
 
             // 2. Fetch filament dictionary
@@ -146,11 +140,12 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
                 return false;
             }
 
-            // 4. Build the AMS payload, resolving preset-dependent ids on the main thread.
+            // 4. Store the slots, resolving preset-dependent ids on the main thread.
             auto resolve_ids = [slot_filaments = std::move(slot_filaments),
                                 external_spool_filament = std::move(external_spool_filament)](std::vector<AmsTrayData>& resolved_trays,
                                                                                             AmsTrayData* ext_spool) {
-                auto* bundle = GUI::wxGetApp().preset_bundle;
+                auto* app    = dynamic_cast<GUI::GUI_App*>(wxTheApp);
+                auto* bundle = app != nullptr ? app->preset_bundle : nullptr;
                 if (!bundle) {
                     return; // keep the Qidi-specific ids computed from device data
                 }
@@ -182,7 +177,7 @@ bool QidiPrinterAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode 
                     resolve(external_spool_filament ? &*external_spool_filament : nullptr, *ext_spool);
                 }
             };
-            build_ams_payload(box_count, box_count * 4 - 1, trays, apply_inline, resolve_ids,
+            build_ams_payload("QIDI Box", box_count, box_count * 4 - 1, trays, apply_inline, resolve_ids,
                               external_spool ? &*external_spool : nullptr);
             return true;
         } catch (const std::exception& e) {
@@ -303,6 +298,7 @@ bool QidiPrinterAgent::fetch_slot_info(const ConnectionSettings& connection,
     http.timeout_connect(5)
         .timeout_max(10)
         .on_complete([&](std::string body, unsigned status) {
+            note_answer(status != 0);
             if (status == 200) {
                 response_body = body;
                 success       = true;
@@ -311,6 +307,7 @@ bool QidiPrinterAgent::fetch_slot_info(const ConnectionSettings& connection,
             }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
+            note_answer(status != 0);
             http_error = err;
             if (status > 0) {
                 http_error += " (HTTP " + std::to_string(status) + ")";
@@ -424,8 +421,8 @@ bool QidiPrinterAgent::fetch_slot_info(const ConnectionSettings& connection,
     }
 
     // Newer firmware reports the external spool in multi_color_controller's "extra" object; older firmware has
-    // none, and its external spool is left as it was. The preset id is resolved on the main thread by the
-    // payload commit's resolve hook, like the Box slots.
+    // none, and its external spool is reported as unknown. The preset id is resolved on the main thread by
+    // the resolve hook, like the Box slots.
     if (status.contains(nlohmann::json::json_pointer("/multi_color_controller/extra"))) {
         AmsTrayData   spool;
         ExternalSpool info;
@@ -529,6 +526,7 @@ bool QidiPrinterAgent::fetch_filament_dict(const ConnectionSettings& connection,
     http.timeout_connect(5)
         .timeout_max(10)
         .on_complete([&](std::string body, unsigned status) {
+            note_answer(status != 0);
             if (status == 200) {
                 response_body = body;
                 success       = true;
@@ -537,6 +535,7 @@ bool QidiPrinterAgent::fetch_filament_dict(const ConnectionSettings& connection,
             }
         })
         .on_error([&](std::string body, std::string err, unsigned status) {
+            note_answer(status != 0);
             http_error = err;
             if (status > 0) {
                 http_error += " (HTTP " + std::to_string(status) + ")";

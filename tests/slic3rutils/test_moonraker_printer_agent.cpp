@@ -7,6 +7,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -60,11 +61,20 @@
 #include "libslic3r/PresetBundle.hpp"
 #include "libslic3r/Utils.hpp"
 #include "libslic3r/miniz_extension.hpp"
+#include "slic3r/GUI/DeviceCore/DevConfigUtil.h"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
+#include "slic3r/GUI/DeviceCore/DevExtruderSystem.h"
+#include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
+#include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/GUI/DeviceCore/DevStorage.h"
+#include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerOpcp.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
+#include "slic3r/Utils/NetworkAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
+#include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
 #include "test_utils.hpp"
 
@@ -409,10 +419,21 @@ public:
     }
 
     // While Klipper is away, Moonraker refuses every request that is for Klipper.
-    void set_klipper_away(bool away)
+    void set_klipper_away(bool away) { refuse_klipper_requests(away ? 503 : 0); }
+
+    // Refuses every request that is for Klipper with this status, or with 0 answers them again.
+    void refuse_klipper_requests(unsigned status)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_klipper_away = away;
+        m_klipper_refusal = status;
+    }
+
+    // Answers only HTTP requests for this target, and hangs up on every other.
+    void answer_only(const std::string& target, unsigned status)
+    {
+        answer(target, status, nlohmann::json::object());
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_only_target = target;
     }
 
     // The "result" or "error" with which the subscription is answered from now on.
@@ -590,8 +611,11 @@ private:
         {
             std::lock_guard<std::mutex> lock(m_mutex);
             const std::string           target(request.target());
-            if (m_klipper_away && target.rfind("/printer/", 0) == 0) {
-                scripted = Answer{503, nlohmann::json{{"error", KLIPPER_AWAY}}.dump()};
+            if (m_only_target && target != *m_only_target) {
+                return;
+            }
+            if (m_klipper_refusal != 0 && target.rfind("/printer/", 0) == 0) {
+                scripted = Answer{m_klipper_refusal, nlohmann::json{{"error", KLIPPER_AWAY}}.dump()};
             } else if (std::deque<Answer>& next = m_next_answers[target]; !next.empty()) {
                 scripted = std::move(next.front());
                 next.pop_front();
@@ -686,7 +710,7 @@ private:
             return std::nullopt;
         nlohmann::json reply = {{"jsonrpc", "2.0"}, {"id", request.at("id")}};
         std::lock_guard<std::mutex> lock(m_mutex);
-        reply.update(m_klipper_away ? nlohmann::json{{"error", KLIPPER_AWAY}} : m_subscription_reply);
+        reply.update(m_klipper_refusal != 0 ? nlohmann::json{{"error", KLIPPER_AWAY}} : m_subscription_reply);
         return reply.dump();
     }
 
@@ -830,8 +854,9 @@ private:
         {{OBJECT_LIST, Answer{200, R"({"result": {"objects": ["print_stats", "webhooks"]}})"}},
          {CONFIG_QUERY, Answer{200, R"({"result": {"status": {"configfile": {"settings": {"printer": {}}}}}})"}}};
     std::map<std::string, std::deque<Answer>> m_next_answers;      // By target, for one request each
-    bool m_stalled      = false;
-    bool m_klipper_away = false;
+    bool m_stalled             = false;
+    unsigned m_klipper_refusal = 0;
+    std::optional<std::string> m_only_target;
     nlohmann::json m_subscription_reply = {{"result", {{"status", {{"print_stats", {{"state", "standby"}}}}}}}};
     std::deque<std::string> m_notices;
     std::vector<Request> m_requests;
@@ -953,6 +978,17 @@ public:
         }
         for (const auto& fn : pending)
             fn();
+    }
+
+    // Runs what is queued, as it comes, until the test has seen what it waits for.
+    bool run_until(const std::function<bool()>& done)
+    {
+        while (!done()) {
+            if (!wait_for_pending(1))
+                return false;
+            run_pending();
+        }
+        return true;
     }
 
 private:
@@ -2038,6 +2074,542 @@ TEST_CASE("Destroying the agent does not wait out a connection retry's delay", "
     REQUIRE(agent->fetches == 1);
 
     CHECK(destroys_within(agent, 1s));
+}
+
+namespace {
+
+const char* const LANE_DATA   = "/server/database/item?namespace=lane_data";
+const char* const HAPPY_HARE  = "/printer/objects/query?mmu";
+const char* const CFS_BOX     = "/printer/objects/query?box";
+const char* const TOOL_SPOOLS = "/printer/objects/query?print_task_config&filament_detect";
+const char* const QIDI_LIST   = "/server/files/config/officiall_filas_list.cfg";
+
+std::string qidi_slots_query()
+{
+    std::string target = "/printer/objects/query?save_variables=variables&multi_color_controller=box,extra";
+    for (int slot = 0; slot < 16; ++slot)
+        target += "&box_stepper%20slot" + std::to_string(slot) + "=runout_button";
+    return target;
+}
+
+// What Moonraker answers to a query for printer objects.
+nlohmann::json objects_answer(nlohmann::json objects) { return {{"result", {{"status", std::move(objects)}}}}; }
+
+// Two loaded lanes, as AFC and others leave them in Moonraker's database.
+void answer_lanes(FakePrinter& printer)
+{
+    const nlohmann::json lanes = {{"lane1", {{"lane", "0"}, {"material", "PLA"}, {"color", "#FF0000"}}},
+                                  {"lane2", {{"lane", "1"}, {"material", "PETG"}, {"color", "#00FF00"}}}};
+    printer.answer(LANE_DATA, 200, {{"result", {{"namespace", "lane_data"}, {"value", lanes}}}});
+}
+
+// An agent that a test points at a printer and at the devices the app would have.
+template<class Agent> class DeviceAgent : public Agent
+{
+public:
+    DeviceAgent() : Agent("") {}
+    ~DeviceAgent() override { this->shutdown(); }
+
+    using MoonrakerPrinterAgent::dispatch_status;
+
+    std::function<MachineObject*(const std::string&)> devices;
+
+    // As when a connection begins, before the printer was asked anything.
+    void set_printer(const std::string& base_url, const std::string& address = {})
+    {
+        this->device_info.dev_id   = "printer";
+        this->device_info.dev_ip   = address;
+        this->device_info.base_url = base_url;
+    }
+
+    // Waits until no filament read is under way, so that what the last one found is queued.
+    bool reads_filament() const { return this->filament_fetch_in_flight.load() != 0; }
+
+    bool wait_for_filament_read()
+    {
+        const auto give_up = std::chrono::steady_clock::now() + 10s;
+        while (reads_filament() && std::chrono::steady_clock::now() < give_up)
+            std::this_thread::sleep_for(1ms);
+        return !reads_filament();
+    }
+
+protected:
+    bool init_device_info(const PrinterConnectionParams& params) override
+    {
+        set_printer("http://" + params.host + ":" + params.port, params.host);
+        this->device_info.dev_id = params.dev_id;
+        return true;
+    }
+
+    MachineObject* find_device(const std::string& dev_id) const override { return devices ? devices(dev_id) : nullptr; }
+};
+
+// Reads the filament in the background, as with "Use printer agents" on.
+class SubscribedAgent : public DeviceAgent<MoonrakerPrinterAgent>
+{
+public:
+    ~SubscribedAgent() override { shutdown(); }
+    FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::subscription; }
+};
+
+// A printer, its agent, and the app's side of them: a device in a device manager, the main thread's queue, and the
+// messages the agent has delivered, which the app applies when it gets to them.
+template<class Agent = DeviceAgent<MoonrakerPrinterAgent>> struct DeviceFixture
+{
+    DeviceFixture()
+    {
+        agent->devices = [this](const std::string& dev_id) { return manager.get_my_machine(dev_id); };
+        agent->set_on_local_message_fn([this](std::string dev_id, std::string payload) { inbox.emplace_back(dev_id, payload); });
+        queue.attach(*agent);
+        device = add_device("printer");
+    }
+
+    // Runs before the members are destroyed, so the agent never joins a stream the printer still holds open.
+    ~DeviceFixture() { printer.release(); }
+
+    MachineObject* add_device(const std::string& dev_id)
+    {
+        BBLocalMachine machine;
+        machine.dev_id       = dev_id;
+        machine.dev_name     = dev_id;
+        machine.dev_ip       = "192.0.2.60";
+        MachineObject* added = manager.insert_local_device(machine, "lan", "free", "", "access-code");
+        REQUIRE(added != nullptr);
+        REQUIRE(manager.get_my_machine(dev_id) == added);
+        return added;
+    }
+
+    // Connects, and runs the main thread until the app hears of it. The agent has read the printer's config by then.
+    void connect_to(const FakePrinter& to, const std::string& dev_id = "printer")
+    {
+        bool connected = false;
+        agent->set_on_local_connect_fn([&connected](int, std::string, std::string) { connected = true; });
+        PrinterConnectionParams params = connection_to(to);
+        params.dev_id                  = dev_id;
+        agent->connect_printer(params);
+        REQUIRE(queue.run_until([&connected] { return connected; }));
+        agent->set_on_local_connect_fn(nullptr);
+    }
+
+    bool pull() { return agent->fetch_filament_info("printer", FilamentSyncMode::pull); }
+
+    // Applies the messages delivered so far.
+    void read_inbox()
+    {
+        for (const auto& [dev_id, payload] : std::exchange(inbox, {}))
+            if (MachineObject* addressed = manager.get_my_machine(dev_id))
+                CHECK(addressed->parse_json("lan", payload) == 0);
+    }
+
+    FakePrinter printer{Behavior::AnswersPings};
+    HeldQueue queue;
+    std::vector<std::pair<std::string, std::string>> inbox; // The device's id and the message
+    AppConfig config;
+    std::shared_ptr<Agent> agent = std::make_shared<Agent>();
+    NetworkAgent network{nullptr, agent};
+    DeviceManager manager{&network, false, &config};
+    MachineObject* device = nullptr;
+};
+
+// A printer with two tools that also answers a query of its status, for the second tool is reported once it was read.
+void describe_two_tools(FakePrinter& printer)
+{
+    describe_printer(printer, 2);
+    printer.answer("/printer/objects/query?extruder&extruder1&print_stats&toolhead&virtual_sdcard&webhooks", 200,
+                   objects_answer({{"print_stats", {{"state", "standby"}}},
+                                   {"toolhead", {{"extruder", "extruder"}}},
+                                   {"webhooks", {{"state", "ready"}, {"state_message", "Printer is ready"}}},
+                                   {"extruder", {{"temperature", 25.0}, {"target", 0.0}}},
+                                   {"extruder1", {{"temperature", 26.0}, {"target", 0.0}}}}));
+}
+
+// The device's boxes: the name shown, the tools fed, and the material of each slot, empty for an empty one.
+nlohmann::json boxes_of(const MachineObject& device)
+{
+    nlohmann::json boxes = nlohmann::json::array();
+    for (const auto& [id, box] : device.GetFilaSystem()->GetAmsList()) {
+        nlohmann::json slots = nlohmann::json::array();
+        for (const auto& [slot, tray] : box->GetTrays())
+            slots.push_back(tray->m_fila_type);
+        boxes.push_back({box->GetDisplayName().ToStdString(), box->GetBindedExtruderSet(), slots});
+    }
+    return boxes;
+}
+
+// The material on each of the device's spool holders.
+std::vector<std::string> holders_of(const MachineObject& device)
+{
+    std::vector<std::string> spools;
+    for (const DevAmsTray& tray : device.vt_slot)
+        spools.push_back(tray.m_fila_type);
+    return spools;
+}
+
+std::string version_of(const MachineObject& device)
+{
+    const auto ota = device.module_vers.find("ota");
+    return ota != device.module_vers.end() ? ota->second.sw_ver : std::string();
+}
+
+// The address of a port nothing listens on.
+std::string closed_address()
+{
+    net::io_context ioc;
+    tcp::acceptor   acceptor{ioc, {net::ip::make_address("127.0.0.1"), 0}};
+    return "http://127.0.0.1:" + std::to_string(acceptor.local_endpoint().port());
+}
+
+const nlohmann::json LANE_BOX = {{"AFC", {0}, {"PLA", "PETG"}}};
+
+// Only the request for `target` is answered, and that with a refusal.
+template<class Agent> void check_ready_after_one_answer(const std::string& target)
+{
+    CAPTURE(target);
+    DeviceFixture<DeviceAgent<Agent>> f;
+    f.printer.answer_only(target, 501);
+    f.agent->set_printer(f.printer.base_url());
+    CHECK_FALSE(f.pull());
+    CHECK(f.device->is_info_ready(true));
+}
+
+} // namespace
+
+TEST_CASE("A pull has the slots in the device model when it returns", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<> f;
+    describe_printer(f.printer, 1);
+    answer_lanes(f.printer);
+    f.connect_to(f.printer);
+    // The stream reads whether there is room for a file before its first report.
+    REQUIRE(f.queue.run_until([&f] {
+        return std::any_of(f.inbox.begin(), f.inbox.end(),
+                           [](const auto& message) { return status_with("/sdcard", true)(nlohmann::json::parse(message.second)); });
+    }));
+    REQUIRE_FALSE(f.device->is_info_ready(true));
+
+    CHECK(f.pull());
+    CHECK(boxes_of(*f.device) == LANE_BOX);
+    CHECK(f.device->is_info_ready(true));
+    CHECK(f.device->is_online());
+    CHECK(f.device->is_support_send_to_sdcard);
+    CHECK(f.device->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL);
+    CHECK(version_of(*f.device) == "v0.9.0");
+}
+
+TEST_CASE("A pull makes a printer ready that answers without a Moonraker status", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<> f;
+    f.printer.refuse_klipper_requests(501);
+    f.agent->set_printer(f.printer.base_url());
+    const float temperature = f.device->GetExtderSystem()->GetNozzleTempCurrent(0);
+
+    CHECK_FALSE(f.pull());
+    CHECK(f.device->is_info_ready(true));
+    CHECK(version_of(*f.device) == "1.0.0");
+    CHECK(f.device->is_support_send_to_sdcard);
+    CHECK(f.device->GetExtderSystem()->GetNozzleTempCurrent(0) == temperature);
+    CHECK(boxes_of(*f.device).empty());
+}
+
+TEST_CASE("Any answer during a pull shows that the printer is there", "[MoonrakerPrinterAgent][Pull]")
+{
+    for (const char* target : {LANE_DATA, HAPPY_HARE, CFS_BOX, TOOL_SPOOLS})
+        check_ready_after_one_answer<MoonrakerPrinterAgent>(target);
+    for (const std::string& target : {std::string("/server/info"), std::string(QIDI_LIST), qidi_slots_query()})
+        check_ready_after_one_answer<QidiPrinterAgent>(target);
+}
+
+TEST_CASE("A pull from a printer that does not answer changes nothing", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<> f;
+    f.device->set_online_state(false);
+    f.agent->set_printer(closed_address());
+    CHECK_FALSE(f.pull());
+    CHECK_FALSE(f.device->is_info_ready(false));
+    CHECK(f.device->module_vers.empty());
+    CHECK(f.device->m_push_count == 0);
+    CHECK_FALSE(f.device->is_online());
+    f.queue.run_pending();
+    CHECK(f.inbox.empty());
+
+    SECTION("nor does it empty the boxes of one that was there")
+    {
+        answer_lanes(f.printer);
+        f.agent->set_printer(f.printer.base_url());
+        REQUIRE(f.pull());
+        f.agent->set_printer(closed_address());
+        CHECK_FALSE(f.pull());
+        CHECK(boxes_of(*f.device) == LANE_BOX);
+        f.queue.run_pending();
+        f.read_inbox();
+        CHECK(boxes_of(*f.device) == LANE_BOX);
+    }
+}
+
+TEST_CASE("A stock Creality printer is ready through its own ports", "[MoonrakerPrinterAgent][CrealityPrintAgent][Pull]")
+{
+    DeviceFixture<DeviceAgent<CrealityPrintAgent>> f;
+    f.printer.answer("/info", 200, {{"model", "A printer without a CFS"}});
+    f.agent->set_printer(closed_address(), f.printer.host() + ":" + f.printer.port());
+    CHECK_FALSE(f.pull());
+    CHECK(f.device->is_info_ready(true));
+    CHECK(version_of(*f.device) == "1.0.0");
+    CHECK(f.device->is_support_send_to_sdcard);
+    CHECK(f.device->GetStorage()->get_sdcard_state() == DevStorage::HAS_SDCARD_NORMAL);
+
+    SECTION("and not when it answers there no more")
+    {
+        DeviceFixture<DeviceAgent<CrealityPrintAgent>> gone;
+        gone.agent->set_printer(closed_address(), closed_address().substr(7));
+        CHECK_FALSE(gone.pull());
+        CHECK_FALSE(gone.device->is_info_ready(false));
+    }
+}
+
+TEST_CASE("Each filament system arrives as its own box", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<> f;
+    describe_two_tools(f.printer);
+
+    SECTION("AFC's lanes, on the tool its objects name")
+    {
+        answer_lanes(f.printer);
+        f.printer.answer("/printer/objects/query?AFC", 200, objects_answer({{"AFC", {{"lanes", {"lane1", "lane2"}}}}}));
+        f.printer.answer("/printer/objects/query?AFC_lane%20lane1&AFC_lane%20lane2", 200,
+                         objects_answer({{"AFC_lane lane1", {{"extruder", "extruder1"}}}, {"AFC_lane lane2", {{"extruder", "extruder1"}}}}));
+        f.connect_to(f.printer);
+        CHECK(f.pull());
+        CHECK(boxes_of(*f.device) == nlohmann::json{{"AFC", {1}, {"PLA", "PETG"}}});
+        CHECK(holders_of(*f.device) == std::vector<std::string>{"", ""});
+    }
+    SECTION("Happy Hare's gates, on the tool its config names")
+    {
+        f.printer.answer(HAPPY_HARE, 200,
+                         objects_answer({{"mmu", {{"num_gates", 3}, {"gate_status", {1, 0, 2}}, {"gate_material", {"PLA", "", "ABS"}},
+                                                  {"gate_color", {"ff0000", "", "00ff00"}}, {"gate_temperature", {210, 0, 250}}}}}));
+        f.printer.answer("/printer/objects/query?mmu_machine", 200,
+                         objects_answer({{"mmu_machine", {{"unit_0", {{"name", "box"}, {"first_gate", 0}, {"num_gates", 3}}}}}}));
+        answer_configfile(f.printer, {{"settings", tool_settings(2)}, {"config", {{"mmu_unit box", {{"extruder_name", "extruder1"}}}}}});
+        f.connect_to(f.printer);
+        CHECK(f.pull());
+        CHECK(boxes_of(*f.device) == nlohmann::json{{"Happy Hare", {1}, {"PLA", "", "ABS"}}});
+    }
+    SECTION("the slots of a CFS")
+    {
+        const nlohmann::json tray = {{"state", "connect"}, {"material_type", {"000001", "-1", "000003", "-1"}},
+                                     {"color_value", {"0ff0000", "-1", "000ff00", "-1"}}};
+        f.printer.answer(CFS_BOX, 200, objects_answer({{"box", {{"T1", tray}}}}));
+        f.connect_to(f.printer);
+        CHECK(f.pull());
+        CHECK(boxes_of(*f.device) == nlohmann::json{{"CFS", {0}, {"PLA", "", "PETG"}}});
+
+        // Several boxes are told apart by their names.
+        f.printer.answer(CFS_BOX, 200, objects_answer({{"box", {{"T1", tray}, {"T2", tray}}}}));
+        CHECK(f.pull());
+        CHECK(boxes_of(*f.device) == nlohmann::json{{"CFS 1", {0}, {"PLA", "", "PETG", ""}}, {"CFS 2", {0}, {"PLA", "", "PETG"}}});
+    }
+    SECTION("a spool on each tool, which is no box")
+    {
+        f.printer.answer(TOOL_SPOOLS, 200,
+                         objects_answer({{"print_task_config", {{"filament_exist", {false, true}}, {"filament_type", {"PLA", "PETG"}},
+                                                                {"filament_color_rgba", {"FF0000FF", "00FF00FF"}}}}}));
+        f.connect_to(f.printer);
+        CHECK(f.pull());
+        CHECK(boxes_of(*f.device).empty());
+        CHECK(holders_of(*f.device) == std::vector<std::string>{"", "PETG"});
+    }
+}
+
+TEST_CASE("A Qidi Box and the spool beside it arrive together", "[MoonrakerPrinterAgent][QidiPrinterAgent][Pull]")
+{
+    DeviceFixture<DeviceAgent<QidiPrinterAgent>> f;
+    nlohmann::json objects = {{"save_variables", {{"variables", {{"box_count", 1}}}}},
+                              {"multi_color_controller", {{"extra", {{"filament_info", {{"filament_type", "ABS"}}}}}}}};
+    for (int slot = 0; slot < 4; ++slot)
+        objects["box_stepper slot" + std::to_string(slot)] = {{"runout_button", slot == 2 ? 1 : 0}};
+    f.printer.answer(qidi_slots_query(), 200, objects_answer(objects));
+    f.agent->set_printer(f.printer.base_url());
+
+    CHECK(f.pull());
+    CHECK(boxes_of(*f.device) == nlohmann::json{{"Qidi Box 1", {0}, {"PLA", "PLA", "", "PLA"}}});
+    CHECK(holders_of(*f.device) == std::vector<std::string>{"ABS"});
+
+    // Its slots cannot be read now, which is not to say that the Box is gone.
+    f.printer.answer(qidi_slots_query(), 503, nlohmann::json::object());
+    CHECK_FALSE(f.pull());
+    CHECK(boxes_of(*f.device).size() == 1);
+}
+
+TEST_CASE("In subscription mode the filament read ends in a report", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<SubscribedAgent> f;
+    f.printer.answer(CFS_BOX, 200, objects_answer({{"box", {{"T1", {{"state", "connect"}, {"material_type", {"000001"}}}}}}}));
+    f.agent->set_printer(f.printer.base_url());
+
+    // It returns although the printer keeps the read waiting.
+    f.printer.stall(HAPPY_HARE);
+    REQUIRE(f.agent->fetch_filament_info("printer", FilamentSyncMode::subscription));
+    REQUIRE(f.printer.wait_for_stalled_request());
+    f.printer.release();
+    REQUIRE(f.agent->wait_for_filament_read());
+    CHECK(f.inbox.empty());
+    CHECK(boxes_of(*f.device).empty());
+
+    f.queue.run_pending();
+    REQUIRE_FALSE(f.inbox.empty());
+    const nlohmann::json report = nlohmann::json::parse(f.inbox.back().second);
+    REQUIRE(is_status(report));
+    CHECK(report.at("/print/ams/ams/0/tray/0/tray_type"_json_pointer) == "PLA");
+    f.read_inbox();
+    CHECK(boxes_of(*f.device) == nlohmann::json{{"CFS", {0}, {"PLA"}}});
+}
+
+TEST_CASE("An older report in the queue does not win over a pull", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<> f;
+    f.agent->set_printer(f.printer.base_url());
+    f.agent->dispatch_status("printer");
+    f.queue.run_pending();
+    REQUIRE(f.inbox.size() == 2); // Delivered, and the app has yet to apply them
+
+    answer_lanes(f.printer);
+    REQUIRE(f.pull());
+    REQUIRE(boxes_of(*f.device) == LANE_BOX);
+    f.read_inbox();
+    f.queue.run_pending();
+    f.read_inbox();
+    CHECK(boxes_of(*f.device) == LANE_BOX);
+}
+
+TEST_CASE("A box that is gone disappears", "[MoonrakerPrinterAgent][Pull]")
+{
+    DeviceFixture<> f;
+    describe_two_tools(f.printer);
+    answer_lanes(f.printer);
+    f.connect_to(f.printer);
+    REQUIRE(f.pull());
+    REQUIRE(boxes_of(*f.device) == LANE_BOX);
+
+    f.printer.answer(LANE_DATA, 404, nlohmann::json::object());
+    CHECK_FALSE(f.pull());
+    CHECK(boxes_of(*f.device).empty());
+    CHECK(f.device->vt_slot.size() == 2);
+    f.queue.run_pending();
+    f.read_inbox();
+    CHECK(boxes_of(*f.device).empty());
+    CHECK(f.device->vt_slot.size() == 2);
+}
+
+TEST_CASE("Nothing of the previous printer reaches the next", "[MoonrakerPrinterAgent][Pull]")
+{
+    FakePrinter next(Behavior::AnswersPings); // Outlives the agent, which is connected to it at the end
+    DeviceFixture<SubscribedAgent> f;
+    const ScopeGuard release_next([&next] { next.release(); });
+    // Its own filament never arrives, or it would cover up what the first one left.
+    next.stall(LANE_DATA);
+    MachineObject* next_device = f.add_device("next");
+    describe_printer(f.printer, 1);
+    describe_printer(next, 1);
+    f.printer.set_server_model("Model of the first");
+    next.set_server_model("");
+    answer_lanes(f.printer);
+
+    bool connected = false;
+    const auto connect = [&f, &connected](const FakePrinter& to, const std::string& dev_id) {
+        connected                      = false;
+        PrinterConnectionParams params = connection_to(to);
+        params.dev_id                  = dev_id;
+        f.agent->connect_printer(params);
+    };
+    f.agent->set_on_local_connect_fn([&connected](int, std::string dev_id, std::string) { connected = connected || dev_id == "next"; });
+
+    SECTION("what it had queued")
+    {
+        connect(f.printer, "printer");
+        REQUIRE(f.printer.wait_for_requests(LANE_DATA, 1));
+        REQUIRE(f.agent->wait_for_filament_read());
+        connect(next, "next");
+    }
+    SECTION("what was still being read")
+    {
+        f.printer.stall(CFS_BOX);
+        f.printer.answer(LANE_DATA, 404, nlohmann::json::object());
+        f.printer.answer(TOOL_SPOOLS, 200, objects_answer({{"print_task_config", {{"filament_exist", {true}}, {"filament_type", {"PLA"}}}}}));
+        connect(f.printer, "printer");
+        REQUIRE(f.printer.wait_for_stalled_request());
+        connect(next, "next");
+        f.printer.release();
+    }
+
+    REQUIRE(f.queue.run_until([&connected] { return connected; }));
+    // One read runs at a time, so once the next printer is asked, the first one's has ended.
+    const auto first_read_ended = [&] { return !f.agent->reads_filament() || count_of(next.requests(), LANE_DATA) != 0; };
+    const auto give_up          = std::chrono::steady_clock::now() + 10s;
+    while (!first_read_ended() && std::chrono::steady_clock::now() < give_up)
+        std::this_thread::sleep_for(1ms);
+    REQUIRE(first_read_ended());
+    f.agent->dispatch_status("next"); // After all that the first one's read has queued
+    f.queue.run_pending();
+    REQUIRE_FALSE(f.inbox.empty());
+    REQUIRE(is_status(nlohmann::json::parse(f.inbox.back().second)));
+    for (const auto& [dev_id, payload] : f.inbox) {
+        CAPTURE(payload);
+        CHECK(dev_id == "next");
+        const nlohmann::json message = nlohmann::json::parse(payload);
+        if (!is_status(message))
+            continue;
+        CHECK(message.at("/print/ams/ams"_json_pointer).empty());
+        CHECK(message.at("/print/vir_slot"_json_pointer) == nlohmann::json::parse(R"([{"id": "255"}])"));
+    }
+    f.read_inbox();
+    CHECK(boxes_of(*next_device).empty());
+    CHECK(holders_of(*next_device) == std::vector<std::string>{""});
+    CHECK(next_device->reported_printer_model.empty());
+    CHECK(boxes_of(*f.device).empty());
+    CHECK(f.device->reported_printer_model.empty());
+}
+
+TEST_CASE("The model is in place before the connected callback", "[MoonrakerPrinterAgent][Connect]")
+{
+    using Models = std::vector<DevPrinterConfigUtil::PrinterModelIdentity>;
+    DevPrinterConfigUtil::set_installed_printer_models(Models{{"Installed model", {"Reported model"}, "Vendor"}});
+    const ScopeGuard forget_models([] { DevPrinterConfigUtil::set_installed_printer_models(Models{}); });
+
+    DeviceFixture<> f;
+    MachineObject*  other              = f.add_device("other");
+    f.device->printer_type             = "Model of the preset";
+    f.device->printer_model_advertised = true;
+    f.device->reported_printer_model   = "Model before";
+    other->printer_type                = "Model of the preset";
+    CHECK_FALSE(f.agent->supports_feature("printer", "printer_identity"));
+
+    const bool reports_model = GENERATE(true, false);
+    CAPTURE(reports_model);
+    f.printer.set_server_model(reports_model ? "Reported model" : "");
+
+    struct Model
+    {
+        std::string type, reported;
+        bool        advertised;
+    };
+    std::optional<Model> at_connect;
+    f.agent->set_on_local_connect_fn([&](int, std::string, std::string) {
+        at_connect = Model{f.device->printer_type, f.device->reported_printer_model, f.device->printer_model_advertised};
+    });
+    f.agent->connect_printer(connection_to(f.printer));
+    REQUIRE(f.queue.run_until([&at_connect] { return at_connect.has_value(); }));
+    CHECK(at_connect->type == (reports_model ? "Installed model" : ""));
+    CHECK(at_connect->reported == (reports_model ? "Reported model" : ""));
+    CHECK(at_connect->advertised == reports_model);
+
+    CHECK(f.agent->supports_feature("printer", "printer_identity"));
+    CHECK_FALSE(f.agent->supports_feature("other", "printer_identity"));
+    CHECK_FALSE(f.agent->supports_feature("printer", "another feature"));
+    CHECK(other->printer_type == "Model of the preset");
+    f.agent->set_on_local_connect_fn(nullptr);
+    f.printer.release();
+    f.agent->disconnect_printer();
+    CHECK_FALSE(f.agent->supports_feature("printer", "printer_identity"));
 }
 
 TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless the printer takes 3MF", "[MoonrakerPrinterAgent][Upload]")

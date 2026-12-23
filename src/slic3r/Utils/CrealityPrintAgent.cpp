@@ -467,15 +467,17 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
 
 bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode)
 {
-    if (sync_mode != get_filament_sync_mode())
-        return false;
+    return dispatch_filament_fetch(sync_mode, [this](bool apply_inline) { return read_cfs(apply_inline); });
+}
 
+bool CrealityPrintAgent::read_cfs(bool apply_inline)
+{
     const MoonrakerDeviceInfo device = snapshot_device_info();
 
     if (device.dev_ip.empty()) {
         BOOST_LOG_TRIVIAL(warning)
             << "CrealityPrintAgent::fetch_filament_info: no device IP, falling back to base agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id), sync_mode);
+        return read_filament_systems(apply_inline);
     }
 
     // Build a CrealityPrint helper so we can use its model detection + WS helpers
@@ -490,18 +492,19 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
 
     CrealityPrint             host(&cfg);
     const CrealityPrinterInfo info = host.read_printer_info();
+    note_answer(info.reachable);
 
     // Defer to base if this isn't a K-series board with CFS firmware support.
     if (!info.multi_color) {
         BOOST_LOG_TRIVIAL(info)
             << "CrealityPrintAgent: " << (info.reachable ? info.model_name : std::string("unreachable"))
             << " is not CFS-capable, deferring to base Moonraker agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id), sync_mode);
+        return read_filament_systems(apply_inline);
     }
 
     if (info.no_cfs) {
         BOOST_LOG_TRIVIAL(info) << "CrealityPrintAgent: " << info.model_name << " reports no CFS connected, deferring to base agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id), sync_mode);
+        return read_filament_systems(apply_inline);
     }
 
     BOOST_LOG_TRIVIAL(info)
@@ -514,7 +517,7 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         BOOST_LOG_TRIVIAL(warning)
             << "CrealityPrintAgent: CFS query failed (" << parse_err << "), "
             << "falling back to base agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id), sync_mode);
+        return read_filament_systems(apply_inline);
     }
 
     if (box_count == 0) {
@@ -523,7 +526,7 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
         // Moonraker exposes.
         BOOST_LOG_TRIVIAL(info)
             << "CrealityPrintAgent: no active CFS boxes, deferring to base agent";
-        return MoonrakerPrinterAgent::fetch_filament_info(std::move(dev_id), sync_mode);
+        return read_filament_systems(apply_inline);
     }
 
     BOOST_LOG_TRIVIAL(info)
@@ -532,7 +535,7 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
 
     auto* bundle = GUI::wxGetApp().preset_bundle;
     const std::vector<AmsTrayData> trays = cfs_trays(slots, box_count, bundle ? &bundle->filaments : nullptr);
-    build_ams_payload(box_count, box_count * 4 - 1, trays, sync_mode == FilamentSyncMode::pull);
+    build_ams_payload("CFS", box_count, box_count * 4 - 1, trays, apply_inline);
     return true;
 }
 
