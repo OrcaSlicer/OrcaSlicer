@@ -46,7 +46,8 @@ wall is better than one more loop.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
-  goes to gap infill, under the usual gap infill settings.
+  goes to gap infill, under the usual gap infill settings. The default maximum of 175% lets two walls of a 0.4 mm
+  nozzle fill a part 1.3 mm thick, as is common in thin struts.
 - **Strips inside the walls.** Once all the walls fit, a strip that they cannot close and that is narrower than
   `akd_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits,
@@ -73,6 +74,8 @@ calm:
   may face along the next part, where wide walls would leave a pocket.
 - A short stretch that seems to have room for infill is the view along another part of the outline, at a bend or a
   T junction, and counts as a corner.
+- The wall count holds up to the end of a side whose last samples are up to 2% thicker than its walls fill. The circle
+  there may touch the facing side near a corner and measure a little more, and the walls would give way too early.
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
   thickness between them.
 - Widths are averaged over one spacing, so a wall bends to its new position.
@@ -92,5 +95,7 @@ calm:
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`), which
 takes a second width for the edge that leaves a corner. In turn the widths of a wall are read along each of its edges,
 from the side of the area that the edge runs along.
+Points of a centerline that nearly coincide and spikes without a width are dropped first, since neither has a side to
+read: with a wrong width there, the next wall would lean along the whole edge.
 Where the two sides of a loop come closer than the minimum width, an opening removes them. Corners keep a high
 miter limit through this, since a rounded tip is material lost.

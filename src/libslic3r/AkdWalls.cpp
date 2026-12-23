@@ -260,6 +260,27 @@ void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines:
     }
 }
 
+// Keeps the wall count up to the end of a side whose last samples are only slightly thicker than these walls fill.
+void hold_levels(Samples &samples, const Sharing &sharing)
+{
+    const size_t n = samples.size();
+    for (const bool forward : { true, false })
+        for (size_t i = 0; i < n; ++i) {
+            const auto at      = [&samples, i, n, forward](size_t k) -> Sample & { return samples[(forward ? i + k : i + n - k) % n]; };
+            const int  level   = at(0).level;
+            const auto exceeds = [&sharing, level](const Sample &sample) {
+                const double most = sample.level == sharing.open_level() ? sharing.open_from : 2. * level * sharing.width.max;
+                return sample.thickness != unknown && sample.level == level + 1 && sample.thickness < 1.02 * most;
+            };
+            size_t count = 1;
+            while (count < n && exceeds(at(count)))
+                ++count;
+            if (at(0).thickness != unknown && (at(count).thickness == unknown || at(count).level <= level))
+                for (size_t k = 1; k < count; ++k)
+                    at(k).level = level;
+        }
+}
+
 // Turns stretches of another wall count into the count beside them when they are too short to be worth the change.
 void merge_short_stretches(Samples &samples, const Sharing &sharing, double min_length)
 {
@@ -579,6 +600,7 @@ public:
                     level = sharing.level(sample.thickness);
                 sample.level = level;
             }
+            hold_levels(samples, sharing);
             merge_short_stretches(samples, sharing, 8. * nominal);
             for (size_t j = 0; j < samples.size(); ++j)
                 out.m_lines.emplace_back(samples[j].point, samples[(j + 1) % samples.size()].point);
@@ -687,11 +709,41 @@ private:
     AABBTreeLines::LinesDistancer<Line>  m_distancer;
 };
 
+// Drops points that nearly coincide and spikes without a width. Neither tells which side of the area an edge runs along.
+void clean_contour(Points &points)
+{
+    const double tolerance2 = Slic3r::sqr(scaled<double>(0.002));
+    const auto   needless   = [tolerance2](const Point &prev, const Point &point, const Point &next) {
+        const Vec2d in = (point - prev).cast<double>(), on = (next - point).cast<double>();
+        if (in.squaredNorm() < tolerance2)
+            return true;
+        const double off = cross2(in, on);
+        return in.dot(on) < 0. && off * off < tolerance2 * std::max(in.squaredNorm(), on.squaredNorm());
+    };
+    for (size_t i = 0, kept = 0; points.size() > 2 && kept < points.size();) {
+        const size_t n = points.size();
+        i %= n;
+        if (needless(points[(i + n - 1) % n], points[i], points[(i + 1) % n])) {
+            points.erase(points.begin() + i);
+            // The point before may have become the tip of a spike.
+            i    = (i + n - 2) % (n - 1);
+            kept = 0;
+        } else {
+            ++i;
+            ++kept;
+        }
+    }
+}
+
 // Removes the parts of the centerlines where the walls of both sides do not fit next to each other.
 ExPolygons without_narrow_loops(const ExPolygons &centerlines, float half_min)
 {
     // A sharp corner cut short would grow past its end.
-    return intersection_ex(opening_ex(centerlines, half_min, jtMiter, corner_miter_limit), centerlines);
+    ExPolygons out = intersection_ex(opening_ex(centerlines, half_min, jtMiter, corner_miter_limit), centerlines);
+    for (ExPolygon &centerline : out)
+        for (size_t i = 0; i < centerline.num_contours(); ++i)
+            clean_contour(centerline.contour_or_hole(i).points);
+    return out;
 }
 
 ExtrusionLine closed_wall(const Polygon &centerline, size_t depth, const std::vector<float> &arriving, const std::vector<float> &leaving)

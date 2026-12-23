@@ -10039,7 +10039,7 @@ void PrintConfigDef::init_fff_params()
     def->mode = comAdvanced;
     def->min = 100;
     def->max = 200;
-    def->set_default_value(new ConfigOptionPercent(160));
+    def->set_default_value(new ConfigOptionPercent(175));
 
     def = this->add("akd_max_gap_fill_width", coPercent);
     def->label = L("Maximum gap fill width");

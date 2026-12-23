@@ -37,6 +37,21 @@ AkdWallsParams akd_params(size_t wall_count)
     return params;
 }
 
+// A 0.42mm outer and a 0.45mm inner wall printed by a 0.4mm nozzle, with precise_outer_wall and the default limits.
+AkdWallsParams default_params()
+{
+    AkdWallsParams params;
+    params.outer                = { 377079, 197079, 657079 };
+    params.inner                = { 407079, 197079, 657079 };
+    params.wall_count           = 2;
+    params.outer_wall_clearance = 21460;
+    params.min_feature          = 133333;
+    params.narrow_infill        = 754158;
+    params.max_gap              = 597079;
+    params.tolerance            = 2400;
+    return params;
+}
+
 ExPolygons rectangle(double width, double height)
 {
     return { ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(width, 0.), Point::new_scale(width, height), Point::new_scale(0., height) }) };
@@ -344,4 +359,56 @@ TEST_CASE("AKD inner walls go on through a joint with a part that has none", "[A
     REQUIRE(walls.walls.size() == 2);
     CHECK(walls.walls.back().size() == 1);
     CHECK(area_mm2(walls.gaps) < 0.1);
+}
+
+TEST_CASE("AKD walls stay parallel to a side past the joint with a thin strut", "[AkdWalls]")
+{
+    const Polygon outside({ Point::new_scale(-23.4, -18.99), Point::new_scale(0., -18.99), Point::new_scale(0., -5.), Point::new_scale(-23.4, -5.) });
+    // The holes beside the strut.
+    const Polygons holes{
+        Polygon({ Point::new_scale(-20.665, -6.54), Point::new_scale(-20.442, -6.427), Point::new_scale(-16.773, -7.22), Point::new_scale(-11.348, -13.482),
+                  Point::new_scale(-13.663, -17.031), Point::new_scale(-21.732, -17.031) }),
+        Polygon({ Point::new_scale(-10.2, -13.967), Point::new_scale(-6.154, -12.443), Point::new_scale(-1.396, -16.309), Point::new_scale(-1.319, -17.031),
+                  Point::new_scale(-12.199, -17.031) }) };
+    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), default_params());
+
+    size_t edges = 0;
+    for (const Arachne::ExtrusionLine &line : walls.walls.back())
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Point a = line.junctions[i - 1].p, b = line.junctions[i].p;
+            if (unscaled(a.y()) < -17.3 && unscaled(b.y()) < -17.3 && std::abs(unscaled(b.x() - a.x())) > 2.) {
+                ++edges;
+                CHECK_THAT(unscaled(b.y() - a.y()), WithinAbs(0., 0.005));
+            }
+        }
+    CHECK(edges > 0);
+}
+
+TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls]")
+{
+    // The strut leans, so the walls at its end face a corner. Two walls can fill 1.31416.
+    const double thickness = GENERATE(1.3126, 1.3132, 1.3138);
+    const auto   side      = [thickness](double y, double sign) {
+        const double lean = 80.4 * PI / 180.;
+        return Point::new_scale(-7. - (y - 17.) / std::tan(lean) + sign * 0.5 * thickness / std::sin(lean), y);
+    };
+    CAPTURE(thickness);
+    const Polygon  outside({ Point::new_scale(-14., 6.), Point::new_scale(2.4, 6.), Point::new_scale(2.4, 18.957), Point::new_scale(-14., 18.957) });
+    const Polygons holes{ Polygon({ Point::new_scale(-12., 17.), side(17., -1.), side(9., -1.), Point::new_scale(-12., 9.) }),
+                          Polygon({ side(17., 1.), Point::new_scale(0.4, 17.), Point::new_scale(0.4, 9.), side(9., 1.) }) };
+    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), default_params());
+
+    // Across the strut just before its end.
+    const double y       = 16.8;
+    size_t       crossed = 0;
+    for (const Arachne::ExtrusionLine &line : walls.walls.front())
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Arachne::ExtrusionJunction &a = line.junctions[i - 1], &b = line.junctions[i];
+            const double ay = unscaled(a.p.y()), by = unscaled(b.p.y());
+            if ((ay < y) == (by < y) || std::abs(unscaled(a.p.x()) + 7.) > 2.)
+                continue;
+            ++crossed;
+            CHECK(unscaled(a.w) + (unscaled(b.w) - unscaled(a.w)) * (y - ay) / (by - ay) > 0.64);
+        }
+    CHECK(crossed == 2);
 }
