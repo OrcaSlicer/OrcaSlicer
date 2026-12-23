@@ -1177,9 +1177,11 @@ void GUI_App::post_init()
     std::string log_addr = data_dir();
     if (!log_addr.empty()) {
         auto log_folder = boost::filesystem::path(log_addr) / "log";
-        if (boost::filesystem::exists(log_folder)) {
+        boost::system::error_code log_folder_ec;
+        if (boost::filesystem::is_directory(log_folder, log_folder_ec)) {
            std::vector<std::pair<time_t, std::string>> files_vec;
-           for (auto& it : boost::filesystem::directory_iterator(log_folder)) {
+           // An empty range when the folder cannot be listed.
+           for (auto& it : boost::filesystem::directory_iterator(log_folder, log_folder_ec)) {
                auto temp_path = it.path();
                try {
                    if (it.status().type() == boost::filesystem::regular_file) {
@@ -2756,8 +2758,11 @@ void GUI_App::init_app_config()
         const boost::filesystem::path data_dir_path(default_data_dir());
         migrate_flatpak_legacy_datadir(data_dir_path);
         set_data_dir(data_dir_path.string());
-        if (!boost::filesystem::exists(data_dir_path))
-            boost::filesystem::create_directory(data_dir_path);
+        boost::system::error_code data_dir_ec;
+        boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+        if (data_dir_ec)
+            throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                   data_dir_path.string(), data_dir_ec.message()));
 #else
         // Orca: check if data_dir folder exists in application folder use it if it exists
         // Note:wxStandardPaths::Get().GetExecutablePath() return following paths
@@ -2779,9 +2784,11 @@ void GUI_App::init_app_config()
             //BBS create folder if not exists
             boost::filesystem::path data_dir_path(data_dir);
             set_data_dir(data_dir);
-            if (!boost::filesystem::exists(data_dir_path)){
-                boost::filesystem::create_directory(data_dir_path);
-            }
+            boost::system::error_code data_dir_ec;
+            boost::filesystem::create_directories(data_dir_path, data_dir_ec);
+            if (data_dir_ec)
+                throw Slic3r::RuntimeError(GUI::format(_u8L("Unable to create the data directory %1%: %2%"),
+                                                       data_dir_path.string(), data_dir_ec.message()));
         }
 #endif
 
