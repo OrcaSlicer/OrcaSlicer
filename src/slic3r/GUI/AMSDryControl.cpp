@@ -1204,7 +1204,7 @@ void AMSDryCtrWin::update_normal_description(DevAms* dev_ams)
         // empty AMS only needs to respect the device hardware temperature limit.
         bool has_filament_inserted = false;
         for (const auto& tray_pair : dev_ams->GetTrays()) {
-            if (tray_pair.second && tray_pair.second->is_exists) {
+            if (tray_pair.second && tray_pair.second->has_spool()) {
                 has_filament_inserted = true;
                 break;
             }
@@ -1508,7 +1508,7 @@ void AMSDryCtrWin::update_filament_guide_info(DevAms* dev_ams)
             continue;
         }
         ++slot_count;
-        if (!tray_pair.second->is_exists) {
+        if (!tray_pair.second->has_spool()) {
             m_ams_filament_panel->AddFilamentItem("/", "dev_ams_dry_ctr_enable");
             ++empty_count;
             continue;

@@ -109,6 +109,10 @@ public:
     // getter
     bool is_tray_info_ready() const;
     bool is_unset_third_filament() const;
+    // A listed slot is present even when empty, so is_exists alone does not mean loaded.
+    bool has_spool() const { return is_exists && !is_empty; }
+    // Whether a filament sync leaves the project's filament at this slot's position.
+    bool keeps_project_filament(bool is_bbl_vendor) const;
 
     wxColour    get_color()  const { return decode_color(color); };
 

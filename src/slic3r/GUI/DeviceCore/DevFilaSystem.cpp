@@ -148,6 +148,12 @@ bool DevAmsTray::is_unset_third_filament() const
     return (color.empty() || m_fila_type.empty());
 }
 
+bool DevAmsTray::keeps_project_filament(bool is_bbl_vendor) const
+{
+    // OPCP marks no real slot as a placeholder, so outside Bambu a slot naming neither material nor preset is one.
+    return is_slot_placeholder || (!is_bbl_vendor && setting_id.empty() && m_fila_type.empty());
+}
+
 std::string DevAmsTray::get_display_filament_type() const
 {
     if (m_fila_type == "PLA-S") return "Sup.PLA";

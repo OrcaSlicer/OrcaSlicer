@@ -482,6 +482,59 @@ TEST_CASE("Mapping validation accepts only reported virtual slots", "[DevMapping
     }
 }
 
+TEST_CASE("An empty slot keeps the project's filament on a printer that is not Bambu's", "[DevFilaSystem]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    json unnamed             = opcp_tray("1", {"PETG", "FF0000FF", ""});
+    unnamed["tray_info_idx"] = "";
+    const json trays = json::array({opcp_tray("0", {}), unnamed, json{{"id", "2"}, {"tray_slot_placeholder", "1"}}});
+    const json print = {{"ams", {{"ams", json::array({json{{"id", "0"}, {"tray", trays}}})}}}};
+    DevFilaSystemParser::ParseOpcp(print, &obj, obj.GetFilaSystem().get(), false);
+
+    const DevAmsTray* empty = obj.GetFilaSystem()->GetAmsTray("0", "0");
+    REQUIRE(empty != nullptr);
+    CHECK_FALSE(empty->has_spool());
+    CHECK(empty->keeps_project_filament(false));
+    CHECK_FALSE(empty->keeps_project_filament(true));
+
+    const DevAmsTray* petg = obj.GetFilaSystem()->GetAmsTray("0", "1");
+    REQUIRE(petg != nullptr);
+    CHECK(petg->has_spool());
+    CHECK_FALSE(petg->keeps_project_filament(false));
+    CHECK_FALSE(petg->keeps_project_filament(true));
+
+    const DevAmsTray* placeholder = obj.GetFilaSystem()->GetAmsTray("0", "2");
+    REQUIRE(placeholder != nullptr);
+    CHECK(placeholder->keeps_project_filament(true));
+}
+
+TEST_CASE("A filament cannot be mapped to an empty slot", "[DevMapping]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
+
+    feed_opcp(obj, 1, {{0, {0}, {{}, {"PLA", "FF0000FF", ""}}}});
+
+    FilamentInfo empty;
+    empty.id      = 0;
+    empty.tray_id = opcp_slot_key(0, 0);
+    empty.ams_id  = "0";
+    empty.slot_id = "0";
+    {
+        std::vector<FilamentInfo> result{empty};
+        CHECK_FALSE(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+        CHECK(result[0].tray_id == -1);
+    }
+
+    FilamentInfo loaded = empty;
+    loaded.tray_id      = opcp_slot_key(0, 1);
+    loaded.slot_id      = "1";
+    {
+        std::vector<FilamentInfo> result{loaded};
+        CHECK(DevMappingUtil::is_valid_mapping_result(&obj, result, true));
+    }
+}
+
 TEST_CASE("OPCP units on every tool join the mapping", "[DevMapping]")
 {
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");

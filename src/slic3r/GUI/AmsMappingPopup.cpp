@@ -1143,7 +1143,7 @@ std::vector<TrayData> AmsMapingPopup::parse_ams_mapping(MachineObject* obj)
             if (found == tray_map.end()) continue;
             td.id = found->first;
 
-            if (!tray_data->is_exists) {
+            if (!tray_data->has_spool()) {
                 td.type = EMPTY;
             } else {
                 if (!tray_data->is_tray_info_ready()) {

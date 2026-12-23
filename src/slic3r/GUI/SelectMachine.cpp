@@ -6240,7 +6240,7 @@ bool SelectMachineDialog::validate_manual_mapping(MachineObject* obj, int filame
         return false;
     const auto& trays = it->second->GetTrays();
     const auto tray = trays.find(std::to_string(slot_id));
-    if (tray == trays.end() || !tray->second || !tray->second->is_exists)
+    if (tray == trays.end() || !tray->second || !tray->second->has_spool())
         return false;
     const auto tray_map = obj->GetFilaSystem()->GetTrayIndexMap();
     const auto mapped = tray_map.find(tray_id);

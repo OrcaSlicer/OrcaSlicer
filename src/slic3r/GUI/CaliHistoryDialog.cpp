@@ -1004,7 +1004,7 @@ void NewCalibrationHistoryDialog::build_slot_choices()
         try { id = std::stoi(text); return true; } catch (...) { return false; }
     };
 
-    // Box units: every lane the printer reports as present, named by its (ams_id, slot_id) pair.
+    // Box units: every lane that holds a spool, named by its (ams_id, slot_id) pair.
     if (auto fila = curr_obj->GetFilaSystem()) {
         for (const auto &[ams_id_str, unit] : fila->GetAmsList()) {
             if (!unit)
@@ -1014,7 +1014,7 @@ void NewCalibrationHistoryDialog::build_slot_choices()
                 continue;
             const std::set<int> &tools = unit->GetBindedExtruderSet();
             for (const auto &[slot_id_str, tray] : unit->GetTrays()) {
-                if (!tray || !tray->is_exists)
+                if (!tray || !tray->has_spool())
                     continue;
                 int slot_id = 0;
                 if (!parse_id(slot_id_str, slot_id))
