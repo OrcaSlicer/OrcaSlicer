@@ -63,13 +63,16 @@ std::vector<std::string> name_words(const std::string& name)
     return words;
 }
 
-// The K2 protocol needs the CrealityPrint host (port-9999 WebSocket, /upload/) built
-// with the printer's base URL and access code. Its constructor copies the config values,
-// so the local config can go away.
-std::unique_ptr<CrealityPrint> make_creality_host(const std::string& base_url, const std::string& api_key)
+// A K2 printer runs two HTTP services: Creality's own web server (model info at /info,
+// uploads at /upload/, the port-9999 CuraPrint WebSocket) and Moonraker behind nginx on
+// another port. CrealityPrint only talks to the former, and its make_url() never appends a
+// port, so the host is built from the printer's bare IP. The Moonraker base URL must not be
+// passed here: its nginx does not proxy /upload/ or /info.
+// The constructor copies the config values, so the local config can go away.
+std::unique_ptr<CrealityPrint> make_creality_host(const std::string& dev_ip, const std::string& api_key)
 {
     DynamicPrintConfig cfg;
-    cfg.set_key_value("print_host", new ConfigOptionString(base_url));
+    cfg.set_key_value("print_host", new ConfigOptionString("http://" + dev_ip));
     cfg.set_key_value("print_host_webui", new ConfigOptionString(""));
     cfg.set_key_value("printhost_cafile", new ConfigOptionString(""));
     cfg.set_key_value("printhost_port", new ConfigOptionString(""));
@@ -78,7 +81,65 @@ std::unique_ptr<CrealityPrint> make_creality_host(const std::string& base_url, c
     return std::make_unique<CrealityPrint>(&cfg);
 }
 
+
 } // namespace
+
+std::string CrealityPrintAgent::moonraker_port_for(const std::string& model_code, const std::string& entered_port, bool use_ssl)
+{
+    // The stock K2 firmware serves Moonraker through nginx on this port; the bare address
+    // is Creality's own web server, which answers Moonraker's endpoints with 404 or 501
+    // (observed on a K2 Pro, firmware 1.1.5.5). An address without a port is parsed as 80.
+    // Other Creality models keep the entered port. Moonraker on the K2 is not served over
+    // TLS, so a printer reached by https keeps the entered port as well.
+    static const std::string k2_port = "4408";
+    const bool bare = entered_port.empty() || entered_port == "80";
+    if (use_ssl || !bare || !CrealityPrint::is_k2_family_model_code(model_code))
+        return entered_port;
+    return k2_port;
+}
+
+bool CrealityPrintAgent::init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username,
+                                          const std::string& password, bool use_ssl, const std::string& port)
+{
+    // Resolves the model, so the family is only known after the base call.
+    if (!MoonrakerPrinterAgent::init_device_info(dev_id, dev_ip, username, password, use_ssl, port))
+        return false;
+
+    // The firmware model code stored at discovery identifies the family directly; a printer
+    // saved before it was recorded is resolved from its model name or preset model id.
+    std::string model_code = device_info.model_code;
+    if (model_code.empty())
+        model_code = CrealityPrint::model_code_for(device_info.model_name);
+    if (model_code.empty())
+        model_code = CrealityPrint::model_code_for(device_info.model_id);
+    // A saved printer record may carry only the firmware model code ("F012") or the preset
+    // model name. Replace it with the vendor model id the GUI compares against the selected
+    // preset, and with the model name that id stands for.
+    if (!model_code.empty()) {
+        if (PresetBundle* preset_bundle = GUI::wxGetApp().preset_bundle) {
+            bool resolved = false;
+            for (const auto& vendor : preset_bundle->vendors) {
+                for (const auto& model : vendor.second.models) {
+                    if (!model.model_id.empty() && CrealityPrint::model_code_for(model.model_id) == model_code) {
+                        device_info.model_id   = model.model_id;
+                        device_info.model_name = model.name;
+                        resolved               = true;
+                        break;
+                    }
+                }
+                if (resolved)
+                    break;
+            }
+        }
+    }
+    // No vendor profile lists this firmware code: show the model name it stands for anyway.
+    if (const std::string display = CrealityPrint::model_display_name(device_info.model_name); !display.empty())
+        device_info.model_name = "Creality " + display;
+    // dev_ip stays bare: the CrealityPrint host is built from it.
+    device_info.port     = moonraker_port_for(model_code, port, use_ssl);
+    device_info.base_url = normalize_base_url(use_ssl, dev_ip, device_info.port);
+    return true;
+}
 
 // Score visible compatible filament presets against the CFS spool metadata and
 // return the best-matching filament_id. Scoring:
@@ -323,7 +384,7 @@ bool CrealityPrintAgent::parse_cfs_response(const std::string&    response,
 bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
                                       const std::string& filename,
                                       const std::string& /*directory*/,
-                                      const std::string& base_url,
+                                      const std::string& /*base_url*/,
                                       const std::string& api_key,
                                       OnUpdateStatusFn update_fn,
                                       WasCancelledFn cancel_fn)
@@ -336,10 +397,10 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
         return false;
     }
 
-    // K2 firmware implements Creality's own /upload/ endpoint; Moonraker's
-    // /server/files/upload answers 501 on it. print_uploaded_file starts the job once
-    // this returns.
-    auto host = make_creality_host(base_url, api_key);
+    // Creality's own web server serves /upload/. The base URL names Moonraker, so the host
+    // is built from the bare device IP instead. print_uploaded_file starts the job once this
+    // returns.
+    auto host = make_creality_host(device_info.dev_ip, api_key);
 
     PrintHostUpload upload_data;
     upload_data.source_path = source_path;
@@ -379,9 +440,8 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
         return false;
     }
 
-    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
-    // /printer/gcode/script (which answers 501).
-    auto host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket.
+    auto host = make_creality_host(device_info.dev_ip, device_info.api_key);
 
     // Build the tool-to-slot mapping the firmware needs to feed from the CFS. Keys are
     // written densely (colorMatch_0..n) so the command builder never drops a mapped
@@ -438,7 +498,7 @@ bool CrealityPrintAgent::fetch_filament_info(std::string dev_id, FilamentSyncMod
     }
 
     // CrealityPrint's model detection and WS helpers (added in upstream PR #13291).
-    auto                host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+    auto                host = make_creality_host(device_info.dev_ip, device_info.api_key);
     const CrealityPrinterInfo info = host->read_printer_info();
 
     // Defer to base if this isn't a K-series board with CFS firmware support.
