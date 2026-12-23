@@ -835,6 +835,21 @@ TEST_CASE("The topology of a printer with more than 15 tools lists every tool an
     CHECK_FALSE(topology_of(state).contains("tools"));
 }
 
+TEST_CASE("A box feeds tool 0 while the config is unread", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.config       = {};
+    state.slots        = units_of_four(1, 3, {spool(0)}, {}, "CFS");
+
+    const json topology = topology_of(state);
+    CHECK_FALSE(topology.contains("tools"));
+    REQUIRE(topology["material_units"].size() == 1);
+    CHECK(topology["material_units"][0]["feeds"] == json({"T0"}));
+    const json units = report(state)["ams"]["ams"];
+    REQUIRE(units.size() == 1);
+    CHECK(units[0]["id"] == "0");
+}
+
 TEST_CASE("The model is what the printer reported", "[MoonrakerOpcp]")
 {
     PrinterState state = printer();

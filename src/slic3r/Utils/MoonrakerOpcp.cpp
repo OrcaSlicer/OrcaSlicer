@@ -325,15 +325,19 @@ void add_speed_and_fans(json& print, const PrinterState& state)
         print["fan_gear"] = part.value_or(0) | aux.value_or(0) << 8 | chamber.value_or(0) << 16;
 }
 
+// The OPCP tool of a Klipper extruder, -1 when there is none. Without a config, tool 0 is Klipper's first extruder.
+int tool_of_extruder(const PrinterConfig& config, int extruder)
+{
+    return config.tools.empty() && extruder == 0 ? 0 : opcp_tool(config, extruder);
+}
+
 // The spool holder of an OPCP tool, when the printer says anything about it.
 const AmsTrayData* holder(const PrinterState& state, size_t tool)
 {
     if (!state.slots)
         return nullptr;
-    // Without a config, tool 0 is Klipper's first extruder.
-    const int extruder = tool < state.config.tools.size() ? state.config.tools[tool].number : static_cast<int>(tool);
     for (const AmsTrayData& spool : state.slots->holders)
-        if (spool.extruder_id == extruder)
+        if (tool_of_extruder(state.config, spool.extruder_id) == static_cast<int>(tool))
             return &spool;
     return nullptr;
 }
@@ -588,7 +592,7 @@ json topology(const PrinterState& state)
         const SlotUnit& unit  = state.slots->units[i];
         json            feeds = json::array();
         for (const int extruder : unit.feeds)
-            if (const int tool = opcp_tool(config, extruder); tool >= 0)
+            if (const int tool = tool_of_extruder(config, extruder); tool >= 0)
                 feeds.push_back("T" + std::to_string(tool));
         json entry = {{"ams_id", i}, {"model", unit.model}, {"lane_count", unit.trays.size()}, {"feeds", std::move(feeds)},
                       {"dryer", false}, {"rfid", false}};
