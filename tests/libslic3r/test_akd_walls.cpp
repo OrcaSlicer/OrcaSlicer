@@ -176,6 +176,45 @@ TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdW
     CHECK(area_mm2(walls.gaps) < 0.05);
 }
 
+TEST_CASE("AKD walls change their width at the corner where a thin part ends", "[AkdWalls]")
+{
+    // A 2.1 thick wall on a wide base, upright and leaning.
+    const double lean = GENERATE(0., 4., -4.);
+    CAPTURE(lean);
+    const double half = 0.5 * 2.1 * std::hypot(12., lean) / 12.;
+    const ExPolygons part{ ExPolygon({ Point::new_scale(-10., -8.), Point::new_scale(10., -8.), Point::new_scale(10., 0.),
+                                       Point::new_scale(half, 0.), Point::new_scale(half + lean, 12.),
+                                       Point::new_scale(-half + lean, 12.), Point::new_scale(-half, 0.), Point::new_scale(-10., 0.) }) };
+    AkdWallsParams params = akd_params(2);
+    params.max_gap = scaled<coord_t>(0.6);
+    const AkdWalls walls = generate_akd_walls(part, params);
+
+    // The walls along the base are straight and nominal up to the corner, and those of the thin part are wide over its whole length.
+    size_t along_base = 0, along_thin = 0;
+    bool   base_nominal = true, thin_wide = true;
+    for_each_wall(walls, [&](const Arachne::ExtrusionLine &line) {
+        const double center = -0.2 - 0.4 * double(line.inset_idx);
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Arachne::ExtrusionJunction &a = line.junctions[i - 1], &b = line.junctions[i];
+            const Vec2d from = unscaled(a.p), to = unscaled(b.p);
+            if ((to - from).norm() < 0.01)
+                continue;
+            if (from.y() < 0. && to.y() < 0. && from.y() > -1.5 && to.y() > -1.5 && std::abs(to.x() - from.x()) > std::abs(to.y() - from.y())) {
+                ++along_base;
+                base_nominal &= std::abs(from.y() - center) < 0.01 && std::abs(to.y() - center) < 0.01 &&
+                                std::abs(unscaled(a.w) - 0.4) < 0.006 && std::abs(unscaled(b.w) - 0.4) < 0.006;
+            } else if (std::abs(to.y() - from.y()) > 1. && std::min(from.y(), to.y()) > -1.) {
+                ++along_thin;
+                thin_wide &= std::min(unscaled(a.w), unscaled(b.w)) > (line.inset_idx == 0 ? 0.45 : 0.56);
+            }
+        }
+    });
+    CHECK(along_base >= 4);
+    CHECK(along_thin >= 4);
+    CHECK(base_nominal);
+    CHECK(thin_wide);
+}
+
 TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
 {
     AkdWallsParams params = akd_params(2);

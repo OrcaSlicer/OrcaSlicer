@@ -109,6 +109,10 @@ struct Sample
     Point  facing;
     int    level     = 0;
     double width     = 0.;
+    // Whether there is room for infill beside the walls.
+    bool   room      = false;
+    // The walls change at this corner from this width to that of the next sample.
+    bool   step      = false;
 };
 using Samples = std::vector<Sample>;
 
@@ -193,6 +197,22 @@ double step_length(const Samples &samples, size_t i)
     return (samples[(i + 1) % samples.size()].point - samples[i].point).cast<double>().norm();
 }
 
+// Where the lines at these distances inside both edges of a corner cross.
+Vec2d offset_corner(const Point &before, const Point &corner, const Point &after, double distance_before, double distance_after)
+{
+    const Vec2d  in  = left_normal(before, corner);
+    const Vec2d  on  = left_normal(corner, after);
+    const double dot = in.dot(on);
+    return corner.cast<double>() + (in * (distance_before - dot * distance_after) + on * (distance_after - dot * distance_before)) / (1. - dot * dot);
+}
+
+// Whether the contour turns by more than 45 degrees. At a flatter corner lines of different widths cross far from it.
+bool is_sharp(const Samples &samples, size_t i)
+{
+    const size_t n = samples.size();
+    return left_normal(samples[(i + n - 1) % n].point, samples[i].point).dot(left_normal(samples[i].point, samples[(i + 1) % n].point)) < 0.70711;
+}
+
 // Turns stretches of another wall count into the count beside them when they are too short to be worth the change.
 void merge_short_stretches(Samples &samples, const Sharing &sharing, double min_length)
 {
@@ -270,13 +290,16 @@ void agree_across(std::vector<Samples> &all, const Sharing &sharing, const AABBT
                 sample.level = sharing.level(sample.thickness);
 }
 
-// Gives the samples of a corner the widths between those of its sides, or the wider one if a side has room for it.
+// Gives the samples of a corner the widths between those of its sides. Where a thin part ends at the corner, its walls
+// stay wide up to there and the width changes at the corner.
 void bridge_corners(Samples &samples, double room_from)
 {
     const size_t n = samples.size();
     size_t first = 0;
     while (first < n && samples[first].thickness == unknown)
         ++first;
+    for (Sample &sample : samples)
+        sample.room = sample.thickness >= room_from;
     for (size_t k = 0; k < n;) {
         const size_t from = (first + k) % n;
         size_t       gap  = 1;
@@ -286,88 +309,119 @@ void bridge_corners(Samples &samples, double room_from)
             ++gap;
         }
         const size_t to = (from + gap) % n;
-        double       at = 0.;
-        const bool   room = samples[from].thickness >= room_from || samples[to].thickness >= room_from;
-        for (size_t j = 1; j < gap; ++j) {
-            at += step_length(samples, (from + j - 1) % n);
-            if (room) {
-                samples[(from + j) % n].width = std::max(samples[from].width, samples[to].width);
-                continue;
+        if (samples[from].room != samples[to].room) {
+            // The first corner after the thin part.
+            size_t corner = 0;
+            for (size_t j = 1; j < gap && corner == 0; ++j)
+                if (const size_t at = samples[from].room ? gap - j : j; is_sharp(samples, (from + at) % n))
+                    corner = at;
+            for (size_t j = 1; j < gap; ++j) {
+                Sample &sample = samples[(from + j) % n];
+                const bool before = corner == 0 ? samples[from].room : j <= corner;
+                sample.width = samples[before ? from : to].width;
+                sample.room  = samples[before ? from : to].room;
+                sample.step  = corner != 0 && j == corner;
             }
-            samples[(from + j) % n].width = samples[from].width + (samples[to].width - samples[from].width) * (length > 0. ? at / length : 0.);
+        } else {
+            double at = 0.;
+            for (size_t j = 1; j < gap; ++j) {
+                at += step_length(samples, (from + j - 1) % n);
+                Sample &sample = samples[(from + j) % n];
+                sample.width = samples[from].width + (samples[to].width - samples[from].width) * (length > 0. ? at / length : 0.);
+                sample.room  = samples[from].room;
+            }
         }
         k += gap;
     }
 }
 
-// Keeps the walls of a thin part wide until past its end, as smoothing within it would open a gap between them.
-void widen_into_room(Samples &samples, double reach, double room_from)
+// Calls fn with the samples after or before one and their distance, up to a distance or to the end of the thin part or
+// of the room beside it. Returns the sample behind that end and its distance, unless the width changes at a corner there.
+template<class Fn> std::optional<std::pair<size_t, double>> walk(const Samples &samples, size_t i, bool forward, double reach, const Fn &fn)
 {
-    const size_t        n = samples.size();
-    std::vector<double> widest(n);
-    for (size_t i = 0; i < n; ++i) {
-        widest[i] = samples[i].width;
-        if (samples[i].thickness < room_from)
-            continue;
-        double distance = 0.;
-        for (size_t j = i, k = 1; k < n; ++k) {
-            distance += step_length(samples, j);
-            if (distance > reach)
-                break;
-            j = (j + 1) % n;
-            widest[i] = std::max(widest[i], samples[j].width);
-        }
-        distance = 0.;
-        for (size_t j = i, k = 1; k < n; ++k) {
-            j = (j + n - 1) % n;
-            distance += step_length(samples, j);
-            if (distance > reach)
-                break;
-            widest[i] = std::max(widest[i], samples[j].width);
-        }
+    const size_t n = samples.size();
+    double       distance = 0.;
+    for (size_t j = i, k = 1; k < n; ++k) {
+        // The sample at a corner belongs to the part before it.
+        if (forward && samples[j].step)
+            break;
+        const size_t next = forward ? (j + 1) % n : (j + n - 1) % n;
+        distance += step_length(samples, forward ? j : next);
+        if (distance >= reach || (! forward && samples[next].step))
+            break;
+        if (samples[next].room != samples[i].room)
+            return std::make_pair(next, distance);
+        fn(samples[next], distance);
+        j = next;
     }
-    for (size_t i = 0; i < n; ++i)
-        samples[i].width = widest[i];
+    return std::nullopt;
 }
 
-// Spreads the steps between wall counts over a length, so that the walls bend instead of jumping.
+// Spreads the steps between wall counts over a length, so that the walls bend instead of jumping. Next to room for
+// infill the walls of a thin part keep their width, as a smaller one would open a gap between them.
 void smooth_widths(Samples &samples, double reach)
 {
     const size_t        n = samples.size();
     std::vector<double> smooth(n);
     for (size_t i = 0; i < n; ++i) {
         double sum = samples[i].width * reach, weight = reach;
-        double distance = 0.;
-        for (size_t j = i, k = 1; k < n; ++k) {
-            distance += step_length(samples, j);
-            if (distance >= reach)
-                break;
-            j = (j + 1) % n;
-            sum    += samples[j].width * (reach - distance);
-            weight += reach - distance;
-        }
-        distance = 0.;
-        for (size_t j = i, k = 1; k < n; ++k) {
-            j = (j + n - 1) % n;
-            distance += step_length(samples, j);
-            if (distance >= reach)
-                break;
-            sum    += samples[j].width * (reach - distance);
-            weight += reach - distance;
-        }
+        for (const bool forward : { false, true })
+            walk(samples, i, forward, reach, [&sum, &weight, reach](const Sample &sample, double distance) {
+                sum    += sample.width * (reach - distance);
+                weight += reach - distance;
+            });
         smooth[i] = sum / weight;
     }
     for (size_t i = 0; i < n; ++i)
         samples[i].width = smooth[i];
+    for (size_t i = 0; i < n; ++i)
+        if (samples[i].room)
+            for (const bool forward : { false, true })
+                if (const auto end = walk(samples, i, forward, reach, [](const Sample &, double) {}))
+                    smooth[i] += (samples[end->first].width - smooth[i]) * (1. - end->second / reach);
+    for (size_t i = 0; i < n; ++i)
+        samples[i].width = smooth[i];
 }
+
+// The widths of a wall on both sides of a point. They differ only at a corner where a thin part ends.
+struct WidthPair
+{
+    double arriving, leaving;
+};
+
+// The widths at the points of an ExPolygon, the contour first and then the holes.
+struct Widths
+{
+    std::vector<std::vector<float>> arriving, leaving;
+
+    void add_contour()
+    {
+        arriving.emplace_back();
+        leaving.emplace_back();
+    }
+    void push_back(const WidthPair &width)
+    {
+        arriving.back().push_back(float(width.arriving));
+        leaving.back().push_back(float(width.leaving));
+    }
+    Widths scaled(float factor) const
+    {
+        Widths out = *this;
+        for (std::vector<std::vector<float>> *widths : { &out.arriving, &out.leaving })
+            for (std::vector<float> &contour : *widths)
+                for (float &width : contour)
+                    width *= factor;
+        return out;
+    }
+};
 
 // The wall widths along the contours of an area.
 class WidthField
 {
 public:
     // Contours of the area cut into steps, and the wall width at each of their points.
-    ExPolygon                        area;
-    std::vector<std::vector<float>>  widths;
+    ExPolygon area;
+    Widths    widths;
 
     // Returns nothing if all walls are nominal.
     static std::optional<WidthField> fit(const ExPolygon &area, const Sharing &sharing)
@@ -416,45 +470,53 @@ public:
                     if (sample.thickness != unknown)
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
                 bridge_corners(samples, sharing.room_from());
-                widen_into_room(samples, nominal, sharing.room_from());
                 smooth_widths(samples, nominal);
             }
-            Points             &points = (i == 0 ? out.area.contour : out.area.holes[i - 1]).points;
-            std::vector<float> &widths = out.widths.emplace_back();
-            for (const Sample &sample : samples) {
-                points.push_back(sample.point);
-                widths.push_back(float(sample.width));
+            Points      &points = (i == 0 ? out.area.contour : out.area.holes[i - 1]).points;
+            const size_t n      = samples.size();
+            const auto   leaving = [&samples, n](size_t j) { return samples[j].step ? samples[(j + 1) % n].width : samples[j].width; };
+            out.widths.add_contour();
+            for (size_t j = 0; j < n; ++j) {
+                const size_t next = (j + 1) % n;
+                points.push_back(samples[j].point);
+                out.widths.push_back({ samples[j].width, leaving(j) });
+                out.m_line_widths.emplace_back(float(leaving(j)), float(samples[next].width));
+                if (samples[j].step)
+                    out.m_steps.push_back({ offset_corner(samples[(j + n - 1) % n].point, samples[j].point, samples[next].point, 0.5 * samples[j].width, 0.5 * leaving(j)),
+                                            { samples[j].width, leaving(j) } });
             }
-            for (size_t j = 0; j < widths.size(); ++j)
-                out.m_line_widths.emplace_back(widths[j], widths[(j + 1) % widths.size()]);
         }
         return out;
     }
 
     // The width of the wall whose centerline passes through the point.
-    double at(const Point &point) const
+    WidthPair at(const Point &point) const
     {
+        // The nearest point of the contour is not always the corner.
+        for (const Step &step : m_steps)
+            if ((step.crossing - point.cast<double>()).squaredNorm() < Slic3r::sqr(scaled<double>(0.01)))
+                return step.width;
         const auto [distance, idx, nearest] = m_distancer.distance_from_lines_extra<false>(point);
         const Line  &line   = m_lines[idx];
         const double length = line.length();
         const double t      = length > 0. ? std::clamp((nearest - line.a.cast<double>()).norm() / length, 0., 1.) : 0.;
-        return m_line_widths[idx].first + t * (m_line_widths[idx].second - m_line_widths[idx].first);
+        const double width  = m_line_widths[idx].first + t * (m_line_widths[idx].second - m_line_widths[idx].first);
+        return { width, width };
     }
 
 private:
+    // A corner of the centerline where the width changes.
+    struct Step
+    {
+        Vec2d     crossing;
+        WidthPair width;
+    };
+
     Lines                                m_lines;
     std::vector<std::pair<float, float>> m_line_widths;
+    std::vector<Step>                    m_steps;
     AABBTreeLines::LinesDistancer<Line>  m_distancer;
 };
-
-std::vector<std::vector<float>> scaled_widths(const std::vector<std::vector<float>> &widths, float factor)
-{
-    std::vector<std::vector<float>> out = widths;
-    for (std::vector<float> &contour : out)
-        for (float &width : contour)
-            width *= factor;
-    return out;
-}
 
 // Removes the parts of the centerlines where the walls of both sides do not fit next to each other.
 ExPolygons without_narrow_loops(const ExPolygons &centerlines, float half_min)
@@ -469,10 +531,46 @@ template<class WidthAt> ExtrusionLine closed_wall(const Polygon &centerline, siz
     line.is_closed = true;
     line.junctions.reserve(centerline.points.size() + 1);
     // Like Arachne's, contours run clockwise and holes counterclockwise.
-    for (auto point = centerline.points.rbegin(); point != centerline.points.rend(); ++point)
-        line.junctions.emplace_back(*point, width_at(*point), coord_t(depth));
-    line.junctions.push_back(line.junctions.front());
+    size_t start = 0;
+    for (auto point = centerline.points.rbegin(); point != centerline.points.rend(); ++point) {
+        const std::pair<coord_t, coord_t> width = width_at(*point);
+        line.junctions.emplace_back(*point, width.second, coord_t(depth));
+        if (width.first != width.second) {
+            start = line.junctions.size();
+            line.junctions.emplace_back(*point, width.first, coord_t(depth));
+        }
+    }
+    // Between two widths, if there are any.
+    std::rotate(line.junctions.begin(), line.junctions.begin() + start, line.junctions.end());
+    if (start == 0)
+        line.junctions.push_back(line.junctions.front());
     return line;
+}
+
+// Simplifies a wall without moving the corners where its width changes.
+void simplify_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
+{
+    const auto changes = [](const ExtrusionJunction &a, const ExtrusionJunction &b) { return a.p == b.p && a.w != b.w; };
+    if (! changes(wall.junctions.back(), wall.junctions.front())) {
+        wall.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
+        return;
+    }
+    std::vector<ExtrusionJunction> junctions;
+    for (auto begin = wall.junctions.begin(); begin != wall.junctions.end();) {
+        auto end = std::adjacent_find(begin, wall.junctions.end(), changes);
+        if (end != wall.junctions.end())
+            ++end;
+        ExtrusionLine piece(wall.inset_idx, false);
+        piece.junctions.assign(begin, end);
+        piece.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
+        append(junctions, std::move(piece.junctions));
+        begin = end;
+    }
+    // Clipping the wall against the layer below drops points that coincide. Lines this short are not extruded.
+    for (size_t i = 1; i + 1 < junctions.size(); ++i)
+        if (changes(junctions[i - 1], junctions[i]))
+            junctions[i].p += ((junctions[i + 1].p - junctions[i].p).cast<double>().normalized() * (0.5 * SCALED_EPSILON)).cast<coord_t>();
+    wall.junctions = std::move(junctions);
 }
 
 template<class WidthAt> void append_walls(const ExPolygons &centerlines, size_t depth, const WidthAt &width_at, VariableWidthLines &out)
@@ -557,27 +655,31 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
                 ExPolygons centerlines = without_narrow_loops(offset_ex(area, -half_nominal), half_min);
                 append(covered, offset_ex(centerlines, half_nominal + ClipperSafetyOffset, jtMiter, corner_miter_limit));
                 append(inside, offset_ex(centerlines, -half_nominal));
-                append_walls(centerlines, depth, [&width](const Point &) { return width.nominal; }, lines);
+                append_walls(centerlines, depth, [&width](const Point &) { return std::make_pair(width.nominal, width.nominal); }, lines);
             } else {
-                ExPolygons centerlines = without_narrow_loops(variable_offset_inner_ex(field->area, scaled_widths(field->widths, -0.5f), DefaultMiterLimit), half_min);
+                const Widths offsets = field->widths.scaled(-0.5f);
+                ExPolygons centerlines = without_narrow_loops(variable_offset_inner_ex(field->area, offsets.arriving, DefaultMiterLimit, &offsets.leaving), half_min);
                 for (const ExPolygon &centerline : centerlines) {
-                    std::vector<std::vector<float>> half_widths;
+                    Widths widths;
                     for (size_t i = 0; i <= centerline.holes.size(); ++i) {
-                        std::vector<float> &half_width = half_widths.emplace_back();
+                        widths.add_contour();
                         for (const Point &point : (i == 0 ? centerline.contour : centerline.holes[i - 1]).points)
-                            half_width.push_back(0.5f * float(field->at(point)));
+                            widths.push_back(field->at(point));
                     }
-                    append(covered, offset_ex(variable_offset_outer_ex(centerline, half_widths, corner_miter_limit), ClipperSafetyOffset));
-                    append(inside, variable_offset_inner_ex(centerline, scaled_widths(half_widths, -1.f), DefaultMiterLimit));
+                    const Widths outwards = widths.scaled(0.5f), inwards = widths.scaled(-0.5f);
+                    append(covered, offset_ex(variable_offset_outer_ex(centerline, outwards.arriving, corner_miter_limit, &outwards.leaving), ClipperSafetyOffset));
+                    append(inside, variable_offset_inner_ex(centerline, inwards.arriving, DefaultMiterLimit, &inwards.leaving));
                 }
+                const auto rounded = [](double width) { return std::max(coord_t(std::lround(width / double(width_step))), coord_t(1)) * width_step; };
                 VariableWidthLines walls;
-                append_walls(centerlines, depth, [&field](const Point &point) {
-                    return std::max(coord_t(std::lround(field->at(point) / double(width_step))), coord_t(1)) * width_step;
+                append_walls(centerlines, depth, [&field, &rounded](const Point &point) {
+                    const WidthPair pair = field->at(point);
+                    return std::make_pair(rounded(pair.arriving), rounded(pair.leaving));
                 }, walls);
                 const int64_t deviation = int64_t(params.tolerance) * int64_t(params.tolerance);
                 const int64_t segment   = int64_t(width.nominal) * int64_t(width.nominal);
                 for (ExtrusionLine &wall : walls)
-                    wall.simplify(segment, deviation, Arachne::meshfix_maximum_extrusion_area_deviation());
+                    simplify_wall(wall, segment, deviation);
                 append(lines, std::move(walls));
             }
         }

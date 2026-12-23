@@ -1393,9 +1393,10 @@ ExPolygons top_level_expolygons(const ExPolygons &expolygons, ExPolygons *nested
     return out;
 }
 
-Points mittered_offset_path_scaled(const Points &contour, const std::vector<float> &deltas, double miter_limit)
+Points mittered_offset_path_scaled(const Points &contour, const std::vector<float> &deltas, double miter_limit, const std::vector<float> *next_deltas)
 {
 	assert(contour.size() == deltas.size());
+	assert(next_deltas == nullptr || next_deltas->size() == deltas.size());
 
 #ifndef NDEBUG
 	// Verify that the deltas are either all positive, or all negative.
@@ -1471,13 +1472,14 @@ Points mittered_offset_path_scaled(const Points &contour, const std::vector<floa
 				Vec2d nnext  = perp(ptnext - pt).normalized();
 
 				double delta  = deltas[i];
+				double delta_next = next_deltas ? (*next_deltas)[i] : delta;
 				double sin_a  = std::clamp(cross2(nprev, nnext), -1., 1.);
 				double convex = sin_a * delta;
 				if (convex <= - sin_min_parallel) {
 					// Concave corner.
 					add_offset_point(pt + nprev * delta);
 					add_offset_point(pt);
-					add_offset_point(pt + nnext * delta);
+					add_offset_point(pt + nnext * delta_next);
 				} else {
 					double dot = nprev.dot(nnext);
 					if (convex < sin_min_parallel && dot > 0.) {
@@ -1486,16 +1488,19 @@ Points mittered_offset_path_scaled(const Points &contour, const std::vector<floa
 					} else {
 						// Convex corner, possibly extremely sharp if convex < sin_min_parallel.
 						double r = 1. + dot;
-					  	if (r >= miter_limit)
+					  	if (r >= miter_limit && delta_next != delta && std::abs(sin_a) > EPSILON)
+							// Where the two offset edges cross.
+							add_offset_point(pt + (nprev * (delta - dot * delta_next) + nnext * (delta_next - dot * delta)) / (sin_a * sin_a));
+					  	else if (r >= miter_limit)
 							add_offset_point(pt + (nprev + nnext) * (delta / r));
 					  	else {
 							double dx = std::tan(std::atan2(sin_a, dot) / 4.);
 							Vec2d  newpt1 = pt + (nprev - perp(nprev) * dx) * delta;
-							Vec2d  newpt2 = pt + (nnext + perp(nnext) * dx) * delta;
+							Vec2d  newpt2 = pt + (nnext + perp(nnext) * dx) * delta_next;
 #ifndef NDEBUG
 							Vec2d vedge = 0.5 * (newpt1 + newpt2) - pt;
 							double dist_norm = vedge.norm();
-							assert(std::abs(dist_norm - std::abs(delta)) < SCALED_EPSILON);
+							assert(delta_next != delta || std::abs(dist_norm - std::abs(delta)) < SCALED_EPSILON);
 #endif /* NDEBUG */
 							add_offset_point(newpt1);
 							add_offset_point(newpt2);
@@ -1519,8 +1524,10 @@ Points mittered_offset_path_scaled(const Points &contour, const std::vector<floa
 
 // Clipper1 united the raw contour offsets with the positive rule and the raw hole offsets with the negative rule.
 template<class TOut>
-static void variable_offset(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit, TOut &out)
+static void variable_offset(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit, TOut &out,
+                            const std::vector<std::vector<float>> *next_deltas = nullptr)
 {
+	auto next_of = [next_deltas](size_t idx) { return next_deltas ? &(*next_deltas)[idx] : nullptr; };
 	auto unite = [](const Points &raw, C2::FillRule fill) {
 		C2::Paths64 united;
 		if (! raw.empty())
@@ -1529,7 +1536,7 @@ static void variable_offset(const ExPolygon &expoly, const std::vector<std::vect
 	};
 
 	// 1) Offset the outer contour.
-	C2::Paths64 contours = unite(mittered_offset_path_scaled(expoly.contour.points, deltas.front(), miter_limit), C2::FillRule::Positive);
+	C2::Paths64 contours = unite(mittered_offset_path_scaled(expoly.contour.points, deltas.front(), miter_limit, next_of(0)), C2::FillRule::Positive);
 #ifndef NDEBUG
 	for (auto &c : contours)
 		assert(C2::Area(c) > 0.);
@@ -1539,7 +1546,7 @@ static void variable_offset(const ExPolygon &expoly, const std::vector<std::vect
 	C2::Paths64 holes;
 	holes.reserve(expoly.holes.size());
 	for (const Polygon& hole : expoly.holes)
-		append(holes, unite(mittered_offset_path_scaled(hole.points, deltas[1 + &hole - expoly.holes.data()], miter_limit), C2::FillRule::Negative));
+		append(holes, unite(mittered_offset_path_scaled(hole.points, deltas[1 + &hole - expoly.holes.data()], miter_limit, next_of(1 + &hole - expoly.holes.data())), C2::FillRule::Negative));
 #ifndef NDEBUG
 	for (auto &c : holes)
 		assert(C2::Area(c) > 0.);
@@ -1579,7 +1586,7 @@ Polygons variable_offset_outer(const ExPolygon &expoly, const std::vector<std::v
 	return c2_to_polygons(out);
 }
 
-ExPolygons variable_offset_outer_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit)
+ExPolygons variable_offset_outer_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit, const std::vector<std::vector<float>> *next_deltas)
 {
 #ifndef NDEBUG
 	// Verify that the deltas are all non negative.
@@ -1590,11 +1597,11 @@ ExPolygons variable_offset_outer_ex(const ExPolygon &expoly, const std::vector<s
 #endif /* NDEBUG */
 
 	C2::PolyTree64 out;
-	variable_offset(expoly, deltas, miter_limit, out);
+	variable_offset(expoly, deltas, miter_limit, out, next_deltas);
 	return c2_to_expolygons(out);
 }
 
-ExPolygons variable_offset_inner_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit)
+ExPolygons variable_offset_inner_ex(const ExPolygon &expoly, const std::vector<std::vector<float>> &deltas, double miter_limit, const std::vector<std::vector<float>> *next_deltas)
 {
 #ifndef NDEBUG
 	// Verify that the deltas are all non positive.
@@ -1605,7 +1612,7 @@ ExPolygons variable_offset_inner_ex(const ExPolygon &expoly, const std::vector<s
 #endif /* NDEBUG */
 
 	C2::PolyTree64 out;
-	variable_offset(expoly, deltas, miter_limit, out);
+	variable_offset(expoly, deltas, miter_limit, out, next_deltas);
 	return c2_to_expolygons(out);
 }
 
