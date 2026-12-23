@@ -536,3 +536,70 @@ TEST_CASE("Vertically adjacent painted colors smooth independently to d_min at t
         CHECK(layer_filament_area_mm2(object, 65, 1) == 0.0);
     }
 }
+
+TEST_CASE("Smooth paint depth transition clips wider source core to contracted neighbor at geometry steps", "[MultiMaterialSegmentation]")
+{
+    // Stepped two-stage prism: lower 40x40x8 mm centered at (0,0), upper 24x24x8 mm centered at (0,0) on top (z=8..16 mm).
+    // +X faces of both stages are painted Extruder 2; depth_percent = 25%, min_walls = 2 (d_min ~0.82 mm), smooth ON.
+    // On the upper stage (R_max = 12 mm -> d_target = 3.0 mm), smoothing from the wider lower core must be clipped
+    // to the upper safe_inner first so it ramps smoothly over ~4 layers (~0.87 mm) instead of flattening ~15 layers at d_min.
+    DynamicPrintConfig config = Test::multifilament_config(2, {
+        {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"},
+        {"outer_wall_line_width", "0.42"},
+        {"inner_wall_line_width", "0.45"},
+        {"top_shell_layers", "0"},
+        {"bottom_shell_layers", "0"},
+        {"mmu_segmented_region_depth_percent", "25"},
+        {"mmu_segmented_region_min_walls", "2"},
+        {"mmu_segmented_region_smooth_transition", "1"},
+        {"gcode_comments", "1"},
+    });
+
+    TriangleMesh lower = make_cube(40., 40., 8.);
+    lower.translate(-20.f, -20.f, 0.f);
+    TriangleMesh upper = make_cube(24., 24., 8.);
+    upper.translate(-12.f, -12.f, 8.f);
+
+    Print print;
+    Model model;
+    ModelObject *mo = model.add_object();
+    ModelVolume *v_low = mo->add_volume(lower);
+    ModelVolume *v_up  = mo->add_volume(upper);
+
+    auto paint_pos_x = [](ModelVolume &vol, double target_x) {
+        const TriangleMesh &mesh = vol.mesh();
+        TriangleSelector    selector(mesh);
+        for (int i = 0; i < int(mesh.its.indices.size()); ++i) {
+            bool on_face = true;
+            for (int j = 0; j < 3; ++j)
+                on_face = on_face && std::abs(double(mesh.its.vertices[mesh.its.indices[i][j]].x()) - target_x) < EPSILON;
+            if (on_face)
+                selector.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(vol.mmu_segmentation_facets.set(selector));
+    };
+    paint_pos_x(*v_low, 20.0);
+    paint_pos_x(*v_up, 12.0);
+
+    mo->add_instance();
+    mo->ensure_on_bed();
+    print.apply(model, config);
+
+    REQUIRE(print.objects().size() == 1);
+    PrintObject &object = *print.get_object(0);
+    object.slice();
+    REQUIRE(object.layers().size() == 80);
+
+    // Right above the step (layer 40, z=8.2 mm): starts smoothly near d_min (~0.85..1.25 mm).
+    // 2 layers higher (layer 42, z=8.6 mm): already curving wider than layer 40.
+    // 8 layers higher (layer 48, z=9.8 mm): already converged to full 3.0 mm (not flattened at d_min!).
+    const double span_step = layer_filament_x_span_mm(object, 40, 2);
+    const double span_mid  = layer_filament_x_span_mm(object, 42, 2);
+    const double span_up   = layer_filament_x_span_mm(object, 48, 2);
+    CHECK(span_step >= 0.70);
+    CHECK(span_step <= 1.35);
+    CHECK(span_mid > span_step + 0.10);
+    CHECK(span_mid < span_up);
+    CHECK_THAT(span_up, Catch::Matchers::WithinAbs(3.0, 0.25));
+}

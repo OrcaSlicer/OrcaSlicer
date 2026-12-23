@@ -1424,8 +1424,16 @@ static void cut_segmented_layers_by_depth_percent(const PrintObject             
                     const float dz_ref       = std::max(0.05f, float(layers[size_t(z_next)]->height));
                     const float z0_mm        = float(layers[z0]->slice_z);
 
+                    // Clip the source field to the neighbor layer's safe interior before measuring any jump
+                    // or eroding inward. Otherwise, a wider stage protruding outside a contracted neighbor
+                    // wastes the early gentle slope of the quarter-ellipse dome in empty air and leaves a
+                    // flat d_min shelf followed by an abrupt jump on the narrower stage.
+                    const ExPolygons clipped_sources = intersection_ex(field_in_safe[z0], safe_inner[size_t(z_next)]);
+                    if (clipped_sources.empty())
+                        continue;
+
                     // Process each connected island independently so sibling islands do not skew dome scale.
-                    for (const ExPolygon &src_island : field_in_safe[z0]) {
+                    for (const ExPolygon &src_island : clipped_sources) {
                         const ExPolygons overlap_next = field_in_safe[size_t(z_next)].empty() ?
                                                             ExPolygons{} :
                                                             intersection_ex(src_island, field_in_safe[size_t(z_next)]);
