@@ -116,14 +116,14 @@ TEST_CASE("Settings indexing retains individual printer vector entries alongside
 
 TEST_CASE("Widget rows show undo controls only for a list kept as one value", "[SmallAreaInfillFlowCompensation][Regression]")
 {
-    const std::string key = GENERATE(as<std::string>{}, "small_area_infill_flow_compensation_model", "printable_area", "compatible_printers", "compatible_prints", "filament_ramming_parameters");
+    const std::string key = GENERATE(as<std::string>{}, "small_area_infill_flow_compensation_model", "lane_feeds", "printable_area", "compatible_printers", "compatible_prints", "filament_ramming_parameters");
     GUI::Line line("", "");
     line.append_option(GUI::Option(*print_config_def.get(key), key));
     line.widget = [](wxWindow*) -> wxSizer* { return nullptr; };
     const ScalableBitmap icon;
     line.set_undo_bitmap(&icon);
     CHECK(line.has_undo_ui() == (print_config_def.get(key)->gui_flags == "serialized"));
-    CHECK(line.has_undo_ui() == (key == "small_area_infill_flow_compensation_model"));
+    CHECK(line.has_undo_ui() == (key == "small_area_infill_flow_compensation_model" || key == "lane_feeds"));
 }
 
 TEST_CASE("The curve editor GUI value clears and restores an empty model", "[SmallAreaInfillFlowCompensation][Regression]")

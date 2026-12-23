@@ -127,6 +127,12 @@ bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_fil
 // The same for a printer config no Print has applied yet, such as the printer selected in the GUI.
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
 
+// The nozzle positions of each toolhead of a printer config, as parse_lane_feed_list() takes them.
+std::vector<int> toolhead_positions(const ConfigBase &printer_config);
+
+// The lanes an empty lane_feeds stands for, one for each toolhead in order, or none where filament_map assigns the tools.
+std::vector<LaneFeed> default_lane_feeds(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping);
+
 // The 1-based toolhead of each lane when the printer's lanes pick its tools, read from the config's topology, without a
 // printer report. Empty otherwise.
 std::vector<int> configured_lane_feeds(const ConfigBase &config);

@@ -94,6 +94,19 @@ TEST_CASE("parse_lane_feed_list rejects what is not a toolhead or a position on 
     CHECK(parse_lane_feed_list(text, {9, 1}).empty());
 }
 
+TEST_CASE("lane_feed_list_text writes back the list that parse_lane_feed_list read", "[LaneFeeds]")
+{
+    const auto [text, positions] = GENERATE(table<std::string, std::vector<int>>({
+        {"2,1,1,3,2", {1, 1, 1}},
+        {"1:1,1:1,1:2", {9}},
+        {"1,2:1,2:2,2:3", {1, 6}},
+        {"1,1,1,1", {9}},
+        {"", {1, 1}},
+    }));
+    CAPTURE(text);
+    CHECK(lane_feed_list_text(parse_lane_feed_list(text, positions)) == text);
+}
+
 TEST_CASE("A list of more than MAXIMUM_EXTRUDER_NUMBER entries is void", "[LaneFeeds]")
 {
     const auto entries = [](size_t count) {

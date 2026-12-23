@@ -329,6 +329,27 @@ bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool g
     return filament_map_assigns_tools(describe_printer_config(printer_config), groups_filaments_onto_nozzles, takes_filament_mapping);
 }
 
+std::vector<int> toolhead_positions(const ConfigBase &printer_config)
+{
+    std::vector<int> positions;
+    for (const MachineTopology::Tool &tool : describe_printer_config(printer_config).tools)
+        positions.push_back(tool.nozzle_positions);
+    return positions;
+}
+
+std::vector<LaneFeed> default_lane_feeds(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
+{
+    DynamicPrintConfig config = printer_config;
+    config.set_key_value("lane_feeds", new ConfigOptionString());
+    const MachineTopology topology = describe_printer_config(config);
+    if (filament_map_assigns_tools(topology, groups_filaments_onto_nozzles, takes_filament_mapping))
+        return {};
+    std::vector<LaneFeed> lanes(topology.tools.size());
+    for (size_t i = 0; i < lanes.size(); ++i)
+        lanes[i].toolhead = int(i) + 1;
+    return lanes;
+}
+
 // The toolhead (1-based) of each lane of the units in order, empty when a lane has no single tool among the
 // tool_count tools.
 static std::vector<int> toolheads_of_lanes(const std::vector<MachineTopology::MaterialUnit> &material_units, int tool_count)

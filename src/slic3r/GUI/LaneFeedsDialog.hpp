@@ -1,0 +1,145 @@
+#pragma once
+
+#include "GUI_Utils.hpp"
+#include "libslic3r/PrintConfig.hpp"
+
+#include <wx/string.h>
+
+#include <cstddef>
+#include <string>
+#include <utility>
+#include <vector>
+
+class Button;
+class ComboBox;
+class Label;
+class StaticBox;
+class TextInput;
+class wxBoxSizer;
+class wxPaintEvent;
+class wxPanel;
+class wxRect;
+class wxScrolledWindow;
+class wxStaticBitmap;
+class wxWindow;
+
+namespace Slic3r { namespace GUI {
+
+// The lanes a lane_feeds text gives, and the text after the user edits them.
+class LaneFeedsModel
+{
+public:
+    enum class Source {
+        Default,    // the text is empty, and the lanes are the ones an empty text stands for
+        List,       // the lanes are the text's
+        Unreadable, // the text is no valid list, so there are no lanes
+    };
+
+    LaneFeedsModel(std::string text, std::vector<int> positions_of_toolhead, std::vector<LaneFeed> default_lanes);
+
+    const std::vector<LaneFeed> &lanes() const { return m_lanes; }
+    const std::vector<int>      &positions_of_toolhead() const { return m_positions; }
+    Source                       source() const { return m_source; }
+    // The text as it was read or typed, until an edit changes a lane.
+    const std::string           &text() const { return m_text; }
+
+    bool can_add() const;
+    // Adds a lane that feeds toolhead 1.
+    void add();
+    // Removing the last lane does the same as reset().
+    void remove(size_t lane);
+    void set(size_t lane, const LaneFeed &feed);
+    void reset();
+    // Takes a typed text, or changes nothing and returns false when it is no valid list, not blank and not the original text.
+    bool set_text(const std::string &text);
+
+private:
+    void read(std::string text);
+    void write();
+
+    std::vector<int>      m_positions;
+    std::vector<LaneFeed> m_default_lanes;
+    std::string           m_original_text;
+    std::string           m_text;
+    std::vector<LaneFeed> m_lanes;
+    Source                m_source{Source::Default};
+};
+
+// Lane numbers for a label, such as "1-4, 7" for 1, 2, 3, 4 and 7.
+std::string lane_numbers_text(const std::vector<int> &lanes);
+
+// A short description of a lane_feeds text, such as "5 lanes, 3 toolheads".
+wxString lane_feeds_summary(const std::string &text, const std::vector<int> &positions_of_toolhead);
+
+// Edits a lane_feeds text as typed text or as cards for the lanes and toolheads, with lines between them.
+class LaneFeedsDialog : public DPIDialog
+{
+public:
+    LaneFeedsDialog(wxWindow *parent, LaneFeedsModel model);
+
+    const std::string &text() const { return m_model.text(); }
+
+protected:
+    void on_dpi_changed(const wxRect &suggested_rect) override;
+    void on_sys_color_changed() override;
+
+private:
+    struct LaneCard
+    {
+        StaticBox  *box{nullptr};
+        ::Label    *title{nullptr};
+        ::Button   *remove{nullptr};
+        ::ComboBox *feed{nullptr};
+    };
+    // A toolhead with one nozzle, or one hotend of a rack.
+    struct TargetCard
+    {
+        LaneFeed   feed;
+        StaticBox *box{nullptr};
+        ::Label   *lanes{nullptr};
+    };
+    struct Rack
+    {
+        int         toolhead{0};
+        wxBoxSizer *area{nullptr};
+    };
+
+    bool     has_rack() const;
+    wxString feed_name(const LaneFeed &feed) const;
+    void     build_canvas();
+    void     build_toolheads(wxBoxSizer *row);
+    void     add_lane_card();
+    void     select_lane(int lane);
+    void     scroll_to_lane(size_t lane);
+    // Shows the model's text and lanes in place of what the user typed.
+    void     update_lanes();
+    // Shows the model's lanes, adding and removing cards as needed.
+    void     update_cards();
+    void     on_text_typed();
+    void     update_hint(bool typed_text_is_valid);
+    void     update_selection();
+    // Returns whether the card area grew.
+    bool     fit_to_content();
+    void     paint_canvas(wxPaintEvent &event);
+
+    LaneFeedsModel          m_model;
+    std::vector<LaneFeed>   m_choices; // what a lane can feed, in the order of its dropdown
+    int                     m_selected_lane{-1};
+    int                     m_card_width{0};
+
+    wxScrolledWindow       *m_scroll{nullptr};
+    wxPanel                *m_canvas{nullptr};
+    wxBoxSizer             *m_lane_row{nullptr};
+    wxStaticBitmap         *m_warning{nullptr};
+    ::Label                *m_message{nullptr};
+    ::Button               *m_add{nullptr};
+    ::TextInput            *m_text_input{nullptr};
+    wxStaticBitmap         *m_hint_warning{nullptr};
+    ::Label                *m_hint{nullptr};
+    ::Button               *m_ok{nullptr};
+    std::vector<LaneCard>   m_lane_cards;
+    std::vector<TargetCard> m_target_cards;
+    std::vector<Rack>       m_racks;
+};
+
+}} // namespace Slic3r::GUI
