@@ -72,6 +72,8 @@ calm:
 - Facing sides have the same wall count. Where the rules above make them differ, both take the count of the
   thickness between them.
 - Widths are averaged over one spacing, so a wall bends to its new position.
+- Where a thin part joins one with room for infill, the walls keep the wider width until one spacing past the corner.
+  The change then takes its space from the infill, instead of opening a gap between the walls of the thin part.
 
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`).
 Where the two sides of a loop come closer than the minimum width, an opening removes them. Corners keep a high

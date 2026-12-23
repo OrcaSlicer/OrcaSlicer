@@ -158,6 +158,24 @@ TEST_CASE("AKD widens the outer walls only where that avoids gap fill", "[AkdWal
     CHECK((area_mm2(walls.inner_area) + area_mm2(walls.gaps) < 0.01 * 30. * thickness) == filled);
 }
 
+TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdWalls]")
+{
+    const double thickness = GENERATE(1.9, 2.1, 2.17);
+    CAPTURE(thickness);
+    // A wall standing on a wide base.
+    const ExPolygons part{ ExPolygon({ Point::new_scale(-10., -8.), Point::new_scale(10., -8.), Point::new_scale(10., 0.),
+                                       Point::new_scale(0.5 * thickness, 0.), Point::new_scale(0.5 * thickness, 12.),
+                                       Point::new_scale(-0.5 * thickness, 12.), Point::new_scale(-0.5 * thickness, 0.), Point::new_scale(-10., 0.) }) };
+    AkdWallsParams params = akd_params(2);
+    params.max_gap = scaled<coord_t>(0.6);
+    const AkdWalls walls = generate_akd_walls(part, params);
+
+    // The inner walls turn into the base 0.8 below its top.
+    const ExPolygons thin{ ExPolygon({ Point::new_scale(-1., -0.7), Point::new_scale(1., -0.7), Point::new_scale(1., 12.), Point::new_scale(-1., 12.) }) };
+    CHECK(area_mm2(intersection_ex(walls.inner_area, thin)) < 0.01);
+    CHECK(area_mm2(walls.gaps) < 0.05);
+}
+
 TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
 {
     AkdWallsParams params = akd_params(2);

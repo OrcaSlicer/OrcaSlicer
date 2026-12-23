@@ -62,6 +62,9 @@ struct Sharing
 
     int open_level() const { return loops + 1; }
 
+    // From this thickness on there is room beside the walls whatever their width.
+    double room_from() const { return std::max({ open_from, nominal_from, widen_to }); }
+
     // The walls of each side at a thickness, or open_level(). The fewest that fill it, as wider walls are better than
     // one more loop.
     int level(double thickness) const { return limited(thickness, std::ceil(thickness / (2. * width.max) - EPSILON)); }
@@ -267,8 +270,8 @@ void agree_across(std::vector<Samples> &all, const Sharing &sharing, const AABBT
                 sample.level = sharing.level(sample.thickness);
 }
 
-// Gives the samples of a corner the widths between those of its sides.
-void bridge_corners(Samples &samples)
+// Gives the samples of a corner the widths between those of its sides, or the wider one if a side has room for it.
+void bridge_corners(Samples &samples, double room_from)
 {
     const size_t n = samples.size();
     size_t first = 0;
@@ -284,12 +287,47 @@ void bridge_corners(Samples &samples)
         }
         const size_t to = (from + gap) % n;
         double       at = 0.;
+        const bool   room = samples[from].thickness >= room_from || samples[to].thickness >= room_from;
         for (size_t j = 1; j < gap; ++j) {
             at += step_length(samples, (from + j - 1) % n);
+            if (room) {
+                samples[(from + j) % n].width = std::max(samples[from].width, samples[to].width);
+                continue;
+            }
             samples[(from + j) % n].width = samples[from].width + (samples[to].width - samples[from].width) * (length > 0. ? at / length : 0.);
         }
         k += gap;
     }
+}
+
+// Keeps the walls of a thin part wide until past its end, as smoothing within it would open a gap between them.
+void widen_into_room(Samples &samples, double reach, double room_from)
+{
+    const size_t        n = samples.size();
+    std::vector<double> widest(n);
+    for (size_t i = 0; i < n; ++i) {
+        widest[i] = samples[i].width;
+        if (samples[i].thickness < room_from)
+            continue;
+        double distance = 0.;
+        for (size_t j = i, k = 1; k < n; ++k) {
+            distance += step_length(samples, j);
+            if (distance > reach)
+                break;
+            j = (j + 1) % n;
+            widest[i] = std::max(widest[i], samples[j].width);
+        }
+        distance = 0.;
+        for (size_t j = i, k = 1; k < n; ++k) {
+            j = (j + n - 1) % n;
+            distance += step_length(samples, j);
+            if (distance > reach)
+                break;
+            widest[i] = std::max(widest[i], samples[j].width);
+        }
+    }
+    for (size_t i = 0; i < n; ++i)
+        samples[i].width = widest[i];
 }
 
 // Spreads the steps between wall counts over a length, so that the walls bend instead of jumping.
@@ -341,7 +379,7 @@ public:
         for (size_t i = 0; i <= area.holes.size(); ++i) {
             Samples &samples = all.emplace_back(sample_contour((i == 0 ? area.contour : area.holes[i - 1]).points, 0.5 * nominal));
             for (Sample &sample : samples) {
-                measure_thickness(sample, contours, std::max({ sharing.open_from, sharing.nominal_from, sharing.widen_to }));
+                measure_thickness(sample, contours, sharing.room_from());
                 varies |= sample.thickness != unknown && sample.thickness != open;
             }
         }
@@ -377,7 +415,8 @@ public:
                 for (Sample &sample : samples)
                     if (sample.thickness != unknown)
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
-                bridge_corners(samples);
+                bridge_corners(samples, sharing.room_from());
+                widen_into_room(samples, nominal, sharing.room_from());
                 smooth_widths(samples, nominal);
             }
             Points             &points = (i == 0 ? out.area.contour : out.area.holes[i - 1]).points;
