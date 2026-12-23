@@ -4486,6 +4486,8 @@ void GCode::_do_export(Print& print, GCodeOutputStream &file, ThumbnailsGenerato
 
     if (is_bbl_printers) {
         m_writer.init_extruder(initial_non_support_extruder_id);
+        // The start G-code loads this filament into its hotend, so a later change back to that hotend flushes from it.
+        this->record_rack_nozzle_filament((int) initial_non_support_extruder_id);
         // add the missing filament start gcode in machine start gcode
         {
             DynamicConfig config;
@@ -11285,7 +11287,7 @@ void GCode::update_placeholder_parser_with_variant_params()
 
 void GCode::record_rack_nozzle_filament(int filament_id)
 {
-    if (!m_config.handle_hotend_as_extruder.value || filament_id < 0)
+    if (filament_id < 0 || !m_print->topology()->has_nozzle_rack())
         return;
     const auto group_result = m_print->get_layered_nozzle_group_result();
     if (!group_result)
@@ -11497,16 +11499,16 @@ std::string GCode::set_extruder(unsigned int new_filament_id, double print_z, bo
 
         //During the filament change, the extruder will extrude an extra length of grab_length for the corresponding detection, so the purge can reduce this length.
         float grab_purge_volume = m_config.grab_length.get_at(new_extruder_id) * 2.4;
-        // Rack printers swap the hotend of the one extruder, and each hotend keeps the filament it printed last.
-        // The flush goes from that filament to the new one, not from the filament of the outgoing hotend,
-        // which never reaches the incoming one: none when the hotend is empty or still holds this filament.
-        const auto rack_group_result = m_config.handle_hotend_as_extruder.value ? m_print->get_layered_nozzle_group_result() : nullptr;
+        // On a printer with a hotend rack, each hotend keeps the filament it printed last, also while it is on the
+        // rack. A change to another hotend, on the same toolhead or another one, flushes from the filament in the
+        // incoming hotend: none when that hotend is empty or still holds this filament.
+        const auto rack_group_result = m_print->topology()->has_nozzle_rack() ? m_print->get_layered_nozzle_group_result() : nullptr;
         if (rack_group_result && m_writer.filament() == nullptr)
             // The start G-code loaded this filament.
             this->record_rack_nozzle_filament(old_filament_id);
-        const bool rack_hotend_swap = rack_group_result && old_extruder_id == new_extruder_id &&
+        const bool rack_hotend_change = rack_group_result &&
             !rack_group_result->are_filaments_same_nozzle(old_filament_id, (int) new_filament_id, m_layer_index);
-        if (rack_hotend_swap) {
+        if (rack_hotend_change) {
             const int new_nozzle_id         = rack_group_result->get_nozzle_id((int) new_filament_id, m_layer_index);
             const int filament_in_nozzle_id = m_rack_nozzle_status.get_filament_in_nozzle(new_nozzle_id);
             if (m_rack_nozzle_status.is_nozzle_empty(new_nozzle_id) || filament_in_nozzle_id < 0)

@@ -416,8 +416,8 @@ TEST_CASE("Layer cooling slowdown keeps outer walls out of the resonance avoidan
         CHECK(with[i].time > 0.99 * std::min(without[i].time, minimum_layer_time));
 }
 
-// Bambu Studio drives the second auxiliary fan (P10) along with the auxiliary fan (P2) on printers that set
-// sync_auxiliary_fan_to_second_fan.
+// Some printers, such as the P3C, have a second auxiliary fan (P10) that has to run with the auxiliary fan (P2).
+// sync_auxiliary_fan_to_second_fan gives it the auxiliary fan's speed.
 TEST_CASE("The second auxiliary fan follows the auxiliary fan when synchronised", "[Cooling]")
 {
     const bool sync = GENERATE(false, true);
