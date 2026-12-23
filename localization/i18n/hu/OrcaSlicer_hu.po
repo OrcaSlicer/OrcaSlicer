@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-06 11:06-0600\n"
+"POT-Creation-Date: 2026-11-17 13:42+0100\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6479,6 +6479,10 @@ msgstr "Rétegmagasság"
 
 msgid "Line Width"
 msgstr "Vonalszélesség"
+
+# AI Translated
+msgid "Overhang"
+msgstr "Túlnyúlás"
 
 msgid "Actual Speed"
 msgstr "Tényleges sebesség"
@@ -13274,8 +13278,10 @@ msgstr "Többi réteg sebessége"
 msgid "Overhang speed"
 msgstr "Sebesség túlnyúlásnál"
 
-msgid "This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used"
-msgstr "Nyomtatási sebesség a különböző mértékű túlnyúlásoknál. A túlnyúlás mértéke a vonalszélesség százalékában van kifejezve. A 0 sebesség azt jelenti, hogy nincs lassítás, és a rendszer a fal nyomtatási sebességét használja."
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhang is the unsupported fraction of the wall line width. Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; neighboring targets can still change speed in between."
+msgstr "A túlnyúlás a fal vonalszélességének alá nem támasztott része. A sebesség a 10%-nál, 25%-nál, 50%-nál, 75%-nál és 87%-nál megadott célsebességek között interpolálódik. A referenciasebesség a külső vagy belső fal sebessége a volumetrikus és az átlapolt varrat miatti korlátozások alkalmazása után; a százalékos értékek ehhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva; a többi célsebesség megtartja a szerszámút meglévő sebességkorlátait. Ha az első célsebességet 0-ra állítod, 10% alatt nincs interpoláció. A többi célsebességnél a 0 az adott pontban a falsebességet használja; a szomszédos célsebességek a köztes sebességet ettől még módosíthatják."
 
 msgid "Set speed for external and internal bridges"
 msgstr "Sebesség beállítása a külső és belső hidakhoz"
@@ -15368,13 +15374,13 @@ msgstr "%1% módosító „%2%” (objektum: „%3%”, összesen: %4%) a teljes
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "a(z) \"%2%\" \"%1%\" módosítója nem volt hatással a varratra (lehet, hogy nem éri el a nyomtatott kerület középvonalát)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "a(z) \"%2%\" \"%1%\" módosítója nem volt hatással a varratra"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "a(z) \"%2%\" \"%1%\" módosítója (összesen %3%) nem volt hatással a varratra (lehet, hogy nem éri el a nyomtatott kerület középvonalát)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "a(z) \"%2%\" \"%1%\" módosítója (összesen %3%) nem volt hatással a varratra"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15633,8 +15639,8 @@ msgstr "A kiválasztott fúvóka hőmérsékletek nem kompatibilisek. Mindegyik 
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Érvénytelen ajánlott fúvóka hőmérséklet-tartomány. Az alsó határnak alacsonyabbnak kell lennie, mint a felső határnak."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Ha továbbra is szeretnél nyomtatni, engedélyezheted az opciót itt: Beállítások / Vezérlés / Szeletelés / Vegyes hőmérséklet korlátozás feloldása."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Ha továbbra is szeretnél nyomtatni, engedélyezheted az opciót itt: Beállítások / Viselkedés / Előkészítés / Vegyes hőmérséklet korlátozás feloldása."
 
 msgid "No extrusions under current settings."
 msgstr "A jelenlegi beállításokkal nincsenek extrudálások."
@@ -16783,7 +16789,7 @@ msgid ""
 "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n"
 "\n"
 "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is applied even if the overhanging perimeter is part of a bridge.\n"
-"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75% overhang speed will be applied, limited by the bridge speed."
+"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed."
 msgstr ""
 "Kapcsold be ezt a lehetőséget, hogy lassabban nyomtasson azokon a területeken, ahol a falak felfelé kunkorodhattak.\n"
 "Például további lassítás lép életbe éles sarkokon lévő túlnyúlások nyomtatásakor, mint amilyen a Benchy hajótestének eleje, csökkentve a több rétegen át felhalmozódó kunkorodást.\n"
@@ -16798,10 +16804,72 @@ msgstr ""
 "3. Ha még mindig megjelennek a hibák, kapcsold be az extrudálási sebesség simítását (ERS) az anyagáramlás átmeneteinek további simításához.\n"
 "\n"
 "Megjegyzés: ha ez a beállítás be van kapcsolva, a túlnyúló falakat a rendszer túlnyúlásként kezeli, vagyis a túlnyúlási sebesség akkor is érvényes, ha a túlnyúló fal egy áthidalás része.\n"
-"Például amikor a falak 100%-ban túlnyúlnak, és alattuk nincs alátámasztó fal, a 75%-os túlnyúlási sebesség lesz alkalmazva, az áthidalási sebesség által korlátozva."
+"Például amikor a falak 100%-ban túlnyúlnak, és alattuk nincs alátámasztó fal, a 75–100%-os túlnyúlási sebesség lesz alkalmazva, az áthidalási sebesség által korlátozva."
+
+# AI Translated
+msgid "Allow overhang speeds above wall speed"
+msgstr "Falsebességnél nagyobb túlnyúlási sebességek engedélyezése"
+
+# AI Translated
+msgid ""
+"Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall print faster than it would without the overhang.\n"
+"Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, such as small perimeters or resonance avoidance, are never sped up."
+msgstr ""
+"A túlnyúló külső és belső falakat gyorsabban nyomtatja, ha a túlnyúlási sebességük a falsebességnél nagyobbra van állítva, legfeljebb a filament max. volumetrikus sebességéig. Kikapcsolt állapotban a túlnyúlási sebességek miatt egy fal sosem nyomtatódik gyorsabban, mint túlnyúlás nélkül.\n"
+"Az áthidalások, a túlnyúló falak, a teljesen alátámasztatlan falak, az átlapolt varratok és azok a falak, amelyek sebességét más beállítások módosítják (például „Kis peremek” vagy „Rezonancia elkerülése”), sosem gyorsulnak fel."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Célsebesség, amikor a fal vonalszélességének 10%-a nincs alátámasztva. A „Felbontás” plusz 0.0025 mm-ig terjedő túlnyúlások szeletelési pontatlanságnak számítanak, és a tényleges falsebességgel készülnek. Az Arachne falgenerátorral a „Maximális fal eltérés” lép a „Felbontás” helyébe, ha nagyobb. Innen 10%-ig a sebesség lineárisan interpolálódik a tényleges falsebességtől erre az értékre. Ha a pontatlanság eléri a 10%-ot, a sebesség 10%-nál vált erre az értékre. A 0 érték kikapcsolja ezt a kezdeti interpolációt. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
 
 msgid "mm/s or %"
 msgstr "mm/s vagy %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Célsebesség, amikor a fal vonalszélességének 25%-a nincs alátámasztva. 10% és 25% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Célsebesség, amikor a fal vonalszélességének 50%-a nincs alátámasztva. 25% és 50% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Célsebesség, amikor a fal vonalszélességének 75%-a nincs alátámasztva. 50% és 75% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Célsebesség, amikor a fal vonalszélességének 87%-a nincs alátámasztva. 75% és 87% között a sebesség lineárisan interpolálódik az előző vezérlőponttól erre az értékre. Ha a „Lassítás felkunkorodó kerületeknél” ki van kapcsolva, a sebesség a 87%-nál érvényes értéktől a 100%-nál érvényes külső áthidalási sebességig interpolálódik; az áthidalási célsebességet a szerszámút eredeti sebessége korlátozza. Ha be van kapcsolva, ez az érték a teljes 87–100%-os tartományban érvényes, azzal a kivétellel, hogy a falsebességnél nagyobb érték 100%-nál a szerszámút eredeti sebességére esik vissza. A 0 érték ebben a vezérlőpontban a falsebességet használja, a meglévő sebességkorlátok mellett. A szomszédos célsebességek a vezérlőpontok közötti sebességet ettől még módosíthatják. A százalékos értékek a referencia-falsebességhez vannak viszonyítva. Az ennél nagyobb célsebességek csak akkor eredményeznek gyorsabb nyomtatást, ha a „Falsebességnél nagyobb túlnyúlási sebességek engedélyezése” be van kapcsolva, és ekkor is érvényesek rájuk a volumetrikus anyagáramlás, a hűtés és a „Lassítás felkunkorodó kerületeknél” korlátai."
 
 # AI Translated
 msgid ""
@@ -16813,8 +16881,16 @@ msgstr ""
 "\n"
 "Ezen felül, ha a Lassítás felkunkorodó kerületeknél ki van kapcsolva, akkor ez lesz azon túlnyúló falak nyomtatási sebessége is, amelyeket 13%-nál kisebb mértékben támaszt alá az alattuk lévő réteg, függetlenül attól, hogy híd vagy túlnyúlás részét képezik."
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "A belső hidak sebessége. Ha az érték százalékban van megadva, a bridge_speed alapján lesz kiszámítva. Az alapértelmezett érték 150%."
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"A belső hidak sebessége. Ha az érték százalékban van megadva, a bridge_speed alapján lesz kiszámítva.\n"
+"\n"
+"A kapott sebességet a filament \"Max. volumetrikus sebessége\" korlátozza."
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "A modell és a legkülső peremvonal közötti távolság"
@@ -17390,24 +17466,31 @@ msgstr "Ez a külön beállítás a <= small_perimeter_threshold sugarú kerüle
 msgid "Small perimeters threshold"
 msgstr "Kis kerületek küszöbértéke"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "A kis peremek hosszának küszöbértékét határozza meg. Az alapértelmezett érték 0 mm"
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Meghatározza, mely falak számítanak kis kerületnek. Egy zárt falhurok a „Kis peremek” sebességgel nyomtatódik, ha nem hosszabb egy ilyen sugarú kör kerületénél (2π × az érték). Például 1 mm a legfeljebb 2 mm átmérőjű kör alakú hurkokat fedi le. A kikapcsoláshoz állítsd 0-ra."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "Kis támaszfalak"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Ugyanaz, mint a „Kis peremek”, de a támaszokra vonatkozik. Ez a külön beállítás a támasz sebességét befolyásolja a `small_support_perimeter_threshold` értéknél kisebb vagy azzal egyenlő területeken. Ha százalékban van megadva (például: 80%), a fenti támasz- vagy támasz érintkező felület sebességéből számítódik."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Ugyanaz, mint a „Kis peremek”, de a támaszokra vonatkozik. Ez a külön beállítás a támasz és a támasz érintkező felület azon extrudálásaira vonatkozik, amelyeket a „Kis támaszfalak küszöbértéke” kicsinek tekint, így ha ez a küszöb 0 (az alapértelmezett), nincs hatása. Ha százalékban van megadva (például: 80%), a fenti támasz- vagy támasz érintkező felület sebességéből számítódik.\n"
+"\n"
+"Az eredő sebességet a filament „Max. volumetrikus sebesség” értéke korlátozza."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Kis támaszfalak küszöbértéke"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Ez állítja be a kis támaszfalak hosszának küszöbértékét. Az alapértelmezett küszöbérték 0 mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Meghatározza, mely támaszvonalak számítanak kicsinek. Egy támaszvonal vagy támaszhurok a „Kis támaszfalak” sebességgel nyomtatódik, ha nem hosszabb egy ilyen sugarú kör kerületénél (2π × az érték). Például 1 mm a legfeljebb 6,28 mm hosszú vonalakat fedi le. A kikapcsoláshoz állítsd 0-ra."
 
 msgid "Walls printing order"
 msgstr "Falak nyomtatási sorrendje"
@@ -19402,8 +19485,9 @@ msgstr "Áramláskompenzáció engedélyezése kis kitöltési területekhez."
 msgid "Flow Compensation Model"
 msgstr "Áramláskompenzációs modell"
 
-msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is expressed as a comma separated pair of values for extrusion length and flow correction factor. Each pair is on a separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\""
-msgstr "Áramláskompenzációs modell, amely a kis kitöltési területek áramlásának beállítására szolgál. A modell az extrudálási hossz és az áramláskorrekciós tényező vesszővel elválasztott értékpárjaiból áll. Minden pár külön sorban szerepel, pontosvesszővel zárva, a következő formátumban: \"1.234, 5.678;\""
+# AI Translated
+msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is a curve through points, each a pair of an extrusion length in mm and a flow correction factor. An extrusion gets the factor the curve gives for its length. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Áramláskompenzációs modell, amely a kis kitöltési területek áramlásának beállítására szolgál. A modell pontokon áthaladó görbe; minden pont egy mm-ben megadott extrudálási hosszból és egy áramláskorrekciós tényezőből áll. Minden extrudálás azt a tényezőt kapja, amelyet a görbe a hosszához rendel. A pontok grafikonon vagy táblázatban szerkeszthetők a gombbal megnyitható szerkesztőben."
 
 msgid "Maximum speed X"
 msgstr "Maximális sebesség X"
@@ -19717,18 +19801,15 @@ msgid "Smoothing segment length"
 msgstr "Simítási szegmenshossz"
 
 # AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "Az alacsonyabb érték simább extrudálási sebességátmeneteket eredményez. Ugyanakkor jelentősen nagyobb G-code fájlt és több feldolgozandó utasítást eredményez a nyomtató számára.\n"
 "\n"
-"A 3-as alapértelmezett érték a legtöbb esetben jól működik. Ha a nyomtató akad, növeld ezt az értéket, hogy csökkenjen a végrehajtott módosítások száma.\n"
-"\n"
-"Megengedett értékek: 0,5-5"
+"A 3-as érték a legtöbb esetben jól működik. Ha a nyomtató akad, növeld ezt az értéket, hogy csökkenjen a végrehajtott módosítások száma."
 
 msgid "Apply only on external features"
 msgstr "Csak külső elemekre alkalmazza"
@@ -20255,10 +20336,10 @@ msgstr "Varrat hézag"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "A varrat láthatóságának csökkentéséhez zárt hurkú extrudálásnál a hurok megszakad és a megadott mértékben rövidül.\n"
-"Ez az érték megadható milliméterben vagy a fúvóka átmérőjének százalékában. Ennek a paraméternek az alapértelmezett értéke 10%."
+"Ez az érték megadható milliméterben vagy a fúvóka átmérőjének százalékában."
 
 msgid "Scarf joint seam (beta)"
 msgstr "Átlapolt varrat (béta)"
@@ -20277,17 +20358,19 @@ msgstr "Feltételes szögküszöb"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "Ez az opció beállítja a feltételes átlapolt varrat alkalmazásának szögküszöbét.\n"
-"Ha a kerülethurokon belüli maximális szög meghaladja ezt az értéket (ami arra utal, hogy nincsenek éles sarkok), akkor átlapolt varrat lesz használva. Az alapértelmezett érték 155°."
+"Ha a kerülethurokon belüli maximális szög meghaladja ezt az értéket (ami arra utal, hogy nincsenek éles sarkok), akkor átlapolt varrat lesz használva."
 
 msgid "Conditional overhang threshold"
 msgstr "Feltételes túlnyúlási küszöb"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "Ez a beállítás határozza meg az átlapolt varratok túlnyúlási küszöbét. Ha a kerület alá nem támasztott része kisebb ennél a küszöbnél, a szeletelő átlapolt varratot alkalmaz. Az alapértelmezett küszöb a külső fal szélességének 40%-a. Teljesítménybeli okokból a túlnyúlás mértéke csak becsült érték."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "Ez a beállítás határozza meg az átlapolt varratok túlnyúlási küszöbét. Ha a kerület alá nem támasztott része kisebb ennél a küszöbnél, a szeletelő átlapolt varratot alkalmaz. A küszöb a külső fal szélességének százaléka. Teljesítménybeli okokból a túlnyúlás mértéke csak becsült érték."
 
 msgid "Scarf joint speed"
 msgstr "Átlapolt varrat sebessége"
@@ -20295,11 +20378,11 @@ msgstr "Átlapolt varrat sebessége"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "Ez az opció beállítja az átlapolt varratok nyomtatási sebességét. Ajánlott az átlapolt varratokat alacsony sebességgel nyomtatni (100 mm/s alatt). Az is javasolt, hogy kapcsold be az \"Extrudálási sebesség simítását\", ha az itt megadott sebesség jelentősen eltér a külső vagy belső fal sebességétől.\n"
 "\n"
-"Ha az itt megadott sebesség nagyobb, mint a külső vagy belső fal sebessége, a nyomtató a kettő közül a lassabbat fogja használni. Ha százalékban van megadva (pl. 80%), a sebesség a megfelelő külső vagy belső fali sebesség alapján lesz kiszámítva. Az alapértelmezett érték 100%."
+"Ha az itt megadott sebesség nagyobb, mint a külső vagy belső fal sebessége, a nyomtató a kettő közül a lassabbat fogja használni. Ha százalékban van megadva (pl. 80%), a sebesség a megfelelő külső vagy belső fali sebesség alapján lesz kiszámítva."
 
 msgid "Scarf joint flow ratio"
 msgstr "Átlapolt varrat anyagáramlása"
@@ -20312,10 +20395,10 @@ msgstr "Átlapolás kezdőmagassága"
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "Az átlapolás kezdőmagassága.\n"
-"Ez az érték megadható milliméterben vagy az aktuális rétegmagasság százalékában. Ennek a paraméternek az alapértelmezett értéke 0."
+"Ez az érték megadható milliméterben vagy az aktuális rétegmagasság százalékában."
 
 msgid "Scarf around entire wall"
 msgstr "Átlapolás a teljes fal mentén"
@@ -20406,8 +20489,8 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Törlés sebessége"
 
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "A törlés sebességét az itt megadott beállítás határozza meg. Ha az érték százalékban van megadva (pl. 80%), akkor azt a rendszer a mozgási sebességbeállítás alapján számítja ki. Ennek a paraméternek az alapértelmezett értéke 80%"
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "A törlés sebességét az itt megadott beállítás határozza meg. Ha az érték százalékban van megadva (pl. 80%), akkor azt a rendszer a mozgási sebességbeállítás alapján számítja ki."
 
 msgid "Skirt distance"
 msgstr "Szoknya távolsága"
@@ -20994,8 +21077,8 @@ msgstr "A támasz vonalszélessége. Ha százalékban van megadva, a fúvókaát
 msgid "Loop pattern interface"
 msgstr "Hurokminta felület"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "Lefedi a támasz felső érintkező rétegét körökkel. Alapértelmezés szerint letiltva."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "Lefedi a támasz felső érintkező rétegét körökkel."
 
 msgid "Support/raft interface"
 msgstr "Támasz/tutaj érintkező felülete"
@@ -21358,8 +21441,8 @@ msgstr "Az ágak átmérőjének szöge, ahogy lefelé haladva fokozatosan vasta
 msgid "Support wall loops"
 msgstr "Támaszfalak száma"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Ez a beállítás a támaszfalak számát adja meg a [0,2] tartományban. A 0 automatikus értéket jelent."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Ez a beállítás a támaszfalak számát adja meg. A 0 automatikus értéket jelent."
 
 msgid "Tree support with infill"
 msgstr "Fa támasz kitöltéssel"
@@ -21893,14 +21976,15 @@ msgid "Minimum wall length"
 msgstr "Minimális falhossz"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "Állítsd ezt az értéket úgy, hogy megakadályozza a rövid, nem zárt falak kinyomtatását, amelyek növelhetik a nyomtatási időt. Az érték a falszélesség többszöröse. A nagyobb értékek több és hosszabb falat távolítanak el.\n"
 "\n"
-"MEGJEGYZÉS: Az alsó és felső felületeket ez az érték nem érinti, hogy elkerülhetők legyenek a modell külsején megjelenő látható hézagok. Az alábbi „Falak és felületek” beállításai között az „Egyfalas küszöbérték” módosításával állíthatod be annak érzékenységét, hogy mi számít felső felületnek. Az „Egyfalas küszöbérték” csak akkor látható, ha ez a beállítás az alapértelmezett 0.5 fölé van állítva, vagy ha az egyfalú felső felületek engedélyezve vannak."
+"MEGJEGYZÉS: Az alsó és felső felületeket ez az érték nem érinti, hogy elkerülhetők legyenek a modell külsején megjelenő látható hézagok. Az alábbi „Falak és felületek” beállításai között az „Egyfalas küszöbérték” módosításával állíthatod be annak érzékenységét, hogy mi számít felső felületnek. Az „Egyfalas küszöbérték” csak akkor látható, ha ez a beállítás a 0.5 fölé van állítva, vagy ha az egyfalú felső felületek engedélyezve vannak."
 
 msgid "Maximum wall resolution"
 msgstr "Maximális falfelbontás"
@@ -38901,6 +38985,226 @@ msgstr "Becsült idő:"
 msgid "Remaining time:"
 msgstr "Hátralévő idő:"
 
+# AI Translated
+msgid "Visible range"
+msgstr "Látható sáv"
+
+# AI Translated
+msgid "Minimum"
+msgstr "Min."
+
+# AI Translated
+msgid "Maximum"
+msgstr "Max."
+
+# AI Translated
+msgid "Show range"
+msgstr "Tartomány"
+
+# AI Translated
+msgid "Show table"
+msgstr "Táblázat"
+
+msgid ""
+"Touchpad: two-finger scroll moves the graph in both directions.\n"
+"Pinch zooms both axes around the pointer."
+msgstr ""
+"Érintőpad: két ujjal mozgatható a grafikon.\n"
+"Csippentéssel mindkét tengely méretezhető a mutató körül."
+
+# AI Translated
+#. TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
+#. then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
+#, c-format, boost-format
+msgid ""
+"Drag a point to move it, or edit its values in the table.\n"
+"\n"
+"Mouse wheel: move horizontally.\n"
+"%s + mouse wheel: move vertically.\n"
+"%s + mouse wheel: zoom horizontally.\n"
+"%s + %s + mouse wheel: zoom vertically.\n"
+"\n"
+"Show range: enter exact bounds and press Enter or Apply.\n"
+"Show table: show or hide the point values.\n"
+"Reset View: show the full curve.\n"
+"Reset to defaults: restore the model's default points."
+msgstr ""
+"Húzza a pontot, vagy módosítsa értékeit a táblázatban.\n"
+"\n"
+"Egérgörgő: vízszintes mozgatás.\n"
+"%s + görgő: függőleges mozgatás.\n"
+"%s + görgő: vízszintes méretezés.\n"
+"%s + %s + görgő: függőleges méretezés.\n"
+"\n"
+"Tartomány: pontos határok után Enter vagy „Alkalmaz”.\n"
+"Táblázat: pontértékek megjelenítése vagy elrejtése.\n"
+"Teljes kép: a teljes görbe megjelenítése.\n"
+"Alappontok: a modell alappontjainak visszaállítása."
+
+# AI Translated
+msgid "Middle mouse button: drag to pan both axes."
+msgstr "Középső gomb: húzza mindkét tengelyt."
+
+# AI Translated
+msgid "Graph controls"
+msgstr "Grafikonkezelés"
+
+# AI Translated
+msgid "Reset View"
+msgstr "Teljes kép"
+
+# AI Translated
+msgid "Show the full curve."
+msgstr "Teljes görbe látszik."
+
+# AI Translated
+msgid "Export CSV"
+msgstr "CSV export"
+
+# AI Translated
+msgid "Export the current points to CSV. This does not save changes to the preset."
+msgstr "Pontok exportálása CSV-be. A beállítás módosításait nem menti."
+
+msgid "Import CSV"
+msgstr "CSV import"
+
+# AI Translated
+#, c-format, boost-format
+msgid "Maximum number of points: %d."
+msgstr "Pontok max. száma: %d."
+
+# AI Translated
+msgid "Import points from two CSV columns in table order. Comma or semicolon separators are supported."
+msgstr "Pontok importálása két CSV-oszlopból, táblasorrendben. Elválasztó: vessző vagy pontosvessző."
+
+# AI Translated
+msgid "Add point"
+msgstr "Pont hozzáadása"
+
+# AI Translated
+msgid "Remove point"
+msgstr "Pont eltávolítása"
+
+# AI Translated
+msgid "Reset to defaults"
+msgstr "Alappontok"
+
+# AI Translated
+msgid "CSV files (*.csv)|*.csv"
+msgstr "CSV-fájlok (*.csv)|*.csv"
+
+# AI Translated
+msgid "Could not read the CSV file."
+msgstr "A CSV-fájl nem olvasható."
+
+# AI Translated
+#. TRN %d is a one-based line number of the CSV text, %s is the error found in that line.
+#, c-format, boost-format
+msgid "CSV line %d: %s"
+msgstr "CSV %d. sor: %s"
+
+# AI Translated
+msgid "Could not write the CSV file."
+msgstr "A CSV-fájl nem írható."
+
+# AI Translated
+#. TRN %d is a one-based table row number, %s is the validation message for that row.
+#, c-format, boost-format
+msgid "Table row %d: %s"
+msgstr "Táblázat %d. sora: %s"
+
+# AI Translated
+#. TRN A line of the tooltip of a graph point. %1% is the name of an axis, e.g. "Extrusion length (mm)", %2% is the point's value on that axis.
+#, boost-format
+msgid "%1%: %2%"
+msgstr "%1%: %2%"
+
+# AI Translated
+msgid "Changes only the visible range of the graph, not the model values. Press Enter or Apply to update."
+msgstr "Csak a grafikon tartományát módosítja, a modellét nem. Frissítés: Enter vagy „Alkalmaz”."
+
+# AI Translated
+#, c-format, boost-format
+msgid "Allowed range: %s to %s."
+msgstr "Megengedett: %s – %s."
+
+# AI Translated
+msgid ""
+"Drag points on the graph or edit their extrusion length and flow correction factor in the table.\n"
+"Lengths and factors must strictly increase. The first length must be 0 and the last factor must be 1."
+msgstr ""
+"Húzza a grafikon pontjait, vagy szerkessze az extrúziós hosszt és áramláskorrekciós szorzót a táblázatban.\n"
+"A hosszak és tényezők szigorúan nőjenek. Az első hossz 0, az utolsó tényező 1 legyen."
+
+# AI Translated
+msgid "Extrusion length (mm)"
+msgstr "Extrúziós hossz (mm)"
+
+# AI Translated
+msgid "Flow correction factor"
+msgstr "Áramláskorrekciós szorzó"
+
+# AI Translated
+msgid "CSV must contain exactly two columns per line."
+msgstr "Minden CSV-sorban két oszlop kell."
+
+# AI Translated
+msgid "The curve contains too many points."
+msgstr "A görbe túl sok pontot tartalmaz."
+
+# AI Translated
+msgid "The CSV file contains no points."
+msgstr "A CSV-fájlban nincs pont."
+
+# AI Translated
+msgid "Enter finite bounds with minimum less than maximum."
+msgstr "Véges határok: minimum kisebb a maximumnál."
+
+# AI Translated
+msgid "Visible range bounds are outside the allowed limits."
+msgstr "A látható tartomány túllépi az engedett határokat."
+
+# AI Translated
+msgid "The visible range is too small."
+msgstr "A látható tartomány túl kicsi."
+
+# AI Translated
+msgid "Enter a finite number in each cell."
+msgstr "Minden cellába véges számot írjon."
+
+# AI Translated
+msgid "The model must contain at least two points."
+msgstr "A modellhez legalább két pont kell."
+
+# AI Translated
+msgid "The first extrusion length must be 0."
+msgstr "Az első extrudálási hossz legyen 0."
+
+# AI Translated
+msgid "Extrusion lengths must strictly increase."
+msgstr "Az extrudálási hosszak szigorúan nőjenek."
+
+# AI Translated
+msgid "Flow correction factors must strictly increase."
+msgstr "Áramláskorrekciós szorzók szigorúan nőjenek."
+
+# AI Translated
+msgid "The last flow correction factor must be 1."
+msgstr "Utolsó áramláskorrekciós szorzó legyen 1."
+
+# AI Translated
+msgid "The extrusion length limit depends on the current printer's bed size and model points."
+msgstr "Az extrudálási hossz korlátja az aktuális nyomtató ágyának méretétől és a modell pontjaitól függ."
+
+# AI Translated
+msgid "The model is empty. No flow compensation will be applied."
+msgstr "Üres modell. Nincs áramláskompenzáció."
+
+#. TRN %s is the reason the small area flow compensation model is invalid.
+#, c-format, boost-format
+msgid "Flow Compensation Model: %s"
+msgstr "Áramláskompenzációs modell: %s"
+
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
 "Precise wall\n"
@@ -39279,3 +39583,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "Az svg importálása sikertelen: az importált svg-adatok nem dolgozhatók fel."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Túlnyúlási metaadatok"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Csak a falak, a felső és alsó felületek, valamint a külső áthidalások túlnyúlási adatait írja a G-code-ba. Ezzel elérhetővé válik a Túlnyúlás nézet az előnézetben. A nyomtatóparancsok változatlanok maradnak, de a szeletelés tovább tarthat, és a G-code mérete megnőhet."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Túlnyúlás: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Túlnyúlás: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Túlnyúlás: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Túlnyúlás (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Túlnyúlás (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Csak a falakhoz, a felső és alsó felületekhez, valamint a külső áthidalásokhoz tartoznak túlnyúlási adatok."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Megjelenítés százalékban"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Megjelenítés logaritmikus skálán"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Támaszok elrejtése"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Be: az egyes vonalak szélességének azon része, amely alatt nincs anyag. Az egy teljes vonalszélességnél jobban túlnyúló falak a maximális arányt mutatják.\n"
+"Ki: szög. A külső falak a felületük szögét, a belső falak a saját külső élük szögét mutatják. A felső és alsó felületek és a külső áthidalások egyenértékű szöget mutatnak, amely 90°-ra ugrik, amint teljesen alátámasztatlanná válnak."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "A színeket a kis értékek között osztja el, így az enyhe túlnyúlások jobban látszanak, míg a meredekek az utolsó színeken osztoznak."

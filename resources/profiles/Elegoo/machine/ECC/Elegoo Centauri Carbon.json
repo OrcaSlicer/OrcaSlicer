@@ -1,7 +1,7 @@
 {
 	"type": "machine_model",
 	"name": "Elegoo Centauri Carbon",
-	"model_id": "Elegoo-CC",
+	"model_id": "elegoo-elegoo-centauri-carbon",
 	"nozzle_diameter": "0.4;0.2;0.6;0.8",
 	"machine_tech": "FFF",
 	"family": "Elegoo",

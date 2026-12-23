@@ -103,6 +103,7 @@
 #include "libslic3r/Model.hpp"
 #include "libslic3r/ModelArrange.hpp"
 #include "libslic3r/Platform.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/PrintConfig.hpp"
 #include "libslic3r/SLAPrint.hpp"
@@ -168,7 +169,10 @@ using json = nlohmann::json;
 #endif
 
 #ifdef SLIC3R_GUI
+    #include "slic3r/GUI/CommandCatalog.hpp"
     #include "slic3r/GUI/GUI_Init.hpp"
+    #include "slic3r/GUI/Mcp/McpStdioBridge.hpp"
+    #include "slic3r/GUI/NativeCommands.hpp"
     // BBLPrinterAgent::from_orca_filament_id(); the map and its lookups live in libslic3r_gui,
     // which only a SLIC3R_GUI build links (see target_link_libraries(OrcaSlicer libslic3r_gui)
     // in CMakeLists).
@@ -1218,17 +1222,26 @@ int CLI::run(int argc, char **argv)
     // Save the thread ID of the main thread.
     save_main_thread_id();
 
+#ifdef SLIC3R_GUI
+    // The stdio bridge is a plain pipe to a running GUI instance; it needs none of the setup below.
+    for (int i = 1; i < argc; ++i)
+        if (std::strcmp(argv[i], "--mcp-stdio") == 0)
+            return Slic3r::GUI::Mcp::run_stdio_bridge(argc, argv, []() -> const Slic3r::GUI::CommandCatalog& {
+                return Slic3r::GUI::NativeCommands::instance();
+            });
+#endif
+
 #ifdef __WXGTK__
     // ------------------------------------------------------------------
     // Linux backend selection — runtime, based on GDK_BACKEND env var.
     //
     //   GDK_BACKEND unset (DEFAULT)    Wayland path.
     //                                  GTK auto-picks Wayland on Wayland
-    //                                  sessions and X11 otherwise. WebKit
-    //                                  XWayland-compositing workaround
-    //                                  applied only when actually on
-    //                                  XWayland. XInitThreads gated on
-    //                                  DISPLAY presence.
+    //                                  sessions and X11 otherwise. Outside
+    //                                  the Flatpak, WebKit avoids its
+    //                                  hardware DMABUF path on Wayland.
+    //                                  XInitThreads gated on DISPLAY
+    //                                  presence.
     //
     //   GDK_BACKEND=x11   (OPT-IN)     X11/XWayland mode. Applies the
     //                                  v2.3.2 workarounds that the X11
@@ -1243,10 +1256,11 @@ int CLI::run(int argc, char **argv)
     // opt-in path. The ~2020-era WebKit2GTK XWayland compositor bug it
     // worked around appears fixed in WebKit2GTK >= 2.42; leaving it
     // unset preserves WebKit hardware acceleration on Device / Setup
-    // Wizard / login / store. The default path applies it only where it
-    // forces GDK_BACKEND=x11 below (a build without EGL, so the app really
-    // runs through XWayland), and only when the linked WebKitGTK predates
-    // the fix (< 2.42), as a conservative fallback for older WebKit.
+    // Wizard / login / store. The default path applies it where it forces
+    // GDK_BACKEND=x11 below (a build without EGL, which runs through
+    // XWayland) on WebKitGTK < 2.42, and in a Wayland session outside the
+    // Flatpak on WebKitGTK 2.42 and 2.43, which ignore the shared-memory
+    // transport.
     // ------------------------------------------------------------------
     {
         const char* gdk_backend = ::getenv("GDK_BACKEND");
@@ -1254,16 +1268,33 @@ int CLI::run(int argc, char **argv)
         // honours the first backend in the comma-separated list).
         const bool x11_opt_in = gdk_backend && boost::starts_with(gdk_backend, "x11");
 
-        // NVIDIA's proprietary driver cannot back WebKitGTK's DMABUF renderer.
-        // Force the shared-memory transport, which keeps compositing and threaded
-        // scrolling; the second variable clears Debian/Ubuntu/openSUSE's isNVIDIA().
-        if (::access("/proc/driver/nvidia/version", F_OK) == 0 && WebView::SupportsForceSharedMemory()) {
-            ::setenv("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1", /* replace */ false);
-            ::setenv("WEBKIT_FORCE_DMABUF_RENDERER", "1", /* replace */ false);
-        }
+        const bool nvidia = ::access("/proc/driver/nvidia/version", F_OK) == 0;
 
-        if (is_hypervisor_guest() && WebView::SupportsForceSharedMemory())
-            ::setenv("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1", /* replace */ false);
+        // The Wayland default below forces GDK_BACKEND=x11 in a build without EGL, so that build runs through XWayland.
+        #if defined(wxHAS_EGL) && wxHAS_EGL
+        constexpr bool wx_has_egl = true;
+        #else
+        constexpr bool wx_has_egl = false;
+        #endif
+
+        // System WebKitGTK builds such as Ubuntu's 2.52 on Intel and Debian's 2.54 on AMD freeze the window under
+        // Wayland on their hardware DMABUF path; affected builds can't be told apart, so the default path avoids it
+        // for every WebKitGTK outside the Flatpak.
+        const bool system_webkit_on_wayland = wx_has_egl && !x11_opt_in && wayland_socket_available() &&
+                                              !is_running_in_flatpak();
+
+        // NVIDIA's proprietary driver and virtual GPUs cannot back the DMABUF renderer either, and the
+        // shared-memory transport keeps compositing on.
+        if (WebView::SupportsForceSharedMemory()) {
+            if (nvidia || is_hypervisor_guest() || system_webkit_on_wayland)
+                ::setenv("WEBKIT_DMABUF_RENDERER_FORCE_SHM", "1", /* replace */ false);
+            // Clears the isNVIDIA() early return that Debian, Ubuntu and openSUSE patch into WebKitGTK.
+            if (nvidia)
+                ::setenv("WEBKIT_FORCE_DMABUF_RENDERER", "1", /* replace */ false);
+        } else if (system_webkit_on_wayland && !WebView::NeedsCompositingWorkaround()) {
+            // WebKitGTK 2.42 and 2.43 have the DMABUF renderer but ignore the shared-memory switch.
+            ::setenv("WEBKIT_DISABLE_COMPOSITING_MODE", "1", /* replace */ false);
+        }
 
         if (x11_opt_in) {
             // ===== X11 / XWayland (opted in via GDK_BACKEND=x11) =====
@@ -1287,8 +1318,7 @@ int CLI::run(int argc, char **argv)
             // deps were not rebuilt.
             #if !defined(wxHAS_EGL) || !wxHAS_EGL
             {
-                const char* wayland_env = ::getenv("WAYLAND_DISPLAY");
-                if (wayland_env && *wayland_env) {
+                if (wayland_socket_available()) {
                     BOOST_LOG_TRIVIAL(warning) << "Wayland detected but wxWidgets has no EGL support (wxHAS_EGL is OFF). Forcing X11 backend.";
                     ::setenv("GDK_BACKEND", "x11", true);
 
@@ -1346,6 +1376,13 @@ int CLI::run(int argc, char **argv)
         boost::nowide::cerr << "setup params error" << std::endl;
         return CLI_INVALID_PARAMS;
     }
+    // Read before the GUI branch below so that --debug applies in GUI mode too. setup() has
+    // defaulted every CLI option by now, so only m_given_option_keys says whether one was given,
+    // and nothing enforces the 0 to 5 range the option documents.
+    if (const ConfigOptionInt *opt_debug = m_config.opt<ConfigOptionInt>("debug");
+        opt_debug && m_given_option_keys.count("debug") > 0)
+        set_command_line_logging_level((unsigned int) std::clamp(opt_debug->value, 0, 5));
+
     BOOST_LOG_TRIVIAL(info) << "finished setup params, argc="<< argc << std::endl;
     std::string temp_path = per_user_temp_dir(wxFileName::GetTempDir().utf8_str().data(), per_user_temp_id());
     // Some consumers write into the temp root directly, so create it up front.
@@ -1482,15 +1519,22 @@ int CLI::run(int argc, char **argv)
     }
 
     bool start_gui = m_actions.empty() && !downward_check;
+    // --run runs its file in the GUI, so it is refused where no GUI starts rather than left unrun.
+    if (!start_gui && m_given_option_keys.count("run") > 0) {
+        std::string flag = m_actions.empty() ? std::string("downward_check") : m_actions.front();
+        std::replace(flag.begin(), flag.end(), '_', '-');
+        boost::nowide::cerr << "--run cannot be combined with --" << flag << std::endl;
+        record_exit_reson(outfile_dir, CLI_INVALID_PARAMS, 0, cli_errors[CLI_INVALID_PARAMS], sliced_info);
+        flush_and_exit(CLI_INVALID_PARAMS);
+    }
     if (start_gui) {
         BOOST_LOG_TRIVIAL(info) << "no action, start gui directly" << std::endl;
 #ifdef SLIC3R_GUI
     #if !defined(_WIN32) && !defined(__APPLE__)
         // likely some linux / unix system
         const char *display = boost::nowide::getenv("DISPLAY");
-        const char *wayland_display = boost::nowide::getenv("WAYLAND_DISPLAY");
-        if (! ((display && *display) || (wayland_display && *wayland_display))) {
-            boost::nowide::cerr << "Neither DISPLAY nor WAYLAND_DISPLAY set, GUI mode not available." << std::endl << std::endl;
+        if (! ((display && *display) || wayland_socket_available())) {
+            boost::nowide::cerr << "Neither DISPLAY nor a Wayland socket found, GUI mode not available." << std::endl << std::endl;
             this->print_help(false);
             // Indicate an error.
             return 1;
@@ -1526,6 +1570,22 @@ int CLI::run(int argc, char **argv)
         //BBS: remove GCodeViewer as separate APP logic
         //params.start_as_gcodeviewer = start_as_gcodeviewer;
 
+        // --mcp-port opens the endpoint as --mcp does, whatever its value. Every option has a value after setup(),
+        // so whether it was given is read from the options the command line named.
+        if (const auto *opt = m_config.opt<ConfigOptionBool>("mcp"))
+            params.mcp.enable = opt->value;
+        if (m_given_option_keys.count("mcp_port") > 0)
+            params.mcp.enable = true;
+        if (const auto *opt = m_config.opt<ConfigOptionInt>("mcp_port"))
+            params.mcp.port = opt->value;
+        // Resolved now: the GUI moves the working directory to <data_dir>/log before the replay or script runs.
+        if (m_given_option_keys.count("run") > 0) {
+            params.mcp.run_file = resolve_cli_input_path(m_config.opt_string("run"));
+            params.mcp.run_out  = resolve_cli_input_path(m_config.opt_string("outputdir"));
+        }
+        params.unrestricted_scripts = m_config.opt_bool("unrestricted_scripts");
+        params.cad                  = m_config.opt_bool("cad");
+
         BOOST_LOG_TRIVIAL(info) << "begin to launch OrcaSlicer GUI soon";
         return Slic3r::GUI::GUI_Run(params);
 #else // SLIC3R_GUI
@@ -1536,16 +1596,14 @@ int CLI::run(int argc, char **argv)
 #endif // SLIC3R_GUI
     }
 
-    // Setup logging for CLI
+    // --debug is applied above, so this applies only the option's own default.
     const ConfigOptionInt* opt_loglevel = m_config.opt<ConfigOptionInt>("debug");
-    if (opt_loglevel) {
+    if (opt_loglevel && m_given_option_keys.count("debug") == 0) {
         set_logging_level(opt_loglevel->value);
     }
-    else {
-        set_logging_level(2);
-    }
+    // An empty name makes boost::log write a "00000.log" into the working directory.
     const ConfigOptionString* opt_logfile = m_config.opt<ConfigOptionString>("logfile");
-    if (opt_logfile) {
+    if (opt_logfile && !opt_logfile->value.empty()) {
         set_logging_file(opt_logfile->value);
     }
 
@@ -3365,6 +3423,29 @@ int CLI::run(int argc, char **argv)
             flush_and_exit(ret);
         }
     }
+    //ORCA: default curr_bed_type from the printer, as PresetBundle::load_presets() does.
+    if (!new_printer_name.empty() && current_printer_name.empty() && !m_config.has("curr_bed_type")) {
+        std::string   bundle_error;
+        PresetBundle *bundle = ensure_cli_preset_bundle(bundle_error);
+        if (bundle == nullptr) {
+            BOOST_LOG_TRIVIAL(warning) << "CLI: no preset bundle for curr_bed_type default: " << bundle_error;
+        } else {
+            Preset *printer_preset = bundle->printers.find_preset2(new_printer_name, true);
+            Preset  shell(Preset::TYPE_PRINTER, new_printer_name);
+            if (printer_preset == nullptr) {
+                //ORCA: not in the bundle, so read default_bed_type off the resolved config.
+                shell.config   = load_machine_config;
+                printer_preset = &shell;
+            }
+            BedType bed_type = printer_preset->get_default_bed_type(bundle);
+            if (bed_type > btDefault && bed_type < btCount) {
+                m_print_config.set_key_value("curr_bed_type", new ConfigOptionEnum<BedType>(bed_type));
+                BOOST_LOG_TRIVIAL(info) << boost::format("CLI: curr_bed_type defaulted from printer '%1%' to %2%")
+                                               % new_printer_name % int(bed_type);
+            }
+        }
+    }
+
     if (m_print_config.option<ConfigOptionFloats>("nozzle_diameter")) {
         new_extruder_count = m_print_config.option<ConfigOptionFloats>("nozzle_diameter")->values.size();
         new_is_multi_extruder = new_extruder_count > 1;
@@ -3846,7 +3927,7 @@ int CLI::run(int argc, char **argv)
             }
         }
 
-        // The stored values cannot be told apart per filament, so they are kept as they are unless every slot has a config.
+        // Older projects have no slot boundaries for device options. Rebuild them only with a config for every slot.
         std::vector<const DynamicPrintConfig *> filament_configs(filament_count, nullptr);
         for (size_t index = 0; index < load_filaments_config.size(); index++)
             if (load_filaments_index[index] >= 1 && load_filaments_index[index] <= filament_count)
@@ -3860,11 +3941,7 @@ int CLI::run(int argc, char **argv)
         } else {
             const DynamicPrintConfig no_preset;
             std::replace(filament_configs.begin(), filament_configs.end(), static_cast<const DynamicPrintConfig *>(nullptr), &no_preset);
-            DynamicPrintConfig dev_config;
-            set_filament_dev_options(dev_config, filament_configs);
-            for (const std::string &key : dev_config.keys())
-                if (project_keys.count(key) == 0)
-                    m_print_config.set_key_value(key, dev_config.option(key)->clone());
+            set_filament_dev_options(m_print_config, filament_configs, project_keys);
         }
 
         if (m_print_config.option<ConfigOptionStrings>("filament_extruder_variant")) {
@@ -3956,7 +4033,14 @@ int CLI::run(int argc, char **argv)
             }
 
             //computing
+            // Standalone filament presets may omit these: a missing diameter follows the first filament, a missing
+            // support flag is off.
+            auto *filament_diameter = static_cast<ConfigOptionVectorBase *>(m_print_config.option("filament_diameter", true));
+            if (filament_diameter->size() < project_filament_count)
+                filament_diameter->resize(project_filament_count);
             ConfigOptionBools* filament_is_support = m_print_config.option<ConfigOptionBools>("filament_is_support", true);
+            if (filament_is_support->size() < project_filament_count)
+                filament_is_support->values.resize(project_filament_count, false);
 
             const std::vector<int> &min_flush_volumes = Slic3r::GUI::get_min_flush_volumes(m_print_config, 0);
 
@@ -4055,6 +4139,18 @@ int CLI::run(int argc, char **argv)
     else
     {
         BOOST_LOG_TRIVIAL(warning) << boost::format("no filament colors found in projects");
+    }
+
+    // The matrix can still be sized for another filament count: the one a project's presets shipped, the
+    // schema default (a 4x4 table) the defaults merge adds, or one computed above for fewer colours than
+    // filaments. G-code export rejects a matrix that is not filaments^2 x extruders, so bring it to the
+    // loaded counts the way the GUI does, keeping the pairs it had. One filament needs no matrix.
+    const ConfigOptionFloats *filament_diameter_option = m_print_config.option<ConfigOptionFloats>("filament_diameter");
+    if (filament_count > 1 && filament_diameter_option && filament_diameter_option->values.size() == static_cast<size_t>(filament_count)) {
+        for (const char *key : { "flush_volumes_matrix", "flush_volumes_vector", "flush_multiplier" })
+            if (!m_print_config.has(key))
+                m_print_config.set_key_value(key, print_config_def.get(key)->default_value->clone());
+        resize_flush_volumes_matrix(m_print_config, static_cast<size_t>(filament_count), static_cast<size_t>(new_extruder_count));
     }
 
     //BBS: set default to ptFFF
@@ -4280,6 +4376,8 @@ int CLI::run(int argc, char **argv)
     if (printer_technology == ptFFF) {
         fff_print_config.apply(m_print_config, true);
         m_print_config.apply(fff_print_config, true);
+        if (filament_count > 0)
+            ensure_filament_variant_columns(m_print_config, size_t(filament_count));
         //ORCA: an option no preset or project defines has just come in as its single default value, and a
         //      command line override may hold one value per filament.
         normalize_filament_values_to_variants(m_print_config);
@@ -4724,6 +4822,12 @@ int CLI::run(int argc, char **argv)
     };
     if (plate_data_src.size() > 0)
     {
+        // Assign objects to plates on the bed the project was saved with, because the new bed's shape on the
+        // old plate grid does not match the plates the objects were placed on.
+        const bool retarget_bed = (translate_old || shrink_to_new_bed > 0) && old_printable_area.size() >= 4;
+        if (retarget_bed)
+            partplate_list.set_shapes(make_counter_clockwise(old_printable_area), old_exclude_area, {}, {}, {}, bed_texture,
+                                      height_to_lid, height_to_rod);
         partplate_list.load_from_3mf_structure(plate_data_src);
 
         int plate_count = partplate_list.get_plate_count();
@@ -4737,6 +4841,11 @@ int CLI::run(int argc, char **argv)
         }
 
         translate_models(partplate_list, m_print_config);
+        if (retarget_bed) {
+            partplate_list.set_shapes(make_counter_clockwise(current_printable_area), current_exclude_area, current_wrapping_exclude_area,
+                                      current_extruder_areas, current_extruder_print_heights, bed_texture, height_to_lid, height_to_rod);
+            partplate_list.reload_all_objects();
+        }
     }
 
     /*for (ModelObject *model_object : m_models[0].objects)
@@ -5532,10 +5641,7 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
                 }
 
-                arrangement::update_arrange_params(arrange_cfg, &m_print_config, selected);
-                arrangement::update_selected_items_inflation(selected, &m_print_config, arrange_cfg);
-                arrangement::update_unselected_items_inflation(unselected, &m_print_config, arrange_cfg);
-                arrangement::update_selected_items_axis_align(selected, &m_print_config, arrange_cfg);
+                arrangement::update_arrange_items(selected, unselected, &m_print_config, arrange_cfg);
 
                 beds = get_shrink_bedpts(&m_print_config, arrange_cfg);
 
@@ -6007,10 +6113,7 @@ int CLI::run(int argc, char **argv)
                     arrange_cfg.align_to_y_axis = (printer_structure_opt->value == PrinterStructure::psI3);
                 }
 
-                arrangement::update_arrange_params(arrange_cfg, &m_print_config, selected);
-                arrangement::update_selected_items_inflation(selected, &m_print_config, arrange_cfg);
-                arrangement::update_unselected_items_inflation(unselected, &m_print_config, arrange_cfg);
-                arrangement::update_selected_items_axis_align(selected, &m_print_config, arrange_cfg);
+                arrangement::update_arrange_items(selected, unselected, &m_print_config, arrange_cfg);
 
                 beds=get_shrink_bedpts(&m_print_config, arrange_cfg);
 
@@ -6837,6 +6940,12 @@ int CLI::run(int argc, char **argv)
                                     else
                                         filament_maps = part_plate->get_real_filament_maps(m_print_config);
 
+                                    // The checks below index per-nozzle tables with these values; as in Print::apply,
+                                    // a nozzle outside [1, nozzle count] means nozzle 1.
+                                    for (int &nozzle : filament_maps)
+                                        if (nozzle < 1 || nozzle > new_extruder_count)
+                                            nozzle = 1;
+
                                     // Multi-nozzle printers need the per-filament volume assignment as a grouping
                                     // input in the manual modes: synthesize it from the per-extruder flow types when
                                     // the caller did not provide one (an extruder whose nozzle stats span several
@@ -6917,7 +7026,9 @@ int CLI::run(int argc, char **argv)
                                     for (int f_index = 0; f_index < plate_filaments.size(); f_index++) {
                                         for (int f_index = 0; f_index < plate_filaments.size(); f_index++) {
                                             if (plate_filaments[f_index] <= filament_count) {
-                                                int filament_extruder = filament_maps[plate_filaments[f_index] - 1];
+                                                // A filament the map leaves out prints with nozzle 1, as in the final map.
+                                                const int filament_extruder = plate_filaments[f_index] <= int(filament_maps.size()) ?
+                                                                                  filament_maps[plate_filaments[f_index] - 1] : 1;
                                                 std::string filament_type;
                                                 m_print_config.get_filament_type(filament_type, plate_filaments[f_index] - 1);
                                                 auto *filament_printable_status = dynamic_cast<const ConfigOptionInts *>(m_print_config.option("filament_printable"));
@@ -7028,7 +7139,7 @@ int CLI::run(int argc, char **argv)
                                 is_bbl_vendor_preset = (current_printer_system_name.compare(0, 9, "Bambu Lab") == 0);
                             BOOST_LOG_TRIVIAL(info) << boost::format("new_printer_name: %1%, current_printer_system_name %2%, is_bbl_vendor_preset %3%")%new_printer_name %current_printer_system_name %is_bbl_vendor_preset;
                         }
-                        (dynamic_cast<Print*>(print))->is_BBL_printer() = is_bbl_vendor_preset;
+                        (dynamic_cast<Print*>(print))->set_machine(Machine::from_bambu_flag(is_bbl_vendor_preset));
 
                         std::vector<StringObjectException> warnings;
                         print_fff->set_check_multi_filaments_compatibility(!allow_mix_temp);
@@ -7079,6 +7190,7 @@ int CLI::run(int argc, char **argv)
                         else {
                             if (pre_check && (partplate_list.get_plate_count() > 1)) //continue to next plate directly
                                 continue;
+                            m_sliced_machine = Machine::from_bambu_flag(is_bbl_vendor_preset);
                             try {
                                 std::string outfile_final;
                                 BOOST_LOG_TRIVIAL(info) << "start Print::process for partplate "<<index+1 << std::endl;
@@ -8001,6 +8113,10 @@ int CLI::run(int argc, char **argv)
             calibration_thumbnails.push_back(calibration_data);*/
 
             PlateBBoxData* plate_bbox = new PlateBBoxData();
+            if (const auto& bbox = gcode_result->first_layer_print_bbox; bbox) {
+                plate_bbox->first_layer_print_min = {bbox->min.x(), bbox->min.y()};
+                plate_bbox->first_layer_print_max = {bbox->max.x(), bbox->max.y()};
+            }
             std::vector<BBoxData>& id_bboxes = plate_bbox->bbox_objs;
             BoundingBoxf bbox_all;
             PrintSequence curr_plate_seq = part_plate->get_print_seq();
@@ -8170,7 +8286,6 @@ int CLI::run(int argc, char **argv)
 
 bool CLI::setup(int argc, char **argv)
 {
-    // Detect the operating system flavor after SLIC3R_LOGLEVEL is set.
     detect_platform();
 
 #ifdef WIN32
@@ -8425,6 +8540,7 @@ bool CLI::export_project(Model *model, std::string& path, PlateDataPtrs &partpla
     store_params.id_bboxes = plate_bboxes;
     store_params.strategy = SaveStrategy::Silence|SaveStrategy::WithGcode|SaveStrategy::SplitModel|SaveStrategy::UseLoadedId|SaveStrategy::ShareMesh;
     store_params.export_plate_idx = plate_to_export;
+    store_params.machine = m_sliced_machine;
     if (minimum_save)
         store_params.strategy = store_params.strategy | SaveStrategy::SkipModel;
 

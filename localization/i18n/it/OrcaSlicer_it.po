@@ -3,7 +3,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: Orca Slicer\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-11-06 11:06-0600\n"
+"POT-Creation-Date: 2026-11-17 13:42+0100\n"
 "PO-Revision-Date: \n"
 "Last-Translator: \n"
 "Language-Team: \n"
@@ -6456,6 +6456,10 @@ msgstr "Altezza strato"
 
 msgid "Line Width"
 msgstr "Larghezza linea"
+
+# AI Translated
+msgid "Overhang"
+msgstr "Sporgenza"
 
 msgid "Actual Speed"
 msgstr "Velocità effettiva"
@@ -13242,8 +13246,10 @@ msgstr "Velocità altri strati"
 msgid "Overhang speed"
 msgstr "Velocità sulle sporgenze"
 
-msgid "This is the speed for various overhang degrees. Overhang degrees are expressed as a percentage of line width. 0 speed means no slowing down for the overhang degree range and wall speed is used"
-msgstr "Indica la velocità per vari gradi di sporgenza. I gradi di sporgenza sono espressi come percentuale della larghezza della linea. Velocità 0 significa che non c'è rallentamento per l'intervallo di gradi di sporgenza e viene utilizzata la velocità della parete"
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Overhang is the unsupported fraction of the wall line width. Speeds are interpolated between targets at 10%, 25%, 50%, 75% and 87%. The reference speed is the outer or inner wall speed after volumetric and scarf-seam limits; percentage values use this reference. Targets above it print faster only with Allow overhang speeds above wall speed enabled; other targets retain existing path-speed limits. Setting the first target to 0 disables interpolation below 10%. For the remaining targets, 0 uses wall speed at that point; neighboring targets can still change speed in between."
+msgstr "La sporgenza è la frazione non supportata della larghezza della linea della parete. Le velocità vengono interpolate tra gli obiettivi posti al 10%, 25%, 50%, 75% e 87%. La velocità di riferimento è la velocità della parete esterna o interna dopo i limiti volumetrici e della cucitura obliqua; i valori percentuali sono calcolati su questo riferimento. Gli obiettivi superiori al riferimento stampano più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato; gli altri obiettivi mantengono i limiti di velocità esistenti del percorso. Impostando il primo obiettivo a 0 si disattiva l'interpolazione sotto il 10%. Per gli altri obiettivi, 0 usa la velocità della parete in quel punto; gli obiettivi vicini possono comunque variare la velocità tra un punto e l'altro."
 
 msgid "Set speed for external and internal bridges"
 msgstr "Imposta la velocità per ponti esterni e interni"
@@ -15294,13 +15300,13 @@ msgstr "Il modificatore %1% \"%2%\" di \"%3%\" (%4% in totale) copre un intero p
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "il modificatore \"%1%\" di \"%2%\" non ha avuto effetto sulla cucitura (potrebbe non raggiungere la linea centrale del perimetro stampato)"
+msgid "modifier \"%1%\" of \"%2%\" had no effect on the seam"
+msgstr "il modificatore \"%1%\" di \"%2%\" non ha avuto effetto sulla cucitura"
 
 # AI Translated
 #, boost-format
-msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam (it might not reach the centerline of the printed perimeter)"
-msgstr "il modificatore \"%1%\" di \"%2%\" (%3% in totale) non ha avuto effetto sulla cucitura (potrebbe non raggiungere la linea centrale del perimetro stampato)"
+msgid "modifier \"%1%\" of \"%2%\" (%3% in total) had no effect on the seam"
+msgstr "il modificatore \"%1%\" di \"%2%\" (%3% in totale) non ha avuto effetto sulla cucitura"
 
 # AI Translated
 msgid "Seam placement may differ from expected."
@@ -15559,8 +15565,8 @@ msgstr "Le temperature degli ugelli selezionate sono incompatibili. La temperatu
 msgid "Invalid recommended nozzle temperature range. The lower bound must be lower than the upper bound."
 msgstr "Intervallo di temperatura dell'ugello consigliato non valido. Il limite inferiore deve essere minore del limite superiore."
 
-msgid "If you still want to print, you can enable the option in Preferences / Control / Slicing / Remove mixed temperature restriction."
-msgstr "Se desideri comunque stampare, puoi abilitare l'opzione in Preferenze / Controllo / Elaborazione / Rimuovi restrizione temperature miste."
+msgid "If you still want to print, you can enable the option in Preferences / Behaviour / Prepare / Remove mixed temperature restriction."
+msgstr "Se desideri comunque stampare, puoi abilitare l'opzione in Preferenze / Comportamento / Prepara / Rimuovi restrizione temperature miste."
 
 msgid "No extrusions under current settings."
 msgstr "Nessuna estrusione con le impostazioni attuali."
@@ -16702,7 +16708,7 @@ msgid ""
 "3. If artifacts still appear, enable Extrusion Rate Smoothing (ERS) to further smooth the flow transitions.\n"
 "\n"
 "Note: When this option is enabled, overhang perimeters are treated like overhangs, meaning the overhang speed is applied even if the overhanging perimeter is part of a bridge.\n"
-"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75% overhang speed will be applied, limited by the bridge speed."
+"For example, when the perimeters are 100% overhanging, with no wall supporting them from underneath, the 75–100% overhang speed will be applied, limited by the bridge speed."
 msgstr ""
 "Abilita questa opzione per rallentare la stampa nelle aree in cui i perimetri potrebbero essersi arricciati verso l'alto.\n"
 "Ad esempio, verrà applicato un rallentamento aggiuntivo durante la stampa di sporgenze su angoli acuti come la parte anteriore dello scafo del Benchy, riducendo l'arricciamento che si accumula su più strati.\n"
@@ -16717,10 +16723,73 @@ msgstr ""
 "3. Se gli artefatti persistono, abilita 'Livellamento velocità di estrusione' (ERS) per uniformare ulteriormente le transizioni di flusso.\n"
 "\n"
 "Nota: quando questa opzione è abilitata, i perimetri in sporgenza vengono trattati come sporgenze, il che significa che la velocità per le sporgenze viene applicata anche se il perimetro in sporgenza fa parte di un ponte.\n"
-"Ad esempio, quando i perimetri sono in sporgenza al 100%, senza alcuna parete a sostenerli da sotto, verrà applicata la velocità per sporgenze del 75%, limitata dalla velocità del ponte."
+"Ad esempio, quando i perimetri sono in sporgenza al 100%, senza alcuna parete a sostenerli da sotto, verrà applicata la velocità per sporgenze del 75–100%, limitata dalla velocità del ponte."
+
+# AI Translated
+msgid "Allow overhang speeds above wall speed"
+msgstr "Consenti velocità sulle sporgenze superiori alla velocità della parete"
+
+# AI Translated
+# Needs human review: "overhang walls" is the Overhang wall feature type (walls printed as bridges), so it is quoted as "Parete sporgente" to keep it apart from the overhanging walls of the first sentence; check it reads right.
+msgid ""
+"Print overhanging outer and inner walls faster when their overhang speed is set above the wall speed, up to the maximum volumetric speed of the filament. When disabled, overhang speeds never make a wall print faster than it would without the overhang.\n"
+"Bridges, overhang walls, fully unsupported walls, scarf seams and walls whose speed other settings change, such as small perimeters or resonance avoidance, are never sped up."
+msgstr ""
+"Stampa più velocemente le pareti esterne e interne sporgenti quando la loro velocità sulle sporgenze è impostata sopra la velocità della parete, fino alla velocità volumetrica massima del filamento. Se disabilitato, le velocità sulle sporgenze non rendono mai la stampa di una parete più veloce di quanto sarebbe senza sporgenza.\n"
+"Ponti, pareti di tipo \"Parete sporgente\", pareti completamente non supportate, cuciture oblique e pareti la cui velocità è modificata da altre impostazioni, come i perimetri piccoli o la prevenzione della risonanza, non vengono mai accelerati."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "0–10%"
+msgstr "0–10%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 10% of the wall line width is unsupported. Overhangs up to the Resolution plus 0.0025 mm count as slicing inaccuracy and keep the actual wall speed. With the Arachne wall generator, the Maximum wall deviation replaces the Resolution if it is larger. From there to 10%, speed is linearly interpolated from the actual wall speed to this value. If the inaccuracy reaches 10%, the speed changes to this value at 10%. A value of 0 disables this initial interpolation. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Velocità obiettivo quando il 10% della larghezza della linea della parete non è supportato. Le sporgenze fino a \"Risoluzione\" più 0.0025 mm sono considerate imprecisioni dello slicing e mantengono la velocità effettiva della parete. Con il generatore parete Arachne, \"Deviazione massima parete\" sostituisce \"Risoluzione\" se è maggiore. Da lì fino al 10%, la velocità viene interpolata linearmente dalla velocità effettiva della parete a questo valore. Se l'imprecisione raggiunge il 10%, la velocità passa a questo valore al 10%. Il valore 0 disattiva questa interpolazione iniziale. Se il valore è espresso come una %, verrà calcolato sulla velocità di riferimento della parete. Un obiettivo superiore a questo riferimento stampa più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato, nel rispetto dei limiti di portata volumetrica, del raffreddamento e del rallentamento per pareti incurvate."
 
 msgid "mm/s or %"
 msgstr "mm/s o %"
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "10–25%"
+msgstr "10–25%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 25% of the wall line width is unsupported. Between 10% and 25%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Velocità obiettivo quando il 25% della larghezza della linea della parete non è supportato. Tra il 10% e il 25%, la velocità viene interpolata linearmente dal punto di controllo precedente a questo valore. Il valore 0 usa la velocità della parete in questo punto di controllo, fermi restando i limiti di velocità esistenti. Gli obiettivi adiacenti possono comunque variare la velocità tra i punti di controllo. Se il valore è espresso come una %, verrà calcolato sulla velocità di riferimento della parete. Un obiettivo superiore a questo riferimento stampa più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato, nel rispetto dei limiti di portata volumetrica, del raffreddamento e del rallentamento per pareti incurvate."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "25–50%"
+msgstr "25–50%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 50% of the wall line width is unsupported. Between 25% and 50%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Velocità obiettivo quando il 50% della larghezza della linea della parete non è supportato. Tra il 25% e il 50%, la velocità viene interpolata linearmente dal punto di controllo precedente a questo valore. Il valore 0 usa la velocità della parete in questo punto di controllo, fermi restando i limiti di velocità esistenti. Gli obiettivi adiacenti possono comunque variare la velocità tra i punti di controllo. Se il valore è espresso come una %, verrà calcolato sulla velocità di riferimento della parete. Un obiettivo superiore a questo riferimento stampa più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato, nel rispetto dei limiti di portata volumetrica, del raffreddamento e del rallentamento per pareti incurvate."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "50–75%"
+msgstr "50–75%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 75% of the wall line width is unsupported. Between 50% and 75%, speed is linearly interpolated from the preceding control point to this value. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Velocità obiettivo quando il 75% della larghezza della linea della parete non è supportato. Tra il 50% e il 75%, la velocità viene interpolata linearmente dal punto di controllo precedente a questo valore. Il valore 0 usa la velocità della parete in questo punto di controllo, fermi restando i limiti di velocità esistenti. Gli obiettivi adiacenti possono comunque variare la velocità tra i punti di controllo. Se il valore è espresso come una %, verrà calcolato sulla velocità di riferimento della parete. Un obiettivo superiore a questo riferimento stampa più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato, nel rispetto dei limiti di portata volumetrica, del raffreddamento e del rallentamento per pareti incurvate."
+
+# AI Translated
+#. TRN Overhang speed setting: the range of the wall line width that is unsupported.
+msgid "75–100%"
+msgstr "75–100%"
+
+# AI Translated
+#, no-c-format, no-boost-format
+msgid "Target speed when 87% of the wall line width is unsupported. Between 75% and 87%, speed is linearly interpolated from the preceding control point to this value. With Slow down for curled perimeters disabled, speed is interpolated from this value at 87% to the external bridge speed at 100%; the bridge target is limited to the original path speed. With it enabled, this value is used throughout the 87% to 100% range, except that a value above the wall speed falls back to the original path speed at 100%. A value of 0 uses the wall speed at this control point, subject to existing speed limits. Adjacent targets can still change the speed between control points. Values in % are relative to the reference wall speed. Targets above it print faster only with Allow overhang speeds above wall speed enabled, subject to volumetric flow, cooling and curled-perimeter slowdown."
+msgstr "Velocità obiettivo quando l'87% della larghezza della linea della parete non è supportato. Tra il 75% e l'87%, la velocità viene interpolata linearmente dal punto di controllo precedente a questo valore. Con \"Rallenta per pareti incurvate\" disabilitato, la velocità viene interpolata da questo valore all'87% fino alla velocità dei ponti esterni al 100%; questo obiettivo di ponte è limitato alla velocità originale del percorso. Con l'opzione abilitata, questo valore viene usato in tutto l'intervallo dall'87% al 100%, ma al 100% un valore superiore alla velocità della parete torna alla velocità originale del percorso. Il valore 0 usa la velocità della parete in questo punto di controllo, fermi restando i limiti di velocità esistenti. Gli obiettivi adiacenti possono comunque variare la velocità tra i punti di controllo. Se il valore è espresso come una %, verrà calcolato sulla velocità di riferimento della parete. Un obiettivo superiore a questo riferimento stampa più velocemente solo con \"Consenti velocità sulle sporgenze superiori alla velocità della parete\" abilitato, nel rispetto dei limiti di portata volumetrica, del raffreddamento e del rallentamento per pareti incurvate."
 
 # AI Translated
 msgid ""
@@ -16732,8 +16801,16 @@ msgstr ""
 "\n"
 "Inoltre, se 'Rallenta per pareti incurvate' è disabilitato, sarà la velocità di stampa delle pareti sporgenti supportate per meno del 13%, indipendentemente dal fatto che facciano parte di un ponte o di una sporgenza."
 
-msgid "Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed. Default value is 150%."
-msgstr "Velocità dei ponti interni. Se il valore è espresso in percentuale, verrà calcolato in base a bridge_speed. Il valore predefinito è 150%."
+# AI Translated
+# Needs human review: Last sentence ('The resulting speed is limited by the filament's "Max volumetric speed".') was newly translated; verify wording.
+msgid ""
+"Speed of internal bridges. If the value is expressed as a percentage, it will be calculated based on the bridge_speed.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Velocità dei ponti interni. Se il valore è espresso in percentuale, verrà calcolato in base a bridge_speed.\n"
+"\n"
+"La velocità risultante è limitata dalla \"Velocità volumetrica massima\" del filamento."
 
 msgid "This is the distance from the model to the outermost brim line."
 msgstr "Questa è la distanza tra il modello e la linea più esterna della tesa."
@@ -17300,24 +17377,31 @@ msgstr "Questa impostazione influenzerà la velocità di stampa dei perimetri co
 msgid "Small perimeters threshold"
 msgstr "Soglia perimetri piccoli"
 
-msgid "This sets the threshold for small perimeter length. Default threshold is 0mm."
-msgstr "Imposta la soglia per la lunghezza dei perimetri piccoli. La soglia predefinita è 0 mm."
+# AI Translated
+msgid "Sets which walls count as small perimeters. A closed wall loop is printed at the \"Small perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers round loops up to 2 mm in diameter. Set to 0 to disable."
+msgstr "Stabilisce quali pareti contano come perimetri piccoli. Un anello di parete chiuso viene stampato alla velocità \"Perimetri piccoli\" se non è più lungo della circonferenza di un cerchio di questo raggio (2π × questo valore). Ad esempio, 1 mm comprende anelli rotondi fino a 2 mm di diametro. Imposta a 0 per disattivare."
 
 # AI Translated
 msgid "Small support perimeters"
 msgstr "Perimetri di supporto piccoli"
 
 # AI Translated
-msgid "Same as \"Small perimeters\", but for supports. This separate setting will affect the speed of support for areas <= `small_support_perimeter_threshold`. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above."
-msgstr "Come \"Perimetri piccoli\", ma per i supporti. Questa impostazione separata influirà sulla velocità del supporto per le aree <= `small_support_perimeter_threshold`. Se espressa come percentuale (ad esempio: 80%), verrà calcolata sull'impostazione di velocità del supporto o dell'interfaccia del supporto sopra riportata."
+msgid ""
+"Same as \"Small perimeters\", but for supports. This separate setting is used for support and support interface extrusions that the \"Small support perimeters threshold\" counts as small, so with that threshold at 0, the default, it has no effect. If expressed as a percentage (for example: 80%), it will be calculated on the support or support interface speed setting above.\n"
+"\n"
+"The resulting speed is limited by the filament's \"Max volumetric speed\"."
+msgstr ""
+"Come \"Perimetri piccoli\", ma per i supporti. Questa impostazione separata si applica alle estrusioni di supporto e di interfaccia di supporto che la \"Soglia dei perimetri di supporto piccoli\" considera piccole, quindi con tale soglia a 0, il valore predefinito, non ha alcun effetto. Se espressa come percentuale (ad esempio: 80%), verrà calcolata sull'impostazione di velocità del supporto o dell'interfaccia del supporto sopra riportata.\n"
+"\n"
+"La velocità risultante è limitata dalla \"Velocità volumetrica massima\" del filamento."
 
 # AI Translated
 msgid "Small support perimeters threshold"
 msgstr "Soglia dei perimetri di supporto piccoli"
 
 # AI Translated
-msgid "This sets the threshold for small support perimeter length. The default threshold is 0mm."
-msgstr "Imposta la soglia per la lunghezza dei perimetri di supporto piccoli. La soglia predefinita è 0 mm."
+msgid "Sets which support lines count as small. A support line or loop is printed at the \"Small support perimeters\" speed when it is no longer than the circumference of a circle of this radius (2π × this value). For example, 1 mm covers lines up to 6.28 mm long. Set to 0 to disable."
+msgstr "Stabilisce quali linee di supporto contano come piccole. Una linea o un anello di supporto viene stampato alla velocità \"Perimetri di supporto piccoli\" se non è più lungo della circonferenza di un cerchio di questo raggio (2π × questo valore). Ad esempio, 1 mm comprende linee lunghe fino a 6,28 mm. Imposta a 0 per disattivare."
 
 msgid "Walls printing order"
 msgstr "Ordine stampa pareti"
@@ -19292,8 +19376,9 @@ msgstr "Abilita la compensazione del flusso per piccole aree di riempimento."
 msgid "Flow Compensation Model"
 msgstr "Modello di compensazione del flusso"
 
-msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is expressed as a comma separated pair of values for extrusion length and flow correction factor. Each pair is on a separate line, followed by a semicolon, in the following format: \"1.234, 5.678;\""
-msgstr "Modello di compensazione del flusso, utilizzato per regolare il flusso per aree di riempimento ridotte. Il modello è espresso come coppie di valori separate da virgola per lunghezza di estrusione e fattore di correzione del flusso. Ogni coppia è su una riga separata, seguita da un punto e virgola, nel seguente formato: \"1.234, 5.678;\""
+# AI Translated
+msgid "Flow Compensation Model, used to adjust the flow for small infill areas. The model is a curve through points, each a pair of an extrusion length in mm and a flow correction factor. An extrusion gets the factor the curve gives for its length. The points are edited on a graph or in a table in the editor that the button opens."
+msgstr "Modello di compensazione del flusso, utilizzato per regolare il flusso per aree di riempimento ridotte. Il modello è una curva che passa per dei punti, ciascuno formato da una lunghezza di estrusione in mm e da un fattore di correzione del flusso. Ogni estrusione riceve il fattore che la curva indica per la sua lunghezza. I punti si modificano su un grafico o in una tabella nell'editor aperto dal pulsante."
 
 msgid "Maximum speed X"
 msgstr "Velocità massima X"
@@ -19606,18 +19691,16 @@ msgstr "mm³/s²"
 msgid "Smoothing segment length"
 msgstr "Lunghezza del segmento di livellamento"
 
+# AI Translated
+# Needs human review: The source changed 'Default value of 3 works well for most cases' to 'A value of 3 works well for most cases'; the translated sentence was edited to match, verify wording.
 msgid ""
 "A lower value results in smoother extrusion rate transitions. However, this results in a significantly larger G-code file and more instructions for the printer to process.\n"
 "\n"
-"Default value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made.\n"
-"\n"
-"Allowed values: 0.5-5"
+"A value of 3 works well for most cases. If your printer is stuttering, increase this value to reduce the number of adjustments made."
 msgstr ""
 "Un valore più basso determina transizioni più graduali della velocità di estrusione. Tuttavia, ciò determina un file G-code significativamente più grande e più istruzioni da elaborare per la stampante.\n"
 "\n"
-"Il valore predefinito 3 funziona bene per la maggior parte dei casi. Se la stampante scatta, aumenta questo valore per ridurre il numero di regolazioni effettuate.\n"
-"\n"
-"Valori consentiti: 0,5-5"
+"Un valore di 3 funziona bene per la maggior parte dei casi. Se la stampante scatta, aumenta questo valore per ridurre il numero di regolazioni effettuate."
 
 msgid "Apply only on external features"
 msgstr "Applica solo su elementi esterni"
@@ -20140,10 +20223,10 @@ msgstr "Spazio di cucitura"
 # AI Translated
 msgid ""
 "In order to reduce the visibility of the seam in a closed loop extrusion, the loop is interrupted and shortened by a specified amount.\n"
-"This amount can be specified in millimeters or as a percentage of the nozzle diameter. The default value for this parameter is 10%."
+"This amount can be specified in millimeters or as a percentage of the nozzle diameter."
 msgstr ""
 "Per ridurre la visibilità della cucitura in un'estrusione ad anello chiuso, l'anello viene interrotto e accorciato di una quantità specificata.\n"
-"Questa quantità può essere specificata in millimetri o come percentuale del diametro dell'ugello. Il valore predefinito per questo parametro è 10%."
+"Questa quantità può essere specificata in millimetri o come percentuale del diametro dell'ugello."
 
 msgid "Scarf joint seam (beta)"
 msgstr "Cucitura obliqua (beta)"
@@ -20162,17 +20245,19 @@ msgstr "Soglia angolo condizionale"
 
 msgid ""
 "This option sets the threshold angle for applying a conditional scarf joint seam.\n"
-"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used. The default value is 155°."
+"If the maximum angle within the perimeter loop exceeds this value (indicating the absence of sharp corners), a scarf joint seam will be used."
 msgstr ""
 "Questa opzione imposta la soglia dell'angolo per l'applicazione di una cucitura obliqua condizionale.\n"
-"Se l'angolo massimo all'interno dell'anello perimetrale supera questo valore (che indica l'assenza di spigoli vivi), si utilizzerà una cucitura obliqua. Il valore predefinito è 155°."
+"Se l'angolo massimo all'interno dell'anello perimetrale supera questo valore (che indica l'assenza di spigoli vivi), si utilizzerà una cucitura obliqua."
 
 msgid "Conditional overhang threshold"
 msgstr "Soglia di sporgenza condizionale"
 
+# AI Translated
+# Needs human review: The source changed 'The default threshold is set at 40% of the external wall's width' to 'The threshold is a percentage of the external wall's width'; the translated sentence was edited to match, verify wording.
 #, no-c-format, no-boost-format
-msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The default threshold is set at 40% of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
-msgstr "Questa opzione determina la soglia di sporgenza per l'applicazione di cuciture oblique. Se la porzione non supportata del perimetro è inferiore a questa soglia, verranno applicate cuciture oblique. La soglia predefinita è impostata al 40% della larghezza della parete esterna. Per motivi di prestazioni, il grado di sporgenza viene stimato."
+msgid "This option determines the overhang threshold for the application of scarf joint seams. If the unsupported portion of the perimeter is less than this threshold, scarf joint seams will be applied. The threshold is a percentage of the external wall's width. Due to performance considerations, the degree of overhang is estimated."
+msgstr "Questa opzione determina la soglia di sporgenza per l'applicazione di cuciture oblique. Se la porzione non supportata del perimetro è inferiore a questa soglia, verranno applicate cuciture oblique. La soglia è una percentuale della larghezza della parete esterna. Per motivi di prestazioni, il grado di sporgenza viene stimato."
 
 msgid "Scarf joint speed"
 msgstr "Velocità cucitura obliqua"
@@ -20180,11 +20265,11 @@ msgstr "Velocità cucitura obliqua"
 msgid ""
 "This option sets the printing speed for scarf joints. It is recommended to print scarf joints at a slow speed (less than 100 mm/s). It's also advisable to enable 'Extrusion rate smoothing' if the set speed varies significantly from the speed of the outer or inner walls.\n"
 "\n"
-"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed. The default value is set to 100%."
+"If the speed specified here is higher than the speed of the outer or inner walls, the printer will default to the slower of the two speeds. When specified as a percentage (e.g., 80%), the speed is calculated based on the respective outer or inner wall speed."
 msgstr ""
 "Questa opzione imposta la velocità di stampa per le cuciture oblique. È consigliabile stampare le cuciture oblique a una velocità bassa (inferiore a 100 mm/s). È anche opportuno attivare l'opzione 'Livellamento velocità di estrusione' se la velocità impostata varia in modo significativo rispetto alla velocità delle pareti esterne o interne.\n"
 "\n"
-"Se la velocità specificata qui è superiore alla velocità delle pareti esterne o interne, la stampante utilizzerà per impostazione predefinita la velocità più lenta delle due. Se specificata come percentuale (ad esempio 80%), la velocità viene calcolata in base alla velocità della parete esterna o interna. Il valore predefinito è impostato su 100%."
+"Se la velocità specificata qui è superiore alla velocità delle pareti esterne o interne, la stampante utilizzerà per impostazione predefinita la velocità più lenta delle due. Se specificata come percentuale (ad esempio 80%), la velocità viene calcolata in base alla velocità della parete esterna o interna."
 
 msgid "Scarf joint flow ratio"
 msgstr "Flusso di stampa cucitura obliqua"
@@ -20197,10 +20282,10 @@ msgstr "Altezza iniziale cucitura obliqua"
 
 msgid ""
 "Start height of the scarf.\n"
-"This amount can be specified in millimeters or as a percentage of the current layer height. The default value for this parameter is 0."
+"This amount can be specified in millimeters or as a percentage of the current layer height."
 msgstr ""
 "Altezza iniziale della cucitura obliqua.\n"
-"Questo valore può essere specificato in millimetri o come percentuale dell'altezza dello strato corrente. Il valore predefinito per questo parametro è 0."
+"Questo valore può essere specificato in millimetri o come percentuale dell'altezza dello strato corrente."
 
 msgid "Scarf around entire wall"
 msgstr "Cucitura obliqua su intera parete"
@@ -20292,8 +20377,8 @@ msgstr ""
 msgid "Wipe speed"
 msgstr "Velocità di spurgo"
 
-msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above. The default value for this parameter is 80%."
-msgstr "La velocità di spurgo è determinata dall'impostazione della velocità specificata in questa opzione. Se il valore è espresso in percentuale (ad es. 80%), verrà calcolato in base all'impostazione della 'Velocità di spostamento' di cui sopra. Il valore predefinito per questo parametro è 80%."
+msgid "The wipe speed is determined by the speed setting specified in this configuration. If the value is expressed as a percentage (e.g. 80%), it will be calculated based on the travel speed setting above."
+msgstr "La velocità di spurgo è determinata dall'impostazione della velocità specificata in questa opzione. Se il valore è espresso in percentuale (ad es. 80%), verrà calcolato in base all'impostazione della 'Velocità di spostamento' di cui sopra."
 
 msgid "Skirt distance"
 msgstr "Distanza gonna"
@@ -20875,8 +20960,8 @@ msgstr "Larghezza della linea del supporto. Se espresso come una %, verrà calco
 msgid "Loop pattern interface"
 msgstr "Usa motivo ad anello per interfaccie"
 
-msgid "This covers the top contact layer of the supports with loops. It is disabled by default."
-msgstr "Copre con anelli lo strato di contatto superiore dei supporti. Disabilitato per impostazione predefinita."
+msgid "This covers the top contact layer of the supports with loops."
+msgstr "Copre con anelli lo strato di contatto superiore dei supporti."
 
 msgid "Support/raft interface"
 msgstr "Interfaccia supporto/zattera"
@@ -21238,8 +21323,8 @@ msgstr "L'angolo del diametro dei rami, che diventano gradualmente più spessi v
 msgid "Support wall loops"
 msgstr "Perimetri supporto"
 
-msgid "This setting specifies the count of support walls in the range of [0,2]. 0 means auto."
-msgstr "Questa impostazione specifica il numero di pareti del supporto nell'intervallo [0,2]. Se impostato a 0, è automatico."
+msgid "This setting specifies the count of support walls. 0 means auto."
+msgstr "Questa impostazione specifica il numero di pareti del supporto. Se impostato a 0, è automatico."
 
 msgid "Tree support with infill"
 msgstr "Riempimento supporti ad albero"
@@ -21766,14 +21851,15 @@ msgid "Minimum wall length"
 msgstr "Lunghezza minima parete"
 
 # AI Translated
+# Needs human review: The source changed 'above the default value of 0.5' to 'above 0.5'; the translated sentence was edited to match, verify wording.
 msgid ""
 "Adjust this value to prevent short, unclosed walls from being printed, which could increase print time. The value is a multiple of the wall width. Higher values remove more and longer walls.\n"
 "\n"
-"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above the default value of 0.5, or if single-wall top surfaces is enabled."
+"NOTE: Bottom and top surfaces will not be affected by this value to prevent visual gaps on the outside of the model. Adjust 'One wall threshold' in the 'Walls and surfaces' settings below to adjust the sensitivity of what is considered a top-surface. 'One wall threshold' is only visible if this setting is set above 0.5, or if single-wall top surfaces is enabled."
 msgstr ""
 "Regola questo valore per evitare che vengano stampate pareti corte e non chiuse, le quali potrebbero aumentare il tempo di stampa. Il valore è un multiplo della larghezza della parete. Valori più alti rimuovono un numero maggiore di pareti e di maggior lunghezza.\n"
 "\n"
-"NOTA: le superfici inferiori e superiori non saranno influenzate da questo valore, per evitare spazi visibili all'esterno del modello. Usa 'Soglia singola parete' nelle impostazioni 'Pareti e superfici' qui sotto, per regolare la sensibilità di ciò che è considerato una superficie superiore. 'Soglia singola parete' è visibile solo se questa impostazione è impostata sopra il valore predefinito di 0,5 o se sono abilitate superfici superiori a parete singola."
+"NOTA: le superfici inferiori e superiori non saranno influenzate da questo valore, per evitare spazi visibili all'esterno del modello. Usa 'Soglia singola parete' nelle impostazioni 'Pareti e superfici' qui sotto, per regolare la sensibilità di ciò che è considerato una superficie superiore. 'Soglia singola parete' è visibile solo se questa impostazione è impostata sopra 0,5 o se sono abilitate superfici superiori a parete singola."
 
 msgid "Maximum wall resolution"
 msgstr "Risoluzione massima parete"
@@ -38734,6 +38820,226 @@ msgstr "Tempo stimato:"
 msgid "Remaining time:"
 msgstr "Tempo rimanente:"
 
+# AI Translated
+msgid "Visible range"
+msgstr "Campo grafico"
+
+# AI Translated
+msgid "Minimum"
+msgstr "Minimo"
+
+# AI Translated
+msgid "Maximum"
+msgstr "Massimo"
+
+# AI Translated
+msgid "Show range"
+msgstr "Campo"
+
+# AI Translated
+msgid "Show table"
+msgstr "Tabella"
+
+msgid ""
+"Touchpad: two-finger scroll moves the graph in both directions.\n"
+"Pinch zooms both axes around the pointer."
+msgstr ""
+"Touchpad: due dita spostano il grafico in entrambe le direzioni.\n"
+"Il pizzico scala i due assi al cursore."
+
+# AI Translated
+#. TRN The four %s are names of modifier keys, in this order: Shift (move vertically), Ctrl (zoom horizontally),
+#. then Ctrl and Shift (zoom vertically). Ctrl is the Command key on macOS. Keep the placeholders in this order.
+#, c-format, boost-format
+msgid ""
+"Drag a point to move it, or edit its values in the table.\n"
+"\n"
+"Mouse wheel: move horizontally.\n"
+"%s + mouse wheel: move vertically.\n"
+"%s + mouse wheel: zoom horizontally.\n"
+"%s + %s + mouse wheel: zoom vertically.\n"
+"\n"
+"Show range: enter exact bounds and press Enter or Apply.\n"
+"Show table: show or hide the point values.\n"
+"Reset View: show the full curve.\n"
+"Reset to defaults: restore the model's default points."
+msgstr ""
+"Trascina un punto o modifica i valori in tabella.\n"
+"\n"
+"Rotella del mouse: sposta in orizzontale.\n"
+"%s + rotella: sposta in verticale.\n"
+"%s + rotella: zoom in orizzontale.\n"
+"%s + %s + rotella: zoom in verticale.\n"
+"\n"
+"Campo: inserisci limiti esatti e premi Invio o «Applica».\n"
+"Tabella: mostra o nascondi i valori dei punti.\n"
+"Vista intera: mostra tutta la curva.\n"
+"Punti predefiniti: ripristina i punti iniziali del modello."
+
+# AI Translated
+msgid "Middle mouse button: drag to pan both axes."
+msgstr "Tasto centrale: trascina entrambi gli assi."
+
+# AI Translated
+msgid "Graph controls"
+msgstr "Comandi"
+
+# AI Translated
+msgid "Reset View"
+msgstr "Vista intera"
+
+# AI Translated
+msgid "Show the full curve."
+msgstr "Vedi tutta la curva."
+
+# AI Translated
+msgid "Export CSV"
+msgstr "Esporta CSV"
+
+# AI Translated
+msgid "Export the current points to CSV. This does not save changes to the preset."
+msgstr "Esporta i punti in CSV. Non salva le modifiche al profilo."
+
+msgid "Import CSV"
+msgstr "Importa CSV"
+
+# AI Translated
+#, c-format, boost-format
+msgid "Maximum number of points: %d."
+msgstr "Numero massimo di punti: %d."
+
+# AI Translated
+msgid "Import points from two CSV columns in table order. Comma or semicolon separators are supported."
+msgstr "Importa punti da due colonne CSV in ordine di tabella. Separatori: virgola o punto e virgola."
+
+# AI Translated
+msgid "Add point"
+msgstr "Aggiungi punto"
+
+# AI Translated
+msgid "Remove point"
+msgstr "Rimuovi punto"
+
+# AI Translated
+msgid "Reset to defaults"
+msgstr "Punti predefiniti"
+
+# AI Translated
+msgid "CSV files (*.csv)|*.csv"
+msgstr "File CSV (*.csv)|*.csv"
+
+# AI Translated
+msgid "Could not read the CSV file."
+msgstr "Impossibile leggere il CSV."
+
+# AI Translated
+#. TRN %d is a one-based line number of the CSV text, %s is the error found in that line.
+#, c-format, boost-format
+msgid "CSV line %d: %s"
+msgstr "Riga CSV %d: %s"
+
+# AI Translated
+msgid "Could not write the CSV file."
+msgstr "Impossibile scrivere il CSV."
+
+# AI Translated
+#. TRN %d is a one-based table row number, %s is the validation message for that row.
+#, c-format, boost-format
+msgid "Table row %d: %s"
+msgstr "Riga tabella %d: %s"
+
+# AI Translated
+#. TRN A line of the tooltip of a graph point. %1% is the name of an axis, e.g. "Extrusion length (mm)", %2% is the point's value on that axis.
+#, boost-format
+msgid "%1%: %2%"
+msgstr "%1%: %2%"
+
+# AI Translated
+msgid "Changes only the visible range of the graph, not the model values. Press Enter or Apply to update."
+msgstr "Cambia solo il campo del grafico, non il modello. Premi Invio o «Applica» per aggiornare."
+
+# AI Translated
+#, c-format, boost-format
+msgid "Allowed range: %s to %s."
+msgstr "Limiti: da %s a %s."
+
+# AI Translated
+msgid ""
+"Drag points on the graph or edit their extrusion length and flow correction factor in the table.\n"
+"Lengths and factors must strictly increase. The first length must be 0 and the last factor must be 1."
+msgstr ""
+"Trascina i punti del grafico o modifica lunghezza estrusa e fattore di correzione flusso nella tabella.\n"
+"Lunghezze e fattori devono crescere strettamente. Prima lunghezza: 0; ultimo fattore: 1."
+
+# AI Translated
+msgid "Extrusion length (mm)"
+msgstr "Lungh. estrusa (mm)"
+
+# AI Translated
+msgid "Flow correction factor"
+msgstr "Fatt. corr. del flusso"
+
+# AI Translated
+msgid "CSV must contain exactly two columns per line."
+msgstr "Ogni riga CSV deve avere due colonne."
+
+# AI Translated
+msgid "The curve contains too many points."
+msgstr "La curva contiene troppi punti."
+
+# AI Translated
+msgid "The CSV file contains no points."
+msgstr "Il file CSV non contiene punti."
+
+# AI Translated
+msgid "Enter finite bounds with minimum less than maximum."
+msgstr "Inserisci limiti finiti: minimo minore del massimo."
+
+# AI Translated
+msgid "Visible range bounds are outside the allowed limits."
+msgstr "Il campo visibile supera i limiti consentiti."
+
+# AI Translated
+msgid "The visible range is too small."
+msgstr "Campo visibile troppo piccolo."
+
+# AI Translated
+msgid "Enter a finite number in each cell."
+msgstr "Un numero finito per ogni cella."
+
+# AI Translated
+msgid "The model must contain at least two points."
+msgstr "Il modello richiede almeno due punti."
+
+# AI Translated
+msgid "The first extrusion length must be 0."
+msgstr "Prima lunghezza estrusa: deve essere 0."
+
+# AI Translated
+msgid "Extrusion lengths must strictly increase."
+msgstr "Lunghezze estruse: crescita stretta."
+
+# AI Translated
+msgid "Flow correction factors must strictly increase."
+msgstr "Fattori di correzione flusso: crescita stretta."
+
+# AI Translated
+msgid "The last flow correction factor must be 1."
+msgstr "Ultimo fattore corr. flusso: deve essere 1."
+
+# AI Translated
+msgid "The extrusion length limit depends on the current printer's bed size and model points."
+msgstr "Il limite della lunghezza di estrusione dipende dal letto della stampante attuale e dai punti del modello."
+
+# AI Translated
+msgid "The model is empty. No flow compensation will be applied."
+msgstr "Modello vuoto. Nessuna compensazione del flusso."
+
+#. TRN %s is the reason the small area flow compensation model is invalid.
+#, c-format, boost-format
+msgid "Flow Compensation Model: %s"
+msgstr "Modello di compensazione del flusso: %s"
+
 #: resources/data/hints.ini: [hint:Precise wall]
 msgid ""
 "Precise wall\n"
@@ -39111,3 +39417,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "importazione SVG non riuscita: impossibile analizzare i dati SVG importati."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Metadati delle sporgenze"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Scrive nel G-code i dati sulle sporgenze solo per le pareti, le superfici superiori e inferiori e i ponti esterni. In questo modo è possibile usare la vista Sporgenza in Anteprima. I comandi della stampante non cambiano, ma l'elaborazione può richiedere più tempo e le dimensioni del G-code possono aumentare."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Sporgenza: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Sporgenza: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Sporgenza: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Sporgenza (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Sporgenza (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "I dati sulle sporgenze sono disponibili solo per le pareti, le superfici superiori e inferiori e i ponti esterni."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Mostra in percentuale"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Mostra in scala logaritmica"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Nascondi supporti"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Acceso: la frazione della larghezza di ogni linea priva di materiale sottostante. Per le pareti che sporgono oltre un'intera larghezza di linea, si mostra il valore massimo.\n"
+"Spento: un angolo. Le pareti esterne mostrano l'angolo della loro superficie, quelle interne l'angolo del proprio bordo esterno. Le superfici superiori e inferiori e i ponti esterni mostrano un angolo equivalente, che passa a 90° quando sono completamente privi di supporto."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Distribuisce maggiormente i colori sui valori bassi per evidenziare le sporgenze lievi, mentre quelle più accentuate condividono gli ultimi colori."

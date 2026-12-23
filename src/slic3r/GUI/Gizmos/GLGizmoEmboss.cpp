@@ -51,6 +51,7 @@
 #include "slic3r/GUI/3DScene.hpp"
 #include "libslic3r/Color.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <wx/gdicmn.h>
 #include "libslic3r/Utils.hpp"
 #include <wx/settings.h>
@@ -146,6 +147,7 @@ static const struct Limits
     Limit<float> skew{{-1.f, 1.f}, {-100.f, 100.f}}; // ration without unit
     MinMax<int>  char_gap{-20000, 20000}; // in font points
     MinMax<int>  line_gap{-20000, 20000}; // in font points
+    MinMax<float> arc_radius{-1e4f, 1e4f}; // in mm
     // distance text object from surface
     MinMax<float> angle{-180.f, 180.f}; // in degrees
 } limits;
@@ -226,6 +228,7 @@ enum class IconState : unsigned { activable = 0, hovered /*1*/, disabled /*2*/ }
 const IconManager::Icon &get_icon(const IconManager::VIcons& icons, IconType type, IconState state);
 // short call of Slic3r::GUI::button
 bool draw_button(const IconManager::VIcons& icons, IconType type, bool disable = false);
+std::string icon_button_name(IconType type);
 
 struct FaceName
 {
@@ -335,6 +338,8 @@ struct GuiCfg
         std::string alignment;
         std::string char_gap;
         std::string line_gap;
+        std::string curve;
+        std::string radius;
         std::string boldness;
         std::string skew_ration;
         std::string from_surface;
@@ -392,20 +397,41 @@ bool GLGizmoEmboss::create_volume(ModelVolumeType volume_type)
 }
 
 
-void GLGizmoEmboss::on_shortcut_key() {
+bool GLGizmoEmboss::on_shortcut_key() {
+    // Already opened: close it like the other gizmos do. Text stays selected, so next press edits it again.
+    auto& mng = m_parent.get_gizmos_manager();
+    if (mng.get_current_type() == GLGizmosManager::Emboss) {
+        close();
+        return false;
+    }
+
+    // Text object selected with more instances: edit works with one of them, so keep selected only the first.
+    Selection& selection = m_parent.get_selection();
+    bool is_selection_reduced = false;
+    if (selection.get_object_idx() >= 0 && selection.get_volume_idxs().size() > 1) {
+        const ModelVolume *volume = get_model_volume(*selection.get_first_volume(), selection.get_model()->objects);
+        if (volume != nullptr && volume->is_text() && volume->get_object()->volumes.size() == 1) {
+            selection.add_volumes(selection.get_mode(), {*selection.get_volume_idxs().begin()});
+            is_selection_reduced = true;
+        }
+    }
+
     set_volume_by_selection();
+    bool creation_started = false;
     if (m_volume == nullptr) {
         // No volume to select from selection so create volume.
         // NOTE: After finish job for creation emboss Text volume,
         // GLGizmoEmboss will be opened
-        create_volume(ModelVolumeType::MODEL_PART);
+        creation_started = create_volume(ModelVolumeType::MODEL_PART);
     }
     else {
         // shortcut is pressed when text is selected soo start edit it.
-        auto& mng = m_parent.get_gizmos_manager();
-        if (mng.get_current_type() != GLGizmosManager::Emboss)
-            mng.open_gizmo(GLGizmosManager::Emboss);
+        mng.open_gizmo(GLGizmosManager::Emboss);
     }
+
+    if (is_selection_reduced)
+        wxGetApp().obj_list()->update_selections();
+    return creation_started;
 }
 
 bool GLGizmoEmboss::re_emboss(const ModelVolume &text_volume, std::shared_ptr<std::atomic<bool>> job_cancel)
@@ -547,7 +573,9 @@ void add_style_for_default_text(EmbossStyles &styles)
     if (text == default_text || can_write(styles.front(), text))
         return;
 
-    for (const char *face_name : {"HarmonyOS Sans SC", "NanumGothic", "Sarabun"}) {
+    // Sarabun ships as Medium and SemiBold only. Windows lists such weights as families of their own,
+    // "Sarabun Medium" and "Sarabun SemiBold", so the plain family name is not a valid face name there.
+    for (const char *face_name : {"HarmonyOS Sans SC", "NanumGothic", "Sarabun", "Sarabun Medium"}) {
         wxFont wx_font = *wxNORMAL_FONT;
         if (!wx_font.SetFaceName(face_name))
             continue;
@@ -1331,6 +1359,7 @@ void GLGizmoEmboss::set_volume_by_selection()
     m_text   = tc.text;
     m_volume = volume;
     m_volume_id = volume->id();
+    m_arc_radius_typed.reset();
         
     if (tc.style.prop.per_glyph)
         reinit_text_lines();
@@ -1467,6 +1496,7 @@ bool GLGizmoEmboss::process(bool make_snapshot)
 
 void GLGizmoEmboss::close()
 {
+    m_arc_radius_typed.reset();
     // remove volume when text is empty
     if (m_volume != nullptr && 
         m_volume->text_configuration.has_value() &&
@@ -1864,7 +1894,7 @@ void GLGizmoEmboss::draw_font_list_line()
     }
 
     ImGui::SameLine();
-    if (Slic3r::GUI::button(r_icon, r_icon, r_icon)) { // ORCA draw bottom with same orange color
+    if (Slic3r::GUI::button(r_icon, r_icon, r_icon, false, "Revert font")) { // ORCA draw bottom with same orange color
         const EmbossStyle *stored_style = m_style_manager.get_stored_style();
 
         style.path          = stored_style->path;
@@ -2488,7 +2518,7 @@ bool GLGizmoEmboss::draw_italic_button()
     if (is_font_italic) {
         // unset italic
         if (clickable(get_icon(m_icons, IconType::italic, IconState::hovered),
-                      get_icon(m_icons, IconType::unitalic, IconState::hovered))) {
+                      get_icon(m_icons, IconType::unitalic, IconState::hovered), icon_button_name(IconType::italic))) {
             skew.reset();
             if (wx_font.GetStyle() != wxFontStyle::wxFONTSTYLE_NORMAL) {
                 wxFont new_wx_font = wx_font; // copy
@@ -2534,7 +2564,7 @@ bool GLGizmoEmboss::draw_bold_button() {
     if (is_font_bold) {
         // unset bold
         if (clickable(get_icon(m_icons, IconType::bold, IconState::hovered),
-                      get_icon(m_icons, IconType::unbold, IconState::hovered))) {
+                      get_icon(m_icons, IconType::unbold, IconState::hovered), icon_button_name(IconType::bold))) {
             boldness.reset();
             if (wx_font.GetWeight() != wxFontWeight::wxFONTWEIGHT_NORMAL) {
                 wxFont new_wx_font = wx_font; // copy
@@ -2610,7 +2640,7 @@ bool GLGizmoEmboss::revertible(const std::string &name,
     ImGuiWindow *window = ImGui::GetCurrentWindow();
     float prev_x = window->DC.CursorPosPrevLine.x;
     ImGui::SameLine(undo_offset); // change cursor postion
-    if (Slic3r::GUI::button(r_icon, r_icon, r_icon)) { // ORCA draw bottom with same orange color
+    if (Slic3r::GUI::button(r_icon, r_icon, r_icon, false, icon_button_name(IconType::undo) + " " + name)) { // ORCA draw bottom with same orange color
         value = *default_value;
 
         // !! Fix to detect change of value after revert of float-slider
@@ -2691,6 +2721,20 @@ bool GLGizmoEmboss::rev_input_mm(const std::string          &name,
         return true;
     }
     return false;
+}
+
+const ::Slic3r::Emboss::ArcRadiusLimits &GLGizmoEmboss::arc_radius_limits(const std::shared_ptr<const ::Slic3r::Emboss::FontFile> &font, const FontProp &prop)
+{
+    // the limits do not depend on the radius itself, so bending never lays the text out again
+    FontProp straight = prop;
+    straight.arc_radius.reset();
+    straight.per_glyph = false;
+    const unsigned collection = prop.collection_number.value_or(0); // not compared by FontProp's ==
+    if (!m_arc_fit.has_value() || m_arc_fit->text != m_text || m_arc_fit->font != font ||
+        m_arc_fit->collection != collection || !(m_arc_fit->prop == straight))
+        m_arc_fit = ArcFit{m_text, font, collection, straight,
+                           ::Slic3r::Emboss::arc_radius_limits(font, boost::nowide::widen(m_text), straight)};
+    return m_arc_fit->limits;
 }
 
 bool GLGizmoEmboss::rev_checkbox(const std::string &name,
@@ -2995,6 +3039,147 @@ void GLGizmoEmboss::draw_advanced()
         last_change = true;
     m_imgui->disabled_end(); // !is_multiline
 
+    // the text bent along a circle: Curve in percent of the tightest circle the text fits on, Radius exactly
+    bool use_inch = wxGetApp().app_config->get_bool("use_inches");
+    const ::Slic3r::Emboss::ArcRadiusLimits &arc_limits = arc_radius_limits(ff.font_file, current_prop);
+    const double line_height_mm = ::Slic3r::Emboss::get_line_height(*ff.font_file, current_prop) *
+                                  ::Slic3r::Emboss::get_text_shape_scale(current_prop, *ff.font_file);
+    // What the controls produce: 1 % above the limit, which the job may see a little larger, as its glyph cache is not
+    // cleared when only the height changes; a line height on a side with nothing in the way, so that side still bends.
+    auto work_min = [&](bool outward) {
+        const double fit_min = outward ? arc_limits.outward : arc_limits.inward;
+        return static_cast<float>((fit_min > 0. ? fit_min : line_height_mm) * 1.01);
+    };
+    auto to_percent = [&](float radius) {
+        if (is_approx(radius, 0.f))
+            return 0.f;
+        return std::clamp(100.f * work_min(radius > 0.f) / std::abs(radius), 0.f, 100.f) * (radius > 0.f ? 1.f : -1.f);
+    };
+    auto from_percent = [&](float percent) {
+        if (std::abs(percent) < .5f)
+            return 0.f;
+        return (percent > 0.f ? 1.f : -1.f) * work_min(percent > 0.f) * 100.f / std::abs(percent);
+    };
+    // TRN - Tooltip of the Curve and Radius rows while they are disabled. "Per glyph" is the label of the checkbox above them.
+    const std::string per_glyph_tooltip = _u8L("Curve does not apply to letters placed one by one (Per glyph).");
+    auto tooltip_when_disabled = [&]() {
+        if (font_prop.per_glyph && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+            m_imgui->tooltip(per_glyph_tooltip, m_gui_cfg->max_tooltip_width);
+    };
+    // letters placed one by one on the model do not follow the circle
+    m_imgui->disabled_begin(font_prop.per_glyph);
+    const std::optional<float> previous_arc_radius = current_prop.arc_radius;
+    float arc_radius = current_prop.arc_radius.value_or(0.f); // [in mm]
+    const float stored_arc_radius = stored_style ? stored_style->prop.arc_radius.value_or(0.f) : 0.f;
+    auto draw_curve = [&]() {
+        ImGui::SameLine(m_gui_cfg->advanced_input_offset);
+        ImGui::SetNextItemWidth(m_gui_cfg->input_width);
+        const float shown   = to_percent(arc_radius);
+        float       percent = shown;
+        // no tooltip while dragging: it would cover the Radius row, which follows the drag
+        const std::string label    = "##" + tr.curve;
+        const bool        dragging = ImGui::GetActiveID() == ImGui::GetID(label.c_str());
+        ImGui::BeginGroup();
+        bool changed = m_imgui->slider_float(label, &percent, -100.f, 100.f, "%.0f %%", 1.f, true,
+                                             dragging ? wxString() :
+                                                        _L("Bend the text along a circle. 0 keeps it straight, 100 closes it into a ring, negative values bend it the other way."));
+        ImGui::EndGroup();
+        tooltip_when_disabled();
+        // a percentage worked out from a radius is rarely whole, and the slider reports it changed whenever its rounding differs
+        if (!changed || std::round(percent) == std::round(shown))
+            return false;
+        arc_radius = from_percent(percent);
+        return true;
+    };
+    bool arc_radius_edited = revertible(tr.curve, arc_radius, stored_style ? &stored_arc_radius : nullptr, _u8L("Revert the curve."), 0.f, draw_curve);
+    if (arc_radius_edited)
+        exist_change = true; // one job per changed frame and one undo step when the drag ends, as for the sliders below
+    if (m_imgui->get_last_slider_status().deactivated_after_edit)
+        last_change = true;
+
+    // the radius, shown in the units and at the scale the text's height is shown in
+    const float shown_per_mm = (use_inch ? static_cast<float>(GizmoObjectManipulation::mm_to_in) : 1.f) * m_scale_height.value_or(1.f);
+    ImGui::AlignTextToFramePadding();
+    ImGuiWrapper::text(tr.radius);
+    ImGui::SameLine(m_gui_cfg->advanced_input_offset);
+    const float button_size = ImGui::GetFrameHeight();
+    const float spacing     = ImGui::GetStyle().ItemInnerSpacing.x;
+    ImGui::SetNextItemWidth(m_gui_cfg->input_width - 2.f * (button_size + spacing));
+    float shown_radius = arc_radius * shown_per_mm;
+    const bool radius_changed = ImGui::InputFloat(("##" + tr.radius).c_str(), &shown_radius, 0.f, 0.f, use_inch ? "%.2f in" : "%.1f mm");
+    // The field writes what is typed even when it reports no change, as for text that reads as the value it started with.
+    if (radius_changed || ImGui::IsItemActive())
+        m_arc_radius_typed = shown_radius;
+    if (ImGui::IsItemHovered() && !font_prop.per_glyph)
+        m_imgui->tooltip(_u8L("The radius of that circle. A negative radius bends the text the other way."), m_gui_cfg->max_tooltip_width);
+    tooltip_when_disabled();
+    std::optional<float> radius_edit; // [in mm]
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
+        // Escape gives the field back its value but still ends it as an edit
+        if (m_arc_radius_typed.has_value() && !ImGui::IsKeyPressed(ImGui::GetKeyIndex(ImGuiKey_Escape))) {
+            float typed = *m_arc_radius_typed / shown_per_mm;
+            // nearer zero than the tightest circle the text fits on becomes that circle
+            if (!std::isnan(typed) && !is_approx(typed, 0.f) && std::abs(typed) < work_min(typed > 0.f))
+                typed = (typed > 0.f ? 1.f : -1.f) * work_min(typed > 0.f);
+            radius_edit = typed;
+        }
+        m_arc_radius_typed.reset();
+    }
+    // a step that would land closer to zero than the tightest circle crosses through straight instead
+    auto step_radius = [&](float step) {
+        const float next = arc_radius + step / shown_per_mm;
+        if (is_approx(arc_radius, 0.f))
+            return (step > 0.f ? 1.f : -1.f) * work_min(step > 0.f);
+        if ((next > 0.f) != (arc_radius > 0.f) || std::abs(next) < work_min(arc_radius > 0.f))
+            return 0.f;
+        return next;
+    };
+    const float step = (use_inch ? 0.1f : 1.f) * (ImGui::GetIO().KeyCtrl ? 10.f : 1.f);
+    ImGui::PushButtonRepeat(true);
+    ImGui::SameLine(0.f, spacing);
+    if (ImGui::Button("-", ImVec2(button_size, button_size)))
+        radius_edit = step_radius(-step);
+    tooltip_when_disabled();
+    ImGui::SameLine(0.f, spacing);
+    if (ImGui::Button("+", ImVec2(button_size, button_size)))
+        radius_edit = step_radius(step);
+    tooltip_when_disabled();
+    ImGui::PopButtonRepeat();
+    if (radius_edit.has_value()) {
+        arc_radius        = *radius_edit;
+        arc_radius_edited = true;
+    }
+
+    if (arc_radius_edited) {
+        // the field takes "*1e39" as "times 1e39", and zero times that is not a number
+        if (std::isnan(arc_radius))
+            arc_radius = 0.f;
+        apply(arc_radius, limits.arc_radius);
+        if (is_approx(arc_radius, 0.f))
+            current_prop.arc_radius.reset();
+        else
+            current_prop.arc_radius = arc_radius;
+        // The volume's radius alone does not tell whether this edit needs a job: one for an earlier keystroke
+        // may still be running. Nothing is needed only when the edit leaves the radius as it was and as the volume has it.
+        if (radius_edit.has_value() && (!is_approx(current_prop.arc_radius, previous_arc_radius) ||
+                                        !is_approx(current_prop.arc_radius, m_volume->text_configuration->style.prop.arc_radius)))
+            process();
+    }
+    m_imgui->disabled_end(); // per_glyph
+
+    // the stored radius is kept while the text no longer fits on its circle; the text is straight until it does
+    if (current_prop.arc_radius.has_value() && !font_prop.per_glyph) {
+        const float  radius  = *current_prop.arc_radius;
+        const double fit_min = radius > 0.f ? arc_limits.outward : arc_limits.inward;
+        if (std::abs(radius) <= fit_min) {
+            char value[32];
+            snprintf(value, sizeof(value), use_inch ? "%.2f in" : "%.1f mm", work_min(radius > 0.f) * shown_per_mm);
+            ImGuiWrapper::text_colored(ImGuiWrapper::COL_ORANGE_DARK,
+                                       // TRN - %1% is a length with its unit, as "12.4 mm" or "0.49 in"
+                                       GUI::format(_u8L("The text does not fit on this circle. The smallest radius is %1%."), value));
+        }
+    }
+
     // input boldness
     auto def_boldness = stored_style ?
         &stored_style->prop.boldness : nullptr;
@@ -3032,7 +3217,6 @@ void GLGizmoEmboss::draw_advanced()
     auto def_distance = stored_style ?
         &stored_style->distance : nullptr;    
     m_imgui->disabled_begin(!allowe_surface_distance);    
-    bool use_inch = wxGetApp().app_config->get_bool("use_inches");
     const std::string undo_move_tooltip = _u8L("Undo translation");
     const wxString move_tooltip = _L("Distance of the center of the text to the model surface.");
     bool is_moved = false;
@@ -3128,7 +3312,7 @@ void GLGizmoEmboss::draw_advanced()
         const IconManager::Icon &icon = get_icon(m_icons, m_keep_up ? IconType::lock : IconType::unlock, IconState::activable);
         const IconManager::Icon &icon_hover = get_icon(m_icons, m_keep_up ? IconType::lock_bold : IconType::unlock_bold, IconState::activable);
         const IconManager::Icon &icon_disable = get_icon(m_icons, m_keep_up ? IconType::lock : IconType::unlock, IconState::disabled);
-        if (button(icon, icon_hover, icon_disable))
+        if (button(icon, icon_hover, icon_disable, false, icon_button_name(IconType::lock)))
             m_keep_up = !m_keep_up;
     
         if (ImGui::IsItemHovered())
@@ -3422,12 +3606,41 @@ namespace {
 const IconManager::Icon &get_icon(const IconManager::VIcons& icons, IconType type, IconState state) { 
     return *icons[(unsigned) type][(unsigned) state]; }
 
+// English names of the icon buttons, for automation.
+std::string icon_button_name(IconType type)
+{
+    switch (type) {
+    case IconType::rename: return "Rename style";
+    case IconType::erase: return "Remove style";
+    case IconType::add: return "Add style";
+    case IconType::save: return "Save style";
+    case IconType::undo: return "Revert";
+    case IconType::italic:
+    case IconType::unitalic: return "Italic";
+    case IconType::bold:
+    case IconType::unbold: return "Bold";
+    case IconType::system_selector: return "Font selector";
+    case IconType::open_file: return "Open font file";
+    case IconType::lock:
+    case IconType::lock_bold:
+    case IconType::unlock:
+    case IconType::unlock_bold: return "Keep up";
+    case IconType::align_horizontal_left: return "Align left";
+    case IconType::align_horizontal_center: return "Align center";
+    case IconType::align_horizontal_right: return "Align right";
+    case IconType::align_vertical_top: return "Align top";
+    case IconType::align_vertical_center: return "Align middle";
+    case IconType::align_vertical_bottom: return "Align bottom";
+    default: return {};
+    }
+}
+
 bool draw_button(const IconManager::VIcons &icons, IconType type, bool disable){
     return Slic3r::GUI::button(
         get_icon(icons, type, IconState::activable),
         get_icon(icons, type, IconState::hovered),
         get_icon(icons, type, IconState::disabled),
-        disable);}
+        disable, icon_button_name(type));}
 
 TextDataBase::TextDataBase(DataBase               &&parent,
                            const FontFileWithCache &font_file,
@@ -3850,6 +4063,12 @@ GuiCfg create_gui_configuration()
     // TRN - Input label. Be short as possible
     tr.line_gap = _u8L("Line gap");
     // TRN - Input label. Be short as possible
+    // How far the text is bent along a circle, from straight to a closed ring
+    tr.curve = _u8L("Curve");
+    // TRN - Input label. Be short as possible
+    // Radius of the circle the text is bent along
+    tr.radius = _u8L("Radius");
+    // TRN - Input label. Be short as possible
     tr.boldness = _u8L("Boldness");
 
     // TRN - Input label. Be short as possible
@@ -3881,6 +4100,8 @@ GuiCfg create_gui_configuration()
         ImGui::CalcTextSize(tr.alignment.c_str()).x,
         ImGui::CalcTextSize(tr.char_gap.c_str()).x,
         ImGui::CalcTextSize(tr.line_gap.c_str()).x,
+        ImGui::CalcTextSize(tr.curve.c_str()).x,
+        ImGui::CalcTextSize(tr.radius.c_str()).x,
         ImGui::CalcTextSize(tr.boldness.c_str()).x,
         ImGui::CalcTextSize(tr.skew_ration.c_str()).x,
         ImGui::CalcTextSize(tr.from_surface.c_str()).x,

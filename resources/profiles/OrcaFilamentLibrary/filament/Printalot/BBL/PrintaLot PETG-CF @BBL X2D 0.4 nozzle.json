@@ -1,0 +1,76 @@
+{
+	"type": "filament",
+	"name": "PrintaLot PETG-CF @BBL X2D 0.4 nozzle",
+	"inherits": "PrintaLot PETG-CF @base",
+	"from": "system",
+	"setting_id": "hyEKt2xg7eJrbJxV",
+	"instantiation": "true",
+	"fan_cooling_layer_time": [
+		"30"
+	],
+	"fan_max_speed": [
+		"40",
+		"40",
+		"40",
+		"40",
+		"40",
+		"40"
+	],
+	"fan_min_speed": [
+		"5",
+		"5",
+		"5",
+		"5",
+		"5",
+		"5"
+	],
+	"filament_extruder_variant": [
+		"Direct Drive Standard",
+		"Direct Drive High Flow",
+		"Direct Drive E3D High Flow",
+		"Bowden Standard",
+		"Bowden High Flow",
+		"Bowden E3D High Flow"
+	],
+	"filament_max_volumetric_speed": [
+		"11.5",
+		"11.5",
+		"11.5",
+		"11.5",
+		"11.5",
+		"11.5"
+	],
+	"filament_preheat_temperature_delta": [
+		"10",
+		"10",
+		"10",
+		"10",
+		"10",
+		"10"
+	],
+	"filament_tower_interface_print_temp": [
+		"255"
+	],
+	"first_x_layer_fan_speed": [
+		"40"
+	],
+	"long_retractions_when_ec": [
+		"1",
+		"1",
+		"1",
+		"1",
+		"1",
+		"1"
+	],
+	"retraction_distances_when_ec": [
+		"3",
+		"3",
+		"3",
+		"4",
+		"4",
+		"4"
+	],
+	"compatible_printers": [
+		"Bambu Lab X2D 0.4 nozzle"
+	]
+}

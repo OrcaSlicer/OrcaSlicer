@@ -8,7 +8,7 @@ SCRIPT_PATH=$(dirname "$(readlink -f "${0}")")
 pushd "${SCRIPT_PATH}" > /dev/null
 
 function usage() {
-    echo "Usage: ./${SCRIPT_NAME} [-1][-b][-c][-d][-D][-e][-F][-g][-h][-i][-j N][-J N][-p][-r][-s][-t][-u][-l][-L] [-- CMAKE_ARGS...]"
+    echo "Usage: ./${SCRIPT_NAME} [-1][-b][-c][-d][-D][-e][-F][-g][-h][-i][-j N][-J N][-p][-P][-r][-s][-t][-u][-l][-L] [-- CMAKE_ARGS...]"
     echo "   -1: limit builds to one core (where possible)"
     echo "   -j N: limit builds to N cores (where possible)"
     echo "   -J N: build up to N dependencies at a time, each still using -j jobs (default: 1)"
@@ -23,6 +23,7 @@ function usage() {
     echo "   -h: prints this help text"
     echo "   -i: build the Orca Slicer AppImage (optional)"
     echo "   -p: disable precompiled headers (on by default): more ccache hits after header changes, slower misses"
+    echo "   -P: ship the system preset caches in the package and AppImage, deleting the preset JSONs they replace (CI packaging)"
     echo "   -r: skip RAM and disk checks (low RAM compiling)"
     echo "   -s: build the Orca Slicer (optional)"
     echo "   -t: build tests (optional), requires -s flag"
@@ -47,7 +48,7 @@ unset name
 BUILD_DIR=build
 BUILD_CONFIG=Release
 FORWARDED_ARGS=()
-while getopts ":1j:J:bcCdDeFghiprstulL" opt ; do
+while getopts ":1j:J:bcCdDeFghipPrstulL" opt ; do
   case ${opt} in
     1 )
         export CMAKE_BUILD_PARALLEL_LEVEL=1
@@ -103,6 +104,10 @@ while getopts ":1j:J:bcCdDeFghiprstulL" opt ; do
     p )
         SLIC3R_PRECOMPILED_HEADERS="OFF"
         FORWARDED_ARGS+=("-p")
+        ;;
+    P )
+        SHIP_PRESET_CACHES="1"
+        FORWARDED_ARGS+=("-P")
         ;;
     r )
         SKIP_RAM_CHECK="1"
@@ -384,6 +389,12 @@ function run_in_docker() {
     if [[ -n "${ORCA_UPDATER_SIG_KEY}" ]] ; then
         container_env+=( -e "ORCA_UPDATER_SIG_KEY=${ORCA_UPDATER_SIG_KEY}" )
     fi
+    if [[ -n "${ORCA_BUILD_TIMESTAMP}" ]] ; then
+        container_env+=( -e "ORCA_BUILD_TIMESTAMP=${ORCA_BUILD_TIMESTAMP}" )
+    fi
+    if [[ -n "${ORCA_RELEASE_BUILD}" ]] ; then
+        container_env+=( -e "ORCA_RELEASE_BUILD=${ORCA_RELEASE_BUILD}" )
+    fi
 
     ensure_docker_runner_image "${container_cli}" "${runner_image}"
 
@@ -452,6 +463,8 @@ sudo -H -u "${HOST_USER}" env \
     CMAKE_BUILD_PARALLEL_LEVEL="${CMAKE_BUILD_PARALLEL_LEVEL-}" \
     GITHUB_WORKSPACE="${GITHUB_WORKSPACE}" \
     ORCA_UPDATER_SIG_KEY="${ORCA_UPDATER_SIG_KEY-}" \
+    ORCA_BUILD_TIMESTAMP="${ORCA_BUILD_TIMESTAMP-}" \
+    ORCA_RELEASE_BUILD="${ORCA_RELEASE_BUILD-}" \
     bash -c '
         set -e
         cd "${GITHUB_WORKSPACE}"
@@ -620,6 +633,12 @@ if [[ -n "${BUILD_ORCA}" ]] || [[ -n "${BUILD_TESTS}" ]] ; then
     if [[ -n "${ORCA_UPDATER_SIG_KEY}" ]] ; then
         BUILD_ARGS+=(-DORCA_UPDATER_SIG_KEY="${ORCA_UPDATER_SIG_KEY}")
     fi
+    # Linux ships no updater helper, so this build needs no signature pin; it is
+    # told it is a release all the same, which is what the release workflow asks
+    # of every platform it publishes from. Only ON or 1 means release.
+    case "${ORCA_RELEASE_BUILD:-}" in
+        ON|on|On|1) BUILD_ARGS+=(-DORCA_RELEASE_BUILD=ON) ;;
+    esac
 
     print_and_run cmake -S . -B $BUILD_DIR "${CMAKE_C_CXX_COMPILER_CLANG[@]}" "${CMAKE_LLD_LINKER_ARGS[@]}" "${CMAKE_CCACHE_ARGS[@]}" -G "Ninja Multi-Config" \
 -DSLIC3R_PCH=${SLIC3R_PRECOMPILED_HEADERS} \
@@ -648,11 +667,14 @@ if [[ -n "${BUILD_IMAGE}" || -n "${BUILD_ORCA}" ]] ; then
     pushd $BUILD_DIR > /dev/null
     build_linux_image="./src/build_linux_image.sh"
     if [[ -e ${build_linux_image} ]] ; then
-        extra_script_args=""
+        extra_script_args=()
         if [[ -n "${BUILD_IMAGE}" ]] ; then
-            extra_script_args="-i"
+            extra_script_args+=("-i")
         fi
-        print_and_run ${build_linux_image} ${extra_script_args} -R "${BUILD_CONFIG}"
+        if [[ -n "${SHIP_PRESET_CACHES}" ]] ; then
+            extra_script_args+=("-c")
+        fi
+        print_and_run ${build_linux_image} "${extra_script_args[@]}" -R "${BUILD_CONFIG}"
 
         echo "done"
     fi
