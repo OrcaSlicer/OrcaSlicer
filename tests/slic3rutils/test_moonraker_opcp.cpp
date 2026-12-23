@@ -718,3 +718,150 @@ TEST_CASE("A printer with more than 15 tools reports the units of tool 0", "[Moo
     CHECK(print["ams"]["ams"][0]["id"] == "0");
     CHECK(print["vir_slot"].size() == 1);
 }
+
+namespace {
+
+// Four tools, a bed mesh, a chamber sensor and a part fan per tool.
+PrinterState snapmaker()
+{
+    return printer(4, {"heater_bed", "toolhead", "print_stats", "bed_mesh", "temperature_sensor cavity", "fan",
+                       "fan_generic e1_fan", "fan_generic e2_fan", "fan_generic e3_fan"});
+}
+
+json flags_of(const PrinterState& state) { return capabilities(state).at("flags"); }
+
+json topology_of(const PrinterState& state) { return capabilities(state).at("topology"); }
+
+} // namespace
+
+TEST_CASE("The manifest says what the printer has", "[MoonrakerOpcp]")
+{
+    PrinterState state = snapmaker();
+    const json   flags = {{"support_send_to_sd", true},
+                          {"support_bed_leveling", 1},
+                          {"support_filament_slots", false},
+                          {"support_fms", false},
+                          {"support_filament_mapping", false},
+                          {"support_tool_select", true},
+                          {"support_chamber", true},
+                          {"support_aux_fan", false},
+                          {"support_chamber_fan", false}};
+    CHECK(flags_of(state) == flags);
+    CHECK(capabilities(state) == capabilities(state));
+
+    SECTION("a chamber heater")
+    {
+        state.config.chamber_heater   = "heater_generic chamber";
+        state.config.chamber_max_temp = 80;
+        CHECK(flags_of(state)["support_chamber_temp_edit"] == json({{"min", 0}, {"max", 80}}));
+
+        // Its name could not be put into G-code, unless the printer has a macro that needs no name.
+        state.config.chamber_heater = "heater_generic chamber heater";
+        CHECK_FALSE(flags_of(state).contains("support_chamber_temp_edit"));
+        state.config.has_set_ctt = true;
+        CHECK(flags_of(state)["support_chamber_temp_edit"] == json({{"min", 0}, {"max", 80}}));
+
+        state.config.chamber_max_temp.reset();
+        CHECK_FALSE(flags_of(state).contains("support_chamber_temp_edit"));
+    }
+    SECTION("tools to select")
+    {
+        CHECK(flags_of(printer())["support_tool_select"] == false);
+        CHECK(flags_of(printer(15))["support_tool_select"] == true);
+        CHECK(flags_of(printer(16))["support_tool_select"] == false);
+        state.config = {};
+        CHECK_FALSE(flags_of(state).contains("support_tool_select"));
+    }
+    SECTION("the object list unread")
+    {
+        state.available.clear();
+        for (const char* key : {"support_bed_leveling", "support_aux_fan", "support_chamber_fan", "support_chamber"})
+            CHECK_FALSE(flags_of(state).contains(key));
+    }
+}
+
+TEST_CASE("The topology", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(2, {"heater_bed", "toolhead", "print_stats", "fan"});
+    state.config.tools[1].part_fan.clear();
+    CHECK(topology_of(state) == json({{"tools", {{{"id", "T0"}, {"part_fan", true}}, {{"id", "T1"}, {"part_fan", false}}}},
+                                      {"material_units", json::array()}}));
+
+    state.slots = units_of_four(1, 3, {spool(0)}, {}, "CFS");
+    CHECK(topology_of(state)["material_units"] ==
+          json::array({{{"ams_id", 0}, {"model", "CFS"}, {"lane_count", 4}, {"feeds", {"T0"}}, {"dryer", false}}}));
+
+    state.slots = units_of_four(1, 3, {}, {"Qidi Box 1"}, "QIDI Box");
+    CHECK(topology_of(state)["material_units"][0]["unit_name"] == "Qidi Box 1");
+
+    // A unit is on the tool that its extruder is.
+    state              = printer(1, {"heater_bed", "toolhead", "print_stats", "extruder4"});
+    state.config       = read_config({{"extruder", {{"nozzle_diameter", 0.4}}}, {"extruder4", {{"nozzle_diameter", 0.4}}}},
+                                     {"extruder", "extruder4"});
+    state.slots        = units_by_extruder({spool(0, 4), spool(1, 7)}, "AFC");
+    const json units   = topology_of(state)["material_units"];
+    REQUIRE(units.size() == 2);
+    CHECK(units[0]["feeds"] == json({"T1"}));
+    CHECK(units[1]["feeds"] == json::array());
+
+    state.config.tools[1].nozzle_diameter.reset();
+    CHECK_FALSE(topology_of(state).contains("tools"));
+    state.config = {};
+    CHECK_FALSE(topology_of(state).contains("tools"));
+}
+
+TEST_CASE("The topology of a printer with more than 15 tools is tool 0's", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(16);
+    state.slots        = units_by_extruder({spool(0, 1), spool(1, 0)}, "AFC");
+
+    const json topology = topology_of(state);
+    REQUIRE(topology["tools"].size() == 1);
+    CHECK(topology["tools"][0]["id"] == "T0");
+    // The unit keeps the id that status gives it.
+    REQUIRE(topology["material_units"].size() == 1);
+    CHECK(topology["material_units"][0]["ams_id"] == 0);
+    CHECK(report(state)["ams"]["ams"][0]["id"] == "0");
+
+    state.slots = units_of_four(1, 3, {}, {}, "CFS");
+    state.slots->units.insert(state.slots->units.begin(), SlotUnit{"AFC", {}, {1}, {spool(0)}});
+    CHECK(topology_of(state)["material_units"][0]["ams_id"] == 1);
+    CHECK(report(state)["ams"]["ams"][0]["id"] == "1");
+}
+
+TEST_CASE("The model is what the printer reported", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    CHECK_FALSE(capabilities(state).contains("machine_model"));
+    state.model = "Qidi-Q2";
+    CHECK(capabilities(state)["machine_model"] == json({{"model_id", "Qidi-Q2"}}));
+}
+
+TEST_CASE("Replies repeat the request's sequence_id", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    const json   caps  = capabilities(state);
+
+    const json pushed = manifest(caps)["info"];
+    CHECK(pushed == json({{"command", "get_capabilities"},
+                          {"result", 0},
+                          {"protocol_version", "1.1.0"},
+                          {"schema_version", "1.1.0"},
+                          {"capabilities", caps}}));
+    CHECK(manifest(caps, "20004")["info"]["sequence_id"] == "20004");
+
+    json module = {{"name", "ota"}, {"sw_ver", "1.0.0"}, {"product_name", "Moonraker"}};
+    CHECK(version(state) == json({{"info", {{"command", "get_version"}, {"result", 0}, {"module", json::array({module})}}}}));
+    state.version = "v0.9.3";
+    module["sw_ver"] = "v0.9.3";
+    const json asked = version(state, "20003")["info"];
+    CHECK(asked["sequence_id"] == "20003");
+    CHECK(asked["module"] == json::array({module}));
+
+    const json request = {{"print", {{"command", "pause"}, {"sequence_id", "7"}, {"param", ""}}}};
+    CHECK(reply(request, -19, "why") ==
+          json({{"print", {{"command", "pause"}, {"sequence_id", "7"}, {"result", -19}, {"reason", "why"}}}}));
+    CHECK(reply(request, 0) == json({{"print", {{"command", "pause"}, {"sequence_id", "7"}, {"result", 0}}}}));
+    CHECK_FALSE(reply(request, 0, "why")["print"].contains("reason"));
+    CHECK(reply({{"system", {{"command", "uiop"}}}}, 0) == json({{"system", {{"command", "uiop"}, {"result", 0}}}}));
+}

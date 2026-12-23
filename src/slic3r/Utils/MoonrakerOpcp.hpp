@@ -113,6 +113,11 @@ struct PrinterState {
 std::string    gcode_state(std::string print_stats_state);    // OPCP's job state for Klipper's
 Fault          fault(const PrinterState&);                    // Before the dismissal
 nlohmann::json status(const PrinterState&);                   // {"print": {...}, "t_utc": ms}
+nlohmann::json capabilities(const PrinterState&);             // Flags, topology and model; equal for an unchanged printer
+nlohmann::json manifest(const nlohmann::json& capabilities, const std::string& sequence_id = {}); // {"info": {...}}
+nlohmann::json version(const PrinterState&, const std::string& sequence_id = {});                 // {"info": {...}}
+// Acknowledges a request; the reason goes only with a result other than 0.
+nlohmann::json reply(const nlohmann::json& request, int result, const std::string& reason = {});
 bool           is_light_name(const std::string& name);        // Whether a pin, LED or macro is named as a light
 std::string    light_gcode(const PrinterState&, bool on);     // Empty without a switchable light
 

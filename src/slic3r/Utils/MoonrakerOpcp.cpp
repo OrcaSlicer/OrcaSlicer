@@ -338,11 +338,34 @@ const AmsTrayData* holder(const PrinterState& state, size_t tool)
     return nullptr;
 }
 
+// OPCP holds 15 tools; a printer with more reports tool 0 alone.
+size_t reported_tools(const PrinterConfig& config) { return config.tools.size() > 15 ? 1 : config.tools.size(); }
+
+bool has_diameter(const Tool& tool) { return tool.nozzle_diameter && *tool.nozzle_diameter > 0.f; }
+
+// The units that status and the topology name, each with its id: a printer reported as single-tool
+// names only those that reach tool 0.
+std::vector<std::pair<int, const SlotUnit*>> reported_units(const PrinterState& state)
+{
+    const std::vector<Tool>&                     tools = state.config.tools;
+    std::vector<std::pair<int, const SlotUnit*>> out;
+    for (size_t i = 0; state.slots && i < state.slots->units.size(); ++i) {
+        const SlotUnit& unit = state.slots->units[i];
+        if (tools.size() <= 15 || std::find(unit.feeds.begin(), unit.feeds.end(), tools.front().number) != unit.feeds.end())
+            out.emplace_back(static_cast<int>(i), &unit);
+    }
+    return out;
+}
+
+bool has_bed_leveling(const PrinterState& state)
+{
+    return state.available.count("bed_mesh") != 0 || state.available.count("probe") != 0;
+}
+
 // device.extruder and device.nozzle, once every reported tool's diameter and readings and the current tool are known.
 void add_tools(json& print, const PrinterState& state)
 {
-    // OPCP holds 15 tools; a printer with more reports tool 0 alone.
-    const size_t count   = state.config.tools.size() > 15 ? 1 : state.config.tools.size();
+    const size_t count   = reported_tools(state.config);
     const int    current = count == 1 ? 0 : current_tool(state);
     if (count == 0 || current < 0)
         return;
@@ -353,7 +376,7 @@ void add_tools(json& print, const PrinterState& state)
         const json* readings = member(&state.objects, tool.extruder);
         const auto  now      = number(readings, "temperature");
         const auto  target   = number(readings, "target");
-        if (!tool.nozzle_diameter || !(*tool.nozzle_diameter > 0.f) || !now || !target)
+        if (!has_diameter(tool) || !now || !target)
             return;
         const int id = static_cast<int>(i);
         int info = 1 << 3; // A nozzle is mounted.
@@ -413,7 +436,7 @@ json tray_json(const std::string& id, const AmsTrayData& tray)
 void add_slots(json& print, const PrinterState& state)
 {
     // While the tools are held back only tool 0's holder is sent: the app marks holders up to its tool count.
-    const size_t tools   = print.contains("device") ? print["device"]["extruder"]["info"].size() : 1;
+    const size_t tools   = print.contains("device") ? reported_tools(state.config) : 1;
     json         holders = json::array();
     for (size_t i = 0; i < tools; ++i) {
         const std::string  id    = std::to_string(VIRTUAL_TRAY_MAIN_ID - static_cast<int>(i));
@@ -423,16 +446,11 @@ void add_slots(json& print, const PrinterState& state)
     print["vir_slot"] = std::move(holders);
 
     json units = json::array();
-    for (size_t i = 0; state.slots && i < state.slots->units.size(); ++i) {
-        const SlotUnit& unit = state.slots->units[i];
-        // A printer reported as single-tool lists only the units that reach tool 0.
-        if (state.config.tools.size() > 15 &&
-            std::find(unit.feeds.begin(), unit.feeds.end(), state.config.tools.front().number) == unit.feeds.end())
-            continue;
+    for (const auto& [id, unit] : reported_units(state)) {
         json trays = json::array();
-        for (size_t slot = 0; slot < unit.trays.size(); ++slot)
-            trays.push_back(tray_json(std::to_string(slot), unit.trays[slot]));
-        units.push_back({{"id", std::to_string(i)}, {"tray", std::move(trays)}});
+        for (size_t slot = 0; slot < unit->trays.size(); ++slot)
+            trays.push_back(tray_json(std::to_string(slot), unit->trays[slot]));
+        units.push_back({{"id", std::to_string(id)}, {"tray", std::move(trays)}});
     }
     print["ams"] = {{"ams", std::move(units)}};
 }
@@ -538,6 +556,64 @@ void add_unit(Slots& slots, SlotUnit unit)
         unit.trays.resize(room);
     if (!unit.trays.empty())
         slots.units.push_back(std::move(unit));
+}
+
+// A flag the printer's description does not settle is left out.
+json capability_flags(const PrinterState& state)
+{
+    const PrinterConfig& config = state.config;
+    json flags = {{"support_send_to_sd", true}, {"support_filament_slots", false}, {"support_fms", false},
+                  {"support_filament_mapping", false}};
+    if (!config.tools.empty())
+        flags["support_tool_select"] = reported_tools(config) > 1;
+    if (!state.available.empty()) {
+        flags["support_bed_leveling"] = has_bed_leveling(state) ? 1 : 0;
+        flags["support_chamber"]      = !config.chamber_sensor.empty();
+        flags["support_aux_fan"]      = !config.aux_fan.empty();
+        flags["support_chamber_fan"]  = !config.chamber_fan.empty();
+    }
+    // Without SET_CTT the target is set by the heater's name, which must then fit into G-code.
+    const std::string& heater = config.chamber_heater;
+    if (!heater.empty() && config.chamber_max_temp && (config.has_set_ctt || is_gcode_word(heater.substr(heater.find(' ') + 1))))
+        flags["support_chamber_temp_edit"] = {{"min", 0}, {"max", *config.chamber_max_temp}};
+    return flags;
+}
+
+json topology(const PrinterState& state)
+{
+    const PrinterConfig& config = state.config;
+    const size_t         count  = reported_tools(config);
+    json                 out    = json::object();
+    if (count != 0 && std::all_of(config.tools.begin(), config.tools.begin() + count, has_diameter)) {
+        json tools = json::array();
+        for (size_t i = 0; i < count; ++i)
+            tools.push_back({{"id", "T" + std::to_string(i)}, {"part_fan", !config.tools[i].part_fan.empty()}});
+        out["tools"] = std::move(tools);
+    }
+
+    json units = json::array();
+    for (const auto& [id, unit] : reported_units(state)) {
+        json feeds = json::array();
+        for (const int extruder : unit->feeds)
+            if (const int tool = opcp_tool(config, extruder); tool >= 0 && tool < static_cast<int>(count))
+                feeds.push_back("T" + std::to_string(tool));
+        json entry = {{"ams_id", id}, {"model", unit->model}, {"lane_count", unit->trays.size()}, {"feeds", std::move(feeds)},
+                      {"dryer", false}};
+        if (!unit->name.empty())
+            entry["unit_name"] = unit->name;
+        units.push_back(std::move(entry));
+    }
+    out["material_units"] = std::move(units);
+    return out;
+}
+
+// The head of a successful info reply; without a sequence_id when no request asked for it.
+json info_message(const char* command, const std::string& sequence_id)
+{
+    json info = {{"command", command}, {"result", 0}};
+    if (!sequence_id.empty())
+        info["sequence_id"] = sequence_id;
+    return info;
 }
 
 } // namespace
@@ -710,7 +786,7 @@ json status(const PrinterState& state)
         print["homed_axes"] = *homed;
 
     if (!state.available.empty())
-        print["support_bed_leveling"] = state.available.count("bed_mesh") != 0 || state.available.count("probe") != 0 ? 1 : 0;
+        print["support_bed_leveling"] = has_bed_leveling(state) ? 1 : 0;
     print["lights_report"] = json::array();
     if (!light_gcode(state, true).empty() || !light_gcode(state, false).empty())
         print["lights_report"].push_back({{"node", "chamber_light"}, {"mode", state.light_on ? "on" : "off"}});
@@ -725,6 +801,49 @@ json status(const PrinterState& state)
     const auto now = std::chrono::system_clock::now().time_since_epoch();
     return {{"print", std::move(print)},
             {"t_utc", static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count())}};
+}
+
+json capabilities(const PrinterState& state)
+{
+    json out = {{"flags", capability_flags(state)}, {"topology", topology(state)}};
+    if (!state.model.empty())
+        out["machine_model"] = {{"model_id", state.model}};
+    return out;
+}
+
+json manifest(const json& capabilities, const std::string& sequence_id)
+{
+    json info                = info_message("get_capabilities", sequence_id);
+    info["protocol_version"] = "1.1.0";
+    info["schema_version"]   = "1.1.0";
+    info["capabilities"]     = capabilities;
+    return {{"info", std::move(info)}};
+}
+
+json version(const PrinterState& state, const std::string& sequence_id)
+{
+    json info = info_message("get_version", sequence_id);
+    // A client needs a version before it prints, so one stands in when Moonraker gave none.
+    info["module"] = json::array({{{"name", "ota"}, {"sw_ver", state.version.empty() ? "1.0.0" : state.version},
+                                   {"product_name", "Moonraker"}}});
+    return json{{"info", std::move(info)}};
+}
+
+json reply(const json& request, int result, const std::string& reason)
+{
+    for (const auto& category : request.items()) {
+        const json* command = member(&category.value(), "command");
+        if (command == nullptr)
+            continue;
+        json body = {{"command", *command}};
+        if (const json* sequence_id = member(&category.value(), "sequence_id"))
+            body["sequence_id"] = *sequence_id;
+        body["result"] = result;
+        if (result != 0 && !reason.empty())
+            body["reason"] = reason;
+        return json{{category.key(), std::move(body)}};
+    }
+    return json::object();
 }
 
 bool is_light_name(const std::string& name)
