@@ -59,6 +59,8 @@ struct Sharing
     // Between these thicknesses the walls widen by what the next ones cannot fill.
     double widen_from = 0.;
     double widen_to   = 0.;
+    // What this wall and all the next ones take of one side when nominal.
+    double nominal_depth = 0.;
 
     int open_level() const { return loops + 1; }
 
@@ -206,11 +208,11 @@ Vec2d offset_corner(const Point &before, const Point &corner, const Point &after
     return corner.cast<double>() + (in * (distance_before - dot * distance_after) + on * (distance_after - dot * distance_before)) / (1. - dot * dot);
 }
 
-// Whether the contour turns by more than 45 degrees. At a flatter corner lines of different widths cross far from it.
+// Whether the contour turns by more than 40 degrees. At a flatter corner lines of different widths cross far from it.
 bool is_sharp(const Samples &samples, size_t i)
 {
     const size_t n = samples.size();
-    return left_normal(samples[(i + n - 1) % n].point, samples[i].point).dot(left_normal(samples[i].point, samples[(i + 1) % n].point)) < 0.70711;
+    return left_normal(samples[(i + n - 1) % n].point, samples[i].point).dot(left_normal(samples[i].point, samples[(i + 1) % n].point)) < 0.76604;
 }
 
 // Turns stretches of another wall count into the count beside them when they are too short to be worth the change.
@@ -332,6 +334,77 @@ void bridge_corners(Samples &samples, double room_from)
             }
         }
         k += gap;
+    }
+}
+
+// A corner where a thin part ends on one of its sides.
+struct ThinEnd
+{
+    Point before, corner, after;
+    // Whether the thin part is before the corner.
+    bool  thin_before;
+
+    // Where the innermost wall at the corner ends on its inner side.
+    Vec2d reach(double thickness, double nominal_depth) const
+    {
+        return offset_corner(before, corner, after, thin_before ? 0.5 * thickness : nominal_depth, thin_before ? nominal_depth : 0.5 * thickness);
+    }
+};
+
+void append_thin_ends(const Samples &samples, std::vector<ThinEnd> &out)
+{
+    const size_t n = samples.size();
+    for (size_t i = 0; i < n; ++i)
+        if (samples[i].step) {
+            const Point &before = samples[(i + n - 1) % n].point, &corner = samples[i].point, &after = samples[(i + 1) % n].point;
+            // The offset cuts sharper corners short.
+            if (1. + left_normal(before, corner).dot(left_normal(corner, after)) >= 2. / Slic3r::sqr(DefaultMiterLimit))
+                out.push_back({ before, corner, after, ! samples[i].room });
+        }
+}
+
+// Where a thin part ends askew, the wall of one side goes on past the end of the other. Keeps the walls of the side that
+// ended first wide until there, or up to their own corner.
+void extend_thin_ends(Samples &samples, const std::vector<ThinEnd> &ends, const Sharing &sharing)
+{
+    const size_t n = samples.size();
+    for (const bool forward : { false, true }) {
+        const auto neighbour = [n, forward](size_t i, size_t k) { return forward ? (i + k) % n : (i + n - k) % n; };
+        std::vector<size_t> last;
+        for (size_t i = 0; i < n; ++i)
+            if (const Sample &next = samples[neighbour(i, 1)]; ! samples[i].room && next.room && ! (forward ? samples[i] : next).step && samples[i].thickness != unknown)
+                last.push_back(i);
+        for (const size_t i : last) {
+            const Sample from = samples[i];
+            const auto   end  = std::min_element(ends.begin(), ends.end(), [&from](const ThinEnd &a, const ThinEnd &b) {
+                return (a.corner - from.facing).cast<double>().squaredNorm() < (b.corner - from.facing).cast<double>().squaredNorm(); });
+            if (end == ends.end() || (end->corner - from.facing).cast<double>().norm() > sharing.width.nominal)
+                continue;
+            const Vec2d  start = from.point.cast<double>();
+            const Vec2d  along = (samples[neighbour(i, 1)].point.cast<double>() - start).normalized();
+            const double reach = (end->reach(from.thickness, sharing.nominal_depth) - start).dot(along);
+            size_t       count = 0;
+            for (size_t k = 1; reach > 0. && k < n; ++k) {
+                Sample      &sample   = samples[neighbour(i, k)];
+                const double distance = (sample.point.cast<double>() - start).dot(along);
+                if (! sample.room || sample.step || distance > reach + sharing.width.nominal)
+                    break;
+                if (sample.normal == Vec2d::Zero()) {
+                    if (is_sharp(samples, neighbour(i, k))) {
+                        sample.step = true;
+                        // The sample at a corner belongs to the part before it.
+                        count = forward ? k : k - 1;
+                    }
+                    break;
+                }
+                if (distance <= reach)
+                    count = k;
+            }
+            for (size_t k = 1; k <= count; ++k) {
+                samples[neighbour(i, k)].width = from.width;
+                samples[neighbour(i, k)].room  = false;
+            }
+        }
     }
 }
 
@@ -459,9 +532,8 @@ public:
         out.m_distancer = AABBTreeLines::LinesDistancer<Line>(out.m_lines);
         agree_across(all, sharing, out.m_distancer);
 
-        out.area.holes.resize(area.holes.size());
-        for (size_t i = 0; i < all.size(); ++i) {
-            Samples &samples = all[i];
+        std::vector<ThinEnd> thin_ends;
+        for (Samples &samples : all) {
             if (std::all_of(samples.begin(), samples.end(), [](const Sample &s) { return s.thickness == unknown; })) {
                 for (Sample &sample : samples)
                     sample.width = nominal;
@@ -470,8 +542,15 @@ public:
                     if (sample.thickness != unknown)
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
                 bridge_corners(samples, sharing.room_from());
-                smooth_widths(samples, nominal);
+                append_thin_ends(samples, thin_ends);
             }
+        }
+
+        out.area.holes.resize(area.holes.size());
+        for (size_t i = 0; i < all.size(); ++i) {
+            Samples &samples = all[i];
+            extend_thin_ends(samples, thin_ends, sharing);
+            smooth_widths(samples, nominal);
             Points      &points = (i == 0 ? out.area.contour : out.area.holes[i - 1]).points;
             const size_t n      = samples.size();
             const auto   leaving = [&samples, n](size_t j) { return samples[j].step ? samples[(j + 1) % n].width : samples[j].width; };
@@ -636,13 +715,15 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
             // A little less than the maximum, as rounding must not make these walls give up.
             const double inner_loops = left - 1;
             const double inner_max   = std::max(0.98 * params.inner.max, double(params.inner.nominal));
-            const double all_nominal = 2. * (width.nominal + params.outer_wall_clearance + inner_loops * params.inner.nominal);
+            sharing.nominal_depth    = width.nominal + params.outer_wall_clearance + inner_loops * params.inner.nominal;
             sharing.widen_from = 2. * (width.nominal + params.outer_wall_clearance + inner_loops * inner_max);
-            sharing.widen_to   = std::min(all_nominal + params.max_gap, sharing.widen_from + 2. * (width.max - width.nominal));
+            sharing.widen_to   = std::min(2. * sharing.nominal_depth + params.max_gap, sharing.widen_from + 2. * (width.max - width.nominal));
             if (sharing.widen_to <= sharing.widen_from)
                 sharing.widen_to = 0.;
-        } else
-            sharing.open_from = sharing.nominal_from = 2. * left * width.nominal + std::min(double(std::max(params.narrow_infill, params.max_gap)), 2. * left * (width.max - width.nominal));
+        } else {
+            sharing.nominal_depth = double(left) * width.nominal;
+            sharing.open_from = sharing.nominal_from = 2. * sharing.nominal_depth + std::min(double(std::max(params.narrow_infill, params.max_gap)), 2. * left * (width.max - width.nominal));
+        }
 
         const float        half_nominal = 0.5f * float(width.nominal);
         // Two walls closer than this do not fit side by side.

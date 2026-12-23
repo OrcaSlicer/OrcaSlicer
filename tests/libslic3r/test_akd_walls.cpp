@@ -178,8 +178,8 @@ TEST_CASE("AKD walls close a thin part up to where it joins another one", "[AkdW
 
 TEST_CASE("AKD walls change their width at the corner where a thin part ends", "[AkdWalls]")
 {
-    // A 2.1 thick wall on a wide base, upright and leaning.
-    const double lean = GENERATE(0., 4., -4.);
+    // A 2.1 thick wall on a wide base, upright and leaning by up to 45 degrees.
+    const double lean = GENERATE(0., 4., -4., 7., 12., -12.);
     CAPTURE(lean);
     const double half = 0.5 * 2.1 * std::hypot(12., lean) / 12.;
     const ExPolygons part{ ExPolygon({ Point::new_scale(-10., -8.), Point::new_scale(10., -8.), Point::new_scale(10., 0.),
@@ -199,7 +199,7 @@ TEST_CASE("AKD walls change their width at the corner where a thin part ends", "
             const Vec2d from = unscaled(a.p), to = unscaled(b.p);
             if ((to - from).norm() < 0.01)
                 continue;
-            if (from.y() < 0. && to.y() < 0. && from.y() > -1.5 && to.y() > -1.5 && std::abs(to.x() - from.x()) > std::abs(to.y() - from.y())) {
+            if (from.y() < 0. && to.y() < 0. && from.y() > -1.5 && to.y() > -1.5 && std::abs(to.x() - from.x()) > 2. * std::abs(to.y() - from.y())) {
                 ++along_base;
                 base_nominal &= std::abs(from.y() - center) < 0.01 && std::abs(to.y() - center) < 0.01 &&
                                 std::abs(unscaled(a.w) - 0.4) < 0.006 && std::abs(unscaled(b.w) - 0.4) < 0.006;
@@ -213,6 +213,9 @@ TEST_CASE("AKD walls change their width at the corner where a thin part ends", "
     CHECK(along_thin >= 4);
     CHECK(base_nominal);
     CHECK(thin_wide);
+    // Leaning, the walls of one side end before those of the other, and the wide ones still meet up to the base.
+    const ExPolygons above{ ExPolygon({ Point::new_scale(-10., -0.75), Point::new_scale(15., -0.75), Point::new_scale(15., 12.), Point::new_scale(-15., 12.) }) };
+    CHECK(area_mm2(intersection_ex(walls.inner_area, above)) < 0.02);
 }
 
 TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")

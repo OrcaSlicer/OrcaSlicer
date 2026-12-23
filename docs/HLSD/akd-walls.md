@@ -74,9 +74,11 @@ calm:
 - Widths are averaged over one spacing, so a wall bends to its new position.
 - Where a thin part joins one with room for infill, its walls keep their width up to the corner, as a smaller one would
   open a gap between them, and are nominal right after it. The corner of the centerline is where the lines of both
-  widths cross, and the wall has two junctions there, one for each width. At a corner flatter than 45 degrees that
+  widths cross, and the wall has two junctions there, one for each width. At a corner flatter than 40 degrees that
   crossing is too far away, so the width returns to nominal over one spacing after the thin part, as it does on a
   rounded or straight side.
+- Where a thin part leans, one of its sides ends before the other. The walls of that side still run on beyond the corner
+  before they turn, by the depth of all the walls, so those facing them stay wide until there or up to their own corner.
 
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`), which
 takes a second width for the edge that leaves a corner.
