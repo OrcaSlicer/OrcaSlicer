@@ -17,6 +17,9 @@
 # Repository secrets:
 #   ORCAMON_READER_APP_ID, ORCAMON_READER_APP_PRIVATE_KEY   orcamon's GitHub App, which can only read: the
 #                           bot looks things up on GitHub with its token (without them, it does without)
+#   ORCAMON_UPLOAD_TOKEN    a person's fine-grained token for this repository with only Issues read and
+#                           write, to upload the comments' screenshots and recordings: GitHub refuses the
+#                           workflow's token for that (without it, comments go up without them)
 name: orcamon
 
 on:
@@ -98,6 +101,7 @@ jobs:
           job: work
           claude-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN_ORCAMON }}
           read-token: ${{ steps.reader.outputs.token }}
+          upload-token: ${{ secrets.ORCAMON_UPLOAD_TOKEN }}
           dry-run: ${{ (inputs.dry_run && 'true') || vars.ORCAMON_DRY_RUN || 'true' }}
           oses: ${{ vars.ORCAMON_OSES }}
           allow-triage: ${{ vars.ORCAMON_ALLOW_TRIAGE }}
