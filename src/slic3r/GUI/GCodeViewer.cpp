@@ -1143,6 +1143,13 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
     const float scrollbar_width = m_lines_ends.size() > m_viewport.visible_count() ? style.ScrollbarSize : 0.f;
     required_width += scrollbar_width + style.ItemSpacing.x;
 
+    // Keep the left edge from moving past the pointer when scrolling into shorter rows.
+    // Also keep the width while a row or scrollbar drag owns the mouse.
+    const ImGuiContext& context = *ImGui::GetCurrentContext();
+    if (const ImGuiWindow* window = ImGui::FindWindowByName("G-code"); window && window->WasActive &&
+        (context.HoveredWindow == window || (context.ActiveId != 0 && context.ActiveIdWindow == window)))
+        required_width = std::max(required_width, window->Size.x);
+
     //BBS: GUI refactor: move to right
     imgui.set_next_window_pos(right, top + 6 * m_scale, ImGuiCond_Always, 1.0f, 0.0f); // ORCA add a small gap between legend and code viewer
     ImGui::SetNextWindowSize(ImVec2(required_width, wnd_height), ImGuiCond_Always);

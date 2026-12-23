@@ -120,6 +120,9 @@ the panel clears pending requests and selection as well as its viewport.
   browsing position and provides quick navigation through long files.
 - Wheel and scrollbar input affect only the text viewport, reading newly visible lines on
   demand. They do not change toolpath progress, the layer range or the camera.
+- While the pointer hovers over the text window or an active row or scrollbar owns the mouse,
+  its width can grow but cannot shrink. Otherwise it fits the visible text. This keeps the
+  right-anchored window from shrinking away from the pointer during browsing.
 - Reuse the existing directional wheel steps and scroll by lines. Do not add smooth pixel
   scrolling or change scrolling behavior in other ImGui controls or preview sliders.
 - Retain the current truncation and ellipsis for lines longer than 55 characters in the panel.

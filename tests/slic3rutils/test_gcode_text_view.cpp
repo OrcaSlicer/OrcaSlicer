@@ -251,7 +251,7 @@ struct TextFrames
     Slic3r::GUI::GCodeViewer::SequentialView::GCodeWindow window;
     std::vector<size_t> line_ends;
 
-    explicit TextFrames(size_t count = 100, const std::string& suffix = {}, const std::string& newline = "\n")
+    explicit TextFrames(size_t count = 100, const std::string& suffix = {}, const std::string& newline = "\n", size_t suffix_rows = std::numeric_limits<size_t>::max())
     {
         imgui.set_display_size(800.f, 600.f);
         unsigned char* pixels = nullptr;
@@ -260,7 +260,7 @@ struct TextFrames
         boost::nowide::ofstream output(file.string(), std::ios::binary);
         size_t offset = 0;
         for (size_t i = 1; i <= count; ++i) {
-            const std::string line = "G1 X" + std::to_string(i) + " ; source row" + suffix + newline;
+            const std::string line = "G1 X" + std::to_string(i) + " ; source row" + (i <= suffix_rows ? suffix : std::string()) + newline;
             output << line;
             offset += line.size();
             line_ends.push_back(offset);
@@ -404,6 +404,26 @@ TEST_CASE("G-code wheel browsing captures only input over the text window", "[GC
     CHECK_FALSE(ImGui::GetIO().WantCaptureMouse);
     CHECK(GCodeTextViewTestAccess::visible_lines(f.window) == scrolled);
     CHECK_FALSE(f.window.take_requested_line());
+}
+
+TEST_CASE("G-code browsing keeps the window from shrinking under the pointer", "[GCodeTextView][GCodeTextWidget]")
+{
+    TextFrames f(100, std::string(80, 'W'), "\n", 1);
+    f.frame(1);
+    const auto* w = ImGui::FindWindowByName("G-code");
+    const float wide = w->Size.x;
+    ImGui::GetIO().MousePos = f.row_point(1);
+    ImGui::GetIO().MouseWheel = -1.f;
+    f.frame(1);
+    f.frame(1);
+    CHECK(w->Size.x >= wide);
+    CHECK(ImGui::GetIO().WantCaptureMouse);
+    ImGui::GetIO().MouseWheel = -1.f;
+    f.frame(1);
+    CHECK(GCodeTextViewTestAccess::visible_lines(f.window).first == 7);
+    ImGui::GetIO().MousePos = ImVec2(0, 0);
+    f.frame(1);
+    CHECK(w->Size.x < wide);
 }
 
 TEST_CASE("The G-code scrollbar reaches the last mapped source row", "[GCodeTextView][GCodeTextWidget]")
