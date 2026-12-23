@@ -39461,6 +39461,10 @@ msgid "Could not write the CSV file."
 msgstr "CSV 파일을 쓸 수 없습니다."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "클립보드를 읽을 수 없습니다. 다른 프로그램이 사용 중일 수 있습니다. 다시 시도하세요."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"

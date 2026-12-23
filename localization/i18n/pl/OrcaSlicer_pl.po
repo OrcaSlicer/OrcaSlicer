@@ -39570,6 +39570,10 @@ msgid "Could not write the CSV file."
 msgstr "Nie można zapisać CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Nie można odczytać schowka. Być może używa go inny program. Spróbuj ponownie."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
