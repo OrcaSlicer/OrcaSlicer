@@ -5209,7 +5209,7 @@ bool MachineObject::parse_opcp_info(json& info)
 
     try {
         // Each usable manifest replaces what the last one said, so one without capabilities describes
-        // nothing: the fans and topology, which are OPCP's own, and through parse_new_info2 the identity
+        // nothing: the fans and topology, which are OPCP's own, and through apply_capability_manifest the identity
         // and the flags every agent's manifest carries. A failed reply advertises nothing and changes
         // nothing (OPCP 04, Manifest lifetime). The flags status reports are read again after it, since
         // a gate may take a flag from either (OPCP 05, Summary).
@@ -6871,13 +6871,13 @@ void MachineObject::apply_manifest_info(const json& info)
     static const json none     = json::object();
     const auto capabilities_it = info.find("capabilities");
     parse_opcp_manifest(capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none);
-    parse_new_info2(info);
+    apply_capability_manifest(info);
     const json& merged = print_json.merged();
     if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object())
         parse_opcp_capability_flags(*print_it);
 }
 
-void MachineObject::parse_new_info2(const json& info)
+void MachineObject::apply_capability_manifest(const json& info)
 {
     if (!info.is_object() || info.value("command", "") != "get_capabilities")
         return;
@@ -6906,7 +6906,7 @@ void MachineObject::parse_new_info2(const json& info)
 
     const auto  flags_it  = capabilities.find("flags");
     const json& flags = flags_it != capabilities.end() && flags_it->is_object() ? *flags_it : none;
-    BOOST_LOG_TRIVIAL(info) << "parse_new_info2: capability flags=" << redact_diagnostic_text(flags);
+    BOOST_LOG_TRIVIAL(info) << "apply_capability_manifest: capability flags=" << redact_diagnostic_text(flags);
 
     auto parse_bool = [&flags](const char* name, bool& target) {
         const auto it = flags.find(name);

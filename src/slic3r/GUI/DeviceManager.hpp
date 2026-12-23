@@ -1360,7 +1360,7 @@ public:
     DevAmsTray get_tray(const std::string &ams_id, const std::string &tray_id) const;/*use contains_tray() check first*/
 
     /*for parse new info*/
-    void parse_new_info2(const nlohmann::json& info);
+    void apply_capability_manifest(const nlohmann::json& info);
     void parse_opcp_manifest(const nlohmann::json& capabilities);
     int  get_flag_bits(std::string str, int start, int count = 1) const;
     uint32_t get_flag_bits_no_border(std::string str, int start_idx, int count = 1) const;

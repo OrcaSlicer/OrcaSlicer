@@ -171,7 +171,7 @@ void Slic3r::DevFan::ParseOpcpAirflow(const json &print_json)
     const json &airflow = *airflow_it;
 
     // Reported airflow state only. Control permission is the manifest's support_airflow_control
-    // (and support_cooling_filter), applied by parse_new_info2, never telemetry in status.
+    // (and support_cooling_filter), applied by apply_capability_manifest, never telemetry in status.
     m_air_duct_data.curren_mode = AIR_DUCT_NONE;
     if (const auto mode_it = airflow.find("mode"); mode_it != airflow.end() && mode_it->is_string()) {
         const std::string &mode = mode_it->get_ref<const std::string &>();

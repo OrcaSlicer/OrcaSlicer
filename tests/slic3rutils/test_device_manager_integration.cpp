@@ -931,7 +931,7 @@ TEST_CASE("A capability report advertises its printer model without capability f
     REQUIRE_FALSE(object.has_advertised_printer_model());
 
     // No flags object: the model identity alone is a complete advertisement.
-    object.parse_new_info2(json::parse(R"({
+    object.apply_capability_manifest(json::parse(R"({
         "command":"get_capabilities",
         "capabilities":{"machine_model":{"model_id":"Bambu Lab P1P"}}
     })"));
@@ -940,7 +940,7 @@ TEST_CASE("A capability report advertises its printer model without capability f
     CHECK(object.reported_printer_model == "Bambu Lab P1P");
 
     // A later report of a different model replaces the earlier one.
-    object.parse_new_info2(json::parse(R"({
+    object.apply_capability_manifest(json::parse(R"({
         "command":"get_capabilities",
         "capabilities":{"machine_model":{"model_id":"C12"}}
     })"));
@@ -952,14 +952,14 @@ TEST_CASE("An unrecognized capability model leaves the printer identity unknown"
 {
     const ScopedPrinterModelRegistry registry({{"C11", {"C11", "Bambu Lab P1P"}}});
     MachineObject object(nullptr, nullptr, "test", "capability-model-device", "192.0.2.40");
-    object.parse_new_info2(json::parse(R"({
+    object.apply_capability_manifest(json::parse(R"({
         "command":"get_capabilities",
         "capabilities":{"machine_model":{"model_id":"C11"}}
     })"));
     REQUIRE(object.has_advertised_printer_model());
 
     // A nonempty report that matches no installed model is still a claim: the old identity goes.
-    object.parse_new_info2(json::parse(R"({
+    object.apply_capability_manifest(json::parse(R"({
         "command":"get_capabilities",
         "capabilities":{"machine_model":{"model_id":"NewModel"}}
     })"));
@@ -984,13 +984,13 @@ TEST_CASE("A missing or malformed capability model does not clear an advertised 
         std::string(R"({"command":"get_capabilities","capabilities":{"machine_model":{"model_id":42}}})"));
     INFO(payload);
 
-    object.parse_new_info2(json::parse(R"({
+    object.apply_capability_manifest(json::parse(R"({
         "command":"get_capabilities",
         "capabilities":{"machine_model":{"model_id":"C11"}}
     })"));
     REQUIRE(object.has_advertised_printer_model());
 
-    object.parse_new_info2(json::parse(payload));
+    object.apply_capability_manifest(json::parse(payload));
     CHECK(object.printer_type == "C11");
     CHECK(object.has_advertised_printer_model());
 }
@@ -2570,7 +2570,7 @@ TEST_CASE("Status reports from an OPCP printer leave its manifest's capabilities
 {
     StatusRig rig;
     MachineObject& object = *rig.object;
-    object.parse_new_info2(json::parse(R"({
+    object.apply_capability_manifest(json::parse(R"({
         "command":"get_capabilities",
         "capabilities":{"flags":{"support_prompt_sound":true,"support_filament_tangle_detect":true,
                                  "support_motor_noise_cali":true}}
@@ -4579,8 +4579,8 @@ TEST_CASE("Each OPCP manifest replaces the flags it carries, and status still op
 
     // Another agent's report changes only the flags it carries.
     StatusRig bambu(BBL_PRINTER_AGENT_ID);
-    bambu.object->parse_new_info2(json::parse(R"({"command":"get_capabilities","capabilities":{"flags":{"support_prompt_sound":true}}})"));
-    bambu.object->parse_new_info2(json::parse(R"({"command":"get_capabilities","capabilities":{"flags":{}}})"));
+    bambu.object->apply_capability_manifest(json::parse(R"({"command":"get_capabilities","capabilities":{"flags":{"support_prompt_sound":true}}})"));
+    bambu.object->apply_capability_manifest(json::parse(R"({"command":"get_capabilities","capabilities":{"flags":{}}})"));
     CHECK(bambu.object->is_support_prompt_sound);
 }
 
