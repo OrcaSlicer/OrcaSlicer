@@ -3955,8 +3955,9 @@ void UiInspector::ui_activity(const std::string& tool, bool running)
     // Closures end in the reverse order they start, so the newest one running is ending.
     for (auto it = m_menu_windows.rbegin(); it != m_menu_windows.rend(); ++it)
         if (it->running) {
-            it->running = false;
-            it->ended   = std::chrono::steady_clock::now();
+            it->running    = false;
+            it->ended      = std::chrono::steady_clock::now();
+            it->menus_open = shown_menus().size();
             return;
         }
 }
@@ -4040,7 +4041,7 @@ bool UiInspector::on_menu(wxMenu& menu, wxWindow& owner)
     wxEventLoopBase* const loop   = wxEventLoopBase::GetActive();
     const auto             now    = std::chrono::steady_clock::now();
     const auto             window = std::find_if(m_menu_windows.rbegin(), m_menu_windows.rend(), [&](const MenuWindow& w) {
-        return w.loop == loop && (w.running || now - w.ended <= kMenuWindowGrace);
+        return w.loop == loop && (w.running || (now - w.ended <= kMenuWindowGrace && shown_menus().size() >= w.menus_open));
     });
     const auto capture = std::find_if(m_menu_captures.rbegin(), m_menu_captures.rend(), [loop](const MenuCapture& c) { return c.loop == loop; });
     // A capture still waiting for its input's menu takes it however late the input's events run: on a

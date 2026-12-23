@@ -3962,6 +3962,9 @@ bool GUI_App::on_init_inner()
 
     Bind(wxEVT_IDLE, [this](wxIdleEvent& event)
     {
+        // The handlers bound before this one, such as the MCP inspector's, need the event too.
+        event.Skip();
+
         bool curr_studio_active = this->is_studio_active();
         if (m_studio_active != curr_studio_active) {
             if (curr_studio_active) {
