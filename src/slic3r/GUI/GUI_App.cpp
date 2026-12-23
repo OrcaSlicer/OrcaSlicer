@@ -5521,7 +5521,7 @@ wxString GUI_App::transition_tridid(int trid_id, const MachineObject* obj) const
         const auto tray     = tray_map.find(trid_id);
         if (tray != tray_map.end()) {
             const DevAms* ams = obj->GetFilaSystem()->GetAmsById(std::to_string(tray->second.first));
-            if (ams && ams->IsRackAms())
+            if (ams && ams->IsRackConnected())
                 return wxString::Format("%d", tray->second.second + 1);
         }
     }

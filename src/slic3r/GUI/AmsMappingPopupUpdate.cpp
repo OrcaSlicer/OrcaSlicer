@@ -376,10 +376,10 @@ void AmsMapingPopup::update_mapping_items(MachineObject* obj, const std::vector<
         } else {
             if (td_opt->ams_id == VIRTUAL_TRAY_MAIN_ID) {
                 m_right_extra_slot->send_win = send_win;
-                add_ext_ams_mapping(td_opt.value(), m_right_extra_slot);
+                add_ext_ams_mapping(td_opt.value(), m_right_extra_slot, obj);
             } else if (td_opt->ams_id == VIRTUAL_TRAY_DEPUTY_ID) {
                 m_left_extra_slot->send_win = send_win;
-                add_ext_ams_mapping(td_opt.value(), m_left_extra_slot);
+                add_ext_ams_mapping(td_opt.value(), m_left_extra_slot, obj);
             }
         }
     }
@@ -464,7 +464,7 @@ void AmsMapingPopup::update_ams_data_multi_machines()
 
             m_has_unmatch_filament = false;
             ams_mapping_item_container->Show();
-            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list);
+            add_ams_mapping(tray_datas, false, ams_mapping_item_container, sizer_mapping_list, nullptr);
             m_amsmapping_container_sizer_list.push_back(sizer_mapping_list);
             m_amsmapping_container_list.push_back(ams_mapping_item_container);
 
@@ -607,7 +607,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
                                      bool remain_detect_flag,
                                      wxWindow* container,
                                      wxBoxSizer* sizer,
-                                     MachineObject* obj)
+                                     const MachineObject* obj)
 {
     sizer->Add(0, 0, 0, wxLEFT, FromDIP(6));
 
@@ -708,7 +708,7 @@ void AmsMapingPopup::add_ams_mapping(std::vector<TrayData> tray_data,
     }
 }
 
-void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
+void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item, const MachineObject* obj)
 {
 #ifdef __APPLE__
     m_mapping_item_list.push_back(item);
@@ -752,7 +752,7 @@ void AmsMapingPopup::add_ext_ams_mapping(TrayData tray_data, MappingItem* item)
         });
     }
 
-    item->set_tray_index(_L("Ext"));
+    item->set_tray_index(wxGetApp().transition_tridid(tray_data.id, obj));
 }
 
 } // namespace Slic3r::GUI
