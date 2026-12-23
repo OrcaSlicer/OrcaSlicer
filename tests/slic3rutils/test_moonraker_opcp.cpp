@@ -2,6 +2,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
 #include <set>
@@ -885,4 +886,258 @@ TEST_CASE("Replies repeat the request's sequence_id", "[MoonrakerOpcp]")
     CHECK(reply(request, 0) == json({{"print", {{"command", "pause"}, {"sequence_id", "7"}, {"result", 0}}}}));
     CHECK_FALSE(reply(request, 0, "why")["print"].contains("reason"));
     CHECK(reply({{"system", {{"command", "uiop"}}}}, 0) == json({{"system", {{"command", "uiop"}, {"result", 0}}}}));
+}
+
+namespace {
+
+json print_command(const char* command, json fields = json::object())
+{
+    fields["command"] = command;
+    return {{"print", std::move(fields)}};
+}
+
+json led(const char* node, const char* mode) { return {{"system", {{"command", "ledctrl"}, {"led_node", node}, {"led_mode", mode}}}}; }
+
+json fan(int index, int speed) { return print_command("set_fan", {{"fan_index", index}, {"speed", speed}}); }
+
+json extrude(int tool, double length) { return print_command("set_extrusion_length", {{"extruder_index", tool}, {"length", length}}); }
+
+json select(int tool) { return print_command("select_extruder", {{"extruder_index", tool}}); }
+
+void job(PrinterState& state, const char* job_state) { state.objects["print_stats"]["state"] = job_state; }
+
+// Two tools, the second Klipper's extruder4, the first one current.
+PrinterState toolchanger()
+{
+    PrinterState state = printer();
+    state.config       = read_config(json::object(), {"extruder", "extruder4"});
+    return state;
+}
+
+void with_chamber(PrinterState& state)
+{
+    state.config.chamber_heater   = "heater_generic chamber_heater";
+    state.config.chamber_max_temp = 65;
+}
+
+void with_light(PrinterState& state) { state.available.insert("output_pin caselight"); }
+
+} // namespace
+
+TEST_CASE("Each command becomes the printer's own", "[MoonrakerOpcp]")
+{
+    struct Row {
+        json          request;
+        Action::Kind  kind;
+        std::string   script;
+        void (*setup)(PrinterState&) = [](PrinterState&) {};
+    };
+    using Kind = Action::Kind;
+    const std::string extrusion = "SAVE_GCODE_STATE NAME=orca_extrude\nM83\nG1 E-10.000 F300\nRESTORE_GCODE_STATE NAME=orca_extrude";
+
+    const Row row = GENERATE_REF(
+        Row{fan(1, 50), Kind::gcode, "M106 S128", [](PrinterState& s) { s.config.has_m106 = true; }},
+        Row{fan(1, 50), Kind::gcode, "SET_PIN PIN=fan0 VALUE=127.500",
+            [](PrinterState& s) {
+                s.config.tools[0].part_fan           = "output_pin fan0";
+                s.config.pin_scale["output_pin fan0"] = 255.f;
+            }},
+        Row{fan(1, 40), Kind::gcode, "SET_FAN_SPEED FAN=e0_fan SPEED=0.400",
+            [](PrinterState& s) { s.config.tools[0].part_fan = "fan_generic e0_fan"; }},
+        Row{fan(2, 100), Kind::gcode, "SET_FAN_SPEED FAN=auxiliary_cooling_fan SPEED=1.000",
+            [](PrinterState& s) { s.config.aux_fan = "fan_generic auxiliary_cooling_fan"; }},
+        Row{fan(3, 50), Kind::gcode, "SET_PIN PIN=fan1 VALUE=0.500", [](PrinterState& s) { s.config.chamber_fan = "output_pin fan1"; }},
+        Row{print_command("print_speed", {{"param", "1"}}), Kind::gcode, "M220 S50"},
+        Row{print_command("print_speed", {{"param", "2"}}), Kind::gcode, "M220 S100"},
+        Row{print_command("print_speed", {{"param", "3"}}), Kind::gcode, "M220 S124"},
+        Row{print_command("print_speed", {{"param", "4"}}), Kind::gcode, "M220 S166"},
+        Row{print_command("set_ctt", {{"ctt_val", 60}}), Kind::gcode, "SET_CTT TARGET=60.0",
+            [](PrinterState& s) {
+                with_chamber(s);
+                s.config.has_set_ctt = true;
+            }},
+        Row{print_command("set_ctt", {{"ctt_val", 60}}), Kind::gcode, "SET_HEATER_TEMPERATURE HEATER=chamber_heater TARGET=60.0",
+            with_chamber},
+        Row{extrude(0, -10), Kind::gcode, extrusion},
+        Row{extrude(0, -10), Kind::gcode, extrusion, [](PrinterState& s) { job(s, "paused"); }},
+        Row{print_command("motors_off"), Kind::gcode, "M84"},
+        Row{print_command("set_bed_temp", {{"temp", 60}}), Kind::gcode, "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=60"},
+        Row{print_command("set_nozzle_temp", {{"extruder_index", 1}, {"target_temp", 210}}), Kind::gcode,
+            "SET_HEATER_TEMPERATURE HEATER=extruder4 TARGET=210", [](PrinterState& s) { s = toolchanger(); }},
+        Row{print_command("set_nozzle_temp", {{"target_temp", 215.5}}), Kind::gcode,
+            "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=215.5"},
+        Row{print_command("set_nozzle_temp", {{"extruder_index", 0}, {"target_temp", 210}}), Kind::gcode,
+            "SET_HEATER_TEMPERATURE HEATER=extruder TARGET=210", [](PrinterState& s) { s.config = {}; }},
+        Row{select(1), Kind::gcode, "T4", [](PrinterState& s) { s = toolchanger(); }},
+        Row{select(1), Kind::gcode, "T4",
+            [](PrinterState& s) {
+                s = toolchanger();
+                job(s, "paused");
+            }},
+        Row{print_command("gcode_line", {{"param", "G28\n"}}), Kind::gcode, "G28\n"},
+        Row{print_command("pause"), Kind::print_action, "pause"},
+        Row{print_command("resume"), Kind::print_action, "resume"},
+        Row{print_command("stop"), Kind::print_action, "cancel"},
+        Row{print_command("emergency_stop"), Kind::emergency_stop, ""},
+        Row{print_command("clean_print_error"), Kind::dismiss_error, ""},
+        Row{{{"system", {{"command", "uiop"}, {"name", "print_error"}, {"action", "close"}}}}, Kind::dismiss_error, ""},
+        Row{{{"system", {{"command", "uiop"}, {"name", "print_error"}, {"action", "open"}}}}, Kind::done, ""},
+        Row{{{"system", {{"command", "uiop"}}}}, Kind::done, ""},
+        Row{led("chamber_light", "on"), Kind::gcode, "SET_PIN PIN=caselight VALUE=1", with_light},
+        Row{led("chamber_light", "flashing"), Kind::gcode, "SET_PIN PIN=caselight VALUE=1", with_light},
+        Row{led("chamber_light", "on"), Kind::done, "",
+            [](PrinterState& s) {
+                with_light(s);
+                s.light_on = true;
+            }},
+        Row{led("chamber_light2", "on"), Kind::done, "", with_light},
+        Row{{{"pushing", {{"command", "pushall"}}}}, Kind::report, ""},
+        Row{{{"pushing", {{"command", "start"}}}}, Kind::done, ""},
+        Row{{{"info", {{"command", "get_version"}}}}, Kind::version, ""},
+        Row{{{"info", {{"command", "get_capabilities"}}}}, Kind::capabilities, ""},
+        Row{{{"system", {{"command", "get_access_code"}}}}, Kind::access_code, ""},
+        Row{print_command("home"), Kind::unsupported, ""},
+        Row{print_command("ams_change_filament"), Kind::unsupported, ""},
+        Row{{{"camera", {{"command", "ipcam_timelapse"}}}}, Kind::unsupported, ""});
+
+    CAPTURE(row.request.dump());
+    PrinterState state = printer();
+    row.setup(state);
+    const Action action = command(state, row.request);
+    CHECK(action.kind == row.kind);
+    CHECK(action.script == row.script);
+}
+
+TEST_CASE("What a command leaves behind", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    with_chamber(state);
+    with_light(state);
+
+    CHECK(command(state, extrude(0, 5)).recover == "RESTORE_GCODE_STATE NAME=orca_extrude");
+    CHECK(command(state, print_command("motors_off")).recover.empty());
+    CHECK(command(state, print_command("set_ctt", {{"ctt_val", 40}})).refused_result == -1);
+    CHECK(command(state, print_command("motors_off")).refused_result == -4);
+    CHECK(command(state, led("chamber_light", "on")).light_on == true);
+    CHECK_FALSE(command(state, print_command("motors_off")).light_on);
+    state.light_on = true;
+    CHECK(command(state, led("chamber_light", "off")).light_on == false);
+}
+
+TEST_CASE("A command the printer cannot take now is refused with a reason", "[MoonrakerOpcp]")
+{
+    struct Row {
+        const char* why;
+        json        request;
+        void (*setup)(PrinterState&) = [](PrinterState&) {};
+    };
+    const auto running = [](PrinterState& s) { job(s, "printing"); };
+    const auto paused  = [](PrinterState& s) { job(s, "paused"); };
+    const auto two     = [](PrinterState& s) { s = toolchanger(); };
+    const auto sixteen = [](PrinterState& s) { s = printer(16); };
+
+    const Row row = GENERATE_COPY(
+        Row{"extruding while printing", extrude(0, 10), running},
+        Row{"extruding on a tool that is not current", extrude(1, 10), two},
+        Row{"extruding with the current tool unknown", extrude(0, 10),
+            [](PrinterState& s) {
+                s = toolchanger();
+                s.objects.erase("toolhead");
+            }},
+        Row{"extruding on a tool it lacks", extrude(1, 10)},
+        Row{"extruding cold", extrude(0, 10), [](PrinterState& s) { s.objects["extruder"]["can_extrude"] = false; }},
+        Row{"extruding too far", extrude(0, 51)},
+        Row{"retracting too far", extrude(0, -51)},
+        Row{"a length that is no number", extrude(0, std::numeric_limits<double>::quiet_NaN())},
+        Row{"a switch while printing", select(1),
+            [](PrinterState& s) {
+                s = toolchanger();
+                job(s, "printing");
+            }},
+        Row{"a tool out of range", select(5), two},
+        Row{"a negative tool", select(-1), two},
+        Row{"a switch with one tool", select(0)},
+        Row{"a switch with 16 tools", select(0), sixteen},
+        Row{"a target for tool 1 of 16",
+            print_command("set_nozzle_temp", {{"extruder_index", 1}, {"target_temp", 200}}), sixteen},
+        Row{"a target for a tool it lacks", print_command("set_nozzle_temp", {{"extruder_index", 1}, {"target_temp", 200}})},
+        Row{"a target for tool 1 with no config",
+            print_command("set_nozzle_temp", {{"extruder_index", 1}, {"target_temp", 200}}), [](PrinterState& s) { s.config = {}; }},
+        Row{"a nozzle above its maximum", print_command("set_nozzle_temp", {{"target_temp", 271}})},
+        Row{"a negative bed target", print_command("set_bed_temp", {{"temp", -1}})},
+        Row{"a bed above its maximum", print_command("set_bed_temp", {{"temp", 111}})},
+        Row{"a bed target without end", print_command("set_bed_temp", {{"temp", std::numeric_limits<double>::infinity()}})},
+        Row{"motors off while printing", print_command("motors_off"), running},
+        Row{"motors off in a pause", print_command("motors_off"), paused},
+        Row{"a part fan it lacks", fan(1, 50)},
+        Row{"a part fan with the current tool unknown", fan(1, 50),
+            [](PrinterState& s) {
+                s = toolchanger();
+                s.objects.erase("toolhead");
+                s.config.tools[0].part_fan = "fan_generic e0_fan";
+            }},
+        Row{"an auxiliary fan it lacks", fan(2, 50)},
+        Row{"a fan number that is none", fan(4, 50)},
+        Row{"a speed over 100", fan(1, 101), [](PrinterState& s) { s.config.has_m106 = true; }},
+        Row{"a negative speed", fan(1, -1), [](PrinterState& s) { s.config.has_m106 = true; }},
+        Row{"a chamber without a heater", print_command("set_ctt", {{"ctt_val", 40}})},
+        Row{"a chamber above its maximum", print_command("set_ctt", {{"ctt_val", 66}}), with_chamber},
+        Row{"a speed level that is none", print_command("print_speed", {{"param", "5"}})},
+        Row{"a printer without a light", led("chamber_light", "off")});
+
+    CAPTURE(row.why);
+    PrinterState state = printer();
+    row.setup(state);
+    const Action action = command(state, row.request);
+    CHECK(action.kind == Action::Kind::refuse);
+    CHECK_FALSE(action.reason.empty());
+    CHECK(action.reason != "unsupported command");
+    CHECK(action.script.empty());
+}
+
+TEST_CASE("Fields of the wrong type are invalid", "[MoonrakerOpcp]")
+{
+    const json request = GENERATE(print_command("gcode_line"), print_command("gcode_line", {{"param", 1}}),
+                                  print_command("select_extruder", {{"extruder_index", "1"}}),
+                                  print_command("set_fan", {{"fan_index", 1}}), print_command("set_fan", {{"speed", 50}}),
+                                  print_command("print_speed", {{"param", 2}}), print_command("set_ctt"),
+                                  print_command("set_bed_temp", {{"temp", "60"}}), print_command("set_nozzle_temp"),
+                                  print_command("set_nozzle_temp", {{"extruder_index", 0.5}, {"target_temp", 200}}),
+                                  print_command("set_extrusion_length", {{"length", 10}}),
+                                  print_command("set_extrusion_length", {{"extruder_index", 0}}),
+                                  json({{"system", {{"command", "ledctrl"}, {"led_node", "chamber_light"}}}}),
+                                  json({{"print", {{"command", 5}}}}), json::object(), json("pause"), json(nullptr));
+    CAPTURE(request.dump());
+    CHECK(command(printer(), request).kind == Action::Kind::invalid);
+}
+
+TEST_CASE("Names that are not plain never reach G-code", "[MoonrakerOpcp]")
+{
+    PrinterState state          = printer();
+    state.config.aux_fan        = GENERATE("fan_generic aux fan;M112", "output_pin aux\nM112");
+    state.config.chamber_heater = "heater_generic chamber heater";
+
+    CHECK(command(state, fan(2, 50)).kind == Action::Kind::refuse);
+    CHECK(command(state, print_command("set_ctt", {{"ctt_val", 40}})).kind == Action::Kind::refuse);
+}
+
+TEST_CASE("What the agent offers and what it does agree", "[MoonrakerOpcp]")
+{
+    const std::set<std::string> listed = {
+        "print.set_fan", "print.print_speed", "print.set_ctt", "print.set_extrusion_length", "print.motors_off",
+        "print.set_bed_temp", "print.set_nozzle_temp", "print.select_extruder", "print.gcode_line", "print.pause",
+        "print.resume", "print.stop", "print.emergency_stop", "print.clean_print_error", "system.uiop", "system.ledctrl",
+        "system.get_access_code", "pushing.pushall", "pushing.start", "info.get_version", "info.get_capabilities"};
+    const std::set<std::string> others = {"print.home", "print.ams_change_filament", "camera.ipcam_timelapse", "pushing.stop",
+                                          "system.set_fan", "set_fan", ""};
+    std::set<std::string> names = listed;
+    names.insert(others.begin(), others.end());
+
+    for (const std::string& name : names) {
+        CAPTURE(name);
+        const size_t dot     = name.find('.');
+        const json   request = {{name.substr(0, dot), {{"command", name.substr(dot + 1)}}}};
+        CHECK(supports_command(name) == (listed.count(name) != 0));
+        CHECK(supports_command(name) == (command(printer(), request).kind != Action::Kind::unsupported));
+    }
 }

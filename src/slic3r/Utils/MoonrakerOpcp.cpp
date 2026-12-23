@@ -30,6 +30,8 @@ namespace {
 
 using nlohmann::json;
 
+constexpr int speed_levels[] = {50, 100, 124, 166}; // Silent, Standard, Sport and Ludicrous, in percent.
+
 std::string lower(std::string_view text)
 {
     std::string out(text);
@@ -310,10 +312,8 @@ void add_speed_and_fans(json& print, const PrinterState& state)
     if (const auto factor = number(member(&state.objects, "gcode_move"), "speed_factor")) {
         const int percent = rounded(*factor * 100., 100000);
         print["spd_mag"]  = percent;
-        // Silent, Standard, Sport and Ludicrous.
-        constexpr int levels[] = {50, 100, 124, 166};
         for (int i = 0; i < 4; ++i)
-            if (percent == levels[i])
+            if (percent == speed_levels[i])
                 print["spd_lvl"] = i + 1;
     }
 
@@ -613,6 +613,272 @@ json info_message(const char* command, const std::string& sequence_id)
     return info;
 }
 
+// The commands. `body` is the request's object for its namespace.
+
+Action act(Action::Kind kind, std::string script = {})
+{
+    Action action;
+    action.kind   = kind;
+    action.script = std::move(script);
+    return action;
+}
+
+Action run(std::string script) { return act(Action::Kind::gcode, std::move(script)); }
+Action invalid() { return act(Action::Kind::invalid); }
+
+Action refuse(std::string reason)
+{
+    Action action = act(Action::Kind::refuse);
+    action.reason = std::move(reason);
+    return action;
+}
+
+std::optional<int64_t> integer_field(const json& body, const char* key)
+{
+    const json* value = member(&body, key);
+    return value != nullptr && value->is_number_integer() ? std::optional<int64_t>(value->get<int64_t>()) : std::nullopt;
+}
+
+// Any number, also one that is out of range: the command refuses it then.
+std::optional<double> number_field(const json& body, const char* key)
+{
+    const json* value = member(&body, key);
+    return value != nullptr && value->is_number() ? std::optional<double>(value->get<double>()) : std::nullopt;
+}
+
+// False for NaN too.
+bool within(double value, double min, double max) { return value >= min && value <= max; }
+
+// With a dot in every locale; a negative precision gives the shortest spelling.
+std::string decimal(double value, int precision = -1) { return float_to_string_decimal_point(value, precision, precision < 0); }
+
+// The tool a command names, when the printer has it. Without a config, tool 0 is Klipper's first extruder.
+std::optional<Tool> named_tool(const PrinterConfig& config, int64_t index)
+{
+    if (config.tools.empty())
+        return index == 0 ? std::optional<Tool>(Tool{"extruder"}) : std::nullopt;
+    if (index < 0 || index >= static_cast<int64_t>(reported_tools(config)))
+        return std::nullopt;
+    return config.tools[static_cast<size_t>(index)];
+}
+
+// The only tool there is, else the one Klipper has selected; -1 when it does not say.
+int active_tool(const PrinterState& state) { return state.config.tools.size() > 1 ? current_tool(state) : 0; }
+
+std::string job_state(const PrinterState& state)
+{
+    return gcode_state(text(member(&state.objects, "print_stats"), "state").value_or(""));
+}
+
+// The name of an object such as "fan_generic aux_fan", empty when it cannot go into G-code.
+std::string plain_name(const std::string& object)
+{
+    const std::string name = object.substr(object.find(' ') + 1);
+    return is_gcode_word(name) ? name : std::string();
+}
+
+Action set_fan(const PrinterState& state, const json& body)
+{
+    const auto index = integer_field(body, "fan_index");
+    const auto speed = integer_field(body, "speed");
+    if (!index || !speed)
+        return invalid();
+    if (*speed < 0 || *speed > 100)
+        return refuse("fan speed out of range");
+
+    const PrinterConfig& config = state.config;
+    std::string          object;
+    if (*index == 1) {
+        // M106 sets the fan of the tool that is current when Klipper runs it.
+        if (config.has_m106)
+            return run("M106 S" + std::to_string((*speed * 255 + 50) / 100));
+        const int current = active_tool(state);
+        if (current >= 0 && static_cast<size_t>(current) < config.tools.size())
+            object = config.tools[static_cast<size_t>(current)].part_fan;
+    } else if (*index == 2) {
+        object = config.aux_fan;
+    } else if (*index == 3) {
+        object = config.chamber_fan;
+    }
+
+    const std::string name = plain_name(object);
+    if (name.empty())
+        return refuse("no fan " + std::to_string(*index) + " to set");
+    if (split(object).type != "output_pin")
+        return run("SET_FAN_SPEED FAN=" + name + " SPEED=" + decimal(*speed / 100., 3));
+    const auto scale = config.pin_scale.find(object);
+    return run("SET_PIN PIN=" + name + " VALUE=" + decimal(*speed * (scale == config.pin_scale.end() ? 1. : scale->second) / 100., 3));
+}
+
+Action print_speed(const PrinterState&, const json& body)
+{
+    const auto level = text(&body, "param");
+    if (!level)
+        return invalid();
+    for (int i = 0; i < 4; ++i)
+        if (*level == std::to_string(i + 1))
+            return run("M220 S" + std::to_string(speed_levels[i]));
+    return refuse("unknown speed level");
+}
+
+Action set_chamber_target(const PrinterState& state, const json& body)
+{
+    const auto target = number_field(body, "ctt_val");
+    if (!target)
+        return invalid();
+    const PrinterConfig& config = state.config;
+    if (config.chamber_heater.empty())
+        return refuse("no chamber heater");
+    if (!within(*target, 0, config.chamber_max_temp.value_or(1000)))
+        return refuse("chamber target out of range");
+
+    const std::string heater = plain_name(config.chamber_heater);
+    if (!config.has_set_ctt && heater.empty())
+        return refuse("the chamber heater cannot be named in G-code");
+    Action action = run((config.has_set_ctt ? std::string("SET_CTT") : "SET_HEATER_TEMPERATURE HEATER=" + heater) +
+                        " TARGET=" + decimal(*target, 1));
+    action.refused_result = -1;
+    return action;
+}
+
+Action set_extrusion_length(const PrinterState& state, const json& body)
+{
+    const auto index  = integer_field(body, "extruder_index");
+    const auto length = number_field(body, "length");
+    if (!index || !length)
+        return invalid();
+    if (job_state(state) == "RUNNING")
+        return refuse("cannot extrude while printing");
+    const std::optional<Tool> tool = named_tool(state.config, *index);
+    if (!tool)
+        return refuse("no such tool");
+    if (*index != active_tool(state))
+        return refuse("not the current tool");
+    const json* can_extrude = member(member(&state.objects, tool->extruder), "can_extrude");
+    if (can_extrude != nullptr && *can_extrude == false)
+        return refuse("the nozzle is too cold to extrude");
+    // Unread limits are left to Klipper.
+    const double max = state.config.tools.empty() ? 1e9 : tool->max_extrude_only_distance;
+    if (!within(*length, -max, max))
+        return refuse("extrusion length out of range");
+
+    const std::string restore = "RESTORE_GCODE_STATE NAME=orca_extrude";
+    Action            action  = run("SAVE_GCODE_STATE NAME=orca_extrude\nM83\nG1 E" + decimal(*length, 3) + " F300\n" + restore);
+    action.recover            = restore;
+    return action;
+}
+
+Action motors_off(const PrinterState& state, const json&)
+{
+    const std::string job = job_state(state);
+    if (job == "RUNNING" || job == "PAUSE")
+        return refuse("cannot turn the motors off during a job");
+    return run("M84");
+}
+
+Action set_heater(const std::string& heater, double target, int max_temp)
+{
+    if (!within(target, 0, max_temp))
+        return refuse("temperature out of range");
+    return run("SET_HEATER_TEMPERATURE HEATER=" + heater + " TARGET=" + decimal(target));
+}
+
+Action set_bed_temp(const PrinterState& state, const json& body)
+{
+    const auto target = number_field(body, "temp");
+    return target ? set_heater("heater_bed", *target, state.config.bed_max_temp.value_or(1000)) : invalid();
+}
+
+Action set_nozzle_temp(const PrinterState& state, const json& body)
+{
+    const auto target = number_field(body, "target_temp");
+    const auto index  = integer_field(body, "extruder_index");
+    if (!target || (!index && member(&body, "extruder_index") != nullptr))
+        return invalid();
+    const std::optional<Tool> tool = named_tool(state.config, index.value_or(0));
+    return tool ? set_heater(tool->extruder, *target, tool->max_temp.value_or(1000)) : refuse("no such tool");
+}
+
+Action select_extruder(const PrinterState& state, const json& body)
+{
+    const auto index = integer_field(body, "extruder_index");
+    if (!index)
+        return invalid();
+    if (job_state(state) == "RUNNING")
+        return refuse("cannot switch tools while printing");
+    const std::optional<Tool> tool = named_tool(state.config, *index);
+    if (!tool || reported_tools(state.config) < 2)
+        return refuse("no tool to switch to");
+    return run("T" + std::to_string(tool->number));
+}
+
+Action gcode_line(const PrinterState&, const json& body)
+{
+    auto script = text(&body, "param");
+    return script ? run(std::move(*script)) : invalid();
+}
+
+Action close_dialog(const PrinterState&, const json& body)
+{
+    const bool error = text(&body, "name") == "print_error" && text(&body, "action") == "close";
+    return act(error ? Action::Kind::dismiss_error : Action::Kind::done);
+}
+
+Action ledctrl(const PrinterState& state, const json& body)
+{
+    const auto node = text(&body, "led_node");
+    const auto mode = text(&body, "led_mode");
+    if (!node || !mode)
+        return invalid();
+    // The app switches chamber_light2 along with chamber_light, and a toggle macro run twice does nothing.
+    if (*node != "chamber_light")
+        return act(Action::Kind::done);
+    // Klipper has no flashing, so it is on.
+    const bool  on    = *mode == "on" || *mode == "flashing";
+    std::string gcode = light_gcode(state, on);
+    if (gcode.empty())
+        return refuse("no light on chamber_light");
+    // Also for a toggle macro, which would switch the light back.
+    if (on == state.light_on)
+        return act(Action::Kind::done);
+    Action action   = run(std::move(gcode));
+    action.light_on = on;
+    return action;
+}
+
+using Handler = Action (*)(const PrinterState&, const json&);
+
+// Every command the agents take, by "namespace.command".
+const std::map<std::string, Handler>& commands()
+{
+    using Kind = Action::Kind;
+    static const std::map<std::string, Handler> table = {
+        {"info.get_capabilities", [](const PrinterState&, const json&) { return act(Kind::capabilities); }},
+        {"info.get_version", [](const PrinterState&, const json&) { return act(Kind::version); }},
+        {"print.clean_print_error", [](const PrinterState&, const json&) { return act(Kind::dismiss_error); }},
+        {"print.emergency_stop", [](const PrinterState&, const json&) { return act(Kind::emergency_stop); }},
+        {"print.gcode_line", gcode_line},
+        {"print.motors_off", motors_off},
+        {"print.pause", [](const PrinterState&, const json&) { return act(Kind::print_action, "pause"); }},
+        {"print.print_speed", print_speed},
+        {"print.resume", [](const PrinterState&, const json&) { return act(Kind::print_action, "resume"); }},
+        {"print.select_extruder", select_extruder},
+        {"print.set_bed_temp", set_bed_temp},
+        {"print.set_ctt", set_chamber_target},
+        {"print.set_extrusion_length", set_extrusion_length},
+        {"print.set_fan", set_fan},
+        {"print.set_nozzle_temp", set_nozzle_temp},
+        {"print.stop", [](const PrinterState&, const json&) { return act(Kind::print_action, "cancel"); }},
+        {"pushing.pushall", [](const PrinterState&, const json&) { return act(Kind::report); }},
+        // The status stream pushes by itself.
+        {"pushing.start", [](const PrinterState&, const json&) { return act(Kind::done); }},
+        {"system.get_access_code", [](const PrinterState&, const json&) { return act(Kind::access_code); }},
+        {"system.ledctrl", ledctrl},
+        {"system.uiop", close_dialog},
+    };
+    return table;
+}
+
 } // namespace
 
 Slots units_of_four(int unit_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
@@ -871,6 +1137,19 @@ std::string light_gcode(const PrinterState& state, bool on)
     // A printer may have a pair of macros (LIGHT_ON and LIGHT_OFF): the one for this direction, else a toggle.
     const std::string macro = find_light(state.available, "gcode_macro ", on ? 1 : -1);
     return macro.empty() ? find_light(state.available, "gcode_macro ", 0) : macro;
+}
+
+bool supports_command(const std::string& name) { return commands().count(name) != 0; }
+
+Action command(const PrinterState& state, const json& request)
+{
+    if (request.is_object())
+        for (const auto& category : request.items())
+            if (const auto name = text(&category.value(), "command")) {
+                const auto found = commands().find(category.key() + "." + *name);
+                return found == commands().end() ? Action{} : found->second(state, category.value());
+            }
+    return invalid();
 }
 
 } // namespace Slic3r::MoonrakerOpcp

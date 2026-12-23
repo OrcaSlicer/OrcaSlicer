@@ -121,4 +121,26 @@ nlohmann::json reply(const nlohmann::json& request, int result, const std::strin
 bool           is_light_name(const std::string& name);        // Whether a pin, LED or macro is named as a light
 std::string    light_gcode(const PrinterState&, bool on);     // Empty without a switchable light
 
+// What a request asks of the printer. Nothing is sent here.
+struct Action {
+    enum class Kind {
+        unsupported,     // Not sent, not answered: the caller returns "not supported"
+        invalid,         // A required field is missing or has the wrong type
+        done,            // Nothing to do, and no reply
+        refuse,          // Answer -19 with `reason`
+        gcode,           // Run `script`; when Klipper refuses it, run `recover`
+        print_action,    // POST /printer/print/<script>: pause, resume, cancel
+        emergency_stop,
+        dismiss_error,
+        report, version, capabilities, access_code
+    } kind = Kind::unsupported;
+    std::string         script;
+    std::string         recover;
+    std::string         reason;
+    int                 refused_result = -4;    // The result when Klipper refuses the script
+    std::optional<bool> light_on;               // The light's state once the script ran
+};
+Action command(const PrinterState&, const nlohmann::json& request);
+bool   supports_command(const std::string& name);             // "print.set_fan": is it in the table
+
 } // namespace Slic3r::MoonrakerOpcp
