@@ -332,6 +332,8 @@ public:
     // the clicked position is the target of Load / Unload
     bool GetSelection(std::string& ams_id, std::string& slot_id) const;
     void SetSelectionChanged(std::function<void()> fn) { m_on_selection = std::move(fn); }
+    // a click on a dryer box (outside the cards) asks to open the dryer dialog for that AMS
+    void SetDryerClicked(std::function<void(const std::string&)> fn) { m_on_dryer = std::move(fn); }
 
 private:
     struct PosInfo
@@ -372,6 +374,8 @@ private:
     std::string            m_signature;            // repaint only when what we draw changes
     int                    m_selected = -1;        // picked position, -1 none
     std::function<void()>  m_on_selection;
+    std::function<void(const std::string&)> m_on_dryer;
+    std::vector<std::pair<wxRect, std::string>> m_dryer_rects;     // box (with its chip) -> AMS id
 };
 
 };// end of namespace Slic3r::GUI

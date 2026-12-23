@@ -58,6 +58,7 @@
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -149,6 +150,7 @@ class StreamAgent : public ConnectAgent
 {
 public:
     using ConnectAgent::ConnectAgent;
+    using MoonrakerPrinterAgent::reports_filament_level;
     using MoonrakerPrinterAgent::start_status_stream;
     using MoonrakerPrinterAgent::stop_status_stream;
     using MoonrakerPrinterAgent::ws_timings;
@@ -937,6 +939,28 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     CHECK(f.stops_within(3s));
 }
 
+TEST_CASE("Status reports keep the filament level display on once a slot reported a level", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    const bool reports_level = GENERATE(false, true);
+    CAPTURE(reports_level);
+
+    std::promise<std::string> first_report;
+    std::once_flag reported;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.reports_filament_level.store(reports_level);
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        std::call_once(reported, [&] { first_report.set_value(payload); });
+    });
+    f.start();
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    const nlohmann::json print = nlohmann::json::parse(report.get()).at("print");
+    // MachineObject sets the display from home_flag bit 7 on every report, so a clear bit hides the levels.
+    CHECK((((print.at("home_flag").get<int>() >> 7) & 0x1) == 1) == reports_level);
+    CHECK(f.stops_within(3s));
+}
+
 TEST_CASE("The status stream keeps re-reading the printer's free space", "[MoonrakerPrinterAgent][StatusStream]")
 {
     std::mutex mutex;
@@ -1389,15 +1413,90 @@ TEST_CASE("A Creality printer opts into the LAN send behaviours only it needs", 
     CHECK_FALSE(moonraker.needs_status_pull_before_ready());
 }
 
+TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent][CrealityPrintAgent]")
+{
+    CrealityPrintAgent creality("");
+    CHECK(creality.ams_unit_name(0) == "CFS 1");
+    CHECK(creality.ams_unit_name(1) == "CFS 2");
+
+    // An agent that has found no box it can command hides the slot refresh button, which would
+    // only answer "not supported".
+    CHECK(creality.command_ams_refresh_rfid("dev", 0, 0, 1, true) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK_FALSE(creality.supports_ams_slot_refresh());
+    CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
+}
+
+class CrealityUploadAgent : public CrealityPrintAgent
+{
+public:
+    using CrealityPrintAgent::CrealityPrintAgent;
+    using MoonrakerPrinterAgent::device_info;
+};
+
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
 {
     FakePrinter         printer(Behavior::AnswersPings);
-    CrealityPrintAgent  agent("");
+    CrealityUploadAgent agent("");
+    // The base URL names Moonraker's port; nothing listens there, so the upload must build its
+    // host from the printer address instead.
+    agent.device_info.dev_ip = printer.host() + ":" + printer.port();
     ScopedTemporaryDir  dir("creality-upload");
     const std::string   gcode = (dir.path() / "part.gcode").string();
     boost::filesystem::ofstream(gcode, std::ios::binary) << "G28\n";
 
-    CHECK(agent.upload_gcode(gcode, "part.gcode", "", printer.base_url(), "secret-key", nullptr, nullptr));
+    CHECK(agent.upload_gcode(gcode, "part.gcode", "", "http://127.0.0.1:1", "secret-key", nullptr, nullptr));
     CHECK(printer.last_path() == "/upload/part.gcode");
     CHECK(printer.last_auth() == "Bearer secret-key");
+}
+
+TEST_CASE("A bare address reaches a K2's Moonraker on its stock port, and only a K2's", "[CrealityPrintAgent]")
+{
+    const auto& port_for = CrealityPrintAgent::moonraker_port_for;
+    // The agent passes the firmware model code resolved from the saved record. A bare
+    // address is parsed as port 80.
+    CHECK(port_for("F021", "", false) == "4408");
+    CHECK(port_for("F021", "80", false) == "4408");
+    CHECK(port_for("F008", "80", false) == "4408");
+    CHECK(port_for("F012", "80", false) == "4408");
+    CHECK(port_for("F016", "", false) == "4408");
+    // An entered port is the user's.
+    CHECK(port_for("F012", "7125", false) == "7125");
+    // The K2 does not serve Moonraker over TLS: https keeps the address as entered.
+    CHECK(port_for("F012", "443", true) == "443");
+    // Other Creality printers keep the address as entered.
+    CHECK(port_for("F001", "80", false) == "80");
+    CHECK(port_for("", "80", false) == "80");
+    // A CFS-capable printer that is not a K2 keeps the entered port.
+    CHECK(port_for("F022", "80", false) == "80");
+}
+
+TEST_CASE("A saved printer's firmware model code resolves from its preset name or model id", "[CrealityPrintAgent]")
+{
+    const auto& code_for = CrealityPrint::model_code_for;
+    // Firmware codes from /info, also stored by older saved connections.
+    CHECK(code_for("F008") == "F008");
+    CHECK(code_for("F012") == "F012");
+    CHECK(code_for("F016") == "F016");
+    CHECK(code_for("F021") == "F021");
+    // The preset model name and the model id a saved printer stores.
+    CHECK(code_for("Creality K2") == "F021");
+    CHECK(code_for("Creality K2 Plus") == "F008");
+    CHECK(code_for("Creality K2 Pro") == "F012");
+    CHECK(code_for("Creality K2 SE") == "F016");
+    CHECK(code_for("creality-creality-k2") == "F021");
+    CHECK(code_for("creality-creality-k2-plus") == "F008");
+    CHECK(code_for("creality-creality-k2-pro") == "F012");
+    CHECK(code_for("creality-creality-k2-se") == "F016");
+    // Other families resolve too, so the caller decides by the code rather than by a name.
+    CHECK(code_for("Creality K1C") == "K1C");
+    CHECK(code_for("Creality K1 Max_CFS-C") == "K1 Max_CFS-C");
+    CHECK(code_for("F022") == "F022");
+    // Only a whole identifier counts.
+    CHECK(code_for("Foo K2 Pro").empty());
+    CHECK(code_for("Creality K2 Pro 0.4 nozzle").empty());
+    CHECK(code_for("").empty());
+
+    CHECK(CrealityPrint::is_k2_family_model_code("F012"));
+    CHECK_FALSE(CrealityPrint::is_k2_family_model_code("F022"));
+    CHECK_FALSE(CrealityPrint::is_k2_family_model_code("Creality K2 Pro"));
 }
