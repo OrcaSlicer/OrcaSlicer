@@ -2318,7 +2318,7 @@ TEST_CASE("a cloud printer's web address is its cloud printer page",
     CHECK(agent.get_printer_web_url("printer-uuid-1").empty());
     REQUIRE(agent.set_user_selected_machine("printer-uuid-1") == BAMBU_NETWORK_SUCCESS);
     CHECK(agent.get_printer_web_url("printer-uuid-1") ==
-          "https://cloud.orcaslicer.com/app/printers?printer=printer-uuid-1");
+          "https://cloud.orcaslicer.com/app/printers?printer=printer-uuid-1&source=orcaslicer");
     CHECK(agent.get_printer_web_url("printer-uuid-2").empty());
     CHECK(agent.get_printer_web_url("").empty());
 }
@@ -2477,6 +2477,38 @@ Slic3r::PrintParams cloud_job_params(const std::string& file)
 }
 
 } // namespace
+
+TEST_CASE("a Cloud session dispatches the connected callback on every connection", "[OrcaPrinterAgent][OrcaCloud]") {
+    std::mutex                 mutex;
+    std::condition_variable    changed;
+    std::vector<std::string> connected;
+    CloudRig                  rig;
+    rig.agent.set_on_printer_connected_fn([&](std::string dev_id) {
+        std::lock_guard<std::mutex> lock(mutex);
+        connected.push_back(std::move(dev_id));
+        changed.notify_all();
+    });
+    auto wait_for = [&](std::size_t count) {
+        std::unique_lock<std::mutex> lock(mutex);
+        return changed.wait_for(lock, std::chrono::seconds(30), [&] { return connected.size() >= count; });
+    };
+
+    rig.open_session(true);
+    REQUIRE(wait_for(1));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        CHECK(connected[0] == "dev-1");
+    }
+
+    rig.relay.drop_client();
+    REQUIRE(rig.relay.wait_connects(2));
+    REQUIRE(rig.relay.wait_subscribed("device/dev-1/report"));
+    REQUIRE(wait_for(2));
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        CHECK(connected[1] == "dev-1");
+    }
+}
 
 TEST_CASE("a cloud print stores the file, waits for the printer and starts it as on the LAN", "[OrcaPrinterAgent][OrcaCloud]") {
     const bool selected = GENERATE(true, false);

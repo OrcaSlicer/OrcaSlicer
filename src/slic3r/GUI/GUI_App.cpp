@@ -2404,13 +2404,17 @@ void GUI_App::init_networking_callbacks()
                 if (obj) {
                     obj->is_tunnel_mqtt = tunnel;
                     obj->start_status_session();
-                    obj->command_request_push_all(true);
-                    obj->command_get_version();
-                    obj->command_get_access_code();
-                    if (m_agent)
-                        m_agent->install_device_cert(obj->get_dev_id(), obj->is_lan_mode_printer());
+                    // The Orca agent sends its own connect requests on the Cloud leg, and a
+                    // connected relay does not mean the printer is online.
+                    if (!obj->is_opcp() || obj->is_lan_mode_printer()) {
+                        obj->command_request_push_all(true);
+                        obj->command_get_version();
+                        obj->command_get_access_code();
+                        if (m_agent)
+                            m_agent->install_device_cert(obj->get_dev_id(), obj->is_lan_mode_printer());
 
-                    obj->set_online_state(true);
+                        obj->set_online_state(true);
+                    }
                 }
                 });
             });
