@@ -1254,6 +1254,12 @@ class PresetsTest:
             return refusal(e)[1].get("options", [])
         raise RuntimeError("the combo took a value it does not offer")
 
+    def pick_item(self, ref, label):
+        """Pick a combo's item that is styled as a separator, such as "-- Add nozzle --": the dashes' spacing
+        differs by platform, so the item is found among the options by its label."""
+        item = next(o for o in self.combo_options(ref) if o.strip("- ") == label)
+        self.c.call("widget_set_value", target=ref, value=item)
+
     def printer_values(self, name):
         """A saved printer preset's end G-code, printable height and user printer, as the entry writes them."""
         return tuple(self.value("printer", key, preset=name)
@@ -1292,7 +1298,7 @@ class PresetsTest:
                      (options.count("MCP Shop"), shop04 in options), (1, False))
         self.selection_is(f"{s} 1", f"{shop04} | Std | PLA")
 
-        self.c.call("widget_set_value", target=self.sidebar_combo("ComboBox", "0.4"), value="--Add nozzle --")
+        self.pick_item(self.sidebar_combo("ComboBox", "0.4"), "Add nozzle")
         wait(self.c, "dialog")
         shown = self.c.call("app_state").get("dialogs", [])
         message = shown[0].get("message", "") if shown else ""
@@ -1348,8 +1354,7 @@ class PresetsTest:
 
         self.select("printer", shop06)
         within = "Rename printer model"
-        self.c.call("widget_set_value", target=self.sidebar_combo("PlaterPresetComboBox", "MCP Shop"),
-                    value="--Rename printer --")
+        self.pick_item(self.sidebar_combo("PlaterPresetComboBox", "MCP Shop"), "Rename printer")
         wait(self.c, "dialog")
         self.t.equal(f"{s} 9: OK is disabled while the name is the printer's",
                      [b.get("enabled", True) for d in self.c.call("app_state").get("dialogs", [])

@@ -1014,10 +1014,12 @@ TEST_CASE("the settings tools take a type and a target", "[Mcp]")
         INFO(c->key);
         CHECK(enum_of(*c, "type") == std::set<std::string>{"printer", "process", "filament"});
         CHECK(enum_of(*c, "target") == std::set<std::string>{"global", "object", "part", "height_range"});
-        CHECK_FALSE(c->input_schema["properties"].contains("scope"));
         for (const char* range : {"min_z", "max_z"})
             CHECK(c->input_schema["properties"].contains(range));
     }
+    // Only a change says which part of a user printer it is for: the nozzle size's preset or the printer.
+    CHECK_FALSE(get->input_schema["properties"].contains("scope"));
+    CHECK(enum_of(*set, "scope") == std::set<std::string>{"nozzle", "printer"});
     json scoped{{"scope", "process"}, {"keys", {"layer_height"}}};
     CHECK_THAT(argument_error(*get, scoped), ContainsSubstring("unknown argument scope"));
 
