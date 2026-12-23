@@ -1231,8 +1231,8 @@ std::tuple<std::vector<ExtrusionPaths>, Polygons> generate_extra_perimeters_over
 
         // Orca: Measure what holds the overhang from below its walls too. Over a thin support the infill area has little or no
         // anchor of its own, and a bridge between two of them would look like an overhang that nothing holds.
-        Polygons overhang_and_walls    = expand(real_overhang, walls_width);
-        Polygons hanging               = diff(intersection(overhang_and_walls, island), lower_slices_below_walls);
+        Polygons overhang_and_walls    = intersection(expand(real_overhang, walls_width), island);
+        Polygons hanging               = diff(overhang_and_walls, lower_slices_below_walls);
         Polygon  anchoring_convex_hull = Geometry::convex_hull(intersection(overhang_and_walls, lower_slices_below_walls));
         double   unbridgeable_area     = area(diff(hanging, {anchoring_convex_hull}));
 

@@ -1102,6 +1102,9 @@ TEST_CASE("Extra perimeters on overhangs leave what a bridge can span to the bri
         { "ledge",                 1.2f, 3, false },
         { "ledge",                 10.f, 2, false },
         { "short ledge",           10.f, 5, false },
+        // A separate rib just past the free edge of a long ledge does not hold it.
+        { "ledge beside a rib",    10.f, 2, false },
+        { "ledge beside a rib",    10.f, 3, false },
     }));
     const char *wall_generator = GENERATE("classic", "arachne");
     CAPTURE(shape, thickness, wall_loops, wall_generator);
@@ -1130,6 +1133,10 @@ TEST_CASE("Extra perimeters on overhangs leave what a bridge can span to the bri
         add_box(0.f, 0.f, 0.f, thickness, side, 5.f);
         add_box(0.f, 0.f, 0.f, side, thickness, 5.f);
         add_box(0.f, 0.f, 5.f, side, side, 1.f);
+    } else if (name == "ledge beside a rib") {
+        add_box(0.f, 0.f, 0.f, thickness, 40.f, 5.f);
+        add_box(0.f, 0.f, 5.f, thickness + 5.f, 40.f, 1.f);
+        add_box(thickness + 5.3f, 0.f, 0.f, 2.f, 40.f, 5.f);
     } else {
         add_box(0.f, 0.f, 0.f, thickness, 20.f, 5.f);
         add_box(0.f, 0.f, 5.f, thickness + (name == "ledge" ? 15.f : 3.f), 20.f, 1.f);
