@@ -789,7 +789,7 @@ TEST_CASE("The topology", "[MoonrakerOpcp]")
 
     state.slots = units_of_four(1, 3, {spool(0)}, {}, "CFS");
     CHECK(topology_of(state)["material_units"] ==
-          json::array({{{"ams_id", 0}, {"model", "CFS"}, {"lane_count", 4}, {"feeds", {"T0"}}, {"dryer", false}}}));
+          json::array({{{"ams_id", 0}, {"model", "CFS"}, {"lane_count", 4}, {"feeds", {"T0"}}, {"dryer", false}, {"rfid", false}}}));
 
     state.slots = units_of_four(1, 3, {}, {"Qidi Box 1"}, "QIDI Box");
     CHECK(topology_of(state)["material_units"][0]["unit_name"] == "Qidi Box 1");
@@ -810,23 +810,29 @@ TEST_CASE("The topology", "[MoonrakerOpcp]")
     CHECK_FALSE(topology_of(state).contains("tools"));
 }
 
-TEST_CASE("The topology of a printer with more than 15 tools is tool 0's", "[MoonrakerOpcp]")
+TEST_CASE("The topology of a printer with more than 15 tools lists every tool and unit", "[MoonrakerOpcp]")
 {
     PrinterState state = printer(16);
-    state.slots        = units_by_extruder({spool(0, 1), spool(1, 0)}, "AFC");
+    state.slots        = units_by_extruder({spool(0, 0)}, "AFC");
+    state.slots->units.insert(state.slots->units.begin(), SlotUnit{"AFC", {}, {5}, {spool(1)}});
 
     const json topology = topology_of(state);
-    REQUIRE(topology["tools"].size() == 1);
-    CHECK(topology["tools"][0]["id"] == "T0");
-    // The unit keeps the id that status gives it.
-    REQUIRE(topology["material_units"].size() == 1);
+    REQUIRE(topology["tools"].size() == 16);
+    for (int i = 0; i < 16; ++i)
+        CHECK(topology["tools"][i]["id"] == "T" + std::to_string(i));
+    REQUIRE(topology["material_units"].size() == 2);
     CHECK(topology["material_units"][0]["ams_id"] == 0);
-    CHECK(report(state)["ams"]["ams"][0]["id"] == "0");
+    CHECK(topology["material_units"][0]["feeds"] == json({"T5"}));
+    CHECK(topology["material_units"][1]["ams_id"] == 1);
+    CHECK(topology["material_units"][1]["feeds"] == json({"T0"}));
 
-    state.slots = units_of_four(1, 3, {}, {}, "CFS");
-    state.slots->units.insert(state.slots->units.begin(), SlotUnit{"AFC", {}, {1}, {spool(0)}});
-    CHECK(topology_of(state)["material_units"][0]["ams_id"] == 1);
-    CHECK(report(state)["ams"]["ams"][0]["id"] == "1");
+    // Status leaves out the unit that cannot reach tool 0, and the other keeps its id.
+    const json units = report(state)["ams"]["ams"];
+    REQUIRE(units.size() == 1);
+    CHECK(units[0]["id"] == "1");
+
+    state.config.tools[5].nozzle_diameter.reset();
+    CHECK_FALSE(topology_of(state).contains("tools"));
 }
 
 TEST_CASE("The model is what the printer reported", "[MoonrakerOpcp]")

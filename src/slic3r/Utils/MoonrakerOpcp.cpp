@@ -343,20 +343,6 @@ size_t reported_tools(const PrinterConfig& config) { return config.tools.size() 
 
 bool has_diameter(const Tool& tool) { return tool.nozzle_diameter && *tool.nozzle_diameter > 0.f; }
 
-// The units that status and the topology name, each with its id: a printer reported as single-tool
-// names only those that reach tool 0.
-std::vector<std::pair<int, const SlotUnit*>> reported_units(const PrinterState& state)
-{
-    const std::vector<Tool>&                     tools = state.config.tools;
-    std::vector<std::pair<int, const SlotUnit*>> out;
-    for (size_t i = 0; state.slots && i < state.slots->units.size(); ++i) {
-        const SlotUnit& unit = state.slots->units[i];
-        if (tools.size() <= 15 || std::find(unit.feeds.begin(), unit.feeds.end(), tools.front().number) != unit.feeds.end())
-            out.emplace_back(static_cast<int>(i), &unit);
-    }
-    return out;
-}
-
 bool has_bed_leveling(const PrinterState& state)
 {
     return state.available.count("bed_mesh") != 0 || state.available.count("probe") != 0;
@@ -446,11 +432,16 @@ void add_slots(json& print, const PrinterState& state)
     print["vir_slot"] = std::move(holders);
 
     json units = json::array();
-    for (const auto& [id, unit] : reported_units(state)) {
+    for (size_t i = 0; state.slots && i < state.slots->units.size(); ++i) {
+        const SlotUnit& unit = state.slots->units[i];
+        // A printer reported as single-tool lists only the units that reach tool 0.
+        if (state.config.tools.size() > 15 &&
+            std::find(unit.feeds.begin(), unit.feeds.end(), state.config.tools.front().number) == unit.feeds.end())
+            continue;
         json trays = json::array();
-        for (size_t slot = 0; slot < unit->trays.size(); ++slot)
-            trays.push_back(tray_json(std::to_string(slot), unit->trays[slot]));
-        units.push_back({{"id", std::to_string(id)}, {"tray", std::move(trays)}});
+        for (size_t slot = 0; slot < unit.trays.size(); ++slot)
+            trays.push_back(tray_json(std::to_string(slot), unit.trays[slot]));
+        units.push_back({{"id", std::to_string(i)}, {"tray", std::move(trays)}});
     }
     print["ams"] = {{"ams", std::move(units)}};
 }
@@ -579,28 +570,30 @@ json capability_flags(const PrinterState& state)
     return flags;
 }
 
+// The hardware, so every tool and unit, also of a printer whose status is cut to tool 0.
 json topology(const PrinterState& state)
 {
     const PrinterConfig& config = state.config;
-    const size_t         count  = reported_tools(config);
     json                 out    = json::object();
-    if (count != 0 && std::all_of(config.tools.begin(), config.tools.begin() + count, has_diameter)) {
+    if (!config.tools.empty() && std::all_of(config.tools.begin(), config.tools.end(), has_diameter)) {
         json tools = json::array();
-        for (size_t i = 0; i < count; ++i)
+        for (size_t i = 0; i < config.tools.size(); ++i)
             tools.push_back({{"id", "T" + std::to_string(i)}, {"part_fan", !config.tools[i].part_fan.empty()}});
         out["tools"] = std::move(tools);
     }
 
+    // A unit's id is its place in the list, as in status.
     json units = json::array();
-    for (const auto& [id, unit] : reported_units(state)) {
-        json feeds = json::array();
-        for (const int extruder : unit->feeds)
-            if (const int tool = opcp_tool(config, extruder); tool >= 0 && tool < static_cast<int>(count))
+    for (size_t i = 0; state.slots && i < state.slots->units.size(); ++i) {
+        const SlotUnit& unit  = state.slots->units[i];
+        json            feeds = json::array();
+        for (const int extruder : unit.feeds)
+            if (const int tool = opcp_tool(config, extruder); tool >= 0)
                 feeds.push_back("T" + std::to_string(tool));
-        json entry = {{"ams_id", id}, {"model", unit->model}, {"lane_count", unit->trays.size()}, {"feeds", std::move(feeds)},
-                      {"dryer", false}};
-        if (!unit->name.empty())
-            entry["unit_name"] = unit->name;
+        json entry = {{"ams_id", i}, {"model", unit.model}, {"lane_count", unit.trays.size()}, {"feeds", std::move(feeds)},
+                      {"dryer", false}, {"rfid", false}};
+        if (!unit.name.empty())
+            entry["unit_name"] = unit.name;
         units.push_back(std::move(entry));
     }
     out["material_units"] = std::move(units);
