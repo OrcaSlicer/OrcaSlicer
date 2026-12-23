@@ -41,6 +41,8 @@
 namespace Slic3r
 {
     using namespace FilamentGroupUtils;
+    static constexpr long long ENUM_THRESHOLD = 10000;
+    static constexpr long long ENUM_EARLY_EXIT = 10000000;
     constexpr uint32_t GOLDEN_RATIO_32 = 0x9e3779b9;
 
     // The cost of matching one project filament to one printer slot, which the match-mode solver sums
@@ -249,6 +251,38 @@ namespace Slic3r
         }
 
         return evaluate_score(flush, change_time + print_time, true);
+    }
+
+    static long long estimate_dedup_enum_count(int k, int n, const FilamentGroupContext& ctx)
+    {
+        if (n <= 0 || k <= 0) return 0;
+
+        long long total = 1;
+        for (int i = 0; i < n; ++i) {
+            total *= k;
+            if (total > ENUM_EARLY_EXIT) return total;
+        }
+
+        if (k <= 1) return total;
+
+        int dedup_factor = 1;
+        std::map<uint64_t, int> nozzle_type_count;
+        for (const auto& nozzle : ctx.nozzle_info.nozzle_list) {
+            auto it = ctx.nozzle_info.nozzle_status.find(nozzle.group_id);
+            int loaded_filament = (it != ctx.nozzle_info.nozzle_status.end()) ? it->second : -1;
+            const int nozzle_capacity = nozzle.group_id >= 0 && nozzle.group_id < static_cast<int>(ctx.nozzle_info.per_nozzle_capacity.size()) ?
+                ctx.nozzle_info.per_nozzle_capacity[nozzle.group_id] : -1;
+            uint64_t hash = fnv_hash_nozzle(nozzle.diameter, nozzle.installed, nozzle.volume_type, nozzle_side(nozzle), loaded_filament, nozzle_capacity);
+            nozzle_type_count[hash]++;
+        }
+
+        for (auto& [hash, count] : nozzle_type_count) {
+            int factorial = 1;
+            for (int i = 2; i <= count; ++i) factorial *= i;
+            dedup_factor *= factorial;
+        }
+
+        return total / std::max(dedup_factor, 1);
     }
 
     // The nozzles as the exhaustive search sees them. Nozzles of the same class are interchangeable: the same
@@ -1055,6 +1089,27 @@ namespace Slic3r
         return count_groupings(k, n, enum_nozzles(k, ctx), m_exhaustive_search.skip_equivalent, within_capacity, m_exhaustive_search.limit);
     }
 
+    // estimate_dedup_enum_count decides while k^n stays within ENUM_EARLY_EXIT. Past that it returns k^n without
+    // dividing out identical nozzles, so a layout with many of them, such as a hotend rack, would always get
+    // k-medoids however few distinct groupings it has. There the exact count of groupings decides instead, against
+    // the limit.
+    bool FilamentGroup::fits_exhaustive_search(bool within_capacity) const
+    {
+        const int n = (int)collect_sorted_used_filaments(ctx.model_info.layer_filaments).size();
+        const int k = (int)ctx.nozzle_info.nozzle_list.size();
+        const long long estimated = estimate_dedup_enum_count(k, n, ctx);
+        if (estimated <= ENUM_EARLY_EXIT)
+            return estimated < ENUM_THRESHOLD;
+        return count_exhaustive_groupings(within_capacity) < m_exhaustive_search.limit;
+    }
+
+    bool FilamentGroup::runs_exhaustive_search() const
+    {
+        const int k = (int)ctx.nozzle_info.nozzle_list.size();
+        const bool within_capacity = m_exhaustive_search.respect_capacity && enum_nozzles(k, ctx).any_capacity;
+        return (within_capacity && fits_exhaustive_search(true)) || fits_exhaustive_search(false);
+    }
+
     std::vector<int> FilamentGroup::calc_min_flush_group(int* cost)
     {
         auto used_filaments = collect_sorted_used_filaments(ctx.model_info.layer_filaments);
@@ -1068,14 +1123,14 @@ namespace Slic3r
         m_memoryed_heap = MemoryedGroupHeap();
         std::vector<int> result;
 
-        // The exhaustive search scores every grouping, one of each set of equivalent ones, while there are fewer than
-        // the limit; k-medoids searches the rest. On a hotend rack it first leaves out the groupings that overfill a
+        // The exhaustive search scores every grouping, one of each set of equivalent ones, where fits_exhaustive_search
+        // allows it; k-medoids searches the rest. On a hotend rack it first leaves out the groupings that overfill a
         // hotend, and searches them too only when no other grouping places every filament.
         const ExhaustiveSearch& search          = m_exhaustive_search;
         const EnumNozzles       nozzles         = enum_nozzles(k, ctx);
         const bool              within_capacity = search.respect_capacity && nozzles.any_capacity;
         bool                    done            = false;
-        if (within_capacity && count_groupings(k, n, nozzles, search.skip_equivalent, true, search.limit) < search.limit) {
+        if (within_capacity && fits_exhaustive_search(true)) {
             bool placed_all = false;
             result = calc_group_by_enum(k, used_filaments, unplaceable_limits, true, cost, &placed_all);
             done   = placed_all;
@@ -1083,7 +1138,7 @@ namespace Slic3r
                 m_memoryed_heap = MemoryedGroupHeap();
         }
         if (!done) {
-            if (count_groupings(k, n, nozzles, search.skip_equivalent, false, search.limit) < search.limit)
+            if (fits_exhaustive_search(false))
                 result = calc_group_by_enum(k, used_filaments, unplaceable_limits, false, cost);
             else
                 result = calc_group_by_kmedoids(k, used_filaments, unplaceable_limits, cost);

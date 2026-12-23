@@ -216,12 +216,14 @@ TEST_CASE("Eight filaments on a full rack of identical hotends get the exhaustiv
 
     FilamentGroup fg(ctx);
     CHECK(fg.count_exhaustive_groupings(true) < ExhaustiveSearch{}.limit);
+    CHECK(fg.runs_exhaustive_search());
 
     FilamentGroup every(ctx);
     every.set_exhaustive_search(unlimited(false, false));
     CHECK(fg.calc_filament_group() == every.calc_filament_group());
 }
 
+// 7^8 assignments is within the estimate's reach, so the estimate (8,006) decides, as before.
 TEST_CASE("Eight filaments on one nozzle plus six identical ones stay on the exhaustive search", "[FilamentGroup][Exhaustive]")
 {
     std::vector<NozzleSpec> nozzles(1, {"0.4", nvtStandard, 0});
@@ -230,7 +232,18 @@ TEST_CASE("Eight filaments on one nozzle plus six identical ones stay on the exh
     const FilamentGroupContext ctx = grouping_context(nozzles, {}, 8, 20, 1);
     FilamentGroup fg(ctx);
     CHECK(fg.count_exhaustive_groupings(false) == 21110);
-    CHECK(fg.count_exhaustive_groupings(false) < ExhaustiveSearch{}.limit);
+    CHECK(fg.runs_exhaustive_search());
+}
+
+// 3^9 = 19,683 assignments, all distinct, is within the estimate's reach and over its threshold, so k-medoids runs,
+// as before, though the exact count is under the limit.
+TEST_CASE("Nine filaments on three different nozzles stay on k-medoids", "[FilamentGroup][Exhaustive]")
+{
+    const std::vector<NozzleSpec> nozzles = {{"0.4", nvtStandard, 0}, {"0.4", nvtHighFlow, 1}, {"0.4", nvtStandard, 1}};
+    const FilamentGroupContext    ctx     = grouping_context(nozzles, {}, 9, 20, 1);
+    FilamentGroup fg(ctx);
+    CHECK(fg.count_exhaustive_groupings(false) == 19683);
+    CHECK_FALSE(fg.runs_exhaustive_search());
 }
 
 // Times the grouping of the cases the limit decides, at several limits. Not run by default:
@@ -267,7 +280,7 @@ TEST_CASE("Grouping time at several exhaustive search limits", "[.][GroupingTimi
             fg.calc_filament_group(&cost);
             const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
             WARN(c.name << " | limit " << limit << " | groupings " << visits << (visits >= limit ? "+" : "") << " | "
-                        << (visits < limit ? "exhaustive" : "k-medoids") << " | " << ms << " ms | flush " << cost);
+                        << (fg.runs_exhaustive_search() ? "exhaustive" : "k-medoids") << " | " << ms << " ms | flush " << cost);
         }
     }
 }

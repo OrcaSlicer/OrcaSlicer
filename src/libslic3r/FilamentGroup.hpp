@@ -173,12 +173,12 @@ namespace Slic3r
     // slice is running.
     ClusteringBudget& default_clustering_budget();
 
-    // How the exhaustive search walks the groupings, which it does while there are fewer than limit of them;
-    // beyond that, k-medoids runs.
+    // How the exhaustive search walks the groupings, and when it runs instead of k-medoids.
     struct ExhaustiveSearch
     {
-        // The most groupings the exhaustive search may visit. 25,000 keeps eight filaments on an H2C-style layout (one
-        // nozzle on the left, six identical ones on the right; 21,110 groupings) on the exhaustive search, as before.
+        // Where the estimate of distinct groupings gives up (more than ten million assignments of filaments to
+        // nozzles), the most groupings the exhaustive search may visit; k-medoids runs beyond that. Elsewhere the
+        // estimate decides, as it did before.
         long long limit = 25000;
         // Visits one grouping of each set that differ only by swapping identical nozzles (same diameter,
         // flow type, side, capacity and loaded filament).
@@ -199,6 +199,8 @@ namespace Slic3r
         void set_exhaustive_search(const ExhaustiveSearch& search) { m_exhaustive_search = search; }
         // How many groupings of the used filaments the exhaustive search would visit, counted up to the limit.
         long long count_exhaustive_groupings(bool within_capacity) const;
+        // Whether the least-flush grouping runs the exhaustive search rather than k-medoids.
+        bool runs_exhaustive_search() const;
 
         std::vector<int> calc_filament_group(int * cost = nullptr);
         std::vector<std::vector<int>> get_memoryed_groups()const { return m_memoryed_groups; }
@@ -209,6 +211,7 @@ namespace Slic3r
         std::vector<int> calc_filament_group_for_tpu(int* cost = nullptr);
     private:
         std::vector<int> calc_min_flush_group(int* cost = nullptr);
+        bool fits_exhaustive_search(bool within_capacity) const;
 
         // Scores the groupings the exhaustive search visits and returns the best. With within_capacity, it visits only
         // those that keep every nozzle within its per_nozzle_capacity, and sets *placed_all to whether the best one
