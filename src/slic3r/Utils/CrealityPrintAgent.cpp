@@ -8,6 +8,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include "bambu_networking.hpp"
 #include "slic3r/Utils/Http.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/I18N.hpp"
 #include "slic3r/GUI/GUI_App.hpp"
 
@@ -400,25 +401,14 @@ bool CrealityPrintAgent::upload_gcode(const std::string& local_path,
     return true;
 }
 
-bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+std::map<std::string, std::string> CrealityPrintAgent::color_matches(const std::string& ams_mapping_info)
 {
-    if (device_info.dev_ip.empty()) {
-        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent::print_uploaded_file: no device IP";
-        return false;
-    }
-
-    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
-    // /printer/gcode/script (which answers 501).
-    auto host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
-
-    // Build the tool-to-slot mapping the firmware needs to feed from the CFS. Keys are
-    // written densely (colorMatch_0..n) so the command builder never drops a mapped
+    // Keys are written densely (colorMatch_0..n) so the command builder never drops a mapped
     // tool, while each entry's id carries its own filament's extruder name.
-    std::map<std::string, std::string> extended_info;
-    extended_info["enableSelfTest"] = "0";
-    if (!params.ams_mapping_info.empty()) {
+    std::map<std::string, std::string> matches;
+    if (!ams_mapping_info.empty()) {
         try {
-            const nlohmann::json mapping = nlohmann::json::parse(params.ams_mapping_info);
+            const nlohmann::json mapping = nlohmann::json::parse(ams_mapping_info);
             int next = 0;
             for (size_t idx = 0; idx < mapping.size(); ++idx) {
                 const int tray = mapping[idx].value("ams", -1);
@@ -434,20 +424,38 @@ bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const st
                 else if (color.size() == 8 && color[1] == '0')
                     color = "#" + color.substr(2); // #0RRGGBB
                 const std::string type = mapping[idx].value("filamentType", std::string());
-                const int box          = tray >= 250 ? 0 : tray / 4 + 1;
-                const int slot         = tray >= 250 ? 0 : tray % 4;
+                // tray is an opcp_slot_key; the firmware counts boxes from 1 and takes 0/0 for the external spool
+                const bool external = tray >= VIRTUAL_TRAY_DEPUTY_ID && tray <= VIRTUAL_TRAY_MAIN_ID;
+                const int  box      = external ? 0 : (tray >> 8) + 1;
+                const int  slot     = external ? 0 : tray & 0xFF;
                 // Creality Print derives the tool name from the 1-based extruder index.
                 const int extruder          = static_cast<int>(idx) + 1;
                 const int box_index         = (extruder - 1) / 4 + 1;
                 const char slot_char        = static_cast<char>('A' + (extruder - 1) % 4);
                 const std::string tool_name = "T" + std::to_string(box_index) + std::string(1, slot_char);
-                extended_info["colorMatch_" + std::to_string(next++)] =
+                matches["colorMatch_" + std::to_string(next++)] =
                     tool_name + "\t" + type + "\t" + color + "\t" + std::to_string(box) + "\t" + std::to_string(slot);
             }
         } catch (const std::exception& e) {
             BOOST_LOG_TRIVIAL(warning) << "CrealityPrintAgent: cannot parse ams_mapping_info: " << e.what();
         }
     }
+    return matches;
+}
+
+bool CrealityPrintAgent::print_uploaded_file(const PrintParams& params, const std::string& filename)
+{
+    if (device_info.dev_ip.empty()) {
+        BOOST_LOG_TRIVIAL(error) << "CrealityPrintAgent::print_uploaded_file: no device IP";
+        return false;
+    }
+
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not Moonraker's
+    // /printer/gcode/script (which answers 501).
+    auto host = make_creality_host("http://" + device_info.dev_ip, device_info.api_key);
+
+    std::map<std::string, std::string> extended_info = color_matches(params.ams_mapping_info);
+    extended_info["enableSelfTest"] = "0";
 
     wxString error;
     if (!host->start_print_file(filename, error, extended_info)) {

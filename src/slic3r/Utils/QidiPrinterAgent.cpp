@@ -204,7 +204,7 @@ std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapp
     // The firmware has value_t0 to value_t15 and slots 0 to 15
     constexpr int slot_count = 16;
 
-    // One entry per filament: its Box slot index, negative when no slot was chosen.
+    // One entry per filament: its Box slot key, negative when no slot was chosen.
     // The print dialog writes -1 for the external spool too, so ams_mapping2 tells it apart:
     // {"ams_id": 255 or 254, "slot_id": 0} is the external spool, {"ams_id": 255, "slot_id": 255} no choice
     const auto mapping  = nlohmann::json::parse(ams_mapping, nullptr, false);
@@ -227,10 +227,12 @@ std::string QidiPrinterAgent::build_tool_slot_script(const std::string& ams_mapp
         if (!mapping[filament].is_number_integer()) {
             continue;
         }
-        const int slot = mapping[filament].get<int>();
-        if (slot < 0 || slot >= slot_count) {
+        // An opcp_slot_key, where the firmware counts its slots through the four-slot Boxes
+        const int key  = mapping[filament].get<int>();
+        const int slot = (key >> 8) * 4 + (key & 0xFF);
+        if (key < 0 || (key & 0xFF) >= 4 || slot >= slot_count) {
             // Calibration prints keep the external spool's tray id (254 or 255) in ams_mapping
-            uses_external_spool = uses_external_spool || devPrinterUtil::IsVirtualSlot(slot) || is_external_spool(filament);
+            uses_external_spool = uses_external_spool || devPrinterUtil::IsVirtualSlot(key) || is_external_spool(filament);
             continue;
         }
         if (!slot_lines.empty()) {

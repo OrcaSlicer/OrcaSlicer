@@ -5,6 +5,7 @@
 #include "bambu_networking.hpp"
 #include "MoonrakerPrinterAgent.hpp"
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,9 @@ public:
     // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not
     // Moonraker's /printer/gcode/script (which answers 501).
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
+
+    // The colorMatch_n entries of a print start, which tell the firmware the CFS slot each tool feeds from.
+    static std::map<std::string, std::string> color_matches(const std::string& ams_mapping_info);
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into
     // a flat list of loaded slots, plus the count of CFS boxes the printer reports.
