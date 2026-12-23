@@ -224,7 +224,8 @@ public:
     // taken instead of shown, since a native menu loop would hold the UI thread until a person
     // closed it. A call's window for this runs from the start of each of its UI closures until the
     // first idle event with nothing queued after the closure ends, so menus that its queued events
-    // open are taken too; between calls a person's menu shows. Only menus of the event loop a
+    // open are taken too; it ends sooner when a menu shown at the closure's end closes, or when
+    // kMenuWindowGrace runs out. Between calls a person's menu shows. Only menus of the event loop a
     // closure ran in are taken: a person's right click in a dialog that a call opened shows its menu.
     // An input call arms a capture (arm_menu()), which the first menu it opens goes to: listed, or
     // the item it names run. Any other menu is closed unseen and kept for closed_menus().
@@ -297,8 +298,8 @@ private:
     uint64_t                   m_natural_ids = 0;
 
     // A call's window for taking menus: a closure running, or one that ended before the next idle and
-    // at most kMenuWindowGrace ago. A capture an input armed keeps taking its menu past that, until the
-    // call reads it.
+    // at most kMenuWindowGrace ago, while the menus shown when it ended stay open. A capture an input
+    // armed keeps taking its menu past that, until the call reads it.
     static constexpr std::chrono::seconds kMenuWindowGrace{1};
     struct MenuWindow
     {
@@ -307,6 +308,8 @@ private:
         bool                                  running = true;
         bool                                  acts    = true; // false once the closure called leave_menus()
         std::chrono::steady_clock::time_point ended;
+        // Menus shown when it ended; a right click elsewhere closes one and opens another with no idle between.
+        std::size_t menus_open = 0;
     };
     struct MenuCapture
     {

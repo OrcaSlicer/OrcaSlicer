@@ -4257,8 +4257,9 @@ void UiInspector::ui_activity(const std::string& tool, bool running)
     m_menu_windows.erase(std::next(it).base());
     if (!ended.acts)
         return;
-    ended.running = false;
-    ended.ended   = std::chrono::steady_clock::now();
+    ended.running    = false;
+    ended.ended      = std::chrono::steady_clock::now();
+    ended.menus_open = shown_menus().size();
     // It covers what an earlier one in its loop still waited for.
     m_menu_windows.erase(std::remove_if(m_menu_windows.begin(), m_menu_windows.end(),
                                         [&ended](const MenuWindow& w) { return !w.running && w.loop == ended.loop; }),
@@ -4357,7 +4358,8 @@ bool UiInspector::on_menu(wxMenu& menu, wxWindow& owner)
     wxEventLoopBase* const loop   = wxEventLoopBase::GetActive();
     const auto             now    = std::chrono::steady_clock::now();
     const auto             window = std::find_if(m_menu_windows.rbegin(), m_menu_windows.rend(), [&](const MenuWindow& w) {
-        return w.acts && w.loop == loop && (w.running || now - w.ended <= kMenuWindowGrace);
+        return w.acts && w.loop == loop &&
+               (w.running || (now - w.ended <= kMenuWindowGrace && shown_menus().size() >= w.menus_open));
     });
     const auto capture = std::find_if(m_menu_captures.rbegin(), m_menu_captures.rend(), [loop](const MenuCapture& c) { return c.loop == loop; });
     // A capture still waiting for its input's menu takes it however late the input's events run: on a

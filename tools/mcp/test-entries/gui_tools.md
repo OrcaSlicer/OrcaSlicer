@@ -20,12 +20,13 @@ Each runs in its job's app after the tests before it.
 `test_gui_tools.py` · Python
 
 **Tests:** The generic GUI tools on the app's own widgets, as an agent drives any of them: context menus and a
-button's menu listed and run by path without being shown, the Edit menu's items, the rows of the object list, of
-Compare presets and of the parameter table, the print button's popup, a drop-down list, and Orca's web dialogs (the
-preset bundle dialog with the Export dialog above it, the colour picker over the filament picker, the setup wizard
-and its pages' navigation, the Flushing volumes dialog), with the web view `webview_run_javascript` runs in while
-they are open. Every menu item, row and page element the test runs or clicks is checked by what it does to the
-project, the selection, the camera or the settings; a menu's listing is checked by the items it holds.
+button's menu listed and run by path without being shown, a person's own menu left open right after a call, the Edit
+menu's items, the rows of the object list, of Compare presets and of the parameter table, the print button's popup, a
+drop-down list, and Orca's web dialogs (the preset bundle dialog with the Export dialog above it, the colour picker
+over the filament picker, the setup wizard and its pages' navigation, the Flushing volumes dialog), with the web view
+`webview_run_javascript` runs in while they are open. Every menu item, row and page element the test runs or clicks is
+checked by what it does to the project, the selection, the camera or the settings; a menu's listing is checked by the
+items it holds.
 
 **Starts from:** `start(c)`, the Generic Klipper Printer, compared with `{printer: KLIPPER, process: KLIPPER_STD,
 filaments: [GENERIC_PLA]}`, on which every scenario runs. The web dialogs scenario starts with `start(c,
@@ -113,6 +114,50 @@ Hell`, then `Add Models`, `Paste` and `Show Labels`.
 | 20 | the same with `popup_item: "Delete"` | as after 16 | reply `ran` `Delete`; `app_state.presets.filaments` has 1 entry and `colours()` is `#0000FF`: the slot whose button was clicked is the one deleted |
 | 21 | `object_select {all: true}`, then `C` | as after 16 | `selection()` objects `[0, 1]` after the select; the items hold `Assemble`, `Align/Distribute>Align left (-X)` and `Delete`, and not `Add Part>Cube`: the menu is the multi-selection's, not one object's |
 | 22 | `C` with `popup_item: "Delete"` | none | reply `ran` `Delete`: the multi-selection's Delete removes both objects; `app_state.objects` 0, `closed_menus` `[]`, `dialogs()` `[]` |
+
+**Scenario: a person's menu right after a call** (Windows)
+
+A menu that a call opens is taken instead of shown. One that a person opens is shown, also right after a call. The
+scenario runs on the empty project with the iso view (`view_set {camera: "iso"}`), so that the menu is the empty
+space's.
+
+It runs only when named, `test_gui_tools.py --only "a person's menu"`, and a run without it, as the sweep's, prints
+SKIP with the reason: the system shows these menus over every window on the desktop, also those of other apps, so they
+would disturb whoever works there. Run it after a change to the app's idle handlers or to how the inspector takes
+menus, with no other test showing menus at the same time.
+
+`P` is a person's right click at `E`'s pixel, sent through Windows and not by a call: `WM_RBUTTONDOWN` and
+`WM_RBUTTONUP` posted to the 3D view's window, the app's visible window whose class starts with `wxGLCanvas`. It moves
+no pointer, so other tests can run beside it. `shown()` is whether the app has a visible window of the system's menu
+class, `#32768`. `close()` sends `WM_CANCELMODE` to the window that owns the menu (`GetGUIThreadInfo`), which closes
+it, and waits up to 30 s for `shown()` to be false. The scenario ends with `close()` also when a step fails, since
+`start()` closes no menu.
+
+`person(call)` makes the call and then `P`, and holds when `shown()` comes true less than 1 s after the call was sent
+and is still true after `app_state` is called three times. The 1 s is the app's own limit (`kMenuWindowGrace`): it
+takes no menu that opens later than that after a call, so only a menu shown sooner proves that the call's hold ended
+with the call. An attempt that does not hold is closed and made again until one holds or 30 s pass. On a busy machine
+a menu can come too late to prove anything, a click can come before the app's first idle after the call, which counts
+as the call's, and another app that comes to the front closes the menu.
+
+`elsewhere()` is a person's right click at another place while a menu is open, which closes that menu and opens one
+there. With a person's menu open it calls `app_state`, then posts `WM_CANCELMODE` to the menu's owner and the click at
+pixel `{x: 900, y: 200}` of the view together, so that the app has no idle in between. It holds when a menu whose
+window is at another place than the first one's is shown less than 1 s after the call was sent, and is still shown
+after one more `app_state`. An attempt with no menu open first waits 1 s without a call and opens one with `P`.
+Attempts repeat as for `person(call)`.
+
+| # | Step | Checked after |
+|---|---|---|
+| 1 | `person(app_state)` | holds within 30 s: a call that only reads leaves the next menu to the person |
+| 2 | `elsewhere()` | holds within 30 s: a call made while a person's menu is open leaves the next menu to the person too |
+| 3 | `close()` | no menu is shown |
+| 4 | `E` | the reply's menu is `DEFAULT` with `Paste` disabled, and `shown()` is false: the click of a call still lists its menu unseen |
+| 5 | `person(E)`, `E` made without its wait for idle | holds within 30 s: a call that took a menu leaves the next one to the person |
+| 6 | `close()`, then `app_state` | no menu is shown; `dialogs` `[]` |
+
+On other systems the scenario prints SKIP with the reason: the test has no way there to click in one app without
+moving the pointer the other tests share.
 
 **Scenario: rows of the object list**
 
@@ -334,6 +379,12 @@ stored state (see **To settle**). The start is checked: the project's `curr_bed_
 - The menu items only listed, not run (the other add submenus, `Auto Drop`, the handy models, `Add Models`): the
   commands behind them are other tests' (`test_speed_dial` runs one handy model's action, and `object_add_primitive`
   is run throughout the objects tests).
+- A person's menu in the sweep, which leaves that scenario out, and on macOS and Linux, where it can't run. The same
+  code decides it on every system: the app's idle handler, `UiInspector::on_idle()` and `UiInspector::on_menu()`.
+- Which menu `P` opens: only that one is shown. Step 4 lists the menu of the same pixel.
+- How often a person's menu is taken: one attempt that holds passes, so a menu that is taken now and then does too.
+- A menu that a call's queued work opens after the call has returned, which is closed unseen: the unit test "a menu
+  opened while a call acts on the UI is listed, run by its path or closed unseen, never shown" covers it.
 - What the labels show: the canvas captures are compared with each other only, so a label drawn wrong but drawn
   passes.
 - `closed_menus` is checked empty with no control: a call fills it only when it opens a second menu, which the unit
