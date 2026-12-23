@@ -119,7 +119,8 @@ the panel clears pending requests and selection as well as its viewport.
 - Support the mouse wheel and a draggable vertical scrollbar. The scrollbar reflects the
   browsing position and provides quick navigation through long files.
 - Wheel and scrollbar input affect only the text viewport, reading newly visible lines on
-  demand. They do not change toolpath progress, the layer range or the camera.
+  demand. They do not change toolpath progress, the layer range or the camera. Extra frames for
+  browsing are requested only when the first visible source line changes.
 - While the pointer hovers over the text window or an active row or scrollbar owns the mouse,
   its width can grow but cannot shrink. Otherwise it fits the visible text. This keeps the
   right-anchored window from shrinking away from the pointer during browsing.

@@ -1247,7 +1247,8 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
     // Keep the text at whole source lines; do not create a full-file pixel-height ImGui list.
     if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.f) {
         m_viewport.scroll(ImGui::GetIO().MouseWheel > 0.f ? -3 : 3);
-        imgui.set_requires_extra_frame();
+        if (m_viewport.first_line() != start_id)
+            imgui.set_requires_extra_frame();
     }
     if (scrollbar_width > 0.f) {
         const ImVec2 pos = ImGui::GetWindowPos();
@@ -1257,7 +1258,8 @@ void GCodeViewer::SequentialView::GCodeWindow::render(ImGuiWrapper& imgui, float
         if (ImGui::ScrollbarEx(bounds, ImGui::GetID("##gcode_scroll"), ImGuiAxis_Y, &offset,
                 static_cast<float>(m_viewport.visible_count()), static_cast<float>(m_lines_ends.size()), 0)) {
             m_viewport.scroll_to(static_cast<uint64_t>(std::max(0.f, offset)) + 1);
-            imgui.set_requires_extra_frame();
+            if (m_viewport.first_line() != start_id)
+                imgui.set_requires_extra_frame();
         }
     }
 

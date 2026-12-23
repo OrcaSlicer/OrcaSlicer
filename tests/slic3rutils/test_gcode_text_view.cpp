@@ -441,6 +441,33 @@ TEST_CASE("The G-code scrollbar reaches the last mapped source row", "[GCodeText
     CHECK_FALSE(f.window.take_requested_line());
 }
 
+TEST_CASE("Holding a G-code scrollbar still does not request extra frames", "[GCodeTextView][GCodeTextWidget]")
+{
+    TextFrames f;
+    const auto* w = ImGui::FindWindowByName("G-code");
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::GetIO().MousePos = ImVec2(750.f - style.WindowPadding.x - 0.5f * style.ScrollbarSize,
+        w->Pos.y + 560.f - style.WindowPadding.y - 4.f);
+    ImGui::GetIO().MouseDown[0] = true;
+    f.frame();
+    REQUIRE(f.imgui.requires_extra_frame());
+    const auto scrolled = GCodeTextViewTestAccess::visible_lines(f.window);
+    REQUIRE(scrolled.second == 100);
+    for (int i = 0; i < 3; ++i) {
+        f.imgui.reset_requires_extra_frame();
+        f.frame();
+        CHECK_FALSE(f.imgui.requires_extra_frame());
+        CHECK(GCodeTextViewTestAccess::visible_lines(f.window) == scrolled);
+    }
+    ImGui::GetIO().MouseDown[0] = false;
+    f.frame();
+    f.imgui.reset_requires_extra_frame();
+    ImGui::GetIO().MouseWheel = -1.f;
+    f.frame();
+    CHECK_FALSE(f.imgui.requires_extra_frame());
+    CHECK(GCodeTextViewTestAccess::visible_lines(f.window) == scrolled);
+}
+
 TEST_CASE("Loading another G-code result cancels a row click that began on the old result", "[GCodeTextView][GCodeTextWidget]")
 {
     TextFrames f;
