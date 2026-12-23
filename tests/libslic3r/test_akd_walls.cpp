@@ -489,6 +489,32 @@ TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[Ak
         CHECK(area_mm2(walls.inner_area) < 0.1);
 }
 
+TEST_CASE("AKD cuts the wall at a sharp corner only where the other walls fill the space", "[AkdWalls]")
+{
+    auto [degrees, thickness, cut] = GENERATE(table<double, double, bool>({ { 60., 1.3, true }, { 45., 1.6, false } }));
+    CAPTURE(degrees);
+    Polygon bar({ Point::new_scale(-8., -0.5 * thickness), Point::new_scale(8., -0.5 * thickness), Point::new_scale(8., 0.5 * thickness), Point::new_scale(-8., 0.5 * thickness) });
+    Polygon other = bar;
+    other.rotate(degrees * PI / 180.);
+    AkdWallsParams params = default_params();
+    params.outer.max = params.inner.max = 597079;
+    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, other }), params);
+
+    // The corner between the bars, and how far the centerline of the outer wall runs from it into the crossing.
+    const double half   = 0.5 * degrees * PI / 180.;
+    const double corner = 0.5 * thickness / std::sin(half);
+    const Vec2d  at     = corner * Vec2d(std::cos(half), std::sin(half));
+    double       reach  = 0.;
+    REQUIRE(walls.walls.size() == 2);
+    for (const Arachne::ExtrusionLine &line : walls.walls[0])
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            if (const Vec2d point = unscaled(junction.p); (point - at).norm() < 0.6)
+                reach = std::max(reach, corner - point.norm());
+    CAPTURE(reach);
+    CHECK((reach < 0.7 * unscaled(params.outer.nominal)) == cut);
+    CHECK(area_mm2(walls.inner_area) < 0.02);
+}
+
 TEST_CASE("AKD walls stay at the maximum width where they leave only a slit", "[AkdWalls]")
 {
     // Two walls can fill 1.2.

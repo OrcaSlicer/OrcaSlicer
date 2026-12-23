@@ -888,6 +888,84 @@ void simplify_wall(ExtrusionLine &wall, int64_t segment, int64_t deviation)
     wall.junctions = std::move(junctions);
 }
 
+// A sharp corner between thin parts.
+struct SharpCorner
+{
+    Point  point;
+    // Into the material.
+    Vec2d  middle;
+    // Diameter of the circle between the corner and the other sides.
+    double circle;
+};
+
+// The corners around which the walls turn by more than 96 degrees, with inner walls that have width to spare beside them.
+std::vector<SharpCorner> find_sharp_corners(const ExPolygons &outline, const AkdWallsParams &params)
+{
+    std::vector<SharpCorner> out;
+    if (params.wall_count < 2)
+        return out;
+    const double inner_from = 2. * std::max(double(params.outer.max), params.outer.min + 1.03 * params.inner.min + params.outer_wall_clearance);
+    const double most       = 0.9 * 2. * (params.outer.nominal + params.outer_wall_clearance + (double(params.wall_count) - 1.) * params.inner.max);
+    const double limit      = 1.1 * std::max(inner_from, most);
+    for (const ExPolygon &area : outline) {
+        std::optional<AABBTreeLines::LinesDistancer<Line>> contours;
+        for (size_t c = 0; c < area.num_contours(); ++c) {
+            const Points &points = area.contour_or_hole(c).points;
+            for (size_t i = 0, n = points.size(); i < n; ++i) {
+                const Point &before = points[(i + n - 1) % n], &corner = points[i], &after = points[(i + 1) % n];
+                const Vec2d  in = left_normal(before, corner), on = left_normal(corner, after);
+                if (const double cos = in.dot(on); cross2(in, on) >= 0. || cos > -0.1 || cos < -0.99)
+                    continue;
+                if (! contours)
+                    contours.emplace(to_lines(area));
+                const Vec2d  middle = (in + on).normalized();
+                const double circle = inscribed_circle(corner, middle, *contours, limit);
+                const auto   beside = [&](const Point &end, const Vec2d &normal) {
+                    const Vec2d along = (end - corner).cast<double>();
+                    return inscribed_circle(corner + (along * std::min(0.5, circle / along.norm())).cast<coord_t>(), normal, *contours, limit);
+                };
+                if (circle <= most && std::min(beside(before, in), beside(after, on)) >= inner_from)
+                    out.push_back({ corner, middle, circle });
+            }
+        }
+    }
+    return out;
+}
+
+// Around a sharp corner the centerline of a wall runs out to a point that its round line does not reach. Two corners very
+// close to each other in place of that one cut it flat. Expects the corners in the order of find_sharp_corners().
+ExPolygons with_cut_corners(ExPolygons outline, const std::vector<SharpCorner> &corners)
+{
+    auto next = corners.begin();
+    for (ExPolygon &area : outline)
+        for (size_t c = 0; c < area.num_contours() && next != corners.end(); ++c) {
+            Points points;
+            for (const Point &point : area.contour_or_hole(c).points)
+                if (next != corners.end() && next->point == point) {
+                    const Point across = (Vec2d(next->middle.y(), -next->middle.x()) * scaled<double>(0.002)).cast<coord_t>();
+                    points.push_back(point - across);
+                    points.push_back(point + across);
+                    ++next;
+                } else
+                    points.push_back(point);
+            area.contour_or_hole(c).points = std::move(points);
+        }
+    return outline;
+}
+
+// Removes the corners with space left beside them. A cut there would only move the gap away from the corner.
+void remove_open_corners(std::vector<SharpCorner> &corners, const AkdWalls &walls)
+{
+    ExPolygons open = walls.inner_area;
+    append(open, walls.gaps);
+    open = opening_ex(open, scaled<float>(0.04));
+    corners.erase(std::remove_if(corners.begin(), corners.end(), [&open](const SharpCorner &corner) {
+        const Point middle = corner.point + (corner.middle * (0.5 * corner.circle)).cast<coord_t>();
+        return std::any_of(open.begin(), open.end(), [&](const ExPolygon &space) {
+            return space.contains(middle) || (space.point_projection(middle) - middle).cast<double>().norm() < 0.5 * corner.circle; });
+    }), corners.end());
+}
+
 void append_walls(const ExPolygon &centerline, size_t depth, const Widths &widths, VariableWidthLines &out)
 {
     for (size_t i = 0; i <= centerline.holes.size(); ++i)
@@ -1103,9 +1181,7 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
     }
 }
 
-} // namespace
-
-AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params)
+AkdWalls generate_walls(const ExPolygons &outline, const AkdWallsParams &params)
 {
     AkdWalls out;
     out.inner_area = outline;
@@ -1193,6 +1269,21 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
         if (! lines.empty())
             out.walls.emplace_back(std::move(lines));
     }
+    return out;
+}
+
+} // namespace
+
+AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &params)
+{
+    std::vector<SharpCorner> corners = find_sharp_corners(outline, params);
+    if (corners.empty())
+        return generate_walls(outline, params);
+    AkdWalls     out   = generate_walls(with_cut_corners(outline, corners), params);
+    const size_t tried = corners.size();
+    remove_open_corners(corners, out);
+    if (corners.size() < tried)
+        out = generate_walls(with_cut_corners(outline, corners), params);
     return out;
 }
 

@@ -104,6 +104,10 @@ calm:
   widen to the radius of the largest circle that fits, if that closes the pocket between them and it is not just a small
   bump in the thickness. Corners keep their width, as a wider wall there would close the mouth of the part beside it. If
   the wider walls would split a loop in the narrowest part of a joint, the area keeps the walls it has without this rule.
+- Around a sharp corner between thin parts, the centerline runs out to a point that the round line does not reach, which
+  leaves a small gap before the next wall. Such a corner is cut flat, by two corners 4 um apart in its place. The walls on
+  the other side then have more to fill, so only corners with inner walls that have width to spare are tried, and those
+  with space left beside them afterwards stay pointed. The outline is generated a second time without those.
 
 The centerline is then an offset of the contour by half the width at each vertex (`variable_offset_inner_ex()`), which
 takes a second width for the edge that leaves a corner. In turn the widths of a wall are read along each of its edges,
