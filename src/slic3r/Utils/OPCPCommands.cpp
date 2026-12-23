@@ -131,6 +131,16 @@ json print_cache_set(int sequence_id, bool save)
     j["system"]["config"] = save;
     return j;
 }
+
+json ext_cmd(int sequence_id, const std::string& name, const std::string& action, const json& params)
+{
+    json j         = command("system", "ext_cmd", sequence_id);
+    json extension = params.is_object() ? params : json::object();
+    extension["name"]   = name;
+    extension["action"] = action;
+    j["system"]["extension"] = std::move(extension);
+    return j;
+}
 } // namespace system
 
 namespace upgrade {
@@ -368,6 +378,20 @@ json xcam_control_set(int sequence_id, const std::string& module_name, bool on, 
     return j;
 }
 } // namespace xcam
+
+bool extension_identifier_valid(const std::string& text)
+{
+    if (text.empty())
+        return false;
+    const auto first = static_cast<unsigned char>(text.front());
+    if (!((first >= 'a' && first <= 'z') || (first >= '0' && first <= '9')))
+        return false;
+    for (const char c : text) {
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'))
+            return false;
+    }
+    return true;
+}
 
 std::string gcode_script(const std::string& text)
 {

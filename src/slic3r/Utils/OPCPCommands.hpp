@@ -56,6 +56,10 @@ json ledctrl(int sequence_id, const std::string& led_node, const std::string& le
 // `config`: 0 off, 1 warn, 2 pause the print.
 json set_door_stat(int sequence_id, int config);
 json print_cache_set(int sequence_id, bool save);
+// A command for an extension the manifest lists (OPCP 05, system.ext_cmd). Parameters are copied
+// before `name` and `action`, which the protocol reserves.
+json ext_cmd(int sequence_id, const std::string& name, const std::string& action,
+              const json& params = json::object());
 } // namespace system
 
 namespace upgrade {
@@ -123,6 +127,10 @@ namespace xcam {
 // `sensitivity` is left out when empty.
 json xcam_control_set(int sequence_id, const std::string& module_name, bool on, const std::string& sensitivity = "");
 } // namespace xcam
+
+// A valid OPCP extension name or action: lower-case letters a-z, digits, '_', '-' and '.',
+// beginning with a letter or a digit (OPCP 12, The extensions object; OPCP 05, system.ext_cmd).
+bool extension_identifier_valid(const std::string& text);
 
 // The G-code lines of `text`, as a person types or pastes them into a console, in the form
 // print.gcode_line takes them: each line ends with "\n", whatever line breaks the text had, and blank

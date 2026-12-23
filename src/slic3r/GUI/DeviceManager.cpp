@@ -1733,6 +1733,7 @@ void MachineObject::start_status_session()
     last_opcp_print_status.clear();
     json none = json::object();
     print_json.diff2all_base_reset(none);
+    reset_opcp_extensions();
 }
 
 int MachineObject::command_request_push_all(bool request_now)
@@ -1939,6 +1940,57 @@ int MachineObject::command_console_gcode(const std::string& typed)
 bool MachineObject::offers_command(const std::string& command) const
 {
     return is_opcp() && m_opcp_unsupported_commands.count(command) == 0;
+}
+
+std::vector<std::string> MachineObject::opcp_extension_names() const
+{
+    std::vector<std::string> names;
+    names.reserve(m_opcp_extension_capabilities.size());
+    for (const auto& [name, capabilities] : m_opcp_extension_capabilities)
+        names.push_back(name);
+    return names;
+}
+
+std::optional<json> MachineObject::opcp_extension_capabilities(const std::string& name) const
+{
+    const auto it = m_opcp_extension_capabilities.find(name);
+    if (it == m_opcp_extension_capabilities.end())
+        return std::nullopt;
+    return std::optional<json>(it->second);
+}
+
+std::optional<json> MachineObject::opcp_extension_state(const std::string& name) const
+{
+    const json& merged = m_opcp_extension_state.merged();
+    const auto  it     = merged.find("extensions");
+    if (it == merged.end() || !it->is_object())
+        return std::nullopt;
+    const auto entry = it->find(name);
+    if (entry == it->end())
+        return std::nullopt;
+    return std::optional<json>(*entry);
+}
+
+std::optional<MachineObject::OpcpExtensionReply> MachineObject::opcp_extension_reply(const std::string& name) const
+{
+    const auto it = m_opcp_extension_replies.find(name);
+    if (it == m_opcp_extension_replies.end())
+        return std::nullopt;
+    return std::optional<OpcpExtensionReply>(it->second);
+}
+
+int MachineObject::command_opcp_extension(const std::string& name, const std::string& action, const json& params)
+{
+    if (!is_opcp() || !OPCP::extension_identifier_valid(name) || !OPCP::extension_identifier_valid(action) || !params.is_object())
+        return -1;
+    if (m_opcp_extension_capabilities.count(name) == 0)
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+
+    const int sequence_id = MachineObject::m_sequence_id++;
+    const int result      = publish_json(OPCP::system::ext_cmd(sequence_id, name, action, params));
+    if (result == 0)
+        m_opcp_extension_requests[sequence_id] = {name, action};
+    return result;
 }
 
 int MachineObject::command_get_print_history(const OPCP::info::PrintHistoryQuery& query)
@@ -3408,6 +3460,7 @@ void MachineObject::reset()
     }
     m_homed_axes.reset();
     m_home_state.reset();
+    reset_opcp_extensions();
 }
 
 void MachineObject::set_print_state(std::string status)
@@ -4505,6 +4558,7 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
                 if (report_print_status) {
                     if (full_snapshot && !print_pre.contains("plate_idx"))
                         m_plate_index = -1;
+                    parse_opcp_extension_status(print_pre, full_snapshot);
 
                     const auto          error_it              = print_pre.find("print_error");
                     const bool          has_reported_identity = error_it != print_pre.end();
@@ -5303,6 +5357,10 @@ void MachineObject::parse_opcp_system_reply(const json& system)
 {
     const std::string command     = opcp_string(system, "command");
     const int         sequence_id = opcp_reply_sequence_id(system);
+    if (command == "ext_cmd") {
+        parse_opcp_extension_reply(system);
+        handle_opcp_extension_reply(system);
+    }
     const int failure = OPCP::reply_failure(system);
     if (failure >= 0 || !m_agent || !is_studio_cmd(sequence_id))
         return;
@@ -5378,7 +5436,7 @@ wxString opcp_refusal_notice(const std::string& command, const std::string& reas
         "print.ams_change_filament",
         "print.ams_control",     "print.ams_user_setting", "print.ams_filament_setting", "print.ams_get_rfid",
         "print.auto_stop_ams_dry", "print.ams_filament_drying", "print.skip_objects",
-        "system.ledctrl",        "system.print_cache_set", "system.set_door_stat",
+        "system.ledctrl",        "system.print_cache_set", "system.set_door_stat", "system.ext_cmd",
         "camera.ipcam_timelapse", "camera.ipcam_record_set", "camera.ipcam_resolution_set", "camera.ipcam_cap_pic_set",
     };
     if (user_commands.count(command) == 0)
@@ -6854,6 +6912,7 @@ void MachineObject::apply_manifest_info(const json& info)
     static const json none     = json::object();
     const auto capabilities_it = info.find("capabilities");
     parse_opcp_manifest(capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none);
+    parse_opcp_extensions(info);
     apply_capability_manifest(info);
     const json& merged = print_json.merged();
     if (const auto print_it = merged.find("print"); print_it != merged.end() && print_it->is_object())
@@ -7063,6 +7122,120 @@ void MachineObject::parse_opcp_manifest(const json& capabilities)
     static const json none;
     const auto        topology_it = capabilities.find("topology");
     parse_opcp_topology(topology_it != capabilities.end() ? *topology_it : none);
+}
+
+void MachineObject::parse_opcp_extensions(const json& info)
+{
+    std::map<std::string, json> capabilities;
+    const auto                    extensions_it = info.find("extensions");
+    if (extensions_it != info.end() && extensions_it->is_object()) {
+        for (const auto& [name, entry] : extensions_it->items()) {
+            if (!entry.is_object() || !OPCP::extension_identifier_valid(name))
+                continue;
+            capabilities[name] = entry;
+        }
+    }
+    m_opcp_extension_capabilities = std::move(capabilities);
+
+    // A manifest lists every extension the printer has: drop the state, replies and pending
+    // requests of any it no longer lists (OPCP 12, The extensions object).
+    prune_opcp_extensions();
+}
+
+void MachineObject::parse_opcp_extension_status(const json& print, bool full_snapshot)
+{
+    const auto extensions_it  = print.find("extensions");
+    const bool has_extensions = extensions_it != print.end() && extensions_it->is_object();
+    if (!has_extensions && !full_snapshot)
+        return;
+
+    json report = json::object();
+    report["extensions"] = json::object();
+    if (has_extensions) {
+        for (const auto& [name, entry] : extensions_it->items()) {
+            if (!entry.is_object() || !OPCP::extension_identifier_valid(name))
+                continue;
+            // Before the manifest arrives the state is kept, so a status that came first is not lost.
+            if (m_opcp_manifest_received && m_opcp_extension_capabilities.count(name) == 0)
+                continue;
+            report["extensions"][name] = entry;
+        }
+    }
+    if (full_snapshot) {
+        m_opcp_extension_state.diff2all_base_reset(report);
+    } else {
+        json merged;
+        if (m_opcp_extension_state.diff2all(report, merged) != 0)
+            return;
+    }
+}
+
+void MachineObject::parse_opcp_extension_reply(const json& system)
+{
+    const int  sequence_id = opcp_reply_sequence_id(system);
+    const auto pending_it  = m_opcp_extension_requests.find(sequence_id);
+    if (pending_it == m_opcp_extension_requests.end())
+        return;
+    const OpcpExtensionRequest request = pending_it->second;
+    m_opcp_extension_requests.erase(pending_it);
+
+    OpcpExtensionReply reply;
+    reply.ok     = OPCP::reply_succeeded(system);
+    reply.result = OPCP::reply_failure(system);
+    if (reply.ok)
+        reply.result = 0;
+    else if (reply.result == 0)
+        reply.result = -1;
+    reply.reason = opcp_string(system, "reason");
+    // The pending request is authoritative for the extension and action: a malformed echo must
+    // not move the reply to another extension.
+    reply.name   = request.name;
+    reply.action = request.action;
+    if (const auto extension_it = system.find("extension"); extension_it != system.end() && extension_it->is_object())
+        reply.extension = *extension_it;
+    m_opcp_extension_replies[reply.name] = std::move(reply);
+}
+
+void MachineObject::handle_opcp_extension_reply(const json& /*system*/)
+{
+}
+
+void MachineObject::prune_opcp_extensions()
+{
+    json        kept   = json::object();
+    const json& merged = m_opcp_extension_state.merged();
+    if (const auto state_it = merged.find("extensions"); state_it != merged.end() && state_it->is_object()) {
+        for (const auto& [name, entry] : m_opcp_extension_capabilities) {
+            const auto it = state_it->find(name);
+            if (it != state_it->end())
+                kept[name] = *it;
+        }
+    }
+    json state = json::object();
+    state["extensions"] = std::move(kept);
+    m_opcp_extension_state.diff2all_base_reset(state);
+
+    for (auto it = m_opcp_extension_replies.begin(); it != m_opcp_extension_replies.end();) {
+        if (m_opcp_extension_capabilities.count(it->first) == 0)
+            it = m_opcp_extension_replies.erase(it);
+        else
+            ++it;
+    }
+    for (auto it = m_opcp_extension_requests.begin(); it != m_opcp_extension_requests.end();) {
+        if (m_opcp_extension_capabilities.count(it->second.name) == 0)
+            it = m_opcp_extension_requests.erase(it);
+        else
+            ++it;
+    }
+}
+
+void MachineObject::reset_opcp_extensions()
+{
+    m_opcp_extension_capabilities.clear();
+    json empty = json::object();
+    m_opcp_extension_state.diff2all_base_reset(empty);
+    m_opcp_extension_requests.clear();
+    m_opcp_extension_replies.clear();
 }
 
 static bool is_hex_digit(char c) {
