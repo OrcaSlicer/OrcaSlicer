@@ -60,6 +60,7 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/busycursor.h>
 #include <boost/lexical_cast.hpp>
+#include <boost/lexical_cast/try_lexical_convert.hpp>
 #include <boost/log/trivial.hpp>
 #include <cstdio>
 #include <cstddef>
@@ -1770,8 +1771,12 @@ void SelectMachineDialog::on_flow_cali_option_changed()
     m_options_other->Layout();
     Layout();
 
-    // Flow calibration feeds the printer-side rack nozzle-mapping computation.
-    invalidate_rack_nozzle_mapping(obj_);
+    // Flow calibration feeds the printer-side rack nozzle-mapping computation, so a change must
+    // invalidate the cached mapping and let the next status poll re-request it (V0 path).
+    if (!(obj_->GetNozzleSystem() && obj_->GetNozzleSystem()->GetNozzleRack()->IsSupported())) return;
+    if (use_dynamic_nozzle_map()) return;
+    clear_nozzle_mapping();
+    s_nozzle_mapping_last_request_time = 0;
 }
 
 void SelectMachineDialog::on_pa_value_option_changed()
@@ -1779,13 +1784,7 @@ void SelectMachineDialog::on_pa_value_option_changed()
     // Orca: the PA-sharing value feeds the printer-side rack nozzle-mapping request (V0), so a
     // change must invalidate the cached mapping and let the next status poll re-request it.
     DeviceManager* dev  = wxGetApp().getDeviceManager();
-    invalidate_rack_nozzle_mapping(dev ? dev->get_selected_machine() : nullptr);
-}
-
-// Drop the cached printer nozzle mapping (V0 path) so the next status poll requests it again
-// with the current inputs; Send waits for the answer.
-void SelectMachineDialog::invalidate_rack_nozzle_mapping(MachineObject* obj_)
-{
+    MachineObject* obj_ = dev ? dev->get_selected_machine() : nullptr;
     if (!obj_ || !(obj_->GetNozzleSystem() && obj_->GetNozzleSystem()->GetNozzleRack()->IsSupported())) return;
     if (use_dynamic_nozzle_map()) return;
     clear_nozzle_mapping();
@@ -1876,10 +1875,38 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
     if (use_dynamic_nozzle_map())
         return true; // handled by the V1 path
 
-    const bool direct_connected = obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
     auto nozzle_group_res = DevUtilBackend::GetNozzleGroupResult(m_plater);
-    // H3C puts all rack groups on its sole logical extruder, index 0.
-    if (!direct_connected && nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
+    const auto* nozzle_sys = obj_->GetNozzleSystem();
+    if (!obj_->is_multi_extruders() && nozzle_sys->GetNozzleRack()->IsDirectConnectedRack()) {
+        // The AMS slot fixes the hotend. Validate that physical position instead of waiting for a V0 table.
+        for (const auto& filament : m_filaments) {
+            const auto mapped = get_mapped_filament_info(filament.id);
+            const auto addr = mapped ? s_mapped_nozzle_addr_id(obj_, *mapped) : std::nullopt;
+            const auto nozzle = addr ? nozzle_sys->GetNozzleByAddrId(*addr) : std::nullopt;
+            if (!nozzle || !nozzle->IsNormal()) {
+                show_status(PrintDialogStatus::PrintStatusAmsMappingInvalid);
+                return false;
+            }
+            if (!nozzle_group_res)
+                continue;
+            for (const auto& sliced : nozzle_group_res->get_nozzles_for_filament(filament.id)) {
+                float diameter = 0.f;
+                const auto flow = DevNozzle::ToNozzleFlowType(sliced.volume_type);
+                if (boost::conversion::try_lexical_convert(sliced.diameter, diameter) &&
+                    nozzle_sys->IsMatchingHotendAt(*addr, flow, diameter))
+                    continue;
+
+                const wxString msg = format_wxstr(
+                    // TRN %1% is the hotend position on the rack.
+                    _L("Hotend %1% does not match the slicing file. Install a matching hotend or map the filament to another slot."),
+                    *addr + kNozzleDisplayOffset);
+                show_status(PrintDialogStatus::PrintStatusNozzleNoMatchedHotends, {msg});
+                return false;
+            }
+        }
+        return true;
+    }
+    if (nozzle_group_res && nozzle_group_res->get_used_nozzles_in_extruder(LOGIC_R_EXTRUDER_ID).empty())
         return true; // no right-extruder nozzles used in slicing -> nothing to map
 
     const auto& obj_nozzle_mapping_ptr = obj_->get_nozzle_mapping_result();
@@ -1918,14 +1945,6 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
     }
 
     const auto& mapping_map = obj_->get_nozzle_mapping_result()->GetNozzleMappingMap();
-    if (direct_connected && std::any_of(m_filaments.begin(), m_filaments.end(), [&](const FilamentInfo& filament) {
-            const auto mapping = mapping_map.find(filament.id);
-            return mapping == mapping_map.end() || !obj_->GetNozzleSystem()->GetNozzleByPosId(mapping->second).IsNormal();
-        })) {
-        const auto& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), "incomplete table");
-        show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-        return false;
-    }
     if (!mapping_map.empty()) {
         if (m_nozzle_mapping_result != mapping_map) {
             m_nozzle_mapping_result = mapping_map;
@@ -1943,7 +1962,7 @@ bool SelectMachineDialog::CheckErrorSyncNozzleMappingResultV0(MachineObject* obj
 
     const wxString& err_msg = wxString::Format(_L("Failed to receive nozzle auto-mapping table from printer { msg: %s }. Please refresh the printer information."), "empty table");
     show_status(PrintDialogStatus::PrintStatusRackNozzleMappingError, {err_msg});
-    return !direct_connected;
+    return true;
 }
 
 bool SelectMachineDialog::is_ams_drying(MachineObject* obj)
@@ -4144,10 +4163,8 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
         }
 
 
-        bool slot_changed = false;
         for (auto i = 0; i < m_ams_mapping_result.size(); i++) {
             if (m_ams_mapping_result[i].id == wxAtoi(selection_data_arr[5])) {
-                slot_changed |= m_ams_mapping_result[i].tray_id != evt.GetInt();
                 m_ams_mapping_result[i].tray_id = evt.GetInt();
                 auto ams_colour = wxColour(wxAtoi(selection_data_arr[0]), wxAtoi(selection_data_arr[1]), wxAtoi(selection_data_arr[2]), wxAtoi(selection_data_arr[3]));
                 wxString color = wxString::Format("#%02X%02X%02X%02X", ams_colour.Red(), ams_colour.Green(), ams_colour.Blue(), ams_colour.Alpha());
@@ -4163,14 +4180,6 @@ void SelectMachineDialog::on_set_finish_mapping(wxCommandEvent &evt)
                 }
             }
             BOOST_LOG_TRIVIAL(trace) << "The ams mapping result: id is " << m_ams_mapping_result[i].id << "tray_id is " << m_ams_mapping_result[i].tray_id;
-        }
-
-        // Where the slot decides the hotend, a new slot makes the printer's nozzle mapping stale.
-        if (slot_changed && m_print_type == PrintFromType::FROM_NORMAL) {
-            DeviceManager* dev  = wxGetApp().getDeviceManager();
-            MachineObject* obj_ = dev ? dev->get_selected_machine() : nullptr;
-            if (obj_ && obj_->GetNozzleSystem() && obj_->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack())
-                invalidate_rack_nozzle_mapping(obj_);
         }
 
         MaterialHash::iterator iter = m_materialList.begin();

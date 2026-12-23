@@ -357,7 +357,7 @@ TEST_CASE("Tray colours decode with or without a leading hash", "[DevFilaSystem]
 TEST_CASE("Rack reports determine direct connection with an H3C fallback", "[DevNozzleRack]")
 {
     // On a direct-connected rack each AMS slot feeds its own hotend, so the send dialog hides the
-    // hotend picker and re-requests the nozzle mapping when a slot changes.
+    // hotend picker and checks the hotend at the assigned slot.
     MachineObject h3c(nullptr, nullptr, "test", "h3c", "127.0.0.1");
     h3c.printer_type = "N10";
     CHECK(h3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
@@ -378,4 +378,21 @@ TEST_CASE("Rack reports determine direct connection with an H3C fallback", "[Dev
 
     h3c.GetNozzleSystem()->GetNozzleRack()->ParseRackInfo({{"info2", 1}}); // type AB
     CHECK_FALSE(h3c.GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack());
+}
+
+TEST_CASE("A direct-connected slot requires a matching hotend at its own position", "[DevNozzleRack]")
+{
+    MachineObject obj(nullptr, nullptr, "test", "h3c", "127.0.0.1");
+    // Position 0 is on the toolhead, 1 is docked and 2 is still listed with its exist bit clear.
+    const json report = json::parse(R"({"holder":{"info2":3},"nozzle":{"exist":131073,"info":[
+        {"id":0,"addr_id":0,"diameter":0.4,"type":"HS01","stat":0},
+        {"id":17,"addr_id":1,"diameter":0.2,"type":"HS01","stat":0},
+        {"id":18,"addr_id":2,"diameter":0.4,"type":"HS01","stat":0}]}})");
+    auto* system = obj.GetNozzleSystem();
+    DevNozzleSystemParser::ParseV2_0(report, system);
+    CHECK(system->IsMatchingHotendAt(0, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK_FALSE(system->IsMatchingHotendAt(1, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK(system->IsMatchingHotendAt(1, NozzleFlowType::S_FLOW, 0.2f));
+    CHECK_FALSE(system->IsMatchingHotendAt(2, NozzleFlowType::S_FLOW, 0.4f));
+    CHECK_FALSE(system->IsMatchingHotendAt(3, NozzleFlowType::S_FLOW, 0.4f));
 }

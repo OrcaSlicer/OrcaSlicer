@@ -195,6 +195,7 @@ constexpr int RACK_NOZZLE_POS_BASE = 0x10;
        bool IsRackMaximumInstalled() const;// true when the main extruder + all 6 rack slots hold nozzles
 
        // grouping (drives the MultiNozzleSyncDialog options)
+       bool IsMatchingHotendAt(int addr_id, NozzleFlowType flow_type, float diameter) const;
        const std::vector<DevNozzle> CollectNozzles(int ext_loc, NozzleFlowType flow_type, float diameter = -1.0f) const;
        std::vector<MultiNozzleUtils::NozzleGroupInfo> GetNozzleGroups() const;
 
