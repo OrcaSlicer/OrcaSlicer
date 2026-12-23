@@ -1420,6 +1420,9 @@ bool CalibrationPASavePage::Show(bool show) {
         if (curr_obj) {
             show_panels(m_cali_method, curr_obj->get_printer_series());
             sync_cali_result(curr_obj);
+            // The page has a fixed minimum width, which hides the columns past the fourth. Grow it to fit the results, so
+            // the wizard's scrolled window can scroll to them.
+            SetMinSize({ std::max(MIN_CALIBRATION_PAGE_WIDTH, m_top_sizer->CalcMin().GetWidth()), -1 });
         }
     }
     return wxPanel::Show(show);
