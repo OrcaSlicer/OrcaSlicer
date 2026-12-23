@@ -7894,7 +7894,9 @@ Plater::priv::priv(Plater *q, MainFrame *main_frame)
         "wipe_tower_wall_type", "wipe_tower_extra_rib_length","wipe_tower_rib_width","wipe_tower_fillet_wall",
         "wipe_tower_filament",
         "best_object_pos",  "master_extruder_id",
-        "is_imex"
+        "is_imex",
+        // The bed edge a belt printer opens for its parts, see PartPlate::belt_open_edge().
+        "belt_printer", "belt_printer_infinite_y", "belt_slice_rotation", "belt_slice_rotation_angle"
         }))
     , sidebar(new Sidebar(q))
     , notification_manager(std::make_unique<NotificationManager>(q))
@@ -21970,6 +21972,7 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
     bool bed_shape_changed = false;
     bool exclusion_preview_changed = false;
     bool imex_changed = false;
+    bool belt_edge_changed = false;
     bool filament_colour_changed = false;
     bool filament_list_changed = false;
     //bool print_sequence_changed = false;
@@ -22059,6 +22062,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
             update_scheduled = true;
             //print_sequence_changed = true;
         }
+        else if (opt_key == "belt_printer" || opt_key == "belt_printer_infinite_y" ||
+                 opt_key == "belt_slice_rotation" || opt_key == "belt_slice_rotation_angle") {
+            belt_edge_changed = true;
+            update_scheduled = true;
+        }
         else if (opt_key == "printer_model") {
             p->reset_gcode_toolpaths();
             if (old_nozzle_size != new_nozzle_size) {
@@ -22105,6 +22113,11 @@ void Plater::on_config_change(const DynamicPrintConfig &config)
         set_bed_shape();
         get_current_canvas3D()->requires_check_outside_state();
     }
+
+    // The plates remember which parts are outside them, and check a part again only when told about it.
+    if (belt_edge_changed)
+        for (size_t obj_idx = 0; obj_idx < p->model.objects.size(); ++obj_idx)
+            p->sidebar->obj_list()->notify_instance_updated(static_cast<int>(obj_idx));
 
     if (exclusion_preview_changed)
         p->partplate_list.invalidate_exclusion_volume_previews();
