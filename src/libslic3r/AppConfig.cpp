@@ -263,6 +263,10 @@ void AppConfig::set_defaults()
     if (get(SETTING_OPENGL_REALISTIC_GLOSS).empty())
         set_bool(SETTING_OPENGL_REALISTIC_GLOSS, true);
 
+    // ORCA: whether realistic view draws the bed as a textured build sheet
+    if (get(SETTING_OPENGL_REALISTIC_TEXTURED_BED).empty())
+        set_bool(SETTING_OPENGL_REALISTIC_TEXTURED_BED, true);
+
     // ORCA: view type the G-code preview opens with. "auto" keeps the automatic choice (Filament for
     // multi material prints, Line Type for single material ones), "last" restores the view type the user
     // picked last, any other value is a fixed view type name, see GCodeViewer::view_type_to_config_name().
@@ -998,6 +1002,8 @@ std::string AppConfig::load(bool read_only)
                         local_machine.dev_ip = p["dev_ip"].get<std::string>();
                     if (p.contains("printer_type"))
                         local_machine.printer_type = p["printer_type"].get<std::string>();
+                    if (p.contains("model_code"))
+                        local_machine.model_code = p["model_code"].get<std::string>();
                     if (p.contains("printer_agent_id"))
                         local_machine.printer_agent_id = p["printer_agent_id"].get<std::string>();
                     // Entries saved before agents were recorded have none. Bambu printers are keyed by
@@ -1220,6 +1226,8 @@ void AppConfig::save()
         m_json["dev_name"]         = local_machine.second.dev_name;
         m_json["dev_ip"]           = local_machine.second.dev_ip;
         m_json["printer_type"]     = local_machine.second.printer_type;
+        if (!local_machine.second.model_code.empty())
+            m_json["model_code"] = local_machine.second.model_code;
         m_json["printer_agent_id"] = local_machine.second.printer_agent_id;
         m_json["access_code"]      = local_machine.second.access_code;
         if (!local_machine.second.ca_file.empty())
