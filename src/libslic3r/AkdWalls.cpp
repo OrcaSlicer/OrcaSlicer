@@ -56,6 +56,9 @@ struct Sharing
     double open_from;
     // From this thickness on the walls are nominal.
     double nominal_from;
+    // Between these thicknesses the walls widen by what the next ones cannot fill.
+    double widen_from = 0.;
+    double widen_to   = 0.;
 
     int open_level() const { return loops + 1; }
 
@@ -85,6 +88,8 @@ struct Sharing
     double wall_width(double thickness, int level) const
     {
         // Between both, the walls leave the room that is missing for the next ones.
+        if (level == open_level() && thickness > widen_from && thickness < widen_to)
+            return std::min(width.nominal + 0.5 * (thickness - widen_from), double(width.max));
         if (level == open_level())
             return std::clamp(width.nominal - 0.5 * (nominal_from - thickness), double(width.min), double(width.nominal));
         return std::clamp(thickness / (2. * level), double(width.min), double(width.max));
@@ -336,7 +341,7 @@ public:
         for (size_t i = 0; i <= area.holes.size(); ++i) {
             Samples &samples = all.emplace_back(sample_contour((i == 0 ? area.contour : area.holes[i - 1]).points, 0.5 * nominal));
             for (Sample &sample : samples) {
-                measure_thickness(sample, contours, std::max(sharing.open_from, sharing.nominal_from));
+                measure_thickness(sample, contours, std::max({ sharing.open_from, sharing.nominal_from, sharing.widen_to }));
                 varies |= sample.thickness != unknown && sample.thickness != open;
             }
         }
@@ -491,8 +496,16 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
             const double inner_min = 1.03 * params.inner.min + params.outer_wall_clearance;
             sharing.nominal_from = 2. * (width.nominal + inner_min);
             sharing.open_from    = std::max(2. * width.max, 2. * (width.min + inner_min));
+            // A little less than the maximum, as rounding must not make these walls give up.
+            const double inner_loops = left - 1;
+            const double inner_max   = std::max(0.98 * params.inner.max, double(params.inner.nominal));
+            const double all_nominal = 2. * (width.nominal + params.outer_wall_clearance + inner_loops * params.inner.nominal);
+            sharing.widen_from = 2. * (width.nominal + params.outer_wall_clearance + inner_loops * inner_max);
+            sharing.widen_to   = std::min(all_nominal + params.max_gap, sharing.widen_from + 2. * (width.max - width.nominal));
+            if (sharing.widen_to <= sharing.widen_from)
+                sharing.widen_to = 0.;
         } else
-            sharing.open_from = sharing.nominal_from = 2. * left * width.nominal + std::min(double(params.narrow_infill), 2. * left * (width.max - width.nominal));
+            sharing.open_from = sharing.nominal_from = 2. * left * width.nominal + std::min(double(std::max(params.narrow_infill, params.max_gap)), 2. * left * (width.max - width.nominal));
 
         const float        half_nominal = 0.5f * float(width.nominal);
         // Two walls closer than this do not fit side by side.

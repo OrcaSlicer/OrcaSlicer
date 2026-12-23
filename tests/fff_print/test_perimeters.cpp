@@ -2208,6 +2208,22 @@ TEST_CASE("Each side of a tube wall prints its walls in the wall sequence order"
     }
 }
 
+// Widened walls are further apart than nominal ones, and still count as neighbours when the walls are ordered.
+TEST_CASE("AKD walls of any width print in the wall sequence order", "[Perimeters]")
+{
+    const double wall = GENERATE(range(2.8, 3.55, 0.05));
+    CAPTURE(wall);
+    DynamicPrintConfig config = tube_config("akd", 3);
+    config.set_deserialize_strict("wall_sequence", "inner-outer-inner wall");
+    Print print;
+    Model model;
+    round_tube(print, model, config, wall);
+    const std::vector<std::vector<TubeLoop>> layers = tube_loops(print, wall);
+    REQUIRE(layers.size() == 10);
+    CHECK(side_insets(layers[5], TubeSide::Contour) == std::vector<int>{ 2, 0, 1 });
+    CHECK(side_insets(layers[5], TubeSide::Hole) == std::vector<int>{ 2, 0, 1 });
+}
+
 // The outer wall of a thin wall hole touches the contour's with nothing between them. The hole is printed first, so
 // the contour leans on it, unless the wall sequence puts the outer walls first.
 TEST_CASE("A thin wall hole is printed before the contour unless the outer walls go first", "[Perimeters]")
@@ -2781,11 +2797,13 @@ TEST_CASE("AKD walls leave less to gap infill than classic ones", "[Perimeters]"
 }
 
 // Closing the strip between two walls a side takes a 0.53mm wide line in the 2mm plate and a 0.68mm one in the 2.15mm plate.
+// Walls that may widen close the first one themselves.
 TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap fill width", "[Perimeters]")
 {
-    auto [thickness, max_width, filled] = GENERATE(table<double, const char *, bool>({
-        { 2., "160%", true }, { 2., "0%", false }, { 2.15, "160%", false }, { 2.15, "200%", true }, { 3., "200%", false } }));
-    CAPTURE(thickness, max_width);
+    auto [thickness, max_wall_width, max_width, filled] = GENERATE(table<double, const char *, const char *, bool>({
+        { 2., "100%", "160%", true }, { 2., "160%", "160%", false }, { 2., "100%", "0%", false },
+        { 2.15, "100%", "160%", false }, { 2.15, "100%", "200%", true }, { 3., "100%", "200%", false } }));
+    CAPTURE(thickness, max_wall_width, max_width);
     DynamicPrintConfig config = base_config("akd");
     config.set_deserialize_strict({
         { "nozzle_diameter",       "0.4" },
@@ -2794,6 +2812,7 @@ TEST_CASE("AKD fills the strip between the innermost walls up to the maximum gap
         { "wall_loops",            2 },
         { "gap_infill_speed",      "50" },
         { "filter_out_gap_fill",   0 },
+        { "akd_max_line_width",    max_wall_width },
         { "akd_max_gap_fill_width", max_width },
     });
     Print print;

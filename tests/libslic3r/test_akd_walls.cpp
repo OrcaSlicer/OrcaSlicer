@@ -142,6 +142,22 @@ TEST_CASE("AKD widens the walls before it adds a loop", "[AkdWalls]")
     CHECK_THAT(extruded_area(walls) / (30. * thickness), WithinAbs(1., 0.02));
 }
 
+TEST_CASE("AKD widens the outer walls only where that avoids gap fill", "[AkdWalls]")
+{
+    // The nominal walls take 1.6 and the inner walls may take 0.4 more. A strip of up to 0.6 would get gap fill.
+    auto [thickness, outer_width] = GENERATE(table<double, double>({ { 1.95, 0.4 }, { 2.1, 0.462 }, { 2.17, 0.497 }, { 2.25, 0.4 } }));
+    CAPTURE(thickness);
+    AkdWallsParams params = akd_params(2);
+    params.max_gap = scaled<coord_t>(0.6);
+    const AkdWalls walls = generate_akd_walls(rectangle(30., thickness), params);
+
+    REQUIRE(walls.walls.size() == 2);
+    for (const Arachne::ExtrusionJunction &junction : walls.walls[0].front().junctions)
+        CHECK_THAT(unscaled(junction.w), WithinAbs(outer_width, 0.006));
+    const bool filled = thickness < 2.2;
+    CHECK((area_mm2(walls.inner_area) + area_mm2(walls.gaps) < 0.01 * 30. * thickness) == filled);
+}
+
 TEST_CASE("AKD leaves a gap that the width limits do not let it close", "[AkdWalls]")
 {
     AkdWallsParams params = akd_params(2);

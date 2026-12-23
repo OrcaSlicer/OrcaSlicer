@@ -2457,9 +2457,9 @@ void PerimeterGenerator::process_no_bridge(Surfaces& all_surfaces, coord_t perim
 // nominal spacing. Widths are taken locally so a line widened in one place (a wedge tip, a wall
 // transition) does not count as touching where it passes close to other perimeters. min_threshold keeps
 // the nominal spacing threshold as the lower bound.
-static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::ExtrusionLine &b, double min_threshold)
+static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::ExtrusionLine &b, double min_threshold, double slack = 0.)
 {
-    auto one_way = [min_threshold](const Arachne::ExtrusionLine &from, const Arachne::ExtrusionLine &to) {
+    auto one_way = [min_threshold, slack](const Arachne::ExtrusionLine &from, const Arachne::ExtrusionLine &to) {
         for (const Arachne::ExtrusionJunction &j : from.junctions) {
             const Vec2d p = j.p.cast<double>();
             for (size_t k = 0; k + 1 < to.junctions.size(); ++k) {
@@ -2470,7 +2470,7 @@ static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::
                 const double l2  = seg.squaredNorm();
                 const double t   = l2 > 0. ? std::clamp((p - s0).dot(seg) / l2, 0., 1.) : 0.;
                 const double w   = double(j0.w) + t * double(j1.w - j0.w); // width of `to` at the closest point
-                const double touch_distance = std::max(min_threshold, 0.5 * (double(j.w) + w));
+                const double touch_distance = std::max(min_threshold, 0.5 * (double(j.w) + w)) + slack;
                 if ((s0 + t * seg - p).norm() <= touch_distance)
                     return true;
             }
@@ -2488,7 +2488,7 @@ static bool arachne_lines_touch(const Arachne::ExtrusionLine &a, const Arachne::
 // wall it touches, if any.
 // outer_touch / inner_touch: the touching distance to an outer / an inner wall.
 static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &outer_walls, std::vector<Arachne::VariableWidthLines> &inner_walls,
-                                          coord_t outer_touch, coord_t inner_touch)
+                                          coord_t outer_touch, coord_t inner_touch, double slack)
 {
     std::vector<Arachne::ExtrusionLine> lines;
     for (Arachne::VariableWidthLines &group : inner_walls)
@@ -2516,8 +2516,8 @@ static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &out
     const double rounding        = double(scaled<coord_t>(0.001));
     const double outer_threshold = double(outer_touch) + rounding;
     const double inner_threshold = double(inner_touch) + rounding;
-    auto touch = [&lines, &line_bboxes, inner_threshold](size_t a, size_t b) {
-        return line_bboxes[a].overlap(line_bboxes[b]) && arachne_lines_touch(lines[a], lines[b], inner_threshold);
+    auto touch = [&lines, &line_bboxes, inner_threshold, slack](size_t a, size_t b) {
+        return line_bboxes[a].overlap(line_bboxes[b]) && arachne_lines_touch(lines[a], lines[b], inner_threshold, slack);
     };
 
     // Walls numbered from the outer walls.
@@ -2526,7 +2526,7 @@ static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &out
     for (const Arachne::ExtrusionLine &outer : outer_walls) {
         const BoundingBox outer_bbox = grown_bbox(outer);
         for (size_t i = 0; i < lines.size(); ++i)
-            if (depth[i] == 0 && lines[i].inset_idx == 1 && outer_bbox.overlap(line_bboxes[i]) && arachne_lines_touch(outer, lines[i], outer_threshold)) {
+            if (depth[i] == 0 && lines[i].inset_idx == 1 && outer_bbox.overlap(line_bboxes[i]) && arachne_lines_touch(outer, lines[i], outer_threshold, slack)) {
                 depth[i] = 1;
                 frontier.push_back(i);
             }
@@ -2584,9 +2584,10 @@ static void renumber_inner_walls_by_depth(const Arachne::VariableWidthLines &out
  * @param threshold_external The minimum touching distance for a reference perimeter with inset index 0 
  * @param threshold_internal The minimum touching distance for a reference perimeter with inset index 1+ 
  * @param considered_inset_idx What perimeter inset index are we searching for (eg. if we are searching for first internal perimeters proximate to the current reference perimeter, this value should be set to 1 etc).
+ * @param slack Added to the touching distance.
  * @return std::vector<int> A vector of indices representing the touching perimeters.
  */
-std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorArachneExtrusion>& entities, const std::unordered_set<int>& referenceIndices, size_t threshold_external, size_t threshold_internal , size_t considered_inset_idx) {
+std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorArachneExtrusion>& entities, const std::unordered_set<int>& referenceIndices, size_t threshold_external, size_t threshold_internal , size_t considered_inset_idx, double slack) {
     std::unordered_set<int> touchingIndices;
 
     for (const int refIdx : referenceIndices) {
@@ -2603,7 +2604,7 @@ std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorA
             
             // Add to touchingIndices if the lines touch.
             const double threshold = double(referenceEntity.extrusion->inset_idx == 0 ? threshold_external : threshold_internal);
-            if (arachne_lines_touch(*referenceEntity.extrusion, *entity.extrusion, threshold)) {
+            if (arachne_lines_touch(*referenceEntity.extrusion, *entity.extrusion, threshold, slack)) {
                 touchingIndices.insert(i);
             }
         }
@@ -2621,9 +2622,10 @@ std::vector<int> findAllTouchingPerimeters(const std::vector<PerimeterGeneratorA
  * @param referenceIndex The index of the reference perimeter.
  * @param threshold_external The distance threshold to consider for proximity for a reference perimeter with inset index 0
  * @param threshold_internal The distance threshold to consider for proximity for a reference perimeter with inset index 1+
+ * @param slack Added to the touching distance.
  * @return std::vector<PerimeterGeneratorArachneExtrusion> The reordered list of perimeters based on proximity.
  */
-std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std::vector<PerimeterGeneratorArachneExtrusion> entities, size_t threshold_external, size_t threshold_internal) {
+std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std::vector<PerimeterGeneratorArachneExtrusion> entities, size_t threshold_external, size_t threshold_internal, double slack) {
     std::vector<PerimeterGeneratorArachneExtrusion> reordered;
     std::unordered_set<int> includedIndices;
 
@@ -2636,14 +2638,14 @@ std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std
         std::vector<int> outerIndices{referenceIndex};
         std::vector<int> firstLevelTouchingIndices;
         for (size_t next = 0; next < outerIndices.size(); ++next)
-            for (int idx : findAllTouchingPerimeters(entities, {outerIndices[next]}, threshold_external, threshold_internal, 1)) {
+            for (int idx : findAllTouchingPerimeters(entities, {outerIndices[next]}, threshold_external, threshold_internal, 1, slack)) {
                 if (std::find(firstLevelTouchingIndices.begin(), firstLevelTouchingIndices.end(), idx) != firstLevelTouchingIndices.end())
                     continue;
                 firstLevelTouchingIndices.push_back(idx);
                 for (size_t i = 0; i < entities.size(); ++i)
                     if (entities[i].extrusion->inset_idx == 0 && includedIndices.count(int(i)) == 0 &&
                         std::find(outerIndices.begin(), outerIndices.end(), int(i)) == outerIndices.end() &&
-                        arachne_lines_touch(*entities[i].extrusion, *entities[idx].extrusion, double(threshold_external)))
+                        arachne_lines_touch(*entities[i].extrusion, *entities[idx].extrusion, double(threshold_external), slack))
                         outerIndices.push_back(int(i));
             }
         std::stable_partition(outerIndices.begin(), outerIndices.end(),
@@ -2674,7 +2676,7 @@ std::vector<PerimeterGeneratorArachneExtrusion> reorderPerimetersByProximity(std
         size_t currentInsetIndex = 2;
         while (true) {
             std::unordered_set<int> currentLevelIndices(firstLevelTouchingIndices.begin(), firstLevelTouchingIndices.end());
-            std::vector<int> currentLevelTouchingIndices = findAllTouchingPerimeters(entities, currentLevelIndices, threshold_external, threshold_internal, currentInsetIndex);
+            std::vector<int> currentLevelTouchingIndices = findAllTouchingPerimeters(entities, currentLevelIndices, threshold_external, threshold_internal, currentInsetIndex, slack);
 
             // Break if no more touching perimeters are found
             if (currentLevelTouchingIndices.empty()) {
@@ -2838,10 +2840,14 @@ void PerimeterGenerator::process_arachne()
         ExtrusionEntityCollection gap_fill;
     };
     const bool           akd        = this->object_config->wall_generator.value == PerimeterGeneratorType::AKD;
-    const AkdWallsParams akd_params = akd ? make_akd_params(*this, 0.2 * m_scaled_resolution) : AkdWallsParams();
+    AkdWallsParams       akd_params = akd ? make_akd_params(*this, 0.2 * m_scaled_resolution) : AkdWallsParams();
     // Strips between the innermost walls narrower than this get gap fill instead of infill.
     const coord_t        max_gap_fill = akd ? max_akd_gap_fill_spacing(*this) : 0;
     const bool           has_gap_fill = akd && this->config->gap_infill_speed.get_at(get_extruder_index(*print_config, this->config->outer_wall_filament_id - 1)) > 0;
+    if (has_gap_fill)
+        akd_params.max_gap = std::max(coord_t(solid_infill_spacing * (1. - INSET_OVERLAP_TOLERANCE)), max_gap_fill);
+    // AKD rounds the widths, so walls that touch can seem a few microns apart.
+    const double         touch_slack = akd ? scaled<double>(0.01) + akd_params.outer_wall_clearance : 0.;
     // outer: whether the first wall is the outer one.
     const auto generate_walls = [&](const Polygons &outline, bool outer, int count, coord_t outer_wall_inset, const Arachne::WallToolPathsParams &params) {
         VariableWidthWalls out;
@@ -3081,7 +3087,7 @@ void PerimeterGenerator::process_arachne()
                         renumber_inner_walls_by_depth(perimeters.front(), inner_perimeters,
                                                       apply_precise_outer_wall ? ext_perimeter_spacing + perimeter_spacing / 2
                                                                                : (ext_perimeter_spacing + perimeter_spacing) / 2,
-                                                      perimeter_spacing);
+                                                      perimeter_spacing, touch_slack);
 
                     perimeters.insert(perimeters.end(), inner_perimeters.begin(), inner_perimeters.end());
                     infill_contour = union_ex(top_expolygons, inner_walls.inner_contour);
@@ -3252,7 +3258,7 @@ void PerimeterGenerator::process_arachne()
                 
                     // Re-order extrusions based on distance
                     // Alorithm will aggresively optimise for the appearance of the outermost perimeter
-                    ordered_extrusions = reorderPerimetersByProximity(ordered_extrusions,threshold_external,threshold_internal );
+                    ordered_extrusions = reorderPerimetersByProximity(ordered_extrusions,threshold_external, threshold_internal, touch_slack);
                     reordered_extrusions = ordered_extrusions; // copy them into the reordered extrusions vector to allow for IOI operations to be performed below without altering the base ordered extrusions list.
                 
                     // Now start the sandwich mode wall re-ordering using the reordered_extrusions as the basis

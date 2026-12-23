@@ -31,6 +31,9 @@ wall is better than one more loop.
 - **Inner walls give way first.** The outer wall stays nominal wherever two inner walls of the minimum width still fit
   between its two sides and two outer walls of the maximum width cannot fill the part. In slightly thinner parts it
   leaves the room the inner walls lack, and below that it takes the whole thickness.
+- **The outer wall widens to avoid gap infill.** Where all the inner walls at their maximum would still leave a strip
+  that gets gap infill, the outer wall takes the rest, up to its own maximum. It stays nominal where the strip goes
+  to infill instead, as its width can show on the surface.
 - **Precise outer wall.** The distance that `precise_outer_wall` adds between the outer and the first inner wall
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
@@ -41,9 +44,10 @@ wall is better than one more loop.
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
   goes to gap infill, under the usual gap infill settings.
-- **Strips inside the walls.** Once all the walls fit, a strip narrower than `akd_max_gap_fill_width` goes to gap
-  infill too, as sparse infill may leave it empty or fill it with a short zigzag. At 0 only what is too narrow for any
-  infill line does. The setting is separate from the line width limits, as it trades infill density for solid walls.
+- **Strips inside the walls.** Once all the walls fit, a strip that they cannot close and that is narrower than
+  `akd_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
+  zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits,
+  as it trades infill density for solid walls.
 
 Areas are handled one wall at a time, from the outside in, so each wall is measured against the space that is really
 left.
