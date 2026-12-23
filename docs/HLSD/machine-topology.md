@@ -52,9 +52,10 @@ has no field for it, and `material_units` lists only real units.
 | `material_units` | Each unit's lane count and the tools it reaches: `feeds` for the whole unit (several behind a switch), or `lane_feeds` per lane for a unit whose lanes go to different tools. `lane_nozzles` names the nozzle each lane feeds, for a rack whose lanes end at one hotend each, with -1 for a lane that reaches every nozzle of its tool. |
 | `master_tool` | The tool the grouping prefers when the cost is equal, and where TPU goes. |
 
-Five questions are answered from these parts:
+Six questions are answered from these parts:
 
 - `has_nozzle_rack()`: a tool holds more than one nozzle.
+- `lanes_pick_tools()`: a unit lists the tool of each lane, on a printer with more than one tool.
 - `own_lanes(tool)`: the lanes that feed that tool alone.
 - `lanes_reaching(tool)`: the lanes that can feed the tool, its own and those behind a switch.
 - `lanes_feeding(tool, addr_id)`: the lanes that feed that nozzle alone.
@@ -68,7 +69,7 @@ Five questions are answered from these parts:
 | `tools[].bowden` | `extruder_type` |
 | `tools[].nozzle_positions` | `extruder_max_nozzle_count`. A missing entry, nil, or a value below 1 counts as one. |
 | `nozzles` | Each tool takes the first source that answers for it: the report; the project's per-slot rack keys (`extruder_nozzle_count`, `_volume_type`, `_diameter`, `_slot`) when `handle_hotend_as_extruder` is set and the lists agree and fit the tool's positions; the profile's `default_nozzle_volume_type` when it differs by position, on a printer with one toolhead that is Hybrid or has no counts; `extruder_nozzle_stats` when the tool has counts; the tool's own `nozzle_diameter` and `nozzle_volume_type` at every position. |
-| `material_units` | The agent's report when there is one. Otherwise the printer setting `lane_feeds`, as one unit with `lane_feeds`, first in the list: `1,1,2,3,4` is `{lane_count 5, feeds {0,1,2,3}, lane_feeds {0,0,1,2,3}}`. It has one entry per lane, each a toolhead (1-based) or `toolhead:position` (both 1-based), and `1:1,1:2,1:3` is `{lane_count 3, feeds {0}, lane_feeds {0,0,0}, lane_nozzles {0,1,2}}`. Position P is `addr_id` P - 1 in `lane_nozzles`, so position 1 is `addr_id` 0; `lane_nozzles` holds -1 for an entry without a position and stays empty when no entry has one. `reads_lane_feeds()` says whether the list is read, which is when a tool holds more than one nozzle, or there are two or more tools and no single extruder multi-material. An entry that is not a toolhead of the printer, not a position the toolhead has, or a position on a toolhead that holds one nozzle voids the whole list, and so do more than `MAXIMUM_EXTRUDER_NUMBER` entries. `Print::validate()` stops on a list that is read and void. Then `extruder_ams_count`, as `lanes#units` per tool, each unit feeding its tool and each count read as no more than `MAXIMUM_EXTRUDER_NUMBER`; the project setting `has_filament_switcher` puts each of these units behind the switch on two or more tools. On a one-tool rack with `handle_hotend_as_extruder`, these units feed the hotend `ams_nozzle_idx` names when that index is one of the tool's positions; otherwise they name no nozzle, which reads as reaching every nozzle of the tool. The index is taken as set, so it applies to every unit `extruder_ams_count` lists. |
+| `material_units` | The agent's report when there is one. Otherwise the printer setting `lane_feeds`, as one unit with `lane_feeds`, first in the list: `1,1,2,3,4` is `{lane_count 5, feeds {0,1,2,3}, lane_feeds {0,0,1,2,3}}`. It has one entry per lane, each a toolhead (1-based) or `toolhead:position` (both 1-based), and `1:1,1:2,1:3` is `{lane_count 3, feeds {0}, lane_feeds {0,0,0}, lane_nozzles {0,1,2}}`. Position P is `addr_id` P - 1 in `lane_nozzles`, so position 1 is `addr_id` 0; `lane_nozzles` holds -1 for an entry without a position and stays empty when no entry has one. `reads_lane_feeds()` says whether the list is read, which is when a tool holds more than one nozzle, or there are two or more tools and neither single extruder multi-material nor IDEX/IQEX mode (`is_imex`). An entry that is not a toolhead of the printer, not a position the toolhead has, or a position on a toolhead that holds one nozzle voids the whole list, and so do more than `MAXIMUM_EXTRUDER_NUMBER` entries. `Print::validate()` stops on a list that is read and void. Then `extruder_ams_count`, as `lanes#units` per tool, each unit feeding its tool and each count read as no more than `MAXIMUM_EXTRUDER_NUMBER`; the project setting `has_filament_switcher` puts each of these units behind the switch on two or more tools. On a one-tool rack with `handle_hotend_as_extruder`, these units feed the hotend `ams_nozzle_idx` names when that index is one of the tool's positions; otherwise they name no nozzle, which reads as reaching every nozzle of the tool. The index is taken as set, so it applies to every unit `extruder_ams_count` lists. |
 | `master_tool` | `master_extruder_id` (1-based in the setting) |
 
 The per-slot keys are project settings that Bambu Studio also reads. The rack sync writes them, and so does `PresetBundle::update_multi_nozzle_rack()` in mixed nozzle size mode with no sync (it builds a rack for the filaments' sizes, with no slot ids); both need `handle_hotend_as_extruder`. A position they do not name
@@ -79,14 +80,25 @@ rack saved on an H3C and opened on an H2D, is ignored.
 The agent's report, `ReportedCapabilities`, is set on the print with `Print::set_reported_capabilities()` before
 `apply()`. It is kept in memory only and never saved with a project, so a saved project sliced offline, or from the
 command line, is described from its settings alone. Bambu's device sync keeps filling `extruder_ams_count`, which
-`describe_topology()` turns into the same units.
+`describe_topology()` turns into the same units. In the same way a Moonraker agent reports AFC's lanes as one unit
+(`IPrinterAgent::material_units()`), and the GUI writes them to the printer setting `lane_feeds`, after asking when it
+already holds another list, so the project slices the same offline.
 
 ## Who reads `filament_map`
 
 `filament_map` is the plan: which tool prints each filament. `filament_map_assigns_tools()` says whether it holds,
 whoever filled it in: the slicer's grouping, the user, or the printer through its agent. It does on a printer family
 whose slicer groups filaments onto its nozzles (`Machine::groups_filaments_onto_nozzles()`), on one tool with a nozzle rack,
-and on any printer whose agent reports `takes_filament_mapping`. Where it does not, filament n prints on tool n.
+on any printer whose agent reports `takes_filament_mapping`, and on a printer whose lanes pick its tools
+(`lanes_pick_tools()`), such as one with a `lane_feeds` setting. Where it does not, filament n prints on tool n.
+
+`lane_feeds` describes a toolchanger fed by a filament changer such as AFC, where G-code `T<n>` loads lane n+1 and
+each lane reaches one fixed tool. No map is sent to such a printer: its wiring carries the plan out, so the plan
+has to equal the wiring. `Print::apply()` therefore sets `filament_map` from the topology's `lane_feeds` unit for the
+filaments that have a lane, and the manual map mode, whatever mode the plate asks for (`apply_lane_feeds()`). The
+GUI's full config, which is also what a project saves, sets the same `filament_map` before it picks the per-extruder
+values of each filament, and keeps the project's own map mode. The setting is saved with the printer and the project,
+so the GUI, the command line and an offline slice agree.
 
 `Print::filament_map_assigns_tools()` asks it for the print, and everything that needs the tool of a filament reads
 it: the automatic grouping route, the printable check after grouping, the filament ordering by tool, bed exclusion
@@ -95,7 +107,9 @@ filaments (`T<filament>`); the agent carries the map to the printer.
 `Print::apply()` slices the objects again whenever the answer changes, whether the printer, its report or its
 topology changed it, so a caller sets the printer's identity before `apply()`.
 The GUI's bed exclusion checks and the calibration dialogs ask it for the selected printer's config, since a print
-has the previous printer's settings until its next `apply()`.
+has the previous printer's settings until its next `apply()`. They pass the print's `takes_filament_mapping()`, which
+only an agent's report sets, and read `lanes_pick_tools()` from the topology the config describes, so a change of
+printer or of `lane_feeds` is seen at once.
 
 The line widths use a filament's nozzle diameter from `nozzle_diameter_for_filament()` (`PrintConfig`), which reads
 the filament's tool from `filament_map` when it is passed `filament_map_assigns_tools()`, and uses tool n for
@@ -127,15 +141,22 @@ names no nozzle always counts, and so do a toolhead's lanes that all name the sa
 ## Flushing per toolhead
 
 `Print::flushes_per_toolhead()` says whether a toolhead changes between filaments of its own. It does on a printer
-with several toolheads that takes a filament mapping, such as a toolchanger whose toolheads are fed from several
-lanes. Then:
+with several toolheads that takes a filament mapping or whose lanes pick its tools, such as a toolchanger whose
+toolheads are fed from several lanes. Then:
 
 - the filament ordering uses the real flush volumes, whatever the tower type, and orders each toolhead's filaments
   on their own (`reorder_filaments_for_multi_nozzle_extruder`), on the static path;
 - the change G-code gets the toolhead's flush volume in `flush_length` when the toolhead held another filament.
   `GCode::set_extruder()` already computes it per extruder from `filament_map`, so it follows the map;
+- the first use of a toolhead gets the largest flush volume from the other filaments `filament_map` puts on it,
+  because which of them it holds from before the print is unknown; mixed slots and slots past the `lane_feeds` list
+  are never loaded and do not count, and firmware that tracks the loaded filament can ignore it;
 - ooze prevention is skipped for a change that stays on one toolhead, and filaments on one toolhead share its heater;
-- the Type2 tower only primes, as it does for every toolchanger.
+- the Type2 tower only primes, as it does for every toolchanger;
+- with cyclic tool ordering, `toolchange_cyclic_reduce_purge` keeps only the order of the toolheads cyclic, and each
+  toolhead starts a layer with the filament it holds;
+- the lane layout advice (`lane_layout_advice()`) says which lane to load each filament in to flush least, over the
+  same lanes of `lane_feeds` that set `filament_map`.
 
 ## For printer agents
 
@@ -147,8 +168,14 @@ lanes. Then:
   change in whether `filament_map` assigns the tools slices the objects again, because it changes which nozzle prints
   each filament.
 - Deliver `filament_map` to the printer when the print is sent. The G-code names filaments, not tools.
-- Loaded filaments are live state beside the topology (`Print::set_extruder_filament_info()`). So is the H2C's
-  counts-only inventory (`extruder_nozzle_stats`), which the topology reads as an input.
+- Loaded filaments are live state beside the topology (`Print::set_extruder_filament_info()`). On a hotend rack,
+  also report what each hotend can print from without a manual load, by hotend address
+  (`Print::set_nozzle_loaded_filament_info()`): the slot feeding it, its lane, its external spool, and the trays of a
+  unit bound to it alone, marked `own_place` on one hotend only. Auto For Match reads it, and a change invalidates the
+  grouping. The H2C's counts-only inventory (`extruder_nozzle_stats`) is live state too, which the topology reads as
+  an input.
+- A printer whose lane wiring carries the plan out, such as one with AFC, reports its units through
+  `IPrinterAgent::material_units()` instead, and the GUI saves them as `lane_feeds` (see Where each part comes from).
 
 ## For machine traits
 
@@ -192,9 +219,17 @@ The topology holds what the printer is, not what a print does with it or how lon
 - A rack whose nozzles keep their own filament, such as the H3C's, is one tool with `lane_feeds` such as `1:1,1:2,...,1:9`:
   a lane for each nozzle, kept in `lane_nozzles`. The topology does not say which lane holds which filament, so the
   grouping does not keep a filament on the hotend its lane feeds, and the capacity is per tool.
+- `lane_feeds` fixes the tool of each filament, so the automatic map modes do not apply to such a printer, and a
+  filament past the listed lanes cannot print (`Print::validate()` stops on it).
+- An IDEX or IQEX printer (`is_imex`) without a nozzle rack does not read `lane_feeds`. It describes several lanes on one
+  head with a logical nozzle per lane and `physical_extruder_map`.
+- The lane layout advice does not know which toolheads a filament may print on (`filament_printable`, the collision
+  volumes of each toolhead). Where the advised layout breaks such a limit, slicing it stops with an error.
+- With a Type 1 tower, the lane layout advice does not take off what the filament changes flush into support, infill
+  or objects, so it counts more flushed filament than the G-code has.
 - `filament_printable` has one bit per extruder. A value with no bit past the second, such as the default 3, leaves
   every extruder past the second printable.
 - The per-layer regroup (`is_dynamic_group_reorder()`) is written for two extruders, and only Bambu printers take
   it.
 - A switch reaches every tool or none when it comes from `has_filament_switcher`; a reported unit can name any tools.
-- Which filament a toolhead holds before the print is unknown, so its first change flushes nothing.
+- Which filament a toolhead holds before the print is unknown, so its first use flushes the most it could need.

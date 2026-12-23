@@ -11,10 +11,8 @@ back. Exits 0 when every check passes.
 """
 
 import os
-import struct
 import sys
 import tempfile
-import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import checks  # noqa: E402
@@ -30,20 +28,8 @@ def canvas_rows(name):
     the readout the canvas draws along its bottom: equal for two screenshots exactly when their pixels there are."""
     path = os.path.join(OUT, name + ".png")
     gui.client.call("window_screenshot", target="canvas", include_image=False, save_path=path, overwrite=True)
-    with open(path, "rb") as f:
-        data = f.read()
-    pos, idat, width, height, channels = 8, b"", 0, 0, 0
-    while pos < len(data):
-        length, kind = struct.unpack(">I4s", data[pos:pos + 8])
-        body = data[pos + 8:pos + 8 + length]
-        if kind == b"IHDR":
-            width, height, depth, colour = struct.unpack(">IIBB", body[:10])
-            channels = 3 if colour == 2 else 4
-        elif kind == b"IDAT":
-            idat += body
-        pos += 12 + length
-    stride = width * channels + 1   # a filter byte, then the row
-    return zlib.decompress(idat)[:stride * (height * 3 // 4)]
+    width, height, channels, raw = checks.png_raw(path)
+    return raw[:(width * channels + 1) * (height * 3 // 4)]
 
 
 def depth():
