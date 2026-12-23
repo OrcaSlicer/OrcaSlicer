@@ -1,4 +1,5 @@
 #include "MoonrakerPrinterAgent.hpp"
+#include "MoonrakerOpcp.hpp"
 #include "MoonrakerFilamentSources.hpp"
 #include "AsioUtils.hpp"
 #include "AsyncWebsocket.hpp"
@@ -203,24 +204,6 @@ bool parse_ws_endpoint(const std::string& base_url, WsEndpoint& endpoint)
 
     endpoint.target = "/websocket";
     return !endpoint.host.empty() && !endpoint.port.empty();
-}
-
-std::string map_moonraker_state(std::string state)
-{
-    boost::algorithm::to_lower(state);
-    if (state == "printing") {
-        return "RUNNING";
-    }
-    if (state == "paused") {
-        return "PAUSE";
-    }
-    if (state == "complete") {
-        return "FINISH";
-    }
-    if (state == "error" || state == "cancelled") {
-        return "FAILED";
-    }
-    return "IDLE";
 }
 
 Slic3r::Http::ProgressFn cancel_when(std::function<bool()> cancelled)
@@ -733,46 +716,6 @@ void apply_printer_identity(const std::string& dev_id, const std::string& advert
 }
 
 } // namespace
-
-bool moonraker_is_light_name(const std::string& name)
-{
-    std::string lower_name = name;
-    std::transform(lower_name.begin(), lower_name.end(), lower_name.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-    size_t pos = lower_name.find("led");
-    while (pos != std::string::npos) {
-        const bool   at_start = pos == 0 || lower_name[pos - 1] == '_' || lower_name[pos - 1] == '-';
-        const size_t end      = pos + 3;
-        const bool   at_end   = end == lower_name.size() || lower_name[end] == '_' || lower_name[end] == '-';
-        if (at_start && at_end) {
-            return true;
-        }
-        pos = lower_name.find("led", pos + 1);
-    }
-    return lower_name.find("light") != std::string::npos;
-}
-
-int moonraker_light_name_direction(const std::string& name)
-{
-    std::string lower = name;
-    std::transform(lower.begin(), lower.end(), lower.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-
-    auto has_suffix = [&lower](const std::string& suffix) {
-        return lower.size() >= suffix.size() &&
-               lower.compare(lower.size() - suffix.size(), suffix.size(), suffix) == 0;
-    };
-
-    const bool off = has_suffix("_off") || has_suffix("_disable") || has_suffix("_stop") || has_suffix("_close");
-    const bool on  = has_suffix("_on") || has_suffix("_enable") || has_suffix("_start") || has_suffix("_open");
-
-    if (on && !off)
-        return 1;
-    if (off && !on)
-        return -1;
-    return 0;
-}
 
 MoonrakerPrinterAgent::MoonrakerPrinterAgent(std::string log_dir) : m_cloud_agent(nullptr) { (void) log_dir; }
 
@@ -2695,59 +2638,16 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
             }
             const std::string led_mode = system["led_mode"].get<std::string>();
             // why: Klipper has no flash primitive, so flashing collapses to full brightness.
-            const std::string value = (led_mode == "on" || led_mode == "flashing") ? "1" : "0";
-            const bool        requested_light_on = value == "1";
-            std::string       gcode;
+            const bool  requested_light_on = led_mode == "on" || led_mode == "flashing";
+            std::string gcode;
             {
                 std::lock_guard<std::recursive_mutex> lock(payload_mutex);
                 if (requested_light_on == assumed_light_on) {
                     return BAMBU_NETWORK_SUCCESS;
                 }
-                // why: available_objects is a std::set, so first-match-and-break means alphabetical priority.
-                // That deliberately prefers FLASHLIGHT_SWITCH over MODLELIGHT_SWITCH on Elegoo Neptune 4.
-                for (const auto& object : available_objects) {
-                    // why: Klipper wants the bare pin name, not the "output_pin " section prefix.
-                    const size_t prefix = object.rfind("output_pin ", 0) == 0 ? 11 : 0;
-                    if (prefix != 0 && object.size() > prefix && moonraker_is_light_name(object.substr(prefix))) {
-                        gcode = "SET_PIN PIN=" + object.substr(prefix) + " VALUE=" + value;
-                        break;
-                    }
-                }
-                if (gcode.empty()) {
-                    for (const auto& object : available_objects) {
-                        const size_t prefix = object.rfind("led ", 0) == 0 ? 4 : object.rfind("neopixel ", 0) == 0 ? 9 : 0;
-                        if (prefix != 0 && object.size() > prefix && moonraker_is_light_name(object.substr(prefix))) {
-                            gcode = "SET_LED LED=" + object.substr(prefix) + " RED=" + value + " GREEN=" + value +
-                                    " BLUE=" + value + " WHITE=" + value;
-                            break;
-                        }
-                    }
-                }
-                if (gcode.empty()) {
-                    // gcode_macro: a printer may expose a pair (e.g. LIGHT_ON / LIGHT_OFF).
-                    // Pick the macro whose name encodes the requested direction; only fall
-                    // back to an ambiguous toggle macro when no directional one exists.
-                    // available_objects is a sorted std::set, so without this LIGHT_OFF
-                    // (which sorts first) would be run for both directions.
-                    const int wanted = requested_light_on ? 1 : -1;
-                    auto find_light_macro = [&](int direction) -> std::string {
-                        for (const auto& object : available_objects) {
-                            const size_t prefix = object.rfind("gcode_macro ", 0) == 0 ? 12 : 0;
-                            if (prefix == 0 || object.size() <= prefix) {
-                                continue;
-                            }
-                            const std::string name = object.substr(prefix);
-                            if (moonraker_is_light_name(name) && moonraker_light_name_direction(name) == direction) {
-                                return name;
-                            }
-                        }
-                        return {};
-                    };
-                    gcode = find_light_macro(wanted);
-                    if (gcode.empty()) {
-                        gcode = find_light_macro(0);
-                    }
-                }
+                MoonrakerOpcp::PrinterState state;
+                state.available = available_objects;
+                gcode           = MoonrakerOpcp::light_gcode(state, requested_light_on);
             }
             if (gcode.empty()) {
                 BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: ledctrl - no light object found, dropping";
@@ -4323,7 +4223,7 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload_locked() const
     std::string state = "IDLE";
     if (status_cache.contains("print_stats") && status_cache["print_stats"].contains("state") &&
         status_cache["print_stats"]["state"].is_string()) {
-        state = map_moonraker_state(status_cache["print_stats"]["state"].get<std::string>());
+        state = MoonrakerOpcp::gcode_state(status_cache["print_stats"]["state"].get<std::string>());
     }
     payload["print"]["gcode_state"] = state;
 

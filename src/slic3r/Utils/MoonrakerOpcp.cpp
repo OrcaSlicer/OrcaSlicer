@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <map>
 #include <optional>
@@ -12,6 +14,7 @@
 #include <string_view>
 #include <system_error>
 
+#include <boost/algorithm/string/case_conv.hpp>
 #include <nlohmann/json.hpp>
 
 #include "libslic3r/LocalesUtils.hpp"
@@ -199,6 +202,216 @@ bool has_set_ctt(const json& settings, const std::set<std::string>& objects)
     return false;
 }
 
+// Every reading goes through these: Klipper sends null for what it does not know.
+const json* member(const json* parent, const std::string& key)
+{
+    if (parent == nullptr || !parent->is_object())
+        return nullptr;
+    const auto found = parent->find(key);
+    return found == parent->end() ? nullptr : &*found;
+}
+
+std::optional<double> number(const json* parent, const char* key)
+{
+    const json* value = member(parent, key);
+    if (value == nullptr || !value->is_number())
+        return std::nullopt;
+    const double out = value->get<double>();
+    return std::abs(out) <= 1e9 ? std::optional<double>(out) : std::nullopt;
+}
+
+std::optional<std::string> text(const json* parent, const char* key)
+{
+    const json* value = member(parent, key);
+    return value != nullptr && value->is_string() ? std::optional<std::string>(value->get<std::string>()) : std::nullopt;
+}
+
+int rounded(double value, int max) { return static_cast<int>(std::clamp(value + 0.5, 0., static_cast<double>(max))); }
+
+// The OPCP tool Klipper has selected, -1 when it does not say.
+int current_tool(const PrinterState& state)
+{
+    const std::optional<std::string> extruder = text(member(&state.objects, "toolhead"), "extruder");
+    for (size_t i = 0; extruder && i < state.config.tools.size(); ++i)
+        if (state.config.tools[i].extruder == *extruder)
+            return static_cast<int>(i);
+    return -1;
+}
+
+void add_job(json& print, const PrinterState& state)
+{
+    const json* stats = member(&state.objects, "print_stats");
+
+    const std::optional<double> progress = number(member(&state.objects, "virtual_sdcard"), "progress");
+    if (progress && *progress >= 0.)
+        print["print_percent"] = rounded(*progress * 100., 100);
+    // Progress is the file position and starts before the print, so the time left means nothing below 2 %.
+    const std::optional<double> elapsed = number(stats, "print_duration");
+    int                         minutes = 0;
+    if (elapsed && *elapsed >= 0. && progress && *progress >= 0.02)
+        minutes = static_cast<int>(std::clamp(*elapsed * (1. - *progress) / *progress / 60., 0., 1e9));
+    print["print_remain_time"] = minutes;
+
+    const json* info = member(stats, "info");
+    if (const auto layer = number(info, "current_layer"))
+        print["layer_num"] = static_cast<int>(*layer);
+    if (const auto layers = number(info, "total_layer"))
+        print["total_layer_num"] = static_cast<int>(*layers);
+
+    if (const auto filename = text(stats, "filename"))
+        print["gcode_file"] = print["subtask_name"] = print["task_id"] = *filename;
+    if (!state.thumbnail_url.empty())
+        print["thumbnail_url"] = state.thumbnail_url;
+}
+
+void add_temperature(json& print, const json* heater, const char* current, const char* target)
+{
+    if (const auto value = number(heater, "temperature"))
+        print[current] = *value;
+    if (const auto value = number(heater, "target"))
+        print[target] = *value;
+}
+
+void add_temperatures(json& print, const PrinterState& state)
+{
+    const PrinterConfig& config = state.config;
+    add_temperature(print, member(&state.objects, config.tools.empty() ? "extruder" : config.tools.front().extruder), "nozzle_temper",
+                    "nozzle_target_temper");
+    add_temperature(print, member(&state.objects, "heater_bed"), "bed_temper", "bed_target_temper");
+    if (const auto value = number(member(&state.objects, config.chamber_sensor), "temperature"))
+        print["chamber_temper"] = *value;
+    if (const auto value = number(member(&state.objects, config.chamber_heater), "target"))
+        print["ctt"] = *value;
+
+    const size_t             current = static_cast<size_t>(std::max(current_tool(state), 0));
+    const std::optional<int> nozzle  = current < config.tools.size() ? config.tools[current].max_temp : std::nullopt;
+    print["nozzle_temp_range"]       = nozzle ? json{0, *nozzle} : json{100, 370};
+    print["bed_temp_range"]          = json{0, config.bed_max_temp.value_or(120)};
+}
+
+// 0 to 255: a fan reports its speed, an output_pin its value.
+std::optional<int> fan_pwm(const PrinterState& state, const std::string& object)
+{
+    const json* fan = member(&state.objects, object);
+    for (const char* key : {"speed", "value", "power"})
+        if (const auto value = number(fan, key))
+            return rounded(*value <= 1. ? *value * 255. : *value, 255);
+    return std::nullopt;
+}
+
+void add_speed_and_fans(json& print, const PrinterState& state)
+{
+    if (const auto factor = number(member(&state.objects, "gcode_move"), "speed_factor")) {
+        const int percent = rounded(*factor * 100., 100000);
+        print["spd_mag"]  = percent;
+        // Silent, Standard, Sport and Ludicrous.
+        constexpr int levels[] = {50, 100, 124, 166};
+        for (int i = 0; i < 4; ++i)
+            if (percent == levels[i])
+                print["spd_lvl"] = i + 1;
+    }
+
+    const size_t current = static_cast<size_t>(std::max(current_tool(state), 0));
+    const auto   part    = current < state.config.tools.size() ? fan_pwm(state, state.config.tools[current].part_fan) : std::nullopt;
+    const auto   aux     = fan_pwm(state, state.config.aux_fan);
+    const auto   chamber = fan_pwm(state, state.config.chamber_fan);
+    if (part || aux || chamber)
+        print["fan_gear"] = part.value_or(0) | aux.value_or(0) << 8 | chamber.value_or(0) << 16;
+}
+
+// device.extruder and device.nozzle, once every reported tool's diameter and readings and the current tool are known.
+void add_tools(json& print, const PrinterState& state)
+{
+    // OPCP holds 15 tools; a printer with more reports tool 0 alone.
+    const size_t count   = state.config.tools.size() > 15 ? 1 : state.config.tools.size();
+    const int    current = count == 1 ? 0 : current_tool(state);
+    if (count == 0 || current < 0)
+        return;
+
+    json tools = json::array(), nozzles = json::array();
+    for (size_t i = 0; i < count; ++i) {
+        const Tool& tool     = state.config.tools[i];
+        const json* readings = member(&state.objects, tool.extruder);
+        const auto  now      = number(readings, "temperature");
+        const auto  target   = number(readings, "target");
+        if (!tool.nozzle_diameter || !(*tool.nozzle_diameter > 0.f) || !now || !target)
+            return;
+        const int id = static_cast<int>(i);
+        tools.push_back({{"id", id},
+                         {"temp", rounded(*now, 65535) | static_cast<uint32_t>(rounded(*target, 65535)) << 16},
+                         {"info", 1 << 3}, // A nozzle is mounted.
+                         {"snow", 65535},  // No slot.
+                         {"star", 65535},
+                         {"spre", 65535},
+                         {"hnow", id}});
+        // Rounded so that a float 0.4 is reported as 0.4.
+        nozzles.push_back({{"id", id}, {"diameter", std::round(*tool.nozzle_diameter * 1000.) / 1000.}, {"type", "N/A"}});
+    }
+    print["device"]["extruder"] = {{"state", static_cast<int>(count) | current << 4 | current << 8}, {"info", std::move(tools)}};
+    print["device"]["nozzle"]   = {{"info", std::move(nozzles)}};
+}
+
+// A URL every client of the printer may read and open: absolute, without a password, and not the printer's own host.
+bool shareable_url(const std::string& url)
+{
+    const size_t scheme = url.find("://");
+    if (scheme == std::string::npos)
+        return false;
+    const size_t      start     = scheme + 3;
+    const std::string authority = lower(std::string_view(url).substr(start, url.find_first_of("/?#", start) - start));
+    if (authority.find('@') != std::string::npos)
+        return false;
+    const std::string host = !authority.empty() && authority.front() == '[' ? authority.substr(0, authority.find(']') + 1) :
+                                                                            authority.substr(0, authority.find(':'));
+    return !host.empty() && host != "localhost" && host.compare(0, 4, "127.") != 0 && host != "0.0.0.0" && host != "[::1]" &&
+           host != "[::]";
+}
+
+void add_camera(json& print, const PrinterState& state)
+{
+    const char* mode = state.webcam_mode == CameraStreamMode::http          ? "http" :
+                       state.webcam_mode == CameraStreamMode::http_snapshot ? "http_snapshot" :
+                       state.webcam_mode == CameraStreamMode::rtsp          ? "rtsp" :
+                                                                              nullptr;
+    json streams = json::array();
+    if (mode != nullptr && shareable_url(state.webcam_url))
+        streams.push_back({{"mode", mode}, {"url", state.webcam_url}});
+    print["ipcam"] = {{"ipcam_dev", state.webcam_url.empty() ? "0" : "1"}, {"streams", std::move(streams)}};
+}
+
+// 1 when the macro's name says on, -1 when it says off, 0 for one that toggles or does not say.
+int light_name_direction(const std::string& name)
+{
+    const std::string low = lower(name);
+    const auto        has_suffix = [&low](std::string_view suffix) {
+        return low.size() >= suffix.size() && low.compare(low.size() - suffix.size(), suffix.size(), suffix) == 0;
+    };
+    const bool off = has_suffix("_off") || has_suffix("_disable") || has_suffix("_stop") || has_suffix("_close");
+    const bool on  = has_suffix("_on") || has_suffix("_enable") || has_suffix("_start") || has_suffix("_open");
+    return on == off ? 0 : on ? 1 : -1;
+}
+
+// Whether a name from the printer stays one word in G-code.
+bool is_gcode_word(const std::string& name)
+{
+    return !name.empty() && std::all_of(name.begin(), name.end(), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '-';
+    });
+}
+
+// The first light among the objects with this prefix, in the list's order: FLASHLIGHT before MODLELIGHT.
+std::string find_light(const std::set<std::string>& objects, std::string_view prefix, std::optional<int> direction = std::nullopt)
+{
+    for (const std::string& object : objects) {
+        if (object.compare(0, prefix.size(), prefix) != 0)
+            continue;
+        const std::string name = object.substr(prefix.size());
+        if (is_gcode_word(name) && is_light_name(name) && (!direction || light_name_direction(name) == *direction))
+            return name;
+    }
+    return {};
+}
+
 } // namespace
 
 PrinterConfig read_config(const json& settings, const std::set<std::string>& objects)
@@ -242,6 +455,103 @@ int opcp_tool(const PrinterConfig& config, int extruder_number)
         if (config.tools[i].number == extruder_number)
             return static_cast<int>(i);
     return -1;
+}
+
+std::string gcode_state(std::string print_stats_state)
+{
+    boost::algorithm::to_lower(print_stats_state);
+    if (print_stats_state == "printing")
+        return "RUNNING";
+    if (print_stats_state == "paused")
+        return "PAUSE";
+    if (print_stats_state == "complete")
+        return "FINISH";
+    if (print_stats_state == "error" || print_stats_state == "cancelled")
+        return "FAILED";
+    return "IDLE";
+}
+
+Fault fault(const PrinterState& state)
+{
+    if (state.klippy == Klippy::disconnected)
+        return {0x03004801, state.klippy_message};
+    if (state.klippy == Klippy::shutdown || state.klippy == Klippy::error)
+        return {0x03004803, state.klippy_message};
+    const json*       stats = member(&state.objects, "print_stats");
+    const std::string job   = text(stats, "state").value_or("");
+    if (job == "error")
+        return {0x03004802, text(stats, "message").value_or("")};
+    if (job == "cancelled")
+        return {0x0300400C, {}};
+    return {};
+}
+
+json status(const PrinterState& state)
+{
+    json print = {{"command", "push_status"}, {"msg", 0}, {"hms", json::array()}, {"sdcard", state.has_storage},
+                  {"support_send_to_sd", true}};
+
+    const bool klipper_down = state.klippy != Klippy::ready && state.klippy != Klippy::startup;
+    print["gcode_state"]    = klipper_down ? "FAILED" :
+                                             gcode_state(text(member(&state.objects, "print_stats"), "state").value_or(""));
+    Fault failure = fault(state);
+    if (failure == state.dismissed)
+        failure = {};
+    print["print_error"] = failure.code;
+    if (!failure.message.empty())
+        print["message"] = failure.message;
+
+    // While Klipper is away no axis is homed; the other readings stay as last read.
+    if (state.klippy != Klippy::ready)
+        print["homed_axes"] = "";
+    else if (const auto homed = text(member(&state.objects, "toolhead"), "homed_axes"))
+        print["homed_axes"] = *homed;
+
+    if (!state.available.empty())
+        print["support_bed_leveling"] = state.available.count("bed_mesh") != 0 || state.available.count("probe") != 0 ? 1 : 0;
+    print["lights_report"] = json::array();
+    if (!light_gcode(state, true).empty() || !light_gcode(state, false).empty())
+        print["lights_report"].push_back({{"node", "chamber_light"}, {"mode", state.light_on ? "on" : "off"}});
+
+    add_job(print, state);
+    add_temperatures(print, state);
+    add_speed_and_fans(print, state);
+    add_tools(print, state);
+    add_camera(print, state);
+
+    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    return {{"print", std::move(print)},
+            {"t_utc", static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(now).count())}};
+}
+
+bool is_light_name(const std::string& name)
+{
+    const std::string low = lower(name);
+    // "led" as a word of its own, so that "bed_led" counts and "enabled" does not.
+    for (size_t pos = low.find("led"); pos != std::string::npos; pos = low.find("led", pos + 1)) {
+        const bool   at_start = pos == 0 || low[pos - 1] == '_' || low[pos - 1] == '-';
+        const size_t end      = pos + 3;
+        const bool   at_end   = end == low.size() || low[end] == '_' || low[end] == '-';
+        if (at_start && at_end)
+            return true;
+    }
+    return low.find("light") != std::string::npos;
+}
+
+std::string light_gcode(const PrinterState& state, bool on)
+{
+    const std::string value = on ? "1" : "0";
+    if (const std::string pin = find_light(state.available, "output_pin "); !pin.empty())
+        return "SET_PIN PIN=" + pin + " VALUE=" + value;
+    for (const std::string& object : state.available) {
+        const size_t prefix = object.rfind("led ", 0) == 0 ? 4 : object.rfind("neopixel ", 0) == 0 ? 9 : 0;
+        const std::string name = object.substr(prefix);
+        if (prefix != 0 && is_gcode_word(name) && is_light_name(name))
+            return "SET_LED LED=" + name + " RED=" + value + " GREEN=" + value + " BLUE=" + value + " WHITE=" + value;
+    }
+    // A printer may have a pair of macros (LIGHT_ON and LIGHT_OFF): the one for this direction, else a toggle.
+    const std::string macro = find_light(state.available, "gcode_macro ", on ? 1 : -1);
+    return macro.empty() ? find_light(state.available, "gcode_macro ", 0) : macro;
 }
 
 } // namespace Slic3r::MoonrakerOpcp

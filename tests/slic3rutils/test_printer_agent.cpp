@@ -121,15 +121,6 @@ TEST_CASE("default AMS commands report not supported", "[MoonrakerPrinterAgent]"
     CHECK(agent.command_ams_select_tray("dev", "123", 3, false) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-TEST_CASE("Moonraker light name matching", "[MoonrakerPrinterAgent]")
-{
-    CHECK(moonraker_is_light_name("caselight"));
-    CHECK(moonraker_is_light_name("LED_STRIP"));
-    CHECK_FALSE(moonraker_is_light_name("beeper"));
-    CHECK(moonraker_is_light_name("FLASHLIGHT_SWITCH"));
-    CHECK(moonraker_is_light_name("MODLELIGHT_SWITCH"));
-}
-
 TEST_CASE("Moonraker webcam selection skips disabled webcams and prefers the first enabled one",
           "[MoonrakerPrinterAgent]")
 {

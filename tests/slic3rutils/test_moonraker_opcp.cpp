@@ -8,10 +8,37 @@
 #include <string>
 #include <vector>
 
+#include <slic3r/Utils/IPrinterAgent.hpp>
 #include <slic3r/Utils/MoonrakerOpcp.hpp>
 
 using namespace Slic3r::MoonrakerOpcp;
+using Slic3r::CameraStreamMode;
 using nlohmann::json;
+
+namespace {
+
+// A printer with this many extruders, printing nothing, its readings taken.
+PrinterState printer(int extruders = 1, std::set<std::string> others = {"heater_bed", "toolhead", "print_stats"})
+{
+    std::set<std::string> objects = std::move(others);
+    json                  settings = {{"heater_bed", {{"max_temp", 120}}}};
+    PrinterState          state;
+    for (int i = 0; i < extruders; ++i) {
+        const std::string name = i == 0 ? "extruder" : "extruder" + std::to_string(i);
+        objects.insert(name);
+        settings[name]       = {{"nozzle_diameter", 0.4}, {"max_temp", 270}};
+        state.objects[name]  = {{"temperature", 25.0}, {"target", 0.0}};
+    }
+    state.objects["print_stats"] = {{"state", "standby"}};
+    state.objects["toolhead"]    = {{"extruder", "extruder"}};
+    state.config                 = read_config(settings, objects);
+    state.available              = objects;
+    return state;
+}
+
+json report(const PrinterState& state) { return status(state).at("print"); }
+
+} // namespace
 
 TEST_CASE("Tools are numbered without gaps and keep Klipper's names", "[MoonrakerOpcp]")
 {
@@ -158,5 +185,293 @@ TEST_CASE("The chamber's heater and sensor", "[MoonrakerOpcp]")
         CHECK(read_config({{"gcode_macro set_ctt", json::object()}}, {}).has_set_ctt);
         const char* section = GENERATE("heater_air", "heater_feng chamber", "set_ctt");
         CHECK(read_config({{section, json::object()}}, {}).has_set_ctt);
+    }
+}
+
+TEST_CASE("A report carries the job in OPCP's names", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["virtual_sdcard"] = {{"progress", 0.4}};
+    state.objects["print_stats"] = {{"state", "printing"}, {"print_duration", 240.0}, {"filename", "a.gcode"},
+                                    {"info", {{"current_layer", 3}, {"total_layer", 20}}}};
+    state.objects["toolhead"]["homed_axes"] = "xyz";
+    state.thumbnail_url = "http://printer/a.png";
+    state.has_storage   = true;
+
+    const json message = status(state);
+    CHECK(message["t_utc"].is_number_integer());
+    const json& print = message["print"];
+    CHECK(print["command"] == "push_status");
+    CHECK(print["msg"] == 0);
+    CHECK(print["gcode_state"] == "RUNNING");
+    for (const auto& [key, value] : std::map<std::string, int>{{"print_percent", 40}, {"print_remain_time", 6}, {"layer_num", 3},
+                                                               {"total_layer_num", 20}, {"print_error", 0}}) {
+        CAPTURE(key);
+        CHECK(print[key].is_number_integer());
+        CHECK(print[key] == value);
+    }
+    CHECK(print["gcode_file"] == "a.gcode");
+    CHECK(print["subtask_name"] == "a.gcode");
+    CHECK(print["task_id"] == "a.gcode");
+    CHECK(print["thumbnail_url"] == "http://printer/a.png");
+    CHECK(print["sdcard"] == true);
+    CHECK(print["homed_axes"] == "xyz");
+    CHECK(print["hms"] == json::array());
+    CHECK(print["support_send_to_sd"] == true);
+    CHECK(print["support_bed_leveling"] == 0);
+    for (const char* key : {"mc_percent", "mc_remaining_time", "mc_print_stage", "mc_print_error_code", "home_flag", "nozzle_diameter",
+                            "nozzle_type", "support_mqtt_alive", "cfg", "fun", "aux", "stat", "message"}) {
+        CAPTURE(key);
+        CHECK_FALSE(print.contains(key));
+    }
+    CHECK_FALSE(print["device"]["extruder"]["info"][0].contains("stat"));
+
+    state.has_storage = false;
+    state.thumbnail_url.clear();
+    CHECK(report(state)["sdcard"] == false);
+    CHECK_FALSE(report(state).contains("thumbnail_url"));
+
+    const char* levelling = GENERATE("bed_mesh", "probe");
+    state.available.insert(levelling);
+    CHECK(report(state)["support_bed_leveling"] == 1);
+    state.available.clear();
+    CHECK_FALSE(report(state).contains("support_bed_leveling"));
+
+    state.objects["virtual_sdcard"]["progress"] = 0.01;
+    CHECK(report(state)["print_remain_time"] == 0);
+}
+
+TEST_CASE("The states of a job", "[MoonrakerOpcp]")
+{
+    const auto [klipper, opcp] = GENERATE(table<const char*, const char*>({{"standby", "IDLE"},
+                                                                           {"printing", "RUNNING"},
+                                                                           {"paused", "PAUSE"},
+                                                                           {"complete", "FINISH"},
+                                                                           {"cancelled", "FAILED"},
+                                                                           {"error", "FAILED"}}));
+    PrinterState state = printer();
+    state.objects["print_stats"]["state"] = klipper;
+    CHECK(report(state)["gcode_state"] == opcp);
+}
+
+TEST_CASE("Each kind of failure has its code", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["print_stats"] = {{"state", "cancelled"}};
+    CHECK(report(state)["print_error"] == 50348044);
+    CHECK_FALSE(report(state).contains("message"));
+
+    state.objects["print_stats"] = {{"state", "error"}, {"message", "Move out of range"}};
+    CHECK(report(state)["print_error"] == 50350082);
+    CHECK(report(state)["message"] == "Move out of range");
+
+    state.klippy         = GENERATE(Klippy::shutdown, Klippy::error);
+    state.klippy_message = "Timer too close";
+    CHECK(report(state)["print_error"] == 50350083);
+    CHECK(report(state)["message"] == "Timer too close");
+    CHECK(report(state)["gcode_state"] == "FAILED");
+
+    state.objects["print_stats"] = {{"state", "standby"}};
+    state.klippy                 = Klippy::disconnected;
+    CHECK(report(state)["print_error"] == 50350081);
+    CHECK(report(state)["gcode_state"] == "FAILED");
+}
+
+TEST_CASE("A dismissed error stays away until it changes", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["print_stats"] = {{"state", "error"}, {"message", "Move out of range"}};
+    state.dismissed              = fault(state);
+    CHECK(report(state)["print_error"] == 0);
+    CHECK_FALSE(report(state).contains("message"));
+    CHECK(report(state)["gcode_state"] == "FAILED");
+
+    state.objects["print_stats"]["message"] = "Heater not heating";
+    CHECK(report(state)["print_error"] == 50350082);
+    CHECK(report(state)["message"] == "Heater not heating");
+}
+
+TEST_CASE("While Klipper is away the last readings stay", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["toolhead"]["homed_axes"] = "xyz";
+    state.klippy = GENERATE(Klippy::startup, Klippy::disconnected);
+    CHECK(report(state)["nozzle_temper"] == 25.0);
+    CHECK(report(state)["homed_axes"] == "");
+}
+
+TEST_CASE("Temperature limits come from the config", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["heater_bed"] = {{"temperature", 60.5}, {"target", 65.0}};
+    state.objects["extruder"]["target"] = 210.0;
+    const json print = report(state);
+    CHECK(print["nozzle_temp_range"] == json({0, 270}));
+    CHECK(print["bed_temp_range"] == json({0, 120}));
+    CHECK(print["nozzle_temper"] == 25.0);
+    CHECK(print["nozzle_target_temper"] == 210.0);
+    CHECK(print["bed_temper"] == 60.5);
+    CHECK(print["bed_target_temper"] == 65.0);
+
+    state.config = read_config(json::object(), state.available);
+    CHECK(report(state)["nozzle_temp_range"] == json({100, 370}));
+    CHECK(report(state)["bed_temp_range"] == json({0, 120}));
+
+    // The range is the current tool's.
+    state = printer(2);
+    state.config.tools[1].max_temp          = 300;
+    state.objects["toolhead"]["extruder"] = "extruder1";
+    CHECK(report(state)["nozzle_temp_range"] == json({0, 300}));
+}
+
+TEST_CASE("Speed, fans and chamber", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(1, {"fan", "fan_generic aux_fan", "output_pin fan1", "heater_generic chamber",
+                                     "temperature_sensor chamber"});
+    CHECK_FALSE(report(state).contains("fan_gear"));
+    CHECK_FALSE(report(state).contains("spd_mag"));
+
+    state.objects["gcode_move"] = {{"speed_factor", 1.24}};
+    CHECK(report(state)["spd_mag"] == 124);
+    CHECK(report(state)["spd_lvl"] == 3);
+    state.objects["gcode_move"] = {{"speed_factor", 1.1}};
+    CHECK(report(state)["spd_mag"] == 110);
+    CHECK_FALSE(report(state).contains("spd_lvl"));
+
+    state.objects["fan"]                 = {{"speed", 0.5}};
+    state.objects["fan_generic aux_fan"] = {{"speed", 1.0}};
+    state.objects["output_pin fan1"]     = {{"value", 0.2}};
+    CHECK(report(state)["fan_gear"] == 0x33FF80);
+    state.objects.erase("fan");
+    state.objects.erase("fan_generic aux_fan");
+    state.objects["output_pin fan1"] = {{"value", 0.5}};
+    CHECK(report(state)["fan_gear"] == 0x800000);
+
+    state.objects["temperature_sensor chamber"] = {{"temperature", 41.6}};
+    state.objects["heater_generic chamber"]     = {{"target", 60.0}};
+    CHECK(report(state)["chamber_temper"] == 41.6);
+    CHECK(report(state)["ctt"] == 60.0);
+
+    state.config.chamber_heater.clear();
+    CHECK(report(state)["chamber_temper"] == 41.6);
+    CHECK_FALSE(report(state).contains("ctt"));
+}
+
+TEST_CASE("The light and the camera", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    CHECK(report(state)["lights_report"] == json::array());
+    CHECK(report(state)["ipcam"] == json({{"ipcam_dev", "0"}, {"streams", json::array()}}));
+
+    state.available.insert("output_pin caselight");
+    CHECK(report(state)["lights_report"] == json({{{"node", "chamber_light"}, {"mode", "off"}}}));
+    state.light_on = true;
+    CHECK(report(state)["lights_report"][0]["mode"] == "on");
+
+    const auto [mode, name] = GENERATE(table<CameraStreamMode, const char*>(
+        {{CameraStreamMode::http, "http"}, {CameraStreamMode::http_snapshot, "http_snapshot"}, {CameraStreamMode::rtsp, "rtsp"}}));
+    state.webcam_mode = mode;
+    state.webcam_url  = "http://192.168.1.5/webcam/?action=stream";
+    CHECK(report(state)["ipcam"]["ipcam_dev"] == "1");
+    CHECK(report(state)["ipcam"]["streams"] == json({{{"mode", name}, {"url", state.webcam_url}}}));
+
+    for (const char* url : {"http://user:pass@192.168.1.5/webcam", "http://localhost/webcam", "http://127.0.0.1:8080/?action=stream",
+                            "rtsp://[::1]:8554/cam", "http://0.0.0.0/webcam", "/webcam/?action=stream"}) {
+        CAPTURE(url);
+        state.webcam_url = url;
+        CHECK(report(state)["ipcam"] == json({{"ipcam_dev", "1"}, {"streams", json::array()}}));
+    }
+}
+
+TEST_CASE("Light names", "[MoonrakerOpcp]")
+{
+    CHECK(is_light_name("caselight"));
+    CHECK(is_light_name("LED_STRIP"));
+    CHECK_FALSE(is_light_name("beeper"));
+    CHECK(is_light_name("FLASHLIGHT_SWITCH"));
+    CHECK(is_light_name("MODLELIGHT_SWITCH"));
+}
+
+TEST_CASE("The G-code that switches the light", "[MoonrakerOpcp]")
+{
+    PrinterState state;
+    const auto   gcode = [&state](std::set<std::string> objects, bool on) {
+        state.available = std::move(objects);
+        return light_gcode(state, on);
+    };
+    CHECK(gcode({"output_pin beeper", "gcode_macro PAUSE"}, true).empty());
+    CHECK(gcode({"output_pin caselight", "led case_led"}, true) == "SET_PIN PIN=caselight VALUE=1");
+    CHECK(gcode({"neopixel case_led", "gcode_macro LIGHT_ON"}, false) == "SET_LED LED=case_led RED=0 GREEN=0 BLUE=0 WHITE=0");
+    CHECK(gcode({"gcode_macro LIGHT_OFF", "gcode_macro LIGHT_ON"}, true) == "LIGHT_ON");
+    CHECK(gcode({"gcode_macro LIGHT_OFF", "gcode_macro LIGHT_ON"}, false) == "LIGHT_OFF");
+    CHECK(gcode({"gcode_macro LIGHT_SWITCH"}, true) == "LIGHT_SWITCH");
+    // A name that would not stay one G-code word is not used.
+    CHECK(gcode({"output_pin case light", "output_pin z_light"}, true) == "SET_PIN PIN=z_light VALUE=1");
+}
+
+TEST_CASE("Tools are OPCP's tool block", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(4);
+    state.objects["toolhead"]["extruder"] = "extruder2";
+    state.objects["extruder2"]            = {{"temperature", 209.6}, {"target", 210.0}};
+
+    const json device = report(state)["device"];
+    CHECK(device["extruder"]["state"] == (4 | 2 << 4 | 2 << 8));
+    REQUIRE(device["extruder"]["info"].size() == 4);
+    CHECK(device["extruder"]["info"][2] == json({{"id", 2}, {"temp", 210 | 210 << 16}, {"info", 8}, {"snow", 65535},
+                                                  {"star", 65535}, {"spre", 65535}, {"hnow", 2}}));
+    CHECK(device["nozzle"]["info"][2] == json({{"id", 2}, {"diameter", 0.4}, {"type", "N/A"}}));
+
+    state.config.tools[1].nozzle_diameter.reset();
+    CHECK_FALSE(report(state).contains("device"));
+
+    // Tools have no gaps, and keep Klipper's names.
+    state.config = read_config({{"extruder", {{"nozzle_diameter", 0.4}}}, {"extruder4", {{"nozzle_diameter", 0.6}}}},
+                               {"extruder", "extruder4"});
+    state.objects["toolhead"]["extruder"] = "extruder4";
+    state.objects["extruder4"]            = {{"temperature", 30.0}, {"target", 0.0}};
+    CHECK(report(state)["device"]["extruder"]["info"][1]["id"] == 1);
+    CHECK(report(state)["device"]["extruder"]["state"] == (2 | 1 << 4 | 1 << 8));
+
+    state = printer(16);
+    state.objects["toolhead"]["extruder"] = "extruder3";
+    const json one = report(state)["device"];
+    CHECK(one["extruder"]["state"] == 1);
+    CHECK(one["extruder"]["info"].size() == 1);
+    CHECK(one["nozzle"]["info"].size() == 1);
+}
+
+TEST_CASE("Tools wait until their readings and the current one are known", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(2);
+    if (GENERATE(false, true))
+        state.objects["extruder1"].erase("temperature");
+    else
+        state.objects["toolhead"].erase("extruder");
+    CHECK_FALSE(report(state).contains("device"));
+}
+
+TEST_CASE("Readings Klipper sends as null are left out", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(2, {"fan", "heater_bed", "heater_generic chamber", "toolhead", "print_stats"});
+    state.objects      = {{"print_stats", {{"state", nullptr}, {"filename", nullptr}, {"message", nullptr}, {"print_duration", nullptr},
+                                           {"info", {{"current_layer", nullptr}, {"total_layer", nullptr}}}}},
+                          {"virtual_sdcard", {{"progress", nullptr}}},
+                          {"toolhead", {{"extruder", nullptr}, {"homed_axes", nullptr}}},
+                          {"extruder", {{"temperature", nullptr}, {"target", nullptr}}},
+                          {"heater_bed", {{"temperature", nullptr}, {"target", nullptr}}},
+                          {"heater_generic chamber", {{"temperature", nullptr}, {"target", nullptr}}},
+                          {"fan", {{"speed", nullptr}}},
+                          {"gcode_move", {{"speed_factor", nullptr}}}};
+    if (GENERATE(false, true))
+        for (auto& object : state.objects)
+            object = nullptr;
+
+    json print;
+    REQUIRE_NOTHROW(print = report(state));
+    CHECK(print["gcode_state"] == "IDLE");
+    for (const char* key : {"layer_num", "total_layer_num", "nozzle_temper", "bed_temper", "chamber_temper", "fan_gear", "spd_mag"}) {
+        CAPTURE(key);
+        CHECK_FALSE(print.contains(key));
     }
 }
