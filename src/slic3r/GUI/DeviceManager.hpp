@@ -4,7 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
-#include <deque>
 #include <functional>
 #include <map>
 #include <mutex>
@@ -33,6 +32,7 @@
 
 #include "DeviceCore/DevDefs.h"
 #include "DeviceCore/DevConfigUtil.h"
+#include "DeviceCore/DevConsole.h"
 #include "DeviceCore/DevFirmware.h"
 #include "DeviceCore/DevCalib.h" // Orca: adopt DeviceCore split (defines DevCalib, CalibStatus, ManualPaCaliMethod)
 #include "DeviceErrorDialog.hpp"
@@ -718,18 +718,8 @@ public:
     bool is_calibration_running();
     bool is_calibration_done();
 
-    // The console's log: what it sent and the refusals the replies brought, oldest first. It keeps
-    // the latest kConsoleLogLines lines; console_lines_logged counts every line ever logged, so the
-    // console window can tell which lines it has yet to show.
-    struct ConsoleLine
-    {
-        enum class Kind { Sent, Error };
-        Kind        kind = Kind::Sent;
-        std::string text;
-    };
-    static constexpr std::size_t kConsoleLogLines = 2000;
-    std::deque<ConsoleLine>      console_log;
-    std::size_t                  console_lines_logged = 0;
+    // What an OPCP printer prints, with the commands sent from its console and their refusals.
+    const DevConsole& console() const { return m_console; }
 
     void parse_state_changed_event();
     void parse_opcp_printer_state(const nlohmann::json& print);
@@ -756,9 +746,11 @@ public:
                                            float default_diameter, float default_k, float default_n);
     void parse_opcp_camera_reply(nlohmann::json& camera);
     void parse_opcp_upgrade_reply(nlohmann::json& upgrade);
-    // A print.gcode_line reply to the console's request: a refusal goes to the log.
+    // Moves the console entries out of a status report into the console. True when the report is a diff
+    // that held nothing else.
+    bool take_opcp_console(nlohmann::json& print, bool full_snapshot);
+    // A print.gcode_line reply to the console's request: a refusal goes to the console.
     void parse_opcp_console_reply(const nlohmann::json& print);
-    void log_console(ConsoleLine::Kind kind, const std::string& text);
 
     /* printing status */
     std::string print_status;      /* enum string: FINISH, SLICING, RUNNING, PAUSE, INIT, FAILED */
@@ -1466,6 +1458,7 @@ private:
     // The commands ("print.motors_off") the printer answered -19 "unsupported command" in this session.
     std::set<std::string> m_opcp_unsupported_commands;
     OpcpNoticeState m_opcp_notices;
+    DevConsole m_console;
     // Whether a native OPCP manifest has been accepted in this session; manifest-only gates stay
     // owned by it once present.
     bool m_opcp_manifest_received = false;

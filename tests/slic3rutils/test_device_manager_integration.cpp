@@ -27,6 +27,7 @@
 #include <libslic3r/Config.hpp>
 #include <libslic3r/Utils.hpp>
 #include <slic3r/GUI/DeviceCore/DevConfigUtil.h>
+#include <slic3r/GUI/DeviceCore/DevConsole.h>
 #include <slic3r/GUI/DeviceCore/DevManager.h>
 #include <slic3r/GUI/DeviceCore/DevPresetHost.h>
 #include <slic3r/GUI/DeviceManager.hpp>
@@ -90,6 +91,7 @@
 #include <chrono>
 #include <functional>
 #include <ctime>
+#include <deque>
 #include <memory>
 #include <limits>
 #include <cstdint>
@@ -5549,11 +5551,11 @@ TEST_CASE("The console logs what it sent and a refusal, and ignores removed repl
 {
     StatusRig      rig;
     MachineObject& object = *rig.object;
-    using Kind            = MachineObject::ConsoleLine::Kind;
+    using Origin          = DevConsoleEntry::Origin;
     const auto lines      = [&object] {
-        std::vector<std::pair<Kind, std::string>> out;
-        for (const MachineObject::ConsoleLine& line : object.console_log)
-            out.emplace_back(line.kind, line.text);
+        std::vector<std::pair<Origin, std::string>> out;
+        for (const DevConsoleEntry& entry : object.console().entries())
+            out.emplace_back(entry.origin, entry.text);
         return out;
     };
     const auto send = [&]() {
@@ -5566,31 +5568,511 @@ TEST_CASE("The console logs what it sent and a refusal, and ignores removed repl
     };
 
     const std::string first = send();
-    CHECK(lines() == std::vector<std::pair<Kind, std::string>>{{Kind::Sent, "M105"}, {Kind::Sent, "G28"}});
+    CHECK(lines() == std::vector<std::pair<Origin, std::string>>{{Origin::Sent, "M105\nG28"}});
     // OPCP no longer defines output, output_truncated or running in the reply; unknown fields are ignored.
     reply(first, R"("result":0,"output":["T:25.0 /0.0 B:25.1 /0.0","ok"],"output_truncated":true,"running":true)");
-    CHECK(lines() == std::vector<std::pair<Kind, std::string>>{{Kind::Sent, "M105"}, {Kind::Sent, "G28"}});
+    CHECK(lines() == std::vector<std::pair<Origin, std::string>>{{Origin::Sent, "M105\nG28"}});
     // The request is answered: a second reply to it, and a reply to another client's script, log nothing.
     reply(first, R"("result":0,"output":["again"])");
     reply("31", R"("result":0,"output":["theirs"])");
-    CHECK(object.console_lines_logged == 2);
+    CHECK(object.console().total() == 1);
 
     const std::string second = send();
     reply(second, R"("result":0,"reason":"accepted")");
-    CHECK(object.console_lines_logged == 4);
+    CHECK(object.console().total() == 2);
 
     // A refusal shows in the log with the printer's reason, not as a notification.
     object.last_command_refusal.clear();
     const std::string third = send();
     reply(third, R"("result":-6020,"reason":"firmware not connected")");
-    CHECK(object.console_log.back().kind == Kind::Error);
-    CHECK(object.console_log.back().text == GUI::into_u8(opcp_refusal_notice("print.gcode_line", "firmware not connected")));
+    CHECK(object.console().entries().back().origin == Origin::Notice);
+    CHECK(object.console().entries().back().level == DevConsoleEntry::Level::Error);
+    CHECK(object.console().entries().back().text == GUI::into_u8(opcp_refusal_notice("print.gcode_line", "firmware not connected")));
     CHECK(object.last_command_refusal.empty());
 
     // A script the printer could not be sent says so.
     rig.agent->reply = -1;
     CHECK(object.command_console_gcode("M114") != 0);
-    CHECK(object.console_log.back().kind == Kind::Error);
+    CHECK(object.console().entries().back().origin == Origin::Notice);
+}
+
+namespace {
+// The console's entries as "<time> <text>", with "> " before a command, and without the time for an entry
+// that only this app knows.
+std::vector<std::string> console_texts(const MachineObject& object)
+{
+    using Origin = DevConsoleEntry::Origin;
+    std::vector<std::string> out;
+    for (const DevConsoleEntry& entry : object.console().entries()) {
+        const bool listed = entry.origin != Origin::Sent && entry.origin != Origin::Notice;
+        out.push_back((listed ? std::to_string(entry.time) + " " : "") + (entry.is_command() ? "> " : "") + entry.text);
+    }
+    return out;
+}
+using Texts = std::vector<std::string>;
+} // namespace
+
+TEST_CASE("The console shows a full snapshot's entries and then each diff's, with their level and source", "[DeviceManager][OPCP][Console]")
+{
+    using Origin = DevConsoleEntry::Origin;
+    using Level  = DevConsoleEntry::Level;
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":1763020800120,"txt":"Printer is ready"}])");
+    rig.report(1, R"("console":[{"t":1763020809480,"txt":"Must home axis first","lvl":"error"},)"
+                  R"({"t":1763020809480,"txt":"filament sensor is off","lvl":"warning","src":"firmware"},)"
+                  R"({"t":1763020821050,"txt":"timelapse saved","lvl":"info","src":"service"},)"
+                  R"({"t":1763020821060,"txt":"a level of a later OPCP","lvl":"debug"},)"
+                  R"({"t":1763020821070,"txt":"M105","src":"client"},)"
+                  R"({"t":1763020821080,"txt":"a source of a later OPCP","src":"screen"}])");
+
+    const std::deque<DevConsoleEntry> expected = {
+        {Origin::Firmware, Level::Info, 1763020800120, "Printer is ready"},
+        {Origin::Firmware, Level::Error, 1763020809480, "Must home axis first"},
+        {Origin::Firmware, Level::Warning, 1763020809480, "filament sensor is off"},
+        {Origin::Service, Level::Info, 1763020821050, "timelapse saved"},
+        {Origin::Firmware, Level::Info, 1763020821060, "a level of a later OPCP"},
+        {Origin::Client, Level::Info, 1763020821070, "M105"},
+        {Origin::Firmware, Level::Info, 1763020821080, "a source of a later OPCP"},
+    };
+    CHECK((object.console().entries() == expected));
+}
+
+TEST_CASE("The console's entries stay out of the merged status, so a later diff does not print them again", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":1,"txt":"a"}])");
+    CHECK_FALSE(object.print_json.merged()["print"].contains("console"));
+    rig.report(1, R"("console":[{"t":2,"txt":"b"}])");
+    CHECK_FALSE(object.print_json.merged()["print"].contains("console"));
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    CHECK(console_texts(object) == Texts{"1 a", "2 b"});
+}
+
+TEST_CASE("A diff that carries state and an entry together has both read", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    rig.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}) + R"(,"gcode_state":"RUNNING")");
+    DevAmsTray* slot = object.GetFilaSystem()->GetAmsById("0")->GetTray("1");
+    REQUIRE(slot != nullptr);
+    slot->set_hold_count();
+
+    rig.report(1, R"("gcode_state":"PAUSE","console":[{"t":3,"txt":"Print paused: error 07004021","lvl":"error"}])");
+    CHECK(object.print_status == "PAUSE");
+    CHECK(console_texts(object) == Texts{"3 Print paused: error 07004021"});
+    CHECK_FALSE(object.print_json.merged()["print"].contains("console"));
+    // It is a report of state, so it counts toward the hold on what the user just set.
+    CHECK(slot->hold_count == HOLD_COUNT_MAX - 1);
+
+    // The next change of state does not print the entry again.
+    rig.report(1, R"("gcode_state":"RUNNING")");
+    CHECK(object.print_status == "RUNNING");
+    CHECK(object.console().total() == 1);
+}
+
+TEST_CASE("An entry of several lines keeps its line breaks, with one time, level and source", "[DeviceManager][OPCP][Console]")
+{
+    using Origin = DevConsoleEntry::Origin;
+    using Level  = DevConsoleEntry::Level;
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    const std::string answer = R"({"t":1763020830300,"txt":"x: homed\ny: homed\nz: not homed"})";
+    const std::string fault  = R"({"t":1763020830400,"txt":"MCU 'mcu' shutdown: Timer too close\n\nOnce the issue is corrected, restart","lvl":"error","src":"service"})";
+    const std::deque<DevConsoleEntry> expected = {
+        {Origin::Firmware, Level::Info, 1763020830300, "x: homed\ny: homed\nz: not homed"},
+        {Origin::Service, Level::Error, 1763020830400, "MCU 'mcu' shutdown: Timer too close\n\nOnce the issue is corrected, restart"},
+    };
+
+    rig.report(0, R"("gcode_state":"IDLE")");
+    rig.report(1, R"("console":[)" + answer + "]");
+    rig.report(1, R"("console":[)" + fault + "]");
+    CHECK((object.console().entries() == expected));
+    CHECK(object.console().entries().front().line_count() == 3);
+    CHECK(object.console().entries().back().line_count() == 3);
+
+    // A full snapshot that repeats them finds them in the log.
+    rig.report(0, R"("gcode_state":"IDLE","console":[)" + answer + "," + fault + "]");
+    CHECK((object.console().entries() == expected));
+    CHECK(object.console().total() == 2);
+}
+
+TEST_CASE("A full snapshot adds what is newer than the console's entries and leaves those as they are", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":10,"txt":"a"},{"t":20,"txt":"b"}])");
+    REQUIRE(object.command_console_gcode("M114") == 0);
+    rig.report(1, R"("console":[{"t":30,"txt":"c"},{"t":30,"txt":"d"}])");
+    const std::size_t total  = object.console().total();
+    const Texts       before = {"10 a", "20 b", "> M114", "30 c", "30 d"};
+    REQUIRE(console_texts(object) == before);
+    const auto with = [&before](const Texts& added) {
+        Texts out = before;
+        out.insert(out.end(), added.begin(), added.end());
+        return out;
+    };
+
+    SECTION("nothing when it repeats them")
+    {
+        rig.report(0, R"("console":[{"t":20,"txt":"b"},{"t":30,"txt":"c"},{"t":30,"txt":"d"}])");
+        CHECK(console_texts(object) == before);
+        CHECK(object.console().total() == total);
+    }
+    SECTION("the entries missed while the connection was down")
+    {
+        rig.report(0, R"("console":[{"t":30,"txt":"d"},{"t":40,"txt":"e"},{"t":50,"txt":"f"}])");
+        CHECK(console_texts(object) == with({"40 e", "50 f"}));
+        CHECK(object.console().total() == total + 2);
+        rig.report(1, R"("console":[{"t":60,"txt":"g"}])");
+        CHECK(console_texts(object) == with({"40 e", "50 f", "60 g"}));
+    }
+    SECTION("also when it leaves out the console's last entry, as one too long for it")
+    {
+        rig.report(0, R"("console":[{"t":20,"txt":"b"},{"t":30,"txt":"c"}])");
+        CHECK(console_texts(object) == before);
+        rig.report(0, R"("console":[{"t":30,"txt":"c"},{"t":40,"txt":"e"}])");
+        CHECK(console_texts(object) == with({"40 e"}));
+    }
+    SECTION("no entry from before one that the console has")
+    {
+        rig.report(0, R"("console":[{"t":8,"txt":"older"},{"t":10,"txt":"a"},{"t":30,"txt":"c"},{"t":30,"txt":"lost"},{"t":30,"txt":"d"}])");
+        CHECK(console_texts(object) == before);
+        CHECK(object.console().total() == total);
+    }
+    SECTION("an entry that differs only in its level or source")
+    {
+        rig.report(0, R"("console":[{"t":30,"txt":"d"},{"t":30,"txt":"d","lvl":"error"},{"t":30,"txt":"d","src":"service"}])");
+        CHECK(console_texts(object) == with({"30 d", "30 d"}));
+    }
+    SECTION("all of it after the printer's service restarted with an empty console")
+    {
+        rig.report(0, R"("gcode_state":"IDLE")");
+        CHECK(console_texts(object) == before);
+        // It shares no entry with the log, and its clock may be behind the one before the restart.
+        rig.report(0, R"("console":[{"t":15,"txt":"started"},{"t":60,"txt":"ready"}])");
+        CHECK(console_texts(object) == with({"15 started", "60 ready"}));
+        rig.report(0, R"("console":[{"t":15,"txt":"started"},{"t":60,"txt":"ready"},{"t":61,"txt":"next"}])");
+        CHECK(console_texts(object) == with({"15 started", "60 ready", "61 next"}));
+    }
+    SECTION("nothing when it has no console, and the next diff adds to them")
+    {
+        rig.report(0, R"("gcode_state":"RUNNING")");
+        CHECK(object.print_status == "RUNNING");
+        CHECK(console_texts(object) == before);
+        rig.report(1, R"("console":[{"t":40,"txt":"e"}])");
+        CHECK(console_texts(object) == with({"40 e"}));
+    }
+}
+
+TEST_CASE("A command that another client sent shows as a command, in the printer's order", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":10,"txt":"M140 S60","src":"client"}])");
+    REQUIRE(object.command_console_gcode("M114") == 0);
+    rig.report(1, R"("console":[{"t":20,"txt":"HOMED_AXES","src":"client"},{"t":21,"txt":"x: homed\ny: homed"}])");
+    CHECK(console_texts(object) == Texts{"10 > M140 S60", "> M114", "20 > HOMED_AXES", "21 x: homed\ny: homed"});
+
+    // A full snapshot finds it in the log as it does any other entry.
+    rig.report(0, R"("console":[{"t":10,"txt":"M140 S60","src":"client"},{"t":20,"txt":"HOMED_AXES","src":"client"}])");
+    CHECK(console_texts(object) == Texts{"10 > M140 S60", "> M114", "20 > HOMED_AXES", "21 x: homed\ny: homed"});
+    CHECK(object.console().total() == 4);
+}
+
+TEST_CASE("A command sent from the console shows once, where it was sent, when the printer lists it", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":10,"txt":"a"}])");
+    const auto send = [&object](const char* script) { REQUIRE(object.command_console_gcode(script) == 0); };
+
+    SECTION("with its answer behind it")
+    {
+        send("M114");
+        REQUIRE(console_texts(object) == Texts{"10 a", "> M114"});
+        rig.report(1, R"("console":[{"t":20,"txt":"M114","src":"client"},{"t":21,"txt":"X:0.000"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > M114", "21 X:0.000"});
+        CHECK(object.console().total() == 3);
+
+        // It is the printer's entry from then on: a full snapshot repeats it, and the same command again is another one.
+        rig.report(0, R"("console":[{"t":10,"txt":"a"},{"t":20,"txt":"M114","src":"client"}])");
+        CHECK(object.console().total() == 3);
+        rig.report(1, R"("console":[{"t":30,"txt":"M114","src":"client"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > M114", "21 X:0.000", "30 > M114"});
+    }
+    SECTION("a script of several lines as the one entry it is")
+    {
+        send("G28\r\n\r\nM114\n");
+        REQUIRE(console_texts(object) == Texts{"10 a", "> G28\nM114"});
+        rig.report(1, R"("console":[{"t":20,"txt":"G28\nM114","src":"client"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > G28\nM114"});
+    }
+    SECTION("before what the printer printed in the meantime")
+    {
+        send("M114");
+        rig.report(1, R"("console":[{"t":19,"txt":"b"},{"t":20,"txt":"M114","src":"client"},{"t":21,"txt":"X:0.000"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > M114", "19 b", "21 X:0.000"});
+    }
+    SECTION("each of two equal ones for itself")
+    {
+        send("M114");
+        send("M114");
+        rig.report(1, R"("console":[{"t":20,"txt":"M114","src":"client"},{"t":21,"txt":"X:0.000"}])");
+        CHECK(object.console().total() == 4);
+        rig.report(1, R"("console":[{"t":22,"txt":"M114","src":"client"},{"t":23,"txt":"X:0.000"}])");
+        CHECK(object.console().total() == 5);
+        rig.report(1, R"("console":[{"t":24,"txt":"M114","src":"client"}])");
+        CHECK(object.console().total() == 6);
+    }
+    SECTION("also after an equal one that the printer never listed")
+    {
+        send("M114");
+        rig.report(1, R"("console":[{"t":20,"txt":"b"}])");
+        send("M114");
+        rig.report(1, R"("console":[{"t":30,"txt":"M114","src":"client"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "> M114", "20 b", "30 > M114"});
+    }
+}
+
+TEST_CASE("A command that comes back only in a full snapshot shows once", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":10,"txt":"a"}])");
+    REQUIRE(object.command_console_gcode("M114") == 0);
+
+    SECTION("with its answer behind it")
+    {
+        rig.report(0, R"("console":[{"t":10,"txt":"a"},{"t":20,"txt":"M114","src":"client"},{"t":21,"txt":"X:0.000"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > M114", "21 X:0.000"});
+        CHECK(object.console().total() == 3);
+    }
+    SECTION("not for an equal one from before it was sent")
+    {
+        rig.report(0, R"("console":[{"t":5,"txt":"M114","src":"client"},{"t":10,"txt":"a"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "> M114"});
+        rig.report(1, R"("console":[{"t":20,"txt":"M114","src":"client"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > M114"});
+    }
+    SECTION("both of two equal ones")
+    {
+        REQUIRE(object.command_console_gcode("M114") == 0);
+        rig.report(0, R"("console":[{"t":10,"txt":"a"},{"t":20,"txt":"M114","src":"client"},{"t":20,"txt":"M114","src":"client"}])");
+        CHECK(console_texts(object) == Texts{"10 a", "20 > M114", "20 > M114"});
+        CHECK(object.console().total() == 3);
+    }
+}
+
+TEST_CASE("A command that the printer does not list stays where it was sent", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE")");
+    REQUIRE(object.command_console_gcode("M114") == 0);
+
+    SECTION("when the printer reports no commands")
+    {
+        rig.report(1, R"("console":[{"t":20,"txt":"X:0.000"}])");
+        rig.report(0, R"("console":[{"t":20,"txt":"X:0.000"}])");
+        CHECK(console_texts(object) == Texts{"> M114", "20 X:0.000"});
+    }
+    SECTION("when it lists others, or prints the same text")
+    {
+        rig.report(1, R"("console":[{"t":20,"txt":"M115","src":"client"},{"t":21,"txt":"M114"},{"t":22,"txt":"M114","src":"service"}])");
+        CHECK(console_texts(object) == Texts{"> M114", "20 > M115", "21 M114", "22 M114"});
+    }
+    SECTION("after the printer refused it, beside its reason")
+    {
+        const std::string id = rig.agent->published_message["print"]["sequence_id"].get<std::string>();
+        REQUIRE(object.parse_json("lan", R"({"print":{"command":"gcode_line","sequence_id":")" + id +
+                                             R"(","result":-6020,"reason":"firmware not connected"}})") == 0);
+        const std::string notice = GUI::into_u8(opcp_refusal_notice("print.gcode_line", "firmware not connected"));
+        REQUIRE(console_texts(object) == Texts{"> M114", notice});
+        rig.report(1, R"("console":[{"t":20,"txt":"M114","src":"client"}])");
+        CHECK(console_texts(object) == Texts{"> M114", notice, "20 > M114"});
+    }
+    SECTION("when it never went out")
+    {
+        rig.agent->reply = -1;
+        REQUIRE(object.command_console_gcode("M115") != 0);
+        const Texts before = console_texts(object);
+        REQUIRE(before.size() == 3);
+        rig.report(1, R"("console":[{"t":20,"txt":"M115","src":"client"}])");
+        CHECK(console_texts(object) == Texts{before[0], before[1], before[2], "20 > M115"});
+    }
+}
+
+TEST_CASE("Console entries before a session's first full snapshot wait for it and ask for none", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    object.set_online_state(false);
+    rig.agent->sent.clear();
+
+    rig.report(1, R"("console":[{"t":3,"txt":"c"}])");
+    CHECK(console_texts(object).empty());
+    CHECK(rig.agent->sent.empty());
+    // It is a sign of life, and no state: the printer is online and its state still to come.
+    CHECK(object.is_online());
+    CHECK(object.m_push_count == 0);
+
+    // A diff of state still has no base, and an entry beside it waits too.
+    CHECK(object.parse_json("lan", R"({"print":{"command":"push_status","msg":1,"gcode_state":"IDLE","console":[{"t":4,"txt":"d"}]}})") == -1);
+    REQUIRE(rig.agent->sent.size() == 1);
+    CHECK(rig.agent->published_message["pushing"]["command"] == "pushall");
+    CHECK(console_texts(object).empty());
+
+    // The snapshot has them, after those from before the session.
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":2,"txt":"b"},{"t":3,"txt":"c"},{"t":4,"txt":"d"}])");
+    CHECK(console_texts(object) == Texts{"2 b", "3 c", "4 d"});
+
+    // The same in the next session: an early diff does not hide what was missed before it.
+    object.start_status_session();
+    rig.report(1, R"("console":[{"t":7,"txt":"g"}])");
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":4,"txt":"d"},{"t":5,"txt":"e"},{"t":6,"txt":"f"},{"t":7,"txt":"g"}])");
+    CHECK(console_texts(object) == Texts{"2 b", "3 c", "4 d", "5 e", "6 f", "7 g"});
+}
+
+TEST_CASE("A diff that holds only console entries uses up no hold on what the user just set", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.topology(opcp_topology({{0, 4, {"T0"}}}));
+    rig.report(0, device_fields(opcp_tools(1)) + "," + slot_group({{0, 4}}) +
+                      R"(,"ipcam":{"timelapse":"disable","resolution":"720p"},"upgrade_state":{"status":"IDLE"})");
+    DevAmsTray* slot = object.GetFilaSystem()->GetAmsById("0")->GetTray("1");
+    REQUIRE(slot != nullptr);
+    slot->set_hold_count();
+    object.camera_timelapse_hold_count  = HOLD_COUNT_CAMERA;
+    object.camera_resolution_hold_count = HOLD_COUNT_CAMERA;
+    object.upgrade_display_hold_count   = HOLD_COUNT_MAX;
+    const int reports                   = object.m_push_count;
+
+    for (int i = 0; i < 10; ++i)
+        rig.report(1, R"("console":[{"t":)" + std::to_string(i) + R"(,"txt":"B:39.7 /80.0 T0:36.1 /270.0"}])");
+    CHECK(slot->hold_count == HOLD_COUNT_MAX);
+    CHECK(object.camera_timelapse_hold_count == HOLD_COUNT_CAMERA);
+    CHECK(object.camera_resolution_hold_count == HOLD_COUNT_CAMERA);
+    CHECK(object.upgrade_display_hold_count == HOLD_COUNT_MAX);
+    CHECK(object.m_push_count == reports);
+    CHECK(object.console().total() == 10);
+
+    // A report of state counts as before.
+    rig.report(1, R"("nozzle_temper":25.6)");
+    CHECK(slot->hold_count == HOLD_COUNT_MAX - 1);
+}
+
+TEST_CASE("The console takes no entries from a report that is neither a full snapshot nor a diff", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("gcode_state":"IDLE","console":[{"t":1,"txt":"first"}])");
+
+    // 4294967296 and 4294967297 become 0 and 1 when they are cut to 32 bits.
+    const std::string msg = GENERATE("2", "-1", "4294967296", "4294967297", R"("0")", "null", "1.0");
+    CAPTURE(msg);
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":)" + msg +
+                                         R"(,"console":[{"t":2,"txt":"second"}]}})") == 0);
+    CHECK(console_texts(object) == Texts{"1 first"});
+}
+
+TEST_CASE("The console leaves out what is no entry and keeps each entry whole", "[DeviceManager][OPCP][Console]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    rig.report(0, R"("console":["text",{"t":1},{"txt":"no time"},{"t":"2","txt":"time as text"},{"t":-1,"txt":"before 1970"},)"
+                  R"({"t":3,"txt":7},{"t":4,"txt":"kept","lvl":2,"src":[]},{"t":5,"txt":"a\tb\r\u001b\u007f\u0000c"},{"t":6,"txt":"<b>bold</b> & 100%"}])");
+    CHECK(console_texts(object) == Texts{"4 kept", "5 a\tb    c", "6 <b>bold</b> & 100%"});
+
+    for (const char* console : {"null", "{}", "\"text\"", "[]"}) {
+        CAPTURE(console);
+        rig.report(1, std::string(R"("console":)") + console);
+        rig.report(0, std::string(R"("console":)") + console);
+        CHECK(object.console().total() == 3);
+    }
+}
+
+TEST_CASE("The console keeps a bounded number of lines and counts those it dropped", "[DeviceManager][OPCP][Console]")
+{
+    DevConsole console;
+    json       lines = json::array();
+    for (std::size_t i = 0; i < DevConsole::MAX_LINES + 5; ++i)
+        lines.push_back({{"t", i}, {"txt", "line " + std::to_string(i)}});
+    console.read_report(lines, false);
+    CHECK(console.entries().size() == DevConsole::MAX_LINES);
+    CHECK(console.entries().front().text == "line 5");
+    CHECK(console.total() == DevConsole::MAX_LINES + 5);
+
+    console.add_sent(1, "M105");
+    CHECK(console.entries().size() == DevConsole::MAX_LINES);
+    CHECK(console.entries().front().text == "line 6");
+}
+
+TEST_CASE("The console keeps the latest entries that make up its number of lines, each of them whole", "[DeviceManager][OPCP][Console]")
+{
+    const auto entry = [](std::size_t time, std::size_t lines) {
+        std::string text = "line";
+        for (std::size_t i = 1; i < lines; ++i)
+            text += "\nline";
+        return json{{"t", time}, {"txt", text}};
+    };
+    const std::size_t fitting = (DevConsole::MAX_LINES + 2) / 3;
+    DevConsole        console;
+    for (std::size_t i = 0; i < fitting + 10; ++i)
+        console.read_report(json::array({entry(i, 3)}), false);
+    CHECK(console.entries().size() == fitting);
+    CHECK(console.entries().front().time == 10);
+    CHECK(console.entries().front().line_count() == 3);
+    CHECK(console.total() == fitting + 10);
+
+    // An entry longer than that stays until as many lines follow it.
+    console.read_report(json::array({entry(9999, DevConsole::MAX_LINES + 5)}), false);
+    REQUIRE(console.entries().size() == 1);
+    console.add_sent(1, "M105");
+    REQUIRE(console.entries().size() == 2);
+    CHECK(console.entries().front().line_count() == DevConsole::MAX_LINES + 5);
+}
+
+TEST_CASE("A full snapshot does not bring back what the console dropped for its length", "[DeviceManager][OPCP][Console]")
+{
+    DevConsole console;
+    json       printed = json::array();
+    for (std::size_t i = 0; i < 2 * DevConsole::MAX_LINES; ++i)
+        printed.push_back({{"t", i}, {"txt", "line"}});
+    console.read_report(printed, false);
+    REQUIRE(console.entries().size() == DevConsole::MAX_LINES);
+    console.read_report(printed, true);
+    CHECK(console.entries().size() == DevConsole::MAX_LINES);
+    CHECK(console.entries().front().time == std::int64_t(DevConsole::MAX_LINES));
+    CHECK(console.total() == 2 * DevConsole::MAX_LINES);
+}
+
+TEST_CASE("The console knows a temperature report by the start of each of its lines", "[DeviceManager][OPCP][Console]")
+{
+    using Origin = DevConsoleEntry::Origin;
+    using Level  = DevConsoleEntry::Level;
+    const auto report = [](const std::string& text, Origin origin = Origin::Firmware, Level level = Level::Info) {
+        return DevConsoleEntry{origin, level, 0, text}.is_temperature_report();
+    };
+    for (const char* text : {"B:24.5 /0.0 T0:25.4 /0.0", "T:25.0 /0.0 B:25.1 /0.0", "T12:210.1 /210.0", "C:41.0 /45.0", "T0:-3.1 /0.0",
+                             "T0:25.4 /0.0\nT1:25.1 /0.0\nB:24.5 /0.0"}) {
+        CAPTURE(text);
+        CHECK(report(text));
+    }
+    for (const char* text : {"", "B", "B:", "T0", "X:0.000 Y:0.000 Z:0.000 E:0.000", "BL-Touch: 3", "Code:QDE_004_013", "T0: ready", "TMC:1",
+                             "B:24.5 /0.0\nheater_bed: ready", "Heaters\nB:24.5 /0.0", "B:24.5 /0.0\n"}) {
+        CAPTURE(text);
+        CHECK_FALSE(report(text));
+    }
+    // An error is never taken for a report, and neither is a command.
+    CHECK_FALSE(report("B:24.5 /0.0", Origin::Firmware, Level::Error));
+    CHECK_FALSE(report("T0:1", Origin::Sent));
+    CHECK_FALSE(report("T0:1", Origin::Client));
 }
 
 TEST_CASE("OPCP extension names, actions and system.ext_cmd follow the protocol", "[DeviceManager][OPCP]")

@@ -1922,18 +1922,13 @@ int MachineObject::command_console_gcode(const std::string& typed)
     if (script.empty())
         return -1;
     const int sequence_id = MachineObject::m_sequence_id++;
-    // The script echoes as the console shows a command: each line after a prompt.
-    std::size_t start = 0;
-    while (start < script.size()) {
-        const std::size_t end = script.find('\n', start);
-        log_console(ConsoleLine::Kind::Sent, script.substr(start, end - start));
-        start = end + 1;
-    }
+    // The printer lists a script as one entry, without the line break at its end (OPCP 04, Console output).
+    m_console.add_sent(sequence_id, script.substr(0, script.size() - 1));
     const int result = publish_json(OPCP::print::gcode_line(sequence_id, script));
     if (result == 0)
         m_console_requests.insert(sequence_id);
     else
-        log_console(ConsoleLine::Kind::Error, _u8L("The command could not be sent to the printer."));
+        m_console.add_failure(sequence_id, _u8L("The command could not be sent to the printer."));
     return result;
 }
 
@@ -2099,15 +2094,6 @@ bool MachineObject::timelapse_storage_lacks_room() const
     return timelapse_storage_check_done && timelapse_storage_check_result == 0 && !timelapse_storage_is_enough &&
            timelapse_storage_file_count > 0;
 }
-
-void MachineObject::log_console(ConsoleLine::Kind kind, const std::string& text)
-{
-    console_log.push_back({kind, text});
-    ++console_lines_logged;
-    while (console_log.size() > kConsoleLogLines)
-        console_log.pop_front();
-}
-
 
 int MachineObject::command_hms_idle_ignore(const std::string &error_str, int type)
 {
@@ -4377,6 +4363,25 @@ void MachineObject::update_utc_timing(const json& incoming_frame)
     message_delay.emplace_back(message_type, t_utc, delay);
 }
 
+// A status report's console entries, which are a history and no state (OPCP 04, Console output): they come
+// from the report itself and stay out of the merged status, where every later diff would seem to print
+// them again.
+bool MachineObject::take_opcp_console(json& print, bool full_snapshot)
+{
+    const auto console_it = print.find("console");
+    if (console_it == print.end())
+        return false;
+    // Entries from before a session's first full snapshot wait for it: it has them too, after those the console
+    // missed while the connection was down.
+    if (full_snapshot || print_json.has_status_base())
+        m_console.read_report(*console_it, full_snapshot);
+    print.erase(console_it);
+    const json& rest = print;
+    return !full_snapshot && std::all_of(rest.items().begin(), rest.items().end(), [](const auto& field) {
+        return field.key() == "command" || field.key() == "msg" || field.key() == "sequence_id";
+    });
+}
+
 int MachineObject::parse_json(const std::string& tunnel, std::string payload, bool key_field_only)
 {
     // Decode and repair the payload once before classifying it, so request-scoped replies whose
@@ -4524,7 +4529,11 @@ int MachineObject::parse_json(const std::string& tunnel, std::string payload, bo
             // (diff); anything else is accepted without domain processing. A diff replaces the slot
             // group whole (OPCP 06, The slot group).
             const int msg = msg_value();
-            if (msg == 1) {
+            // A diff of console entries alone changes no state and needs no full snapshot. Reading the state
+            // again for it would also use up the reports for which a setting the user just made is held.
+            if ((msg == 0 || msg == 1) && take_opcp_console(raw["print"], msg == 0)) {
+                process_domains = false;
+            } else if (msg == 1) {
                 static const std::vector<std::string> slot_group = {"ams", "vir_slot"};
                 if (print_json.diff2all(raw, accepted, slot_group) != 0) {
                     // The first diff without a base asks for a full snapshot. The request's own rate
@@ -5919,10 +5928,11 @@ void MachineObject::parse_opcp_camera_state(json& jj)
 // (OPCP 03, Outcome after the reply).
 void MachineObject::parse_opcp_console_reply(const json& print)
 {
-    if (m_console_requests.erase(opcp_reply_sequence_id(print)) == 0)
+    const int sequence_id = opcp_reply_sequence_id(print);
+    if (m_console_requests.erase(sequence_id) == 0)
         return;
     if (OPCP::reply_failure(print) < 0)
-        log_console(ConsoleLine::Kind::Error, GUI::into_u8(opcp_refusal_notice("print.gcode_line", opcp_string(print, "reason"))));
+        m_console.add_failure(sequence_id, GUI::into_u8(opcp_refusal_notice("print.gcode_line", opcp_string(print, "reason"))));
 }
 
 void MachineObject::parse_opcp_print_reply(json& jj, const std::string& command, bool key_field_only,

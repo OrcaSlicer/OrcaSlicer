@@ -363,8 +363,8 @@ An OPCP Printer meets these of them:
 
 ### The device page's own controls
 
-The device page offers an OPCP Printer three controls that no other printer has, each until the Printer
-answers its command "unsupported command" ([Replies and refusals](#replies-and-refusals)):
+The device page offers an OPCP Printer three controls that no other printer has. The first two go once the
+Printer answers their command "unsupported command" ([Replies and refusals](#replies-and-refusals)):
 
 - **Emergency stop** sends `print.emergency_stop` at once, without a question, since a person reaching for
   it has no time for one. It is enabled whenever the Printer is connected, a running job included
@@ -372,13 +372,30 @@ answers its command "unsupported command" ([Replies and refusals](#replies-and-r
 - **Motors off**, below the jog wheel, sends `print.motors_off`. It is disabled while a job is preparing,
   printing or paused, which a Printer refuses because a paused job could not resume at its place
   ([`print.motors_off`](../OPCP/opcp/05-commands.md#printmotors_off)).
-- **Console** opens the *G-code Console*. What the user types or pastes goes as one `print.gcode_line`,
-  each non-blank line ended with `\n`, so a pasted script runs whole. The window shows each line sent after
-  a `>`, and the Printer's reason when it refuses the command; a successful reply is a plain ack and
-  reports no output or end of the script, so nothing more appears for an accepted script. The console
-  raises no separate refusal notice. It keeps the last 2000 lines, takes input only while the Printer is
-  connected, and closes when another printer is selected
-  ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)).
+- **Console** opens the *G-code Console*, which shows what the Printer prints and the commands its clients send
+  ([Console output](../OPCP/opcp/04-status-reporting.md#console-output)), with the refusals of those sent from it.
+  Every OPCP Printer has it, since nothing in OPCP tells whether a Printer reports its console.
+
+The console window belongs to one printer and closes when another is selected:
+
+- What the user types or pastes goes as one `print.gcode_line`, each non-blank line ended with `\n`, so a
+  pasted script runs whole ([`print.gcode_line`](../OPCP/opcp/05-commands.md#printgcode_line)). A refusal shows
+  in the log with the Printer's reason and raises no notice. The input takes text only while the Printer is
+  connected and takes the command.
+- The log shows entries: what was printed or sent in one go, one line or several, so a pasted script is one entry
+  too. Each has one local time and one mark. All commands look the same, whichever client sent them, and the other
+  entries have their colour from their `lvl`. An entry's further lines stand under the first, brought there by
+  spaces, so that they also line up in copied text and on macOS, which ignores the indents of a text control. A row
+  with the date stands above each day's entries, so an old error is not taken for a new one. The text is shown as it
+  is, never as markup.
+- *Hide temperatures*, on at first, leaves out the temperature reports a Printer prints every second while it
+  heats, and with them its answer to `M105`. The console knows them by the start of their text (`B:`, `C:`, `T:`
+  or `T0:` and a number), and every line of an entry has to be one, since an answer can begin with a temperature.
+  An entry at `error` or `warning` always shows, and so does a command. *Show source*, off at first, adds a column
+  that tells what comes from the firmware, from the Printer's own service and from a client.
+- The window reads the console four times a second and draws what came in together, so its cost does not grow
+  with the number of reports. While the user has scrolled up or selected text, new entries wait, so that the text
+  they read or copy stays in place.
 
 ### Replies and refusals
 
@@ -404,11 +421,11 @@ reply to the app's own commands, those whose `sequence_id` is in the app's band
 - `-19` with the `reason` "unsupported command", which a Printer gives a command it does not implement
   ([Malformed requests](../OPCP/opcp/03-message-envelope.md#malformed-requests)), records the command for
   the session. The controls that only an OPCP Printer is offered then hide instead of telling the refusal:
-  *Emergency stop*, *Motors off* and *Console*, and the *Storage* tab's folder and move actions and its
-  *History* view. A command that a manifest flag offers is not hidden this way: the flag decides, and a
-  refusal of it is told like any other. Any other `-19` is an ordinary refusal, since a Printer that
-  implements a command may still refuse it for another reason, as it refuses skip objects while no job
-  runs. Each LAN session that comes up offers the recorded commands again.
+  *Emergency stop* and *Motors off*, and the *Storage* tab's folder and move actions and its
+  *History* view. The *Console* stays, to show what the Printer prints, and takes no more input. A command
+  that a manifest flag offers is not hidden this way: the flag decides, and a refusal of it is told like any
+  other. Any other `-19` is an ordinary refusal, since a Printer that implements a command may still refuse
+  it for another reason, as it refuses skip objects while no job runs. Each LAN session that comes up offers the recorded commands again.
 
 ## Reading status
 
@@ -458,6 +475,32 @@ The slot group, `ams` and `vir_slot`, is the one exception for an OPCP Printer: 
 that carries either key first drops both from the merged document, so the group is replaced
 whole and a key the new group leaves out, such as `ams.cfs` after a feeder is removed, is gone
 ([The slot group](../OPCP/opcp/06-filament.md#the-slot-group)). Bambu printers keep the key-by-key merge.
+
+`console` is no part of the merged document: its entries are a history, and from the merged document every later
+diff would seem to print them again. The device layer moves them out of each report into the printer's
+[`DevConsole`](../../src/slic3r/GUI/DeviceCore/DevConsole.h) before it merges the rest
+([Console output](../OPCP/opcp/04-status-reporting.md#console-output)):
+
+- Entries are only ever added at the end, so the window only ever has to add what is new. A diff has new entries
+  only. A full snapshot, which comes whenever any client connects, repeats the latest ones in their order, so those
+  after the newest one the console has are added, such as those of the time the connection was down. All are when it
+  has none of them, as after a restart of the Printer. An entry has no id, so it is known by its time, text, level
+  and source.
+- Entries that arrive before a session's first full snapshot are passed over. The snapshot has them too, after
+  those that the console missed while the connection was down, which they would otherwise hide.
+- The console keeps the latest entries that make up 2000 lines, also while its window is closed. The bound is in
+  lines because they are what the window has to draw.
+- A command sent from the window shows at once. When the Printer lists a command with the same text, that entry takes
+  its place, so the command shows once. The window does not draw it again for that: it shows this computer's time
+  until the log is next written anew, and the Printer's from then on.
+- Of several equal commands the latest is taken. Otherwise one that the Printer never listed, because it was lost on
+  its way, would get the time of the next, and so would every one after it. A command that was refused, or that could
+  not be sent, is not listed, so an equal one listed later is another command.
+- A Printer need not list commands. One that it does not list stays as it was sent, with this computer's time.
+- A diff that carries `console` beside changed state is read as any other once the entries are taken out.
+- A diff that holds nothing but `console` ends there: it needs no base, asks for no full snapshot and is not read
+  as state. A setting the user just changed is held for a number of parsed reports, which ten such diffs a second
+  would use up at once. It still shows that the Printer is online.
 
 Fields are read with typed reads: a field of the wrong JSON type ends the parse of its block, and an
 error in the box list also skips the external slots parsed after it. `t_utc` is envelope metadata,
@@ -1351,9 +1394,19 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 - The *Storage* tab shows the newest 5000 entries of a folder. It uses batch `files.metadata` and
   `files.delete` requests only on a LAN session; over the Cloud it sends one request per file, since a full
   batch can be larger than the 32 KiB the Cloud accepts for a command.
-- A console script shows no output and no end on the wire: the reply to an accepted script is a plain
-  ack, so the console shows only the lines sent and an immediate refusal. Afterwards status shows what
-  the script changed, and a fault in `print_error` and `hms`.
+- The console cannot tell which command an answer belongs to, or when a script ends: OPCP's reply to a script is a
+  plain ack, and an answer does not name its command.
+- In the console, a command stands where it was sent, also when the Printer ran it after something it printed or
+  another client sent in the meantime. It has this computer's time at first, so where the two clocks differ its
+  answer can show an earlier time, or stand under another date.
+- A command that the Printer lists with another text shows twice in the console, as it was sent and as it is listed:
+  a Printer cuts a path on its host to the file name. A command that was lost on its way without a refusal stands
+  for the next equal one that another client sends, which then does not show.
+- Console entries lost in a diff while later ones arrive are not added afterwards. An answer of more than 2000 lines
+  can push out all the others, and if it is too long for a full snapshot, the next one shows those others again.
+- On macOS the console's log goes to its end with each new entry even when the user has scrolled up, since
+  wxWidgets does not report the scroll position there. Selected text holds it, as elsewhere. A long line's
+  continuation starts at the left edge there instead of under its text.
 
 ## Main implementation locations
 
@@ -1372,6 +1425,7 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
   [`MachineObject`](../../src/slic3r/GUI/DeviceManager.cpp) — liveness timers, status merge, readiness,
   flags
 - [`json_diff`](../../src/slic3r/Utils/json_diff.cpp) — the merged status document
+- [`DevConsole`](../../src/slic3r/GUI/DeviceCore/DevConsole.cpp) — the console's entries
 - [`StatusPanel`](../../src/slic3r/GUI/StatusPanel.cpp) and
   [`GcodeConsoleDialog`](../../src/slic3r/GUI/GcodeConsoleDialog.cpp) — the device page's OPCP controls
 - [`MediaFilePanel`](../../src/slic3r/GUI/MediaFilePanel.cpp) and

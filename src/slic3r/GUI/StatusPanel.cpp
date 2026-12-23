@@ -2029,7 +2029,7 @@ wxBoxSizer *StatusBasePanel::create_machine_control_page(wxWindow *parent)
     // TRN A button that opens a window for sending G-code commands to the printer.
     m_console_btn = new Button(m_panel_control_title, _L("Console"));
     m_console_btn->SetStyle(ButtonStyle::Confirm, ButtonType::Window);
-    m_console_btn->SetToolTip(_L("Send G-code commands to the printer and see the lines sent and any refusal."));
+    m_console_btn->SetToolTip(_L("Send G-code commands to the printer and see what it prints."));
     m_console_btn->Hide();
 
     bSizer_control_title->Add(m_staticText_control, 1, wxALIGN_CENTER_VERTICAL | wxLEFT, PAGE_TITLE_LEFT_MARGIN);
@@ -6341,7 +6341,9 @@ void StatusPanel::on_show_console(wxCommandEvent& /*event*/)
 void StatusPanel::update_opcp_controls(MachineObject* obj)
 {
     const bool stop    = obj->offers_command("print.emergency_stop");
-    const bool console = obj->offers_command("print.gcode_line");
+    // Nothing tells whether a printer reports its console, so every OPCP printer has one, even a printer that
+    // takes no G-code.
+    const bool console = obj->is_opcp();
     // Show() tells whether it changed anything, and both must run.
     const bool stop_changed    = m_emergency_stop_btn->Show(stop);
     const bool console_changed = m_console_btn->Show(console);
