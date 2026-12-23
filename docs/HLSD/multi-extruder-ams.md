@@ -142,16 +142,20 @@ toolhead's external-spool row visible.
 
 When a payload does report virtual trays, `vir_slot` replaces the holders as a whole: entries are placed
 by their id, holders it leaves out are dropped, and missing indices are filled with placeholders, so
-sparse or out-of-order reports do not shift a spool onto another toolhead. An empty placeholder
-represents the slot's existence, not a claim that the printer reported a loaded spool.
+sparse or out-of-order reports do not shift a spool onto another toolhead. The agents of Klipper printers
+send one entry for each toolhead they report, and an entry with only its `id` when the printer says nothing
+about that spool. An empty placeholder represents the slot's existence, not a claim that the printer
+reported a loaded spool.
 
 The sidebar's device-filament sync list is not the full device topology: unless the selected printer
 preset is a Bambu one, an external position is included only when the device reports filament data for
 it (a loaded flag, preset id, or filament type). A synthetic external position stays in `vt_slot` for
 the Device tab but is omitted from the sidebar list, as is a reported external position that carries no
-spool data. Empty AMS placeholders remain in the list so tray order and sync mapping stay aligned with
-the AMS units. An agent that reports no external-spool state therefore shows no external sidebar entry;
-the position is still available on the Device tab.
+spool data. Empty AMS slots remain in the list so tray order and sync mapping stay aligned with the AMS
+units. Unless the selected printer preset is a Bambu one, a sync keeps the project's filament for such a
+slot, and also for a loaded one whose spool names neither a material nor a preset
+(`DevAmsTray::keeps_project_filament()`). An agent that reports no external-spool state therefore shows no
+external sidebar entry; the position is still available on the Device tab.
 
 ## Mapping
 
@@ -356,5 +360,5 @@ The device-control widgets follow the same device-reported counts.
   overview pop-up and its selection sync
 - [`StatusPanel.cpp`](../../src/slic3r/GUI/StatusPanel.cpp) — `ExtruderImage`, the toolhead selector,
   and per-toolhead temperature controls
-- [`MoonrakerPrinterAgent.cpp`](../../src/slic3r/Utils/MoonrakerPrinterAgent.cpp) — producer example
-  (AMS payload and the `device.extruder` encoding)
+- [`MoonrakerOpcp.cpp`](../../src/slic3r/Utils/MoonrakerOpcp.cpp) — producer example (units, slots, the
+  topology and the `device.extruder` encoding)

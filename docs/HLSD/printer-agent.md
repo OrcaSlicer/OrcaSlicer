@@ -364,8 +364,9 @@ owning agent is not the active one. In the other direction the agent hands messa
 through its message callbacks, one for the LAN and one for the cloud relay, as OPCP messages, which is
 all the device layer reads: `MachineObject::parse_json()` is the single entry for reports and replies.
 The agent may adapt a message on the way and may keep one to itself: the Orca agent forwards the
-printer's messages unchanged and keeps the Cloud relay's refusals to itself, and the Bambu agent converts
-its printer's messages to OPCP.
+printer's messages unchanged and keeps the Cloud relay's refusals to itself, the Bambu agent converts its
+printer's messages to OPCP, and the agents of Klipper printers write OPCP messages themselves
+([Klipper printers](#klipper-printers)).
 
 ### Error catalogues
 
@@ -434,11 +435,12 @@ The methods remain on the common interface so an agent that supports them can ov
 An agent refuses a request it cannot carry with one of two codes in the Orca range:
 `ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED` (−7010) when it has no translation for the command, and
 `ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE` (−7020) when a translation exists but this printer lacks the
-capability. The device layer turns either into a dialog that tells the user which of the two it is, so no
-list of unsupported commands is kept outside the agents. Before building the commands that load, unload,
-read or edit a filament slot, change the AMS settings, control the AMS, or stop drying automatically,
-the device layer also asks the owning agent `supports_command(dev_id, command)` and refuses locally with
-the same dialog. Which typed commands the Orca agent overrides, which requests it refuses and how it
+capability. The agents of Klipper printers report the second case in the command's reply instead
+([Commands](#commands)). The device layer turns either code into a dialog that tells the user which of the
+two it is, so no list of unsupported commands is kept outside the agents. Before building the commands that
+load, unload, read or edit a filament slot, change the AMS settings, control the AMS, or stop drying
+automatically, the device layer also asks the owning agent `supports_command(dev_id, command)` and refuses
+locally with the same dialog. Which typed commands the Orca agent overrides, which requests it refuses and how it
 rewrites the rest is in [The Orca printer agent](orca-printer-agent.md).
 
 `sequence_id` remains part of the command contract because `DeviceManager` creates and tracks it as
@@ -461,6 +463,87 @@ the agent's choice.
 
 A build with the `ORCA_PRINTER_COMM_LOG` option, which is on by default, records what every agent
 exchanges with printers and clouds; see [Printer communication capture](printer-comm-log.md).
+
+## Klipper printers
+
+The Moonraker agent reaches a Klipper printer through Moonraker, over HTTP and a websocket. The Creality,
+Snapmaker and Qidi agents derive from it. Creality and Qidi add their own way to read the filament and to
+start a print, Snapmaker its camera.
+
+A Klipper printer does not speak OPCP, so `MoonrakerOpcp` translates: Klipper's state into OPCP messages,
+and OPCP's commands into G-code or Moonraker calls. It is a set of plain functions over one struct,
+`PrinterState`, and has no network, lock, wx or `MachineObject`, so that it can be tested without a
+printer. The agent fills that struct, sends what the functions return, and has no other way into the
+device layer than an OPCP message.
+
+### Reports
+
+`PrinterState` holds the Klipper objects as last reported, the printer's object list and configuration,
+the slots of the last filament read, and what other requests told: storage, webcam, thumbnail, model and
+Moonraker's version. The agent subscribes to the objects over the websocket, and reads the object list and
+the configuration again before each subscription, since a restart of Klipper can change both.
+
+A report is the capability manifest, when it differs from the last one sent, and then a full
+`print.push_status`. The manifest comes unasked, and first because the status depends on it. A stream
+update, a filament read and a heartbeat only ask for a report. It is built on the main thread at the moment
+it is delivered, from the state of that moment, so an older report never follows a newer one. A connection
+to another printer, a disconnect and the end of the agent invalidate the reports still queued.
+
+- **Tools** are numbered from 0 without gaps, in the order of Klipper's extruder numbers, so `extruder4` can
+  be tool 1. Commands and filament lanes are matched through Klipper's own names and numbers. OPCP's status
+  holds 15 tools, so a printer with more reports tool 0 alone, and only the topology lists them all.
+- **Errors** have one `print_error` code each: a cancelled print, a failed print, a Klipper that is shut down
+  or has a configuration error, and one that Moonraker cannot reach. Klipper's text is the `message`, except
+  for a cancel. An error the user dismissed is reported as 0 until it changes.
+- **While Klipper starts or is away** the last readings stay, because Klipper reports 0 °C while it starts.
+  `homed_axes` is empty then, and with a configuration error. A Klipper that is shut down still tells its
+  axes, and they are reported as it tells them.
+- **Fans** are recognised by name, because Klipper lets the owner name them. The manifest offers the
+  auxiliary and the chamber fan only when one is found, and never a fan that Klipper runs by itself.
+
+### Filament
+
+The slots come from the first source that has any: the Creality CFS or the Qidi Box on those agents, then
+Moonraker's lane data (AFC, Happy Hare), Happy Hare's own object, Klipper's object for a CFS, and
+`print_task_config`, which tells of one spool per tool. The Qidi agent asks only for its Box. Every report
+carries the slots whole, as `ams` and `vir_slot` with a spool holder for each reported tool. An empty slot
+has OPCP's empty form, and a holder the printer says nothing about has its `id` alone. A box is named after
+its source, and the topology in the manifest says which tools it feeds.
+
+`FilamentSyncMode` says who starts a read:
+
+- **Subscription**, with `use_printer_agents` on: the status stream reads the filament in the background when
+  it connects and then about every 10 s. The slots are matched to presets and stored on the main thread,
+  which owns the presets, and a report follows.
+- **Pull**, with the setting off, and always on the Creality agent: the app calls `fetch_filament_info()`
+  and reads the device right after it returns, when a report through the message callback would not have
+  arrived. So before it returns, the agent hands its messages straight to `MachineObject::parse_json()`:
+  the version when the device has none, the manifest and the status. An ordinary report follows, so that an
+  older one still queued does not have the last word.
+
+A pull asks the printer for its status first when the agent has none. It hands messages over whenever the
+printer answered any of its requests, be it with an error, or its filament was found: stock Creality
+firmware takes uploads and starts prints on its own ports and may not offer Moonraker's status, while the
+print and send dialogs wait for a report. When nothing answered, nothing is handed over, because any message marks the
+printer connected.
+
+The manifest is also handed over directly before a printer is reported connected, so that the dialogs a
+connection opens know its model and tools.
+
+### Commands
+
+`MoonrakerOpcp::command()` decides what a request does, from one table that `supports_command()` answers
+from as well, whatever the connected printer has. A command outside the table returns
+`ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED`. One in the table that this printer cannot carry out, such as a fan it
+lacks or extruding during a print, is answered with `result` −19 and a reason, and nothing is sent to the
+printer.
+
+The reply to a command that is sent waits for Moonraker's answer and carries Klipper's own text when it
+refuses. A command that went out whole but got no answer counts as accepted, since the printer may have run
+it. Pause, resume and stop go out one at a time, in order, to the printer they were given for, also after a
+disconnect or a switch to another printer. The emergency stop does not wait for them.
+
+A name the printer's owner chose goes into G-code only when it consists of letters, digits, `_`, `-` and `.`.
 
 ## Discovery
 
@@ -621,7 +704,7 @@ Model identity is separate from printer-agent ownership. `MachineObject::printer
 saved or preset-derived value, but `printer_model_advertised` marks whether the model was actually
 reported by the printer. Saved and manually supplied values are not proof of the connected model.
 Agents must provide a printer-reported model in binding and discovery responses, or leave it empty;
-Moonraker also accepts a model reported by `/server/info`.
+Moonraker also accepts a model reported by `/server/info`, which its capability manifest then names.
 
 `DevPrinterConfigUtil` resolves reported IDs and names using installed vendor models and legacy
 protocol aliases to obtain a canonical model ID; ambiguous aliases are not resolved. An empty report
@@ -633,11 +716,18 @@ is optional: the user is warned, but model compatibility does not block printing
 Send to such a printer are blocked when its agent differs from the preset's (see
 [Printing and sending to another agent's printer](#printing-and-sending-to-another-agents-printer)).
 
+A capability manifest that names no model makes no claim either, unless the agent answers
+`supports_feature(dev_id, "printer_identity")` with true. That says the agent has read the printer's own
+description, so the printer has no model to report, and `MachineObject::apply_capability_manifest()` clears
+the model, its advertised mark and the reported id. The agents of Klipper printers answer true for the
+connected printer once they have read `/server/info`: most Klipper printers name no model there, and the one
+taken from the preset must not pass for theirs. Every other built-in agent answers false.
+
 The agents resolve a reported model against the installed vendors and leave `printer_type` empty when
 none knows it, so `MachineObject::reported_printer_model` keeps the id as the printer reported it; such a
 printer counts as an unknown model, not an unidentified one. It is cleared whenever the model stops
-counting as advertised (a model taken from a preset, the Bambu C11 fallback, or a change of owning agent),
-so a stale report never offers a switch.
+counting as advertised (a model taken from a preset, the Bambu C11 fallback, such a manifest without a
+model, or a change of owning agent), so a stale report never offers a switch.
 
 With `use_printer_agents` off, model sync does not choose a printer or nozzle preset for an unknown
 model. With it on, a sync started by hand can switch to, or install, the printer's own preset and
@@ -751,6 +841,10 @@ and the agent refuses the commands it cannot carry.
   cloud camera contract
 - [`NetworkAgent`](../../src/slic3r/Utils/NetworkAgent.hpp) — façade and dispatch between active agents
 - [`NetworkAgentFactory`](../../src/slic3r/Utils/NetworkAgentFactory.hpp) — built-in and Python agent registry
+- [`MoonrakerPrinterAgent`](../../src/slic3r/Utils/MoonrakerPrinterAgent.cpp) — connection, status stream,
+  filament reads and delivery for Klipper printers
+- [`MoonrakerOpcp`](../../src/slic3r/Utils/MoonrakerOpcp.hpp) — Klipper's state as OPCP, and OPCP's commands
+  for Klipper
 - [`DeviceManager`](../../src/slic3r/GUI/DeviceCore/DevManager.cpp) — device ownership, filtering, and
   stale-response checks
 - [`PrinterAgentPluginCapability`](../../src/slic3r/plugin/pluginTypes/printerAgent/PrinterAgentPluginCapability.cpp)
