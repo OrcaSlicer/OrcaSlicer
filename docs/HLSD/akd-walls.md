@@ -53,8 +53,10 @@ wall is better than one more loop.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
-  goes to gap infill, under the usual gap infill settings. The default maximum of 175% lets two walls of a 0.4 mm
-  nozzle fill a part 1.3 mm thick, as is common in thin struts.
+  goes to gap infill, under the usual gap infill settings. The defaults are 75% and 160%. A 0.4 mm nozzle
+  extrudes unevenly below 0.3 mm, and a higher minimum prints sharp tips wider than the part. A higher maximum risks
+  rough overhangs, and a lower one leaves clearly more gap infill. The minimum has to stay a little below half the
+  maximum: otherwise there are thicknesses that one count of walls cannot fill and the next one does not fit in.
 - **Strips inside the walls.** Once all the walls fit, a strip that they cannot close and that is narrower than
   `akd_max_gap_fill_width` goes to gap infill too, as sparse infill may leave it empty or fill it with a short
   zigzag. At 0 only what is too narrow for any infill line does. The setting is separate from the line width limits,

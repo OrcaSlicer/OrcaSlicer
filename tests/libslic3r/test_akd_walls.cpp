@@ -37,8 +37,8 @@ AkdWallsParams akd_params(size_t wall_count)
     return params;
 }
 
-// A 0.42mm outer and a 0.45mm inner wall printed by a 0.4mm nozzle, with precise_outer_wall and the default limits.
-AkdWallsParams default_params()
+// A 0.42mm outer and a 0.45mm inner wall printed by a 0.4mm nozzle, with precise_outer_wall and limits of 60% and 175%.
+AkdWallsParams printer_params()
 {
     AkdWallsParams params;
     params.outer                = { 377079, 197079, 657079 };
@@ -312,7 +312,7 @@ TEST_CASE("AKD joins a single line to the walls where a part gets wider", "[AkdW
 
 TEST_CASE("AKD narrows a single line with the part", "[AkdWalls]")
 {
-    AkdWallsParams params = default_params();
+    AkdWallsParams params = printer_params();
     params.outer.max = params.inner.max = GENERATE(597079, 657079);
     CAPTURE(params.outer.max);
     // A blade that grows from nothing to 5 mm. The exact points matter: the medial axis starts with a very short edge.
@@ -352,7 +352,7 @@ TEST_CASE("AKD outer walls stay nominal where a sharp tip gets wide enough for i
     const double degrees = GENERATE(20., 22., 28.);
     CAPTURE(degrees);
     const double   slope  = std::tan(0.5 * degrees * PI / 180.);
-    AkdWallsParams params = default_params();
+    AkdWallsParams params = printer_params();
     params.outer.max = params.inner.max = 597079;
     const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(20., -20. * slope), Point::new_scale(20., 20. * slope) }) }, params);
 
@@ -375,7 +375,7 @@ TEST_CASE("AKD gives the end of a sharp tip a line only where it is long", "[Akd
     auto [degrees, lines] = GENERATE(table<double, size_t>({ { 10., 2 }, { 20., 1 }, { 22., 1 }, { 28., 1 } }));
     CAPTURE(degrees);
     const double   height = 12. * std::tan(0.5 * degrees * PI / 180.);
-    const AkdWalls walls  = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, default_params());
+    const AkdWalls walls  = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, printer_params());
 
     REQUIRE(! walls.walls.empty());
     CHECK(walls.walls[0].size() == lines);
@@ -427,7 +427,7 @@ TEST_CASE("AKD walls stay parallel to a side past the joint with a thin strut", 
                   Point::new_scale(-13.663, -17.031), Point::new_scale(-21.732, -17.031) }),
         Polygon({ Point::new_scale(-10.2, -13.967), Point::new_scale(-6.154, -12.443), Point::new_scale(-1.396, -16.309), Point::new_scale(-1.319, -17.031),
                   Point::new_scale(-12.199, -17.031) }) };
-    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), default_params());
+    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), printer_params());
 
     size_t edges = 0;
     for (const Arachne::ExtrusionLine &line : walls.walls.back())
@@ -453,7 +453,7 @@ TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls
     const Polygon  outside({ Point::new_scale(-14., 6.), Point::new_scale(2.4, 6.), Point::new_scale(2.4, 18.957), Point::new_scale(-14., 18.957) });
     const Polygons holes{ Polygon({ Point::new_scale(-12., 17.), side(17., -1.), side(9., -1.), Point::new_scale(-12., 9.) }),
                           Polygon({ side(17., 1.), Point::new_scale(0.4, 17.), Point::new_scale(0.4, 9.), side(9., 1.) }) };
-    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), default_params());
+    const AkdWalls walls = generate_akd_walls(diff_ex(Polygons{ outside }, holes), printer_params());
 
     // Across the strut just before its end.
     const double y       = 16.8;
@@ -501,7 +501,7 @@ TEST_CASE("AKD walls widen in the pockets of a crossing without splitting", "[Ak
     Polygon bar({ Point::new_scale(-8., -0.5 * thickness), Point::new_scale(8., -0.5 * thickness), Point::new_scale(8., 0.5 * thickness), Point::new_scale(-8., 0.5 * thickness) });
     Polygon other = bar;
     other.rotate(degrees * PI / 180.);
-    AkdWallsParams params = default_params();
+    AkdWallsParams params = printer_params();
     params.outer.max = params.inner.max = 597079;
     const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, other }), params);
 
@@ -519,7 +519,7 @@ TEST_CASE("AKD cuts the wall at a sharp corner only where the other walls fill t
     Polygon bar({ Point::new_scale(-8., -0.5 * thickness), Point::new_scale(8., -0.5 * thickness), Point::new_scale(8., 0.5 * thickness), Point::new_scale(-8., 0.5 * thickness) });
     Polygon other = bar;
     other.rotate(degrees * PI / 180.);
-    AkdWallsParams params = default_params();
+    AkdWallsParams params = printer_params();
     params.outer.max = params.inner.max = 597079;
     const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, other }), params);
 
