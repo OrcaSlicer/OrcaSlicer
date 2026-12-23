@@ -477,6 +477,11 @@ int MachineObject::device_tool_for_display_index(int display_index) const
     return device_tool_display_order(*this).tool_at(display_index);
 }
 
+int MachineObject::tool_of_nozzle_row(int row) const
+{
+    return m_extder_system->GetTotalExtderCount() == 2 ? device_tool_for_display_index(row) : row;
+}
+
 wxString MachineObject::tool_display_name(int tool)
 {
     // TRN %d is a tool's number, counted from 1.

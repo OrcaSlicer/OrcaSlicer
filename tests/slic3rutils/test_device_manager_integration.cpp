@@ -3135,6 +3135,22 @@ TEST_CASE("The left/right switch selects the tool shown on the half clicked", "[
     CHECK(rig.object->device_tool_for_display_index(display_index_of_switch_half(0)) == right);
 }
 
+TEST_CASE("The nozzle temperature rows show two tools left first and any other number in tool order", "[DeviceManager][OPCP]")
+{
+    const auto [agent_id, tools] = GENERATE(table<const char*, std::vector<int>>({{ORCA_PRINTER_AGENT_ID, {0}},
+                                                                                  {ORCA_PRINTER_AGENT_ID, {0, 1}},
+                                                                                  {ORCA_PRINTER_AGENT_ID, {0, 1, 2}},
+                                                                                  {BBL_PRINTER_AGENT_ID, {0}},
+                                                                                  {BBL_PRINTER_AGENT_ID, {1, 0}}}));
+    CAPTURE(agent_id, tools);
+    StatusRig rig;
+    rig.report(0, device_fields(opcp_tools(int(tools.size()))));
+    // The rig's agent gives no order of its own, so the printer's recorded agent decides it.
+    rig.object->printer_agent_id = agent_id;
+    for (int row = 0; row < int(tools.size()); ++row)
+        CHECK(rig.object->tool_of_nozzle_row(row) == tools[row]);
+}
+
 TEST_CASE("A tool without a nozzle, or whose hnow names no listed nozzle, shows its nozzle as unknown", "[DeviceManager][OPCP]")
 {
     StatusRig rig;

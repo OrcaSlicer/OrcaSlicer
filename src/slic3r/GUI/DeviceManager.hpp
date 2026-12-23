@@ -420,6 +420,9 @@ public:
     // Physical display order is distinct from the preset's logical-to-physical map.
     int display_index_for_device_tool(int tool_id) const;
     int device_tool_for_display_index(int display_index) const;
+    // The tool the Device tab's nozzle temperature row `row` shows: two tools stand left then right, any
+    // other number in tool order. -1 when the order of two tools is unresolved.
+    int tool_of_nozzle_row(int row) const;
     // The name the Device tab's tool buttons give tool `tool` on a printer with more than two tools:
     // "T1" for tool 0.
     static wxString tool_display_name(int tool);

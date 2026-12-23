@@ -2964,8 +2964,8 @@ void StatusPanel::sync_nozzle_temp_controls(size_t count)
     const size_t old_size = m_tempCtrl_nozzles.size();
     ensure_nozzle_temp_controls(count);
 
-    // A generic printer with more than two tools needs to name each control; the L/R badge on
-    // Bambu's dual-tool layout is handled by TempInput itself and must stay unchanged.
+    // A printer with more than two tools needs to name each control; the L/R badge of two tools is
+    // handled by TempInput itself, from the type update_temp_ctrl() gives it.
     const bool show_tool_ids = count > 2;
     for (size_t i = 0; i < m_tempCtrl_nozzles.size(); ++i)
         m_tempCtrl_nozzles[i]->SetDisplayIdText(show_tool_ids ? wxString::Format("T%d", int(i) + 1) : wxString());
@@ -3838,9 +3838,6 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         to_update_layout = true;
     }
     const bool two_tools = nozzle_num == 2;
-    // Orca: the right-hand temperature field shows display position 1; the left-hand one shows
-    // position 0. Both keep using the legacy MAIN/DEPUTY constants as side labels. For exactly two
-    // tools an unresolved display order yields -1, and the field is left blank rather than attributed.
 
     if (m_tempCtrl_nozzle->IsShown()) {
         m_tempCtrl_nozzle->Hide();
@@ -3850,10 +3847,16 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
         m_tempCtrl_nozzle_deputy->Hide();
         to_update_layout = true;
     }
+    // Two tools stand left then right, badged L and R. While their order is unresolved the row is left
+    // blank rather than attributed to a tool.
     for (size_t i = 0; i < static_cast<size_t>(nozzle_num); ++i)
     {
-        m_tempCtrl_nozzles[i]->SetCurrTemp(obj->GetExtderSystem()->GetNozzleTempCurrent((int)i));
-        m_tempCtrl_nozzles[i]->SetCurrType(TEMP_OF_NORMAL_TYPE);
+        const int tool = obj->tool_of_nozzle_row((int)i);
+        m_tempCtrl_nozzles[i]->SetCurrType(!two_tools ? TEMP_OF_NORMAL_TYPE : i == 0 ? TEMP_OF_DEPUTY_NOZZLE_TYPE : TEMP_OF_MAIN_NOZZLE_TYPE);
+        if (tool >= 0)
+            m_tempCtrl_nozzles[i]->SetCurrTemp(obj->GetExtderSystem()->GetNozzleTempCurrent(tool));
+        else
+            m_tempCtrl_nozzles[i]->SetCurrTemp(TEMP_BLANK_STR);
     }
     
 
@@ -3863,7 +3866,13 @@ void StatusPanel::update_temp_ctrl(MachineObject *obj)
             m_temp_nozzle_timeouts[i]--;
         } else {
             if (!nozzle_temp_input) {
-                auto extder = obj->GetExtderSystem()->GetExtderById(i);
+                const int tool = obj->tool_of_nozzle_row((int)i);
+                if (tool < 0) {
+                    m_tempCtrl_nozzles[i]->SetTagTemp(TEMP_BLANK_STR);
+                    m_tempCtrl_nozzles[i]->SetIconNormal();
+                    continue;
+                }
+                auto extder = obj->GetExtderSystem()->GetExtderById(tool);
                 if (extder)
                 {
                     m_tempCtrl_nozzles[i]->SetTagTemp(extder->GetTargetTemp());
@@ -5015,6 +5024,9 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
         if (nozzle_id >= 0 && nozzle_id < (int)m_tempCtrl_nozzles.size() &&
             nozzle_id < obj->GetExtderSystem()->GetTotalExtderCount()) {
             assert(m_tempCtrl_nozzles.size() == m_temp_nozzle_timeouts.size());
+            // nozzle_id is the row typed in; the temperature is for the tool that row shows.
+            const int tool = obj->tool_of_nozzle_row(nozzle_id);
+            if (tool < 0) return;
             wxString str = m_tempCtrl_nozzles[nozzle_id]->GetTextCtrl()->GetValue();
             if (str.ToLong(&nozzle_temp) && obj) {
                 set_hold_count(m_temp_nozzle_timeouts[nozzle_id]);
@@ -5023,7 +5035,7 @@ void StatusPanel::on_set_nozzle_temp(int nozzle_id)
                     m_tempCtrl_nozzles[nozzle_id]->SetTagTemp(wxString::Format("%d", nozzle_temp));
                     m_tempCtrl_nozzles[nozzle_id]->Warning(false);
                 }
-                obj->command_set_nozzle_new(nozzle_id, nozzle_temp);
+                obj->command_set_nozzle_new(tool, nozzle_temp);
             }
         }
     } catch (...) {
