@@ -58,6 +58,7 @@
 #include "slic3r/GUI/DeviceCore/DevStorage.h"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/MoonrakerPrinterAgent.hpp"
+#include "slic3r/Utils/CrealityPrint.hpp"
 #include "slic3r/Utils/CrealityPrintAgent.hpp"
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -1425,15 +1426,77 @@ TEST_CASE("A Creality CFS is shown under its own name", "[MoonrakerPrinterAgent]
     CHECK(MoonrakerPrinterAgent("").supports_ams_slot_refresh());
 }
 
+class CrealityUploadAgent : public CrealityPrintAgent
+{
+public:
+    using CrealityPrintAgent::CrealityPrintAgent;
+    using MoonrakerPrinterAgent::device_info;
+};
+
 TEST_CASE("CrealityPrint uploads G-code to /upload/<name> with the Bearer header", "[CrealityPrintAgent]")
 {
     FakePrinter         printer(Behavior::AnswersPings);
-    CrealityPrintAgent  agent("");
+    CrealityUploadAgent agent("");
+    // The base URL names Moonraker's port; nothing listens there, so the upload must build its
+    // host from the printer address instead.
+    agent.device_info.dev_ip = printer.host() + ":" + printer.port();
     ScopedTemporaryDir  dir("creality-upload");
     const std::string   gcode = (dir.path() / "part.gcode").string();
     boost::filesystem::ofstream(gcode, std::ios::binary) << "G28\n";
 
-    CHECK(agent.upload_gcode(gcode, "part.gcode", "", printer.base_url(), "secret-key", nullptr, nullptr));
+    CHECK(agent.upload_gcode(gcode, "part.gcode", "", "http://127.0.0.1:1", "secret-key", nullptr, nullptr));
     CHECK(printer.last_path() == "/upload/part.gcode");
     CHECK(printer.last_auth() == "Bearer secret-key");
+}
+
+TEST_CASE("A bare address reaches a K2's Moonraker on its stock port, and only a K2's", "[CrealityPrintAgent]")
+{
+    const auto& port_for = CrealityPrintAgent::moonraker_port_for;
+    // The agent passes the firmware model code resolved from the saved record. A bare
+    // address is parsed as port 80.
+    CHECK(port_for("F021", "", false) == "4408");
+    CHECK(port_for("F021", "80", false) == "4408");
+    CHECK(port_for("F008", "80", false) == "4408");
+    CHECK(port_for("F012", "80", false) == "4408");
+    CHECK(port_for("F016", "", false) == "4408");
+    // An entered port is the user's.
+    CHECK(port_for("F012", "7125", false) == "7125");
+    // The K2 does not serve Moonraker over TLS: https keeps the address as entered.
+    CHECK(port_for("F012", "443", true) == "443");
+    // Other Creality printers keep the address as entered.
+    CHECK(port_for("F001", "80", false) == "80");
+    CHECK(port_for("", "80", false) == "80");
+    // A CFS-capable printer that is not a K2 keeps the entered port.
+    CHECK(port_for("F022", "80", false) == "80");
+}
+
+TEST_CASE("A saved printer's firmware model code resolves from its preset name or model id", "[CrealityPrintAgent]")
+{
+    const auto& code_for = CrealityPrint::model_code_for;
+    // Firmware codes from /info, also stored by older saved connections.
+    CHECK(code_for("F008") == "F008");
+    CHECK(code_for("F012") == "F012");
+    CHECK(code_for("F016") == "F016");
+    CHECK(code_for("F021") == "F021");
+    // The preset model name and the model id a saved printer stores.
+    CHECK(code_for("Creality K2") == "F021");
+    CHECK(code_for("Creality K2 Plus") == "F008");
+    CHECK(code_for("Creality K2 Pro") == "F012");
+    CHECK(code_for("Creality K2 SE") == "F016");
+    CHECK(code_for("creality-creality-k2") == "F021");
+    CHECK(code_for("creality-creality-k2-plus") == "F008");
+    CHECK(code_for("creality-creality-k2-pro") == "F012");
+    CHECK(code_for("creality-creality-k2-se") == "F016");
+    // Other families resolve too, so the caller decides by the code rather than by a name.
+    CHECK(code_for("Creality K1C") == "K1C");
+    CHECK(code_for("Creality K1 Max_CFS-C") == "K1 Max_CFS-C");
+    CHECK(code_for("F022") == "F022");
+    // Only a whole identifier counts.
+    CHECK(code_for("Foo K2 Pro").empty());
+    CHECK(code_for("Creality K2 Pro 0.4 nozzle").empty());
+    CHECK(code_for("").empty());
+
+    CHECK(CrealityPrint::is_k2_family_model_code("F012"));
+    CHECK_FALSE(CrealityPrint::is_k2_family_model_code("F022"));
+    CHECK_FALSE(CrealityPrint::is_k2_family_model_code("Creality K2 Pro"));
 }

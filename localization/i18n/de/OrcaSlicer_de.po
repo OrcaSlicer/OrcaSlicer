@@ -6409,6 +6409,10 @@ msgstr "Schichthöhe"
 msgid "Line Width"
 msgstr "Linienbreite"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Überhang"
+
 msgid "Actual Speed"
 msgstr "Aktuelle Geschwindigkeit"
 
@@ -39163,3 +39167,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG-Import fehlgeschlagen: Die importierten SVG-Daten konnten nicht analysiert werden."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Überhang-Metadaten"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "Schreibt Überhangdaten nur für Wände, obere und untere Flächen sowie externe Brücken in den G-code. Dadurch wird die Ansicht „Überhang“ in der Vorschau verfügbar. Die Druckerbefehle bleiben unverändert, aber das Slicen kann länger dauern und die G-code-Datei kann größer werden."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Überhang: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Überhang: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Überhang: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Überhang (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Überhang (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Nur für Wände, obere und untere Flächen sowie externe Brücken liegen Überhangdaten vor."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Als Prozentsatz anzeigen"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Auf logarithmischer Skala anzeigen"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Stützen ausblenden"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Ein: Zeigt den Anteil der Linienbreite an, unter dem sich kein Material befindet. Bei einem Überhang von mehr als einer Linienbreite wird die gesamte Breite angezeigt.\n"
+"Aus: Zeigt bei Außenwänden den Winkel ihrer Oberfläche und bei inneren Wänden den Winkel ihrer jeweiligen Außenkante an. Für obere und untere Flächen sowie externe Brücken wird ein entsprechender Winkel angezeigt, der auf 90° springt, sobald sich kein Material mehr darunter befindet."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Verteilt die Farben auf kleine Werte, sodass geringe Überhänge deutlicher erkennbar sind, während steile Überhänge sich die letzten Farben teilen."

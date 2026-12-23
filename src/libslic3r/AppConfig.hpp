@@ -89,6 +89,10 @@ struct BBLocalMachine
     std::string dev_ip;
     std::string dev_id; /* serial number */
     std::string printer_type; /* model_id */
+    // Firmware model code reported by /info when the host was discovered (e.g. "F012"),
+    // e.g. to recognise the printer's hardware family. Empty when unknown; printer_type
+    // stays the preset's model_id, which the UI compares against the selected preset.
+    std::string model_code;
     std::string printer_agent_id; /* id of the IPrinterAgent that discovered/bound this device, e.g. "bbl"; empty for non-Bambu entries persisted before this field existed */
     // Access code, scoped to printer_agent_id above - so a code saved while bound under one
     // printer agent isn't treated as valid for a different, independent agent talking to the
@@ -104,7 +108,8 @@ struct BBLocalMachine
     bool operator==(const BBLocalMachine& other) const
     {
         return dev_name == other.dev_name && dev_ip == other.dev_ip && dev_id == other.dev_id && printer_type == other.printer_type &&
-               printer_agent_id == other.printer_agent_id && access_code == other.access_code && ca_file == other.ca_file;
+               model_code == other.model_code && printer_agent_id == other.printer_agent_id && access_code == other.access_code &&
+               ca_file == other.ca_file;
     }
     bool operator!=(const BBLocalMachine& other) const { return !operator==(other); }
 };
