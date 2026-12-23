@@ -4,6 +4,7 @@
 #include <boost/filesystem/operations.hpp>
 #include <boost/filesystem/directory.hpp>
 #include <boost/filesystem/file_status.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/uuid/uuid.hpp>
 #include <boost/optional/optional.hpp>
 #include <boost/algorithm/string/split.hpp>
@@ -1293,15 +1294,42 @@ bool PresetBundle::backup_user_folder() const
 
     BOOST_LOG_TRIVIAL(info) << "Backing up user folder to: " << backup_folderpath;
     try {
-        // Copy the user folder to the backup folder
-        boost::filesystem::copy(data_dir() + "/" + PRESET_USER_DIR, backup_folderpath, boost::filesystem::copy_options::recursive);
-        BOOST_LOG_TRIVIAL(info) << "User folder backup completed successfully";
+        // The loader follows symlinked folders, so the backup copies what they hold. boost::filesystem::copy()
+        // would instead create each destination directory from the source as a template, which on Windows
+        // copies a junction's reparse point into the backup and then copies every file under it onto itself.
+        const fs::path user_dir = fs::path(data_dir()) / PRESET_USER_DIR;
+        size_t         skipped  = 0;
+        fs::create_directories(backup_folderpath);
+        for (fs::recursive_directory_iterator it(user_dir, fs::directory_options::follow_directory_symlink), end; it != end; ++it) {
+            // A linked folder that leads back into the user folder would recurse without end; no preset tree
+            // is this deep.
+            if (it.depth() > 32)
+                throw Slic3r::RuntimeError("user folder nested deeper than the backup follows at " + it->path().string());
+            const fs::file_status status = it->status();
+            const fs::path        target = fs::path(backup_folderpath) / it->path().lexically_relative(user_dir);
+            if (fs::is_directory(status)) {
+                fs::create_directory(target);
+            } else if (fs::is_regular_file(status)) {
+                fs::copy_file(it->path(), target);
+            } else {
+                // A link whose target can't be reached, such as one to an offline share, is neither.
+                ++skipped;
+                BOOST_LOG_TRIVIAL(warning) << "User folder backup skipped " << it->path().string()
+                                           << ", which is not a file or a folder";
+            }
+        }
+        if (skipped == 0)
+            BOOST_LOG_TRIVIAL(info) << "User folder backup completed successfully";
+        else
+            BOOST_LOG_TRIVIAL(warning) << "User folder backup completed with " << skipped << " entries skipped";
         return true;
     } catch (const std::exception& ex) {
         BOOST_LOG_TRIVIAL(error) << "Exception during user folder backup: " << ex.what();
-        // Try to clean up partially copied backup folder
-        if (boost::filesystem::exists(boost::filesystem::path(backup_folderpath)))
-            boost::filesystem::remove_all(boost::filesystem::path(backup_folderpath));
+        // A throw from this handler reaches OnInit, which reports it and terminates, so the cleanup reports.
+        boost::system::error_code ec;
+        fs::remove_all(fs::path(backup_folderpath), ec);
+        if (ec)
+            BOOST_LOG_TRIVIAL(error) << "Could not remove the failed user folder backup: " << ec.message();
         return false;
     }
 }
