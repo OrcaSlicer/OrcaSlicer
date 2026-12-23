@@ -206,6 +206,7 @@ public:
     using ConnectAgent::ConnectAgent;
     using MoonrakerPrinterAgent::dispatch_status;
     using MoonrakerPrinterAgent::ws_timings;
+    ~StreamAgent() override { shutdown(); } // While its overrides can still be called
 
     // Starts the stream the way a connection does, from a snapshot of the connection settings.
     void start_stream(const std::string& base_url, bool use_ssl = false, const std::string& ca_file = {})

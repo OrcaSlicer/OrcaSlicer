@@ -2505,10 +2505,9 @@ MoonrakerPrinterAgent::MoonrakerDeviceInfo MoonrakerPrinterAgent::snapshot_devic
 
 void MoonrakerPrinterAgent::release_fetch_slot() noexcept
 {
-    {
-        std::lock_guard<std::mutex> lock(fetch_lifecycle_mutex);
-        filament_fetch_in_flight.fetch_sub(1, std::memory_order_relaxed);
-    }
+    // Notified with the lock held, because shutdown() may end the agent as soon as it sees the 0
+    std::lock_guard<std::mutex> lock(fetch_lifecycle_mutex);
+    filament_fetch_in_flight.fetch_sub(1, std::memory_order_relaxed);
     fetch_done_cv.notify_all();
 }
 
