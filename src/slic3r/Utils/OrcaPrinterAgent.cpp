@@ -1198,6 +1198,25 @@ void OrcaPrinterAgent::deliver_to_sink(const std::string& dev_id, const std::str
         fn(dev_id, payload);
 }
 
+void OrcaPrinterAgent::dispatch_printer_connected(const std::string& dev_id)
+{
+    OnPrinterConnectedFn callback;
+    QueueOnMainFn queue;
+    {
+        std::lock_guard<std::mutex> lock(state_mutex);
+        callback = on_printer_connected_fn;
+        queue    = queue_on_main_fn;
+    }
+    if (!callback)
+        return;
+
+    auto dispatch = [callback, dev_id] { callback(dev_id); };
+    if (queue)
+        queue(dispatch);
+    else
+        dispatch();
+}
+
 void OrcaPrinterAgent::dispatch_local_connect(int state, const std::string& dev_id, const std::string& message)
 {
     OnLocalConnectedFn callback;
@@ -2111,6 +2130,7 @@ int OrcaPrinterAgent::set_user_selected_machine(std::string dev_id)
         return BAMBU_NETWORK_SUCCESS;
 
     if (conn && conn->is_running()) {
+        dispatch_printer_connected(dev_id);
         on_connected(dev_id, conn, gen);
         return BAMBU_NETWORK_SUCCESS;
     }
@@ -2121,6 +2141,7 @@ int OrcaPrinterAgent::set_user_selected_machine(std::string dev_id)
 
         if (cloud->configure_selected_printer_mqtt(dev_id, make_cloud_state_handler()) == BAMBU_NETWORK_SUCCESS &&
             gen == m_cloud_generation.load()) {
+            dispatch_printer_connected(dev_id);
             on_connected(dev_id, cloud->get_mqtt_connection(), gen);
         }
     });
@@ -2140,8 +2161,10 @@ OrcaMqttConnection::StateHandler OrcaPrinterAgent::make_cloud_state_handler()
         }
         auto*               cloud = get_orca_cloud_agent();
         OrcaMqttConnection* conn  = cloud ? cloud->get_mqtt_connection() : nullptr;
-        if (conn && !selected.empty())
+        if (conn && !selected.empty()) {
+            dispatch_printer_connected(selected);
             on_connected(selected, conn, m_cloud_generation.load());
+        }
     };
 }
 

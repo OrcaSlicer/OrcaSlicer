@@ -1172,9 +1172,12 @@ of the LAN session.
 
 Selecting a printer subscribes its report topic, unsubscribes the previous printer's, which is how the
 Cloud learns the client stopped watching, and sends the three connect requests; each reconnection sends
-them again. The device layer's connect-time requests are not sent on this leg
-([Message and command flow](printer-agent.md#message-and-command-flow)). Its liveness timers apply as on
-the LAN. While a printer is selected and the
+them again. Each Cloud session, established or re-established, also starts the selected printer's status
+afresh, as a new LAN session does: the merged status base is dropped and the commands the Printer answered
+"unsupported command" are offered again ([The merged status document](#the-merged-status-document),
+[Replies and refusals](#replies-and-refusals)). The device layer's connect-time requests are not sent on
+this leg ([Message and command flow](printer-agent.md#message-and-command-flow)). Its liveness timers apply
+as on the LAN. While a printer is selected and the
 user is signed in, the app checks the API host's health every 5 s.
 
 The upgrade asks for relay replies (`relay_replies=1`), so the Cloud answers in the printer's place when
@@ -1313,11 +1316,6 @@ removed when the behaviour is fixed. OPCP states only the rules; these entries a
 - A console script shows no output and no end on the wire: the reply to an accepted script is a plain
   ack, so the console shows only the lines sent and an immediate refusal. Afterwards status shows what
   the script changed, and a fault in `print_error` and `hms`.
-- A Cloud relay session that drops and comes back does not start the status afresh as a new LAN session
-  does. The agent asks for a full snapshot again, but the diffs that arrive before it merge into the last
-  session's document, so a field they leave out keeps its earlier value until the snapshot comes. The
-  commands the Printer answered "unsupported command" stay recorded too: over the Cloud their controls are
-  offered again only after a LAN session to the Printer or a restart of the app.
 
 ## Main implementation locations
 

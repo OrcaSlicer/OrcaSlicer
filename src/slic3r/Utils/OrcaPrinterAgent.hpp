@@ -309,6 +309,7 @@ protected:
     // Shared post-connect sequence: SUBSCRIBE, then pushing.pushall,
     // info.get_version, info.get_capabilities. Runs identically on LAN and cloud.
     void on_connected(const std::string& dev_id, OrcaMqttConnection* conn, uint64_t generation);
+    void dispatch_printer_connected(const std::string& dev_id);
 
     // The post-connect command sequence, factored behind a seam so a test can
     // observe the SUBSCRIBE + 3 request payloads without a live OrcaMqttConnection.
