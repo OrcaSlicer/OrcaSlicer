@@ -309,6 +309,10 @@ bool filament_map_assigns_tools(const MachineTopology &topology, bool groups_fil
 
 bool filament_map_assigns_tools(const DynamicPrintConfig &printer_config, bool groups_filaments_onto_nozzles, bool takes_filament_mapping)
 {
+    // The plate icons ask on every frame, so describe the topology only where it can change the answer: neither flag
+    // is set and a tool can hold several nozzles.
+    if (groups_filaments_onto_nozzles || takes_filament_mapping || !has_multi_nozzle_extruder(printer_config))
+        return groups_filaments_onto_nozzles || takes_filament_mapping;
     PrintConfig config;
     config.apply(printer_config, true);
     // The filament switcher changes only the material units, which the predicate does not read.

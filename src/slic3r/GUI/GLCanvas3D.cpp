@@ -14100,8 +14100,8 @@ void GLCanvas3D::_set_warning_notification(EWarning warning, bool state)
                     try_pop_up_before_slice(false, plater, partplate, true); // ignore the return value
                     return false;
                 };
-                // Only Bambu printers can regroup; without the link the callback is unreachable.
-                const std::string regroup = selected_printer_assigns_tools() ? _u8L("Click here to regroup") : "";
+                // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+                const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
                 notification_manager.push_slicing_customize_error_notification(NotificationType::BBLFilamentPrintableError, NotificationLevel::ErrorNotificationLevel, text,  regroup, callback);
             }
             else

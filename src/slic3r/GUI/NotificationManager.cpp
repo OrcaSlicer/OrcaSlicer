@@ -3716,8 +3716,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_before_slic
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = selected_printer_assigns_tools() ? _u8L("Click here to regroup") : "";
+    // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+    const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 
@@ -3741,8 +3741,8 @@ void NotificationManager::bbl_show_filament_map_invalid_notification_after_slice
         return false;
     };
 
-    // Only Bambu printers can regroup; without the link the callback is unreachable.
-    const std::string regroup = selected_printer_assigns_tools() ? _u8L("Click here to regroup") : "";
+    // Only printers that show the filament map dialog can regroup; without the link the callback is unreachable.
+    const std::string regroup = selected_printer_shows_filament_map() ? _u8L("Click here to regroup") : "";
     push_notification_data({ type,NotificationLevel::ErrorNotificationLevel,0,_u8L("Error:") + "\n" + text,regroup,callback }, 0);
 }
 

@@ -72,12 +72,7 @@ bool selected_printer_assigns_tools()
         return false;
     const bool groups_onto_nozzles = Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles();
     const bool takes_mapping = plater != nullptr && plater->get_partplate_list().get_current_fff_print().takes_filament_mapping();
-    // The plate icons ask on every frame. Either flag answers without the topology, and only a printer that can hold
-    // several nozzles on a tool needs it.
-    if (groups_onto_nozzles || takes_mapping)
-        return true;
-    const DynamicPrintConfig &printer_config = preset_bundle->printers.get_edited_preset().config;
-    return has_multi_nozzle_extruder(printer_config) && filament_map_assigns_tools(printer_config, false, false);
+    return filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, groups_onto_nozzles, takes_mapping);
 }
 
 bool selected_printer_shows_filament_map()
