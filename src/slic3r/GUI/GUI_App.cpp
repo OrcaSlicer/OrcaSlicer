@@ -45,6 +45,8 @@
 #include <boost/filesystem/file_status.hpp>
 #include <boost/filesystem/fstream.hpp>
 #include <boost/filesystem/exception.hpp>
+#include <boost/filesystem/path.hpp>
+#include <boost/system/error_code.hpp>
 #include <boost/log/detail/native_typeof.hpp>
 #include <cstdint>
 #include <iomanip>
@@ -221,6 +223,8 @@
 #include "../Utils/Process.hpp"
 #include "../Utils/wxInspectorPlugins/Registration.hpp"
 #include "../Utils/Http.hpp"
+#include "../Utils/CrealityHostDiscovery.hpp"
+#include "../Utils/CrealityPrint.hpp"
 #include "../Utils/InstanceID.hpp"
 #include "../Utils/UndoRedo.hpp"
 #include "slic3r/Config/Snapshot.hpp"
@@ -3563,6 +3567,11 @@ bool GUI_App::on_init_inner()
     // supplied as argument to --datadir; in that case we should still run the wizard
     preset_bundle->setup_directories();
 
+    // The folder the user copies environment maps to, read by Ops::env_map_files(). The app runs without it.
+    boost::system::error_code env_maps_ec;
+    boost::filesystem::create_directory(boost::filesystem::path(data_dir()) / "env_maps", env_maps_ec);
+    if (env_maps_ec)
+        BOOST_LOG_TRIVIAL(warning) << "Unable to create the env_maps folder: " << env_maps_ec.message();
 
     if (m_init_app_config_from_older)
         copy_older_config();
@@ -4621,6 +4630,17 @@ void GUI_App::select_machine(const std::string& agent_id)
     // dialog accepts any printer then, and the name stays.
     const std::string model_id = preset_bundle->printers.get_edited_preset().get_printer_type(preset_bundle);
 
+    // LAN discovery recorded the firmware's own model code ("F012") for this host; keep it on
+    // the printer record so the agent can recognise the hardware family without matching names.
+    std::string model_code;
+    if (agent_id == CREALITYPRINT_PRINTER_AGENT_ID) {
+        const std::string host = Http::get_host_from_url(print_host);
+        if (!host.empty())
+            model_code = CrealityHostDiscovery::model_code_for_ip(host);
+        if (model_code.empty())
+            model_code = CrealityPrint::model_code_for(model_id.empty() ? preset.config.opt_string("printer_model") : model_id);
+    }
+
     // If machine doesn't exist, create it first, or move it to the active agent
     if (!existing || DeviceManager::local_machine_needs_rebind(*existing, agent_id)) {
         BBLocalMachine machine;
@@ -4629,6 +4649,7 @@ void GUI_App::select_machine(const std::string& agent_id)
         machine.dev_ip = dev_id;
         machine.dev_name = dev_id;
         machine.printer_type = model_id.empty() ? preset.config.opt_string("printer_model") : model_id;
+        machine.model_code   = model_code;
 
         existing = m_device_manager->insert_local_device(
             machine, "lan", "free", "", access_code);
@@ -4643,6 +4664,10 @@ void GUI_App::select_machine(const std::string& agent_id)
         existing->set_access_code(access_code);
     }
     m_device_manager->migrate_local_machine_model(*existing, agent_id, preset.config.opt_string("printer_model"), model_id);
+    if (!model_code.empty() && existing->model_code != model_code) {
+        existing->model_code = model_code;
+        m_device_manager->update_local_machine(*existing);
+    }
     existing->local_use_ssl = boost::istarts_with(print_host, "https://");
     select_dev(dev_id);
 }
