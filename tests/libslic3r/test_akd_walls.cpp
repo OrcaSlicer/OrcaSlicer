@@ -272,3 +272,39 @@ TEST_CASE("AKD prints a line in a part too small for a loop", "[AkdWalls]")
     REQUIRE(walls.walls.front().size() == 1);
     CHECK_THAT(extruded_area(walls), WithinAbs(area_mm2(part), 0.02));
 }
+
+TEST_CASE("AKD joins a single line to the walls where a part gets wider", "[AkdWalls]")
+{
+    // A wedge with its tip at the origin.
+    const double degrees = GENERATE(8., 14., 18.);
+    const double height  = 12. * std::tan(0.5 * degrees * PI / 180.);
+    const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, akd_params(2));
+
+    double line_end = 0., loop_end = 12.;
+    for (const Arachne::ExtrusionLine &line : walls.walls.front())
+        for (const Arachne::ExtrusionJunction &junction : line.junctions) {
+            const double x = unscaled(junction.p.x());
+            if (line.is_closed)
+                loop_end = std::min(loop_end, x - 0.5 * unscaled(junction.w));
+            else {
+                line_end = std::max(line_end, x);
+                CHECK_THAT(unscaled(junction.p.y()), WithinAbs(0., 0.02));
+            }
+        }
+    REQUIRE(line_end > 0.);
+    CHECK_THAT(line_end, WithinAbs(loop_end, 0.05));
+}
+
+TEST_CASE("AKD widens the walls in a sharp tip", "[AkdWalls]")
+{
+    const double degrees = GENERATE(18., 25.);
+    const double height  = 12. * std::tan(0.5 * degrees * PI / 180.);
+    const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, akd_params(2));
+
+    REQUIRE(walls.walls.size() == 2);
+    double widest = 0.;
+    for (const Arachne::ExtrusionLine &line : walls.walls.back())
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            widest = std::max(widest, unscaled(junction.w));
+    CHECK(widest > 0.5);
+}

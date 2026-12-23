@@ -33,9 +33,11 @@ using Arachne::VariableWidthLines;
 
 namespace {
 
-// Two sides face each other, and share the space between them, up to this angle (20 degrees). A wider wedge is a corner:
+// Two sides face each other, and share the space between them, up to this angle (30 degrees). A wider wedge is a corner:
 // the walls turn in it and leave no gap.
-constexpr double facing_cos = 0.93969;
+constexpr double facing_cos = 0.86603;
+// A side facing a point ends where the circle between them touches its end this far from square (20 degrees).
+constexpr double end_cos    = 0.93969;
 // Consecutive edges count as one curve up to this angle (30 degrees).
 constexpr double curve_cos  = 0.86603;
 // Keeps corners sharp down to that angle where walls too close to each other are removed.
@@ -176,7 +178,7 @@ void measure_thickness(Sample &sample, const AABBTreeLines::LinesDistancer<Line>
                 continue;
             r = to_end.squaredNorm() / (2. * ahead);
             // On a curve the next edge goes on from there, at a bend the side ends.
-            past = (n * r - to_end).dot(facing) < facing_cos * r;
+            past = (n * r - to_end).dot(facing) < end_cos * r;
         }
         if (r < radius) {
             radius        = r;
@@ -702,16 +704,10 @@ ThickPolyline straight_line(const ExPolygon &area)
     return line;
 }
 
-// A line from the nearest of the lines beside the area through its middle, with the volume to fill it.
-ThickPolyline joined_line(const ExPolygon &area, const ThickPolyline *begin, const ThickPolyline *end)
+// A line from a point beside the area through its middle, with the volume to fill it.
+ThickPolyline line_from(const Point &start, const ExPolygon &area)
 {
-    const Point middle = area.contour.centroid();
-    Point       start  = begin->first_point();
-    for (const ThickPolyline *line = begin; line != end; ++line)
-        for (const ThickLine &part : line->thicklines())
-            if (const Point point = middle.projection_onto(part); (point - middle).cast<double>().squaredNorm() < (start - middle).cast<double>().squaredNorm())
-                start = point;
-    const Vec2d along = (middle - start).cast<double>().normalized();
+    const Vec2d along = (area.contour.centroid() - start).cast<double>().normalized();
     double      from  = std::numeric_limits<double>::max(), to = 0.;
     for (const Point &point : area.contour.points) {
         const double distance = (point - start).cast<double>().dot(along);
@@ -724,17 +720,105 @@ ThickPolyline joined_line(const ExPolygon &area, const ThickPolyline *begin, con
     return out;
 }
 
-// Lines through the middle of the parts too thin for a wall on each side.
-void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const AkdWallsParams &params, VariableWidthLines &out)
+// The same from the nearest of the lines beside the area.
+ThickPolyline joined_line(const ExPolygon &area, const ThickPolyline *begin, const ThickPolyline *end)
 {
+    const Point middle = area.contour.centroid();
+    Point       start  = begin->first_point();
+    for (const ThickPolyline *line = begin; line != end; ++line)
+        for (const ThickLine &part : line->thicklines())
+            if (const Point point = middle.projection_onto(part); (point - middle).cast<double>().squaredNorm() < (start - middle).cast<double>().squaredNorm())
+                start = point;
+    return line_from(start, area);
+}
+
+Point middle_of(Polyline line)
+{
+    line.clip_end(0.5 * line.length());
+    return line.last_point();
+}
+
+// A line for an area too small for a medial axis, from the walls beside it if there are any.
+ThickPolyline small_line(const ExPolygon &area, const Polylines &seams)
+{
+    if (! seams.empty())
+        if (ThickPolyline line = line_from(middle_of(seams.front()), area); line.length() > seams.front().length())
+            return line;
+    return straight_line(area);
+}
+
+// The stretches of the contour of a thin part where it borders the walls of a wider one.
+Polylines seams_with_walls(const ExPolygon &gap, const AABBTreeLines::LinesDistancer<Line> &walls, const AABBTreeLines::LinesDistancer<Line> &outline)
+{
+    Polylines out;
+    for (const Polygon &contour : to_polygons(gap)) {
+        const Lines       lines = contour.lines();
+        const size_t      n     = lines.size();
+        std::vector<char> seam;
+        for (const Line &line : lines) {
+            const Point middle = line.midpoint();
+            seam.push_back(walls.distance_from_lines<false>(middle) < scaled<double>(0.02) && outline.distance_from_lines<false>(middle) > scaled<double>(0.02));
+        }
+        const size_t first = std::find(seam.begin(), seam.end(), 0) - seam.begin();
+        if (first == n)
+            continue;
+        for (size_t k = 1; k < n; ++k)
+            if (const size_t i = (first + k) % n; seam[i]) {
+                if (! seam[(i + n - 1) % n])
+                    out.emplace_back(Points{ lines[i].a });
+                out.back().points.push_back(lines[i].b);
+            }
+    }
+    return out;
+}
+
+// Next to a seam the medial axis bends into a corner. Leads the end of the line to the seam instead.
+void lead_to_seam(ThickPolyline &line, const Polylines &seams, double max_width)
+{
+    const Point     end     = line.last_point();
+    double          nearest = max_width;
+    const Polyline *seam    = nullptr;
+    for (const Polyline &candidate : seams)
+        // The axis forks half the length of the seam before it.
+        if (const double distance = (end.projection_onto(candidate) - end).cast<double>().norm(); distance < std::min(nearest, 0.6 * candidate.length())) {
+            nearest = distance;
+            seam    = &candidate;
+        }
+    if (seam == nullptr)
+        return;
+    const double width = std::min(seam->length(), *std::max_element(line.width.begin(), line.width.end()));
+    line.clip_end(std::clamp(0.75 * width - nearest, 0., 0.45 * line.length()));
+    const Point target = seam->length() < 1.5 * max_width ? middle_of(*seam) : line.last_point().projection_onto(*seam);
+    if (target == line.last_point())
+        return;
+    const coordf_t last_width = line.width.back();
+    line.points.push_back(target);
+    line.width.insert(line.width.end(), 2, last_width);
+}
+
+// Lines through the middle of the parts too thin for a wall on each side.
+void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const ExPolygons &walls, const AkdWallsParams &params, VariableWidthLines &out)
+{
+    const AABBTreeLines::LinesDistancer<Line> contours(to_lines(outline));
+    const AABBTreeLines::LinesDistancer<Line> wall_contours(to_lines(walls));
     const float    half_min = 0.5f * float(params.outer.min);
     ThickPolylines    middles;
     std::vector<char> whole;
+    const auto shared = [&middles](const Point &end) {
+        return std::count_if(middles.begin(), middles.end(), [&end](const ThickPolyline &middle) { return middle.first_point() == end || middle.last_point() == end; }) > 1;
+    };
     for (const ExPolygon &gap : opening_ex(gaps, 0.5f * float(params.min_feature))) {
         const size_t found = middles.size();
         // Too small to shorten its line.
         bool         small = false;
         gap.medial_axis(params.min_feature, 1.5 * params.outer.max, &middles);
+        const Polylines seams = walls.empty() ? Polylines() : seams_with_walls(gap, wall_contours, contours);
+        for (size_t i = found; i < middles.size() && ! seams.empty(); ++i)
+            for (int side = 0; side < 2; ++side) {
+                if (! shared(middles[i].last_point()))
+                    lead_to_seam(middles[i], seams, params.outer.max);
+                middles[i].reverse();
+            }
         // The medial axis drops short lines, but a neck, the tip of a spike or a short stroke still needs one.
         Polygons covered;
         for (size_t i = found; i < middles.size(); ++i)
@@ -746,17 +830,13 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
         for (const ExPolygon &rest : covered.empty() ? ExPolygons{ gap } : opening_ex(diff_ex(ExPolygons{ gap }, covered), half_rest))
             if (! offset_ex(rest, -half_rest).empty()) {
                 small = covered.empty();
-                middles.emplace_back(small ? straight_line(rest) : joined_line(rest, middles.data() + found, middles.data() + lines));
+                middles.emplace_back(small ? small_line(rest, seams) : joined_line(rest, middles.data() + found, middles.data() + lines));
             }
         whole.resize(middles.size(), small);
     }
     if (middles.empty())
         return;
 
-    const AABBTreeLines::LinesDistancer<Line> contours(to_lines(outline));
-    const auto shared = [&middles](const Point &end) {
-        return std::count_if(middles.begin(), middles.end(), [&end](const ThickPolyline &middle) { return middle.first_point() == end || middle.last_point() == end; }) > 1;
-    };
     // A line is as long as its round ends reach, so it stops half its width before the end of the part.
     std::vector<std::pair<bool, bool>> ends_free;
     for (size_t i = 0; i < middles.size(); ++i) {
@@ -851,7 +931,7 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
         }
         ExPolygons gaps = diff_ex(areas, covered);
         if (outer)
-            append_thin_walls(gaps, areas, params, lines);
+            append_thin_walls(gaps, areas, covered, params, lines);
         else
             append(out.gaps, std::move(gaps));
         // Walls that meet leave slivers between them.

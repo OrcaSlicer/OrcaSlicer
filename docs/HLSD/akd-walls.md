@@ -42,7 +42,7 @@ wall is better than one more loop.
   straight one where the part is too short for that. Where such strokes meet, as in small letters, they are a little
   wider, and the lines go through instead of making room for a small loop. A short thin stretch of a part with walls
   keeps its walls, if two of the minimum width fit. A line stops half its width before the end of the part, since its
-  end is round. The setting for thin walls does not apply.
+  end is round. Where the part goes on with a wall on each side, it runs up to the end of their loop. The setting for thin walls does not apply.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close
@@ -59,8 +59,9 @@ left.
 
 `WidthField` cuts the contours of an area into steps of half a spacing and measures the thickness at each sample:
 the diameter of the circle that touches the contour there and another side facing it. Sides face each other up to
-an angle of 20 degrees. In a wider wedge the walls turn around the corner and leave no gap. An area with no facing
-sides takes a plain offset, with the same result as the classic generator.
+an angle of 30 degrees, which includes the sharp tips that would otherwise get a short gap infill line. In a wider
+wedge the walls turn around the corner and leave no such gap. An area with no facing sides takes a plain offset,
+with the same result as the classic generator.
 
 A thickness measured at each point alone gives walls that jump at every corner and junction. These rules keep them
 calm:
