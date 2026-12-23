@@ -104,6 +104,8 @@ set(SLIC3R_GUI_SOURCES
     GUI/CalibrationWizardSavePage.hpp
     GUI/CalibrationWizardStartPage.cpp
     GUI/CalibrationWizardStartPage.hpp
+    GUI/HostedCalibrationPage.cpp
+    GUI/HostedCalibrationPage.hpp
     GUI/CaliHistoryDialog.cpp
     GUI/CaliHistoryDialog.hpp
     GUI/Camera.cpp

@@ -4,6 +4,7 @@
 #include "slic3r/Utils/CalibUtils.hpp"
 
 #include "DeviceManager.hpp"
+#include "HostedCalibrationPage.hpp"
 #include "CalibrationWizardPage.hpp"
 #include "CalibrationWizardStartPage.hpp"
 #include "CalibrationWizardPresetPage.hpp"
@@ -51,7 +52,7 @@ struct ConfigIndexValue
     int   index{0};
 };
 
-class CalibrationWizard : public wxPanel, public StagedBuild {
+class CalibrationWizard : public HostedCalibrationPage {
 public:
     CalibrationWizard(wxWindow* parent, CalibMode mode,
         wxWindowID id = wxID_ANY,
@@ -61,19 +62,15 @@ public:
 
     ~CalibrationWizard();
 
-    void on_cali_job_finished(wxCommandEvent& event);
-
-    virtual void on_cali_job_finished(wxString evt_data) {}
-
     CalibrationWizardPageStep* get_curr_step() { return m_curr_step; }
 
     void show_step(CalibrationWizardPageStep* step);
 
-    virtual void update(MachineObject* obj);
+    void update(MachineObject* obj) override;
 
-    virtual void on_device_connected(MachineObject* obj);
+    void on_device_connected(MachineObject* obj) override;
 
-    virtual void update_print_error_info(int code, std::string msg, std::string extra);
+    void update_print_error_info(int code, std::string msg, std::string extra) override;
 
     virtual void set_cali_style(CalibrationStyle style) {
         m_cali_style = style;
@@ -83,17 +80,6 @@ public:
 
     CalibMode get_calibration_mode() { return m_mode; }
 
-    // Stable identifier assigned when this wizard is constructed. It lets an asynchronous
-    // calibration job route completion and errors back to the wizard that started it, even if the
-    // panel's hosted pages or tab selection change while the job is in flight.
-    int job_target_id() const { return m_job_target_id; }
-
-    // Marks the wizard detached from the panel. Retired wizards ignore queued user actions and
-    // completion notifications; already-started uploads continue independently. Flag only: safe to
-    // call from synchronous registry notifications.
-    void retire() { m_retired = true; }
-    bool is_retired() const { return m_retired; }
-
     bool save_preset(const std::string &old_preset_name, const std::string &new_preset_name, const std::map<std::string, ConfigOption *> &key_values, wxString& message);
     bool save_preset_with_index(const std::string &old_preset_name, const std::string &new_preset_name, const std::map<std::string, ConfigIndexValue> &key_values, wxString &message);
 
@@ -101,8 +87,8 @@ public:
     virtual void recover_preset_info(MachineObject *obj);
     virtual void back_preset_info(MachineObject *obj, bool cali_finish, bool back_cali_flag = true);
 
-    void msw_rescale();
-    void on_sys_color_changed();
+    void msw_rescale() override;
+    void on_sys_color_changed() override;
 
 protected:
     void on_cali_go_home();
@@ -116,8 +102,6 @@ protected:
     wxBoxSizer* m_all_pages_sizer;
 
     CalibMode           m_mode;
-    int                 m_job_target_id { 0 };
-    bool                m_retired { false };
     CalibrationStyle    m_cali_style;
     CalibrationMethod   m_cali_method { CalibrationMethod::CALI_METHOD_MANUAL };
     MachineObject*      curr_obj { nullptr };
@@ -216,7 +200,6 @@ protected:
 
 // save printer_type in command event
 wxDECLARE_EVENT(EVT_DEVICE_CHANGED, wxCommandEvent);
-wxDECLARE_EVENT(EVT_CALIBRATION_JOB_FINISHED, wxCommandEvent);
 
 }} // namespace Slic3r::GUI
 

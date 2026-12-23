@@ -79,21 +79,23 @@ Assets live under `resources/calib/`.
 
 Printer-connected pressure advance and flow-rate calibrations have separate
 registry entries from their desktop counterparts. `PrinterCalibration` extends
-the common identity interface with a factory for a hosted `CalibrationWizard`.
-The wizard retains its printer selection, polling, job, result and preset
-workflows. Communication stays behind the printer-agent boundary.
+the common identity interface with a factory for a hosted `HostedCalibrationPage`.
+The step-based `CalibrationWizard` derives from that base and retains its
+printer selection, polling, job, result and preset workflows. Communication
+stays behind the printer-agent boundary.
 
 CalibrationPanel reads the hosted entries when it is built and creates each
-wizard page through its registered workflow, using the registered panel label.
+hosted page through its registered workflow, using the registered panel label.
 It subscribes to registry changes and reconciles hosted pages after the initial
-staged build, without rebuilding surviving wizards. It matches pages by their
+staged build, without rebuilding surviving pages. It matches pages by their
 registration handles, so removing and re-registering the same ID creates a new
 page. Removed pages are detached and retained until the panel is destroyed.
-To add a hosted calibration, implement `PrinterCalibration` and its wizard,
-then register the calibration and panel label. The panel does not require a
-new page count or a calibration-specific construction switch. A wizard that
-sends a calibration print passes its `job_target_id()` in `CalibInfo`, so
-completion and errors return to the originating wizard even if tabs change.
+To add a hosted calibration, implement `PrinterCalibration` and its page
+(`CalibrationWizard` for a step-based workflow), then register the calibration
+and panel label. The panel does not require a new page count or a
+calibration-specific construction switch. A page that sends a calibration print
+passes its `job_target_id()` in `CalibInfo`, so completion and errors return to
+the originating page even if tabs change.
 
 ## Device dialogs
 

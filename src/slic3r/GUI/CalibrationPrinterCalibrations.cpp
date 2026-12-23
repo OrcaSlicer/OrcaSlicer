@@ -2,6 +2,7 @@
 
 #include "CalibrationRegistry.hpp"
 #include "CalibrationWizard.hpp"
+#include "HostedCalibrationPage.hpp"
 
 #include <string_view>
 
@@ -17,7 +18,7 @@ std::string_view PressureAdvancePrinterCalibration::provider() const
     return kBuiltinCalibrationProvider;
 }
 
-CalibrationWizard* PressureAdvancePrinterCalibration::create_page(wxWindow* parent) const
+HostedCalibrationPage* PressureAdvancePrinterCalibration::create_page(wxWindow* parent) const
 {
     return new PressureAdvanceWizard(parent);
 }
@@ -32,7 +33,7 @@ std::string_view FlowRatePrinterCalibration::provider() const
     return kBuiltinCalibrationProvider;
 }
 
-CalibrationWizard* FlowRatePrinterCalibration::create_page(wxWindow* parent) const
+HostedCalibrationPage* FlowRatePrinterCalibration::create_page(wxWindow* parent) const
 {
     return new FlowRateWizard(parent);
 }

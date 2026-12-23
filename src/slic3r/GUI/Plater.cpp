@@ -90,7 +90,7 @@
 #include "slic3r/GUI/Widgets/StaticBox.hpp"
 #include "slic3r/GUI/PrintOptionsDialog.hpp"
 #include "slic3r/GUI/CalibrationPanel.hpp"
-#include "slic3r/GUI/CalibrationWizard.hpp"
+#include "slic3r/GUI/HostedCalibrationPage.hpp"
 #include "slic3r/GUI/Monitor.hpp"
 #include <slic3r/plugin/PluginDescriptor.hpp>
 #include <slic3r/plugin/PluginManager.hpp>
@@ -20989,14 +20989,14 @@ void Plater::send_calibration_job_finished(wxCommandEvent & evt)
 {
     const int job_target_id = evt.GetInt();
     CalibrationPanel* calibration_panel = CalibrationPanel::if_built();
-    CalibrationWizard* curr_wizard = calibration_panel != nullptr ? calibration_panel->find_active_wizard(job_target_id) : nullptr;
-    if (curr_wizard != nullptr) {
+    HostedCalibrationPage* curr_page = calibration_panel != nullptr ? calibration_panel->find_active_hosted_page(job_target_id) : nullptr;
+    if (curr_page != nullptr) {
         p->main_frame->request_select_tab(TAB_ID_CALIBRATION);
-        calibration_panel->select_wizard_page(curr_wizard);
+        calibration_panel->select_hosted_page(curr_page);
         wxCommandEvent event(EVT_CALIBRATION_JOB_FINISHED);
         event.SetString(evt.GetString());
-        event.SetEventObject(curr_wizard);
-        wxPostEvent(curr_wizard, event);
+        event.SetEventObject(curr_page);
+        wxPostEvent(curr_page, event);
     }
     evt.Skip();
 }
@@ -21851,10 +21851,10 @@ void Plater::update_calibration_print_error_info(int job_target_id, int code, st
     CalibrationPanel* calibration = CalibrationPanel::if_built();
     if (calibration == nullptr)
         return;
-    CalibrationWizard* wizard = calibration->find_active_wizard(job_target_id);
-    if (wizard == nullptr)
+    HostedCalibrationPage* page = calibration->find_active_hosted_page(job_target_id);
+    if (page == nullptr)
         return;
-    wizard->update_print_error_info(code, std::move(msg), std::move(extra));
+    page->update_print_error_info(code, std::move(msg), std::move(extra));
 }
 
 wxString Plater::get_project_filename(const wxString& extension) const

@@ -22,7 +22,7 @@ class MachineObject;
 
 namespace GUI {
 
-class CalibrationWizard;
+class HostedCalibrationPage;
 class Plater;
 
 struct CalibrationEntry;
@@ -84,8 +84,8 @@ public:
 class PrinterCalibration : public Calibration
 {
 public:
-    // Builds a non-null wizard page parented to `parent`; wxWidgets owns the page through its parent.
-    virtual CalibrationWizard* create_page(wxWindow* parent) const = 0;
+    // Builds a non-null hosted page parented to `parent`; wxWidgets owns the page through its parent.
+    virtual HostedCalibrationPage* create_page(wxWindow* parent) const = 0;
 };
 
 // One printer-connected modal workflow. The host caches the dialog and updates it while the printer

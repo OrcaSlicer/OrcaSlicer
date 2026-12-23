@@ -146,7 +146,7 @@ class PressureAdvancePrinterCalibration final : public PrinterCalibration
 public:
     std::string_view id() const override;
     std::string_view provider() const override;
-    CalibrationWizard* create_page(wxWindow* parent) const override;
+    HostedCalibrationPage* create_page(wxWindow* parent) const override;
 };
 
 class FlowRatePrinterCalibration final : public PrinterCalibration
@@ -154,7 +154,7 @@ class FlowRatePrinterCalibration final : public PrinterCalibration
 public:
     std::string_view id() const override;
     std::string_view provider() const override;
-    CalibrationWizard* create_page(wxWindow* parent) const override;
+    HostedCalibrationPage* create_page(wxWindow* parent) const override;
 };
 
 // Orca's built-in printer-connected modal calibrations. Each drives its existing device dialog.

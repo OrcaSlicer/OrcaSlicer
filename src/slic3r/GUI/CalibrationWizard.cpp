@@ -1,4 +1,5 @@
 #include "CalibrationWizard.hpp"
+#include "HostedCalibrationPage.hpp"
 #include "CalibUtils.hpp"
 #include "I18N.hpp"
 #include "GUI_App.hpp"
@@ -34,7 +35,6 @@
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include <wx/arrstr.h>
 #include <algorithm>
-#include <atomic>
 #include "slic3r/GUI/GUI.hpp"
 #include "libslic3r/ParameterUtils.hpp"
 
@@ -43,21 +43,10 @@ namespace Slic3r { namespace GUI {
 #define CALIBRATION_DEBUG
 
 wxDEFINE_EVENT(EVT_DEVICE_CHANGED, wxCommandEvent);
-wxDEFINE_EVENT(EVT_CALIBRATION_JOB_FINISHED, wxCommandEvent);
 
 static const wxString NA_STR = _L("N/A");
 static const float MIN_PA_K_VALUE_STEP = 0.001;
 static const int MAX_PA_HISTORY_RESULTS_NUMS = 16;
-
-namespace {
-
-int allocate_job_target_id()
-{
-    static std::atomic<int> next_id{ 1 };
-    return next_id.fetch_add(1, std::memory_order_relaxed);
-}
-
-} // namespace
 
 std::map<int, Preset*> get_cached_selected_filament(MachineObject* obj) {
     std::map<int, Preset*> selected_filament_map;
@@ -113,9 +102,8 @@ bool is_pa_params_valid(const Calib_Params& params)
 }
 
 CalibrationWizard::CalibrationWizard(wxWindow* parent, CalibMode mode, wxWindowID id, const wxPoint& pos, const wxSize& size, long style)
-    : wxPanel(parent, id, pos, size, style)
+    : HostedCalibrationPage(parent, id, pos, size, style)
     , m_mode(mode)
-    , m_job_target_id(allocate_job_target_id())
 {
     SetBackgroundColour(wxColour(0xEEEEEE));
 
@@ -140,8 +128,6 @@ CalibrationWizard::CalibrationWizard(wxWindow* parent, CalibMode mode, wxWindowI
     this->SetSizer(main_sizer);
     this->Layout();
     main_sizer->Fit(this);
-
-    Bind(EVT_CALIBRATION_JOB_FINISHED, &CalibrationWizard::on_cali_job_finished, this);
 
 #if !BBL_RELEASE_TO_PUBLIC
     this->Bind(wxEVT_CHAR_HOOK, [this](auto& evt) {
@@ -178,16 +164,6 @@ void CalibrationWizard::add_page_step(CalibrationWizardPageStep*& step, std::fun
         m_all_pages_sizer->Add(step->page, 1, wxEXPAND | wxALL, FromDIP(25));
         step->page->Hide();
     });
-}
-
-void CalibrationWizard::on_cali_job_finished(wxCommandEvent& event)
-{
-    if (is_retired()) {
-        event.Skip();
-        return;
-    }
-    this->on_cali_job_finished(event.GetString());
-    event.Skip();
 }
 
 void CalibrationWizard::show_step(CalibrationWizardPageStep* step)

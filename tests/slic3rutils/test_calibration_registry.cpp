@@ -6,8 +6,12 @@
 #include "slic3r/GUI/CalibrationBuiltins.hpp"
 #include "slic3r/GUI/CalibrationBuiltinsHelpers.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
+#include "slic3r/GUI/HostedCalibrationPage.hpp"
+#include "slic3r/GUI/StagedBuild.hpp"
 
 #include "libslic3r/PrintConfig.hpp"
+
+#include <wx/panel.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -39,6 +43,7 @@ using Slic3r::GUI::CalibrationSessionHost;
 using Slic3r::GUI::CalibrationSessionLifetime;
 using Slic3r::GUI::CalibrationSubscription;
 using Slic3r::GUI::DeviceCalibration;
+using Slic3r::GUI::HostedCalibrationPage;
 using Slic3r::GUI::PrinterCalibration;
 using Slic3r::GUI::ProjectCalibration;
 using Slic3r::GUI::activate_calibration_session;
@@ -52,6 +57,11 @@ static_assert(std::is_base_of_v<Calibration, ProjectCalibration>);
 static_assert(std::is_base_of_v<Calibration, PrinterCalibration>);
 static_assert(std::is_base_of_v<Calibration, DeviceCalibration>);
 static_assert(std::has_virtual_destructor_v<Calibration>);
+static_assert(std::is_base_of_v<wxPanel, HostedCalibrationPage>);
+static_assert(std::is_base_of_v<Slic3r::GUI::StagedBuild, HostedCalibrationPage>);
+static_assert(!std::is_abstract_v<HostedCalibrationPage>);
+static_assert(std::is_same_v<decltype(&PrinterCalibration::create_page),
+                             HostedCalibrationPage* (PrinterCalibration::*)(wxWindow*) const>);
 
 // A minimal project calibration for registry tests. The descriptor fixtures need an object whose
 // identity matches the descriptor; the registry contract is what these tests exercise.
@@ -81,8 +91,8 @@ private:
     std::function<void(const CalibrationEntryHandle&)> m_on_open;
 };
 
-// A minimal printer-connected calibration facet for hosted registry tests. The wizard itself is out of
-// scope here, so the factory returns null.
+// A minimal printer-connected calibration facet for hosted registry tests. The hosted page itself is out
+// of scope here, so the factory returns null.
 class TestPrinterCalibration final : public PrinterCalibration
 {
 public:
@@ -90,7 +100,7 @@ public:
 
     std::string_view id() const override { return m_id; }
     std::string_view provider() const override { return m_provider; }
-    Slic3r::GUI::CalibrationWizard* create_page(wxWindow*) const override { return nullptr; }
+    Slic3r::GUI::HostedCalibrationPage* create_page(wxWindow*) const override { return nullptr; }
 
 private:
     std::string m_id;

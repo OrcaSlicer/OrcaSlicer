@@ -1,7 +1,7 @@
 #ifndef slic3r_GUI_CalibrationPanel_hpp_
 #define slic3r_GUI_CalibrationPanel_hpp_
 
-#include "CalibrationWizard.hpp"
+#include "HostedCalibrationPage.hpp"
 #include "CalibrationRegistry.hpp"
 #include "Tabbook.hpp"
 #include "Lazy.hpp"
@@ -115,11 +115,11 @@ public:
     // Activates the existing active hosted page a calibration session names, without rebuilding or
     // rehosting it. A session naming a removed entry's retained page returns false.
     bool activate_hosted_page(const CalibrationSession& session);
-    // Selects the active hosted page showing `wizard`. Returns false when no active page shows it.
-    bool select_wizard_page(CalibrationWizard* wizard);
-    // Returns the active wizard page with this exact job target token, only while its registration
+    // Selects the active hosted page showing `page`. Returns false when no active page shows it.
+    bool select_hosted_page(HostedCalibrationPage* page);
+    // Returns the active hosted page with this exact job target token, only while its registration
     // entry is still current. Retired pages are never returned; null when no active page matches.
-    CalibrationWizard* find_active_wizard(int token) const;
+    HostedCalibrationPage* find_active_hosted_page(int token) const;
     void update_print_error_info(int code, std::string msg, std::string extra);
     void update_all();
     void show_status(int status);
@@ -132,7 +132,7 @@ protected:
     struct HostedPage
     {
         CalibrationEntryHandle entry;
-        CalibrationWizard*     page{nullptr};
+        HostedCalibrationPage* page{nullptr};
         // Set for pages added after construction until the panel initializes only that page against
         // the ready selected printer. Existing pages keep using the normal connection transition.
         bool                   needs_device_connection{false};

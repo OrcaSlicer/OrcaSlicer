@@ -17,8 +17,8 @@
 #include <cstddef>
 #include "slic3r/GUI/Tabbook.hpp"
 #include <wx/colour.h>
-#include "slic3r/GUI/CalibrationWizard.hpp"
 #include "slic3r/GUI/CalibrationRegistry.hpp"
+#include "slic3r/GUI/HostedCalibrationPage.hpp"
 #include "LazyPage.hpp"
 #include <wx/dcgraph.h>
 #include <wx/weakref.h>
@@ -65,7 +65,7 @@ wxString calibration_panel_label(const CalibrationEntry& entry)
 class PendingHostedPage
 {
 public:
-    explicit PendingHostedPage(CalibrationWizard* page) : m_page(page) {}
+    explicit PendingHostedPage(HostedCalibrationPage* page) : m_page(page) {}
     ~PendingHostedPage()
     {
         if (m_page) {
@@ -77,11 +77,11 @@ public:
     PendingHostedPage(const PendingHostedPage&)            = delete;
     PendingHostedPage& operator=(const PendingHostedPage&) = delete;
 
-    CalibrationWizard* get() const { return m_page; }
-    CalibrationWizard* release() { return std::exchange(m_page, nullptr); }
+    HostedCalibrationPage* get() const { return m_page; }
+    HostedCalibrationPage* release() { return std::exchange(m_page, nullptr); }
 
 private:
-    CalibrationWizard* m_page;
+    HostedCalibrationPage* m_page;
 };
 
 } // namespace
@@ -554,7 +554,7 @@ void CalibrationPanel::init_tabpanel() {
         const auto printer_calibration = entry->printer_calibration();
         if (printer_calibration == nullptr)
             continue;
-        CalibrationWizard* page = printer_calibration->create_page(m_tabpanel);
+        HostedCalibrationPage* page = printer_calibration->create_page(m_tabpanel);
         wxASSERT(page != nullptr);
         if (page != nullptr)
             m_hosted_pages.push_back({entry, page});
@@ -620,18 +620,18 @@ bool CalibrationPanel::activate_hosted_page(const CalibrationSession& session)
     return false;
 }
 
-bool CalibrationPanel::select_wizard_page(CalibrationWizard* wizard)
+bool CalibrationPanel::select_hosted_page(HostedCalibrationPage* page)
 {
-    if (wizard == nullptr)
+    if (page == nullptr)
         return false;
     for (size_t i = 0; i < m_hosted_pages.size(); ++i) {
-        if (!m_hosted_pages[i].retired && m_hosted_pages[i].page == wizard)
+        if (!m_hosted_pages[i].retired && m_hosted_pages[i].page == page)
             return select_hosted_page_index(int(i));
     }
     return false;
 }
 
-CalibrationWizard* CalibrationPanel::find_active_wizard(int token) const
+HostedCalibrationPage* CalibrationPanel::find_active_hosted_page(int token) const
 {
     for (const HostedPage& hosted : m_hosted_pages) {
         if (hosted.retired || hosted.page == nullptr || hosted.entry == nullptr)
@@ -732,7 +732,7 @@ void CalibrationPanel::refresh_hosted_pages()
 
     const std::vector<CalibrationEntryHandle> hosted_entries = calibration_registry().hosted_pages();
     const int selected_index = m_tabpanel->GetSelection();
-    CalibrationWizard* selected_page = nullptr;
+    HostedCalibrationPage* selected_page = nullptr;
     if (selected_index >= 0 && selected_index < int(m_hosted_pages.size()))
         selected_page = m_hosted_pages[selected_index].page;
 
@@ -799,7 +799,7 @@ void CalibrationPanel::refresh_hosted_pages()
         if (calibration_registry().find(entry->id()) != entry)
             continue;
 
-        CalibrationWizard* page = printer_calibration->create_page(m_tabpanel);
+        HostedCalibrationPage* page = printer_calibration->create_page(m_tabpanel);
         wxASSERT(page != nullptr);
         if (page == nullptr)
             continue;
@@ -817,7 +817,7 @@ void CalibrationPanel::refresh_hosted_pages()
             retain_retired_page({entry, pending.release(), false});
             continue;
         }
-        CalibrationWizard* added = pending.release();
+        HostedCalibrationPage* added = pending.release();
         m_hosted_pages.push_back({entry, added, true});
         initialize_hosted_page(m_hosted_pages.back());
     }
