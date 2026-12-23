@@ -6,6 +6,7 @@
 #include "DevFilaSystem.h"
 
 #include <cstdlib>
+#include <set>
 #include <nlohmann/json.hpp>
 #include "slic3r/GUI/DeviceManager.hpp"
 #include "slic3r/GUI/I18N.hpp"
@@ -741,6 +742,65 @@ std::optional<DevAmsSlotId> DevNozzleSystem::GetBindAmsSlot(const DevNozzle& noz
     const int vt_id = 255 - addr;
     if (m_owner->get_vt_slot(std::to_string(vt_id)) != nullptr) { return DevAmsSlotId{ vt_id, 0 }; }
     return std::nullopt;
+}
+
+std::vector<DevNozzleSystem::RackHotendSlot> DevNozzleSystem::GetRackHotendSlots() const
+{
+    std::vector<RackHotendSlot> slots;
+    if (!m_owner || !m_nozzle_rack || !m_nozzle_rack->IsDirectConnectedRack()) { return slots; }
+    auto fila_sys = m_owner->GetFilaSystem();
+    if (!fila_sys) { return slots; }
+
+    const auto has_slot = [this, fila_sys](const DevAmsSlotId& slot) {
+        return fila_sys->GetAmsTray(std::to_string(slot.first), std::to_string(slot.second)) != nullptr ||
+               (slot.second == 0 && m_owner->get_vt_slot(std::to_string(slot.first)) != nullptr);
+    };
+    // A unit other than the rack's own AMS feeds one hotend, so each of its trays takes a place of its own there. When
+    // two hotends list the same unit, the one at the lower address counts its trays.
+    std::set<int> claimed_units;
+    const auto add_hotend = [&](const DevNozzle& nozzle) {
+        if (nozzle.IsEmpty() || nozzle.IsUnknown() || nozzle.IsAbnormal() || !nozzle.GetAddrId().has_value()) { return; }
+        const int addr = nozzle.GetAddrId().value();
+        std::set<int> own_units;
+        for (const int ams_id : nozzle.GetBindAms()) {
+            const DevAms* ams = fila_sys->GetAmsById(std::to_string(ams_id));
+            if (ams && !ams->IsRackConnected() && claimed_units.insert(ams_id).second) { own_units.insert(ams_id); }
+        }
+        std::set<DevAmsSlotId> seen;
+        // A slot's place follows its unit, whichever way the slot is found.
+        const auto add = [&](const DevAmsSlotId& slot) {
+            if (has_slot(slot) && seen.insert(slot).second) { slots.push_back({ addr, slot, own_units.count(slot.first) != 0 }); }
+        };
+
+        // The slot feeding it now, else its lane on the rack's own AMS, else its external spool.
+        if (const auto bound = GetBindAmsSlot(nozzle)) { add(*bound); }
+        // Its lane on the rack's own AMS even while another slot feeds it.
+        for (const auto& [ams_id, ams] : fila_sys->GetAmsList()) {
+            if (ams && ams->IsRackConnected()) { add({ atoi(ams_id.c_str()), addr }); }
+        }
+        // Every tray of a unit bound to it.
+        for (const int ams_id : nozzle.GetBindAms()) {
+            const DevAms* ams = fila_sys->GetAmsById(std::to_string(ams_id));
+            if (!ams) { continue; }
+            for (const auto& [tray_id, tray] : ams->GetTrays()) {
+                if (tray) { add({ ams_id, atoi(tray_id.c_str()) }); }
+            }
+        }
+        // Its external spool.
+        add({ 255 - addr, 0 });
+    };
+
+    // By address, so the list and which hotend counts a shared unit don't depend on the hotend the toolhead holds. A
+    // hotend on the toolhead comes before a rack entry at the same address.
+    std::map<int, const DevNozzle*> by_address;
+    for (const auto& [id, nozzle] : m_ext_nozzles) {
+        if (nozzle.GetAddrId().has_value()) { by_address.emplace(nozzle.GetAddrId().value(), &nozzle); }
+    }
+    for (const auto& [id, nozzle] : m_nozzle_rack->GetRackNozzles()) {
+        if (nozzle.GetAddrId().has_value()) { by_address.emplace(nozzle.GetAddrId().value(), &nozzle); }
+    }
+    for (const auto& [addr, nozzle] : by_address) { add_hotend(*nozzle); }
+    return slots;
 }
 
 // The other direction: slot n of the rack's own AMS and external spool 255 - n feed hotend n; any other AMS
