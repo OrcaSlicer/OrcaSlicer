@@ -1,8 +1,11 @@
 #include <catch2/catch_message.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include "libslic3r/Model.hpp"
 #include "libslic3r/TexturePainting.hpp"
+#include "libslic3r/TextureToColor/ColorUtils.hpp"
 #include "texture_import_cgal.hpp"
 
 #include <algorithm>
@@ -78,4 +81,11 @@ TEST_CASE("An OBJ preserves both MTL colors through filament matching", "[Textur
 TEST_CASE("An OBJ resolves its MTL and external JPEG through filament matching", "[TextureImport][OBJ][Regression]")
 {
     check_texture_import("two_color_sphere/test_two_color_sphere_textured.obj");
+}
+
+TEST_CASE("CIEDE2000 color difference matches the reference formula", "[TextureImport]")
+{
+    using namespace Slic3r::tex2color::color_utils;
+    // Red against orange weighs the hue term T; the reference formula gives 21.1648.
+    CHECK_THAT(calc_rgb_color_difference_by_ciede2000({255, 0, 0}, {255, 128, 0}), Catch::Matchers::WithinAbs(21.1648, 1e-3));
 }

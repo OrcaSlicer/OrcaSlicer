@@ -8,6 +8,7 @@
 #include "slic3r/GUI/I18N.hpp"
 #include "libslic3r/Measure.hpp"
 #include "libslic3r/Color.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 #include <string>
 #include <array>
 #include "libslic3r/Point.hpp"
@@ -38,10 +39,10 @@ enum class AssemblyMode : unsigned char {
     FACE_FACE,
     POINT_POINT,
 };
-static const Slic3r::ColorRGBA SELECTED_1ST_COLOR = {0.25f, 0.75f, 0.75f, 1.0f};
-static const Slic3r::ColorRGBA SELECTED_2ND_COLOR = {0.75f, 0.25f, 0.75f, 1.0f};
+// ORCA: selection colors follow the color set
+inline const Slic3r::ColorRGBA& selected_1st_color() { return ui_colors().measure_pair[0]; }
+inline const Slic3r::ColorRGBA& selected_2nd_color() { return ui_colors().measure_pair[1]; }
 static const Slic3r::ColorRGBA NEUTRAL_COLOR      = {0.5f, 0.5f, 0.5f, 1.0f};
-static const Slic3r::ColorRGBA HOVER_COLOR        = ColorRGBA::GREEN();
 
 static const int POINT_ID        = 100;
 static const int EDGE_ID         = 200;
@@ -96,11 +97,7 @@ protected:
         POINT,
         EDGE,
         CIRCLE,
-        CIRCLE_1,
-        CIRCLE_2,
         PLANE,
-        PLANE_1,
-        PLANE_2,
         SPHERE_1,
         SPHERE_2,
     };
@@ -171,6 +168,7 @@ protected:
     Measure::MeasurementResult m_measurement_result;
     Measure::AssemblyAction    m_assembly_action;
     std::map<GLVolume*, std::shared_ptr<Measure::Measuring>> m_mesh_measure_map;
+    std::map<GLVolume*, Transform3d> m_mesh_measure_transform;
     std::shared_ptr<Measure::Measuring>                      m_curr_measuring{nullptr};
 
     //first feature
@@ -179,12 +177,13 @@ protected:
     struct CircleGLModel
     {
         PickingModel circle;
-        Measure::SurfaceFeature *last_circle_feature{nullptr};
+        std::optional<Measure::SurfaceFeature> last_circle_feature;
         float                    inv_zoom{0};
     };
     CircleGLModel  m_curr_circle;
     CircleGLModel  m_feature_circle_first;
     CircleGLModel  m_feature_circle_second;
+    // GripperType::UNDEFINE builds the circle without a gripper, for the selected circles.
     void           init_circle_glmodel(GripperType gripper_type, const Measure::SurfaceFeature &feature, CircleGLModel &circle_gl_model, float inv_zoom);
 
     struct PlaneGLModel {
@@ -194,6 +193,7 @@ protected:
     PlaneGLModel m_curr_plane;
     PlaneGLModel m_feature_plane_first;
     PlaneGLModel m_feature_plane_second;
+    // GripperType::UNDEFINE builds the plane without a gripper, for the selected planes.
     void  init_plane_glmodel(GripperType gripper_type, const Measure::SurfaceFeature &feature, PlaneGLModel &plane_gl_model);
 
     struct Dimensioning
@@ -221,12 +221,10 @@ protected:
     std::optional<Vec3d> m_curr_point_on_feature_position;
 
     // These hold information to decide whether recalculation is necessary:
-    float m_last_inv_zoom{ 0.0f };
     std::optional<Measure::SurfaceFeature> m_last_circle_feature;
     int m_last_plane_idx{ -1 };
 
     bool m_mouse_left_down{ false }; // for detection left_up of this gizmo
-    bool m_mouse_left_down_mesh_deal{false};//for pick mesh
 
     KeyAutoRepeatFilter m_shift_kar_filter;
 
@@ -292,7 +290,13 @@ protected:
     void update_measurement_result();
 
     void reset_all_pick();
-    void reset_gripper_pick(GripperType id,bool is_all = false);
+    void reset_gripper_pick(GripperType id);
+    void reset_hover_gripper_pick();
+    // Returns true when a click can select a live selection sphere under the cursor, or else the hovered feature
+    // and, in point selection, the point on it. The hovered feature needs no gripper hit, since its highlight can be thinner than its hover band.
+    bool can_pick() const;
+    // Records the volume of a newly selected feature, as the first or the second selection.
+    void record_hit_volume(const SelectedFeatures::Item &item, bool is_second);
     void register_single_mesh_pick();
     //void update_single_mesh_pick(GLVolume* v);
 

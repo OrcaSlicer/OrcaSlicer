@@ -1,5 +1,7 @@
 #include "GLGizmoCut.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include "slic3r/GUI/GLCanvas3D.hpp"
+#include "slic3r/GUI/GUI_Colors.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -29,6 +31,7 @@
 #include "slic3r/GUI/GUI.hpp"
 #include "slic3r/GUI/SceneRaycaster.hpp"
 #include <memory>
+#include <optional>
 #include "slic3r/GUI/3DScene.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/Line.hpp"
@@ -78,8 +81,9 @@ namespace Slic3r {
 namespace GUI {
 
 static const ColorRGBA GRABBER_COLOR = ColorRGBA::YELLOW();
-static const ColorRGBA UPPER_PART_COLOR = ColorRGBA::CYAN();
-static const ColorRGBA LOWER_PART_COLOR = ColorRGBA::MAGENTA();
+// ORCA: part colors follow the color set
+static const ColorRGBA& upper_part_color() { return ui_colors().cut_pair[0]; }
+static const ColorRGBA& lower_part_color() { return ui_colors().cut_pair[1]; }
 static const ColorRGBA MODIFIER_COLOR   = ColorRGBA(0.75f, 0.75f, 0.75f, 0.5f);
 
 // connector colors
@@ -94,7 +98,7 @@ static const ColorRGBA CONNECTOR_ERR_COLOR  = ColorRGBA(1.0f, 0.3f, 0.3f, 0.5f);
 static const ColorRGBA HOVERED_ERR_COLOR    = ColorRGBA(1.0f, 0.3f, 0.3f, 1.0f);
 
 static const ColorRGBA CUT_PLANE_DEF_COLOR  = ColorRGBA(0.9f, 0.9f, 0.9f, 0.5f);
-static const ColorRGBA CUT_PLANE_ERR_COLOR  = ColorRGBA(1.0f, 0.8f, 0.8f, 0.5f);
+static const ColorRGBA CUT_PLANE_ERR_COLOR  = ColorRGBA(1.0f, 0.3f, 0.3f, 0.5f); // ORCA: darker red, also visible with red-green colorblindness
 
 const unsigned int AngleResolution = 64;
 const unsigned int ScaleStepsCount = 72;
@@ -438,9 +442,18 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
         if (! m_connectors_editing && mouse_event.GetModifiers() == wxMOD_NONE &&
             CutMode(m_mode) == CutMode::cutPlanar) {
             // Check the internal part raycasters.
-            if (! m_part_selection.valid())
+            const bool had_part_selection = m_part_selection.valid();
+            if (!had_part_selection) {
+                if (!is_mouse_over_selected_object(mouse_pos))
+                    return true;
                 process_contours();
-            m_part_selection.toggle_selection(mouse_pos);
+            }
+            if (!m_part_selection.toggle_selection(mouse_pos)) {
+                // An empty-space click must not enter contour cutting mode.
+                if (!had_part_selection)
+                    reset_cut_by_contours();
+                return true;
+            }
             check_and_update_connectors_state(); // after a contour is deactivated, its connectors are inside the object
             return true;
         }
@@ -457,6 +470,23 @@ bool GLGizmoCut3D::on_mouse(const wxMouseEvent &mouse_event)
     else if (pending_right_up && mouse_event.RightUp()) {
         pending_right_up = false;
         return true;
+    }
+    return false;
+}
+
+bool GLGizmoCut3D::is_mouse_over_selected_object(const Vec2d& mouse_pos) const
+{
+    const Selection& selection = m_parent.get_selection();
+    const Camera& camera = wxGetApp().plater()->get_camera();
+    Vec3f position, normal;
+    for (unsigned int id : selection.get_volume_idxs()) {
+        const GLVolume* volume = selection.get_volume(id);
+        // Fall back to the cut-part hit test if the original raycaster is unavailable.
+        if (volume == nullptr || volume->mesh_raycaster == nullptr)
+            return true;
+        // Ignore the cut plane: this only checks whether building cut parts is necessary.
+        if (volume->mesh_raycaster->closest_hit(mouse_pos, volume->world_matrix(), camera, position, normal))
+            return true;
     }
     return false;
 }
@@ -827,17 +857,10 @@ indexed_triangle_set GLGizmoCut3D::its_make_groove_plane()
     const float plane_half_height   = 0.5f * cut_plane_length;  // y
 
     const float slot_half_depth   = 0.5f * m_groove.depth;    // z
-    float slot_front_z          = slot_half_depth;
-    float slot_back_z           = -slot_half_depth;
 
     const float flap_taper_offset = plane_half_height * tan(m_groove.angle);
 
-    float slot_mouth_outer_x = slot_neck_half_width + flap_taper_offset; // upper_x extension
-    float slot_neck_outer_x = slot_mouth_half_width + flap_taper_offset; // lower_x extension
-    float slot_outer_x_max   = std::max(slot_neck_outer_x, slot_mouth_outer_x);  // max x extension
-
-    float slot_neck_inner_x = slot_neck_half_width - flap_taper_offset; // upper_x narrowing
-    float slot_mouth_inner_x = slot_mouth_half_width - flap_taper_offset; // lower_x narrowing
+    const float slot_outer_x_max  = std::max(slot_mouth_half_width, slot_neck_half_width) + flap_taper_offset;  // max x extension
 
     const float wall_thickness = 0.02f; // 0.02f * (float)get_grabber_mean_size(m_bounding_box);   // cut_plane_thiknes
 
@@ -853,6 +876,14 @@ indexed_triangle_set GLGizmoCut3D::its_make_groove_plane()
         bool is_first_groove = i == 0; // when a groove is not the last groove, then limit the extent of the right plane so that it doesnt overlap the next groove 
         bool is_last_groove  = i == groove_count - 1; // do the same in reverse if a groove is not the first groove
         size_t vertex_index_offset      = mesh.vertices.size();
+
+        // The back face below shifts these, so each groove starts from its own copy.
+        float slot_front_z       = slot_half_depth;
+        float slot_back_z        = -slot_half_depth;
+        float slot_mouth_outer_x = slot_neck_half_width + flap_taper_offset; // upper_x extension
+        float slot_neck_outer_x  = slot_mouth_half_width + flap_taper_offset; // lower_x extension
+        float slot_neck_inner_x  = slot_neck_half_width - flap_taper_offset; // upper_x narrowing
+        float slot_mouth_inner_x = slot_mouth_half_width - flap_taper_offset; // lower_x narrowing
 
         // Calculate the x-axis offset for this dovetail
         float groove_offset_factor_start = -.5 * ((groove_count - 1));
@@ -1232,8 +1263,8 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
 
         // render sphere grabber
         size = m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
-        color = m_hover_id == Y ? ColorRGBA::Y() : // ORCA match axis colors
-                m_hover_id == X ? ColorRGBA::X() : // ORCA match axis colors
+        color = m_hover_id == Y ? ui_colors().axes[Y] : // ORCA match axis colors
+                m_hover_id == X ? ui_colors().axes[X] : // ORCA match axis colors
                 m_hover_id == Z ? GRABBER_COLOR                     :   ColorRGBA::GRAY();
         render_model(m_sphere.model, color, view_matrix * translation_transform(m_grabber_connection_len * Vec3d::UnitZ()) * scale_transform(size));
     }
@@ -1247,7 +1278,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         size = m_dragging && m_hover_id == X ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
         const Vec3d cone_scale = Vec3d(0.75 * size, 0.75 * size, 1.8 * size);
         //color = m_hover_id == X ? complementary(ColorRGBA::X()) : ColorRGBA::X();
-        color = ColorRGBA::X(); // ORCA match axis colors
+        color = ui_colors().axes[X]; // ORCA match axis colors
 
         if (m_hover_id == X) {
             render_grabber_connection(color, view_matrix);
@@ -1267,7 +1298,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         size = m_dragging && m_hover_id == Y ? get_dragging_half_size(mean_size) : get_half_size(mean_size);
         const Vec3d cone_scale = Vec3d(0.75 * size, 0.75 * size, 1.8 * size);
         //color = m_hover_id == Y ? complementary(ColorRGBA::Y()) : ColorRGBA::Y();
-        color = ColorRGBA::Y(); // ORCA match axis colors
+        color = ui_colors().axes[Y]; // ORCA match axis colors
 
         if (m_hover_id == Y) {
             render_grabber_connection(color, view_matrix);
@@ -1287,7 +1318,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         if (no_xy_grabber_hovered || m_hover_id == CutPlaneZRotation)
         {
             size = 0.75 * (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
-            color = ColorRGBA::Z(); // ORCA match axis colors
+            color = ui_colors().axes[Z]; // ORCA match axis colors
             const ColorRGBA cp_color = m_hover_id == CutPlaneZRotation ? color : m_plane.model.get_color();
 
             const double grabber_shift = -1.75 * m_grabber_connection_len;
@@ -1314,7 +1345,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         if (no_xy_grabber_hovered || m_hover_id == CutPlaneXMove)
         {
             size = (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
-            color = m_hover_id == CutPlaneXMove ? ColorRGBA::X() : m_plane.model.get_color(); // ORCA match axis colors
+            color = m_hover_id == CutPlaneXMove ? ui_colors().axes[X] : m_plane.model.get_color(); // ORCA match axis colors
 
             render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(0.5 * PI * Vec3d::UnitY()), 0.75);
 
@@ -1332,7 +1363,7 @@ void GLGizmoCut3D::render_cut_plane_grabbers()
         if (m_groove.angle > 0.0f && (no_xy_grabber_hovered || m_hover_id == CutPlaneYMove))
         {
             size = (m_dragging ? get_dragging_half_size(mean_size) : get_half_size(mean_size));
-            color = m_hover_id == CutPlaneYMove ? ColorRGBA::Y() : m_plane.model.get_color(); // ORCA match axis colors
+            color = m_hover_id == CutPlaneYMove ? ui_colors().axes[Y] : m_plane.model.get_color(); // ORCA match axis colors
 
             render_grabber_connection(GRABBER_COLOR, view_matrix * rotation_transform(-0.5 * PI * Vec3d::UnitX()), 0.75);
 
@@ -1397,34 +1428,44 @@ void GLGizmoCut3D::on_load(cereal::BinaryInputArchive& ar)
     float groove_angle;
     float groove_depth_tolerance;
     float groove_width_tolerance;
+    int   groove_count;
+    float groove_gap;
 
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, mode, m_connectors_editing,
         m_ar_plane_center, m_rotation_m,
-        groove_depth, groove_width, groove_flaps_angle, groove_angle, groove_depth_tolerance, groove_width_tolerance);
+        groove_depth, groove_width, groove_flaps_angle, groove_angle, groove_depth_tolerance, groove_width_tolerance,
+        groove_count, groove_gap);
 
     m_start_dragging_m = m_rotation_m;
 
     m_transformed_bounding_box = transformed_bounding_box(m_ar_plane_center, m_rotation_m);
     set_center_pos(m_ar_plane_center);
 
+    // Restored in every mode, so an undo that also changes the mode brings them back too.
+    const bool groove_changed = !is_approx(m_groove.depth          , groove_depth) ||
+                                !is_approx(m_groove.width          , groove_width) ||
+                                !is_approx(m_groove.flaps_angle    , groove_flaps_angle) ||
+                                !is_approx(m_groove.angle          , groove_angle) ||
+                                !is_approx(m_groove.depth_tolerance, groove_depth_tolerance) ||
+                                !is_approx(m_groove.width_tolerance, groove_width_tolerance) ||
+                                m_groove_count != groove_count ||
+                                !is_approx(m_groove_gap, groove_gap);
+    if (groove_changed) {
+        m_groove.depth          = groove_depth;
+        m_groove.width          = groove_width;
+        m_groove.flaps_angle    = groove_flaps_angle;
+        m_groove.angle          = groove_angle;
+        m_groove.depth_tolerance= groove_depth_tolerance;
+        m_groove.width_tolerance= groove_width_tolerance;
+        m_groove_count          = groove_count;
+        m_groove_gap            = groove_gap;
+    }
+
     if (m_mode != mode)
         switch_to_mode(mode);
     else if (CutMode(m_mode) == CutMode::cutTongueAndGroove) {
-        if (!is_approx(m_groove.depth          , groove_depth) ||
-            !is_approx(m_groove.width          , groove_width) ||
-            !is_approx(m_groove.flaps_angle    , groove_flaps_angle) ||
-            !is_approx(m_groove.angle          , groove_angle) ||
-            !is_approx(m_groove.depth_tolerance, groove_depth_tolerance) ||
-            !is_approx(m_groove.width_tolerance, groove_width_tolerance) ) 
-        {
-            m_groove.depth          = groove_depth;
-            m_groove.width          = groove_width;
-            m_groove.flaps_angle    = groove_flaps_angle;
-            m_groove.angle          = groove_angle;
-            m_groove.depth_tolerance= groove_depth_tolerance;
-            m_groove.width_tolerance= groove_width_tolerance;
+        if (groove_changed)
             update_plane_model();
-        }
         reset_cut_by_contours();
     }
 
@@ -1435,7 +1476,8 @@ void GLGizmoCut3D::on_save(cereal::BinaryOutputArchive& ar) const
 { 
     ar( m_keep_upper, m_keep_lower, m_rotate_lower, m_rotate_upper, m_hide_cut_plane, m_mode, m_connectors_editing,
         m_ar_plane_center, m_start_dragging_m,
-        m_groove.depth, m_groove.width, m_groove.flaps_angle, m_groove.angle, m_groove.depth_tolerance, m_groove.width_tolerance);
+        m_groove.depth, m_groove.width, m_groove.flaps_angle, m_groove.angle, m_groove.depth_tolerance, m_groove.width_tolerance,
+        m_groove_count, m_groove_gap);
 }
 
 std::string GLGizmoCut3D::on_get_name() const
@@ -1448,7 +1490,7 @@ void GLGizmoCut3D::apply_color_clip_plane_colors()
     if (CutMode(m_mode) == CutMode::cutTongueAndGroove)
         m_parent.set_color_clip_plane_colors({ CUT_PLANE_DEF_COLOR , CUT_PLANE_DEF_COLOR });
     else
-        m_parent.set_color_clip_plane_colors({ UPPER_PART_COLOR , LOWER_PART_COLOR });
+        m_parent.set_color_clip_plane_colors({ upper_part_color() , lower_part_color() });
 }
 
 void GLGizmoCut3D::on_set_state()
@@ -1749,7 +1791,7 @@ void GLGizmoCut3D::dragging_grabber_move(const GLGizmoBase::UpdateData &data)
         // finds projection of the vector along the staring direction
         projection = inters_vec.dot(starting_vec);
     }
-    if (wxGetKeyState(WXK_SHIFT))
+    if (Slic3r::GUI::get_key_state(WXK_SHIFT))
         projection = m_snap_step * std::round(projection / m_snap_step);
 
     const Vec3d shift = starting_vec * projection;
@@ -2202,7 +2244,7 @@ void GLGizmoCut3D::PartSelection::render(const Vec3d* normal, GLModel& sphere_mo
                 glsafe(::glEnable(GL_BLEND));
                 glsafe(::glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
             }
-            m_parts[id].glmodel.set_color(m_parts[id].is_modifier ? MODIFIER_COLOR : (m_parts[id].selected ? UPPER_PART_COLOR : LOWER_PART_COLOR));
+            m_parts[id].glmodel.set_color(m_parts[id].is_modifier ? MODIFIER_COLOR : (m_parts[id].selected ? upper_part_color() : lower_part_color()));
             m_parts[id].glmodel.render();
             if (m_parts[id].is_modifier)
                 glsafe(::glDisable(GL_BLEND));
@@ -2281,7 +2323,7 @@ std::vector<Cut::Part> GLGizmoCut3D::PartSelection::get_cut_parts()
 }
 
 
-void GLGizmoCut3D::PartSelection::toggle_selection(const Vec2d& mouse_pos)
+bool GLGizmoCut3D::PartSelection::toggle_selection(const Vec2d& mouse_pos)
 {
     // FIXME: Cache the transforms.
     const Camera& camera     = wxGetApp().plater()->get_camera();
@@ -2317,7 +2359,9 @@ void GLGizmoCut3D::PartSelection::toggle_selection(const Vec2d& mouse_pos)
             }
             ++cont_id;
         }
+        return true;
     }
+    return false;
 }
 
 void GLGizmoCut3D::PartSelection::turn_over_selection()
@@ -2336,6 +2380,9 @@ void GLGizmoCut3D::on_render()
 
     // check objects visibility
     toggle_model_objects_visibility();
+
+    // ORCA: the color set can change while the gizmo is open
+    apply_color_clip_plane_colors();
 
     update_clipper();
 
@@ -2767,10 +2814,18 @@ void GLGizmoCut3D::render_groove_int_input(const std::string& label, int& in_val
         val = std::clamp(val, min_val, max_val);
         // ORCA Holding +/- at the limit clamps back to the same value, don't rebuild for that.
         if (val != in_val) {
+            // One snapshot per edit, not per keystroke or auto-repeat step.
+            if (!m_int_input_snapshot_taken) {
+                Plater::TakeSnapshot snapshot(wxGetApp().plater(), GUI::format("%1%: %2%", _u8L("Groove change"), label),
+                                              UndoRedo::SnapshotType::GizmoAction);
+                m_int_input_snapshot_taken = true;
+            }
             in_val     = val;
             is_changed = true;
         }
     }
+    if (!ImGui::IsItemActive())
+        m_int_input_snapshot_taken = false;
     m_imgui->request_frames_while_held(); // ORCA auto-repeat of the +/- buttons
     
     ImGui::SameLine();
@@ -2988,7 +3043,7 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
             bool keep = true;
 
             ImGui::AlignTextToFramePadding();
-            render_color_marker(marker_size, ImGuiWrapper::to_ImU32(suffix == "##upper" ? UPPER_PART_COLOR : LOWER_PART_COLOR));
+            render_color_marker(marker_size, ImGuiWrapper::to_ImU32(suffix == "##upper" ? upper_part_color() : lower_part_color()));
             m_imgui->text(label);
 
             ImGui::SameLine(h_shift);
@@ -3032,9 +3087,14 @@ void GLGizmoCut3D::render_cut_plane_input_window(CutConnectors &connectors, floa
 
     if (mode == CutMode::cutPlanar) {
         ImGui::SameLine();
-        m_imgui->disabled_begin(is_cut_plane_init && !has_connectors);
-        if (m_imgui->button(_L("Reset"), _L("Reset cutting plane and remove connectors"))) {
-            Plater::TakeSnapshot snapshot(wxGetApp().plater(), _u8L("Reset Cut"), UndoRedo::SnapshotType::GizmoAction);
+        m_imgui->disabled_begin(is_cut_plane_init && !has_connectors && !m_part_selection.valid());
+        if (m_imgui->button(_L("Reset"),
+                           // TRN: Part assignments are the upper/lower cut groups changed by right-clicking parts.
+                           _L("Reset the cutting plane, remove connectors, and clear part assignments."))) {
+            // Part selection is not serialized in undo snapshots.
+            std::optional<Plater::TakeSnapshot> snapshot;
+            if (!is_cut_plane_init || has_connectors)
+                snapshot.emplace(wxGetApp().plater(), _u8L("Reset Cut"), UndoRedo::SnapshotType::GizmoAction);
             reset_cut_plane();
             reset_connectors();
         }

@@ -10,7 +10,6 @@
 #include <initializer_list>
 #include <memory>
 #include "slic3r/GUI/OpenGLManager.hpp"
-#include "libslic3r/Technologies.hpp"
 #include <string_view>
 #include <utility>
 using namespace std::literals;
@@ -52,6 +51,9 @@ std::pair<bool, std::string> GLShadersManager::init()
     valid &= append_shader("flat", { prefix + "flat.vs", prefix + "flat.fs" });
     // basic shader with plane clipping, used to render volumes in picking pass
     valid &= append_shader("flat_clip", { prefix + "flat_clip.vs", prefix + "flat_clip.fs" });
+    // copies a depth texture into the bound depth buffer, used by the G-code preview's solid model
+    // to cast its cut faces into the shadow map
+    valid &= append_shader("depth_copy", { prefix + "depth_copy.vs", prefix + "depth_copy.fs" });
     // basic shader for textures, used to render textures
     valid &= append_shader("flat_texture", { prefix + "flat_texture.vs", prefix + "flat_texture.fs" });
     // used to apply post-processing antialiasing in screen space
@@ -77,6 +79,8 @@ std::pair<bool, std::string> GLShadersManager::init()
 #if !SLIC3R_OPENGL_ES
     // used to cast the object shadow map onto the build plate (realistic view)
     valid &= append_shader("printbed_shadow", { prefix + "printbed_shadow.vs", prefix + "printbed_shadow.fs" });
+    // used to draw the printable area as a textured build sheet (realistic view)
+    valid &= append_shader("printbed_surface", { prefix + "printbed_surface.vs", prefix + "printbed_surface.fs" });
 #endif // !SLIC3R_OPENGL_ES
     valid &= append_shader("hotbed", {prefix + "hotbed.vs", prefix + "hotbed.fs"});
     // used to render options in gcode preview
@@ -85,17 +89,9 @@ std::pair<bool, std::string> GLShadersManager::init()
     }
 
     // used to render objects in 3d editor
-    valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" }
-#if ENABLE_ENVIRONMENT_MAP
-        , { "ENABLE_ENVIRONMENT_MAP"sv }
-#endif // ENABLE_ENVIRONMENT_MAP
-        );
+    valid &= append_shader("gouraud", { prefix + "gouraud.vs", prefix + "gouraud.fs" });
     // used to render objects in 3d editor with phong shading
-    valid &= append_shader("phong", { prefix + "phong.vs", prefix + "phong.fs" }
-#if ENABLE_ENVIRONMENT_MAP
-        , { "ENABLE_ENVIRONMENT_MAP"sv }
-#endif // ENABLE_ENVIRONMENT_MAP
-        );
+    valid &= append_shader("phong", { prefix + "phong.vs", prefix + "phong.fs" });
     // used to render objects as translucent, edge weighted surfaces in the X-Ray view
     valid &= append_shader("xray", { prefix + "xray.vs", prefix + "xray.fs" });
 #if !SLIC3R_OPENGL_ES

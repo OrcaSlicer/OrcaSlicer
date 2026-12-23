@@ -3,6 +3,8 @@
 
 #include "IPrinterAgent.hpp"
 #include "bambu_networking.hpp"
+#include "libslic3r/MachineTopology.hpp"
+#include "slic3r/GUI/DeviceCore/DevDefs.h"
 
 #include <functional>
 #include <chrono>
@@ -17,7 +19,12 @@
 #include <nlohmann/json.hpp>
 #include <vector>
 
-namespace Slic3r { class ICloudServiceAgent; }
+namespace Slic3r {
+class AppConfig;
+class ICloudServiceAgent;
+class PresetBundle;
+class PresetCollection;
+}
 
 namespace Slic3r {
 
@@ -49,8 +56,11 @@ public:
     // Machine Selection
     std::string get_user_selected_machine() override;
     int set_user_selected_machine(std::string dev_id) override;
+    // Uses the connected printer's host, scheme and port, if configured.
+    std::string get_printer_web_url(const std::string& dev_id) const override;
 
     // Print Job Operations
+    bool supports_upload_directories() const override { return true; }
     int start_print(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_local_print_with_record(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
     int start_send_gcode_to_sdcard(PrintParams params, OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn, OnWaitFn wait_fn) override;
@@ -70,6 +80,7 @@ public:
     // Pull-mode agent (on-demand filament sync)
     FilamentSyncMode get_filament_sync_mode() const override { return FilamentSyncMode::pull; }
     bool fetch_filament_info(std::string dev_id, FilamentSyncMode sync_mode = FilamentSyncMode::pull) override;
+    std::vector<MachineTopology::MaterialUnit> material_units() const override;
 
     // JSON helper methods
     static std::string safe_json_string(const nlohmann::json& obj, const char* key);
@@ -78,14 +89,19 @@ public:
     static int safe_array_int(const nlohmann::json& arr, int idx);
 
 protected:
+    // Reads the filament slots from lane_data alone. False when no lane there holds filament.
+    bool fetch_lane_filament_info();
+
     struct MoonrakerDeviceInfo
     {
         std::string dev_id;
         std::string dev_ip;
+        std::string port;
         std::string api_key;
         std::string base_url;
         std::string model_id;
         std::string model_name;
+        std::string model_code; // firmware model code stored on the printer record, if known ("F012")
         std::string dev_name;
         std::string version;
         std::string klippy_state;
@@ -116,15 +132,33 @@ protected:
         std::string tray_info_idx;       // Filament ID (optional)
         int         bed_temp = 0;        // Optional
         int         nozzle_temp = 0;     // Optional
+        int         extruder_index = -1; // 0-based printer extruder the slot feeds, -1 when not reported
+        int         remain = -1;         // Filament left, 0..100; -1 when the printer does not report it
     };
 
-    // Build ams JSON and call parser
-    void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays);
-    // Name shown for a filament unit, or empty for the AMS Lite name
+    // Turns a lane_data response into one tray per lane. The preset of a lane without a filament_id is found by its
+    // material among `filaments` when given. False when the response lists no lane.
+    static bool parse_lane_data(const nlohmann::json& json, const PresetCollection* filaments, std::vector<AmsTrayData>& trays, int& max_lane_index);
+    // Keeps the extruder of each lane for material_units(), which reports no unit without lanes.
+    void store_lane_extruders(const std::vector<AmsTrayData>& lanes);
+
+    // Build ams JSON and call parser. An external spool, when given, becomes the printer's external
+    // spool (vt_slot), so the print dialog can map filaments to it; without one the external spool is left as it is.
+    // `ams_type` picks how the device page draws each unit; an AMS-Lite unit shows no filament level.
+    void build_ams_payload(int ams_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                           const AmsTrayData* external_spool = nullptr, DevAmsType ams_type = DevAmsType::AMS_LITE);
+    // Name shown for a filament unit, or empty for the default name of its `ams_type`
     virtual std::string ams_unit_name(int /*ams_id*/) const { return {}; }
+    // A slot reported its filament level, so status reports keep the level display on
+    std::atomic<bool> reports_filament_level{false};
+    // Whether the printer answers Moonraker's /server/files/directory for the gcodes root.
+    // A printer that accepts uploads without implementing the directory listing cannot
+    // report free space, and must not be published as having no storage at all.
+    virtual bool queries_free_space() const { return true; }
 
     // Methods that derived classes may need to override or access
     virtual bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username, const std::string& password, bool use_ssl, const std::string& port);
+    void init_device_model(const std::string& dev_id, const AppConfig* app_config, PresetBundle& preset_bundle);
     // An override must give up its request once `cancelled` returns true, or the destructor waits out its timeout
     virtual bool fetch_device_info(const std::string&           base_url,
                                    const std::string&           api_key,
@@ -199,8 +233,8 @@ private:
     int cancel_print(const std::string& dev_id);
 
     // File upload
-    bool upload_gcode(const std::string& local_path, const std::string& filename,
-                      const std::string& base_url, const std::string& api_key,
+    virtual bool upload_gcode(const std::string& local_path, const std::string& filename,
+                      const std::string& directory, const std::string& base_url, const std::string& api_key,
                       OnUpdateStatusFn update_fn, WasCancelledFn cancel_fn);
 
     // Connection thread management
@@ -234,6 +268,9 @@ private:
     mutable std::recursive_mutex payload_mutex;
     nlohmann::json     status_cache;
 
+    mutable std::mutex lane_extruder_indices_mutex;
+    std::vector<int>   lane_extruder_indices; // From the last lane_data read; empty when another source supplied the filaments
+
     std::atomic<int>       next_jsonrpc_id{1};
     std::set<std::string>  available_objects;  // Track for feature detection
     std::atomic<bool>      has_storage{false}; // The gcodes root has free space
@@ -254,7 +291,7 @@ private:
     // Connection thread management
     std::atomic<uint64_t>  connect_generation{0};
     std::thread            connect_thread;
-    std::recursive_mutex   connect_mutex;
+    mutable std::recursive_mutex connect_mutex; // Also read by the const get_printer_web_url()
 };
 
 } // namespace Slic3r
