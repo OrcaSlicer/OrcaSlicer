@@ -235,6 +235,7 @@ bool view_colored_per_move(libvgcode::EViewType view_type)
     case libvgcode::EViewType::PressureAdvance:
     case libvgcode::EViewType::Acceleration:
     case libvgcode::EViewType::Jerk:
+    case libvgcode::EViewType::Overhang:
         return true;
     case libvgcode::EViewType::Summary:
     case libvgcode::EViewType::FeatureType:
@@ -2060,7 +2061,7 @@ void PathTraceRenderer::extract_preview_toolpaths(
             job.raw_preview.marker_scale[option] = 1.0f - 0.06f * float(k);
         }
         for (size_t r = 0; r < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++r) {
-            job.raw_preview.role_visible[r] = m_canvas.m_gcode_viewer.is_extrusion_role_visible(static_cast<libvgcode::EGCodeExtrusionRole>(r));
+            job.raw_preview.role_visible[r] = m_canvas.m_gcode_viewer.is_extrusion_role_drawn(static_cast<libvgcode::EGCodeExtrusionRole>(r));
         }
         job.raw_preview.vertices = m_canvas.m_gcode_viewer.get_gcode_vertices_snapshot();
         job.raw_preview.colors = m_canvas.m_gcode_viewer.get_gcode_colors_snapshot();
@@ -3070,13 +3071,22 @@ bool PathTraceRenderer::render_impl(const Camera& source_camera, const Size& can
         combine_color(size_t(view_type));
         // Which moves merge into a run depends on these views, see extract_preview_toolpaths().
         combine_geom(view_colored_per_move(view_type) ? size_t(view_type) + 1 : 0);
+        if (view_type == libvgcode::EViewType::Overhang) {
+            const libvgcode::Viewer& raw_viewer = m_canvas.m_gcode_viewer.get_viewer();
+            const size_t pct = size_t(raw_viewer.is_overhang_percentage());
+            const size_t log_scale = size_t(raw_viewer.is_overhang_logarithmic());
+            combine_color(pct);
+            combine_color(log_scale);
+            combine_geom(pct);
+            combine_geom(log_scale);
+        }
         combine_geom(m_canvas.m_gcode_viewer.get_vertices_count());
         combine_geom(m_canvas.m_gcode_viewer.get_layers_count());
         const BoundingBoxf3& gcode_bb = m_canvas.m_gcode_viewer.get_paths_bounding_box();
         for (double v : {gcode_bb.min.x(), gcode_bb.min.y(), gcode_bb.min.z(), gcode_bb.max.x(), gcode_bb.max.y(), gcode_bb.max.z()})
             combine_geom(v);
         for (size_t r = 0; r < libvgcode::GCODE_EXTRUSION_ROLES_COUNT; ++r)
-            combine_geom(size_t(m_canvas.m_gcode_viewer.is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole(r))));
+            combine_geom(size_t(m_canvas.m_gcode_viewer.is_extrusion_role_drawn(libvgcode::EGCodeExtrusionRole(r))));
         for (const libvgcode::EOptionType option : PREVIEW_MARKER_OPTIONS)
             combine_geom(size_t(m_canvas.m_gcode_viewer.is_option_visible(option)));
         combine_geom(size_t(m_canvas.m_gcode_viewer.is_option_visible(libvgcode::EOptionType::Travels)));

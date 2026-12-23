@@ -640,6 +640,7 @@ public:
 
     libvgcode::EViewType get_view_type() const { return m_viewer.get_view_type(); }
     bool is_extrusion_role_visible(libvgcode::EGCodeExtrusionRole role) const { return m_viewer.is_extrusion_role_visible(role); }
+    bool is_extrusion_role_drawn(libvgcode::EGCodeExtrusionRole role) const { return m_viewer.is_extrusion_role_drawn(role); }
     libvgcode::Color get_gcode_vertex_color(const libvgcode::PathVertex& vertex) const { return m_viewer.get_vertex_color(vertex); }
     uint8_t get_gcode_vertex_alpha(const libvgcode::PathVertex& vertex) const { return m_viewer.get_vertex_alpha(vertex); }
     libvgcode::LayerShading get_layer_shading() const { return m_viewer.get_layer_shading(); }
