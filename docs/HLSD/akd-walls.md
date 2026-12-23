@@ -38,8 +38,11 @@ wall is better than one more loop.
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
   nominal. Below two lines of solid infill, the walls widen into that space as far as the maximum allows.
-- **One line.** A part too thin for two walls of the minimum width gets a single line along its medial axis, or a
-  straight one where the part is too short for that. The setting for thin walls does not apply.
+- **One line.** A part that one line of the maximum width can fill gets a single line along its medial axis, or a
+  straight one where the part is too short for that. Where such strokes meet, as in small letters, they are a little
+  wider, and the lines go through instead of making room for a small loop. A short thin stretch of a part with walls
+  keeps its walls, if two of the minimum width fit. A line stops half its width before the end of the part, since its
+  end is round. The setting for thin walls does not apply.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close

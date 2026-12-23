@@ -661,6 +661,32 @@ template<class WidthAt> void append_walls(const ExPolygons &centerlines, size_t 
     }
 }
 
+// The parts too wide for a single line, which get walls. Short changes between both are not worth it.
+ExPolygons parts_with_loops(const ExPolygons &areas, const AkdWallsParams::Width &width)
+{
+    const auto length = [&width](const ExPolygon &part) { return part.area() / double(width.max); };
+    ExPolygons out;
+    for (const ExPolygon &area : areas) {
+        ExPolygons wide = opening_ex({ area }, 0.5f * float(width.max), jtMiter, corner_miter_limit);
+        // Where thin strokes meet they are a little wider.
+        wide.erase(std::remove_if(wide.begin(), wide.end(), [&](const ExPolygon &part) {
+            return part.area() < 0.5 * area.area() && length(part) < 8. * width.nominal && offset_ex(part, -0.5f * 1.35f * float(width.max)).empty();
+        }), wide.end());
+        if (wide.empty())
+            continue;
+        ExPolygons thin = diff_ex(ExPolygons{ area }, wide, ApplySafetyOffset::Yes);
+        const size_t count = thin.size();
+        thin.erase(std::remove_if(thin.begin(), thin.end(), [&](const ExPolygon &part) { return length(part) < 2. * width.nominal; }), thin.end());
+        if (thin.empty())
+            out.push_back(area);
+        else if (thin.size() == count)
+            append(out, std::move(wide));
+        else
+            append(out, diff_ex(ExPolygons{ area }, thin));
+    }
+    return out;
+}
+
 // A line along the longer side of the area, with the volume to fill it.
 ThickPolyline straight_line(const ExPolygon &area)
 {
@@ -676,21 +702,79 @@ ThickPolyline straight_line(const ExPolygon &area)
     return line;
 }
 
-// Lines through the middle of the parts too thin for a wall on each side.
-void append_thin_walls(const ExPolygons &gaps, const AkdWallsParams &params, VariableWidthLines &out)
+// A line from the nearest of the lines beside the area through its middle, with the volume to fill it.
+ThickPolyline joined_line(const ExPolygon &area, const ThickPolyline *begin, const ThickPolyline *end)
 {
-    ThickPolylines middles;
+    const Point middle = area.contour.centroid();
+    Point       start  = begin->first_point();
+    for (const ThickPolyline *line = begin; line != end; ++line)
+        for (const ThickLine &part : line->thicklines())
+            if (const Point point = middle.projection_onto(part); (point - middle).cast<double>().squaredNorm() < (start - middle).cast<double>().squaredNorm())
+                start = point;
+    const Vec2d along = (middle - start).cast<double>().normalized();
+    double      from  = std::numeric_limits<double>::max(), to = 0.;
+    for (const Point &point : area.contour.points) {
+        const double distance = (point - start).cast<double>().dot(along);
+        from = std::min(from, distance);
+        to   = std::max(to, distance);
+    }
+    ThickPolyline out;
+    out.points = { start, start + (along * to).cast<coord_t>() };
+    out.width.assign(2, area.area() / (to - from));
+    return out;
+}
+
+// Lines through the middle of the parts too thin for a wall on each side.
+void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const AkdWallsParams &params, VariableWidthLines &out)
+{
+    const float    half_min = 0.5f * float(params.outer.min);
+    ThickPolylines    middles;
+    std::vector<char> whole;
     for (const ExPolygon &gap : opening_ex(gaps, 0.5f * float(params.min_feature))) {
         const size_t found = middles.size();
-        gap.medial_axis(params.min_feature, 2.5 * params.outer.min, &middles);
-        // The medial axis drops short lines, but a neck or the tip of a spike still needs one.
-        if (middles.size() == found && ! offset_ex(gap, -0.5f * float(params.outer.min)).empty())
-            middles.emplace_back(straight_line(gap));
+        // Too small to shorten its line.
+        bool         small = false;
+        gap.medial_axis(params.min_feature, 1.5 * params.outer.max, &middles);
+        // The medial axis drops short lines, but a neck, the tip of a spike or a short stroke still needs one.
+        Polygons covered;
+        for (size_t i = found; i < middles.size(); ++i)
+            for (const ThickLine &line : middles[i].thicklines())
+                append(covered, offset(Polyline(line.a, line.b), 0.5f * float(std::max(line.a_width, line.b_width)) + float(SCALED_EPSILON)));
+        const size_t lines = middles.size();
+        // A corner beside a line needs none.
+        const float half_rest = covered.empty() ? half_min : std::max(half_min, 0.35f * float(params.outer.nominal));
+        for (const ExPolygon &rest : covered.empty() ? ExPolygons{ gap } : opening_ex(diff_ex(ExPolygons{ gap }, covered), half_rest))
+            if (! offset_ex(rest, -half_rest).empty()) {
+                small = covered.empty();
+                middles.emplace_back(small ? straight_line(rest) : joined_line(rest, middles.data() + found, middles.data() + lines));
+            }
+        whole.resize(middles.size(), small);
     }
-    for (const ThickPolyline &middle : middles) {
+    if (middles.empty())
+        return;
+
+    const AABBTreeLines::LinesDistancer<Line> contours(to_lines(outline));
+    const auto shared = [&middles](const Point &end) {
+        return std::count_if(middles.begin(), middles.end(), [&end](const ThickPolyline &middle) { return middle.first_point() == end || middle.last_point() == end; }) > 1;
+    };
+    // A line is as long as its round ends reach, so it stops half its width before the end of the part.
+    std::vector<std::pair<bool, bool>> ends_free;
+    for (size_t i = 0; i < middles.size(); ++i) {
+        const ThickPolyline &middle = middles[i];
+        const auto ends_at_contour = [&](const Point &end) { return ! whole[i] && ! shared(end) && contours.distance_from_lines<false>(end) < scaled<double>(0.02); };
+        ends_free.emplace_back(ends_at_contour(middle.first_point()), ends_at_contour(middle.last_point()));
+    }
+    for (size_t i = 0; i < middles.size(); ++i) {
+        ThickPolyline &middle = middles[i];
+        const double   most   = 0.3 * middle.length();
+        for (const bool free : { ends_free[i].second, ends_free[i].first }) {
+            if (free)
+                middle.clip_end(std::min(most, 0.5 * *std::max_element(middle.width.begin(), middle.width.end())));
+            middle.reverse();
+        }
         ExtrusionLine &line = out.emplace_back(0, true);
-        for (size_t i = 0; i < middle.points.size(); ++i)
-            line.junctions.emplace_back(middle.points[i], std::clamp(coord_t(middle.width[i == 0 ? 0 : 2 * i - 1]), params.outer.min, params.outer.max), 0);
+        for (size_t j = 0; j < middle.points.size(); ++j)
+            line.junctions.emplace_back(middle.points[j], std::clamp(coord_t(middle.width[j == 0 ? 0 : 2 * j - 1]), params.outer.min, params.outer.max), 0);
     }
 }
 
@@ -729,9 +813,10 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
         // Two walls closer than this do not fit side by side.
         const float        half_min     = 0.5f * float(width.min) - float(SCALED_EPSILON);
         const ExPolygons   areas        = std::move(out.inner_area);
+        const ExPolygons   walled       = outer ? parts_with_loops(areas, width) : areas;
         VariableWidthLines lines;
         ExPolygons         covered, inside;
-        for (const ExPolygon &area : areas) {
+        for (const ExPolygon &area : walled) {
             if (const std::optional<WidthField> field = WidthField::fit(area, sharing); ! field) {
                 ExPolygons centerlines = without_narrow_loops(offset_ex(area, -half_nominal), half_min);
                 append(covered, offset_ex(centerlines, half_nominal + ClipperSafetyOffset, jtMiter, corner_miter_limit));
@@ -766,7 +851,7 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
         }
         ExPolygons gaps = diff_ex(areas, covered);
         if (outer)
-            append_thin_walls(gaps, params, lines);
+            append_thin_walls(gaps, areas, params, lines);
         else
             append(out.gaps, std::move(gaps));
         // Walls that meet leave slivers between them.
