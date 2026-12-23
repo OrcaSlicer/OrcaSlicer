@@ -51,6 +51,30 @@ std::vector<GCodeReader::GCodeLine> extrusions(const PrintConfig &config, const 
 
 } // namespace
 
+TEST_CASE("Range spiral keeps the line profile after the connector", "[SpiralVase][Overhang][Regression]")
+{
+    const std::string space = GENERATE(std::string(), std::string(" "));
+    const std::string tag = ";" + space + "OVERHANG_LINE:" + space;
+    const std::string profile = tag + "4,0,0,20\n" + tag + "4,2,50,80\n";
+    const std::string marker = ";" + space + "OVERHANG_LINE_APPLY";
+    PrintConfig config;
+    config.spiral_mode.value = false;
+    config.use_relative_e_distances.value = true;
+    SpiralVase vase(config);
+    vase.process_layer("G1 X0 Y0 Z0.2\n", false);
+    vase.enable(true);
+    const std::string output = vase.process_layer("G1 Z0.4\nG1 X2 Y0 F3000\n" + profile +
+        "G1 F600\nG1 X2 Y4 E1 ;wall " + marker + "\n", false);
+    const auto moves = extrusions(config, output);
+    REQUIRE(moves.size() == 2);
+    CHECK(moves.front().comment().find("wall") != std::string_view::npos);
+    CHECK(moves.front().comment().find("OVERHANG_LINE_APPLY") == std::string_view::npos);
+    CHECK(moves.back().raw().find(marker) != std::string::npos);
+    REQUIRE(output.find(profile) != std::string::npos);
+    CHECK(output.find(moves.front().raw()) < output.find(profile));
+    CHECK(output.find(profile) < output.find(moves.back().raw()));
+}
+
 TEST_CASE("Spiral vase keeps the selected coordinate and extrusion precision", "[SpiralVase][Regression]")
 {
     const bool high_precision = GENERATE(false, true);

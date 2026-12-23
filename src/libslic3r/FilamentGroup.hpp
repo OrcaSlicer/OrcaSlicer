@@ -104,6 +104,9 @@ namespace Slic3r
             std::vector<std::vector<FilamentGroupUtils::MachineFilamentInfo>> machine_filament_info;
             std::vector<bool> prefer_non_model_filament;
             int master_extruder_id;
+            // What the printer reports loaded at each rack hotend, with nozzle_id set to the hotend's group_id in
+            // nozzle_list. Only the Auto For Match mode on a hotend rack reads it.
+            std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> nozzle_loaded_filaments;
         } machine_info;
 
         struct SpeedInfo{
@@ -219,6 +222,16 @@ namespace Slic3r
     std::vector<int> calc_filament_group_for_manual_multi_nozzle(const std::vector<int>& filament_map_manual,const FilamentGroupContext& ctx);
 
     std::vector<int> calc_filament_group_for_match_multi_nozzle(const FilamentGroupContext& ctx);
+
+    // Whether an installed nozzle of the list has a filament the printer reports loaded at it.
+    bool has_installed_loaded_nozzle(const FilamentGroupContext& ctx);
+
+    // Auto For Match on a hotend rack: each used filament goes to the nozzle whose loaded filament matches it
+    // (same type and support flag, a nozzle that prints it, then the nearest colour and the same sub-type), and the
+    // rest to free nozzles, adding a nozzle of the same kind when every compatible one is taken. Without any loaded
+    // nozzle it groups for least flushing. Returns the nozzle group_id per filament and may append nozzles to
+    // ctx.nozzle_info.nozzle_list. Ported from Bambu Studio.
+    std::vector<int> calc_filament_group_for_nozzle_match(FilamentGroupContext& ctx);
 
     struct FilamentPlanRes
     {

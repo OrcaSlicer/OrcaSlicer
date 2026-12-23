@@ -147,8 +147,12 @@ lanes. Then:
   change in whether `filament_map` assigns the tools slices the objects again, because it changes which nozzle prints
   each filament.
 - Deliver `filament_map` to the printer when the print is sent. The G-code names filaments, not tools.
-- Loaded filaments are live state beside the topology (`Print::set_extruder_filament_info()`). So is the H2C's
-  counts-only inventory (`extruder_nozzle_stats`), which the topology reads as an input.
+- Loaded filaments are live state beside the topology (`Print::set_extruder_filament_info()`). On a hotend rack,
+  also report what each hotend can print from without a manual load, by hotend address
+  (`Print::set_nozzle_loaded_filament_info()`): the slot feeding it, its lane, its external spool, and the trays of a
+  unit bound to it alone, marked `own_place` on one hotend only. Auto For Match reads it, and a change invalidates the
+  grouping. The H2C's counts-only inventory (`extruder_nozzle_stats`) is live state too, which the topology reads as
+  an input.
 
 ## For machine traits
 

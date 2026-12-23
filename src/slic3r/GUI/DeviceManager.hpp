@@ -243,6 +243,8 @@ public:
 
     //PRINTER_TYPE printer_type = PRINTER_3DPrinter_UKNOWN;
     std::string printer_type;       /* model_id */
+    // Firmware model code reported by /info at discovery ("F012"); see BBLocalMachine.
+    std::string model_code;
 
     // id of the IPrinterAgent that was used to discover or bind this device (IPrinterAgent::get_agent_info().id,
     // e.g. "bbl"), stamped at creation time — not derived from get_agent(), since m_agent is a single

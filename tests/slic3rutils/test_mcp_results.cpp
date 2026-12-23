@@ -85,6 +85,7 @@
 #include <wx/listctrl.h>
 #include <wx/menu.h>
 #include <wx/modalhook.h>
+#include <wx/mousestate.h>
 #include <wx/msgdlg.h>
 #include <wx/notebook.h>
 #include <wx/panel.h>
@@ -1251,6 +1252,24 @@ TEST_CASE("a menu opened while a call acts on the UI is listed, run by its path 
         wxTheApp->ProcessEvent(idle);
         CHECK_FALSE(inspector.on_menu(menu, frame));
 
+        // A closure that only reads opens no window, and ends an earlier one's once nothing is queued.
+        const auto read = [&inspector] {
+            inspector.ui_activity("mouse_gesture", true);
+            inspector.leave_menus();
+            inspector.ui_activity("mouse_gesture", false);
+        };
+        read();
+        CHECK_FALSE(inspector.on_menu(menu, frame));
+        inspector.ui_activity("solid_extrude", true);
+        inspector.ui_activity("solid_extrude", false);
+        wxTheApp->CallAfter([] {});
+        read();
+        CHECK(inspector.on_menu(menu, frame));
+        CHECK(inspector.closed_menus().back()["tool"] == "solid_extrude");
+        wxTheApp->ProcessPendingEvents();
+        read();
+        CHECK_FALSE(inspector.on_menu(menu, frame));
+
         // Past a second a person's menu shows even when no idle came, as while events keep queuing.
         inspector.ui_activity("solid_extrude", true);
         inspector.ui_activity("solid_extrude", false);
@@ -1273,6 +1292,34 @@ TEST_CASE("a menu opened while a call acts on the UI is listed, run by its path 
         inspector.ui_activity("widget_click", false);
         inspector.capture_menus(false);
     }
+}
+
+TEST_CASE("a widget outside the 3D views reads the real input while a gesture holds its own for them", "[Mcp]")
+{
+#if defined(__linux__)
+    if (!std::getenv("DISPLAY") && !std::getenv("WAYLAND_DISPLAY"))
+        SKIP("This test needs a display (for example, xvfb-run).");
+#endif
+    if (wxTheApp == nullptr)
+        wxApp::SetInstance(new wxApp);
+    wxInitializer init;
+    REQUIRE(init.IsOk());
+    const wxPoint held(-31000, -31000);
+    wxMouseState  pointer;
+    pointer.SetPosition(held);
+    SyntheticInput::press_key(WXK_F13);
+    SyntheticInput::set_mouse(pointer);
+    CHECK(get_widget_key_state(WXK_F13));
+    CHECK(get_widget_mouse_state().GetPosition() == held);
+
+    CHECK_FALSE(SyntheticInput::set_view_only(true));
+    CHECK(get_key_state(WXK_F13));
+    CHECK(get_mouse_state().GetPosition() == held);
+    CHECK_FALSE(get_widget_key_state(WXK_F13));
+    CHECK(get_widget_mouse_state().GetPosition() != held);
+
+    SyntheticInput::clear();
+    CHECK_FALSE(SyntheticInput::set_view_only(false));
 }
 
 TEST_CASE("a row locator matches the last segments of a row's path", "[Mcp]")

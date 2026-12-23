@@ -6353,6 +6353,10 @@ msgstr "Katman Yüksekliği"
 msgid "Line Width"
 msgstr "Çizgi Genişliği"
 
+# AI Translated
+msgid "Overhang"
+msgstr "Çıkıntı"
+
 msgid "Actual Speed"
 msgstr "Gerçek Hız"
 
@@ -39476,3 +39480,77 @@ msgstr ""
 # AI Translated
 #~ msgid "import SVG failed: could not parse imported svg data."
 #~ msgstr "SVG içe aktarma başarısız oldu: içe aktarılan SVG verileri ayrıştırılamadı."
+
+# AI Translated
+msgid "Overhang metadata"
+msgstr "Çıkıntı meta verileri"
+
+# AI Translated
+msgid "Write overhang data to the G-code only for walls, top and bottom surfaces, and external bridges. This enables the Overhang view in Preview. Printer commands are unchanged, but slicing can take longer and the G-code can be larger."
+msgstr "G-code içine yalnızca duvarlar, üst ve alt yüzeyler ve dış köprüler için çıkıntı verilerini yazın. Bu, Ön İzleme sekmesinde Çıkıntı görünümünü etkinleştirir. Yazıcı komutları değişmez ancak dilimleme daha uzun sürebilir ve G-code dosyası daha büyük olabilir."
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the share of the line's width that has
+#. no material below it. %.1f is the number, %% the percent sign.
+#, c-format, boost-format
+msgid "Overhang: %.1f %%"
+msgstr "Çıkıntı: %.1f %%"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: the overhang angle. %.1f is the number
+#. of degrees.
+#, c-format, boost-format
+msgid "Overhang: %.1f °"
+msgstr "Çıkıntı: %.1f °"
+
+# AI Translated
+#. TRN G-code preview, next to the position marker: %s is "N/A", the line has no overhang data.
+#, c-format, boost-format
+msgid "Overhang: %s"
+msgstr "Çıkıntı: %s"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang as the
+#. share of the line's width with no material below it, in percent.
+msgid "Overhang (%)"
+msgstr "Çıkıntı (%)"
+
+# AI Translated
+#. TRN G-code preview, a row of the line's properties and the legend title: the overhang angle, in
+#. degrees.
+msgid "Overhang (°)"
+msgstr "Çıkıntı (°)"
+
+# AI Translated
+msgid "Only walls, top and bottom surfaces, and external bridges have overhang data."
+msgstr "Yalnızca duvarlar, üst ve alt yüzeyler ve dış köprüler için çıkıntı verileri bulunur."
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: show percentages instead of angles.
+msgid "Show as percentage"
+msgstr "Yüzde olarak göster"
+
+# AI Translated
+#. TRN G-code preview, an option of the Overhang view: a logarithmic color scale.
+msgid "Show as logarithmic scale"
+msgstr "Logaritmik ölçekte göster"
+
+# AI Translated
+#. TRN Overhang preview only. Hides both supports and support interfaces.
+msgid "Hide supports"
+msgstr "Destekleri gizle"
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as percentage" option of the Overhang view, which otherwise
+#. shows angles.
+msgid ""
+"On: the share of each line's width that has no material below it. Walls that reach further than a full width show the full share.\n"
+"Off: an angle. Outer walls show the angle of their face, inner walls the angle of their own outer edge. Top and bottom surfaces and external bridges show an equivalent angle, which jumps to 90° once they are fully unsupported."
+msgstr ""
+"Açık: her çizginin genişliğinin altında malzeme bulunmayan kısmının oranı. Bir çizgi genişliğinden daha fazla taşan duvarlarda tam oran gösterilir.\n"
+"Kapalı: bir açı. Dış duvarlar yüzeylerinin açısını, iç duvarlar kendi dış kenarlarının açısını gösterir. Üst ve alt yüzeyler ile dış köprüler, tamamen desteksiz kaldıklarında 90° değerine sıçrayan eşdeğer bir açı gösterir."
+
+# AI Translated
+#. TRN G-code preview, tooltip of the "Show as logarithmic scale" option of the Overhang view.
+msgid "Spreads the colors over small values, so slight overhangs stand out, while steep ones share the last colors."
+msgstr "Renkleri küçük değerler arasında yayarak hafif çıkıntıları belirginleştirir, dik çıkıntılar ise son renkleri paylaşır."

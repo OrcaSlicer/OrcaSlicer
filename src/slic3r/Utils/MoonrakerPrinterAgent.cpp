@@ -1422,6 +1422,7 @@ void MoonrakerPrinterAgent::init_device_model(const std::string& dev_id, const A
     if (saved == machines.end() || saved->second.printer_agent_id != get_agent_info().id)
         return;
 
+    device_info.model_code = saved->second.model_code;
     const auto& printer_type = saved->second.printer_type;
     device_info.model_id = printer_type;
     device_info.model_name = printer_type;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cmath>
 #include <catch2/catch_all.hpp>
 #include "libslic3r/PrintConfig.hpp"
 #include <string>
@@ -11,6 +12,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/catch_message.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include "libslic3r/GCode/ToolOrdering.hpp"
@@ -19,9 +21,14 @@
 #include "libslic3r/BoundingBox.hpp"
 #include "libslic3r/ExPolygon.hpp"
 #include "libslic3r/Layer.hpp"
+#include "libslic3r/Point.hpp"
 #include "libslic3r/libslic3r.h"
 
+#include "libslic3r/ExtrusionEntity.hpp"
+#include "libslic3r/ExtrusionEntityCollection.hpp"
+#include "libslic3r/GCode/GCodeProcessor.hpp"
 #include "test_helpers.hpp"
+#include "test_utils.hpp"
 
 using namespace Slic3r;
 using namespace Slic3r::Test;
@@ -135,6 +142,99 @@ TEST_CASE("Sub-layer splitting emits the scaled sub-heights into G-code", "[Mixe
     INFO("gcode bytes=" << gc.size());
     CHECK(gc.find(";HEIGHT:0.12") != std::string::npos);
     CHECK(gc.find(";HEIGHT:0.08") != std::string::npos);
+}
+
+TEST_CASE("All mixed infill passes are excluded from overhang metadata", "[MixedFilament][Overhang][Regression]")
+{
+    DynamicPrintConfig config = mixed_config(true);
+    config.set_deserialize_strict({{"layer_height", "0.2"}, {"initial_layer_print_height", "0.2"},
+        {"gcode_overhangs", "1"}, {"sparse_infill_pattern", "rectilinear"}, {"sparse_infill_density", "15%"},
+        {"bottom_shell_layers", "1"}, {"top_shell_layers", "0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(12., 12., 2.)}, print, model, config);
+    print.process();
+    ScopedTemporaryFile file(".gcode");
+    GCodeProcessorResult result;
+    print.export_gcode(file.string(), &result);
+    bool first_pass = false;
+    bool repeated = false;
+    for (const auto &move : result.moves) {
+        if (move.type != EMoveType::Extrude || move.extrusion_role != erInternalInfill || move.internal_only)
+            continue;
+        first_pass |= move.height > 0.1f;
+        repeated |= move.height <= 0.1f;
+        CHECK(move.overhang_percentage == GCodeProcessor::NO_OVERHANG_PERCENTAGE);
+        CHECK(move.overhang_profile_id == 0);
+        CHECK(move.overhang_width_ratio == 0.f);
+    }
+    CHECK(first_pass);
+    CHECK(repeated);
+}
+
+// A mixed slot prints a surface or an external bridge once per component, each pass on the one before. Here the first
+// pass hangs half its width off the only line of the layer below, and the second lies fully on the first.
+TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs the layer below",
+          "[MixedFilament][Overhang][Regression]")
+{
+    const ExtrusionRole role = GENERATE(erTopSolidInfill, erBottomSurface, erBridgeInfill);
+    CAPTURE(role);
+    constexpr float width = 0.4f;
+    constexpr float layer_height = 0.2f;
+    constexpr double second_pass_height = 0.4 * layer_height;
+    DynamicPrintConfig config = mixed_config(true, "0.6,0.4");
+    config.set_deserialize_strict({{"layer_height", layer_height}, {"initial_layer_print_height", layer_height},
+        {"gcode_overhangs", "1"}, {"enable_arc_fitting", "0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(6., 6., 0.8)}, print, model, config);
+    print.process();
+    PrintObject *object = print.get_object(0);
+    REQUIRE(object->layer_count() > 1);
+    Layer *lower = object->get_layer(0);
+    Layer *upper = object->get_layer(1);
+    REQUIRE_FALSE(lower->regions().empty());
+    REQUIRE_FALSE(upper->regions().empty());
+
+    const BoundingBox bounds = get_extents(lower->lslices);
+    const double x = unscale<double>(bounds.min.x()) + 1.;
+    const double y = unscale<double>(bounds.max.y());
+    const auto line = [=](ExtrusionRole line_role, double line_y) {
+        ExtrusionPath path(line_role, width * layer_height, width, layer_height);
+        path.polyline.points = {Point3::new_scale(x, line_y, 0), Point3::new_scale(x + 2., line_y, 0)};
+        ExtrusionEntityCollection collection;
+        collection.append(path);
+        return collection;
+    };
+    for (LayerRegion *region : lower->regions()) {
+        region->perimeters.clear();
+        region->fills.clear();
+    }
+    lower->get_region(0)->fills.append(line(erInternalInfill, y - width / 2.));
+    upper->get_region(0)->fills.clear();
+    upper->get_region(0)->fills.append(line(role, y));
+
+    GCodeProcessorResult result;
+    gcode(print, &result);
+    size_t first_pass = 0;
+    size_t second_pass = 0;
+    for (const auto &move : result.moves) {
+        if (move.type != EMoveType::Extrude || move.extrusion_role != role || move.internal_only)
+            continue;
+        const double below_top = upper->print_z - move.position.z();
+        CAPTURE(below_top);
+        if (std::abs(below_top) < 1e-3) {
+            CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(0., 1e-3));
+            CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(second_pass_height, 1e-5));
+            ++second_pass;
+        } else if (std::abs(below_top - second_pass_height) < 1e-3) {
+            CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(50., 0.1));
+            CHECK_THAT(move.width / move.overhang_width_ratio, Catch::Matchers::WithinAbs(layer_height, 1e-5));
+            ++first_pass;
+        }
+    }
+    CHECK(first_pass > 0);
+    CHECK(second_pass > 0);
 }
 
 TEST_CASE("Whole-layer mixing emits only the nominal layer height", "[MixedFilament]")

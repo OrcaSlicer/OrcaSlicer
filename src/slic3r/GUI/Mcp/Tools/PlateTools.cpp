@@ -1065,15 +1065,6 @@ bool edit_layer_gcode(IMSlider& slider, const json& args, int filaments, bool ha
 
 namespace {
 
-// The view types the legend shows a colour range for; the logarithmic layer time repeats the linear one.
-constexpr libvgcode::EViewType range_view_types[] = {
-    libvgcode::EViewType::Height,       libvgcode::EViewType::Width,
-    libvgcode::EViewType::Speed,        libvgcode::EViewType::ActualSpeed,
-    libvgcode::EViewType::Acceleration, libvgcode::EViewType::Jerk,
-    libvgcode::EViewType::VolumetricFlowRate, libvgcode::EViewType::ActualVolumetricFlowRate,
-    libvgcode::EViewType::LayerTimeLinear,    libvgcode::EViewType::FanSpeed,
-    libvgcode::EViewType::Temperature,        libvgcode::EViewType::PressureAdvance};
-
 // preview_state() of the Preview's toolpaths, plus which legend rows are visible and the colour range of
 // every view type. Ranges span the whole print, but count travels, wipes and Custom extrusions only
 // while the legend shows them. UI thread.
@@ -1095,7 +1086,7 @@ json preview_view(GLCanvas3D& canvas)
             options[key] = toolpaths.is_option_visible(type);
     view["legend"] = {{"features", std::move(features)}, {"options", std::move(options)}};
     json ranges    = json::object();
-    for (const libvgcode::EViewType type : range_view_types) {
+    for (const libvgcode::EViewType type : GCodeViewer::range_view_types(viewer.has_overhang_metadata())) {
         // [FLT_MAX, -FLT_MAX] when the print has no such value.
         const std::array<float, 2>& range = toolpaths.get_color_range(type).get_range();
         if (range[0] <= range[1])

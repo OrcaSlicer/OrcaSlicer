@@ -6,6 +6,7 @@
 #define VGCODE_SETTINGS_HPP
 
 #include "../include/Types.hpp"
+#include "Utils.hpp"
 
 #include <array>
 #include <cstddef>
@@ -19,6 +20,18 @@ struct Settings
 	  // Visualization parameters
 		//
 		EViewType view_type{ EViewType::FeatureType };
+		// Orca: Default to angles; retain the percentage toggle across view switches and data reloads.
+		bool overhang_percentage{ false };
+		bool overhang_logarithmic{ false };
+		bool hide_overhang_supports{ false };
+
+		bool role_drawn(EGCodeExtrusionRole role) const
+		{
+			if (view_type == EViewType::Overhang && hide_overhang_supports && is_support(role))
+				return false;
+			return extrusion_roles_visibility[std::size_t(role)];
+		}
+
 		ETimeMode time_mode{ ETimeMode::Normal };
 		bool top_layer_only_view_range{ false };
 		// ORCA: when enabled, every layer the layer slider is not scrubbed to is rendered

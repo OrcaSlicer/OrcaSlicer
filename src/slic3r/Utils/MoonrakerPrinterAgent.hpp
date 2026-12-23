@@ -95,6 +95,7 @@ protected:
         std::string base_url;
         std::string model_id;
         std::string model_name;
+        std::string model_code; // firmware model code stored on the printer record, if known ("F012")
         std::string dev_name;
         std::string version;
         std::string klippy_state;

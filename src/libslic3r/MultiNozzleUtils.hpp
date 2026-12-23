@@ -26,6 +26,7 @@
 namespace Slic3r {
 struct FilamentInfo; // Slic3r::FilamentInfo (ProjectTask.hpp) — consumed by StaticNozzleGroupResult / the 3mf reader
 struct MachineTopology;
+namespace FilamentGroupUtils { struct NozzleLoadedFilamentInfo; }
 namespace MultiNozzleUtils {
 
 // Information about a single logical nozzle.
@@ -298,6 +299,15 @@ std::vector<double> missing_rack_nozzle_diameters(const MachineTopology &topolog
 // entry per list entry. A hotend holds one filament for every lane that feeds it (an AMS on that hotend, the lanes in
 // lane_feeds or the lanes a printer reports), and at least one; an empty position holds none.
 std::vector<int> rack_hotend_capacities(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list);
+// The address (the topology's addr_id) of each entry of a nozzle list built from the topology, -1 for an entry the
+// topology has no nozzle for, such as a virtual hotend.
+std::vector<int> nozzle_addr_ids(const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list);
+// Hotend racks: the loaded filaments a printer reports by hotend address (nozzle_id is the addr_id on the rack's one
+// toolhead), with nozzle_id turned into the group_id of that hotend in nozzle_list. A filament reported at an address
+// the list has no hotend for is left out.
+std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> rack_loaded_filaments_by_group(
+    const MachineTopology &topology, const std::vector<NozzleInfo> &nozzle_list,
+    const std::vector<FilamentGroupUtils::NozzleLoadedFilamentInfo> &loaded_by_addr);
 // Hotend racks: adds virtual hotends (copies of a real hotend of the size a filament needs, Standard ones of
 // default_diameter for filaments with no size) to nozzle_list until the used filaments fit, and returns each
 // hotend's capacity by group_id. A virtual hotend holds one filament. selected_nozzle_diameters is indexed by

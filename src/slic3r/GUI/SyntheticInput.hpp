@@ -26,6 +26,9 @@ bool is_key_down(int key_code);
 void set_mouse(const wxMouseState& state);
 void release_mouse();
 bool is_mouse_held();
+// While on, what is held is for the 3D views alone (see get_widget_key_state()). Returns whether it was on; clear() turns
+// it off.
+bool set_view_only(bool on);
 // Drops everything held, e.g. when a gesture fails half-way.
 void clear();
 // Popup and context menus that open while automation acts on the UI go to `capture` instead of
@@ -47,5 +50,9 @@ const std::vector<std::pair<wxMenu*, wxWindow*>>& shown_menus();
 bool get_key_state(wxKeyCode key);
 // wxGetMouseState(), or automation's pointer while it drives one.
 wxMouseState get_mouse_state();
+// The same for a widget outside the 3D views. Between the events of a gesture on a 3D view, the input a widget gets is a
+// person's, so these leave out what the gesture holds then.
+bool         get_widget_key_state(wxKeyCode key);
+wxMouseState get_widget_mouse_state();
 
 }} // namespace Slic3r::GUI
