@@ -24,6 +24,7 @@ struct Settings
 		bool overhang_percentage{ false };
 		bool overhang_logarithmic{ false };
 		bool hide_overhang_supports{ false };
+		bool layer_time_logarithmic{ false };
 
 		bool role_drawn(EGCodeExtrusionRole role) const
 		{
