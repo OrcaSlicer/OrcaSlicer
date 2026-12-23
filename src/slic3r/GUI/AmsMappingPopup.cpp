@@ -43,6 +43,7 @@
 #include "slic3r/GUI/Widgets/AMSItem.hpp"
 #include <unordered_map>
 #include <wx/tooltip.h>
+#include <wx/window.h>
 #include "Widgets/RoundedRectangle.hpp"
 #include "Widgets/StaticBox.hpp"
 
@@ -2064,7 +2065,7 @@ MappingContainer::MappingContainer(wxWindow *parent, const wxString &ams_type, i
     else
     {
         // other slot counts (e.g. rack AMS units, extra external spools): width follows the slot count,
-        // as in Bambu Studio; units with more than 4 slots get a hand-drawn frame (see doRender)
+        // as in Bambu Studio; units with more than 4 slots have no frame image, doRender draws it
         if (m_slots_num <= 4)
             ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
         SetMinSize(wxSize(FromDIP(m_slots_num * 54 + 20), FromDIP(82)));
@@ -2081,7 +2082,7 @@ void MappingContainer::msw_rescale()
 {
     if (m_slots_num == 1) {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_1", this, 82);
-    } else {
+    } else if (m_slots_num <= 4) {
         ams_mapping_item_container = create_scaled_bitmap("ams_mapping_container_4", this, 82);
     }
 
@@ -2118,7 +2119,9 @@ void MappingContainer::render(wxDC& dc)
 void MappingContainer::doRender(wxDC& dc)
 {
     const wxSize size = GetSize();
-    if (m_slots_num > 4) {
+    if (ams_mapping_item_container.IsOk()) {
+        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
+    } else {
         // Same frame as ams_mapping_container_4.svg: grey border, grey label strip at the bottom.
         const double radius = FromDIP(3);
         const int    border = FromDIP(1);
@@ -2127,8 +2130,6 @@ void MappingContainer::doRender(wxDC& dc)
         dc.DrawRoundedRectangle(0, 0, size.x, size.y, radius);
         dc.SetBrush(wxBrush(GetBackgroundColour()));
         dc.DrawRoundedRectangle(border, border, size.x - 2 * border, FromDIP(65) - border, radius);
-    } else {
-        dc.DrawBitmap(ams_mapping_item_container, 0, 0);
     }
 
     dc.SetFont(::Label::Head_11);

@@ -4639,7 +4639,7 @@ static wxString _check_kval_not_default(const MachineObject* obj, const std::vec
 {
     if (!obj) { return wxEmptyString;}
 
-    // A direct-connected rack has one extruder; transition_tridid labels its external spools by hotend.
+    // On a direct-connected rack the external spools are labelled by hotend, not by side.
     const bool rack_labels = obj->GetNozzleSystem()->GetNozzleRack()->IsDirectConnectedRack();
     wxString ams_names;
     for (const auto& info : mapping_result) {

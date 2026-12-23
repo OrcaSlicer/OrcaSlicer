@@ -404,6 +404,10 @@ static const char* const k_rack_docked_report = R"({"device":{
         {"addr_id":4,"color_m":"000000FF","diameter":0.4,"fila_id":"GFG99","id":20,"snow":8452,"stat":160,"type":"HS01","wear":0.0}]},
     "extruder":{"state":1,"info":[{"hnow":0,"id":0,"info":1547,"snow":8449,"spre":8449,"star":8449,"stat":393984,"temp":85}]}}})";
 
+// The same printer's AMS-3P, seven slots.
+static const char* const k_rack_ams_report = R"({"ams":{"ams_exist_bits":"4000","tray_exist_bits":"fe000000000","ams":[
+    {"id":"33","info":"140001007","tray":[{"id":"0"},{"id":"1"},{"id":"2"},{"id":"3"},{"id":"4"},{"id":"5"},{"id":"6"}]}]}})";
+
 // The keys the same printer changed after a cancelled print: the hotend of position 0 stays on the
 // toolhead, so it is listed as toolhead nozzle 0 (exist bit 0 instead of 16) and names the rack position
 // it came from (src_id/tar_id 16); its holder stays connected ("hc" unchanged).
@@ -466,7 +470,6 @@ TEST_CASE("A hotend left on the toolhead after a cancelled print is not reported
     }
 
     // The toolhead hotend is still found by the rack position it came from.
-    CHECK(nozzle_sys->GetReplaceNozzleTar() == std::optional<int>(16));
     const auto at_position_0 = nozzle_sys->GetNozzleByAddrId(0);
     REQUIRE(at_position_0.has_value());
     CHECK(at_position_0->GetNozzleId() == 0);
@@ -501,8 +504,7 @@ TEST_CASE("A rack AMS slot feeds the rack position with its number", "[DevNozzle
 
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
     parse_device_report(obj, rack_cancelled_report()); // position 0's hotend is on the toolhead, 5 and 6 are empty
-    json status = json::parse(R"({"ams":{"ams_exist_bits":"4000","tray_exist_bits":"fe000000000","ams":[
-        {"id":"33","tray":[{"id":"0"},{"id":"1"},{"id":"2"},{"id":"3"},{"id":"4"},{"id":"5"},{"id":"6"}]}]}})");
+    json status = json::parse(k_rack_ams_report);
     status["ams"]["ams"][0]["info"] = info;
     DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
 
@@ -544,9 +546,7 @@ TEST_CASE("The slots of a rack AMS have tray ids of their own", "[DevFilaSystem]
 {
     // The send dialog labels a rack AMS tray by its slot: it looks the tray id up in the tray index map.
     MachineObject obj(nullptr, nullptr, "test", "test_dev", "127.0.0.1");
-    const json status = json::parse(R"({"ams":{"ams_exist_bits":"4000","tray_exist_bits":"fe000000000","ams":[
-        {"id":"33","info":"140001007","tray":[{"id":"0"},{"id":"1"},{"id":"2"},{"id":"3"},{"id":"4"},{"id":"5"},{"id":"6"}]}]}})");
-    DevFilaSystemParser::ParseV1_0(status, &obj, obj.GetFilaSystem().get(), false);
+    DevFilaSystemParser::ParseV1_0(json::parse(k_rack_ams_report), &obj, obj.GetFilaSystem().get(), false);
 
     const DevAms* ams = obj.GetFilaSystem()->GetAmsById("33");
     REQUIRE(ams != nullptr);

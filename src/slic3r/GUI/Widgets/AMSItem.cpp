@@ -523,27 +523,24 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
 
 void AMSrefresh::UpdateInfo(std::string ams_id, Caninfo info)
 {
-    // The label also depends on the printer's rack, which can change while the slot stays the same.
-    wxString refresh_id = m_refresh_id;
-    if (!ams_id.empty() && !m_can_id.empty()) {
-        DeviceManager* dev = wxGetApp().getDeviceManager();
-        MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
-        const DevAms*  ams = obj ? obj->GetFilaSystem()->GetAmsById(ams_id) : nullptr;
-        const int      aid = atoi(ams_id.c_str());
-        const int      tid = atoi(m_can_id.c_str());
-        // A rack AMS has tray ids of its own.
-        const int tray_id = ams && ams->IsRackAms() ? ams->GetTrayId(tid) : aid * 4 + tid;
-        refresh_id        = wxGetApp().transition_tridid(tray_id, obj);
-    }
-
-    if (m_ams_id == ams_id && m_info == info && m_refresh_id == refresh_id)
+    if (m_ams_id == ams_id && m_info == info)
     {
         return;
     }
 
-    m_ams_id     = ams_id;
-    m_info       = info;
-    m_refresh_id = refresh_id;
+    m_ams_id = ams_id;
+    m_info   = info;
+
+    if (!m_ams_id.empty() && !m_can_id.empty()) {
+        DeviceManager* dev = wxGetApp().getDeviceManager();
+        MachineObject* obj = dev ? dev->get_selected_machine() : nullptr;
+        const DevAms*  ams = obj ? obj->GetFilaSystem()->GetAmsById(m_ams_id) : nullptr;
+        auto aid = atoi(m_ams_id.c_str());
+        auto tid = atoi(m_can_id.c_str());
+        // A rack AMS has tray ids of its own.
+        auto tray_id = ams && ams->IsRackAms() ? ams->GetTrayId(tid) : aid * 4 + tid;
+        m_refresh_id = wxGetApp().transition_tridid(tray_id, obj);
+    }
 
     Refresh();
 }
