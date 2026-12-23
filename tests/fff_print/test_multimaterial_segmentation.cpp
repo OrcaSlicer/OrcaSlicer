@@ -712,3 +712,121 @@ TEST_CASE("Paint base filament overrides interior base color for painted models 
         CHECK(rim_ext2 < 60.0);
     }
 }
+
+TEST_CASE("Smooth paint depth transition bevels below top penetration layers at a step without adding swaps under unpainted top caps", "[MultiMaterialSegmentation]")
+{
+    // Part A: Stepped prism (lower 20x20x6 mm, upper 10x20x4 mm on x in [0,10]) with top_shell_layers = 3 (0.6 mm).
+    // Paint the max_x wall (x = 20) and the horizontal step ledge (z = 6, x in [10,20]) with Extruder 2.
+    auto slice_step = [](bool smooth) {
+        DynamicPrintConfig config = Test::multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "3"},
+            {"top_color_penetration_layers", "3"},
+            {"top_shell_thickness", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "0"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", smooth ? "1" : "0"},
+            {"gcode_comments", "1"},
+        });
+
+        TriangleMesh lower = make_cube(20., 20., 6.);
+        TriangleMesh upper = make_cube(10., 20., 4.);
+        const auto   lbb   = lower.bounding_box();
+        const auto   ubb   = upper.bounding_box();
+        upper.translate(float(lbb.min.x() - ubb.min.x()), float(lbb.min.y() - ubb.min.y()), float(lbb.max.z() - ubb.min.z()));
+
+        Print print;
+        Model model;
+        Test::init_print({lower}, print, model, config);
+        ModelObject *mo = model.objects.front();
+        ModelVolume *v_low = mo->volumes.front();
+        ModelVolume *v_up  = mo->add_volume(upper);
+        (void)v_up;
+
+        const TriangleMesh &m     = v_low->mesh();
+        const auto          mbb   = m.bounding_box();
+        TriangleSelector selector(m);
+        for (int i = 0; i < int(m.its.indices.size()); ++i) {
+            bool on_max_x = true;
+            bool on_top_ledge = true;
+            for (int j = 0; j < 3; ++j) {
+                const auto &v = m.its.vertices[m.its.indices[i][j]];
+                on_max_x     = on_max_x && std::abs(double(v.x()) - mbb.max.x()) < EPSILON;
+                on_top_ledge = on_top_ledge && std::abs(double(v.z()) - mbb.max.z()) < EPSILON;
+            }
+            if (on_max_x || on_top_ledge)
+                selector.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(v_low->mmu_segmentation_facets.set(selector));
+
+        print.apply(model, config);
+        REQUIRE(print.objects().size() == 1);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 50);
+        // Layer 29 = Z 6.0 (top of 3 penetration layers), Layer 27 = Z 5.6 (bottom of 3 penetration layers),
+        // Layer 26 = Z 5.4 (first layer right below top penetration), Layer 24 = Z 5.0 (mid bevel), Layer 5 = Z 1.2 (far below).
+        return std::array<double, 4>{
+            layer_filament_x_span_mm(object, 27, 2),
+            layer_filament_x_span_mm(object, 26, 2),
+            layer_filament_x_span_mm(object, 24, 2),
+            layer_filament_x_span_mm(object, 5, 2)
+        };
+    };
+
+    const auto off = slice_step(false);
+    const auto on  = slice_step(true);
+    // Top penetration layer (layer 27) stays intact in both modes (>= 9.5 mm ledge width).
+    CHECK(off[0] >= 9.5);
+    CHECK(on[0]  >= 9.5);
+    // Right below the 3 penetration layers (layer 26): OFF snaps to thin wall (< 1.2 mm), ON smoothly bevels (> 3.0 mm, < ledge).
+    CHECK(off[1] < 1.2);
+    CHECK(on[1]  > 3.0);
+    CHECK(on[1]  < on[0]);
+    // Monotonic taper downward back to the thin outer wall.
+    CHECK(on[2]  < on[1]);
+    CHECK(on[3]  < 1.2);
+
+    // Part B: Flat top-painted cube with NO side paint below must NOT inject Extruder 2 below top penetration layers.
+    {
+        DynamicPrintConfig config = Test::multifilament_config(2, {
+            {"layer_height", "0.2"},
+            {"initial_layer_print_height", "0.2"},
+            {"outer_wall_line_width", "0.42"},
+            {"inner_wall_line_width", "0.45"},
+            {"top_shell_layers", "3"},
+            {"top_color_penetration_layers", "3"},
+            {"top_shell_thickness", "0"},
+            {"bottom_shell_layers", "0"},
+            {"mmu_segmented_region_depth_percent", "0"},
+            {"mmu_segmented_region_min_walls", "2"},
+            {"mmu_segmented_region_smooth_transition", "1"},
+            {"gcode_comments", "1"},
+        });
+        Print print;
+        Model model;
+        Test::init_print({make_cube(20., 20., 4.)}, print, model, config);
+        ModelVolume *vol = model.objects.front()->volumes.front();
+        const TriangleMesh &m = vol->mesh();
+        const double max_z = m.bounding_box().max.z();
+        TriangleSelector selector(m);
+        for (int i = 0; i < int(m.its.indices.size()); ++i) {
+            bool on_top = true;
+            for (int j = 0; j < 3; ++j)
+                on_top = on_top && std::abs(double(m.its.vertices[m.its.indices[i][j]].z()) - max_z) < EPSILON;
+            if (on_top)
+                selector.set_facet(i, EnforcerBlockerType::Extruder2);
+        }
+        REQUIRE(vol->mmu_segmentation_facets.set(selector));
+        print.apply(model, config);
+        PrintObject &object = *print.get_object(0);
+        object.slice();
+        REQUIRE(object.layers().size() == 20);
+        CHECK(layer_filament_area_mm2(object, 17, 2) > 250.0);
+        CHECK(layer_filament_area_mm2(object, 15, 2) == 0.0);
+    }
+}
