@@ -69,6 +69,7 @@
 #include <libslic3r/PresetBundle.hpp>
 #include <libslic3r/PrintConfig.hpp>
 #include "catch2/catch_message.hpp"
+#include "slic3r/Utils/BBLPrinterAgent.hpp"
 #include "slic3r/Utils/IPrinterAgent.hpp"
 #include "slic3r/Utils/json_diff.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
@@ -6340,6 +6341,34 @@ TEST_CASE("An OPCP printer's update state offers a forced update and reads consi
     CHECK(object.upgrade_force_upgrade);
     // consistency_request is parsed additively when present.
     CHECK(object.upgrade_consistency_request);
+}
+
+TEST_CASE("A Bambu printer that asks for a firmware repair takes the confirmation", "[DeviceManager][integration]")
+{
+    const ScopedDeviceDirs dirs;
+    StatusRig              rig(BBL_PRINTER_AGENT_ID);
+    BBLPrinterAgent        bbl;
+    const std::string      dev_id = rig.object->get_dev_id();
+    // A Bambu report, through its agent's conversion, into the device model.
+    const auto report = [&](const json& upgrade_state) {
+        const json message{{"print", {{"command", "push_status"}, {"msg", 0}, {"sequence_id", "1"}, {"upgrade_state", upgrade_state}}}};
+        const auto result = bbl.ingest_opcp(dev_id, "lan", message.dump());
+        REQUIRE(result.status == 0);
+        for (const std::string& envelope : result.envelopes)
+            REQUIRE(rig.object->parse_json("lan", envelope) == 0);
+    };
+
+    // A firmware that never names the request takes no confirmation.
+    report({{"status", "IDLE"}});
+    CHECK(rig.object->command_consistency_upgrade_confirm() == -1);
+
+    report({{"status", "IDLE"}, {"consistency_request", true}});
+    CHECK(rig.object->upgrade_consistency_request);
+    REQUIRE(rig.object->command_consistency_upgrade_confirm() == 0);
+    // The agent sends it on in the form a Bambu printer reads.
+    std::string payload = rig.agent->last_message;
+    CHECK(bbl.prepare_outgoing_payload(dev_id, payload) >= 0);
+    CHECK(json::parse(payload).at("upgrade").at("command") == "consistency_confirm");
 }
 
 TEST_CASE("An OPCP printer's calibration flags are levels, an older true counting as 1", "[DeviceManager][OPCP]")

@@ -1976,6 +1976,13 @@ json build_capability_flags(const json& raw, const json& profile_print, const st
     if (const auto value = first_bool({raw_bool("support_xcam_model_movement_check"), fun2_bit(14), profile_bool("support_xcam_model_movement_check")}))
         flags["support_xcam_model_movement_check"] = *value;
 
+    // A firmware that reports the repair request takes its confirmation.
+    const auto upgrade_it = raw.find("upgrade_state");
+    const bool reports_repair = upgrade_it != raw.end() && raw_bool_field(*upgrade_it, "consistency_request").has_value();
+    set_bool("support_consistency_recovery", first_bool({raw_bool("support_consistency_recovery"),
+                                                         reports_repair ? std::optional<bool>(true) : std::nullopt,
+                                                         profile_bool("support_consistency_recovery")}));
+
     // Calibration and filament-level flags.
     const std::string series   = printer_series_for_model(model, json::object());
     const bool       series_o  = series == "series_o";
