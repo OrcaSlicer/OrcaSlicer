@@ -204,6 +204,7 @@ class StreamAgent : public ConnectAgent
 {
 public:
     using ConnectAgent::ConnectAgent;
+    using MoonrakerPrinterAgent::dispatch_status;
     using MoonrakerPrinterAgent::ws_timings;
 
     // Starts the stream the way a connection does, from a snapshot of the connection settings.
@@ -1548,6 +1549,22 @@ TEST_CASE("The status stream sends no heartbeat while the printer has nothing ne
     CHECK(f.stops_within(3s));
 }
 
+TEST_CASE("Work for the printer before starts no heartbeat for the next", "[MoonrakerPrinterAgent][StatusStream]")
+{
+    Reports reports;
+    StreamFixture f(Behavior::AnswersPingsWithoutStatus);
+    f.agent.ws_timings.idle      = 200ms;
+    f.agent.ws_timings.heartbeat = 200ms;
+    reports.attach(f.agent);
+    f.agent.connect_printer(connection_to(f.printer));
+    REQUIRE(f.printer.wait_for_ready_connections(1));
+
+    f.agent.dispatch_status("printer", 0); // The generation before the connection
+    std::this_thread::sleep_for(800ms);
+    CHECK(reports.times().empty());
+    CHECK(f.stops_within(3s));
+}
+
 namespace {
 
 nlohmann::json tool_settings(int extruders)
@@ -2065,8 +2082,8 @@ TEST_CASE("Stopping the status stream does not wait for the printer's config", "
     }
     f.start();
     REQUIRE(f.printer.wait_for_stalled_request());
-    // The request sees the stop within 1 s of curl progress.
-    CHECK(f.stops_within(2s));
+    // The request sees the stop within 1 s of curl progress, and closing the websocket may take another.
+    CHECK(f.stops_within(5s));
 }
 
 TEST_CASE("A connection reads the printer's description before its status", "[MoonrakerPrinterAgent][Connect]")

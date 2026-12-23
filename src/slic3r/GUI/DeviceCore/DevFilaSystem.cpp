@@ -18,6 +18,8 @@
 #include <optional>
 #include <unordered_map>
 #include <vector>
+#include "libslic3r/Config.hpp"
+#include "libslic3r/PrintConfig.hpp"
 #include "slic3r/GUI/DeviceCore/DevDefs.h"
 #include "slic3r/GUI/DeviceCore/DevNozzleRack.h"
 #include <set>
@@ -152,6 +154,12 @@ bool DevAmsTray::keeps_project_filament(bool is_bbl_vendor) const
 {
     // OPCP marks no real slot as a placeholder, so outside Bambu a slot naming neither material nor preset is one.
     return is_slot_placeholder || (!is_bbl_vendor && setting_id.empty() && m_fila_type.empty());
+}
+
+void DevAmsTray::write_sync_flags(DynamicPrintConfig& slot_config, bool is_bbl_vendor) const
+{
+    slot_config.set_key_value("filament_exist", new ConfigOptionBools{has_spool()});
+    slot_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{keeps_project_filament(is_bbl_vendor)});
 }
 
 std::string DevAmsTray::get_display_filament_type() const

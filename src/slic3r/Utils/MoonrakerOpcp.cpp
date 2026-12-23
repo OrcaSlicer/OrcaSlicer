@@ -834,14 +834,12 @@ Action ledctrl(const PrinterState& state, const json& body)
     const auto mode = text(&body, "led_mode");
     if (!node || !mode)
         return invalid();
-    // The app switches chamber_light2 along with chamber_light, and a toggle macro run twice does nothing.
-    if (*node != "chamber_light")
-        return act(Action::Kind::done);
     // Klipper has no flashing, so it is on.
-    const bool  on    = *mode == "on" || *mode == "flashing";
-    std::string gcode = light_gcode(state, on);
+    const bool on = *mode == "on" || *mode == "flashing";
+    // The only light that the status ever lists
+    std::string gcode = *node == "chamber_light" ? light_gcode(state, on) : std::string();
     if (gcode.empty())
-        return refuse("no light on chamber_light");
+        return refuse("no light on " + *node);
     // Also for a toggle macro, which would switch the light back.
     if (on == state.light_on)
         return act(Action::Kind::done);

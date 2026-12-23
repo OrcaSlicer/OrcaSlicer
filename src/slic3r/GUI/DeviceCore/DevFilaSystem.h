@@ -24,6 +24,7 @@
 
 namespace Slic3r
 {
+class DynamicPrintConfig;
 class MachineObject;
 struct DevFilamentDryingPreset;
 
@@ -113,6 +114,8 @@ public:
     bool has_spool() const { return is_exists && !is_empty; }
     // Whether a filament sync leaves the project's filament at this slot's position.
     bool keeps_project_filament(bool is_bbl_vendor) const;
+    // Writes both answers into the slot's config, as PresetBundle::sync_ams_list() reads them.
+    void write_sync_flags(DynamicPrintConfig& slot_config, bool is_bbl_vendor) const;
 
     wxColour    get_color()  const { return decode_color(color); };
 

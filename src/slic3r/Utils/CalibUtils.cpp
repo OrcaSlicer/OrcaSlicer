@@ -275,8 +275,7 @@ std::map<int, DynamicPrintConfig> CalibUtils::build_filament_ams_list(MachineObj
         tray_config.set_key_value("filament_colour", new ConfigOptionStrings{into_u8(wxColour("#" + tray.color).GetAsString(wxC2S_HTML_SYNTAX))});
         tray_config.set_key_value("filament_multi_colour", new ConfigOptionStrings{});
         tray_config.set_key_value("filament_colour_type", new ConfigOptionStrings{std::to_string(tray.ctype)});
-        tray_config.set_key_value("filament_exist", new ConfigOptionBools{tray.has_spool()});
-        tray_config.set_key_value("filament_slot_placeholder", new ConfigOptionBools{tray.keeps_project_filament(is_bbl_vendor)});
+        tray.write_sync_flags(tray_config, is_bbl_vendor);
         std::optional<FilamentBaseInfo> info;
         if (wxGetApp().preset_bundle) {
             info = wxGetApp().preset_bundle->get_filament_by_filament_id(tray.setting_id);

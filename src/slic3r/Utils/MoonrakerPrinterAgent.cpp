@@ -934,9 +934,11 @@ int MoonrakerPrinterAgent::disconnect_printer()
         previous_connect_thread.join();
     }
     stop_status_stream();
-    ++m_report_gate->generation; // After the stream has ended, so that its last report counts as an old one
     {
+        // After the stream has ended, so that its last report counts as an old one
+        std::lock_guard<std::mutex>           gate_lock(m_report_gate->mutex);
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        ++m_report_gate->generation;
         m_printer_there = false;
         m_identified_device.clear();
     }
@@ -2369,9 +2371,10 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     case Kind::done: break;
     case Kind::refuse: router.deliver(MoonrakerOpcp::reply(request, OPCP_REJECTED, action.reason).dump()); break;
-    case Kind::gcode:
-        send_gcode_async(dev_id, action.script,
-                         [respond, router, action, generation, gate = m_report_gate, connection = get_connection_settings(),
+    case Kind::gcode: {
+        const ConnectionSettings connection = get_connection_settings();
+        send_gcode_async(connection, action.script,
+                         [respond, router, action, generation, gate = m_report_gate, connection,
                           timings = command_timings](const Outcome& outcome) {
                              if (outcome.kind == Outcome::refused && !action.recover.empty()) {
                                  command_request(connection, timings, GCODE_SCRIPT_PATH, {{"script", action.recover}}, {}).perform();
@@ -2386,6 +2389,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
                              }
                          });
         break;
+    }
     case Kind::print_action:
         // The app was told that it is accepted, so it goes to this printer also once the agent has turned to another one
         enqueue_command([this, respond, script = action.script,
@@ -2889,10 +2893,9 @@ MoonrakerPrinterAgent::Outcome MoonrakerPrinterAgent::post_print_action(const st
     return result;
 }
 
-void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const std::string& gcode, OnOutcomeFn on_outcome) const
+void MoonrakerPrinterAgent::send_gcode_async(const ConnectionSettings& connection, const std::string& gcode, OnOutcomeFn on_outcome) const
 {
-    (void) dev_id;
-    command_request(get_connection_settings(), command_timings, GCODE_SCRIPT_PATH, {{"script", gcode}}, std::move(on_outcome)).perform();
+    command_request(connection, command_timings, GCODE_SCRIPT_PATH, {{"script", gcode}}, std::move(on_outcome)).perform();
 }
 
 bool MoonrakerPrinterAgent::send_gcode(const std::string& dev_id, const std::string& gcode) const
@@ -3663,9 +3666,14 @@ void MoonrakerPrinterAgent::send_heartbeat_if_due(const std::string& dev_id, std
 
 void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id, uint64_t generation)
 {
-    // Before the report, which may be delivered right here and then connect to another printer
-    ws_last_emit_ms.store(steady_now_ms());
-
+    {
+        std::lock_guard<std::mutex> lock(m_report_gate->mutex);
+        if (!m_report_gate->lets_in(generation)) {
+            return;
+        }
+        // Before the report, which may be delivered right here and then connect to another printer
+        ws_last_emit_ms.store(steady_now_ms());
+    }
     queue_messages(make_message_router(dev_id), m_report_gate, generation, &MoonrakerPrinterAgent::build_report);
 }
 
@@ -4093,11 +4101,9 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id,
             if (is_stale()) {
                 return;
             }
-            device_info.dev_name         = fetched_info.dev_name.empty() ? dev_id : fetched_info.dev_name;
-            device_info.version          = fetched_info.version;
-            device_info.klippy_state     = fetched_info.klippy_state;
-            device_info.advertised_model = fetched_info.advertised_model;
-            device_info.identity_fetched = fetched_info.identity_fetched;
+            device_info.dev_name     = fetched_info.dev_name.empty() ? dev_id : fetched_info.dev_name;
+            device_info.version      = fetched_info.version;
+            device_info.klippy_state = fetched_info.klippy_state;
         }
         {
             // Under payload_mutex, the lock connect_printer replaces the state under, so a superseded connection never

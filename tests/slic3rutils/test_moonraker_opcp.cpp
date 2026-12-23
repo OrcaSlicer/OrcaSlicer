@@ -1029,7 +1029,6 @@ TEST_CASE("Each command becomes the printer's own", "[MoonrakerOpcp]")
                 with_light(s);
                 s.light_on = true;
             }},
-        Row{led("chamber_light2", "on"), Kind::done, "", with_light},
         Row{{{"pushing", {{"command", "pushall"}}}}, Kind::report, ""},
         Row{{{"pushing", {{"command", "start"}}}}, Kind::done, ""},
         Row{{{"info", {{"command", "get_version"}}}}, Kind::version, ""},
@@ -1122,7 +1121,8 @@ TEST_CASE("A command the printer cannot take now is refused with a reason", "[Mo
         Row{"a chamber without a heater", print_command("set_ctt", {{"ctt_val", 40}})},
         Row{"a chamber above its maximum", print_command("set_ctt", {{"ctt_val", 66}}), with_chamber},
         Row{"a speed level that is none", print_command("print_speed", {{"param", "5"}})},
-        Row{"a printer without a light", led("chamber_light", "off")});
+        Row{"a printer without a light", led("chamber_light", "off")},
+        Row{"a light it does not list", led("chamber_light2", "on"), with_light});
 
     CAPTURE(row.why);
     PrinterState state = printer();
@@ -1132,6 +1132,14 @@ TEST_CASE("A command the printer cannot take now is refused with a reason", "[Mo
     CHECK_FALSE(action.reason.empty());
     CHECK(action.reason != "unsupported command");
     CHECK(action.script.empty());
+}
+
+TEST_CASE("A light the printer lacks is refused by its name", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    CHECK(command(state, led("chamber_light", "on")).reason == "no light on chamber_light");
+    with_light(state);
+    CHECK(command(state, led("work_light", "on")).reason == "no light on work_light");
 }
 
 TEST_CASE("Fields of the wrong type are invalid", "[MoonrakerOpcp]")

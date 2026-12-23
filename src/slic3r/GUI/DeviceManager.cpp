@@ -6551,9 +6551,10 @@ void MachineObject::apply_capability_manifest(const json& info)
     const json& capabilities = capabilities_it != info.end() && capabilities_it->is_object() ? *capabilities_it : none;
 
     // A get_capabilities report carries the printer's own model identity, which is a fresh
-    // advertisement like a status printer_type field. An absent, empty or malformed field makes
-    // no claim; a nonempty report is resolved against the installed models and an unrecognized
-    // one leaves the identity unknown, so a saved value is never trusted.
+    // advertisement like a status printer_type field. An empty or malformed field makes no claim,
+    // and neither does an absent one, unless the agent answers "printer_identity" (below). A
+    // nonempty report is resolved against the installed models and an unrecognized one leaves the
+    // identity unknown, so a saved value is never trusted.
     const auto machine_model_it = capabilities.find("machine_model");
     const json machine_model    = machine_model_it != capabilities.end() ? *machine_model_it : json();
     const json model_id         = machine_model.is_object() ? machine_model.value("model_id", json()) : json();

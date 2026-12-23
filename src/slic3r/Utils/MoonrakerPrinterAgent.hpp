@@ -393,7 +393,7 @@ private:
     static Http command_request(const ConnectionSettings& connection, const CommandTimings& timings, const std::string& path,
                                 const nlohmann::json& body, OnOutcomeFn on_outcome);
     // `on_outcome` may run after the agent is gone.
-    void send_gcode_async(const std::string& dev_id, const std::string& gcode, OnOutcomeFn on_outcome) const;
+    void send_gcode_async(const ConnectionSettings& connection, const std::string& gcode, OnOutcomeFn on_outcome) const;
 
     void announce_printhost_device();
     void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg);
