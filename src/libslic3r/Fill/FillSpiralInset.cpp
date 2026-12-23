@@ -208,6 +208,9 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
     std::vector<PathType> output;
     PathType              spiral;
     Point                 current_pos(0, 0);
+    const BridgeLoopStart start_index(original_expoly, params, distance);
+    // Orca: the corner a spiral starts at, moved to where a bridge is held.
+    auto start_corner = [&start_index](const Polygon &outline) { return start_index(outline.points, outline.points[find_spiral_start_corner(outline)]); };
     // Index into loops of the innermost loop appended to the spiral currently being built.
     int innermost_loop = -1;
 
@@ -264,7 +267,7 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
 
         // The loop is opened into a path with the split point repeated at both ends, so a usable one
         // has at least 3 points. Both kinds of loop share the outline's indices, hence its start point.
-        PathType loop_path = open_loop(*loops[i], spiral.empty() ? find_spiral_start_corner(outline) :
+        PathType loop_path = open_loop(*loops[i], spiral.empty() ? start_corner(outline) :
                                                                   current_pos.nearest_point_index(outline.points));
         if (loop_path.size() < 3)
             continue;
@@ -277,7 +280,7 @@ static std::vector<PathType> generate_spiral_insets(const FillParams&           
         const bool same_island = innermost_loop >= 0 && loop_outlines[innermost_loop].contains(loop_path.points.front());
         if (!spiral.empty() && (!same_island || !reachable(spiral.last_point(), loop_path.points.front()))) {
             flush_spiral();
-            loop_path = open_loop(*loops[i], find_spiral_start_corner(outline));
+            loop_path = open_loop(*loops[i], start_corner(outline));
             if (loop_path.size() < 3)
                 continue;
         }
