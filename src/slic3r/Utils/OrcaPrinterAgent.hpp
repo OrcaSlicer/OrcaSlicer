@@ -74,6 +74,7 @@ public:
     int send_message(std::string dev_id, std::string json_str, int qos, int flag) override;
     bool supports_command(const std::string& dev_id, const std::string& command) const override;
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
+    bool supports_extension(const std::string& dev_id, const std::string& name) const override;
     int connect_printer(const PrinterConnectionParams& params) override;
     int disconnect_printer() override;
     int send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag) override;

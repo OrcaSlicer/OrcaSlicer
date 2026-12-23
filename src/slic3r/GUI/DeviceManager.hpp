@@ -1077,6 +1077,34 @@ public:
     // the refusal.
     bool opcp_note_unsupported(const std::string& command, int failure, const std::string& reason);
 
+    // The OPCP extensions of the printer (OPCP 12, The extensions object): the latest capability
+    // manifest lists every extension by name with its capabilities, and status carries its live
+    // state. A manifest that stops listing an extension drops both.
+    struct OpcpExtensionReply
+    {
+        bool            ok     = false;
+        int             result = 0;
+        std::string     name;
+        std::string     action;
+        std::string     reason;
+        nlohmann::json extension = nlohmann::json::object();
+    };
+    struct OpcpExtensionRequest
+    {
+        std::string name;
+        std::string action;
+    };
+    std::vector<std::string>         opcp_extension_names() const;
+    std::optional<nlohmann::json>    opcp_extension_capabilities(const std::string& name) const;
+    std::optional<nlohmann::json>    opcp_extension_state(const std::string& name) const;
+    std::optional<OpcpExtensionReply> opcp_extension_reply(const std::string& name) const;
+    // Sends system.ext_cmd for an extension the latest manifest lists (OPCP 05, system.ext_cmd).
+    // -1 for an invalid name, action or parameters; ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED when the
+    // manifest does not list the extension or the live agent refuses it.
+    int command_opcp_extension(const std::string& name, const std::string& action,
+                                const nlohmann::json& params = nlohmann::json::object());
+    bool printer_supports_extension(const std::string& name) const;
+
     // The print history of an OPCP printer, which the Storage tab's History view shows (OPCP 05,
     // info.get_print_history). It is read only while the view needs it: command_get_print_history()
     // asks for its query's page, and a page from offset 0 replaces what an earlier one gave while a
@@ -1353,6 +1381,13 @@ public:
     /*for parse new info*/
     void apply_capability_manifest(const nlohmann::json& info);
     void parse_opcp_manifest(const nlohmann::json& capabilities);
+    // The top-level `extensions` object of a usable capability manifest, and the status extension
+    // state of a push_status report (OPCP 12, The extensions object).
+    void parse_opcp_extensions(const nlohmann::json& info);
+    void parse_opcp_extension_status(const nlohmann::json& print, bool full_snapshot);
+    void parse_opcp_extension_reply(const nlohmann::json& system);
+    void prune_opcp_extensions();
+    void reset_opcp_extensions();
     int  get_flag_bits(std::string str, int start, int count = 1) const;
     uint32_t get_flag_bits_no_border(std::string str, int start_idx, int count = 1) const;
     int get_flag_bits(int num, int start, int count = 1, int base = 10) const;
@@ -1436,6 +1471,13 @@ private:
     // Set when a native device.extruder block was present but rejected; flat readers must not
     // fall through over the retained tools for the rest of that status.
     bool m_tools_block_rejected = false;
+    // OPCP extensions: the latest manifest's entries, the live state merged from status, the
+    // replies to the Slicer's own system.ext_cmd requests, and those requests by sequence id.
+    std::map<std::string, nlohmann::json> m_opcp_extension_capabilities;
+    json_diff                              m_opcp_extension_state;
+    bool                                    m_opcp_manifest_extensions_known = false;
+    std::map<int, OpcpExtensionRequest>    m_opcp_extension_requests;
+    std::map<std::string, OpcpExtensionReply> m_opcp_extension_replies;
     // The sequence ids of the console's print.gcode_line requests whose reply has yet to come.
     std::set<int> m_console_requests;
     // The latest info.get_print_history request, which alone a reply answers, and when it went.

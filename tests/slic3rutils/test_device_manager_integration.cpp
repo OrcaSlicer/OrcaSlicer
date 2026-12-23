@@ -136,6 +136,8 @@ public:
 
     // This test double represents a legacy agent, not OrcaPrinterAgent behavior.
     bool supports_command(const std::string&, const std::string&) const override { return true; }
+    bool supports_extension(const std::string&, const std::string&) const override { return extensions_supported; }
+    bool extensions_supported{ true };
 
     using OrcaPrinterAgent::deliver_to_sink;
 
@@ -2411,6 +2413,11 @@ struct StatusRig
     void manifest(const std::string& capabilities)
     {
         REQUIRE(object->parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,"capabilities":)" + capabilities + "}}") == 0);
+    }
+    // A usable get_capabilities reply with arbitrary top-level info fields, such as extensions.
+    void manifest_fields(const std::string& fields)
+    {
+        REQUIRE(object->parse_json("lan", R"({"info":{"command":"get_capabilities","result":0,)" + fields + "}}") == 0);
     }
     // A usable manifest whose capabilities are the topology alone.
     void topology(const json& topology) { manifest(json{{"topology", topology}}.dump()); }
@@ -5586,6 +5593,178 @@ TEST_CASE("The console logs what it sent and a refusal, and ignores removed repl
     rig.agent->reply = -1;
     CHECK(object.command_console_gcode("M114") != 0);
     CHECK(object.console_log.back().kind == Kind::Error);
+}
+
+TEST_CASE("OPCP extension names, actions and system.ext_cmd follow the protocol", "[DeviceManager][OPCP]")
+{
+    for (const char* name : {"acme", "my_ext_a", "my-ext-a", "orcasonar.timelapse", "3dlabs"}) {
+        INFO(name);
+        CHECK(OPCP::extension_identifier_valid(name));
+    }
+    for (const char* name : {"", " ", "My_Ext", "my ext", "_ext", "ext/a", "ext\nb"}) {
+        INFO(name);
+        CHECK_FALSE(OPCP::extension_identifier_valid(name));
+    }
+
+    CHECK(OPCP::system::ext_cmd(20031, "acme", "purge_nozzle", {{"length_mm", 40}}) ==
+          json::parse(R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{"length_mm":40,"name":"acme","action":"purge_nozzle"}}})"));
+    // Parameters cannot replace the reserved name and action.
+    CHECK(OPCP::system::ext_cmd(20031, "acme", "purge_nozzle",
+                                 {{"name", "other"}, {"action", "other"}, {"length_mm", 40}}) ==
+          json::parse(R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{"length_mm":40,"name":"acme","action":"purge_nozzle"}}})"));
+}
+
+TEST_CASE("An OPCP printer keeps extension capabilities and state by name, and drops one its manifest no longer lists",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+    CHECK(object.opcp_extension_names().empty());
+    CHECK_FALSE(object.opcp_extension_state("acme"));
+
+    // Extensions are at the top level of the manifest, beside capabilities, not inside it.
+    rig.manifest_fields(R"("capabilities":{"flags":{"support_send_to_sd":true},"extensions":{"nested":{}}},"extensions":{"acme":{"format":"acme.v1","custom_capabilities":{"support_purge_nozzle":true,"purge_length_max_mm":100}},"spool_scale":{}})");
+    CHECK(object.opcp_extension_names() == std::vector<std::string>{"acme", "spool_scale"});
+    REQUIRE(object.opcp_extension_capabilities("acme"));
+    CHECK((*object.opcp_extension_capabilities("acme"))["format"] == "acme.v1");
+    CHECK_FALSE(object.opcp_extension_capabilities("nested"));
+    CHECK_FALSE(object.opcp_extension_state("acme"));
+
+    // The full snapshot carries each extension's live state under its name.
+    rig.report(0, R"("extensions":{"acme":{"filter_hours":118,"purged_mm":0},"spool_scale":{"weight_g":812}})");
+    REQUIRE(object.opcp_extension_state("acme"));
+    CHECK((*object.opcp_extension_state("acme"))["filter_hours"] == 118);
+    CHECK((*object.opcp_extension_state("spool_scale"))["weight_g"] == 812);
+
+    // A diff merges one key of one extension and keeps the rest.
+    rig.report(1, R"("extensions":{"acme":{"purged_mm":40}})");
+    CHECK((*object.opcp_extension_state("acme"))["filter_hours"] == 118);
+    CHECK((*object.opcp_extension_state("acme"))["purged_mm"] == 40);
+    CHECK((*object.opcp_extension_state("spool_scale"))["weight_g"] == 812);
+
+    // An unrelated diff changes no extension state.
+    rig.report(1, R"("nozzle_temper":25.6)");
+    CHECK((*object.opcp_extension_state("acme"))["purged_mm"] == 40);
+
+    // Replies and pending requests belong to the manifest: a removed extension loses both, and
+    // a late reply for it is ignored.
+    CHECK(object.command_opcp_extension("spool_scale", "weigh") == 0);
+    const std::string weighed_id = rig.agent->published_message["system"]["sequence_id"];
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"ext_cmd","sequence_id":")" + weighed_id +
+                                              R"(","result":0,"extension":{"name":"spool_scale","action":"weigh","weight_g":812}}})") == 0);
+    REQUIRE(object.opcp_extension_reply("spool_scale"));
+    CHECK(object.command_opcp_extension("spool_scale", "tare") == 0);
+    const std::string tare_id = rig.agent->published_message["system"]["sequence_id"];
+
+    // The manifest lists every extension: a pushed manifest without spool_scale drops its state,
+    // replies and pending requests, and a later diff does not bring it back.
+    rig.manifest_fields(R"("capabilities":{"flags":{"support_send_to_sd":true}},"extensions":{"acme":{"format":"acme.v1"}})");
+    CHECK(object.opcp_extension_names() == std::vector<std::string>{"acme"});
+    CHECK_FALSE(object.opcp_extension_capabilities("spool_scale"));
+    CHECK_FALSE(object.opcp_extension_state("spool_scale"));
+    CHECK_FALSE(object.opcp_extension_reply("spool_scale"));
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"ext_cmd","sequence_id":")" + tare_id +
+                                              R"(","result":0,"extension":{"name":"spool_scale","action":"tare"}}})") == 0);
+    CHECK_FALSE(object.opcp_extension_reply("spool_scale"));
+    rig.report(1, R"("extensions":{"acme":{"filter_hours":119}})");
+    CHECK(object.opcp_extension_state("spool_scale") == std::nullopt);
+    CHECK((*object.opcp_extension_state("acme"))["purged_mm"] == 40);
+
+    // A later full snapshot replaces the state: keys it leaves out are gone.
+    rig.report(0, R"("extensions":{"acme":{"filter_hours":120}})");
+    CHECK((*object.opcp_extension_state("acme"))["filter_hours"] == 120);
+    CHECK_FALSE((*object.opcp_extension_state("acme")).contains("purged_mm"));
+
+    // A failed manifest changes nothing, and a manifest with no extensions drops every extension.
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})") == 0);
+    CHECK(object.opcp_extension_names() == std::vector<std::string>{"acme"});
+    REQUIRE(object.parse_json("lan", R"({"info":{"command":"get_capabilities","sequence_id":"20006","result":0}})") == 0);
+    CHECK(object.opcp_extension_names().empty());
+    CHECK_FALSE(object.opcp_extension_state("acme"));
+
+    // A new status session drops the extension list and state; the next manifest brings them back.
+    rig.manifest_fields(R"("capabilities":{"flags":{}},"extensions":{"acme":{}})");
+    rig.report(0, R"("extensions":{"acme":{"filter_hours":12}})");
+    REQUIRE(object.opcp_extension_state("acme"));
+    object.start_status_session();
+    CHECK(object.opcp_extension_names().empty());
+    CHECK_FALSE(object.opcp_extension_state("acme"));
+
+    // A report parsed with key_field_only still keeps the extension state in step with the status
+    // document, so a later normal diff merges instead of being dropped.
+    rig.manifest_fields(R"("capabilities":{"flags":{}},"extensions":{"acme":{}})");
+    REQUIRE(object.parse_json("lan", R"({"print":{"command":"push_status","msg":0,"sequence_id":"31001","extensions":{"acme":{"filter_hours":5}}}})", true) == 0);
+    rig.report(1, R"("extensions":{"acme":{"purged_mm":1}})");
+    REQUIRE(object.opcp_extension_state("acme"));
+    CHECK((*object.opcp_extension_state("acme"))["filter_hours"] == 5);
+    CHECK((*object.opcp_extension_state("acme"))["purged_mm"] == 1);
+}
+
+TEST_CASE("An OPCP extension command is sent only under the manifest and its reply stays separate from state",
+          "[DeviceManager][OPCP]")
+{
+    StatusRig      rig;
+    MachineObject& object = *rig.object;
+
+    CHECK(object.command_opcp_extension("acme", "purge_nozzle") == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(rig.agent->published_message.is_null());
+
+    rig.manifest_fields(R"("capabilities":{"flags":{"support_send_to_sd":true}},"extensions":{"acme":{"format":"acme.v1"},"spool_scale":{}})");
+    CHECK(object.command_opcp_extension("acme", "purge_nozzle", {{"length_mm", 40}}) == 0);
+    const json request = rig.agent->published_message;
+    CHECK(request["system"]["command"] == "ext_cmd");
+    CHECK(request["system"]["sequence_id"].is_string());
+    CHECK(request["system"]["extension"]["name"] == "acme");
+    CHECK(request["system"]["extension"]["action"] == "purge_nozzle");
+    CHECK(request["system"]["extension"]["length_mm"] == 40);
+    const std::string sequence_id = request["system"]["sequence_id"];
+
+    // Invalid names, actions and parameters never send; an unlisted extension is refused.
+    rig.agent->published_message = json();
+    CHECK(object.command_opcp_extension("Acme", "purge_nozzle") == -1);
+    CHECK(object.command_opcp_extension("acme", "Purge") == -1);
+    CHECK(object.command_opcp_extension("acme", "purge_nozzle", json::array()) == -1);
+    CHECK(object.command_opcp_extension("other", "purge_nozzle") == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(rig.agent->published_message.is_null());
+
+    // The reply repeats name and action and carries the extension's own fields, which are not state.
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"ext_cmd","sequence_id":")" + sequence_id +
+                                              R"(","result":0,"extension":{"name":"acme","action":"purge_nozzle","purged_mm":40}}})") == 0);
+    REQUIRE(object.opcp_extension_reply("acme"));
+    CHECK(object.opcp_extension_reply("acme")->ok);
+    CHECK(object.opcp_extension_reply("acme")->result == 0);
+    CHECK(object.opcp_extension_reply("acme")->action == "purge_nozzle");
+    CHECK((*object.opcp_extension_reply("acme")).extension["purged_mm"] == 40);
+    CHECK_FALSE(object.opcp_extension_state("acme"));
+
+    // A refusal is recorded with its reason and leaves the state alone.
+    CHECK(object.command_opcp_extension("acme", "wipe_plate") == 0);
+    const std::string refused_id = rig.agent->published_message["system"]["sequence_id"];
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"ext_cmd","sequence_id":")" + refused_id +
+                                              R"(","result":-19,"reason":"unknown action","extension":{"name":"acme","action":"wipe_plate"}}})") == 0);
+    REQUIRE(object.opcp_extension_reply("acme"));
+    CHECK_FALSE(object.opcp_extension_reply("acme")->ok);
+    CHECK(object.opcp_extension_reply("acme")->result == -19);
+    CHECK(object.opcp_extension_reply("acme")->reason == "unknown action");
+    CHECK_FALSE(object.opcp_extension_state("acme"));
+    CHECK_FALSE(object.last_command_refusal.empty());
+
+    // The agent's manifest gate is checked before sending, even when the device layer knows the
+    // extension from its own manifest parse.
+    rig.agent->extensions_supported = false;
+    CHECK(object.command_opcp_extension("acme", "purge_nozzle") == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    rig.agent->extensions_supported = true;
+
+    // A reply that echoes garbage is still filed under the pending request's extension and action.
+    CHECK(object.command_opcp_extension("acme", "purge_nozzle") == 0);
+    const std::string malformed_echo_id = rig.agent->published_message["system"]["sequence_id"];
+    REQUIRE(object.parse_json("lan", R"({"system":{"command":"ext_cmd","sequence_id":")" + malformed_echo_id +
+                                              R"(","result":0,"extension":{"name":"Bad Name","action":"Bad Action","purged_mm":41}}})") == 0);
+    REQUIRE(object.opcp_extension_reply("acme"));
+    CHECK(object.opcp_extension_reply("acme")->ok);
+    CHECK(object.opcp_extension_reply("acme")->name == "acme");
+    CHECK(object.opcp_extension_reply("acme")->action == "purge_nozzle");
+    CHECK((*object.opcp_extension_reply("acme")).extension["purged_mm"] == 41);
 }
 
 TEST_CASE("An OPCP lamp switch sets chamber_light2 only when the printer lists it", "[DeviceManager][OPCP]")

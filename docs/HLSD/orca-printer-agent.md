@@ -318,6 +318,7 @@ command is in the [command summary](../OPCP/opcp/05-commands.md#summary).
 | `upgrade.consistency_confirm` | No | OPCP has no firmware consistency repair, and status has no `consistency_request` |
 | `system.print_cache_set` | Gated | `support_save_remote_print_file_to_storage`, from the manifest or status |
 | `system.set_door_stat` | Gated | The manifest's `support_door_check`: the print options' *Open Door Detection*. No status field reports the setting, so the option shows the one this app last sent, off at first, and a refusal puts back the one before |
+| `system.ext_cmd` | Gated | The manifest's top-level `extensions` lists the extension (`OrcaPrinterAgent::supports_extension()`), and an extension implementation calls `MachineObject::command_opcp_extension()` |
 | `print.project_file` | Yes | After a LAN upload; printing a plate of a stored project. `filament_mapping` only with `support_filament_mapping` |
 | `print.gcode_file` | Yes | Printing a stored plain G-code |
 | `files.space`, `files.list`, `files.metadata`, `files.delete` | Yes | The print and send path, and the *Storage* tab ([The Storage tab](#the-storage-tab)); `paths` instead of `path` when the manifest reports `support_files_batch` `true` and several files are asked for on a LAN session |
@@ -573,7 +574,9 @@ and `files.delete`, `support_print_history_delete` for `info.delete_print_histor
 print start carries ([A LAN print](#a-lan-print)). Only a JSON `true` opens a gate, or for a level flag a level of `1` or more, so
 an absent or `null` flag keeps it shut. The commands outside OPCP's levels that a manifest flag offers are
 gated in the device layer ([Commands outside OPCP](#commands-outside-opcp)), and so is the timelapse storage
-check, which reads `support_timelapse` from status as well as from the manifest. Every other command goes without a gate, and a
+check, which reads `support_timelapse` from status as well as from the manifest. `system.ext_cmd` is
+gated per extension by the manifest's top-level `extensions` ([Extensions](#extensions)). Every other
+command goes without a gate, and a
 Printer refuses one it does not implement. A reply with `result` `0` is usable and replaces the cache; a
 failed one advertises nothing and changes nothing
 ([Manifest lifetime](../OPCP/opcp/04-status-reporting.md#manifest-lifetime)). `protocol_version` and
@@ -585,8 +588,8 @@ once and its reply can be lost; 10 s is the time a Printer has to reply
 ([Ordering and timeouts](../OPCP/opcp/03-message-envelope.md#ordering-and-timeouts)). A failed reply does not
 end that wait, so a Printer that cannot build its manifest yet is asked every 10 s rather than on every
 report. A Printer pushes its whole manifest unasked, without a `sequence_id`, whenever anything in it
-changes, a flag, the model or the topology, before any status that depends on it; every usable manifest replaces the cache and the device
-layer's fans and units, and a pushed one leaves a request in flight waiting for its reply. The agent also
+changes, a flag, the model, the topology or an extension, before any status that depends on it; every usable manifest replaces the cache and the device
+layer's fans, units and extensions, and a pushed one leaves a request in flight waiting for its reply. The agent also
 asks again when status names a unit in `ams.ams[]`, or a tool in `device.extruder` when the topology lists
 its tools, that the manifest does not describe: once for each such unit or tool, so a Printer that never
 describes it is not asked on every report, and again only after a manifest described it and a later one
@@ -662,6 +665,35 @@ The manifest's `capabilities.airduct` is not read for an OPCP Printer, while a s
 additive block keeps its airflow modes and legacy fun bit 46 keeps cooling-filter support. After a
 print, while the Printer reports stage `66`, the stage text reads "Purifying the chamber air" and,
 when the manifest reports `support_air_purification` `1` or more, offers to stop the purification.
+
+### Extensions
+
+An extension adds data, capabilities or commands of its own under a single name
+([Extensions](../OPCP/opcp/12-versioning.md#extensions)). Its capabilities stand in the top-level
+`extensions` object of the capability manifest, **beside** `capabilities`, and its live state in the
+`extensions` object of `print.push_status`.
+
+- `OrcaPrinterAgent` keeps the manifest's extension names in its per-device capability cache.
+  `MachineObject` keeps the manifest entries and the live state separately. A usable manifest replaces
+  the whole list and drops the state, replies and pending requests of any extension it no longer lists;
+  a failed manifest changes nothing.
+- Status `extensions` merges like any other object: a diff may carry one extension and one key inside it,
+  and omitted keys keep their value. A full snapshot replaces the state. Status is read independently of
+  the manifest's list; extensions the manifest does not list are not exposed once it arrives.
+- `OrcaPrinterAgent::prepare_outgoing_request()` refuses `system.ext_cmd` unless the manifest for that
+  device lists `system.extension.name` and the name and action are valid. `MachineObject` exposes
+  `opcp_extension_names()`, `opcp_extension_capabilities()`, `opcp_extension_state()`,
+  `opcp_extension_reply()`, `printer_supports_extension()` and `command_opcp_extension()` for an
+  extension implementation to read state, check the gate and send actions.
+- A `system.ext_cmd` reply repeats the extension's `name` and `action` and carries the extension's own
+  result fields. Replies are matched to the Slicer's own pending requests by `sequence_id`; the pending
+  request names the extension and action, so a malformed echo cannot move the reply to another extension.
+  Replies are kept apart from status state: a success reply does not update extension state; only
+  `print.push_status` does.
+- OrcaSlicer's core defines no extension of its own. A printer maker, plugin or fork that adds one
+  reads its manifest and state entries through these APIs and sends its actions with
+  `command_opcp_extension()`; unknown extensions are ignored. Each extension's manifest and state
+  entries are arbitrary JSON owned by that extension, and the core keeps no list of known extensions.
 
 ## Filament
 
