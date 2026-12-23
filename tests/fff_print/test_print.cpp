@@ -1859,6 +1859,13 @@ static DynamicPrintConfig belt_test_config()
     return config;
 }
 
+static TriangleMesh half_size_overhang()
+{
+    TriangleMesh overhang = mesh(TestMesh::overhang);
+    overhang.scale(0.5f);
+    return overhang;
+}
+
 TEST_CASE("Belt-only keys at non-default values leave non-belt G-code unchanged", "[Print][belt][Regression]")
 {
     DynamicPrintConfig config = DynamicPrintConfig::full_print_config();
@@ -1954,6 +1961,79 @@ TEST_CASE("Switching a sliced project from belt to non-belt matches a fresh slic
         untilted.set_deserialize_strict({ { "belt_slice_rotation", "none" } });
         CHECK(resliced(untilted) == fresh_slice(untilted));
     }
+}
+
+TEST_CASE("Belt G-code does not depend on where the plate is in the plate grid", "[Print][belt][Regression]")
+{
+    const auto [axis, remap_x, remap_y, remap_z] = GENERATE(table<std::string, std::string, std::string, std::string>({
+        { "x", "rev_x", "pos_z", "pos_y" },
+        { "y", "pos_z", "pos_y", "pos_x" },
+    }));
+    CAPTURE(axis);
+    DynamicPrintConfig config = belt_test_config();
+    config.set_deserialize_strict({
+        { "belt_slice_rotation",       axis },
+        { "belt_slice_rotation_angle", 30 },
+        { "gcode_remap_x",             remap_x },
+        { "gcode_remap_y",             remap_y },
+        { "gcode_remap_z",             remap_z },
+        { "enable_support",            1 },
+        { "brim_type",                 "outer_only" },
+        { "brim_width",                4 },
+    });
+
+    auto moves_on_plate = [&config](const Vec3d &plate_origin) {
+        Print print;
+        Model model;
+        init_print({ half_size_overhang() }, print, model, config);
+        for (ModelInstance *instance : model.objects.front()->instances)
+            instance->set_offset(Vec3d(80., 60., instance->get_offset().z()) + plate_origin);
+        print.set_plate_origin(plate_origin);
+        print.apply(model, config);
+        std::vector<Vec3d> moves;
+        GCodeReader        reader;
+        reader.parse_buffer(gcode(print), [&moves](GCodeReader &self, const GCodeReader::GCodeLine &line) {
+            if (line.cmd_is("G1") && (line.has_x() || line.has_y() || line.has_z()))
+                moves.emplace_back(line.new_X(self), line.new_Y(self), line.new_Z(self));
+        });
+        return moves;
+    };
+    const std::vector<Vec3d> reference = moves_on_plate(Vec3d::Zero());
+    const std::vector<Vec3d> moved     = moves_on_plate(Vec3d(240., -240., 0.));
+    REQUIRE(! reference.empty());
+    REQUIRE(moved.size() == reference.size());
+    double max_deviation = 0.;
+    for (size_t i = 0; i < reference.size(); ++ i)
+        max_deviation = std::max(max_deviation, (moved[i] - reference[i]).norm());
+    CHECK(max_deviation < 0.01);
+}
+
+TEST_CASE("Moving the plate under a sliced belt object matches a fresh slice", "[Print][belt][Regression]")
+{
+    DynamicPrintConfig before = belt_test_config();
+    before.set_deserialize_strict({ { "printable_area", "0x0,200x0,200x200,0x200" } });
+    DynamicPrintConfig after = before;
+    after.set_deserialize_strict({ { "printable_area", "0x0,210x0,210x210,0x210" } });
+    const Vec3d origin_before(0., -240., 0.);
+    const Vec3d origin_after(0., -252., 0.);
+
+    auto slice_after_move = [&](bool sliced_before_move) {
+        Print print;
+        Model model;
+        init_print({ half_size_overhang() }, print, model, before);
+        for (ModelInstance *instance : model.objects.front()->instances)
+            instance->set_offset(Vec3d(80., 60., instance->get_offset().z()) + origin_before);
+        if (sliced_before_move) {
+            print.set_plate_origin(origin_before);
+            print.apply(model, before);
+            REQUIRE(! gcode(print).empty());
+        }
+        print.set_plate_origin(origin_after);
+        print.apply(model, after);
+        const std::string out = gcode(print);
+        return gcode_body(out);
+    };
+    CHECK(slice_after_move(true) == slice_after_move(false));
 }
 
 TEST_CASE("A support-only change on a belt purge print matches a fresh slice", "[Print][belt][PurgeTower][Regression]")
