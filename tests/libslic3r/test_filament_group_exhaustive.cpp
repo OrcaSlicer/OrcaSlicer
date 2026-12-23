@@ -3,8 +3,11 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
+#include <limits>
 #include <map>
 #include <random>
+#include <ratio>
 #include <set>
 #include <string>
 #include <utility>
