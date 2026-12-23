@@ -12,6 +12,7 @@
 #include <wx/gdicmn.h>
 #include <wx/string.h>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include "wx/window.h"
@@ -37,6 +38,26 @@ class AVVideoDecoder;
 
 // A decoded frame of `size` (its padding cut off) as a camera mounted with `orientation` shows it
 wxImage orient_camera_frame(const wxImage& frame, wxSize size, const Slic3r::CameraOrientation& orientation);
+
+// Counts the streams a wxMediaCtrl3 plays: each Load(), Stop() and switch to or from an external stream starts the
+// next. A state event carries the stream it was posted for, because the UI may handle it only after the stream was
+// replaced: the stopped event of the Stop() before a camera switch's Load() would otherwise read as the new camera
+// failing to open.
+class MediaStreamGeneration
+{
+public:
+    int  next() { return m_current = m_current == std::numeric_limits<int>::max() ? 0 : m_current + 1; }
+    int  current() const { return m_current; }
+    bool is_current(int generation) const { return generation == m_current; }
+
+private:
+    int m_current = 0;
+};
+
+// What a play thread does when the stream of `generation` ends: only the stream still current resets the size and
+// error, and is reported stopped (true). A stream replaced by Load() or Stop() leaves them to the stream after it.
+bool finish_stream(const MediaStreamGeneration& generations, int generation, int error, int& last_error, wxSize& frame_size,
+                   wxSize& video_size);
 
 class wxMediaCtrl3 : public wxWindow, public Slic3r::GUI::IMediaController, BambuLib
 {
@@ -71,6 +92,9 @@ public:
     int GetLastError() const override;
 
     wxSize GetVideoSize() const override;
+
+    // Whether a state event of this control was posted for the stream it plays now
+    bool IsCurrentStream(int generation) const;
 
 protected:
     DECLARE_EVENT_TABLE()
@@ -107,6 +131,7 @@ private:
 
     std::shared_ptr<wxURI> m_url;
     std::shared_ptr<wxURI> m_active_url;
+    MediaStreamGeneration m_generation;
     bool m_external = false;
     Slic3r::CameraOrientation m_orientation;
     mutable std::mutex m_mutex;
