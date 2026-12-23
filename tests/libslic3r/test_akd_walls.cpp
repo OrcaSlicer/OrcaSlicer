@@ -412,3 +412,38 @@ TEST_CASE("AKD walls that just fill a strut stay wide up to its end", "[AkdWalls
         }
     CHECK(crossed == 2);
 }
+
+TEST_CASE("AKD walls keep their full width up to the joint with a thinner part", "[AkdWalls]")
+{
+    // Two inner walls fill the bar with 0.55 each and the strut with 0.3 each.
+    const Polygon bar({ Point::new_scale(0., 0.), Point::new_scale(30., 0.), Point::new_scale(30., 1.9), Point::new_scale(0., 1.9) });
+    const Polygon strut({ Point::new_scale(14.3, -10.), Point::new_scale(15.7, -10.), Point::new_scale(15.7, 1.), Point::new_scale(14.3, 1.) });
+    const AkdWalls walls = generate_akd_walls(union_ex(Polygons{ bar, strut }), akd_params(2));
+
+    REQUIRE(walls.walls.size() == 2);
+    size_t along_bar = 0;
+    for (const Arachne::ExtrusionLine &line : walls.walls.back())
+        for (size_t i = 1; i < line.junctions.size(); ++i) {
+            const Arachne::ExtrusionJunction &a = line.junctions[i - 1], &b = line.junctions[i];
+            const double ax = unscaled(a.p.x()), bx = unscaled(b.p.x());
+            if (unscaled(a.p.y()) < 0.4 || unscaled(b.p.y()) < 0.4 || std::abs(ax - bx) < 0.01 || std::min(ax, bx) < 5. || std::max(ax, bx) > 25.)
+                continue;
+            ++along_bar;
+            CHECK_THAT(unscaled(b.p.y() - a.p.y()), WithinAbs(0., 0.005));
+            CHECK_THAT(unscaled(a.w), WithinAbs(0.55, 0.01));
+            CHECK_THAT(unscaled(b.w), WithinAbs(0.55, 0.01));
+        }
+    CHECK(along_bar > 0);
+}
+
+TEST_CASE("AKD walls stay at the maximum width where they leave only a slit", "[AkdWalls]")
+{
+    // Two walls can fill 1.2.
+    const auto [thickness, width] = GENERATE(table<double, double>({ { 1.24, 0.6 }, { 1.32, 0.4 } }));
+    CAPTURE(thickness);
+    for_each_wall(generate_akd_walls(rectangle(30., thickness), akd_params(1)), [width = width](const Arachne::ExtrusionLine &line) {
+        for (const Arachne::ExtrusionJunction &junction : line.junctions)
+            if (std::abs(unscaled(junction.p.x()) - 15.) < 12.)
+                CHECK_THAT(unscaled(junction.w), WithinAbs(width, 0.006));
+    });
+}

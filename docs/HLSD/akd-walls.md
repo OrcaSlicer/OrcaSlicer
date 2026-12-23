@@ -38,6 +38,9 @@ wall is better than one more loop.
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
   nominal. Below two lines of solid infill, the walls widen into that space as far as the maximum allows.
+- **A slit instead of a gap infill line.** Walls of the maximum width that miss up to 5% of what they should fill keep
+  that width and leave the slit, 0.03 mm on each side at most for a 0.4 mm nozzle. A line of gap infill there would need
+  much narrower walls beside it.
 - **One line.** A part that one line of the maximum width can fill gets a single line along its medial axis, or a
   straight one where the part is too short for that. Where such strokes meet, as in small letters, they are a little
   wider, and the lines go through instead of making room for a small loop. A short thin stretch of a part with walls
@@ -84,6 +87,8 @@ calm:
   bend back to nominal there and open a strip for gap infill.
 - Where the wall count changes at a corner, the width does too, for the same reason as below. Tapered around the corner,
   the wall would leave the next one too little room to go on.
+- So does the width of walls with the same count where a thin part meets a thicker one at a corner. Tapered, the wall of
+  the thicker part would get narrow before the joint and leave a wedge beside it.
 - Where a thin part joins one with room for infill, its walls keep their width up to the corner, as a smaller one would
   open a gap between them, and are nominal right after it. The corner of the centerline is where the lines of both
   widths cross, and the wall has two junctions there, one for each width. At a corner flatter than 40 degrees that

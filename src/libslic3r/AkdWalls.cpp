@@ -42,6 +42,8 @@ constexpr double end_cos    = 0.93969;
 constexpr double curve_cos  = 0.86603;
 // Keeps corners sharp down to that angle where walls too close to each other are removed.
 constexpr double corner_miter_limit = 6.;
+// Walls of the maximum width that fill all but this share of a part leave the rest open, as a line there would make them narrow.
+constexpr double max_open_share = 0.05;
 // Widths are rounded to this, so that noise does not split a wall into many short paths.
 const coord_t    width_step = scaled<coord_t>(0.005);
 
@@ -358,9 +360,24 @@ void agree_across(std::vector<Samples> &all, const Sharing &sharing, const AABBT
                 sample.level = sharing.level(sample.thickness);
 }
 
+// Which of the samples between two is the sharpest corner, 0 if none is sharp.
+size_t sharpest_corner(const Samples &samples, size_t from, size_t gap)
+{
+    const size_t n     = samples.size();
+    size_t       found = 0;
+    double       least = 1.;
+    for (size_t j = 1; j < gap; ++j)
+        if (const size_t i = (from + j) % n; samples[i].normal == Vec2d::Zero() && is_sharp(samples, i))
+            if (const double cos = left_normal(samples[(i + n - 1) % n].point, samples[i].point).dot(left_normal(samples[i].point, samples[(i + 1) % n].point)); cos < least) {
+                least = cos;
+                found = j;
+            }
+    return found;
+}
+
 // Gives the samples of a corner the widths between those of its sides. Where a thin part ends at the corner, its walls
 // stay wide up to there and the width changes at the corner, and so it does where the wall count changes.
-void bridge_corners(Samples &samples, double room_from)
+void bridge_corners(Samples &samples, double room_from, double min_step)
 {
     const size_t n = samples.size();
     size_t first = 0;
@@ -390,6 +407,13 @@ void bridge_corners(Samples &samples, double room_from)
                 sample.width = samples[before ? from : to].width;
                 sample.room  = samples[before ? from : to].room;
                 sample.step  = corner != 0 && j == corner;
+            }
+        } else if (const size_t corner = sharpest_corner(samples, from, gap); corner != 0 && std::abs(samples[from].width - samples[to].width) > min_step) {
+            for (size_t j = 1; j < gap; ++j) {
+                Sample &sample = samples[(from + j) % n];
+                sample.width = samples[j <= corner ? from : to].width;
+                sample.room  = samples[from].room;
+                sample.step  = j == corner;
             }
         } else {
             double at = 0.;
@@ -617,7 +641,7 @@ public:
                 for (Sample &sample : samples)
                     if (sample.thickness != unknown)
                         sample.width = sharing.wall_width(sample.thickness, sample.level);
-                bridge_corners(samples, sharing.room_from());
+                bridge_corners(samples, sharing.room_from(), 0.1 * nominal);
                 append_thin_ends(samples, thin_ends);
             }
         }
@@ -1024,7 +1048,7 @@ AkdWalls generate_akd_walls(const ExPolygons &outline, const AkdWallsParams &par
                 sharing.widen_to = 0.;
         } else {
             sharing.nominal_depth = double(left) * width.nominal;
-            sharing.open_from = sharing.nominal_from = 2. * sharing.nominal_depth + std::min(double(std::max(params.narrow_infill, params.max_gap)), 2. * left * (width.max - width.nominal));
+            sharing.open_from = sharing.nominal_from = 2. * sharing.nominal_depth + std::min(double(std::max(params.narrow_infill, params.max_gap)), 2. * left * ((1. + max_open_share) * width.max - width.nominal));
         }
 
         if (outer)
