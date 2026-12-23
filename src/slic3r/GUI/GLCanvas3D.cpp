@@ -5266,7 +5266,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                    set_cursor(Standard);
                 }
                 else if (keyCode == WXK_CONTROL)
-                    m_dirty = true;
+                    // Ctrl changes only the picking pass's hover, which overlay frames update and the scene cache key tracks.
+                    _set_overlay_as_dirty();
                 else if (m_selection_edit.kind != SelectionEdit::None && keyCode == m_selection_edit.key)
                     finish_selection_edit();
             }
@@ -5290,8 +5291,8 @@ void GLCanvas3D::on_key(wxKeyEvent& evt)
 //                        set_cursor(Cross);
                     }
                 }
-                else if (keyCode == WXK_CONTROL)
-                    m_dirty = true;
+                else if (keyCode == WXK_CONTROL && !m_key_down.repeat)
+                    _set_overlay_as_dirty();
             }
         }
         else return;
@@ -9991,7 +9992,9 @@ void GLCanvas3D::_render_bed(const Transform3d& view_matrix, const Transform3d& 
         // With the other plates hidden, the axes go to the current plate as in Preview.
         m_bed.set_axes_mode(m_main_toolbar.is_enabled() && !_hides_inactive_plates());
     }
-    m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes);
+    const AppConfig* cfg      = wxGetApp().app_config;
+    const bool       textured = _is_realistic_view_enabled() && cfg != nullptr && cfg->get_bool(SETTING_OPENGL_REALISTIC_TEXTURED_BED);
+    m_bed.render(*this, view_matrix, projection_matrix, bottom, scale_factor, show_axes, textured, _static_light_dir_eye());
 }
 
 bool GLCanvas3D::_is_below_plate_view_active() const
