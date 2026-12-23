@@ -1712,14 +1712,14 @@ bool MoonrakerPrinterAgent::fetch_object_list(const std::string&     base_url,
     return !objects.empty();
 }
 
-bool MoonrakerPrinterAgent::fetch_has_free_storage(const std::string& base_url,
-                                                   const std::string& api_key,
-                                                   bool&              has_free,
-                                                   std::string&       error) const
+bool MoonrakerPrinterAgent::fetch_has_free_storage(const std::string&           base_url,
+                                                   const std::string&           api_key,
+                                                   bool&                        has_free,
+                                                   std::string&                 error,
+                                                   const std::function<bool()>& cancelled) const
 {
     nlohmann::json json;
-    // Gives up once the status stream, the only caller, stops
-    if (!get_json(join_url(base_url, "/server/files/directory?path=gcodes"), api_key, [this] { return ws_stop.load(); }, json, error)) {
+    if (!get_json(join_url(base_url, "/server/files/directory?path=gcodes"), api_key, cancelled, json, error)) {
         return false;
     }
 
@@ -2320,7 +2320,8 @@ bool MoonrakerPrinterAgent::refresh_storage(const std::string& base_url, const s
     bool        has_free = false;
     std::string error;
     // Storage that could not be checked counts as unavailable
-    if (!fetch_has_free_storage(base_url, api_key, has_free, error)) {
+    // Gives up once the status stream, the caller, stops
+    if (!fetch_has_free_storage(base_url, api_key, has_free, error, [this] { return ws_stop.load(); })) {
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: storage query failed: " << error;
     }
     return has_storage.exchange(has_free) != has_free;
@@ -2399,6 +2400,11 @@ std::string MoonrakerPrinterAgent::thumbnail_url(const nlohmann::json& metadata,
         }
     }
     const std::string base = !base_url.empty() && base_url.back() == '/' ? base_url.substr(0, base_url.size() - 1) : base_url;
+    // The file's modification time, so a reprinted file of the same name does not show the cached thumbnail of the one before.
+    // dump() writes the number in the C locale without losing precision.
+    if (result.contains("modified") && result["modified"].is_number() && std::isfinite(result["modified"].get<double>())) {
+        encoded += "?t=" + result["modified"].dump();
+    }
     return base + encoded;
 }
 
@@ -2756,9 +2762,14 @@ nlohmann::json MoonrakerPrinterAgent::build_print_payload(const nlohmann::json& 
         status_cache["virtual_sdcard"].contains("progress") && status_cache["virtual_sdcard"]["progress"].is_number()) {
         const double elapsed  = status_cache["print_stats"]["print_duration"].get<double>();
         const double progress = status_cache["virtual_sdcard"]["progress"].get<double>();
-        // Not yet known is sent as 0 too, so a new job does not show the time left of the one before while it heats up
-        payload["print"]["mc_remaining_time"] =
-            progress > 0.0 && progress < 1.0 && elapsed > 0.0 ? std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0)) : 0;
+        // Not yet known, as while a new job heats up, is sent as -1: the Device tab shows N/A rather than the time
+        // left of the job before, or "Almost complete"
+        int remaining = -1;
+        if (progress >= 1.0)
+            remaining = 0;
+        else if (progress > 0.0 && elapsed > 0.0)
+            remaining = std::max(0, static_cast<int>(elapsed * (1.0 - progress) / progress / 60.0));
+        payload["print"]["mc_remaining_time"] = remaining;
     }
 
     // Layers as the slicer's SET_PRINT_STATS_INFO reports them; without a total the Device tab hides the layer count
@@ -3040,6 +3051,24 @@ void MoonrakerPrinterAgent::perform_connection_async(const std::string& dev_id, 
             BOOST_LOG_TRIVIAL(info) << "MoonrakerPrinterAgent: Initial status queried successfully";
         } else if (!is_stale()) {
             BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: Initial status query failed: " << error_msg;
+        }
+        if (is_stale()) {
+            return;
+        }
+
+        // Checks storage before the first report, so the Device tab does not show the storage as missing until the stream
+        // checks it. ws_stop is still set here, so the query gives up on staleness instead.
+        if (queries_free_space()) {
+            bool        has_free = false;
+            std::string storage_error;
+            if (!fetch_has_free_storage(base_url, api_key, has_free, storage_error, is_stale) && !is_stale()) {
+                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: storage query failed: " << storage_error;
+            }
+            std::lock_guard<std::recursive_mutex> lock(connect_mutex);
+            if (is_stale()) {
+                return;
+            }
+            has_storage.store(has_free);
         }
 
         join_stopped_status_stream();

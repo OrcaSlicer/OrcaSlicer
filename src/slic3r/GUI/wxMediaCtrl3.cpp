@@ -186,6 +186,13 @@ wxImage orient_camera_frame(const wxImage& frame, wxSize size, const Slic3r::Cam
     return image;
 }
 
+wxSize unrotated_video_size(wxSize video_size, const Slic3r::CameraOrientation& orientation)
+{
+    if (video_size.IsFullySpecified() && (orientation.rotation == 90 || orientation.rotation == 270))
+        return {video_size.y, video_size.x};
+    return video_size;
+}
+
 void wxMediaCtrl3::SetOrientation(const Slic3r::CameraOrientation& orientation)
 {
     std::unique_lock<std::mutex> lk(m_mutex);
@@ -221,6 +228,12 @@ wxSize wxMediaCtrl3::GetVideoSize() const
 {
     std::unique_lock<std::mutex> lk(m_mutex);
     return m_video_size;
+}
+
+wxSize wxMediaCtrl3::GetUnrotatedVideoSize() const
+{
+    std::unique_lock<std::mutex> lk(m_mutex);
+    return unrotated_video_size(m_video_size, m_orientation);
 }
 
 bool wxMediaCtrl3::IsCurrentStream(int generation) const
