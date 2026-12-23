@@ -14,6 +14,7 @@
 #include <future>
 #include <ios>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -279,6 +280,13 @@ public:
         m_disk_usage = std::move(disk_usage);
     }
 
+    // The answer to the status query made on connecting. Null, the default, leaves it unanswered.
+    void set_initial_status(nlohmann::json status)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_initial_status = std::move(status);
+    }
+
     void set_upload_reply(std::string reply)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -318,7 +326,8 @@ public:
         return m_changed.wait_for(lock, 10s, [&] { return m_script == script; });
     }
 
-    // The file metadata the printer was asked for, which lists one thumbnail for any file
+    // The file metadata the printer was asked for, which lists one thumbnail for any file, and a modification time
+    // that changes with every read
     int metadata_requests()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -468,6 +477,12 @@ private:
             }
             response.result(http::status::ok);
             response.body() = nlohmann::json{{"result", result}}.dump();
+        } else if (request.target().rfind("/printer/objects/query?", 0) == 0) {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            if (!m_initial_status.is_null()) {
+                response.result(http::status::ok);
+                response.body() = nlohmann::json{{"result", {{"status", m_initial_status}}}}.dump();
+            }
         } else if (request.target() == "/info") {
             // CrealityPrint::upload probes /info before the transfer; a CFS-capable
             // model keeps the file at the upload root.
@@ -493,7 +508,10 @@ private:
             ++m_metadata_requests;
             m_changed.notify_all();
             response.result(http::status::ok);
-            response.body() = R"({"result": {"thumbnails": [{"width": 300, "height": 300, "relative_path": ".thumbs/part.png"}]}})";
+            response.body() = nlohmann::json{{"result",
+                                              {{"modified", 1700000000.25 + m_metadata_requests},
+                                               {"thumbnails", {{{"width", 300}, {"height", 300}, {"relative_path", ".thumbs/part.png"}}}}}}}
+                                  .dump();
         } else if (request.target() == "/printer/gcode/script") {
             std::lock_guard<std::mutex> lock(m_mutex);
             const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
@@ -595,6 +613,7 @@ private:
     int m_close_frames  = 0;
     bool m_released     = false;
     nlohmann::json m_disk_usage = {{"total", 8e9}, {"used", 2e9}, {"free", 6e9}};
+    nlohmann::json m_initial_status;
     std::string m_upload;
     std::string m_upload_reply = "{}";
     std::string m_script;
@@ -984,6 +1003,29 @@ TEST_CASE("Status reports tell the send dialog whether the gcodes storage has fr
     CHECK(print.at("sdcard") == has_storage);
     CHECK(((print.at("home_flag").get<int>() >> 8) & 0x3) == (has_storage ? DevStorage::HAS_SDCARD_NORMAL : DevStorage::NO_SDCARD));
     CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("The first status report on connecting already tells whether the gcodes storage has free space",
+          "[MoonrakerPrinterAgent][Connect]")
+{
+    std::promise<nlohmann::json> first_report;
+    std::once_flag reported;
+    // The websocket never reports a status, so the only report is the one made on connecting
+    StreamFixture f(Behavior::AnswersPingsWithoutStatus);
+    f.printer.set_initial_status({{"print_stats", {{"state", "standby"}}}});
+    f.agent.set_on_local_message_fn([&](std::string, std::string payload) {
+        const nlohmann::json message = nlohmann::json::parse(payload);
+        if (message.contains("print"))
+            std::call_once(reported, [&] { first_report.set_value(message.at("print")); });
+    });
+    f.agent.connect_printer(connection_to(f.printer));
+
+    auto report = first_report.get_future();
+    REQUIRE(report.wait_for(5s) == std::future_status::ready);
+    const nlohmann::json print = report.get();
+    CHECK(print.at("sdcard") == true);
+    CHECK(((print.at("home_flag").get<int>() >> 8) & 0x3) == DevStorage::HAS_SDCARD_NORMAL);
+    f.agent.disconnect_printer();
 }
 
 TEST_CASE("Status reports keep the filament level display on once a slot reported a level", "[MoonrakerPrinterAgent][StatusStream]")
@@ -1504,13 +1546,19 @@ TEST_CASE("Status reports carry the layers and the time left", "[MoonrakerPrinte
     const nlohmann::json no_layers = MoonrakerPrinterAgent::build_print_payload({{"print_stats", {{"state", "standby"}}}}, {}, true);
     CHECK_FALSE(no_layers.at("print").contains("total_layer_num"));
 
-    // A job that has not started printing has no time left yet, so the one before's time left is not kept
+    const auto remaining = [](double duration, double progress) {
+        const nlohmann::json status = {{"print_stats", {{"state", "printing"}, {"print_duration", duration}}},
+                                       {"virtual_sdcard", {{"progress", progress}}}};
+        return MoonrakerPrinterAgent::build_print_payload(status, {}, true).at("print").at("mc_remaining_time").get<int>();
+    };
+    // A job that has not started printing has no time left yet (-1, shown as N/A), so the one before's time left is not kept
     for (const auto& [duration, progress] : {std::pair{0.0, 0.0}, std::pair{0.0, 0.1}, std::pair{30.0, 0.0}}) {
         CAPTURE(duration, progress);
-        const nlohmann::json heating = {{"print_stats", {{"state", "printing"}, {"print_duration", duration}}},
-                                        {"virtual_sdcard", {{"progress", progress}}}};
-        CHECK(MoonrakerPrinterAgent::build_print_payload(heating, {}, true).at("print").at("mc_remaining_time") == 0);
+        CHECK(remaining(duration, progress) == -1);
     }
+    // A finished file has none left
+    CHECK(remaining(600.0, 1.0) == 0);
+    CHECK(remaining(0.0, 1.0) == 0);
 }
 
 TEST_CASE("Status reports show the active extruder of a printer with several", "[MoonrakerPrinterAgent][Status]")
@@ -1591,6 +1639,25 @@ TEST_CASE("The printed file's thumbnail is its largest one, in the file's folder
     // A size of the wrong type counts as none
     CHECK(MoonrakerPrinterAgent::thumbnail_url({{"result", {{"thumbnails", {{{"width", "big"}, {"relative_path", "a.png"}}}}}}}, "http://h",
                                                "a.gcode") == "http://h/server/files/gcodes/a.png");
+}
+
+TEST_CASE("The printed file's thumbnail URL changes with the file's modification time", "[MoonrakerPrinterAgent][Status]")
+{
+    const auto url = [](const nlohmann::json& modified) {
+        nlohmann::json result = {{"thumbnails", {{{"width", 300}, {"height", 300}, {"relative_path", ".thumbs/a.png"}}}}};
+        if (!modified.is_null())
+            result["modified"] = modified;
+        return MoonrakerPrinterAgent::thumbnail_url({{"result", result}}, "http://h", "a.gcode");
+    };
+    CHECK(url(1700000000) == "http://h/server/files/gcodes/.thumbs/a.png?t=1700000000");
+    CHECK(url(1700000000.25) == "http://h/server/files/gcodes/.thumbs/a.png?t=1700000000.25");
+    // Without a usable modification time the URL has no query
+    for (const nlohmann::json& invalid : {nlohmann::json(), nlohmann::json("1700000000"), nlohmann::json(true),
+                                          nlohmann::json(std::numeric_limits<double>::quiet_NaN()),
+                                          nlohmann::json(std::numeric_limits<double>::infinity())}) {
+        CAPTURE(invalid.dump());
+        CHECK(url(invalid) == "http://h/server/files/gcodes/.thumbs/a.png");
+    }
 }
 
 // Sends G-code to a printer without connecting to it, with the given chamber LED.
@@ -2233,20 +2300,21 @@ TEST_CASE("The printed file's thumbnail is read again for a new job, and forgott
 {
     FakePrinter       printer(Behavior::AnswersPings);
     ThumbnailAgent    agent(printer);
-    const std::string expected = printer.base_url() + "/server/files/gcodes/.thumbs/part.png";
+    const std::string first  = printer.base_url() + "/server/files/gcodes/.thumbs/part.png?t=1700000001.25";
+    const std::string second = printer.base_url() + "/server/files/gcodes/.thumbs/part.png?t=1700000002.25";
 
     agent.report("part.gcode", "printing");
-    CHECK(agent.thumbnail(printer, 1) == expected);
+    CHECK(agent.thumbnail(printer, 1) == first);
     // The same job, paused and resumed, keeps its thumbnail
     agent.report("part.gcode", "paused");
     agent.report("part.gcode", "printing");
-    CHECK(agent.thumbnail(printer, 1) == expected);
+    CHECK(agent.thumbnail(printer, 1) == first);
     CHECK(printer.metadata_requests() == 1);
 
-    // The file sliced again and printed under the same name is a new job
+    // The file sliced again and printed under the same name is a new job, whose thumbnail is not the cached one before
     agent.report("part.gcode", "complete");
     agent.report("part.gcode", "printing");
-    CHECK(agent.thumbnail(printer, 2) == expected);
+    CHECK(agent.thumbnail(printer, 2) == second);
     CHECK(printer.metadata_requests() == 2);
 
     // Another printer that prints a file of the same name does not show this one's thumbnail

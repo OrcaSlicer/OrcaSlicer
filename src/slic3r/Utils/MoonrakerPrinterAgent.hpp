@@ -282,7 +282,11 @@ private:
                   nlohmann::json&              json,
                   std::string&                 error) const;
     bool fetch_object_list(const std::string& base_url, const std::string& api_key, std::set<std::string>& objects, std::string& error) const;
-    bool fetch_has_free_storage(const std::string& base_url, const std::string& api_key, bool& has_free, std::string& error) const;
+    bool fetch_has_free_storage(const std::string&           base_url,
+                                const std::string&           api_key,
+                                bool&                        has_free,
+                                std::string&                 error,
+                                const std::function<bool()>& cancelled) const;
     bool query_printer_status(const std::string&           base_url,
                               const std::string&           api_key,
                               nlohmann::json&              status,

@@ -1361,11 +1361,14 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     std::string left_time;
     wxString    left_time_text = NA_STR;
 
-    try {
-        left_time = get_bbl_monitor_time_dhm(mc_left_time);
-    }
-    catch (...) {
-        ;
+    // A negative time left is not known yet, as while a printer agent's job heats up
+    if (mc_left_time >= 0) {
+        try {
+            left_time = get_bbl_monitor_time_dhm(mc_left_time);
+        }
+        catch (...) {
+            ;
+        }
     }
 
     if (!left_time.empty()) left_time_text = wxString::Format("-%s", left_time);
@@ -1374,14 +1377,18 @@ void PrintingTaskPanel::update_left_time(int mc_left_time, bool is_printing_fini
     //Update end time
     std::string end_time;
     wxString    end_time_text = NA_STR;
-    try {
-        end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
-    } catch (...) {
-        ;
+    if (mc_left_time >= 0) {
+        try {
+            end_time = get_bbl_monitor_end_time_dhm(mc_left_time, wxGetApp().app_config->get_bool("use_12h_time_format"));
+        } catch (...) {
+            ;
+        }
     }
     if (is_printing_finished)
         end_time_text = _L("Finished");
-    else if (mc_left_time <= 0)
+    else if (mc_left_time < 0)
+        end_time_text = NA_STR;
+    else if (mc_left_time == 0)
         end_time_text = _L("Almost complete");
     else if (!end_time.empty())
         end_time_text = wxString::Format("%s", end_time);

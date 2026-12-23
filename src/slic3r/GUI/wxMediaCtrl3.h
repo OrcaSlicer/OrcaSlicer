@@ -39,6 +39,9 @@ class AVVideoDecoder;
 // A decoded frame of `size` (its padding cut off) as a camera mounted with `orientation` shows it
 wxImage orient_camera_frame(const wxImage& frame, wxSize size, const Slic3r::CameraOrientation& orientation);
 
+// The size the camera sends of a picture shown as `video_size` with `orientation`: a quarter turn swaps the sides back
+wxSize unrotated_video_size(wxSize video_size, const Slic3r::CameraOrientation& orientation);
+
 // Counts the streams a wxMediaCtrl3 plays: each Load(), Stop() and switch to or from an external stream starts the
 // next. A state event carries the stream it was posted for, because the UI may handle it only after the stream was
 // replaced: the stopped event of the Stop() before a camera switch's Load() would otherwise read as the new camera
@@ -92,6 +95,9 @@ public:
     int GetLastError() const override;
 
     wxSize GetVideoSize() const override;
+
+    // The video size before the camera's orientation turns it, as the camera sends it
+    wxSize GetUnrotatedVideoSize() const;
 
     // Whether a state event of this control was posted for the stream it plays now
     bool IsCurrentStream(int generation) const;

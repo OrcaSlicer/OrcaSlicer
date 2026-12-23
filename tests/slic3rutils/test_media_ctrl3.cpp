@@ -103,3 +103,31 @@ TEST_CASE("The stopped event of a camera switch's Stop() is stale once the next 
     const int camera_b = generations.current();
     CHECK(generations.is_current(camera_b));
 }
+
+TEST_CASE("The minimum stream width is checked on the size the camera sends, before a quarter turn", "[MediaCtrl3][Camera]")
+{
+    CameraOrientation orientation;
+
+    // GetVideoSize() reports a quarter-turned 320x240 stream as 240x320
+    orientation.rotation = 0;
+    CHECK(unrotated_video_size({320, 240}, orientation) == wxSize(320, 240));
+    orientation.rotation = 90;
+    CHECK(unrotated_video_size({240, 320}, orientation) == wxSize(320, 240));
+    orientation.rotation = 180;
+    CHECK(unrotated_video_size({320, 240}, orientation) == wxSize(320, 240));
+    orientation.rotation = 270;
+    CHECK(unrotated_video_size({240, 320}, orientation) == wxSize(320, 240));
+
+    // A stream too small stays too small whichever way it is turned
+    orientation.rotation = 90;
+    CHECK(unrotated_video_size({240, 319}, orientation).GetWidth() < 320);
+    orientation.rotation = 0;
+    CHECK(unrotated_video_size({319, 240}, orientation).GetWidth() < 320);
+
+    // No size yet stays no size
+    orientation.rotation = 90;
+    CHECK(unrotated_video_size(wxDefaultSize, orientation) == wxDefaultSize);
+    orientation.flip_horizontal = true;
+    orientation.rotation        = 270;
+    CHECK(unrotated_video_size(wxDefaultSize, orientation) == wxDefaultSize);
+}

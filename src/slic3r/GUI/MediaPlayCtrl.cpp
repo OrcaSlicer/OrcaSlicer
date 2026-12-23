@@ -940,7 +940,8 @@ void MediaPlayCtrl::onStateChanged(wxMediaEvent &event)
         wxSize size = m_active_media_controller->GetVideoSize();
         BOOST_LOG_TRIVIAL(info) << "MediaPlayCtrl::onStateChanged: size: " << size.x << "x" << size.y;
         m_failed_code = m_active_media_controller->GetLastError();
-        if (size.GetWidth() >= 320) {
+        // The width the camera sends: a camera turned a quarter shows a 320x240 stream 240 wide
+        if (m_media_ctrl->GetUnrotatedVideoSize().GetWidth() >= 320) {
             m_last_state = state;
             m_failed_code = 0;
             SetStatus(_L("Playing..."), false);
