@@ -43,6 +43,7 @@
 #include "Widgets/LabeledStaticBox.hpp"
 #include "libslic3r/PrinterAssetRef.hpp"
 #include "slic3r/plugin/host/PluginPrinterAssets.hpp"
+#include "slic3r/GUI/SyntheticInput.hpp"
 #include <wx/menu.h>
 #include "Widgets/DialogButtons.hpp"
 
@@ -725,8 +726,7 @@ void BedShapePanel::pick_from_asset_pack(bool model, wxWindow* anchor)
         (model ? m_custom_model : m_custom_texture) = refs[size_t(index)];
         update_shape();
     });
-    // PopupMenu is modal, so `refs` outlives every menu event.
-    anchor->PopupMenu(&menu, 0, anchor->GetSize().GetHeight());
+    popup_menu(*anchor, menu, wxPoint(0, anchor->GetSize().GetHeight()));
 }
 
 } // GUI
