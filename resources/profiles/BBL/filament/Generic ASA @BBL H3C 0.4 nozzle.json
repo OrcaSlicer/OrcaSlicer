@@ -8,9 +8,6 @@
     "chamber_temperatures": [
         "60"
     ],
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "eng_plate_temp": [
         "90"
     ],
@@ -51,9 +48,6 @@
         "Spiral Lift",
         "Spiral Lift"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "hot_plate_temp": [
         "90"
     ],
@@ -76,12 +70,6 @@
         "260",
         "260"
     ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
     "slow_down_layer_time": [
         "12"
     ],
@@ -102,5 +90,8 @@
     ],
     "filament_start_gcode": [
         "; filament start gcode\n"
+    ],
+    "chamber_temperature": [
+        "60"
     ]
 }

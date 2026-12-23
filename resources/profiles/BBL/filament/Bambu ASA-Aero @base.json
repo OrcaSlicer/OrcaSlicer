@@ -62,5 +62,8 @@
     ],
     "slow_down_layer_time": [
         "5"
+    ],
+    "fins_extrude_safe_temp": [
+        "85"
     ]
 }

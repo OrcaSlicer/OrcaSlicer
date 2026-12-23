@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSS99_22",
     "instantiation": "true",
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "eng_plate_temp": [
         "55"
     ],
@@ -35,9 +32,6 @@
     "first_x_layer_fan_speed": [
         "40"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "include": [
         "fdm_filament_template_direct_dual",
         "fdm_filament_template_h3c"
@@ -54,12 +48,6 @@
         "220",
         "220"
     ],
-    "optional_cooling_fan_speed": [
-        "75"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
     "slow_down_min_speed": [
         "20",
         "20"
@@ -71,5 +59,8 @@
     ],
     "filament_start_gcode": [
         "; filament start gcode\n"
+    ],
+    "filament_dev_drying_cooling_temperature": [
+        "45"
     ]
 }

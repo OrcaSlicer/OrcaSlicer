@@ -20,7 +20,6 @@
 		"Bambu PLA Basic @BBL H3C"
 	],
 	"default_print_profile": "0.20mm Standard @BBL H3C",
-	"default_wipe_tower_pos": "1x0",
 	"deretract_speed_extruder_change": [
 		"30",
 		"30",
@@ -54,8 +53,6 @@
 	"extruder_variant_list": [
 		"Direct Drive Standard,Direct Drive High Flow,Direct Drive TPU285"
 	],
-	"aux_fan_independent_control": "1",
-	"aux_fan_standard_side": "right",
 	"fan_direction": "left",
 	"handle_hotend_as_extruder": "1",
 	"hotend_cooling_rate": [
@@ -167,12 +164,12 @@
 		"9"
 	],
 	"machine_max_jerk_z": [
-		"3",
-		"3",
-		"3",
-		"3",
-		"3",
-		"3"
+		"1",
+		"1",
+		"1",
+		"1",
+		"1",
+		"1"
 	],
 	"machine_max_speed_e": [
 		"30",
@@ -297,7 +294,6 @@
 		"30"
 	],
 	"support_chamber_temp_control": "1",
-	"sync_auxiliary_fan_to_second_fan": "0",
 	"wipe": [
 		"1",
 		"1",

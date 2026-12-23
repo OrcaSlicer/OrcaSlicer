@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSG50_24",
     "instantiation": "true",
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "fan_cooling_layer_time": [
         "30"
     ],
@@ -25,10 +22,6 @@
     "filament_change_length_nc": [
         "0"
     ],
-    "filament_cooling_before_tower": [
-        "0",
-        "0"
-    ],
     "filament_idle_travel_cooling_enabled": "0",
     "filament_max_volumetric_speed": [
         "6",
@@ -39,9 +32,6 @@
     ],
     "filament_ramming_travel_time": [
         "0",
-        "0"
-    ],
-    "first_x_layer_optional_fan_speed": [
         "0"
     ],
     "include": [
@@ -60,18 +50,8 @@
         "255",
         "255"
     ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
     "overhang_fan_speed": [
         "50"
-    ],
-    "override_process_overhang_speed": [
-        "1",
-        "1"
     ],
     "compatible_printers": [
         "Bambu Lab H3C 0.4 nozzle",
@@ -83,5 +63,9 @@
     ],
     "filament_end_gcode": [
         "; filament end gcode \n"
+    ],
+    "additional_cooling_fan_speed": [
+        "10",
+        "10"
     ]
 }

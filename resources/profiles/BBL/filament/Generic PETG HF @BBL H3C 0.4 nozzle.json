@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSG96_29",
     "instantiation": "true",
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "filament_change_length": [
         "0"
     ],
@@ -42,9 +39,6 @@
         "Spiral Lift",
         "Spiral Lift"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "include": [
         "fdm_filament_template_direct_dual",
         "fdm_filament_template_h3c"
@@ -61,15 +55,13 @@
         "220",
         "220"
     ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
     "compatible_printers": [
         "Bambu Lab H3C 0.4 nozzle",
         "Bambu Lab H3C 0.6 nozzle",
         "Bambu Lab H3C 0.8 nozzle"
+    ],
+    "additional_cooling_fan_speed": [
+        "10",
+        "10"
     ]
 }

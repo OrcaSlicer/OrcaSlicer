@@ -6,11 +6,8 @@
     "setting_id": "GFSS04_24",
     "instantiation": "true",
     "additional_cooling_fan_speed": [
-        "0",
-        "0"
-    ],
-    "close_optional_fan_first_x_layers": [
-        "1"
+        "10",
+        "10"
     ],
     "eng_plate_temp": [
         "55"
@@ -68,9 +65,6 @@
         "-2",
         "-2"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "include": [
         "fdm_filament_template_direct_dual",
         "fdm_filament_template_h3c"
@@ -86,12 +80,6 @@
     "nozzle_temperature_initial_layer": [
         "240",
         "240"
-    ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
     ],
     "overhang_fan_speed": [
         "0"
@@ -113,5 +101,8 @@
     ],
     "filament_end_gcode": [
         "; filament end gcode \n"
+    ],
+    "filament_dev_drying_cooling_temperature": [
+        "45"
     ]
 }

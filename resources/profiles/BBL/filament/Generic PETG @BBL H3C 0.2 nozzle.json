@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSG99_23",
     "instantiation": "true",
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "filament_change_length": [
         "0"
     ],
@@ -30,9 +27,6 @@
         "0",
         "0"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "include": [
         "fdm_filament_template_direct_dual",
         "fdm_filament_template_h3c"
@@ -49,12 +43,6 @@
         "255",
         "255"
     ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
     "overhang_fan_speed": [
         "60"
     ],
@@ -70,5 +58,9 @@
     ],
     "filament_end_gcode": [
         "; filament end gcode \n"
+    ],
+    "additional_cooling_fan_speed": [
+        "10",
+        "10"
     ]
 }

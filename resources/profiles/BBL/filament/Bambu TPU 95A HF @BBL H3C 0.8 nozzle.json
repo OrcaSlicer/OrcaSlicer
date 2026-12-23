@@ -9,9 +9,6 @@
         "80",
         "80"
     ],
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "eng_plate_temp": [
         "35"
     ],
@@ -62,9 +59,6 @@
     "fins_extrude_safe_temp": [
         "0"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "include": [
         "fdm_filament_template_direct_dual",
         "fdm_filament_template_h3c"
@@ -80,15 +74,6 @@
     "nozzle_temperature_initial_layer": [
         "230",
         "230"
-    ],
-    "optional_cooling_fan_speed": [
-        "100"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
-    "pre_start_fan_time": [
-        "2"
     ],
     "retraction_distances_when_ec": [
         "0",
@@ -106,5 +91,8 @@
     ],
     "filament_end_gcode": [
         "; filament end gcode \n"
+    ],
+    "filament_dev_drying_cooling_temperature": [
+        "100"
     ]
 }

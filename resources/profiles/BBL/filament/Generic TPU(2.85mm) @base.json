@@ -15,9 +15,6 @@
     "filament_max_volumetric_speed": [
         "2.2"
     ],
-    "impact_strength_z": [
-        "88.5"
-    ],
     "nozzle_temperature": [
         "225"
     ],

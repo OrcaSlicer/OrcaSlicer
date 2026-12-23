@@ -15,11 +15,6 @@
 		"20000",
 		"20000"
 	],
-	"enable_height_slowdown": [
-		"0",
-		"0",
-		"0"
-	],
 	"enable_mixed_color_sublayer": "1",
 	"enable_overhang_speed": [
 		"1",
@@ -37,7 +32,6 @@
 		"500",
 		"500"
 	],
-	"initial_layer_infill_line_width": "0.6",
 	"initial_layer_infill_speed": [
 		"105",
 		"105",
@@ -66,12 +60,11 @@
 	"internal_solid_infill_speed": [
 		"250",
 		"300",
-		"300"
+		"250"
 	],
 	"ironing_flow": "24%",
 	"ironing_spacing": "0.19",
 	"ironing_speed": "40",
-	"monotonic_travel_into_wall": "45.0",
 	"outer_wall_acceleration": [
 		"7000",
 		"7000",
@@ -111,44 +104,14 @@
 	"prime_tower_tail_speed_factor": "50%",
 	"prime_tower_width": "60",
 	"print_extruder_id": [
-		"2",
-		"2",
-		"2"
+		"1",
+		"1",
+		"1"
 	],
 	"print_extruder_variant": [
 		"Direct Drive Standard",
 		"Direct Drive High Flow",
 		"Direct Drive TPU285"
-	],
-	"slowdown_end_acc": [
-		"100000",
-		"100000",
-		"100000"
-	],
-	"slowdown_end_height": [
-		"400",
-		"400",
-		"400"
-	],
-	"slowdown_end_speed": [
-		"1000",
-		"1000",
-		"1000"
-	],
-	"slowdown_start_acc": [
-		"100000",
-		"100000",
-		"100000"
-	],
-	"slowdown_start_height": [
-		"0",
-		"0",
-		"0"
-	],
-	"slowdown_start_speed": [
-		"1000",
-		"1000",
-		"1000"
 	],
 	"small_perimeter_speed": [
 		"50%",
@@ -168,7 +131,7 @@
 	"sparse_infill_speed": [
 		"350",
 		"600",
-		"600"
+		"350"
 	],
 	"support_interface_speed": [
 		"80",
@@ -200,11 +163,6 @@
 		"25000",
 		"25000"
 	],
-	"travel_short_distance_acceleration": [
-		"250",
-		"250",
-		"250"
-	],
 	"travel_speed": [
 		"1400",
 		"1400",
@@ -215,17 +173,17 @@
 		"0",
 		"0"
 	],
-	"vertical_shell_speed": [
-		"80%",
-		"80%",
-		"80%"
-	],
 	"compatible_printers": [
 		"Bambu Lab H3C 0.4 nozzle"
 	],
 	"retract_after_outer_wall": "0",
-	"bridge_acceleration": ["0", "0", "0"],
+	"bridge_acceleration": [
+		"0",
+		"0",
+		"0"
+	],
 	"max_volumetric_extrusion_rate_slope": "400",
 	"max_volumetric_extrusion_rate_slope_segment_length": "0.5",
-	"extrusion_rate_smoothing_external_perimeter_only": "1"
+	"extrusion_rate_smoothing_external_perimeter_only": "1",
+	"enable_arc_fitting": "disabled"
 }

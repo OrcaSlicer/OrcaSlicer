@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSG99_24",
     "instantiation": "true",
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "fan_max_speed": [
         "60",
         "60"
@@ -16,10 +13,6 @@
         "0"
     ],
     "filament_change_length_nc": [
-        "0"
-    ],
-    "filament_cooling_before_tower": [
-        "0",
         "0"
     ],
     "filament_idle_travel_cooling_enabled": "0",
@@ -50,9 +43,6 @@
         "Spiral Lift",
         "Spiral Lift"
     ],
-    "first_x_layer_optional_fan_speed": [
-        "0"
-    ],
     "include": [
         "fdm_filament_template_direct_dual",
         "fdm_filament_template_h3c"
@@ -68,12 +58,6 @@
     "nozzle_temperature_initial_layer": [
         "255",
         "255"
-    ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
     ],
     "overhang_fan_speed": [
         "60"
@@ -92,5 +76,9 @@
     ],
     "filament_end_gcode": [
         "; filament end gcode \n"
+    ],
+    "additional_cooling_fan_speed": [
+        "10",
+        "10"
     ]
 }

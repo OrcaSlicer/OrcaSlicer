@@ -5,9 +5,6 @@
     "from": "system",
     "setting_id": "GFSG00_34",
     "instantiation": "true",
-    "close_optional_fan_first_x_layers": [
-        "1"
-    ],
     "fan_min_speed": [
         "20",
         "20"
@@ -27,10 +24,6 @@
         "1",
         "1"
     ],
-    "filament_pre_cooling_temperature": [
-        "230",
-        "230"
-    ],
     "filament_prime_tower_speed_factor_curve": [
         "0.5,1"
     ],
@@ -39,9 +32,6 @@
     ],
     "filament_ramming_travel_time": [
         "0",
-        "0"
-    ],
-    "first_x_layer_optional_fan_speed": [
         "0"
     ],
     "include": [
@@ -60,20 +50,11 @@
         "245",
         "245"
     ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
-    ],
     "overhang_fan_speed": [
         "50"
     ],
     "overhang_fan_threshold": [
         "25%"
-    ],
-    "pre_start_fan_time": [
-        "0"
     ],
     "supertack_plate_temp": [
         "60"
@@ -89,5 +70,9 @@
     ],
     "filament_end_gcode": [
         "; filament end gcode \n"
+    ],
+    "additional_cooling_fan_speed": [
+        "10",
+        "10"
     ]
 }

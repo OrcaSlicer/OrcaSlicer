@@ -6,11 +6,8 @@
     "setting_id": "GFSS02_26",
     "instantiation": "true",
     "additional_cooling_fan_speed": [
-        "0",
-        "0"
-    ],
-    "close_optional_fan_first_x_layers": [
-        "1"
+        "10",
+        "10"
     ],
     "eng_plate_temp": [
         "55"
@@ -32,10 +29,6 @@
     "filament_change_length_nc": [
         "0"
     ],
-    "filament_cooling_before_tower": [
-        "0",
-        "0"
-    ],
     "filament_flow_ratio": [
         "1",
         "1"
@@ -50,9 +43,6 @@
     ],
     "filament_ramming_travel_time": [
         "0",
-        "0"
-    ],
-    "first_x_layer_optional_fan_speed": [
         "0"
     ],
     "include": [
@@ -70,12 +60,6 @@
     "nozzle_temperature_initial_layer": [
         "220",
         "220"
-    ],
-    "optional_cooling_fan_speed": [
-        "0"
-    ],
-    "optional_fan_full_speed_layer": [
-        "0"
     ],
     "overhang_fan_speed": [
         "0"
