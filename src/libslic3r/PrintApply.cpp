@@ -1702,8 +1702,8 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
     // Grab the lock for the Print / PrintObject milestones.
 	std::scoped_lock<std::mutex> lock(this->state_mutex());
 
-    // The device-owned AMS inventory, reported capabilities and the keys the static PrintConfig lacks feed filament
-    // grouping, so a change to any of them invalidates the grouping steps.
+    // The device-owned AMS inventory, the filaments loaded at each rack hotend, reported capabilities and the keys the
+    // static PrintConfig lacks feed filament grouping, so a change to any of them invalidates the grouping steps.
     bool device_state_changed = false;
     for (const char *key : {"has_filament_switcher", "default_nozzle_volume_type", "ams_nozzle_idx"})
         device_state_changed |= std::find(full_config_diff.begin(), full_config_diff.end(), key) != full_config_diff.end();
@@ -1711,6 +1711,11 @@ Print::ApplyStatus Print::apply(const Model &model, DynamicPrintConfig new_full_
         device_state_changed |= FilamentGroupUtils::machine_filaments_changed(m_extruder_filament_info, m_pending_extruder_filament_info);
         m_extruder_filament_info = std::move(m_pending_extruder_filament_info);
         m_extruder_filament_info_pending = false;
+    }
+    if (m_nozzle_loaded_filament_info_pending) {
+        device_state_changed |= !(m_nozzle_loaded_filament_info == m_pending_nozzle_loaded_filament_info);
+        m_nozzle_loaded_filament_info         = std::move(m_pending_nozzle_loaded_filament_info);
+        m_nozzle_loaded_filament_info_pending = false;
     }
     if (m_reported_capabilities_pending) {
         if (!(m_reported_capabilities == m_pending_reported_capabilities)) {

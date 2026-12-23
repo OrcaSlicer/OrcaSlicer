@@ -29,7 +29,7 @@ class PresetCollection;
 // For non-CFS K-series boards or when the WS query fails, falls back to the base
 // MoonrakerPrinterAgent behaviour.
 
-class CrealityPrintAgent final : public MoonrakerPrinterAgent
+class CrealityPrintAgent : public MoonrakerPrinterAgent
 {
 public:
     struct CFSSlot
@@ -71,8 +71,8 @@ public:
     // it reports none, and nothing when the reply names no box.
     static std::optional<int> parse_loaded_slot(const std::string& response);
 
-    // K2 firmware uploads to /upload/<file> and does not implement Moonraker's
-    // /server/files/directory, so its free space is unknown rather than absent.
+    // K2 firmware uploads to /upload/<file>; Moonraker's free space is not queried, so it
+    // is unknown rather than absent.
     bool queries_free_space() const override { return false; }
     // The K2 validates the access code on the real /upload transfer; the Moonraker-style
     // probe would only leave a stray "verify_job" file on the printer.
@@ -89,8 +89,13 @@ public:
                       const std::string& api_key,
                       OnUpdateStatusFn update_fn,
                       WasCancelledFn cancel_fn) override;
-    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket, not
-    // Moonraker's /printer/gcode/script (which answers 501).
+    // The port Moonraker is reached on: the entered one, or the stock K2 port when a K2 is
+    // given a bare address over http. Other Creality models keep the entered port.
+    static std::string moonraker_port_for(const std::string& model_code, const std::string& entered_port, bool use_ssl);
+    // A bare address names Creality's own web server; a K2 has Moonraker on another port.
+    bool init_device_info(const std::string& dev_id, const std::string& dev_ip, const std::string& username,
+                          const std::string& password, bool use_ssl, const std::string& port) override;
+    // K2 firmware starts a print over the port-9999 CuraPrint WebSocket.
     bool print_uploaded_file(const PrintParams& params, const std::string& filename) override;
 
     // Parse the boxsInfo JSON returned by CrealityPrint::query_boxes_info() into

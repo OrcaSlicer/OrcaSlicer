@@ -1702,18 +1702,41 @@ static FilamentGroupContext build_filament_group_context(
     context.model_info.selected_nozzle_diameters.resize(filament_nums);
 
     // Hotend rack printers (H3C): one extruder carries the whole rack. Each hotend holds as many filaments as lanes
-    // feed it, and at least one, loaded at the start of the print. In the automatic modes, when the filaments
-    // outnumber those places, virtual hotends (copies of a real one of the size the filament needs) take the rest,
-    // to be mapped onto trays when the print starts. Ported from BambuStudio.
-    // The manual and match modes keep their own assignment (BambuStudio rewrote both for this; not ported).
-    if (is_single_ext_multi_nozzle(print->full_print_config()) && is_auto_filament_map_mode(mode) && mode != FilamentMapMode::fmmAutoForMatch) {
+    // feed it, and at least one, loaded at the start of the print. In Auto For Match each filament goes on the hotend
+    // loaded with a matching spool; a hotend then also holds every filament the printer reports in a unit bound to it,
+    // and the matching adds hotends as it needs them. In the other automatic modes, and in Auto For Match when the
+    // printer reports nothing loaded, virtual hotends (copies of a real one of the size the filament needs) take the
+    // filaments that outnumber those places, to be mapped onto trays when the print starts. Ported from BambuStudio.
+    // The manual mode keeps its own assignment (BambuStudio rewrote it for this; not ported).
+    if (is_single_ext_multi_nozzle(print->full_print_config()) && is_auto_filament_map_mode(mode)) {
         // The capacity is per nozzle now; the one extruder may hold every filament.
         context.machine_info.max_group_size = { int(filament_nums) };
-        const std::string default_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :
-                                                                                          format_diameter_to_str(print_config.nozzle_diameter.values.front());
-        context.nozzle_info.per_nozzle_capacity =
-            MultiNozzleUtils::add_virtual_rack_hotends(topology, context.nozzle_info.nozzle_list, collect_sorted_used_filaments(layer_filaments),
-                                                       context.model_info.selected_nozzle_diameters, default_diameter);
+        std::vector<MultiNozzleUtils::NozzleInfo> &nozzle_list = context.nozzle_info.nozzle_list;
+        if (mode == FilamentMapMode::fmmAutoForMatch)
+            context.machine_info.nozzle_loaded_filaments =
+                MultiNozzleUtils::rack_loaded_filaments_by_group(topology, nozzle_list, print->get_nozzle_loaded_filament_info());
+        if (mode == FilamentMapMode::fmmAutoForMatch && has_installed_loaded_nozzle(context)) {
+            // The topology counts the lanes that feed each hotend, its own lane plus the trays of a unit on it, when
+            // the settings name that unit (extruder_ams_count). Which hotend an extra unit is bound to is only in the
+            // printer's report, which the topology doesn't take yet, so a hotend also holds its own lane plus each tray
+            // the printer reports bound to it alone, by the same rule. The report gives a
+            // unit's trays a place of their own on one hotend only, so two hotends never count the same trays.
+            std::vector<int> capacities = MultiNozzleUtils::rack_hotend_capacities(topology, nozzle_list);
+            std::map<int, int> own_places;
+            for (const FilamentGroupUtils::NozzleLoadedFilamentInfo &loaded : context.machine_info.nozzle_loaded_filaments)
+                if (loaded.valid && loaded.own_place)
+                    ++own_places[loaded.nozzle_id];
+            for (const auto &[group_id, places] : own_places)
+                if (group_id >= 0 && size_t(group_id) < capacities.size() && nozzle_list[size_t(group_id)].installed)
+                    capacities[size_t(group_id)] = std::max(capacities[size_t(group_id)], 1 + places);
+            context.nozzle_info.per_nozzle_capacity = std::move(capacities);
+        } else {
+            const std::string default_diameter = print_config.nozzle_diameter.values.empty() ? std::string() :
+                                                                                              format_diameter_to_str(print_config.nozzle_diameter.values.front());
+            context.nozzle_info.per_nozzle_capacity =
+                MultiNozzleUtils::add_virtual_rack_hotends(topology, nozzle_list, collect_sorted_used_filaments(layer_filaments),
+                                                           context.model_info.selected_nozzle_diameters, default_diameter);
+        }
     }
 
     context.nozzle_info.extruder_nozzle_list = build_extruder_nozzle_list(context.nozzle_info.nozzle_list);
@@ -1833,6 +1856,45 @@ static std::vector<int> apply_master_extruder_preference(const FilamentGroupCont
     return nozzle_ret;
 }
 
+// Whether a filament set to one flow type can print on a nozzle of the other. Hybrid stands for any flow type.
+static bool flow_types_match(NozzleVolumeType filament_volume, NozzleVolumeType nozzle_volume)
+{
+    return filament_volume == nvtHybrid || nozzle_volume == nvtHybrid || filament_volume == nozzle_volume;
+}
+
+// Orca: on a nozzle rack, filament_nozzle_map can name rack positions, so a manual map is resolved
+// against the topology's nozzle list, which keeps each position's number, diameter and flow type.
+// The map can also hold plain grouping keys, so its values are read as positions only when every used
+// filament points at an installed nozzle of its own extruder (filament_map, 0-based) with a matching
+// flow type. std::nullopt otherwise and on a printer without a rack. Same rule as Bambu Studio's
+// resolve_manual_nozzle_map_to_index().
+static std::optional<MultiNozzleUtils::LayeredNozzleGroupResult> group_result_from_rack_positions(
+    const MachineTopology&           topology,
+    const std::vector<int>&          filament_map,
+    const std::vector<int>&          filament_volume_map,
+    const std::vector<int>&          filament_nozzle_map,
+    const std::vector<unsigned int>& used_filaments)
+{
+    if (!topology.has_nozzle_rack())
+        return std::nullopt;
+    const std::vector<MultiNozzleUtils::NozzleInfo> nozzle_list = MultiNozzleUtils::build_nozzle_list(topology);
+    const auto names_position = [&](unsigned int filament_id) {
+        if (filament_id >= filament_map.size() || filament_id >= filament_volume_map.size() || filament_id >= filament_nozzle_map.size())
+            return false;
+        const int position = filament_nozzle_map[filament_id];
+        if (position < 0 || size_t(position) >= nozzle_list.size())
+            return false;
+        const MultiNozzleUtils::NozzleInfo& nozzle = nozzle_list[size_t(position)];
+        return nozzle.installed && nozzle.extruder_id == filament_map[filament_id] &&
+               flow_types_match(NozzleVolumeType(filament_volume_map[filament_id]), nozzle.volume_type);
+    };
+    if (!std::all_of(used_filaments.begin(), used_filaments.end(), names_position)) {
+        BOOST_LOG_TRIVIAL(info) << "Filament nozzle map does not name rack positions, using the per-type nozzle list";
+        return std::nullopt;
+    }
+    return MultiNozzleUtils::LayeredNozzleGroupResult::create(filament_nozzle_map, nozzle_list, used_filaments);
+}
+
 // Nozzle-centric grouping. Dispatches by FilamentMapMode and returns a nozzle-aware
 // LayeredNozzleGroupResult. For single-extruder printers (X1/P1/A1/H2S) the grouping engine is not
 // invoked — the trivial all-master map is wrapped in a single-nozzle result, so their g-code is
@@ -1874,8 +1936,11 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
         // the same failure an unsatisfiable create() yields.
         std::optional<LayeredNozzleGroupResult> nozzle_result;
         if (print_config.filament_volume_map.values.size() == filament_nums &&
-            print_config.filament_nozzle_map.values.size() == filament_nums)
-            nozzle_result = LayeredNozzleGroupResult::create(used_filaments, manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
+            print_config.filament_nozzle_map.values.size() == filament_nums) {
+            nozzle_result = group_result_from_rack_positions(*print->topology(), manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, used_filaments);
+            if (!nozzle_result)
+                nozzle_result = LayeredNozzleGroupResult::create(used_filaments, manual_filament_map, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter);
+        }
         if (!nozzle_result)
             BOOST_LOG_TRIVIAL(error) << "Failed to build nozzle group result from filament nozzle map!";
         return nozzle_result ? *nozzle_result : LayeredNozzleGroupResult();
@@ -1913,9 +1978,17 @@ MultiNozzleUtils::LayeredNozzleGroupResult ToolOrdering::get_recommended_filamen
             auto manual_filament_map = print_config.filament_map.values;
             std::transform(manual_filament_map.begin(), manual_filament_map.end(), manual_filament_map.begin(), [](int v) { return v - 1; });
             ret = calc_filament_group_for_manual_multi_nozzle(manual_filament_map, context);
-        } else if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch) {
+        } else if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch && is_single_ext_multi_nozzle(print->full_print_config()) &&
+                   has_installed_loaded_nozzle(context)) {
+            // A hotend rack: each filament goes on the hotend loaded with a matching spool.
+            ret = calc_filament_group_for_nozzle_match(context);
+        } else if (has_multiple_nozzle && mode == FilamentMapMode::fmmAutoForMatch && !is_single_ext_multi_nozzle(print->full_print_config())) {
             ret = calc_filament_group_for_match_multi_nozzle(context);
         } else {
+            // A hotend rack in Auto For Match whose printer reports nothing loaded has no spool to match: every filament
+            // has to be loaded by hand wherever it goes, so the grouping that flushes least saves the most filament.
+            if (mode == FilamentMapMode::fmmAutoForMatch && has_multiple_nozzle)
+                context.group_info.mode = FGMode::FlushMode;
             // On single-nozzle extruders TPU prints alone on the master, and the engine spreads the rest over
             // the other extruders when there is more than one.
             auto tpu_filaments = get_filament_by_type(used_filaments, &print_config, "TPU");
@@ -2034,6 +2107,7 @@ static std::vector<MultiNozzleUtils::NozzleInfo> build_default_nozzle_list(const
 // sequential path proper).
 static MultiNozzleUtils::LayeredNozzleGroupResult build_group_result_from_map(
     const PrintConfig&               print_config,
+    const MachineTopology&           topology,
     const std::vector<int>&          filament_map_0based,
     const std::vector<unsigned int>& used_filaments)
 {
@@ -2049,6 +2123,8 @@ static MultiNozzleUtils::LayeredNozzleGroupResult build_group_result_from_map(
     if (has_multiple_nozzle &&
         print_config.filament_volume_map.values.size() == filament_nums &&
         print_config.filament_nozzle_map.values.size() == filament_nums) {
+        if (auto g = group_result_from_rack_positions(topology, filament_map_0based, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, used_filaments))
+            return *g;
         float diameter = print_config.nozzle_diameter.values.empty() ? 0.4f : static_cast<float>(print_config.nozzle_diameter.values.front());
         if (auto g = LayeredNozzleGroupResult::create(used_filaments, filament_map_0based, print_config.filament_volume_map.values, print_config.filament_nozzle_map.values, get_extruder_nozzle_stats(print_config.extruder_nozzle_stats.values), diameter))
             return *g;
@@ -2090,7 +2166,7 @@ static MultiNozzleUtils::LayeredNozzleGroupResult refine_groups_by_Nozzle_State(
             int  ext_id               = noz_info.extruder_id;
             auto ext_unprintable_fils = ctx.model_info.unprintable_filaments[ext_id];
             if (ext_unprintable_fils.count(fil) > 0 ||
-                (expected_volume != nvtHybrid && expected_volume != noz_info.volume_type) || (unprintable_volumes.count(noz_info.volume_type) != 0))
+                !flow_types_match(NozzleVolumeType(expected_volume), noz_info.volume_type) || (unprintable_volumes.count(noz_info.volume_type) != 0))
                 fil_unplaceable_nozs[fil].insert(noz);
         }
     }
@@ -3207,7 +3283,7 @@ void ToolOrdering::reorder_extruders_for_minimum_flush_volume(bool reorder_first
     else {
         // by-object: grouping was decided in Print.cpp; just wrap the (0-based) config map.
         std::transform(filament_maps.begin(), filament_maps.end(), filament_maps.begin(), [](int value) {return value - 1; });
-        grouping_result = build_group_result_from_map(*print_config, filament_maps, used_filaments);
+        grouping_result = build_group_result_from_map(*print_config, *m_print->topology(), filament_maps, used_filaments);
     }
 
     // The grouping result comes from the nozzle-centric engine. For single-nozzle-per-extruder printers
