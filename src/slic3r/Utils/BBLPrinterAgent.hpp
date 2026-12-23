@@ -5,6 +5,7 @@
 #include "bambu_networking.hpp"
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <memory>
@@ -28,6 +29,14 @@ public:
         bool                     needs_pushall      = false;  // rate-limited recovery request
         std::uint64_t            session_generation = 0;      // active session generation for these envelopes
         std::vector<std::string> envelopes;                  // ordered canonical OPCP JSON envelopes
+    };
+
+    struct OutgoingContext {
+        bool                       has_topology      = false;
+        bool                       per_tool_known    = false;
+        bool                       per_tool_commands = false;
+        std::map<int, std::string> unit_models;               // ams_id -> manifest model
+        std::map<int, int>         unit_lane_counts;          // ams_id -> manifest lane_count
     };
 
     BambuToOpcpAdapter();
@@ -62,6 +71,7 @@ public:
     std::optional<nlohmann::json> device_profile_print(const std::string& dev_id) const;
     std::optional<nlohmann::json> projected_status(const std::string& dev_id) const;
     std::optional<nlohmann::json> manifest(const std::string& dev_id) const;
+    OutgoingContext outgoing_context(const std::string& dev_id) const;
 
     struct State;
 
@@ -191,9 +201,20 @@ public:
     // Compatibility helper for the tests and legacy callers: rewrites Bambu filament ids in a
     // JSON document, and canonicalizes Bambu status/reply envelopes into native OPCP. Text that
     // does not parse, or contains none of the keys and no known Bambu fields, is returned unchanged.
-    // Taken by value: most outbound traffic carries no filament id and is moved straight back out.
     static std::string to_orca_payload(std::string json_text);
+    // Stateless compatibility translation of an outgoing OPCP payload to Bambu wire form: shapes
+    // the deterministic command fields (AMS load/slot, calibration rows and top-level flow
+    // calibration), strips negative table-row cali_idx values and rewrites Orca filament ids to
+    // Bambu ids, but does not resolve missing tray ids that need printer topology; use
+    // prepare_outgoing_payload on the send path for that. Text that does not parse or needs no change
+    // is returned identical. Taken by value: most outbound traffic carries no filament id and is
+    // moved straight back out.
     static std::string from_orca_payload(std::string json_text);
+    // Translates and validates an outgoing OPCP payload for the addressed printer, using its
+    // session topology where a canonical command omits BBL-specific calibration addresses.
+    // Returns 0 when json_text is ready to send, or a negative status if required context is missing
+    // and the payload must not be sent.
+    int prepare_outgoing_payload(const std::string& dev_id, std::string& json_text) const;
 
     // The per-session vendor-to-OPCP translation boundary and its lifecycle entry points.
     std::shared_ptr<BambuToOpcpAdapter> opcp_adapter() const { return m_opcp_adapter; }
