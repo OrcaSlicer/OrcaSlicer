@@ -34,6 +34,24 @@ TEST_CASE("Overhang preview selection round trips through saved preferences", "[
     CHECK(restored == libvgcode::EViewType::Overhang);
 }
 
+// The linear and logarithmic layer time views are one entry of the legend's menu and of the "Default view type"
+// preference; the scale is an option of its legend.
+TEST_CASE("The view menu and the default view preference offer one layer time view", "[GCodeViewer][Regression]")
+{
+    using Slic3r::GUI::GCodeViewer;
+    using libvgcode::EViewType;
+    const std::vector<EViewType> menu = GCodeViewer::view_type_menu(false);
+    CHECK(std::count(menu.begin(), menu.end(), EViewType::LayerTime) == 1);
+    const auto choices = GCodeViewer::default_view_type_choices();
+    CHECK(std::count_if(choices.begin(), choices.end(),
+                        [](const auto &choice) { return choice.second.rfind("Layer Time", 0) == 0; }) == 1);
+
+    REQUIRE(GCodeViewer::view_type_to_config_name(EViewType::LayerTime) == "layer_time");
+    EViewType restored = EViewType::FeatureType;
+    REQUIRE(GCodeViewer::view_type_from_config_name("layer_time", restored));
+    CHECK(restored == EViewType::LayerTime);
+}
+
 // The menu offers the Overhang view only for G-code with overhang metadata. Without it, the fallback the preview
 // applies to a saved or selected view turns Overhang into Line Type and keeps every other view. Applying that view to
 // the renderer, which keeps the line types the user hid, needs an OpenGL context and is not tested here.
@@ -335,8 +353,7 @@ TEST_CASE("Plate statistics expose the overhang range only with metadata", "[Mcp
     for (bool metadata : {false, true}) {
         const auto types = GCodeViewer::range_view_types(metadata);
         CHECK(std::count(types.begin(), types.end(), EViewType::Overhang) == (metadata ? 1 : 0));
-        CHECK(std::count(types.begin(), types.end(), EViewType::LayerTimeLinear) == 1);
-        CHECK(std::count(types.begin(), types.end(), EViewType::LayerTimeLogarithmic) == 0);
+        CHECK(std::count(types.begin(), types.end(), EViewType::LayerTime) == 1);
         CHECK(std::count(types.begin(), types.end(), EViewType::FeatureType) == 0);
     }
 }

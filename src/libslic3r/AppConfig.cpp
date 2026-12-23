@@ -273,6 +273,17 @@ void AppConfig::set_defaults()
     if (get("preview_default_view_type").empty())
         set("preview_default_view_type", "auto");
 
+    // ORCA: the linear and the logarithmic layer time view became one, whose scale is an option of its legend. A saved
+    // one keeps its scale, the default view deciding over the last used one. Only versions with two views write these
+    // names, so they are newer than a scale saved next to them.
+    for (const char* key : {"preview_last_view_type", "preview_default_view_type"}) {
+        const std::string view_type = get(key);
+        if (view_type != "layer_time_linear" && view_type != "layer_time_logarithmic")
+            continue;
+        set(key, "layer_time");
+        set_bool("preview_layer_time_logarithmic", view_type == "layer_time_logarithmic");
+    }
+
     if (get("filaments_area_preferred_count").empty())
         set("filaments_area_preferred_count", "10");
 

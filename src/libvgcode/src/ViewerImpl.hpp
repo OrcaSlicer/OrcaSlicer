@@ -111,6 +111,8 @@ public:
     void set_overhang_logarithmic(bool value);
     bool hides_overhang_supports() const { return m_settings.hide_overhang_supports; }
     void set_hide_overhang_supports(bool value);
+    bool is_layer_time_logarithmic() const { return m_settings.layer_time_logarithmic; }
+    void set_layer_time_logarithmic(bool value);
 
     ETimeMode get_time_mode() const { return m_settings.time_mode; }
     void set_time_mode(ETimeMode mode);
@@ -388,10 +390,7 @@ private:
     ColorRange m_jerk_range;
     ColorRange m_volumetric_rate_range;
     ColorRange m_actual_volumetric_rate_range;
-    // Orca: Layer Time still has exactly two modes; the zero-safe logarithm is exclusive to Overhang.
-    std::array<ColorRange, 2> m_layer_time_range{
-        ColorRange(EColorRangeType::Linear), ColorRange(EColorRangeType::Logarithmic)
-    };
+    ColorRange m_layer_time_range;
     PaletteWithAlpha m_tool_colors;
     PaletteWithAlpha m_color_print_colors;
     //

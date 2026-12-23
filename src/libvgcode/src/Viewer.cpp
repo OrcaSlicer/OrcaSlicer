@@ -129,6 +129,16 @@ void Viewer::set_overhang_logarithmic(bool value)
     m_impl->set_overhang_logarithmic(value);
 }
 
+bool Viewer::is_layer_time_logarithmic() const
+{
+    return m_impl->is_layer_time_logarithmic();
+}
+
+void Viewer::set_layer_time_logarithmic(bool value)
+{
+    m_impl->set_layer_time_logarithmic(value);
+}
+
 ETimeMode Viewer::get_time_mode() const
 {
     return m_impl->get_time_mode();

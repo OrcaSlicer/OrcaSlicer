@@ -1656,6 +1656,16 @@ void ViewerImpl::set_overhang_logarithmic(bool value)
     m_settings.update_colors = true;
 }
 
+// Orca: The range keeps its bounds and palette; the zero-safe logarithm is exclusive to Overhang.
+void ViewerImpl::set_layer_time_logarithmic(bool value)
+{
+    if (m_settings.layer_time_logarithmic == value)
+        return;
+    m_settings.layer_time_logarithmic = value;
+    m_layer_time_range.set_type(value ? EColorRangeType::Logarithmic : EColorRangeType::Linear);
+    m_settings.update_colors = true;
+}
+
 void ViewerImpl::set_time_mode(ETimeMode mode)
 {
     m_settings.time_mode = mode;
@@ -1868,8 +1878,7 @@ std::optional<float> ViewerImpl::get_vertex_value(const PathVertex& v) const
     case EViewType::Overhang:                 return v.overhang_view_value(m_settings.overhang_percentage);
     case EViewType::VolumetricFlowRate:       return v.volumetric_rate();
     case EViewType::ActualVolumetricFlowRate: return v.actual_volumetric_rate();
-    case EViewType::LayerTimeLinear:
-    case EViewType::LayerTimeLogarithmic:     return m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
+    case EViewType::LayerTime:                return m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id));
     default:                                  return std::nullopt;
     }
 }
@@ -1973,15 +1982,10 @@ Color ViewerImpl::get_vertex_color(const PathVertex& v) const
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) : m_actual_volumetric_rate_range.get_color_at(v.actual_volumetric_rate());
     }
-    case EViewType::LayerTimeLinear:
+    case EViewType::LayerTime:
     {
         return v.is_travel() ? get_option_color(move_type_to_option(v.type)) :
-            m_layer_time_range[0].get_color_at(m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
-    }
-    case EViewType::LayerTimeLogarithmic:
-    {
-        return v.is_travel() ? get_option_color(move_type_to_option(v.type)) :
-            m_layer_time_range[1].get_color_at(m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
+            m_layer_time_range.get_color_at(m_layers.get_layer_time(m_settings.time_mode, static_cast<size_t>(v.layer_id)));
     }
     case EViewType::Tool:
     {
@@ -2086,8 +2090,7 @@ const ColorRange& ViewerImpl::get_color_range(EViewType type) const
     case EViewType::Jerk:                     { return m_jerk_range; }
     case EViewType::VolumetricFlowRate:       { return m_volumetric_rate_range; }
     case EViewType::ActualVolumetricFlowRate: { return m_actual_volumetric_rate_range; }
-    case EViewType::LayerTimeLinear:          { return m_layer_time_range[0]; }
-    case EViewType::LayerTimeLogarithmic:     { return m_layer_time_range[1]; }
+    case EViewType::LayerTime:                { return m_layer_time_range; }
     default:                                  { return ColorRange::DUMMY_COLOR_RANGE; }
     }
 }
@@ -2116,8 +2119,7 @@ void ViewerImpl::set_color_range_palette(EViewType type, const Palette& palette)
     case EViewType::Jerk:                     { m_jerk_range.set_palette(palette);             break; }
     case EViewType::VolumetricFlowRate:       { m_volumetric_rate_range.set_palette(palette); break; }
     case EViewType::ActualVolumetricFlowRate: { m_actual_volumetric_rate_range.set_palette(palette); break; }
-    case EViewType::LayerTimeLinear:          { m_layer_time_range[0].set_palette(palette);   break; }
-    case EViewType::LayerTimeLogarithmic:     { m_layer_time_range[1].set_palette(palette);   break; }
+    case EViewType::LayerTime:                { m_layer_time_range.set_palette(palette);      break; }
     default:                                  { break; }
     }
     m_settings.update_colors = true;
@@ -2165,10 +2167,7 @@ size_t ViewerImpl::get_used_cpu_memory() const
     ret += m_jerk_range.size_in_bytes_cpu();
     ret += m_volumetric_rate_range.size_in_bytes_cpu();
     ret += m_actual_volumetric_rate_range.size_in_bytes_cpu();
-    // Orca: Count only the actual Layer Time ranges, independent of the available color scale types.
-    for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
-        ret += m_layer_time_range[i].size_in_bytes_cpu();
-    }
+    ret += m_layer_time_range.size_in_bytes_cpu();
     ret += STDVEC_MEMSIZE(m_tool_colors, ColorWithAlpha);
     ret += STDVEC_MEMSIZE(m_color_print_colors, ColorWithAlpha);
     return ret;
@@ -2345,8 +2344,7 @@ void ViewerImpl::update_color_ranges()
     m_jerk_range.reset();
     m_volumetric_rate_range.reset();
     m_actual_volumetric_rate_range.reset();
-    m_layer_time_range[0].reset(); // ColorRange::EType::Linear
-    m_layer_time_range[1].reset(); // ColorRange::EType::Logarithmic
+    m_layer_time_range.reset();
 
     for (size_t i = 0; i < m_vertices.size(); i++) {
         const PathVertex& v = m_vertices[i];
@@ -2375,12 +2373,8 @@ void ViewerImpl::update_color_ranges()
         }
     }
 
-    const std::vector<float> times = m_layers.get_times(m_settings.time_mode);
-    for (size_t i = 0; i < m_layer_time_range.size(); ++i) {
-        for (float t : times) {
-            m_layer_time_range[i].update(t);
-        }
-    }
+    for (float t : m_layers.get_times(m_settings.time_mode))
+        m_layer_time_range.update(t);
 
     m_settings_used_for_ranges = m_settings;
 }
