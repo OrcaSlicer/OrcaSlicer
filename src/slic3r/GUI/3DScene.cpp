@@ -1520,8 +1520,8 @@ bool GLVolumeCollection::check_outside_state(const BuildVolume &build_volume, Mo
     if (object_results && (extruder_count > 1))
     {
         object_results->mode = curr_plate->get_real_filament_map_mode(plate_project_config);
-        // Only printers whose map assigns tools regroup filaments; check the others against the map they print with.
-        const bool supports_filament_grouping = GUI::selected_printer_assigns_tools();
+        // Only some printers regroup filaments; check the others against the map they print with.
+        const bool supports_filament_grouping = GUI::selected_printer_groups_filaments();
         if (!supports_filament_grouping && object_results->mode < FilamentMapMode::fmmManual)
             object_results->mode = FilamentMapMode::fmmManual;
         if (object_results->mode < FilamentMapMode::fmmManual)

@@ -368,10 +368,13 @@ TEST_CASE("A printer config answers as the topology it describes does, for each 
         dynamic_config({{"nozzle_diameter", "0.4"}, {"extruder_max_nozzle_count", "9"}}),             // a rack on its one tool, as the H3C
         dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"extruder_max_nozzle_count", "1,1"}}),       // two tools, as the H2D
         dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"extruder_max_nozzle_count", "1,6"}}),       // a rack on one of two tools, as the H2C
-        dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}));                                    // a toolchanger
+        dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}}),                                     // a toolchanger
+        // two tools and a toolchanger, whose lanes pick the tools
+        dynamic_config({{"nozzle_diameter", "0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2"}}),
+        dynamic_config({{"nozzle_diameter", "0.4,0.4,0.4,0.4"}, {"single_extruder_multi_material", "0"}, {"lane_feeds", "1,1,2,3,4"}}));
     const bool groups_filaments_onto_nozzles = GENERATE(false, true);
     const bool takes_filament_mapping        = GENERATE(false, true);
-    CAPTURE(config.opt_serialize("nozzle_diameter"), groups_filaments_onto_nozzles, takes_filament_mapping);
+    CAPTURE(config.opt_serialize("nozzle_diameter"), config.has("lane_feeds"), groups_filaments_onto_nozzles, takes_filament_mapping);
 
     CHECK(filament_map_assigns_tools(config, groups_filaments_onto_nozzles, takes_filament_mapping) ==
           filament_map_assigns_tools(describe(config), groups_filaments_onto_nozzles, takes_filament_mapping));

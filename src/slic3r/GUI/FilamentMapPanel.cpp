@@ -75,9 +75,15 @@ bool selected_printer_assigns_tools()
     return filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, groups_onto_nozzles, takes_mapping);
 }
 
+bool selected_printer_groups_filaments()
+{
+    return selected_printer_assigns_tools() &&
+           configured_lane_feeds(wxGetApp().preset_bundle->printers.get_edited_preset().config).empty();
+}
+
 bool selected_printer_shows_filament_map()
 {
-    return selected_printer_assigns_tools() && wxGetApp().preset_bundle->get_printer_extruder_count() == 2;
+    return selected_printer_groups_filaments() && wxGetApp().preset_bundle->get_printer_extruder_count() == 2;
 }
 
 NozzleInventory nozzle_inventory(const PresetBundle &preset_bundle)
