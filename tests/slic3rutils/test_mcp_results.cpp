@@ -24,6 +24,7 @@
 #include "libslic3r/Point.hpp"
 #include "libslic3r/TriangleMesh.hpp"
 #include "libvgcode/include/Types.hpp"
+#include "libvgcode/include/Viewer.hpp"
 #include "slic3r/GUI/3DScene.hpp"
 #include "slic3r/GUI/CommandCatalog.hpp"
 #include "slic3r/GUI/CommandTypes.hpp"
@@ -961,6 +962,27 @@ TEST_CASE("view_set's legend keys name one feature type or option each, as plate
     CHECK(keys.size() == 9);
     CHECK(std::string(legend_option_key(libvgcode::EOptionType::Travels)) == "travel");
     CHECK(std::string(legend_option_key(libvgcode::EOptionType::ToolChanges)) == "filament_changes");
+}
+
+// Hide supports keeps supports out of the Overhang view while their legend rows stay on, so a reader of the rows alone
+// would take the supports for shown.
+TEST_CASE("plate_slice_stats tells whether the Overhang view hides the supports", "[Mcp][Overhang]")
+{
+    libvgcode::Viewer toolpaths;
+    // Only the Overhang view's legend has the option.
+    CHECK_FALSE(preview_legend(toolpaths).contains("hide_supports"));
+    toolpaths.set_view_type(libvgcode::EViewType::Overhang);
+    for (const bool hide : {true, false}) {
+        CAPTURE(hide);
+        toolpaths.set_hide_overhang_supports(hide);
+        const nlohmann::json legend = preview_legend(toolpaths);
+        REQUIRE(legend.contains("hide_supports"));
+        CHECK(legend["hide_supports"] == hide);
+    }
+    // Another view draws the supports whatever the option says.
+    toolpaths.set_hide_overhang_supports(true);
+    toolpaths.set_view_type(libvgcode::EViewType::Speed);
+    CHECK_FALSE(preview_legend(toolpaths).contains("hide_supports"));
 }
 
 TEST_CASE("a height picks the first layer whose top is at or above it, as the slider places a custom G-code", "[Mcp]")
