@@ -76,6 +76,7 @@
 #include "slic3r/Utils/NetworkAgentFactory.hpp"
 #include "slic3r/Utils/QidiPrinterAgent.hpp"
 #include "slic3r/Utils/bambu_networking.hpp"
+#include "moonraker_agent_access.hpp"
 #include "test_utils.hpp"
 
 using namespace Slic3r;
@@ -265,6 +266,7 @@ enum class Behavior {
 const char* const CONFIG_QUERY = "/printer/objects/query?configfile";
 const char* const OBJECT_LIST  = "/printer/objects/list";
 const char* const SUBSCRIBE    = "printer.objects.subscribe";
+const char* const RUN_SCRIPT   = "/printer/gcode/script";
 
 class FakePrinter
 {
@@ -371,11 +373,18 @@ public:
         return m_last_auth;
     }
 
-    // The last G-code script sent to the printer.
-    std::string script()
+    // The G-code scripts sent to the printer, also those it refused or did not answer.
+    std::vector<std::string> scripts()
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        return m_script;
+        return m_scripts;
+    }
+
+    // The last of them.
+    std::string script()
+    {
+        const std::vector<std::string> all = scripts();
+        return all.empty() ? std::string() : all.back();
     }
 
     // The last print-start request, separate from ordinary G-code scripts.
@@ -403,6 +412,13 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_next_answers[target].push_back(Answer{status, body.dump()});
+    }
+
+    // Takes HTTP requests for this target from now on, and answers them so once released.
+    void answer_on_release(const std::string& target, unsigned status, const nlohmann::json& body)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_script_answers[target] = Answer{status, body.dump(), true};
     }
 
     // Takes HTTP requests for this target from now on, and answers none until released.
@@ -591,6 +607,11 @@ private:
             m_last_auth  = auth != request.end() ? std::string(auth->value()) : std::string();
             m_changed.notify_all();
         }
+        if (request.target() == RUN_SCRIPT) {
+            const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_scripts.push_back(body.is_object() ? body.value("script", "") : "");
+        }
         record_request(std::string(request.target()));
         if (m_behavior == Behavior::StallsObjectList) {
             mark_ready();
@@ -621,14 +642,14 @@ private:
                 next.pop_front();
             } else if (const auto found = m_script_answers.find(target); found != m_script_answers.end()) {
                 scripted  = found->second;
-                m_stalled = m_stalled || !found->second;
+                m_stalled = m_stalled || !found->second || found->second->on_release;
                 m_changed.notify_all();
             }
         }
-        if (scripted && !*scripted) {
+        if (scripted && (!*scripted || (*scripted)->on_release))
             wait_for_release();
+        if (scripted && !*scripted)
             return;
-        }
         if (scripted) {
             response.result((*scripted)->status);
             response.body() = (*scripted)->body;
@@ -670,10 +691,7 @@ private:
             m_print_start = nlohmann::json::parse(request.body(), nullptr, false);
             response.result(m_reject_print_start ? http::status::internal_server_error : http::status::ok);
             response.body() = m_reject_print_start ? R"({"error":{"message":"Print rejected"}})" : R"({"result":"ok"})";
-        } else if (request.target() == "/printer/gcode/script") {
-            std::lock_guard<std::mutex> lock(m_mutex);
-            const nlohmann::json body = nlohmann::json::parse(request.body(), nullptr, false);
-            m_script                  = body.is_object() ? body.value("script", "") : "";
+        } else if (request.target() == RUN_SCRIPT || request.target() == "/printer/emergency_stop") {
             response.result(http::status::ok);
             response.body() = R"({"result": "ok"})";
         }
@@ -815,6 +833,7 @@ private:
     {
         unsigned    status = 200;
         std::string body;
+        bool        on_release = false;
     };
     struct Request
     {
@@ -844,7 +863,7 @@ private:
     std::string m_server_model = "Qidi-Q2";
     std::string m_upload;
     std::string m_upload_reply = "{}";
-    std::string m_script;
+    std::vector<std::string> m_scripts;
     std::string m_last_path;
     std::string m_last_auth;
     nlohmann::json m_print_start;
@@ -2110,7 +2129,9 @@ public:
     DeviceAgent() : Agent("") {}
     ~DeviceAgent() override { this->shutdown(); }
 
+    using MoonrakerPrinterAgent::command_timings;
     using MoonrakerPrinterAgent::dispatch_status;
+    using MoonrakerPrinterAgent::ws_timings;
 
     std::function<MachineObject*(const std::string&)> devices;
     std::function<void(const std::string&)> on_feature_asked; // By the app, with the device's id
@@ -2125,9 +2146,16 @@ public:
     // As when a connection begins, before the printer was asked anything.
     void set_printer(const std::string& base_url, const std::string& address = {})
     {
+        std::lock_guard<std::recursive_mutex> lock(this->connect_mutex);
         this->device_info.dev_id   = "printer";
         this->device_info.dev_ip   = address;
         this->device_info.base_url = base_url;
+    }
+
+    void set_access_code(const std::string& code)
+    {
+        std::lock_guard<std::recursive_mutex> lock(this->connect_mutex);
+        this->device_info.api_key = code;
     }
 
     // Waits until no filament read is under way, so that what the last one found is queued.
@@ -2686,6 +2714,400 @@ TEST_CASE("The model is in place before the connected callback", "[MoonrakerPrin
     f.printer.release();
     f.agent->disconnect_printer();
     CHECK_FALSE(f.agent->supports_feature("printer", "printer_identity"));
+}
+
+namespace {
+
+const char* const PAUSE_PRINT    = "/printer/print/pause";
+const char* const EMERGENCY_STOP = "/printer/emergency_stop";
+
+const nlohmann::json SET_FAN  = {{"command", "set_fan"}, {"fan_index", 1}, {"speed", 50}};
+const nlohmann::json SET_CTT  = {{"command", "set_ctt"}, {"ctt_val", 45}};
+const nlohmann::json EXTRUDE  = {{"command", "set_extrusion_length"}, {"extruder_index", 0}, {"length", 10}};
+const nlohmann::json LIGHT_ON = {{"command", "ledctrl"}, {"led_node", "chamber_light"}, {"led_mode", "on"}};
+
+const std::set<std::string> COMMANDED_OBJECTS = {"print_stats", "toolhead", "webhooks", "extruder", "fan", "heater_generic chamber",
+                                                 "output_pin caselight"};
+
+nlohmann::json commanded_settings()
+{
+    nlohmann::json settings            = tool_settings(1);
+    settings["heater_generic chamber"] = {{"max_temp", 60}};
+    return settings;
+}
+
+// An idle printer with a part fan, a chamber heater and a light, which is off.
+void describe_commanded_printer(FakePrinter& printer)
+{
+    describe_printer(printer, 1);
+    answer_objects(printer, COMMANDED_OBJECTS);
+    answer_config(printer, commanded_settings());
+}
+
+nlohmann::json klipper_error(int code, const char* message) { return {{"error", {{"code", code}, {"message", message}}}}; }
+
+nlohmann::json failed_job(const char* message) { return update({{"print_stats", {{"state", "error"}, {"message", message}}}}); }
+
+// The app sending commands to such a printer once the agent has reported it.
+struct CommandFixture : DeviceFixture<>
+{
+    CommandFixture()
+    {
+        describe_commanded_printer(printer);
+        agent->ws_timings.heartbeat = 1min; // So that a report is sent only for a reason
+        connect_to(printer);
+        wait_for(status_with("/lights_report/0/mode", "off"));
+    }
+
+    // Returns what the agent does. The request has the next sequence_id.
+    int send(const char* category, nlohmann::json body, const std::string& dev_id = "printer")
+    {
+        body["sequence_id"] = std::to_string(++sequence_id);
+        return agent->send_message_to_printer(dev_id, nlohmann::json{{category, body}}.dump(), 0, 0);
+    }
+
+    // What answered the request with this sequence_id, so far.
+    std::vector<nlohmann::json> replies(int to) const
+    {
+        std::vector<nlohmann::json> found;
+        for (const auto& [dev_id, payload] : inbox) {
+            const nlohmann::json message = nlohmann::json::parse(payload);
+            if (std::any_of(message.begin(), message.end(), [to](const nlohmann::json& body) {
+                    return body.is_object() && body.value("sequence_id", "") == std::to_string(to);
+                }))
+                found.push_back(message);
+        }
+        return found;
+    }
+
+    nlohmann::json wait_for_reply(int to)
+    {
+        REQUIRE(queue.run_until([this, to] { return !replies(to).empty(); }));
+        return replies(to).front();
+    }
+
+    // Sends a request that the agent takes, and returns the reply.
+    nlohmann::json ask(const char* category, nlohmann::json body)
+    {
+        REQUIRE(send(category, std::move(body)) == BAMBU_NETWORK_SUCCESS);
+        return wait_for_reply(sequence_id);
+    }
+
+    // Runs the main thread until the app has such a message beyond the first `after`, and returns the messages up to it.
+    std::size_t wait_for(const std::function<bool(const nlohmann::json&)>& matches, std::size_t after = 0)
+    {
+        const auto find = [&] {
+            for (std::size_t i = after; i < inbox.size(); ++i)
+                if (matches(nlohmann::json::parse(inbox[i].second)))
+                    return i + 1;
+            return std::size_t(0);
+        };
+        REQUIRE(queue.run_until([&find] { return find() != 0; }));
+        return find();
+    }
+
+    int sequence_id = 0; // Of the request sent last
+};
+
+nlohmann::json reply_to(int sequence_id, const char* category, const char* command, int result)
+{
+    return {{category, {{"command", command}, {"sequence_id", std::to_string(sequence_id)}, {"result", result}}}};
+}
+
+nlohmann::json refusal_of(int sequence_id, const char* category, const char* command, int result, const char* reason)
+{
+    nlohmann::json reply         = reply_to(sequence_id, category, command, result);
+    reply.at(category)["reason"] = reason;
+    return reply;
+}
+
+} // namespace
+
+TEST_CASE("A command is answered once, with its sequence_id", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    CHECK(f.ask("print", SET_FAN) == reply_to(1, "print", "set_fan", 0));
+    CHECK(f.printer.scripts() == std::vector<std::string>{"M106 S128"});
+
+    f.printer.answer(RUN_SCRIPT, 400, klipper_error(400, "Must home axis first"));
+    CHECK(f.ask("print", SET_FAN) == refusal_of(2, "print", "set_fan", -4, "Must home axis first"));
+    CHECK(f.ask("print", SET_CTT) == refusal_of(3, "print", "set_ctt", -1, "Must home axis first"));
+    f.printer.answer(PAUSE_PRINT, 400, klipper_error(400, "Not printing"));
+    CHECK(f.ask("print", {{"command", "pause"}}) == refusal_of(4, "print", "pause", -4, "Not printing"));
+
+    f.agent->set_printer(closed_address());
+    CHECK(f.ask("print", SET_FAN).at("print").at("result") == -1);
+    CHECK(f.ask("print", SET_CTT).at("print").at("result") == -1);
+    CHECK(f.ask("print", {{"command", "pause"}}).at("print").at("result") == -1);
+    CHECK(f.ask("system", LIGHT_ON).at("system").at("result") == -1);
+    CHECK(f.ask("print", {{"command", "emergency_stop"}}).at("print").at("result") == -6020);
+
+    f.queue.run_pending();
+    for (int request = 1; request <= f.sequence_id; ++request) {
+        CAPTURE(request);
+        CHECK(f.replies(request).size() == 1);
+    }
+}
+
+TEST_CASE("A command that Moonraker cannot pass on did not reach the printer", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    f.printer.answer(RUN_SCRIPT, 503, klipper_error(503, "Klippy Host not connected"));
+    f.printer.answer(EMERGENCY_STOP, 503, klipper_error(503, "Klippy Host not connected"));
+    CHECK(f.ask("print", SET_FAN) == refusal_of(1, "print", "set_fan", -1, "Klippy Host not connected"));
+    CHECK(f.ask("print", {{"command", "emergency_stop"}}) ==
+          refusal_of(2, "print", "emergency_stop", -6020, "Klippy Host not connected"));
+
+    // Klipper took this one, and is restarting.
+    f.printer.answer(RUN_SCRIPT, 503, klipper_error(503, "Klippy Disconnected"));
+    CHECK(f.ask("print", {{"command", "gcode_line"}, {"param", "FIRMWARE_RESTART"}}) == reply_to(3, "print", "gcode_line", 0));
+
+    // No Moonraker, but a web server in front of it
+    f.printer.answer(RUN_SCRIPT, 502, "Bad gateway");
+    CHECK(f.ask("print", SET_FAN) == refusal_of(4, "print", "set_fan", -4, "HTTP 502"));
+}
+
+TEST_CASE("A script that is still running is no refusal", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    f.agent->command_timings = {1s, 2s};
+    f.printer.stall(RUN_SCRIPT);
+    f.printer.stall(PAUSE_PRINT);
+    REQUIRE(f.send("print", SET_FAN) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
+    CHECK(f.wait_for_reply(1) == reply_to(1, "print", "set_fan", 0));
+    CHECK(f.wait_for_reply(2) == reply_to(2, "print", "pause", 0));
+}
+
+TEST_CASE("A refusal is a reply, an unknown command a return code", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    f.printer.notify(job("printing"));
+    f.wait_for(status_with("/gcode_state", "RUNNING"));
+    CHECK(f.ask("print", EXTRUDE) == refusal_of(1, "print", "set_extrusion_length", -19, "cannot extrude while printing"));
+
+    CHECK(f.send("print", {{"command", "ams_change_filament"}}) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
+    CHECK(f.send("print", {{"command", "set_fan"}, {"fan_index", 1}}) == BAMBU_NETWORK_ERR_INVALID_RESULT); // No speed
+    CHECK(f.agent->supports_command("printer", "print.set_fan"));
+    CHECK_FALSE(f.agent->supports_command("printer", "print.ams_change_filament"));
+
+    // Whatever the others sent or answered would be there by now.
+    CHECK(f.ask("print", SET_FAN) == reply_to(4, "print", "set_fan", 0));
+    CHECK(f.printer.scripts() == std::vector<std::string>{"M106 S128"});
+    CHECK(f.replies(1).size() == 1);
+    CHECK(f.replies(2).empty());
+    CHECK(f.replies(3).empty());
+}
+
+TEST_CASE("Emergency stop overtakes queued commands", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    f.printer.stall(PAUSE_PRINT);
+    REQUIRE(f.send("print", {{"command", "pause"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.printer.wait_for_stalled_request());
+
+    CHECK(f.ask("print", {{"command", "emergency_stop"}}) == reply_to(2, "print", "emergency_stop", 0));
+    CHECK(count_of(f.printer.requests(), EMERGENCY_STOP) == 1);
+    CHECK(f.replies(1).empty()); // The pause is still under way
+}
+
+TEST_CASE("A dismissed error does not come back", "[MoonrakerPrinterAgent][Command]")
+{
+    constexpr int job_failed   = 0x03004802;
+    constexpr int klipper_down = 0x03004803;
+
+    CommandFixture f;
+    f.printer.notify(failed_job("Extruder not heating"));
+    std::size_t seen = f.wait_for(status_with("/print_error", job_failed));
+
+    const bool by_dialog = GENERATE(false, true);
+    CAPTURE(by_dialog);
+    const char* const command  = by_dialog ? "uiop" : "clean_print_error";
+    const char* const category = by_dialog ? "system" : "print";
+    CHECK(f.ask(category, {{"command", command}, {"name", "print_error"}, {"action", "close"}}) == reply_to(1, category, command, 0));
+    seen = f.wait_for(status_with("/print_error", 0), seen);
+    // Nor with a later report of the same failure.
+    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
+    seen = f.wait_for(is_status, seen);
+    CHECK(status_with("/print_error", 0)(nlohmann::json::parse(f.inbox[seen - 1].second)));
+    CHECK(status_with("/gcode_state", "FAILED")(nlohmann::json::parse(f.inbox[seen - 1].second)));
+
+    if (GENERATE(false, true)) { // It fails for another reason
+        f.printer.notify(update({{"webhooks", {{"state", "shutdown"}, {"state_message", "MCU 'mcu' shutdown"}}}}));
+        f.wait_for(status_with("/print_error", klipper_down), seen);
+    } else { // The next job fails for the same one
+        f.printer.notify(job("printing"));
+        seen = f.wait_for(status_with("/gcode_state", "RUNNING"), seen);
+        f.printer.notify(failed_job("Extruder not heating"));
+        f.wait_for(status_with("/print_error", job_failed), seen);
+    }
+}
+
+TEST_CASE("Pushall, version and capabilities are answered", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    f.agent->set_access_code("access-code");
+    const std::size_t before = f.inbox.size();
+
+    // A stream that reports by itself has nothing to start, and the manifest had not changed.
+    REQUIRE(f.send("pushing", {{"command", "start"}}) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
+    const std::size_t manifest = f.wait_for(is_manifest, before);
+    const std::size_t status   = f.wait_for(is_status, manifest);
+    CHECK(manifest_with_tools({"T0"})(nlohmann::json::parse(f.inbox[manifest - 1].second)));
+    CHECK(status_with("/nozzle_temper", 25.0)(nlohmann::json::parse(f.inbox[status - 1].second)));
+
+    const nlohmann::json version = f.ask("info", {{"command", "get_version"}}).at("info");
+    CHECK(version.at("command") == "get_version");
+    CHECK(version.at("result") == 0);
+    CHECK(version.at("module").at(0).at("name") == "ota");
+    CHECK(version.at("module").at(0).at("sw_ver") == "v0.9.0");
+
+    const nlohmann::json capabilities = f.ask("info", {{"command", "get_capabilities"}});
+    CHECK(manifest_with_tools({"T0"})(capabilities));
+    CHECK(capabilities.at("info").at("result") == 0);
+
+    nlohmann::json access_code              = reply_to(5, "system", "get_access_code", 0);
+    access_code.at("system")["access_code"] = "access-code";
+    CHECK(f.ask("system", {{"command", "get_access_code"}}) == access_code);
+
+    const auto unasked = std::count_if(f.inbox.begin() + static_cast<std::ptrdiff_t>(before), f.inbox.end(), [](const auto& message) {
+        const nlohmann::json parsed = nlohmann::json::parse(message.second);
+        return is_manifest(parsed) && !parsed.at("info").contains("sequence_id");
+    });
+    CHECK(unasked == 1);
+}
+
+TEST_CASE("The printer's version is known as soon as it is connected", "[MoonrakerPrinterAgent][Command]")
+{
+    DeviceFixture<> f;
+    const auto version = [&f] {
+        f.inbox.clear();
+        f.agent->send_message_to_printer("printer", R"({"info": {"command": "get_version", "sequence_id": "1"}})", 0, 0);
+        const auto answered = [&f] {
+            return !f.inbox.empty() && nlohmann::json::parse(f.inbox.back().second).contains("/info/module"_json_pointer);
+        };
+        REQUIRE(f.queue.run_until(answered));
+        return nlohmann::json::parse(f.inbox.back().second).at("/info/module/0/sw_ver"_json_pointer);
+    };
+    CHECK(version() == "1.0.0"); // Never empty, or the app would keep asking
+
+    std::optional<nlohmann::json> at_connect;
+    f.agent->set_on_local_connect_fn([&](int, std::string, std::string) { at_connect = version(); });
+    f.agent->connect_printer(connection_to(f.printer));
+    REQUIRE(f.queue.run_until([&at_connect] { return at_connect.has_value(); }));
+    CHECK(*at_connect == "v0.9.0");
+    f.agent->set_on_local_connect_fn(nullptr);
+}
+
+// The app keeps asking, and a report would show the printer as connected.
+TEST_CASE("Pushall gets no report of a printer that is not there", "[MoonrakerPrinterAgent][Command]")
+{
+    std::optional<FakePrinter> gone; // Outlives the agent, which is connected to it
+    DeviceFixture<> f;
+    const auto is_reported = [&f] {
+        f.queue.run_pending();
+        f.inbox.clear();
+        CHECK(f.agent->send_message_to_printer("printer", R"({"pushing": {"command": "pushall", "sequence_id": "1"}})", 0, 0) ==
+              BAMBU_NETWORK_SUCCESS);
+        f.queue.run_pending();
+        return !f.inbox.empty();
+    };
+
+    f.agent->set_printer(closed_address());
+    CHECK_FALSE(is_reported()); // It has not answered yet
+
+    gone.emplace(Behavior::AnswersPings);
+    f.connect_to(*gone);
+    CHECK(is_reported());
+    if (GENERATE(false, true)) {
+        gone->release();
+        f.agent->disconnect_printer();
+    } else {
+        gone.reset(); // It is switched off, which the stream notices
+        const auto give_up = std::chrono::steady_clock::now() + 10s;
+        while (is_reported() && std::chrono::steady_clock::now() < give_up)
+            std::this_thread::sleep_for(10ms);
+    }
+    CHECK_FALSE(is_reported());
+}
+
+TEST_CASE("The light is on once the printer took it", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    f.printer.answer_next(RUN_SCRIPT, 400, klipper_error(400, "Unknown pin"));
+    CHECK(f.ask("system", LIGHT_ON) == refusal_of(1, "system", "ledctrl", -4, "Unknown pin"));
+    std::size_t seen = f.inbox.size();
+    REQUIRE(f.send("pushing", {{"command", "pushall"}}) == BAMBU_NETWORK_SUCCESS);
+    seen = f.wait_for(is_status, seen);
+    CHECK(status_with("/lights_report/0/mode", "off")(nlohmann::json::parse(f.inbox[seen - 1].second)));
+
+    CHECK(f.ask("system", LIGHT_ON) == reply_to(3, "system", "ledctrl", 0));
+    f.wait_for(status_with("/lights_report/0/mode", "on"), seen);
+    CHECK(f.printer.scripts() == std::vector<std::string>(2, "SET_PIN PIN=caselight VALUE=1"));
+}
+
+TEST_CASE("A refused extrusion restores the G-code state", "[MoonrakerPrinterAgent][Command]")
+{
+    CommandFixture f;
+    REQUIRE(f.ask("print", EXTRUDE) == reply_to(1, "print", "set_extrusion_length", 0));
+    REQUIRE(f.printer.scripts().size() == 1);
+
+    f.printer.answer_next(RUN_SCRIPT, 400, klipper_error(400, "Extrude below minimum temp"));
+    CHECK(f.ask("print", EXTRUDE) == refusal_of(2, "print", "set_extrusion_length", -4, "Extrude below minimum temp"));
+    REQUIRE(f.printer.wait_for_requests(RUN_SCRIPT, 3));
+    const std::vector<std::string> scripts = f.printer.scripts();
+    CHECK(scripts[1] == scripts[0]);
+    CHECK(scripts[2] == "RESTORE_GCODE_STATE NAME=orca_extrude");
+}
+
+TEST_CASE("A command for the printer before changes nothing of the next", "[MoonrakerPrinterAgent][Command]")
+{
+    FakePrinter next(Behavior::AnswersPings); // Outlives the agent, which is connected to it at the end
+    CommandFixture f;
+    const ScopeGuard release_next([&next] { next.release(); });
+    f.add_device("next");
+    describe_commanded_printer(next);
+    f.printer.answer_on_release(RUN_SCRIPT, 200, {{"result", "ok"}});
+    REQUIRE(f.send("system", LIGHT_ON) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(f.printer.wait_for_stalled_request());
+
+    f.connect_to(next, "next");
+    const std::size_t connected = f.wait_for(status_with("/lights_report/0/mode", "off"), f.inbox.size());
+    f.printer.release();
+    CHECK(f.wait_for_reply(1) == reply_to(1, "system", "ledctrl", 0));
+
+    // The next printer's light is still off, so it is switched on there.
+    REQUIRE(f.send("system", LIGHT_ON, "next") == BAMBU_NETWORK_SUCCESS);
+    CHECK(f.wait_for_reply(2) == reply_to(2, "system", "ledctrl", 0));
+    CHECK(next.scripts() == std::vector<std::string>{"SET_PIN PIN=caselight VALUE=1"});
+    for (std::size_t i = connected; i < f.inbox.size(); ++i) {
+        CAPTURE(f.inbox[i].second);
+        CHECK((f.inbox[i].first == "next" || !is_status(nlohmann::json::parse(f.inbox[i].second))));
+    }
+}
+
+TEST_CASE("A command is answered although its agent is gone", "[MoonrakerPrinterAgent][Command]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    HeldQueue queue;
+    std::vector<nlohmann::json> delivered;
+    auto agent = std::make_unique<DeviceAgent<MoonrakerPrinterAgent>>();
+    queue.attach(*agent);
+    agent->set_on_local_message_fn([&delivered](std::string, std::string payload) { delivered.push_back(nlohmann::json::parse(payload)); });
+    agent->set_printer(printer.base_url());
+    MoonrakerPrinterAgentTestAccess::describe(*agent, COMMANDED_OBJECTS, commanded_settings());
+
+    printer.answer_on_release(RUN_SCRIPT, 200, {{"result", "ok"}});
+    nlohmann::json request       = LIGHT_ON;
+    request["sequence_id"]       = "1";
+    const nlohmann::json message = {{"system", request}};
+    REQUIRE(agent->send_message_to_printer("printer", message.dump(), 0, 0) == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(printer.wait_for_stalled_request());
+    agent.reset();
+    printer.release();
+    REQUIRE(queue.run_until([&delivered] { return !delivered.empty(); }));
+    CHECK(delivered == std::vector<nlohmann::json>{reply_to(1, "system", "ledctrl", 0)});
 }
 
 TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless the printer takes 3MF", "[MoonrakerPrinterAgent][Upload]")

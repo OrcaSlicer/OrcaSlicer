@@ -140,10 +140,10 @@ TEST_CASE("Moonraker webcam selection reports no webcam and malformed structure"
 // UNIT - handle_request's not-supported default.
 // The agent is the only thing that knows what it can translate, so an untranslated
 // command has to say so instead of returning success and letting the UI believe the
-// control worked. Guards the inverse too: the pushing namespace is genuinely
-// satisfied by the websocket status stream, and it re-fires from the keepalive timer
-// roughly once a second, so it must stay a success or it would raise a dialog on a
-// timer. Only branches that touch neither the network nor wx are exercised.
+// control worked. Guards the inverse too: a pushall asks for a report and a start is
+// satisfied by the websocket status stream. The keepalive timer repeats the pushall,
+// so it must stay a success or it would raise a dialog on a timer. Only branches that
+// touch neither the network nor wx are exercised.
 // ===========================================================================
 TEST_CASE("Moonraker reports untranslated commands as not supported", "[MoonrakerPrinterAgent]")
 {

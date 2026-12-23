@@ -130,6 +130,11 @@ public:
     FilamentSyncMode get_filament_sync_mode() const override;
     CameraStreamMode get_camera_stream_mode() const override;
     std::string get_camera_url() const override;
+    // Whether the agent takes this command ("print.set_fan") at all, whatever the printer has.
+    bool supports_command(const std::string& /*dev_id*/, const std::string& command) const override
+    {
+        return MoonrakerOpcp::supports_command(command);
+    }
     // "printer_identity": this is the connected printer, and it has told what it is, so that a manifest without a
     // model means that it has none.
     bool supports_feature(const std::string& dev_id, const std::string& feature) const override;
@@ -195,6 +200,22 @@ protected:
         std::chrono::milliseconds reconnect_delay{std::chrono::seconds(1)}; // First wait, doubling per consecutive failure up to 32x
         std::chrono::milliseconds storage_check{std::chrono::seconds(30)};  // How often the free space of the gcodes root is re-read
     } ws_timings;
+
+    // How long a command may take. Http takes whole seconds, and 0 as no limit. `connect` has to be the shorter one: how
+    // long a command without an answer took then tells whether the printer has it.
+    struct CommandTimings
+    {
+        std::chrono::seconds connect{5};
+        std::chrono::seconds total{10};
+    } command_timings;
+
+    // How a command sent to the printer ended
+    struct Outcome
+    {
+        enum { accepted, refused, unreachable } kind = unreachable; // Accepted also when it is still running
+        std::string reason;                                         // Why it was not accepted
+    };
+    using OnOutcomeFn = std::function<void(const Outcome&)>;
 
     using AmsTrayData = MoonrakerOpcp::AmsTrayData;
 
@@ -270,7 +291,7 @@ protected:
     // Copy of the mutable connection state, taken under connect_mutex. Background threads
     // must use this instead of reading device_info directly.
     MoonrakerDeviceInfo snapshot_device_info() const;
-    void configure_http(Http& http, const ConnectionSettings& connection) const;
+    static void configure_http(Http& http, const ConnectionSettings& connection);
     // The connection is copied when the stream starts, so changes apply to the next start.
     void start_status_stream(const std::string& dev_id, ConnectionSettings connection);
     void stop_status_stream();
@@ -293,7 +314,7 @@ protected:
     bool        is_numeric(const std::string& value);
     std::string normalize_base_url(bool use_ssl, const std::string& host, const std::string& port);
     std::string sanitize_filename(const std::string& filename);
-    std::string join_url(const std::string& base_url, const std::string& path) const;
+    static std::string join_url(const std::string& base_url, const std::string& path);
     bool send_gcode_sync(const std::string& dev_id, const std::string& gcode) const;
     // Posts the request to /printer/print/start
     bool send_jsonrpc_command(const ConnectionSettings& connection, const nlohmann::json& request, std::string& response) const;
@@ -328,9 +349,7 @@ protected:
     bool send_gcode(const std::string& dev_id, const std::string& gcode) const;
     bool send_gcode(const std::string& dev_id, const std::string& gcode,
                     const ConnectionSettings& connection) const;
-    bool post_print_action(const std::string& action) const;
-    bool post_print_action(const std::string& action,
-                           const ConnectionSettings& connection) const;
+    Outcome post_print_action(const std::string& action, const ConnectionSettings& connection) const;
 
     bool send_ws_rpc(const std::string& method, const nlohmann::json& params);
 
@@ -346,8 +365,6 @@ private:
     friend struct MoonrakerPrinterAgentTestAccess;
 
     int handle_request(const std::string& dev_id, const std::string& json_str);
-    int send_version_info(const std::string& dev_id);
-    int send_access_code(const std::string& dev_id, const std::string& sequence_id);
 
     // GETs a Moonraker endpoint and parses its JSON answer, giving up once `cancelled` returns true
     bool get_json(const ConnectionSettings&    connection,
@@ -371,8 +388,11 @@ private:
                               nlohmann::json&              status,
                               std::string&                 error,
                               const std::function<bool()>& cancelled) const;
-    void send_gcode_async(const std::string& dev_id, const std::string& gcode,
-                          std::function<void(bool)> on_result = {}) const;
+    // The POST of a command, for the caller to perform. `on_outcome` runs once, on the thread that performs it.
+    static Http command_request(const ConnectionSettings& connection, const CommandTimings& timings, const std::string& path,
+                                const nlohmann::json& body, OnOutcomeFn on_outcome);
+    // `on_outcome` may run after the agent is gone.
+    void send_gcode_async(const std::string& dev_id, const std::string& gcode, OnOutcomeFn on_outcome) const;
 
     void announce_printhost_device();
     void dispatch_local_connect(int state, const std::string& dev_id, const std::string& msg);
@@ -404,7 +424,10 @@ private:
     };
 
     MessageRouter make_message_router(const std::string& dev_id) const;
-    void dispatch_message(const std::string& dev_id, const std::string& payload);
+    // Has the main thread build messages about the printer and deliver them, unless the agent is gone by then or has
+    // turned to another printer. Work that may outlive the agent can call it.
+    using BuildMessagesFn = std::function<std::vector<std::string>(MoonrakerPrinterAgent&)>;
+    static void queue_messages(MessageRouter router, std::shared_ptr<ReportGate> gate, uint64_t generation, BuildMessagesFn build);
     // Joins a stream stopped from its own callback, so a new stream can start without waiting on it under connect_mutex
     void join_stopped_status_stream();
     void run_status_stream(std::string dev_id, ConnectionSettings connection, StatusStreamTimings timings);
@@ -484,6 +507,7 @@ private:
     MoonrakerOpcp::PrinterState m_printer;
     nlohmann::json              m_settings;          // The printer's configfile.settings, null until they were read
     nlohmann::json              m_sent_capabilities; // Of the last manifest, null before the first
+    bool                        m_printer_there = false; // Whether it answers: its readings set it, a lost connection clears it
     std::string                 m_identified_device; // The device whose printer has told what it is, empty before that
     std::string                 thumbnail_filename;  // The job m_printer.thumbnail_url was looked up for
     unsigned                    thumbnail_lookup_attempts = 0;

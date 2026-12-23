@@ -107,6 +107,13 @@ constexpr const char* MOONRAKER_DEFAULT_TLS_PORT = "7130";
 // The JSON-RPC id of the status subscription, which its answer carries.
 constexpr int SUBSCRIPTION_ID = 1;
 
+// The results of OPCP replies.
+constexpr int OPCP_UNAVAILABLE   = -1;
+constexpr int OPCP_REJECTED      = -19;
+constexpr int OPCP_NOT_CONNECTED = -6020;
+
+constexpr const char* GCODE_SCRIPT_PATH = "/printer/gcode/script";
+
 // How often the stream doubles reconnect_delay between its tries.
 constexpr int MAX_DELAY_DOUBLINGS = 5;
 
@@ -702,6 +709,17 @@ void hand_over(MachineObject& device, const std::vector<std::string>& messages)
         device.parse_json("lan", message);
 }
 
+// The command a request names, "print.set_fan", for the log.
+std::string command_name(const nlohmann::json& request)
+{
+    for (const auto& category : request.items()) {
+        if (const std::string name = MoonrakerPrinterAgent::safe_json_string(category.value(), "command"); !name.empty()) {
+            return category.key() + "." + name;
+        }
+    }
+    return "a request without a command";
+}
+
 } // namespace
 
 MoonrakerPrinterAgent::MoonrakerPrinterAgent(std::string log_dir) : m_cloud_agent(nullptr) { (void) log_dir; }
@@ -863,6 +881,7 @@ int MoonrakerPrinterAgent::connect_printer(const PrinterConnectionParams& params
         m_printer           = MoonrakerOpcp::PrinterState{};
         m_settings          = nullptr;
         m_sent_capabilities = nullptr;
+        m_printer_there     = false;
         m_identified_device.clear();
         thumbnail_filename.clear();
         thumbnail_lookup_attempts = 0;
@@ -904,6 +923,7 @@ int MoonrakerPrinterAgent::disconnect_printer()
     ++m_report_gate->generation; // After the stream has ended, so that its last report counts as an old one
     {
         std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        m_printer_there = false;
         m_identified_device.clear();
     }
     {
@@ -2302,234 +2322,100 @@ int MoonrakerPrinterAgent::hh_unit_extruder_from_config(const nlohmann::json& se
 
 int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::string& json_str)
 {
-    auto connection_snapshot = [this]() {
-        return get_connection_settings();
-    };
-    auto json = nlohmann::json::parse(json_str, nullptr, false);
-    if (json.is_discarded()) {
+    using Kind = MoonrakerOpcp::Action::Kind;
+
+    const auto request = nlohmann::json::parse(json_str, nullptr, false);
+    if (request.is_discarded()) {
         BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: Invalid JSON request";
         return BAMBU_NETWORK_ERR_INVALID_RESULT;
     }
 
-    // Handle info commands
-    if (json.contains("info") && json["info"].contains("command")) {
-        const auto& command = json["info"]["command"];
-        if (command.is_string() && command.get<std::string>() == "get_version") {
-            return send_version_info(dev_id);
+    MoonrakerOpcp::Action action;
+    uint64_t              generation = 0; // What the command changes later belongs to the printer it is sent to
+    {
+        std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+        action     = MoonrakerOpcp::command(m_printer, request);
+        generation = m_report_gate->generation.load();
+        if (action.kind == Kind::dismiss_error) {
+            m_printer.dismissed = MoonrakerOpcp::fault(m_printer);
         }
     }
 
-    // Handle system commands
-    if (json.contains("system") && json["system"].contains("command")) {
-        const auto& command = json["system"]["command"];
-        if (command.is_string() && command.get<std::string>() == "get_access_code") {
-            std::string sequence_id;
-            if (json["system"].contains("sequence_id") && json["system"]["sequence_id"].is_string())
-                sequence_id = json["system"]["sequence_id"].get<std::string>();
-            return send_access_code(dev_id, sequence_id);
-        }
-        if (command.is_string() && command.get<std::string>() == "ledctrl") {
-            const auto& system = json["system"];
-            if (!system.contains("led_node") || !system["led_node"].is_string() || !system.contains("led_mode") ||
-                !system["led_mode"].is_string()) {
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    const MessageRouter router      = make_message_router(dev_id);
+    const int           unreachable = action.kind == Kind::emergency_stop ? OPCP_NOT_CONNECTED : OPCP_UNAVAILABLE;
+    const auto          respond     = [router, request, refused = action.refused_result, unreachable](const Outcome& outcome) {
+        const int result = outcome.kind == Outcome::accepted ? 0 : outcome.kind == Outcome::refused ? refused : unreachable;
+        router.deliver(MoonrakerOpcp::reply(request, result, outcome.reason).dump());
+    };
+
+    switch (action.kind) {
+    case Kind::unsupported:
+        // The caller shows this code as "not supported on this printer", so success would make a control look like it worked
+        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: no translation for " << command_name(request) << ", dropping";
+        return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    case Kind::invalid:
+        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: missing or wrong field in " << command_name(request);
+        return BAMBU_NETWORK_ERR_INVALID_RESULT;
+    case Kind::done: break;
+    case Kind::refuse: router.deliver(MoonrakerOpcp::reply(request, OPCP_REJECTED, action.reason).dump()); break;
+    case Kind::gcode:
+        send_gcode_async(dev_id, action.script,
+                         [respond, router, action, generation, gate = m_report_gate, connection = get_connection_settings(),
+                          timings = command_timings](const Outcome& outcome) {
+                             if (outcome.kind == Outcome::refused && !action.recover.empty()) {
+                                 command_request(connection, timings, GCODE_SCRIPT_PATH, {{"script", action.recover}}, {}).perform();
+                             }
+                             respond(outcome);
+                             if (outcome.kind == Outcome::accepted && action.light_on) {
+                                 queue_messages(router, gate, generation, [light_on = *action.light_on](MoonrakerPrinterAgent& agent) {
+                                     std::lock_guard<std::recursive_mutex> lock(agent.payload_mutex);
+                                     agent.m_printer.light_on = light_on;
+                                     return agent.build_report();
+                                 });
+                             }
+                         });
+        break;
+    case Kind::print_action:
+        enqueue_command([this, respond, script = action.script, connection = get_connection_settings()] {
+            respond(post_print_action(script, connection));
+        });
+        break;
+    case Kind::emergency_stop:
+        // Not in the queue, where it would wait for the command that is running
+        command_request(get_connection_settings(), command_timings, "/printer/emergency_stop", nlohmann::json::object(), respond).perform();
+        break;
+    case Kind::dismiss_error: respond({Outcome::accepted, {}}); [[fallthrough]];
+    case Kind::report:
+        queue_messages(router, m_report_gate, generation, [](MoonrakerPrinterAgent& agent) -> std::vector<std::string> {
+            std::lock_guard<std::recursive_mutex> lock(agent.payload_mutex);
+            // A report marks the printer connected, and the app keeps asking for one
+            if (!agent.m_printer_there) {
+                return {};
             }
-            const std::string led_node = system["led_node"].get<std::string>();
-            // why: DevLamp::CtrlSetChamberLight publishes chamber_light and chamber_light2 per click.
-            // That is idempotent for absolute writes, but toggle macros fired twice are a net no-op.
-            if (led_node != "chamber_light") {
-                return BAMBU_NETWORK_SUCCESS;
-            }
-            const std::string led_mode = system["led_mode"].get<std::string>();
-            // why: Klipper has no flash primitive, so flashing collapses to full brightness.
-            const bool  requested_light_on = led_mode == "on" || led_mode == "flashing";
-            std::string gcode;
-            uint64_t    generation = 0;
-            {
-                std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-                if (requested_light_on == m_printer.light_on) {
-                    return BAMBU_NETWORK_SUCCESS;
-                }
-                gcode      = MoonrakerOpcp::light_gcode(m_printer, requested_light_on);
-                generation = m_report_gate->generation.load();
-            }
-            if (gcode.empty()) {
-                BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: ledctrl - no light object found, dropping";
-                return ORCA_NETWORK_ERR_CAP_NOT_AVAILABLE;
-            }
-            auto connection = connection_snapshot();
-            enqueue_command([this, dev_id, gcode = std::move(gcode), connection = std::move(connection), requested_light_on, generation]() {
-                if (send_gcode(dev_id, gcode, connection)) {
-                    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
-                    // A connection does not wait for the command that is running, which may be for the printer before
-                    if (m_report_gate->generation.load() == generation)
-                        m_printer.light_on = requested_light_on;
-                }
-            });
-            return BAMBU_NETWORK_SUCCESS;
-        }
+            agent.m_sent_capabilities = nullptr; // So that the report has the manifest
+            return agent.build_report();
+        });
+        break;
+    case Kind::version:
+    case Kind::capabilities:
+        // Built like a report, so that an older manifest never follows a newer one
+        queue_messages(router, m_report_gate, generation, [request, kind = action.kind](MoonrakerPrinterAgent& agent) {
+            std::lock_guard<std::recursive_mutex> lock(agent.payload_mutex);
+            nlohmann::json answer = MoonrakerOpcp::reply(request, 0);
+            answer["info"].update((kind == Kind::version ? MoonrakerOpcp::version(agent.m_printer) :
+                                                           MoonrakerOpcp::manifest(MoonrakerOpcp::capabilities(agent.m_printer)))
+                                      .at("info"));
+            return std::vector<std::string>{answer.dump()};
+        });
+        break;
+    case Kind::access_code: {
+        nlohmann::json answer           = MoonrakerOpcp::reply(request, 0);
+        answer["system"]["access_code"] = snapshot_device_info().api_key;
+        router.deliver(answer.dump());
+        break;
     }
-
-    // why: the whole "pushing" namespace asks the printer to (re)send status - pushall, start, stop.
-    // The ws status stream already pushes unsolicited, so every member of it is genuinely satisfied
-    // rather than dropped. Accepting the namespace instead of naming its members keeps this a
-    // handled case rather than a suppression list; it also fires from the DevManager keepalive
-    // timer roughly once a second, which the not-supported default below would otherwise warn on.
-    if (json.contains("pushing") && json["pushing"].contains("command")) {
-        return BAMBU_NETWORK_SUCCESS;
     }
-
-    // Handle print commands
-    if (json.contains("print") && json["print"].contains("command")) {
-        const auto& command = json["print"]["command"];
-        if (!command.is_string()) {
-            BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: print command is not a string";
-            return BAMBU_NETWORK_ERR_INVALID_RESULT;
-        }
-
-        const std::string cmd = command.get<std::string>();
-
-        // Handle gcode_line command - this is how G-code commands are sent from OrcaSlicer
-        if (cmd == "gcode_line") {
-            if (!json["print"].contains("param") || !json["print"]["param"].is_string()) {
-                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: gcode_line missing param value, full json: " << json_str;
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            }
-            std::string gcode = json["print"]["param"].get<std::string>();
-
-            // Extract sequence_id from request if present
-            std::string sequence_id;
-            if (json["print"].contains("sequence_id") && json["print"]["sequence_id"].is_string()) {
-                sequence_id = json["print"]["sequence_id"].get<std::string>();
-            }
-
-            nlohmann::json response;
-            response["print"]["command"] = "gcode_line";
-            if (!sequence_id.empty()) {
-                response["print"]["sequence_id"] = sequence_id;
-            }
-            response["print"]["param"] = gcode;
-
-            MessageRouter router = make_message_router(dev_id);
-            send_gcode_async(dev_id, gcode, [router, response](bool success) mutable {
-                response["print"]["result"] = success ? "success" : "failed";
-                router.deliver(response.dump());
-            });
-            return BAMBU_NETWORK_SUCCESS;
-        }
-
-        // Print control commands. post_print_action runs on the command queue, so a failure
-        // is reported on the message channel instead of the return value: returning success
-        // here would leave the UI showing a state the printer never entered.
-        auto post_control = [&](const char* action, const char* command_name) {
-            auto        connection = connection_snapshot();
-            std::string sequence_id;
-            if (json["print"].contains("sequence_id") && json["print"]["sequence_id"].is_string()) {
-                sequence_id = json["print"]["sequence_id"].get<std::string>();
-            }
-            const std::string dev = dev_id;
-            enqueue_command([this, dev, action = std::string(action), command_name = std::string(command_name),
-                             sequence_id = std::move(sequence_id), connection = std::move(connection)]() {
-                if (post_print_action(action, connection)) {
-                    return;
-                }
-                nlohmann::json response;
-                response["print"]["command"] = command_name;
-                if (!sequence_id.empty()) {
-                    response["print"]["sequence_id"] = sequence_id;
-                }
-                response["print"]["result"] = "failed";
-                dispatch_message(dev, response.dump());
-            });
-            return BAMBU_NETWORK_SUCCESS;
-        };
-        if (cmd == "pause") {
-            return post_control("pause", "pause");
-        }
-        if (cmd == "resume") {
-            return post_control("resume", "resume");
-        }
-        if (cmd == "stop") {
-            return post_control("cancel", "stop");
-        }
-
-        // Bed temperature - UI sends "temp" field
-        if (cmd == "set_bed_temp") {
-            if (json["print"].contains("temp") && json["print"]["temp"].is_number()) {
-                int         temp  = json["print"]["temp"].get<int>();
-                std::string gcode = "SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET=" + std::to_string(temp);
-                send_gcode_async(dev_id, gcode);
-                return BAMBU_NETWORK_SUCCESS;
-            }
-        }
-
-        // Nozzle temperature - UI sends "target_temp" and "extruder_index" fields
-        if (cmd == "set_nozzle_temp") {
-            if (json["print"].contains("target_temp") && json["print"]["target_temp"].is_number()) {
-                int temp         = json["print"]["target_temp"].get<int>();
-                int extruder_idx = 0; // Default to main extruder
-                if (json["print"].contains("extruder_index") && json["print"]["extruder_index"].is_number()) {
-                    extruder_idx = json["print"]["extruder_index"].get<int>();
-                }
-                std::string heater = (extruder_idx == 0) ? "extruder" : "extruder" + std::to_string(extruder_idx);
-                std::string gcode  = "SET_HEATER_TEMPERATURE HEATER=" + heater + " TARGET=" + std::to_string(temp);
-                send_gcode_async(dev_id, gcode);
-                return BAMBU_NETWORK_SUCCESS;
-            }
-        }
-
-        // Tool selection is printer-specific G-code. Moonraker forwards the
-        // conventional T<index> command to Klipper, where the printer can
-        // implement logical selection or a physical toolhead attach macro.
-        if (cmd == "select_extruder") {
-            if (!json["print"].contains("extruder_index") || !json["print"]["extruder_index"].is_number_integer()) {
-                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: select_extruder missing integer extruder_index, full json: " << json_str;
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            }
-
-            const int extruder_idx = json["print"]["extruder_index"].get<int>();
-            if (extruder_idx < 0) {
-                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: select_extruder received negative extruder_index: " << extruder_idx;
-                return BAMBU_NETWORK_ERR_INVALID_RESULT;
-            }
-
-            send_gcode_async(dev_id, "T" + std::to_string(extruder_idx));
-            return BAMBU_NETWORK_SUCCESS;
-        }
-
-        // why: no current OrcaSlicer sender emits the "home" discriminator;
-        // GUI homing uses gcode_line with G28 instead.
-        if (cmd == "home") {
-            send_gcode_async(dev_id, "G28");
-            return BAMBU_NETWORK_SUCCESS;
-        }
-    }
-
-    std::string command_namespace = "unknown";
-    std::string command_name      = "unknown";
-    if (json.is_object()) {
-        for (const char* namespace_name : {"info", "system", "print", "camera", "xcam", "upgrade", "pushing"}) {
-            if (!json.contains(namespace_name) || !json[namespace_name].is_object()) {
-                continue;
-            }
-            const auto& namespace_object = json[namespace_name];
-            if (!namespace_object.contains("command") || !namespace_object["command"].is_string()) {
-                continue;
-            }
-            command_namespace = namespace_name;
-            command_name      = namespace_object["command"].get<std::string>();
-            break;
-        }
-    }
-
-    // why: reaching here means no case claimed the command, which is the honest verdict for
-    // every control Klipper has no equivalent for. Returning SUCCESS instead made all of them
-    // look like they worked. The caller (MachineObject::publish_json) maps this code to the
-    // "not supported on this printer" dialog, so only a command the user actually fired should
-    // reach here.
-    BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: no translation for " << command_namespace << "." << command_name
-                               << ", dropping";
-    return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
+    return BAMBU_NETWORK_SUCCESS;
 }
 
 bool MoonrakerPrinterAgent::init_device_info(const PrinterConnectionParams& params)
@@ -2610,7 +2496,7 @@ void MoonrakerPrinterAgent::release_fetch_slot() noexcept
     fetch_done_cv.notify_all();
 }
 
-void MoonrakerPrinterAgent::configure_http(Http& http, const ConnectionSettings& connection) const
+void MoonrakerPrinterAgent::configure_http(Http& http, const ConnectionSettings& connection)
 {
     // The printer's certificate is verified only against a CA file the user configured, so a
     // self-signed certificate works without one
@@ -2920,97 +2806,80 @@ bool MoonrakerPrinterAgent::fetch_webcam_info(const ConnectionSettings& connecti
     return true;
 }
 
-bool MoonrakerPrinterAgent::post_print_action(const std::string& action) const
+Http MoonrakerPrinterAgent::command_request(const ConnectionSettings& connection, const CommandTimings& timings, const std::string& path,
+                                            const nlohmann::json& body, OnOutcomeFn on_outcome)
 {
-    // why: snapshot then release - holding connect_mutex across the blocking HTTP call
-    // would stall any UI-thread handle_request waiting to take its own snapshot.
-    return post_print_action(action, get_connection_settings());
+    // A command that ends before this without an answer did not get through. One that lasts longer has reached the printer,
+    // which is still busy with it. Halfway between the two limits, as neither ends to the millisecond.
+    const auto connected_after = std::chrono::steady_clock::now() +
+                                 (std::chrono::milliseconds(timings.connect) + std::chrono::milliseconds(timings.total)) / 2;
+
+    auto http = Http::post(join_url(connection.base_url, path));
+    configure_http(http, connection);
+    if (!connection.api_key.empty()) {
+        http.header("X-Api-Key", connection.api_key);
+    }
+    http.header("Content-Type", "application/json")
+        .set_post_body(body.dump())
+        .timeout_connect(static_cast<long>(timings.connect.count()))
+        .timeout_max(static_cast<long>(timings.total.count()))
+        .on_complete([on_outcome](std::string, unsigned) {
+            if (on_outcome) {
+                on_outcome({Outcome::accepted, {}});
+            }
+        })
+        .on_error([on_outcome, path, connected_after](std::string answer, std::string error, unsigned status_code) {
+            Outcome outcome;
+            if (status_code == 0) {
+                if (std::chrono::steady_clock::now() >= connected_after) {
+                    outcome.kind = Outcome::accepted;
+                } else {
+                    outcome.reason = "cannot reach the printer";
+                }
+            } else {
+                const nlohmann::json                parsed = nlohmann::json::parse(answer, nullptr, false);
+                const nlohmann::json::json_pointer message("/error/message");
+                if (parsed.contains(message) && parsed.at(message).is_string()) {
+                    outcome.reason = parsed.at(message).get<std::string>();
+                }
+                if (outcome.reason.empty()) {
+                    outcome.reason = "HTTP " + std::to_string(status_code);
+                }
+                // Moonraker answers 503 for Klipper: it is not there, or it went away over the command, as a restart does
+                if (status_code != 503) {
+                    outcome.kind = Outcome::refused;
+                } else if (outcome.reason == "Klippy Disconnected") {
+                    outcome = {Outcome::accepted, {}};
+                }
+            }
+            if (outcome.kind != Outcome::accepted) {
+                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: " << path << " failed: " << outcome.reason << " " << error;
+            }
+            if (on_outcome) {
+                on_outcome(outcome);
+            }
+        });
+    return http;
 }
 
-bool MoonrakerPrinterAgent::post_print_action(const std::string& action,
-                                              const ConnectionSettings& connection) const
+MoonrakerPrinterAgent::Outcome MoonrakerPrinterAgent::post_print_action(const std::string&        action,
+                                                                        const ConnectionSettings& connection) const
 {
     // why: /printer/print/{pause,resume,cancel} map to Klipper's pause_resume
     // webhook (a direct interrupt). A raw PAUSE/RESUME/CANCEL_PRINT queued through
     // /printer/gcode/script waits behind the gcode queue and can no-op while the
     // printer is busy (long move, heating, inside a macro).
-    // note: empty JSON body avoids a body-less POST (curl would treat it as a
-    // streamed upload and fail).
-    const std::string full_url = join_url(connection.base_url, "/printer/print/" + action);
-    bool              success  = false;
-    std::string       http_error;
-
-    auto http = Http::post(full_url);
-    configure_http(http, connection);
-    if (!connection.api_key.empty()) {
-        http.header("X-Api-Key", connection.api_key);
-    }
-    http.header("Content-Type", "application/json")
-        .set_post_body(std::string("{}"))
-        .timeout_connect(5)
-        .timeout_max(10)
-        .on_complete([&](std::string body, unsigned status_code) {
-            (void) body;
-            if (status_code == 200) {
-                success = true;
-            } else {
-                http_error = "HTTP error: " + std::to_string(status_code);
-            }
-        })
-        .on_error([&](std::string body, std::string err, unsigned status_code) {
-            (void) body;
-            http_error = err;
-            if (status_code > 0) {
-                http_error += " (HTTP " + std::to_string(status_code) + ")";
-            }
-        })
+    Outcome result;
+    command_request(connection, command_timings, "/printer/print/" + action, nlohmann::json::object(),
+                    [&result](const Outcome& outcome) { result = outcome; })
         .perform_sync();
-
-    if (!success) {
-        BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: print/" << action << " failed: " << http_error;
-        return false;
-    }
-
-    return true;
+    return result;
 }
 
-void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const std::string& gcode,
-                                             std::function<void(bool)> on_result) const
+void MoonrakerPrinterAgent::send_gcode_async(const std::string& dev_id, const std::string& gcode, OnOutcomeFn on_outcome) const
 {
     (void) dev_id;
-    const ConnectionSettings connection = get_connection_settings();
-
-    auto http = Http::post(join_url(connection.base_url, "/printer/gcode/script"));
-    configure_http(http, connection);
-    if (!connection.api_key.empty()) {
-        http.header("X-Api-Key", connection.api_key);
-    }
-    http.header("Content-Type", "application/json")
-        .set_post_body(nlohmann::json{{"script", gcode}}.dump())
-        .timeout_connect(5)
-        .timeout_max(10)
-        .on_complete([on_result](std::string body, unsigned status_code) {
-            (void) body;
-            const bool success = status_code == 200;
-            if (!success) {
-                BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: send_gcode failed: HTTP error " << status_code;
-            }
-            if (on_result) {
-                on_result(success);
-            }
-        })
-        .on_error([on_result](std::string body, std::string err, unsigned status_code) {
-            (void) body;
-            std::string error = err;
-            if (status_code > 0) {
-                error += " (HTTP " + std::to_string(status_code) + ")";
-            }
-            BOOST_LOG_TRIVIAL(error) << "MoonrakerPrinterAgent: send_gcode failed: " << error;
-            if (on_result) {
-                on_result(false);
-            }
-        })
-        .perform();
+    command_request(get_connection_settings(), command_timings, GCODE_SCRIPT_PATH, {{"script", gcode}}, std::move(on_outcome)).perform();
 }
 
 bool MoonrakerPrinterAgent::send_gcode(const std::string& dev_id, const std::string& gcode) const
@@ -3020,7 +2889,8 @@ bool MoonrakerPrinterAgent::send_gcode(const std::string& dev_id, const std::str
 
 bool MoonrakerPrinterAgent::send_gcode_sync(const std::string& dev_id, const std::string& gcode) const
 {
-    // why: snapshot then release - see post_print_action.
+    // why: snapshot then release - holding connect_mutex across the blocking HTTP call
+    // would stall any UI-thread handle_request waiting to take its own snapshot.
     return send_gcode(dev_id, gcode, get_connection_settings());
 }
 
@@ -3035,7 +2905,7 @@ bool MoonrakerPrinterAgent::send_gcode(const std::string& dev_id, const std::str
     bool        success = false;
     std::string http_error;
 
-    auto full_url = join_url(connection.base_url, "/printer/gcode/script");
+    auto full_url = join_url(connection.base_url, GCODE_SCRIPT_PATH);
     auto http = Http::post(full_url);
     configure_http(http, connection);
     if (!connection.api_key.empty()) {
@@ -3210,34 +3080,6 @@ bool MoonrakerPrinterAgent::fetch_has_free_storage(const ConnectionSettings& con
 
     has_free = result["disk_usage"]["free"].get<double>() > 0;
     return true;
-}
-
-int MoonrakerPrinterAgent::send_version_info(const std::string& dev_id)
-{
-    nlohmann::json payload;
-    payload["info"]["command"] = "get_version";
-    payload["info"]["result"]  = "success";
-    payload["info"]["module"]  = nlohmann::json::array();
-
-    nlohmann::json module;
-    module["name"]         = "ota";
-    module["sw_ver"]       = snapshot_device_info().version;
-    module["product_name"] = "Moonraker";
-    payload["info"]["module"].push_back(module);
-
-    dispatch_message(dev_id, payload.dump());
-    return BAMBU_NETWORK_SUCCESS;
-}
-
-int MoonrakerPrinterAgent::send_access_code(const std::string& dev_id, const std::string& sequence_id)
-{
-    nlohmann::json payload;
-    payload["system"]["command"]     = "get_access_code";
-    payload["system"]["access_code"] = snapshot_device_info().api_key;
-    if (!sequence_id.empty())
-        payload["system"]["sequence_id"] = sequence_id;
-    dispatch_message(dev_id, payload.dump());
-    return BAMBU_NETWORK_SUCCESS;
 }
 
 void MoonrakerPrinterAgent::announce_printhost_device()
@@ -3642,6 +3484,10 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
             }
             connection_lost = true;
         }
+        {
+            std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+            m_printer_there = false; // Until it answers the next one
+        }
 
         close_politely(ws_stop.load() ? websocket::close_code::going_away : websocket::close_code::normal);
         if (ws && !closing) {
@@ -3800,31 +3646,36 @@ void MoonrakerPrinterAgent::dispatch_status(const std::string& dev_id, uint64_t 
     // Before the report, which may be delivered right here and then connect to another printer
     ws_last_emit_ms.store(steady_now_ms());
 
-    MessageRouter       router   = make_message_router(dev_id);
+    queue_messages(make_message_router(dev_id), m_report_gate, generation, &MoonrakerPrinterAgent::build_report);
+}
+
+void MoonrakerPrinterAgent::queue_messages(MessageRouter router, std::shared_ptr<ReportGate> gate, uint64_t generation,
+                                           BuildMessagesFn build)
+{
     const QueueOnMainFn queue_fn = std::exchange(router.queue_fn, nullptr);
     // A manifest counts as sent once it is built, so none is built for nobody
     if (!router.local_fn && !router.cloud_fn) {
-        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: dispatch_status - no message callback registered!";
+        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: queue_messages - no message callback registered!";
         return;
     }
 
-    auto report = [router = std::move(router), gate = m_report_gate, generation]() {
+    auto send = [router = std::move(router), gate = std::move(gate), generation, build = std::move(build)]() {
         std::vector<std::string> messages;
         {
             std::lock_guard<std::mutex> lock(gate->mutex);
             if (!gate->lets_in(generation)) {
                 return;
             }
-            messages = gate->agent->build_report();
+            messages = build(*gate->agent);
         }
         for (std::string& message : messages) {
             router.deliver(std::move(message));
         }
     };
     if (queue_fn) {
-        queue_fn(std::move(report));
+        queue_fn(std::move(send));
     } else {
-        report();
+        send();
     }
 }
 
@@ -3851,6 +3702,7 @@ void MoonrakerPrinterAgent::update_status_cache(const nlohmann::json& updates)
     }
 
     std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    m_printer_there = true;
 
     // Klipper's state first, because it decides which of the readings beside it count
     if (const auto webhooks = updates.find("webhooks"); webhooks != updates.end() && webhooks->is_object()) {
@@ -4038,40 +3890,6 @@ MoonrakerPrinterAgent::MessageRouter MoonrakerPrinterAgent::make_message_router(
     router.cloud_fn = on_message_fn;
     router.queue_fn = queue_on_main_fn;
     return router;
-}
-
-void MoonrakerPrinterAgent::dispatch_message(const std::string& dev_id, const std::string& payload)
-{
-    OnMessageFn   local_fn;
-    OnMessageFn   cloud_fn;
-    QueueOnMainFn queue_fn;
-    {
-        std::lock_guard<std::recursive_mutex> lock(state_mutex);
-        local_fn = on_local_message_fn;
-        cloud_fn = on_message_fn;
-        queue_fn = queue_on_main_fn;
-    }
-
-    if (!local_fn && !cloud_fn) {
-        BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: dispatch_message - no message callback registered!";
-        return;
-    }
-
-    auto dispatch = [dev_id, payload, local_fn, cloud_fn]() {
-        if (local_fn) {
-            local_fn(dev_id, payload);
-            return;
-        }
-        if (cloud_fn) {
-            cloud_fn(dev_id, payload);
-        }
-    };
-
-    if (queue_fn) {
-        queue_fn(dispatch);
-    } else {
-        dispatch();
-    }
 }
 
 bool MoonrakerPrinterAgent::upload_gcode(const std::string& local_path,
@@ -4367,7 +4185,7 @@ std::string MoonrakerPrinterAgent::normalize_base_url(bool use_ssl, const std::s
     return value;
 }
 
-std::string MoonrakerPrinterAgent::join_url(const std::string& base_url, const std::string& path) const
+std::string MoonrakerPrinterAgent::join_url(const std::string& base_url, const std::string& path)
 {
     if (base_url.empty()) {
         return "";
