@@ -11,6 +11,7 @@
 #include "slic3r/GUI/DeviceCore/DevFilaSystem.h"
 #include "slic3r/GUI/DeviceCore/DevConfig.h"
 #include "slic3r/GUI/DeviceCore/DevManager.h"
+#include "slic3r/Utils/NetworkAgent.hpp"
 
 #include <wx/anybutton.h>
 #include <wx/colour.h>
@@ -136,15 +137,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
                     info.material_state = AMSCanType::AMS_CAN_TYPE_THIRDBRAND;
                 }
 
-                if (!DevFilaSystem::IsBBL_Filament(it->second->tag_uid) || !remain_flag) {
-                    info.material_remain = 100;
-                } else {
-                    if(it->second->remain < 0 || it->second->remain > 100) {
-                        info.material_remain = 100;/*ignore the invalid data*/
-                    } else {
-                        info.material_remain = it->second->remain;
-                    }
-                }
+                info.material_remain = remain_flag && it->second->is_remain_known() ? it->second->remain : 100;
 
 
             } else {
@@ -169,6 +162,7 @@ bool AMSinfo::parse_ams_info(MachineObject *obj, DevAms *ams, bool remain_flag, 
             info.can_id         = std::to_string(i);
             info.material_state = AMSCanType::AMS_CAN_TYPE_EMPTY;
         }
+        info.can_refresh = !obj->get_agent() || obj->get_agent()->supports_ams_slot_refresh();
         cans.push_back(info);
     }
     return true;
@@ -245,6 +239,12 @@ int AMSinfo::get_humidity_display_idx() const
         if (ams_humidity > 0 && ams_humidity < 6)
         {
             return ams_humidity;
+        }
+
+        // A printer with no humidity reading sends -1, which draws no badge
+        if (ams_humidity < 0)
+        {
+            return -1;
         }
     }
     else if (ams_type == AMSModel::N3F_AMS || ams_type == AMSModel::N3S_AMS)
@@ -437,7 +437,7 @@ void AMSrefresh::on_timer(wxTimerEvent &event)
 
 void AMSrefresh::PlayLoading()
 {
-    if (m_play_loading || m_disable_mode)  return;
+    if (m_play_loading || !m_info.can_refresh)  return;
 
     m_play_loading = true;
     m_playing_timer->Start(AMS_REFRESH_PLAY_LOADING_TIMER);
@@ -446,7 +446,7 @@ void AMSrefresh::PlayLoading()
 
 void AMSrefresh::StopLoading()
 {
-    if (!m_play_loading || m_disable_mode) return;
+    if (!m_play_loading) return;
 
     m_playing_timer->Stop();
     m_play_loading = false;
@@ -473,7 +473,7 @@ void AMSrefresh::post_event(wxCommandEvent &&event)
 {
     if (m_play_loading) { return;}
 
-    if (m_disable_mode)
+    if (!m_info.can_refresh)
         return;
     event.SetString(m_info.can_id);
     event.SetInt(atoi(m_ams_id.c_str()));
@@ -492,7 +492,7 @@ void AMSrefresh::paintEvent(wxPaintEvent &evt)
 
     auto pot = wxPoint((size.x - m_bitmap_selected.GetBmpSize().x) / 2, (size.y - m_bitmap_selected.GetBmpSize().y) / 2);
 
-    if (!m_disable_mode) {
+    if (m_info.can_refresh) {
         if (!m_play_loading) {
             dc.DrawBitmap(m_selected ? m_bitmap_selected.bmp() : m_bitmap_normal.bmp(), pot);
         }

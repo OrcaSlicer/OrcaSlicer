@@ -32,6 +32,7 @@
 #include "libslic3r/ParameterUtils.hpp"
 #include <imgui.h>
 #include "libslic3r/Format/bbs_3mf.hpp"
+#include "libslic3r/Machine.hpp"
 #include "libslic3r/MachineTopology.hpp"
 #include "libslic3r/Print.hpp"
 #include "libslic3r/LocalesUtils.hpp"
@@ -3548,7 +3549,8 @@ std::vector<int> PartPlate::get_effective_exclusion_filament_maps(
     // Reads the selected printer, since a print has the previous printer's settings until its next apply().
     PresetBundle *preset_bundle = wxGetApp().preset_bundle;
     const bool assigns_tools = preset_bundle != nullptr &&
-        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config, preset_bundle->is_bbl_vendor(),
+        filament_map_assigns_tools(preset_bundle->printers.get_edited_preset().config,
+                                   Machine::from_bambu_flag(preset_bundle->is_bbl_vendor()).groups_filaments_onto_nozzles(),
                                    m_plater != nullptr && m_plater->get_partplate_list().get_current_fff_print().takes_filament_mapping());
     const bool automatic = is_auto_filament_map_mode(map_mode);
     const bool automatic_map_resolved = !automatic || !get_filament_maps().empty();
