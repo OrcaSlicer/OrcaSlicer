@@ -4151,22 +4151,6 @@ json build_manifest_info(const json& raw, const json& profile_print, const json&
         capabilities["calibration"] = json{{"pa_auto_method", *profile_method}};
 
     {
-        json limits = json::object();
-        for (const json* source : {&raw, &profile_print}) {
-            if (!source->is_object())
-                continue;
-            for (const char* key : {"max_job_filaments", "max_slot_colors"}) {
-                if (limits.contains(key))
-                    continue;
-                if (const auto value = read_int_field(*source, key, 1, std::numeric_limits<int>::max()))
-                    limits[key] = static_cast<int>(*value);
-            }
-        }
-        if (!limits.empty())
-            capabilities["limits"] = std::move(limits);
-    }
-
-    {
         json modes = json::array();
         const auto raw_device_it = raw.find("device");
         if (raw_device_it != raw.end() && raw_device_it->is_object()) {
@@ -5177,14 +5161,6 @@ void sanitize_capability_reply(json& doc)
     json        caps     = json::object();
     if (const auto source = raw_string_field(raw_caps, "source"); source)
         caps["source"] = *source;
-    if (const auto limits_it = raw_caps.find("limits"); limits_it != raw_caps.end() && limits_it->is_object()) {
-        json limits = json::object();
-        for (const char* key : {"max_job_filaments", "max_slot_colors"})
-            if (const auto value = read_int_field(*limits_it, key, 1, std::numeric_limits<int>::max()))
-                limits[key] = static_cast<int>(*value);
-        if (!limits.empty())
-            caps["limits"] = std::move(limits);
-    }
     if (const auto cal_it = raw_caps.find("calibration");
         cal_it != raw_caps.end() && cal_it->is_object()) {
         if (const auto method_it = cal_it->find("pa_auto_method"); method_it != cal_it->end()) {

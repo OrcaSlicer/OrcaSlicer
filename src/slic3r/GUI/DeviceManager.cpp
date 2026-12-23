@@ -2424,13 +2424,6 @@ int MachineObject::command_ams_filament_settings(int ams_id, int slot_id, std::s
         tag_tray_id = tag_slot_id;
     }
 
-
-    if (!tray_colors.empty() && m_max_slot_colors > 0 &&
-        static_cast<int>(tray_colors.size()) > m_max_slot_colors) {
-        BOOST_LOG_TRIVIAL(warning) << "command_ams_filament_settings: colour count " << tray_colors.size()
-                                   << " exceeds capabilities.limits.max_slot_colors " << m_max_slot_colors;
-        return -1;
-    }
     BOOST_LOG_TRIVIAL(info) << "command_ams_filament_settings, ams_id = " << tag_ams_id << ", slot_id = " << tag_slot_id << ", tray_id = " << tag_tray_id << ", tray_color = " << tray_color
                             << ", tray_type = " << tray_type << ", filament_id = " << filament_id
                             << ", setting_id = " << setting_id << ", temp_min: = " << nozzle_temp_min << ", temp_max: = " << nozzle_temp_max;
@@ -3362,9 +3355,6 @@ void MachineObject::reset()
     m_full_msg_count = 0;
     is_220V_voltage = false;
     is_220V_voltage_measured = false;
-    m_max_job_filaments = -1;
-    m_max_slot_colors   = -1;
-    is_support_filament_32_colors = false;
     m_opcp_manifest_received = false;
     m_firmware_support_print_tpu_left.reset();
     get_version_retry = 0;
@@ -6852,13 +6842,6 @@ bool MachineObject::is_vt_slot_id(const std::string& id) const
     return !id.empty() && get_vt_slot(id) != nullptr;
 }
 
-// Canonical job-material capacity from capabilities.limits.max_job_filaments; 0 when the
-// manifest reports none (no legacy heuristic capacity inference).
-int MachineObject::get_max_filament_color_count() const
-{
-    return m_max_job_filaments > 0 ? m_max_job_filaments : 0;
-}
-
 // Manifest acceptance: a successful info.get_capabilities reply replaces the whole manifest.
 void MachineObject::apply_manifest_info(const json& info)
 {
@@ -6887,7 +6870,7 @@ void MachineObject::apply_capability_manifest(const json& info)
     m_opcp_manifest_received = true;
     // A canonical manifest (including the translated BBL one) means the printer reports the
     // modern tool/unit grammar and per-unit slot records; the old packed report markers are gone.
-    // Capacity/command support comes from capabilities.limits and flags, not this grammar marker.
+    // Command support comes from the manifest's capability flags, not this grammar marker.
     is_enable_np = true;
     static const json none    = json::object();
     const auto        capabilities_it  = info.find("capabilities");
@@ -6980,20 +6963,6 @@ void MachineObject::apply_capability_manifest(const json& info)
         filters->SetSupportCoolingFilter(read_flag_bool("support_cooling_filter"));
     m_fan->SetSupportAirflow(read_flag_bool("support_airflow_control"));
 
-    is_support_filament_32_colors = false;
-    m_max_job_filaments = -1;
-    m_max_slot_colors   = -1;
-    if (const auto limits_it = capabilities.find("limits");
-        limits_it != capabilities.end() && limits_it->is_object()) {
-        if (const auto it = limits_it->find("max_job_filaments");
-            it != limits_it->end() && it->is_number_integer() && it->get<int>() >= 1) {
-            m_max_job_filaments           = it->get<int>();
-            is_support_filament_32_colors = m_max_job_filaments == 32;
-        }
-        if (const auto it = limits_it->find("max_slot_colors");
-            it != limits_it->end() && it->is_number_integer() && it->get<int>() >= 1)
-            m_max_slot_colors = it->get<int>();
-    }
     is_support_new_auto_cali_method = false;
     if (const auto calibration_it = capabilities.find("calibration");
         calibration_it != capabilities.end() && calibration_it->is_object()) {

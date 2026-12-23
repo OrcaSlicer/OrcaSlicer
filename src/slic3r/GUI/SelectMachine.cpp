@@ -2594,12 +2594,6 @@ void SelectMachineDialog::show_status(PrintDialogStatus status, std::vector<wxSt
     } else if (status == PrintStatusNozzleTypeMismatch) {
         Enable_Refresh_Button(true);
         Enable_Send_Button(false);
-    } else if (status == PrintStatusColorQuantityExceed) {
-        Enable_Refresh_Button(true);
-        Enable_Send_Button(false);
-        // Fill the real per-printer max color count into the %s template.
-        if (!params.empty())
-            msg = wxString::Format(m_pre_print_checker.get_pre_state_msg(status), params[0], params[0]);
     } else if (status == PrintDialogStatus::PrintStatusAmsMappingU0Invalid) {
         wxString msg_text;
         if (params.size() > 1)
@@ -5420,31 +5414,6 @@ void SelectMachineDialog::update_show_status(MachineObject* obj_)
         show_status(PrintDialogStatus::PrintStatusNoSdcard);
         return;
     }
-    // Enforce only an explicitly reported canonical material capacity, counting the filaments
-    // this plate/job actually uses rather than every configured preset slot.
-    if (obj_->has_reported_max_job_filaments() && m_print_type != PrintFromType::FROM_SDCARD_VIEW) {
-        const int max_job_filaments = obj_->get_max_filament_color_count();
-        std::set<int> used_filament_ids;
-        if (PartPlate* plate = m_plater ? m_plater->get_partplate_list().get_curr_plate() : nullptr) {
-            for (int filament_id : plate->get_used_filaments())
-                used_filament_ids.insert(filament_id);
-            if (used_filament_ids.empty())
-                for (int filament_id : plate->get_extruders(true))
-                    used_filament_ids.insert(filament_id);
-        }
-        if (used_filament_ids.empty())
-            for (const auto& filament : m_filaments)
-                used_filament_ids.insert(filament.id);
-        if (used_filament_ids.empty())
-            for (const auto& filament : m_ams_mapping_result)
-                if (filament.id >= 0)
-                    used_filament_ids.insert(filament.id);
-        if (used_filament_ids.size() > static_cast<size_t>(max_job_filaments)) {
-            show_status(PrintDialogStatus::PrintStatusColorQuantityExceed, {wxString::Format("%d", max_job_filaments)});
-            return;
-        }
-    }
-
     /*check sdcard when if lan mode printer*/
     if (obj_->is_lan_mode_printer()) {
         if (obj_->GetStorage()->get_sdcard_state() == DevStorage::SdcardState::NO_SDCARD

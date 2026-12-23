@@ -1313,17 +1313,8 @@ public:
     /*for more extruder*/
     bool                        is_enable_np{ false };
     bool                        is_enable_ams_np{ false };
-    bool                        is_support_filament_32_colors{ false };
-    // Canonical capabilities.limits values; -1 when the manifest does not report them.
-    int                         m_max_job_filaments = -1;
-    int                         m_max_slot_colors = -1;
-    bool                        has_reported_max_job_filaments() const { return m_max_job_filaments > 0; }
-    int                         get_reported_max_slot_colors() const { return m_max_slot_colors; }
     bool                        is_support_fila_change_abort{ false }; // filament-change Stop button
     bool                        is_support_ext_change_assist_old{ false }; // A/P-series multi-color external change assist
-
-    // Max filament color count for the send gate; returns 0 when there is no explicit upper bound.
-    int get_max_filament_color_count() const;
 
     /**
      * Virtual Tray (vt_slot) - External/manual filament loading slots.
