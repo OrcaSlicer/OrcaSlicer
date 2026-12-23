@@ -6138,8 +6138,8 @@ void PrintConfigDef::init_fff_params()
     def->label    = L("Paint depth");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("How deep side-surface color painting reaches into each island, measured as a percentage of the island's maximum inscribed radius. "
-                      "Set to 100% to let color reach the center (default behavior). Lower values keep more of the interior in the base filament, "
-                      "which greatly improves transparent and translucent prints. Set to 0% to keep only the minimum paint wall lines.");
+                      "Set to 100% to let color reach the center (default behavior). Values below 15% are recommended to save colored filament and keep more of the interior in the base filament; "
+                      "for transparent or translucent prints, set directly to 0% to keep only the minimum paint wall lines.");
     def->sidetext = "%";
     def->min      = 0;
     def->max      = 100;
