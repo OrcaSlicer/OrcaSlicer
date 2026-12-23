@@ -132,9 +132,15 @@ enum InfillPattern : int {
     ipHoneycomb, ip3DHoneycomb, ipLateralHoneycomb, ipLateralLattice,
     ipCrossHatch, ipTpmsD, ipTpmsFK, ipGyroid,
     ipConcentric, ipContourConcentric, ipSpiralInset, ipHilbertCurve, ipArchimedeanChords, ipOctagramSpiral,
+    ipWave, ipWaveZigZag, ipOneWayRectilinear,
     ipSupportBase, ipConcentricInternal,
     ipCount,
+    // Orca: no patterns of their own, but the one that suits each bridge, and that of the other external bridges.
+    ipAuto, ipSame,
 };
+
+// Orca: Bridge patterns that spread from the supported edges, printed before the walls they hold.
+inline bool is_wave_pattern(InfillPattern pattern) { return pattern == ipWave || pattern == ipWaveZigZag; }
 
 // Orca: Surface patterns that the "global fill" options can fill in a single sweep across the holes.
 inline bool is_global_fill_pattern(InfillPattern pattern)
@@ -1606,6 +1612,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionFloat,                internal_bridge_flow))
     ((ConfigOptionFloatsNullable,       bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_speed))
+    ((ConfigOptionFloatsOrPercentsNullable, wave_bridge_speed))
     ((ConfigOptionFloatsOrPercentsNullable, bridge_volumetric_flow))
     ((ConfigOptionFloatsOrPercentsNullable, internal_bridge_volumetric_flow))
     ((ConfigOptionEnum<EnsureVerticalShellThickness>,   ensure_vertical_shell_thickness))
@@ -1618,8 +1625,10 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionBool,                 top_surface_global_fill))
     ((ConfigOptionBool,                 bottom_surface_global_fill))
     ((ConfigOptionEnum<InfillPattern>,  bridge_pattern))
+    ((ConfigOptionEnum<InfillPattern>,  cantilever_bridge_pattern))
     ((ConfigOptionEnum<SurfaceFillOrder>, bridge_fill_order))
     ((ConfigOptionBool,                 bridge_global_fill))
+    ((ConfigOptionBool,                 thick_wave_bridges))
     ((ConfigOptionEnum<InfillPattern>, internal_solid_infill_pattern))
     ((ConfigOptionFloatOrPercent,       outer_wall_line_width))
     ((ConfigOptionFloatsNullable,       outer_wall_speed))
@@ -1777,6 +1786,7 @@ PRINT_CONFIG_CLASS_DEFINE(
     ((ConfigOptionEnum<CounterboreHoleBridgingOption>, counterbore_hole_bridging))
     ((ConfigOptionEnum<WallSequence>,  wall_sequence))
     ((ConfigOptionBool,                is_infill_first))
+    ((ConfigOptionBool,                first_layer_infill_first))
     ((ConfigOptionBool,                small_area_infill_flow_compensation))
     ((ConfigOptionEnum<WallDirection>,  wall_direction))
 
@@ -2357,6 +2367,7 @@ PRINT_CONFIG_CLASS_DERIVED_DEFINE(
     ((ConfigOptionBool,                gcode_label_objects))
     ((ConfigOptionBool,                exclude_object))
     ((ConfigOptionFloat,               exclude_object_tolerance))
+    ((ConfigOptionBool,                gcode_overhangs))
     ((ConfigOptionFloats,             grab_length))
     ((ConfigOptionBool,                gcode_comments))
     ((ConfigOptionInt,                 slow_down_layers))

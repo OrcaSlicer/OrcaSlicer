@@ -178,6 +178,35 @@ bool AdaptiveLayerHeightRange::contains(double height) const
     return height >= min_height - EPSILON && height <= max_height + EPSILON;
 }
 
+// The printable layer height window of a single nozzle diameter, derived from the diameter itself:
+// 0.2 -> 0.04..0.14, 0.4 -> 0.08..0.28, 0.6 -> 0.12..0.42, 0.8 -> 0.16..0.56.
+// min_layer_height / max_layer_height cannot be used here: those options are indexed by extruder, so on a
+// machine carrying more nozzle diameters than extruders ConfigOptionFloats::get_at() falls back to the
+// first slot (values.front(), see Config.hpp) and silently returns the window of a different nozzle.
+AdaptiveLayerHeightRange adaptive_layer_height_range(double nozzle_diameter)
+{
+    return { 0.2 * nozzle_diameter, 0.7 * nozzle_diameter };
+}
+
+size_t adaptive_layer_band_size(double nozzle_diameter, double min_nozzle_diameter, double base_layer_height)
+{
+    if (nozzle_diameter <= EPSILON || min_nozzle_diameter <= EPSILON || base_layer_height <= EPSILON)
+        return 1;
+
+    const AdaptiveLayerHeightRange range = adaptive_layer_height_range(nozzle_diameter);
+    // The layer stack is sliced for the smallest nozzle, so the diameter ratio is the number of layers a
+    // larger nozzle covers with one extrusion.
+    size_t size = size_t(std::max(1., std::floor(nozzle_diameter / min_nozzle_diameter + 0.5)));
+    // A base layer height chosen well below what the smallest nozzle needs leaves the ratio too thin to
+    // extrude, so the band grows until the nozzle can lay it down in one go.
+    while (double(size) * base_layer_height + EPSILON < range.min_height)
+        ++size;
+    // The window wins over the ratio: a band the nozzle cannot extrude is worse than a thinner one.
+    while (size > 1 && double(size) * base_layer_height > range.max_height + EPSILON)
+        -- size;
+    return double(size) * base_layer_height + EPSILON < range.min_height ? 1 : size;
+}
+
 AdaptiveLayerHeightRange extruder_layer_height_range(const PrintConfig &config, unsigned int filament)
 {
     const size_t extruder = layer_height_extruder(config, filament);

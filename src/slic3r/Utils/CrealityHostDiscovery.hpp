@@ -38,6 +38,8 @@ class CrealityHostDiscovery
 {
 public:
     static std::vector<CrealityHost> scan(bool probe_info = true);
+    // Firmware model code reported by /info ("F012") for a host found by scan(), or empty.
+    static std::string model_code_for_ip(const std::string& ip);
 };
 
 } // namespace Slic3r
