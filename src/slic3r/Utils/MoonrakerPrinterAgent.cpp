@@ -117,6 +117,10 @@ constexpr const char* GCODE_SCRIPT_PATH = "/printer/gcode/script";
 // How often the stream doubles reconnect_delay between its tries.
 constexpr int MAX_DELAY_DOUBLINGS = 5;
 
+// The refused subscription of a connection at which Klipper is no longer taken to be restarting: after about 8 s, with
+// the delays of retry_subscription().
+constexpr int REFUSALS_UNTIL_UNREACHABLE = 4;
+
 // Decimal value of a string that is nothing but digits, or -1 when it is empty or not a number.
 int decimal_number(const std::string& digits)
 {
@@ -3409,8 +3413,8 @@ void MoonrakerPrinterAgent::run_status_stream(std::string dev_id, ConnectionSett
                 throw beast::system_error{ec};
             }
 
-            m_subscription_refused = false;
-            m_subscribe_retries    = 0;
+            m_refused_subscriptions = 0;
+            m_subscribe_retries     = 0;
             m_subscribe_in.reset();
             prepare_subscription();
 
@@ -3537,7 +3541,7 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         update_status_cache(json["result"]["status"]);
         updated     = true;
         is_critical = true; // Initial subscription response - dispatch immediately
-        if (std::exchange(m_subscription_refused, false)) {
+        if (std::exchange(m_refused_subscriptions, 0) != 0) {
             m_subscribe_retries = 0;
         }
         // Once more after each delay, because some printers never tell
@@ -3548,11 +3552,9 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         // Klipper is away. Moonraker never takes the subscription up by itself, and tells only of a Klipper that comes back
         // ready, not of one with an error
         BOOST_LOG_TRIVIAL(warning) << "MoonrakerPrinterAgent: status subscription refused: " << json["error"].dump();
-        m_subscription_refused = true;
+        ++m_refused_subscriptions;
         retry_subscription();
-        nlohmann::json updates;
-        updates["webhooks"]["state"] = "disconnected";
-        update_status_cache(updates);
+        klipper_is_away(m_refused_subscriptions >= REFUSALS_UNTIL_UNREACHABLE);
         updated     = true;
         is_critical = true;
     }
@@ -3571,7 +3573,7 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
             nlohmann::json updates;
             updates["webhooks"]["state"] = "ready";
             // Klipper answers now what it did not before. Until it has, what is known of the job is from before its restart
-            if (m_config_unread || m_subscription_refused) {
+            if (m_config_unread || m_refused_subscriptions != 0) {
                 updates["print_stats"]["state"] = "standby";
                 m_subscribe_retries             = 0;
                 m_subscribe_in                  = 0;
@@ -3588,10 +3590,7 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         }
         // Handle Klippy disconnect - update status and trigger reconnection
         else if (method == "notify_klippy_disconnected") {
-            // Klippy disconnected - update status to reflect disconnect state
-            nlohmann::json updates;
-            updates["webhooks"]["state"] = "disconnected"; // Moonraker's word for it, not Klipper's
-            update_status_cache(updates);
+            klipper_is_away(false);
             updated     = true;
             is_critical = true; // Klippy events are critical
             // Set flag to trigger reconnection after dispatching the status update
@@ -3630,6 +3629,18 @@ void MoonrakerPrinterAgent::handle_ws_message(std::string dev_id, std::string pa
         }
         // else: skip dispatch, cache is updated for next dispatch cycle
     }
+}
+
+void MoonrakerPrinterAgent::klipper_is_away(bool stays_away)
+{
+    using MoonrakerOpcp::Klippy;
+    std::lock_guard<std::recursive_mutex> lock(payload_mutex);
+    // Ready is also what a printer counts as that has told nothing yet
+    const bool known = m_printer.klippy == Klippy::ready ? m_printer.objects.contains("print_stats") :
+                                                           m_printer.klippy != Klippy::disconnected;
+    nlohmann::json updates;
+    updates["webhooks"]["state"] = known && !stays_away ? "startup" : "disconnected";
+    update_status_cache(updates);
 }
 
 void MoonrakerPrinterAgent::retry_subscription() { m_subscribe_in = 1 << std::min(m_subscribe_retries++, MAX_DELAY_DOUBLINGS); }

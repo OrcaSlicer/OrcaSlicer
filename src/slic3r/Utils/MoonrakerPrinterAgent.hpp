@@ -436,6 +436,9 @@ private:
     void refresh_thumbnail_url(const ConnectionSettings& connection);
     // Re-reads whether the gcodes root has free space, and returns whether the answer changed
     bool refresh_storage(const ConnectionSettings& connection);
+    // Klipper went away, most often to restart. So a printer whose state is known is reported as while Klipper starts, and
+    // as unreachable only when Klipper `stays_away`. Reported once, that stays until Klipper answers.
+    void klipper_is_away(bool stays_away);
     // Has the stream ask for the config and the subscription again, later each time.
     void retry_subscription();
     // Stores what a filament read found, as `arrange` orders it, once its preset ids are resolved on the main thread
@@ -551,9 +554,9 @@ private:
 
     // What the stream's connection missed because Klipper was away or still starting, and has to ask for again.
     // Only the stream thread uses these.
-    bool               m_config_unread        = false; // Or the object list
-    bool               m_subscription_refused = false;
-    int                m_subscribe_retries    = 0;
+    bool               m_config_unread         = false; // Or the object list
+    int                m_refused_subscriptions = 0;     // Of this connection, since the last one accepted
+    int                m_subscribe_retries     = 0;
     std::optional<int> m_subscribe_in; // The wait before the next try, as a multiple of reconnect_delay. For the stream loop
 
     // Connection thread management

@@ -467,6 +467,13 @@ public:
         m_subscription_reply = std::move(reply);
     }
 
+    // Refuses the next `count` subscriptions, as while Klipper is away.
+    void refuse_subscriptions(int count)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_refusals = count;
+    }
+
     // Sends a message to the open websocket, or to the next one when none is open.
     void notify(const nlohmann::json& message)
     {
@@ -742,7 +749,9 @@ private:
             return std::nullopt;
         nlohmann::json reply = {{"jsonrpc", "2.0"}, {"id", request.at("id")}};
         std::lock_guard<std::mutex> lock(m_mutex);
-        reply.update(m_klipper_refusal != 0 ? nlohmann::json{{"error", KLIPPER_AWAY}} : m_subscription_reply);
+        const bool refused = m_klipper_refusal != 0 || m_refusals > 0;
+        m_refusals         = std::max(m_refusals - 1, 0);
+        reply.update(refused ? nlohmann::json{{"error", KLIPPER_AWAY}} : m_subscription_reply);
         return reply.dump();
     }
 
@@ -893,6 +902,7 @@ private:
     std::map<std::string, std::deque<Answer>> m_next_answers;      // By target, for one request each
     bool m_stalled             = false;
     unsigned m_klipper_refusal = 0;
+    int m_refusals             = 0; // Of subscriptions, still to come
     std::optional<std::string> m_only_target;
     nlohmann::json m_subscription_reply = {{"result", {{"status", {{"print_stats", {{"state", "standby"}}}}}}}};
     std::deque<std::string> m_notices;
@@ -1623,6 +1633,19 @@ std::ptrdiff_t count_of(const std::vector<std::string>& requests, const std::str
     return std::count(requests.begin(), requests.end(), name);
 }
 
+constexpr int KLIPPER_UNREACHABLE = 0x03004801;
+
+// The status reports after message `after`.
+std::vector<nlohmann::json> reports_after(Messages& messages, int after)
+{
+    std::vector<nlohmann::json> prints;
+    const std::vector<nlohmann::json> all = messages.all();
+    for (std::size_t i = static_cast<std::size_t>(after + 1); i < all.size(); ++i)
+        if (is_status(all[i]))
+            prints.push_back(all[i].at("print"));
+    return prints;
+}
+
 } // namespace
 
 TEST_CASE("The manifest comes before the first status, and again only when it changes", "[MoonrakerPrinterAgent][Report]")
@@ -1791,7 +1814,7 @@ TEST_CASE("A stream asks again until Klipper is back, less and less often", "[Mo
     CHECK(f.stops_within(3s));
 }
 
-TEST_CASE("Klipper is away when Moonraker comes back without it", "[MoonrakerPrinterAgent][Report]")
+TEST_CASE("A restart of Moonraker alone is no failure", "[MoonrakerPrinterAgent][Report]")
 {
     Messages messages;
     StreamFixture f(Behavior::HangsUp);
@@ -1802,9 +1825,93 @@ TEST_CASE("Klipper is away when Moonraker comes back without it", "[MoonrakerPri
     f.start();
     const int printing = messages.wait_for(status_with("/gcode_state", "RUNNING"));
     REQUIRE(printing > 0);
+    // It refuses the first subscription, until it has found Klipper again.
     f.printer.set_klipper_away(true);
-    CHECK(messages.wait_for(status_with("/print_error", 50350081), printing) > printing);
+    const int away = messages.wait_for(status_with("/homed_axes", ""), printing);
+    REQUIRE(away > printing);
+    CHECK(messages.all()[away].at("print").at("print_error") == 0);
+    CHECK(messages.all()[away].at("print").at("gcode_state") == "RUNNING");
     CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("A restart of Klipper is no failure unless it stays away", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    StreamFixture f(Behavior::AnswersPings);
+    f.agent.ws_timings.reconnect_delay = 1ms;
+    f.agent.ws_timings.heartbeat       = 1min; // So that only what changed is sent
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+    f.start();
+    f.printer.notify(job("printing"));
+    const int printing = messages.wait_for(status_with("/gcode_state", "RUNNING"));
+    REQUIRE(printing > 0);
+
+    SECTION("it is back before the fourth refusal")
+    {
+        f.printer.refuse_subscriptions(3);
+        f.printer.notify(notice("notify_klippy_disconnected"));
+        const int back = messages.wait_for(status_with("/gcode_state", "IDLE"), printing);
+        REQUIRE(back > printing);
+        const std::vector<nlohmann::json> reports = reports_after(messages, printing);
+        REQUIRE(reports.size() == 5); // Of the notice, the three refusals and the answer
+        for (std::size_t i = 0; i < 4; ++i) {
+            CAPTURE(i);
+            CHECK(reports[i].at("print_error") == 0);
+            CHECK(reports[i].at("gcode_state") == "RUNNING");
+            CHECK(reports[i].at("homed_axes") == "");
+            CHECK(reports[i].at("nozzle_temper") == 25.0);
+        }
+        CHECK(reports[4].at("print_error") == 0);
+    }
+    SECTION("it is still away at the fourth")
+    {
+        f.printer.set_klipper_away(true);
+        f.printer.notify(notice("notify_klippy_disconnected"));
+        const int away = messages.wait_for(status_with("/print_error", KLIPPER_UNREACHABLE), printing);
+        REQUIRE(away > printing);
+        CHECK(messages.all()[away].at("print").at("gcode_state") == "FAILED");
+        CHECK(away == printing + 5);
+        for (int i = printing + 1; i < away; ++i)
+            CHECK(status_with("/print_error", 0)(messages.all()[i]));
+
+        // Klipper answers no later connection either, whose first refusals are no news.
+        f.printer.notify(notice("notify_klippy_disconnected"));
+        REQUIRE(f.printer.wait_for_ready_connections(3));
+        REQUIRE(f.printer.wait_for_requests(SUBSCRIBE, f.printer.request_times(SUBSCRIBE).size() + 2));
+        for (const nlohmann::json& print : reports_after(messages, away))
+            CHECK(print.at("print_error") == KLIPPER_UNREACHABLE);
+
+        f.printer.set_klipper_away(false);
+        const int back = messages.wait_for(status_with("/print_error", 0), away);
+        REQUIRE(back > away);
+        CHECK(messages.all()[back].at("print").at("gcode_state") == "IDLE");
+    }
+    CHECK(f.stops_within(3s));
+}
+
+TEST_CASE("A printer without Klipper is reported so at the first refusal", "[MoonrakerPrinterAgent][Report]")
+{
+    Messages messages;
+    FakePrinter next(Behavior::AnswersPings); // Outlives the agent, which may be connected to it at the end
+    StreamFixture f(Behavior::AnswersPings);
+    const ScopeGuard release_next([&next] { next.release(); });
+    describe_printer(f.printer, 1);
+    messages.attach(f.agent);
+    f.agent.ws_timings.reconnect_delay = 1h;
+    int before = -1;
+    if (GENERATE(false, true)) { // What the agent knew of another printer says nothing of this one
+        f.agent.connect_printer(connection_to(f.printer));
+        before = messages.wait_for(is_status);
+        REQUIRE(before > 0);
+        f.printer.release();
+    }
+    next.set_klipper_away(true);
+    f.agent.connect_printer(connection_to(next));
+    const int first = messages.wait_for(is_status, before);
+    REQUIRE(first > before);
+    CHECK(messages.all()[first].at("print").at("print_error") == KLIPPER_UNREACHABLE);
+    CHECK(messages.all()[first].at("print").at("gcode_state") == "FAILED");
 }
 
 TEST_CASE("A stream asks again for an object list or a config it could not read", "[MoonrakerPrinterAgent][Report]")
@@ -1886,18 +1993,19 @@ TEST_CASE("Klipper's shutdown reaches the report with its text", "[MoonrakerPrin
     for (const nlohmann::json& message : messages.all())
         CHECK(message.value("/print/message"_json_pointer, "") != "Printer is ready");
 
-    // Both come from Moonraker, which goes on without Klipper. The report between them has no text.
+    // Both come from Moonraker, which goes on without Klipper. The error goes with the Klipper that had it.
     f.printer.set_klipper_away(true);
     f.printer.notify(notice("notify_klippy_disconnected"));
-    const int away = messages.wait_for(status_with("/print_error", 50350081));
+    const int away = messages.wait_for(status_with("/homed_axes", ""), down);
     REQUIRE(away > down);
+    CHECK(messages.all()[away].at("print").at("print_error") == 0);
     CHECK_FALSE(messages.all()[away].at("print").contains("message"));
 
     REQUIRE(f.printer.wait_for_ready_connections(2));
     f.printer.notify(notice("notify_klippy_ready"));
-    const int back = messages.wait_for(status_with("/print_error", 0), away);
+    const int back = messages.wait_for(status_with("/gcode_state", "IDLE"), away);
     REQUIRE(back > away);
-    CHECK(messages.all()[back].at("print").at("gcode_state") == "IDLE");
+    CHECK(messages.all()[back].at("print").at("print_error") == 0);
     CHECK(f.stops_within(3s));
 }
 

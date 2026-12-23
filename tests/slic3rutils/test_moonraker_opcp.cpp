@@ -294,6 +294,18 @@ TEST_CASE("A dismissed error stays away until it changes", "[MoonrakerOpcp]")
     CHECK(report(state)["message"] == "Heater not heating");
 }
 
+// The job's error is then from before Klipper went away.
+TEST_CASE("While Klipper starts there is no error", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.objects["print_stats"] = {{"state", "error"}, {"message", "Move out of range"}};
+    const Fault failure          = fault(state);
+    state.klippy                 = Klippy::startup;
+    CHECK(report(state)["print_error"] == 0);
+    CHECK_FALSE(report(state).contains("message"));
+    CHECK(fault(state) == failure); // So that a dismissal of it holds when only Moonraker had restarted
+}
+
 TEST_CASE("While Klipper is away the last readings stay", "[MoonrakerOpcp]")
 {
     PrinterState state = printer();

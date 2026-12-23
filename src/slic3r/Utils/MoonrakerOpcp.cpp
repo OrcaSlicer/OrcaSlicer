@@ -1038,7 +1038,8 @@ json status(const PrinterState& state)
     print["gcode_state"]    = klipper_down ? "FAILED" :
                                              gcode_state(text(member(&state.objects, "print_stats"), "state").value_or(""));
     Fault failure = fault(state);
-    if (failure == state.dismissed)
+    // While Klipper starts, the job's error is one from before.
+    if (state.klippy == Klippy::startup || failure == state.dismissed)
         failure = {};
     print["print_error"] = failure.code;
     if (!failure.message.empty())
