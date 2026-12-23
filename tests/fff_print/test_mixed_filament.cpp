@@ -4,6 +4,7 @@
 #include "libslic3r/PrintConfig.hpp"
 #include <string>
 #include <cstddef>
+#include <utility>
 #include "libslic3r/Model.hpp"
 #include <vector>
 #include "libslic3r/Config.hpp"
@@ -172,27 +173,18 @@ TEST_CASE("All mixed infill passes are excluded from overhang metadata", "[Mixed
     CHECK(repeated);
 }
 
-// A mixed slot prints a surface or an external bridge once per component, each pass on the one before. Here the first
-// pass hangs half its width off the only line of the layer below, and the second lies fully on the first.
-TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs the layer below",
-          "[MixedFilament][Overhang][Regression]")
+namespace {
+
+// Leaves one 2 mm line of sparse infill in the sliced 0.2 mm layer `lower_id`, and one of `role` in the fills of the
+// next one, half its width off the first. Returns the heights both layers print at.
+std::pair<double, double> print_half_supported_line(Print &print, ExtrusionRole role, int lower_id = 0)
 {
-    const ExtrusionRole role = GENERATE(erTopSolidInfill, erBottomSurface, erBridgeInfill);
-    CAPTURE(role);
     constexpr float width = 0.4f;
     constexpr float layer_height = 0.2f;
-    constexpr double second_pass_height = 0.4 * layer_height;
-    DynamicPrintConfig config = mixed_config(true, "0.6,0.4");
-    config.set_deserialize_strict({{"layer_height", layer_height}, {"initial_layer_print_height", layer_height},
-        {"gcode_overhangs", "1"}, {"enable_arc_fitting", "0"}});
-    Print print;
-    Model model;
-    init_print({make_cube(6., 6., 0.8)}, print, model, config);
-    print.process();
     PrintObject *object = print.get_object(0);
-    REQUIRE(object->layer_count() > 1);
-    Layer *lower = object->get_layer(0);
-    Layer *upper = object->get_layer(1);
+    REQUIRE(int(object->layer_count()) > lower_id + 1);
+    Layer *lower = object->get_layer(lower_id);
+    Layer *upper = object->get_layer(lower_id + 1);
     REQUIRE_FALSE(lower->regions().empty());
     REQUIRE_FALSE(upper->regions().empty());
 
@@ -213,6 +205,28 @@ TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs t
     lower->get_region(0)->fills.append(line(erInternalInfill, y - width / 2.));
     upper->get_region(0)->fills.clear();
     upper->get_region(0)->fills.append(line(role, y));
+    return {lower->print_z, upper->print_z};
+}
+
+} // namespace
+
+// A mixed slot prints a surface or an external bridge once per component, each pass on the one before. Here the first
+// pass hangs half its width off the only line of the layer below, and the second lies fully on the first.
+TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs the layer below",
+          "[MixedFilament][Overhang][Regression]")
+{
+    const ExtrusionRole role = GENERATE(erTopSolidInfill, erBottomSurface, erBridgeInfill);
+    CAPTURE(role);
+    constexpr float layer_height = 0.2f;
+    constexpr double second_pass_height = 0.4 * layer_height;
+    DynamicPrintConfig config = mixed_config(true, "0.6,0.4");
+    config.set_deserialize_strict({{"layer_height", layer_height}, {"initial_layer_print_height", layer_height},
+        {"gcode_overhangs", "1"}, {"enable_arc_fitting", "0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(6., 6., 0.8)}, print, model, config);
+    print.process();
+    const double surface_z = print_half_supported_line(print, role).second;
 
     GCodeProcessorResult result;
     gcode(print, &result);
@@ -221,7 +235,7 @@ TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs t
     for (const auto &move : result.moves) {
         if (move.type != EMoveType::Extrude || move.extrusion_role != role || move.internal_only)
             continue;
-        const double below_top = upper->print_z - move.position.z();
+        const double below_top = surface_z - move.position.z();
         CAPTURE(below_top);
         if (std::abs(below_top) < 1e-3) {
             CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(0., 1e-3));
@@ -235,6 +249,39 @@ TEST_CASE("Only the first mixed pass of a surface or external bridge overhangs t
     }
     CHECK(first_pass > 0);
     CHECK(second_pass > 0);
+}
+
+// The passes of a mixed slot are marked while they print, since the later ones rest on the pass before. The mark must
+// end with them: here ordinary filament prints a top surface over a layer whose sparse infill took two passes, and half
+// of its line hangs off the only line below.
+TEST_CASE("Ordinary filament over a layer of mixed passes overhangs that layer", "[MixedFilament][Overhang][Regression]")
+{
+    DynamicPrintConfig config = mixed_config(true, "0.6,0.4");
+    config.set_deserialize_strict({{"top_surface_filament_id", "1"}, {"layer_height", "0.2"},
+        {"initial_layer_print_height", "0.2"}, {"gcode_overhangs", "1"}, {"enable_arc_fitting", "0"}});
+    Print print;
+    Model model;
+    init_print({make_cube(6., 6., 0.8)}, print, model, config);
+    print.process();
+    // The first layer is not split into passes.
+    const auto [mixed_z, surface_z] = print_half_supported_line(print, erTopSolidInfill, 1);
+
+    GCodeProcessorResult result;
+    gcode(print, &result);
+    size_t mixed_passes = 0;
+    size_t surface_moves = 0;
+    for (const auto &move : result.moves) {
+        if (move.type != EMoveType::Extrude || move.internal_only)
+            continue;
+        if (move.extrusion_role == erInternalInfill && std::abs(move.position.z() - mixed_z) < 0.1)
+            ++mixed_passes;
+        if (move.extrusion_role != erTopSolidInfill || std::abs(move.position.z() - surface_z) > 1e-3)
+            continue;
+        ++surface_moves;
+        CHECK_THAT(move.overhang_percentage, Catch::Matchers::WithinAbs(50., 0.1));
+    }
+    CHECK(mixed_passes >= 2);
+    CHECK(surface_moves > 0);
 }
 
 TEST_CASE("Whole-layer mixing emits only the nominal layer height", "[MixedFilament]")
