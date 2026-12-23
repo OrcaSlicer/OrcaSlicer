@@ -136,8 +136,6 @@ public:
 
     // This test double represents a legacy agent, not OrcaPrinterAgent behavior.
     bool supports_command(const std::string&, const std::string&) const override { return true; }
-    bool supports_extension(const std::string&, const std::string&) const override { return extensions_supported; }
-    bool extensions_supported{ true };
 
     using OrcaPrinterAgent::deliver_to_sink;
 
@@ -5748,12 +5746,6 @@ TEST_CASE("An OPCP extension command is sent only under the manifest and its rep
     CHECK(object.opcp_extension_reply("acme")->reason == "unknown action");
     CHECK_FALSE(object.opcp_extension_state("acme"));
     CHECK_FALSE(object.last_command_refusal.empty());
-
-    // The agent's manifest gate is checked before sending, even when the device layer knows the
-    // extension from its own manifest parse.
-    rig.agent->extensions_supported = false;
-    CHECK(object.command_opcp_extension("acme", "purge_nozzle") == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    rig.agent->extensions_supported = true;
 
     // A reply that echoes garbage is still filed under the pending request's extension and action.
     CHECK(object.command_opcp_extension("acme", "purge_nozzle") == 0);

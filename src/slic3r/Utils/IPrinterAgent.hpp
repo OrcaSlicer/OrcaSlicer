@@ -340,9 +340,6 @@ public:
     // Seeds the trusted model identity from discovery/connection setup so the agent can load the
     // matching printer profile (camera/file transport, model-specific gates).
     virtual void set_device_identity(const std::string& /*dev_id*/, const std::string& /*reported_model*/) {}
-    // Whether the printer's latest capability manifest lists the named OPCP extension (OPCP 12,
-    // The extensions object).
-    virtual bool supports_extension(const std::string& /*dev_id*/, const std::string& /*name*/) const { return false; }
 
     // Load or refresh whatever this agent needs before error lookups for one device.
     // Called before lookup_error() for the device's owning agent. A caller passes

@@ -1979,16 +1979,11 @@ std::optional<MachineObject::OpcpExtensionReply> MachineObject::opcp_extension_r
     return std::optional<OpcpExtensionReply>(it->second);
 }
 
-bool MachineObject::printer_supports_extension(const std::string& name) const
-{
-    return m_agent && m_agent->supports_extension(printer_agent_id, get_dev_id(), name);
-}
-
 int MachineObject::command_opcp_extension(const std::string& name, const std::string& action, const json& params)
 {
     if (!is_opcp() || !OPCP::extension_identifier_valid(name) || !OPCP::extension_identifier_valid(action) || !params.is_object())
         return -1;
-    if (m_opcp_extension_capabilities.count(name) == 0 || !printer_supports_extension(name))
+    if (m_opcp_extension_capabilities.count(name) == 0)
         return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
 
     const int sequence_id = MachineObject::m_sequence_id++;
@@ -7138,8 +7133,7 @@ void MachineObject::parse_opcp_extensions(const json& info)
             capabilities[name] = entry;
         }
     }
-    m_opcp_extension_capabilities    = std::move(capabilities);
-    m_opcp_manifest_extensions_known = true;
+    m_opcp_extension_capabilities = std::move(capabilities);
 
     // A manifest lists every extension the printer has: drop the state, replies and pending
     // requests of any it no longer lists (OPCP 12, The extensions object).
@@ -7154,7 +7148,17 @@ void MachineObject::parse_opcp_extension_status(const json& print, bool full_sna
         return;
 
     json report = json::object();
-    report["extensions"] = has_extensions ? *extensions_it : json::object();
+    report["extensions"] = json::object();
+    if (has_extensions) {
+        for (const auto& [name, entry] : extensions_it->items()) {
+            if (!entry.is_object() || !OPCP::extension_identifier_valid(name))
+                continue;
+            // Before the manifest arrives the state is kept, so a status that came first is not lost.
+            if (m_opcp_manifest_received && m_opcp_extension_capabilities.count(name) == 0)
+                continue;
+            report["extensions"][name] = entry;
+        }
+    }
     if (full_snapshot) {
         m_opcp_extension_state.diff2all_base_reset(report);
     } else {
@@ -7162,11 +7166,6 @@ void MachineObject::parse_opcp_extension_status(const json& print, bool full_sna
         if (m_opcp_extension_state.diff2all(report, merged) != 0)
             return;
     }
-
-    // Keep only the extensions the latest manifest lists once it is known; before it arrives the
-    // state is kept so that a status that came first is not lost.
-    if (m_opcp_manifest_extensions_known)
-        prune_opcp_extensions();
 }
 
 void MachineObject::parse_opcp_extension_reply(const json& system)
@@ -7229,7 +7228,6 @@ void MachineObject::reset_opcp_extensions()
     m_opcp_extension_capabilities.clear();
     json empty = json::object();
     m_opcp_extension_state.diff2all_base_reset(empty);
-    m_opcp_manifest_extensions_known = false;
     m_opcp_extension_requests.clear();
     m_opcp_extension_replies.clear();
 }

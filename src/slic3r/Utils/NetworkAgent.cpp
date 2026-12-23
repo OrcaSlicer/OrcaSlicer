@@ -1025,14 +1025,6 @@ bool NetworkAgent::get_private_transport_state(const std::string& expected_agent
     return m_printer_agent->get_private_transport_state(dev_id, out);
 }
 
-bool NetworkAgent::supports_extension(const std::string& expected_agent_id, const std::string& dev_id,
-                                     const std::string& name) const
-{
-    if (!owns_agent(expected_agent_id))
-        return false;
-    return m_printer_agent->supports_extension(dev_id, name);
-}
-
 int NetworkAgent::command_ams_refresh_rfid(std::string dev_id, int ams_id, int slot_id, int sequence_id, bool lan_mode)
 {
     if (m_printer_agent)

@@ -476,47 +476,6 @@ TEST_CASE("the manifest's support_files_batch and support_print_history_delete g
                                          command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
 }
 
-TEST_CASE("a manifest's top-level extensions gate system.ext_cmd", "[OrcaPrinterAgent]") {
-    Probe agent("/tmp");
-    CHECK_FALSE(agent.supports_extension("dev-x", "acme"));
-    const std::string request = Slic3r::OPCP::system::ext_cmd(20031, "acme", "purge_nozzle", {{"length_mm", 40}}).dump();
-    std::string       command, prepared;
-    CHECK(agent.prepare_outgoing_request("dev-x", request, command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-
-    // Extensions nested inside capabilities are not the manifest's extensions.
-    agent.observe_manifest("dev-x", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{},"extensions":{"nested":{}}}}})");
-    CHECK_FALSE(agent.supports_extension("dev-x", "nested"));
-    CHECK(agent.prepare_outgoing_request("dev-x", request, command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-
-    agent.observe_manifest("dev-x", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{}},"extensions":{"acme":{"format":"acme.v1"},"other":{}}}})");
-    CHECK(agent.supports_extension("dev-x", "acme"));
-    CHECK(agent.supports_extension("dev-x", "other"));
-    CHECK(agent.prepare_outgoing_request("dev-x", request, command, prepared) == BAMBU_NETWORK_SUCCESS);
-    CHECK(command == "system.ext_cmd");
-    CHECK(nlohmann::json::parse(prepared) == nlohmann::json::parse(request));
-
-    for (const char* bad : {R"({"system":{"command":"ext_cmd","sequence_id":"20031"}})",
-                              R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{}}})",
-                              R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{"name":"acme"}}})",
-                              R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{"name":"Acme","action":"run"}}})",
-                              R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{"name":"acme","action":"Run"}}})",
-                              R"({"system":{"command":"ext_cmd","sequence_id":"20031","extension":{"name":"missing","action":"run"}}})"}) {
-        INFO(bad);
-        CHECK(agent.prepare_outgoing_request("dev-x", bad, command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-    }
-
-    // A pushed manifest replaces the list; a later one without acme removes its gate again.
-    agent.observe_manifest("dev-x", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{}},"extensions":{"acme":{}}}})");
-    CHECK_FALSE(agent.supports_extension("dev-x", "other"));
-    CHECK(agent.supports_extension("dev-x", "acme"));
-    // A failed manifest changes nothing.
-    agent.observe_manifest("dev-x", R"({"info":{"command":"get_capabilities","sequence_id":"20005","result":-1,"reason":"not ready"}})");
-    CHECK(agent.supports_extension("dev-x", "acme"));
-    agent.observe_manifest("dev-x", R"({"info":{"command":"get_capabilities","result":0,"capabilities":{"flags":{}}}})");
-    CHECK_FALSE(agent.supports_extension("dev-x", "acme"));
-    CHECK(agent.prepare_outgoing_request("dev-x", request, command, prepared) == ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED);
-}
-
 TEST_CASE("an emergency stop, motors off and a console script go to every printer as built, before any manifest", "[OrcaPrinterAgent]") {
     Probe agent("/tmp");
     // Every printer implements them (OPCP 05, Summary), so no manifest gates them; a printer that has

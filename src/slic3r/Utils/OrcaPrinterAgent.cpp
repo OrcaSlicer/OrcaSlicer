@@ -95,8 +95,6 @@ struct OrcaDeviceCapabilities
     // Topology). Tools are checked only when the topology lists them, since tools[] is optional.
     std::set<int>                units;
     std::optional<std::set<int>> tools;
-    // The top-level extension names the manifest lists (OPCP 12, The extensions object).
-    std::set<std::string>        extensions;
 };
 
 // A printer's manifest requests.
@@ -843,12 +841,6 @@ bool read_usable_manifest(const nlohmann::json& info, OrcaDeviceCapabilities& ca
             }
         }
     }
-    // Extensions stand at the top level of the manifest, beside capabilities, never inside it
-    // (OPCP 12, The extensions object).
-    if (const auto extensions_it = info.find("extensions"); extensions_it != info.end() && extensions_it->is_object())
-        for (const auto& [name, entry] : extensions_it->items())
-            if (entry.is_object() && OPCP::extension_identifier_valid(name))
-                capabilities.extensions.insert(name);
     return true;
 }
 
@@ -1312,13 +1304,6 @@ bool OrcaPrinterAgent::supports_feature(const std::string& dev_id, const std::st
     });
 }
 
-bool OrcaPrinterAgent::supports_extension(const std::string& dev_id, const std::string& name) const
-{
-    return read_capabilities(dev_id, [&name](const OrcaDeviceCapabilities& capabilities) {
-        return capabilities.extensions.count(name) != 0;
-    });
-}
-
 int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const std::string& payload,
                                                std::string& command, std::string& prepared) const
 {
@@ -1337,27 +1322,6 @@ int OrcaPrinterAgent::prepare_outgoing_request(const std::string& dev_id, const 
             continue;
         command = std::string(namespace_name) + "." + command_it->get<std::string>();
         break;
-    }
-
-    // system.ext_cmd's gate is per extension, so check its name here rather than by command alone
-    // (OPCP 05, system.ext_cmd; OPCP 12, The extensions object).
-    if (command == "system.ext_cmd") {
-        const auto system_it = envelope.find("system");
-        if (system_it == envelope.end() || !system_it->is_object())
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-        const auto extension_it = system_it->find("extension");
-        if (extension_it == system_it->end() || !extension_it->is_object())
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-        const auto name_it   = extension_it->find("name");
-        const auto action_it = extension_it->find("action");
-        if (name_it == extension_it->end() || !name_it->is_string() || action_it == extension_it->end() ||
-            !action_it->is_string())
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-        const std::string name   = name_it->get<std::string>();
-        const std::string action = action_it->get<std::string>();
-        if (!OPCP::extension_identifier_valid(name) || !OPCP::extension_identifier_valid(action) || !supports_extension(dev_id, name))
-            return ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED;
-        return BAMBU_NETWORK_SUCCESS;
     }
 
     if (!supports_command(dev_id, command))

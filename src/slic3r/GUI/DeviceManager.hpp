@@ -1100,10 +1100,9 @@ public:
     std::optional<OpcpExtensionReply> opcp_extension_reply(const std::string& name) const;
     // Sends system.ext_cmd for an extension the latest manifest lists (OPCP 05, system.ext_cmd).
     // -1 for an invalid name, action or parameters; ORCA_NETWORK_ERR_CMD_NOT_SUPPORTED when the
-    // manifest does not list the extension or the live agent refuses it.
+    // manifest does not list the extension.
     int command_opcp_extension(const std::string& name, const std::string& action,
                                 const nlohmann::json& params = nlohmann::json::object());
-    bool printer_supports_extension(const std::string& name) const;
 
     // The print history of an OPCP printer, which the Storage tab's History view shows (OPCP 05,
     // info.get_print_history). It is read only while the view needs it: command_get_print_history()
@@ -1475,7 +1474,6 @@ private:
     // replies to the Slicer's own system.ext_cmd requests, and those requests by sequence id.
     std::map<std::string, nlohmann::json> m_opcp_extension_capabilities;
     json_diff                              m_opcp_extension_state;
-    bool                                    m_opcp_manifest_extensions_known = false;
     std::map<int, OpcpExtensionRequest>    m_opcp_extension_requests;
     std::map<std::string, OpcpExtensionReply> m_opcp_extension_replies;
     // The sequence ids of the console's print.gcode_line requests whose reply has yet to come.
