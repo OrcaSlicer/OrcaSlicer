@@ -831,6 +831,7 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     for (auto el : { "extra_perimeters_on_overhangs", "ensure_vertical_shell_thickness", "detect_thin_wall", "detect_overhang_wall",
         "seam_position", "staggered_inner_seams", "wall_sequence", "outer_wall_line_width" })
         toggle_field(el, have_perimeters, -1, wall_loops_reason);
+    toggle_line("first_layer_infill_first", config->opt_bool("is_infill_first"));
     for (auto el : { "inner_wall_speed", "outer_wall_speed", "small_perimeter_speed", "small_perimeter_threshold",
                      "inner_wall_volumetric_flow", "outer_wall_volumetric_flow" })
         toggle_field(el, have_perimeters, variant_index, wall_loops_reason);
@@ -981,9 +982,16 @@ void ConfigManipulation::toggle_print_fff_options(DynamicPrintConfig *config, in
     toggle_line("top_surface_global_fill", has_top_shell && can_fill_globally("top_surface_pattern", "top_surface_fill_order"), -1, _L("Use a top shell with nonzero surface density, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
     toggle_line("bottom_surface_global_fill", has_bottom_shell && can_fill_globally("bottom_surface_pattern", "bottom_surface_fill_order"), -1, _L("Use bottom shell layers, and the Monotonic line, Rectilinear or Aligned Rectilinear surface pattern, or the Contour Concentric, Archimedean Chords or Octagram Spiral surface pattern with the Default fill order."));
 
-    const bool bridge_has_loops = is_centered_fill(config->opt_enum<InfillPattern>("bridge_pattern"));
-    toggle_line("bridge_fill_order", bridge_has_loops, -1, _L("Use the Contour Concentric or Spiral Inset external bridge pattern."));
-    toggle_line("bridge_global_fill", ! bridge_has_loops, -1, _L("Use the Rectilinear external bridge pattern."));
+    const InfillPattern bridge_pattern = config->opt_enum<InfillPattern>("bridge_pattern");
+    InfillPattern cantilever_pattern = config->opt_enum<InfillPattern>("cantilever_bridge_pattern");
+    if (bridge_pattern == ipAuto || cantilever_pattern == ipSame)
+        cantilever_pattern = bridge_pattern;
+    toggle_line("cantilever_bridge_pattern", bridge_pattern != ipAuto, -1, _L("Use an external bridge pattern other than Auto."));
+    toggle_line("bridge_fill_order", is_centered_fill(bridge_pattern) || is_centered_fill(cantilever_pattern), -1, _L("Use the Contour Concentric or Spiral Inset external bridge pattern."));
+    toggle_line("bridge_global_fill", bridge_pattern == ipAuto || bridge_pattern == ipRectilinear || cantilever_pattern == ipRectilinear, -1, _L("Use the Rectilinear or Auto external bridge pattern."));
+    auto can_be_wave = [](InfillPattern p) { return p == ipAuto || is_wave_pattern(p); };
+    toggle_line("wave_bridge_speed", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern), variant_index, _L("Use the Auto, Wave or Wave Zig Zag pattern for external or cantilever bridges."));
+    toggle_line("thick_wave_bridges", can_be_wave(bridge_pattern) || can_be_wave(cantilever_pattern), -1, _L("Use the Auto, Wave or Wave Zig Zag pattern for external or cantilever bridges."));
 
     const wxString infill_or_shell_reason = _L("Use nonzero sparse infill density or top or bottom shell layers to edit this setting.");
     for (auto el : { "infill_direction", "sparse_infill_line_width", "gap_fill_target","filter_out_gap_fill","infill_wall_overlap",

@@ -25,7 +25,27 @@ void DevNozzleRack::Reset()
     m_position = RACK_POS_UNKNOWN;
     m_status = RACK_STATUS_UNKNOWN;
     m_rack_type = -1;
+    m_rack_cali_detail_bits = 0;
     m_rack_nozzles.clear();
+}
+
+bool DevNozzleRack::IsHotendDockingCalibrated(int addr_id) const
+{
+    if (addr_id < 0) {
+        return false;
+    }
+    return DevUtil::get_flag_bits(m_rack_cali_detail_bits, 5 + addr_id, 1) == 1;
+}
+
+bool DevNozzleRack::HasHotendSlotDockingCalibrated() const
+{
+    const int slot_count = GetTotalRackNozzleCount();
+    for (int addr_id = 0; addr_id < slot_count; ++addr_id) {
+        if (IsHotendDockingCalibrated(addr_id)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void DevNozzleRack::SendReadingFinished()
@@ -127,6 +147,8 @@ void DevNozzleRack::ParseRackInfoV1_0(const nlohmann::json& rack_info)
 
     if (rack_info.contains("info2") && rack_info["info2"].is_number_integer()) {
         m_cali_status = (RackCaliStatus) DevUtil::get_flag_bits(rack_info["info2"].get<int>(), 0, 1);
+        // Orca: kept whole for the per-position docking-calibration bits (bit 5 + addr_id)
+        m_rack_cali_detail_bits = rack_info["info2"].get<int>();
     } else {
         DevJsonValParser::ParseVal(rack_info, "info", m_cali_status);
     }
