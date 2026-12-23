@@ -33,7 +33,8 @@ wall is better than one more loop.
   leaves the room the inner walls lack, and below that it takes the whole thickness.
 - **The outer wall widens to avoid gap infill.** Where all the inner walls at their maximum would still leave a strip
   that gets gap infill, the outer wall takes the rest, up to its own maximum. It stays nominal where the strip goes
-  to infill instead, as its width can show on the surface.
+  to infill instead, as its width can show on the surface. It also stays nominal in a taper sharper than 18 degrees,
+  where the strip is so short that the wall would widen and narrow again at once.
 - **Precise outer wall.** The distance that `precise_outer_wall` adds between the outer and the first inner wall
   counts as thickness taken. Two outer walls that meet get no such distance, as it would be a gap.
 - **Room for infill.** Once all the walls fit and the space between them is wide enough for infill, the walls are
@@ -46,6 +47,9 @@ wall is better than one more loop.
   wider, and the lines go through instead of making room for a small loop. A short thin stretch of a part with walls
   keeps its walls, if two of the minimum width fit. A line stops half its width before the end of the part, since its
   end is round. Where the part goes on with a wall on each side, it runs up to the end of their loop. The setting for thin walls does not apply.
+- **Sharp tips.** The loop ends where a tip has no room for two walls of the minimum width. What is left of the tip gets a
+  line only if it is longer than 2.5 spacings, about 1 mm. A shorter line would be a travel move for a dab of plastic, so
+  the print ends slightly before the point.
 - **Limits.** They depend on the nozzle, since it decides how narrow or wide a line can print well. A line width set
   outside them stays the nominal width, and those walls then change in one direction only. The minimum also never
   goes below the layer height, as such a line does not hold its shape. What the limits do not let the walls close

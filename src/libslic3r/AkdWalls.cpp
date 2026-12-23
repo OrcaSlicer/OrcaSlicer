@@ -228,6 +228,13 @@ bool is_sharp(const Samples &samples, size_t i)
     return left_normal(away(n - 1), samples[i].point).dot(left_normal(samples[i].point, away(1))) < 0.76604;
 }
 
+// Whether the part narrows by more than 18 degrees here.
+bool in_sharp_taper(const Sample &sample)
+{
+    const Vec2d across = (sample.facing - sample.point).cast<double>();
+    return across.dot(sample.normal) < 0.98769 * across.norm();
+}
+
 // Keeps the walls of thin parts wide past a junction or around a bend, where they see along another part.
 void ignore_views(Samples &samples, const Sharing &sharing, const AABBTreeLines::LinesDistancer<Line> &contours)
 {
@@ -606,6 +613,9 @@ public:
             for (Sample &sample : samples) {
                 measure_thickness(sample, contours, sharing.room_from());
                 varies |= sample.thickness != unknown && sample.thickness != open;
+                // The walls would widen for a moment only.
+                if (sample.thickness > sharing.widen_from && sample.thickness < sharing.widen_to && in_sharp_taper(sample))
+                    sample.thickness = sharing.widen_to;
             }
         }
         if (! varies)
@@ -933,6 +943,18 @@ Polylines seams_with_walls(const ExPolygon &gap, const AABBTreeLines::LinesDista
     return out;
 }
 
+// Whether a thin part is only the short end of a sharp tip, narrowing from the walls to a point.
+bool is_tip_end(const ExPolygon &gap, const Polylines &seams, double max_length)
+{
+    if (seams.size() != 1 || ! gap.holes.empty())
+        return false;
+    const Point base   = middle_of(seams.front());
+    double      length = 0.;
+    for (const Point &point : gap.contour.points)
+        length = std::max(length, (point - base).cast<double>().norm());
+    return length < max_length && gap.area() < 0.7 * length * seams.front().length();
+}
+
 // Next to a seam the medial axis bends into a corner. Leads the end of the line to the seam instead.
 void lead_to_seam(ThickPolyline &line, const Polylines &seams, double max_width)
 {
@@ -972,8 +994,10 @@ void append_thin_walls(const ExPolygons &gaps, const ExPolygons &outline, const 
         const size_t found = middles.size();
         // Too small to shorten its line.
         bool         small = false;
-        gap.medial_axis(params.min_feature, 1.5 * params.outer.max, &middles);
         const Polylines seams = walls.empty() ? Polylines() : seams_with_walls(gap, wall_contours, contours);
+        if (is_tip_end(gap, seams, 2.5 * params.outer.nominal))
+            continue;
+        gap.medial_axis(params.min_feature, 1.5 * params.outer.max, &middles);
         for (size_t i = found; i < middles.size() && ! seams.empty(); ++i)
             for (int side = 0; side < 2; ++side) {
                 if (! shared(middles[i].last_point()))

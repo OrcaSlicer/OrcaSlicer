@@ -291,7 +291,7 @@ TEST_CASE("AKD prints a line in a part too small for a loop", "[AkdWalls]")
 TEST_CASE("AKD joins a single line to the walls where a part gets wider", "[AkdWalls]")
 {
     // A wedge with its tip at the origin.
-    const double degrees = GENERATE(8., 14., 18.);
+    const double degrees = GENERATE(8., 14.);
     const double height  = 12. * std::tan(0.5 * degrees * PI / 180.);
     const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, akd_params(2));
 
@@ -322,6 +322,40 @@ TEST_CASE("AKD widens the walls in a sharp tip", "[AkdWalls]")
         for (const Arachne::ExtrusionJunction &junction : line.junctions)
             widest = std::max(widest, unscaled(junction.w));
     CHECK(widest > 0.5);
+}
+
+TEST_CASE("AKD outer walls stay nominal where a sharp tip gets wide enough for infill", "[AkdWalls]")
+{
+    const double degrees = GENERATE(20., 22., 28.);
+    CAPTURE(degrees);
+    const double   slope  = std::tan(0.5 * degrees * PI / 180.);
+    AkdWallsParams params = default_params();
+    params.outer.max = params.inner.max = 597079;
+    const AkdWalls walls = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(20., -20. * slope), Point::new_scale(20., 20. * slope) }) }, params);
+
+    REQUIRE(walls.walls.size() == 2);
+    REQUIRE(! walls.inner_area.empty());
+    // Between 1.5mm and 3mm of thickness the inner walls fit and the infill starts.
+    size_t checked = 0;
+    for (const Arachne::ExtrusionJunction &junction : walls.walls[0].front().junctions)
+        if (const double thickness = 2. * slope * unscaled(junction.p.x()); thickness > 1.5 && thickness < 3.) {
+            ++checked;
+            CHECK_THAT(unscaled(junction.w), WithinAbs(unscaled(params.outer.nominal), 0.01));
+        }
+    // The walls are straight there, so only their ends may be junctions.
+    INFO("junctions between: " << checked);
+    CHECK(checked < 4);
+}
+
+TEST_CASE("AKD gives the end of a sharp tip a line only where it is long", "[AkdWalls]")
+{
+    auto [degrees, lines] = GENERATE(table<double, size_t>({ { 10., 2 }, { 20., 1 }, { 22., 1 }, { 28., 1 } }));
+    CAPTURE(degrees);
+    const double   height = 12. * std::tan(0.5 * degrees * PI / 180.);
+    const AkdWalls walls  = generate_akd_walls({ ExPolygon({ Point::new_scale(0., 0.), Point::new_scale(12., -height), Point::new_scale(12., height) }) }, default_params());
+
+    REQUIRE(! walls.walls.empty());
+    CHECK(walls.walls[0].size() == lines);
 }
 
 TEST_CASE("AKD walls keep their width opposite a junction and around a bend", "[AkdWalls]")
