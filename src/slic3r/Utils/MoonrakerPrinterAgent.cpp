@@ -1428,13 +1428,13 @@ nlohmann::json MoonrakerPrinterAgent::make_ams_tray_json(const std::string& tray
     if (tray.has_filament) {
         tray_json["tray_info_idx"] = tray.tray_info_idx;
         tray_json["tray_type"] = tray.tray_type;
-        tray_json["tray_color"] = normalize_color_value(tray.tray_color);
+        tray_json["tray_color"] = MoonrakerOpcp::normalize_color_value(tray.tray_color);
         // "ctype" uses the filament_colour_type values (0 = gradient, 1 = solid or segments).
         const bool     multi = tray.tray_colors.size() > 1;
         nlohmann::json cols  = nlohmann::json::array();
         if (multi) {
             for (const std::string& color : tray.tray_colors)
-                cols.push_back(normalize_color_value(color));
+                cols.push_back(MoonrakerOpcp::normalize_color_value(color));
         } else {
             cols.push_back(tray_json["tray_color"]);
         }
@@ -2110,41 +2110,6 @@ int MoonrakerPrinterAgent::safe_array_int(const nlohmann::json& arr, int idx)
     if (arr.is_array() && idx >= 0 && idx < static_cast<int>(arr.size()) && arr[idx].is_number())
         return arr[idx].get<int>();
     return 0;
-}
-
-std::string MoonrakerPrinterAgent::normalize_color_value(const std::string& color)
-{
-    std::string value = color;
-    boost::trim(value);
-
-    // Remove 0x or 0X prefix if present
-    if (value.size() >= 2 && (value.rfind("0x", 0) == 0 || value.rfind("0X", 0) == 0)) {
-        value = value.substr(2);
-    }
-    // Remove # prefix if present
-    if (!value.empty() && value[0] == '#') {
-        value = value.substr(1);
-    }
-
-    // Extract only hex digits
-    std::string normalized;
-    for (char c : value) {
-        if (std::isxdigit(static_cast<unsigned char>(c))) {
-            normalized.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
-        }
-    }
-
-    // If 6 hex digits, add FF alpha
-    if (normalized.size() == 6) {
-        normalized += "FF";
-    }
-
-    // Validate length - return default if invalid
-    if (normalized.size() != 8) {
-        return "00000000";
-    }
-
-    return normalized;
 }
 
 // Fetch filament info from moonraker database

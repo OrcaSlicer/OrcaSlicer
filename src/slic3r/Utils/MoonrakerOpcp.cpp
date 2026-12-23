@@ -1,6 +1,7 @@
 #include "MoonrakerOpcp.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <chrono>
 #include <cmath>
@@ -13,11 +14,16 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 #include <boost/algorithm/string/case_conv.hpp>
+#include <boost/algorithm/string/trim.hpp>
 #include <nlohmann/json.hpp>
 
 #include "libslic3r/LocalesUtils.hpp"
+#include "libslic3r/Preset.hpp" // UNKNOWN_FILAMENT_ID
+#include "slic3r/GUI/DeviceCore/DevDefs.h" // VIRTUAL_TRAY_MAIN_ID
 
 namespace Slic3r::MoonrakerOpcp {
 namespace {
@@ -319,6 +325,19 @@ void add_speed_and_fans(json& print, const PrinterState& state)
         print["fan_gear"] = part.value_or(0) | aux.value_or(0) << 8 | chamber.value_or(0) << 16;
 }
 
+// The spool holder of an OPCP tool, when the printer says anything about it.
+const AmsTrayData* holder(const PrinterState& state, size_t tool)
+{
+    if (!state.slots)
+        return nullptr;
+    // Without a config, tool 0 is Klipper's first extruder.
+    const int extruder = tool < state.config.tools.size() ? state.config.tools[tool].number : static_cast<int>(tool);
+    for (const AmsTrayData& spool : state.slots->holders)
+        if (spool.extruder_id == extruder)
+            return &spool;
+    return nullptr;
+}
+
 // device.extruder and device.nozzle, once every reported tool's diameter and readings and the current tool are known.
 void add_tools(json& print, const PrinterState& state)
 {
@@ -337,9 +356,13 @@ void add_tools(json& print, const PrinterState& state)
         if (!tool.nozzle_diameter || !(*tool.nozzle_diameter > 0.f) || !now || !target)
             return;
         const int id = static_cast<int>(i);
+        int info = 1 << 3; // A nozzle is mounted.
+        // Bit 16 says the printer knows whether filament is in the tool, bit 1 that it is.
+        if (const AmsTrayData* spool = holder(state, i); spool != nullptr && state.slots->tells_filament_present)
+            info |= 1 << 16 | (spool->has_filament ? 1 << 1 : 0);
         tools.push_back({{"id", id},
                          {"temp", rounded(*now, 65535) | static_cast<uint32_t>(rounded(*target, 65535)) << 16},
-                         {"info", 1 << 3}, // A nozzle is mounted.
+                         {"info", info},
                          {"snow", 65535},  // No slot.
                          {"star", 65535},
                          {"spre", 65535},
@@ -349,6 +372,69 @@ void add_tools(json& print, const PrinterState& state)
     }
     print["device"]["extruder"] = {{"state", static_cast<int>(count) | current << 4 | current << 8}, {"info", std::move(tools)}};
     print["device"]["nozzle"]   = {{"info", std::move(nozzles)}};
+}
+
+// All zeros is how OPCP says a slot is empty, so a loaded black spool is reported with its alpha.
+std::string spool_color(const std::string& color)
+{
+    const std::string value = normalize_color_value(color);
+    return value == "00000000" ? "000000FF" : value;
+}
+
+// A tray of a unit or a spool holder; an empty one has OPCP's empty form.
+json tray_json(const std::string& id, const AmsTrayData& tray)
+{
+    json out = {{"id", id},          {"tag_uid", "0000000000000000"}, {"tray_type", ""}, {"tray_info_idx", ""},
+                {"tray_color", "00000000"}, {"nozzle_temp_min", "0"},     {"nozzle_temp_max", "0"}};
+    if (!tray.has_filament)
+        return out;
+
+    const std::string color = spool_color(tray.tray_color);
+    out["tray_type"]        = tray.tray_type;
+    out["tray_info_idx"]    = tray.tray_info_idx == UNKNOWN_FILAMENT_ID ? std::string() : tray.tray_info_idx;
+    out["tray_color"]       = color;
+    const bool multi        = tray.tray_colors.size() > 1;
+    json       cols         = json::array();
+    if (multi)
+        for (const std::string& each : tray.tray_colors)
+            cols.push_back(spool_color(each));
+    else
+        cols.push_back(color);
+    out["cols"]  = std::move(cols);
+    out["ctype"] = multi && tray.colors_gradient ? 0 : 1; // 0 gradient, 1 solid or segments
+    if (tray.nozzle_temp > 0)
+        out["nozzle_temp_max"] = std::to_string(tray.nozzle_temp);
+    if (tray.bed_temp > 0)
+        out["bed_temp"] = std::to_string(tray.bed_temp);
+    return out;
+}
+
+// The slot group, always whole: every unit, and one spool holder per tool.
+void add_slots(json& print, const PrinterState& state)
+{
+    // While the tools are held back only tool 0's holder is sent: the app marks holders up to its tool count.
+    const size_t tools   = print.contains("device") ? print["device"]["extruder"]["info"].size() : 1;
+    json         holders = json::array();
+    for (size_t i = 0; i < tools; ++i) {
+        const std::string  id    = std::to_string(VIRTUAL_TRAY_MAIN_ID - static_cast<int>(i));
+        const AmsTrayData* spool = holder(state, i);
+        holders.push_back(spool != nullptr ? tray_json(id, *spool) : json{{"id", id}});
+    }
+    print["vir_slot"] = std::move(holders);
+
+    json units = json::array();
+    for (size_t i = 0; state.slots && i < state.slots->units.size(); ++i) {
+        const SlotUnit& unit = state.slots->units[i];
+        // A printer reported as single-tool lists only the units that reach tool 0.
+        if (state.config.tools.size() > 15 &&
+            std::find(unit.feeds.begin(), unit.feeds.end(), state.config.tools.front().number) == unit.feeds.end())
+            continue;
+        json trays = json::array();
+        for (size_t slot = 0; slot < unit.trays.size(); ++slot)
+            trays.push_back(tray_json(std::to_string(slot), unit.trays[slot]));
+        units.push_back({{"id", std::to_string(i)}, {"tray", std::move(trays)}});
+    }
+    print["ams"] = {{"ams", std::move(units)}};
 }
 
 // Whether a query key is one of OPCP 08's credential names, or has one as a part.
@@ -442,7 +528,93 @@ std::string find_light(const std::set<std::string>& objects, std::string_view pr
     return {};
 }
 
+// OPCP holds 64 box slots in all; a unit left without any is left out.
+void add_unit(Slots& slots, SlotUnit unit)
+{
+    size_t room = 64;
+    for (const SlotUnit& other : slots.units)
+        room -= other.trays.size();
+    if (unit.trays.size() > room)
+        unit.trays.resize(room);
+    if (!unit.trays.empty())
+        slots.units.push_back(std::move(unit));
+}
+
 } // namespace
+
+Slots units_of_four(int unit_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                    const std::vector<std::string>& names, const std::string& model)
+{
+    Slots slots;
+    for (int unit_id = 0; unit_id < std::min(unit_count, 64 / 4); ++unit_id) {
+        SlotUnit unit{model, unit_id < static_cast<int>(names.size()) ? names[unit_id] : std::string(), {0}, {}};
+        for (int lane = unit_id * 4; lane <= std::min(unit_id * 4 + 3, max_lane_index); ++lane) {
+            const auto found = std::find_if(trays.begin(), trays.end(),
+                                            [lane](const AmsTrayData& tray) { return tray.slot_index == lane; });
+            unit.trays.push_back(found != trays.end() ? *found : AmsTrayData{});
+        }
+        add_unit(slots, std::move(unit));
+    }
+    return slots;
+}
+
+Slots units_by_extruder(std::vector<AmsTrayData> trays, const std::string& model)
+{
+    // Lane data names an extruder per lane but no box layout, so a unit is the lanes that feed one extruder.
+    std::map<int, std::vector<AmsTrayData>> lanes;
+    for (AmsTrayData& tray : trays)
+        lanes[tray.extruder_id].push_back(std::move(tray));
+
+    Slots slots;
+    for (auto& [extruder, unit_trays] : lanes) {
+        std::stable_sort(unit_trays.begin(), unit_trays.end(),
+                         [](const AmsTrayData& a, const AmsTrayData& b) { return a.slot_index < b.slot_index; });
+        add_unit(slots, {model, {}, {extruder}, std::move(unit_trays)});
+    }
+    return slots;
+}
+
+Slots direct_spools(std::vector<AmsTrayData> trays)
+{
+    Slots slots;
+    slots.holders = std::move(trays);
+    return slots;
+}
+
+std::string normalize_color_value(const std::string& color)
+{
+    std::string value = color;
+    boost::trim(value);
+
+    // Remove 0x or 0X prefix if present
+    if (value.size() >= 2 && (value.rfind("0x", 0) == 0 || value.rfind("0X", 0) == 0)) {
+        value = value.substr(2);
+    }
+    // Remove # prefix if present
+    if (!value.empty() && value[0] == '#') {
+        value = value.substr(1);
+    }
+
+    // Extract only hex digits
+    std::string normalized;
+    for (char c : value) {
+        if (std::isxdigit(static_cast<unsigned char>(c))) {
+            normalized.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(c))));
+        }
+    }
+
+    // If 6 hex digits, add FF alpha
+    if (normalized.size() == 6) {
+        normalized += "FF";
+    }
+
+    // Validate length - return default if invalid
+    if (normalized.size() != 8) {
+        return "00000000";
+    }
+
+    return normalized;
+}
 
 PrinterConfig read_config(const json& settings, const std::set<std::string>& objects)
 {
@@ -547,6 +719,7 @@ json status(const PrinterState& state)
     add_temperatures(print, state);
     add_speed_and_fans(print, state);
     add_tools(print, state);
+    add_slots(print, state);
     add_camera(print, state);
 
     const auto now = std::chrono::system_clock::now().time_since_epoch();

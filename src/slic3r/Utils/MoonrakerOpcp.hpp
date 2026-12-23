@@ -42,6 +42,48 @@ struct PrinterConfig {
 PrinterConfig read_config(const nlohmann::json& settings, const std::set<std::string>& objects);
 int           opcp_tool(const PrinterConfig&, int extruder_number);   // -1 when the printer has no such extruder
 
+// One filament slot or spool holder, as read from the printer.
+struct AmsTrayData {
+    int         slot_index = 0;      // 0-based slot index
+    int         extruder_id = 0;     // Extruder this lane feeds (AFC extruder_index); 0 when unknown
+    bool        has_filament = false;
+    std::string tray_type;           // Material type (e.g., "PLA", "ASA")
+    std::string tray_color;          // Raw color (#RRGGBB, 0xRRGGBB, or RRGGBBAA)
+    std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
+                                          // Used when it holds two or more; otherwise tray_color is the only one.
+    bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
+    std::string tray_info_idx;       // Filament ID (optional)
+    std::string filament_vendor;     // Optional: vendor reported with the spool, for preset matching
+    std::string filament_sub_type;   // Optional: raw sub type reported with the spool
+    int         bed_temp = 0;        // Optional
+    int         nozzle_temp = 0;     // Optional
+};
+
+struct SlotUnit {
+    std::string              model;        // "AFC", "Happy Hare", "CFS", "QIDI Box"
+    std::string              name;         // Shown instead of the default, "Qidi Box 1"; may be empty
+    std::vector<int>         feeds;        // Klipper extruder numbers
+    std::vector<AmsTrayData> trays;        // In slot order; an empty slot has has_filament false
+};
+
+struct Slots {
+    std::vector<SlotUnit>    units;
+    std::vector<AmsTrayData> holders;      // Direct spools, by extruder_id
+    bool                     tells_filament_present = false;   // The printer says which tool is loaded (Snapmaker)
+};
+
+// Each keeps at most the 64 box slots OPCP holds, over all units.
+// Boxes of four slots up to max_lane_index, each tray in the slot its slot_index names.
+Slots units_of_four(int unit_count, int max_lane_index, const std::vector<AmsTrayData>& trays,
+                    const std::vector<std::string>& names, const std::string& model);
+// One unit per extruder that lanes report, in extruder order.
+Slots units_by_extruder(std::vector<AmsTrayData> trays, const std::string& model);
+// No unit: each tray is the spool holder of its extruder.
+Slots direct_spools(std::vector<AmsTrayData> trays);
+
+// RRGGBBAA in upper case from #RRGGBB, 0xRRGGBB or RRGGBBAA; "00000000" for anything else.
+std::string normalize_color_value(const std::string& color);
+
 enum class Klippy { ready, startup, shutdown, error, disconnected };
 
 struct Fault {
@@ -65,6 +107,7 @@ struct PrinterState {
     std::string           thumbnail_url;                      // Of the current job, else empty
     std::string           model;                              // As the printer reported it
     std::string           version;                            // Moonraker's
+    std::optional<Slots>  slots;                              // Empty until the first read
 };
 
 std::string    gcode_state(std::string print_stats_state);    // OPCP's job state for Klipper's

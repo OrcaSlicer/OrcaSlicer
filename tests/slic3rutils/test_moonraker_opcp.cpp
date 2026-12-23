@@ -476,3 +476,245 @@ TEST_CASE("Readings Klipper sends as null are left out", "[MoonrakerOpcp]")
         CHECK_FALSE(print.contains(key));
     }
 }
+
+namespace {
+
+AmsTrayData spool(int slot, int extruder = 0)
+{
+    AmsTrayData tray;
+    tray.slot_index    = slot;
+    tray.extruder_id   = extruder;
+    tray.has_filament  = true;
+    tray.tray_type     = "PLA";
+    tray.tray_color    = "#FF0000";
+    tray.tray_info_idx = "OGFL99";
+    tray.nozzle_temp   = 220;
+    return tray;
+}
+
+json empty_tray(const std::string& id)
+{
+    return {{"id", id},
+            {"tag_uid", "0000000000000000"},
+            {"tray_type", ""},
+            {"tray_info_idx", ""},
+            {"tray_color", "00000000"},
+            {"nozzle_temp_min", "0"},
+            {"nozzle_temp_max", "0"}};
+}
+
+// The one spool of a printer with one holder, as reported.
+json reported_spool(AmsTrayData tray)
+{
+    PrinterState state = printer();
+    state.slots        = direct_spools({std::move(tray)});
+    return report(state)["vir_slot"][0];
+}
+
+} // namespace
+
+TEST_CASE("A report always carries the whole slot group", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(3);
+    if (GENERATE(false, true))
+        state.slots = Slots{};
+
+    CHECK(report(state)["ams"] == json({{"ams", json::array()}}));
+    CHECK(report(state)["vir_slot"] == json({{{"id", "255"}}, {{"id", "254"}}, {{"id", "253"}}}));
+
+    state.config.tools[1].nozzle_diameter.reset();
+    CHECK(report(state)["vir_slot"] == json({{{"id", "255"}}}));
+
+    state.config = {};
+    CHECK(report(state)["vir_slot"] == json({{{"id", "255"}}}));
+}
+
+TEST_CASE("A loaded slot", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.slots        = units_of_four(1, 1, {spool(1)}, {}, "CFS");
+
+    const json tray = report(state)["ams"]["ams"][0]["tray"][1];
+    CHECK(tray == json({{"id", "1"},
+                        {"tag_uid", "0000000000000000"},
+                        {"tray_type", "PLA"},
+                        {"tray_info_idx", "OGFL99"},
+                        {"tray_color", "FF0000FF"},
+                        {"nozzle_temp_min", "0"},
+                        {"nozzle_temp_max", "220"},
+                        {"cols", {"FF0000FF"}},
+                        {"ctype", 1}}));
+
+    AmsTrayData two     = spool(0);
+    two.tray_colors     = {"#FF0000", "0x00FF00"};
+    two.colors_gradient = true;
+    two.bed_temp        = 60;
+    const json multi    = reported_spool(two);
+    CHECK(multi["cols"] == json({"FF0000FF", "00FF00FF"}));
+    CHECK(multi["ctype"] == 0);
+    CHECK(multi["bed_temp"] == "60");
+    two.colors_gradient = false;
+    CHECK(reported_spool(two)["ctype"] == 1);
+
+    // Only an empty slot has no colour.
+    AmsTrayData black = spool(0);
+    black.tray_color  = GENERATE("00000000", "#000000", "");
+    CHECK(reported_spool(black)["tray_color"] == "000000FF");
+    CHECK(reported_spool(black)["cols"] == json({"000000FF"}));
+
+    AmsTrayData clear = spool(0);
+    clear.tray_color  = "#FFFFFF80";
+    CHECK(reported_spool(clear)["tray_color"] == "FFFFFF80");
+}
+
+TEST_CASE("An empty slot has OPCP's empty form", "[MoonrakerOpcp]")
+{
+    AmsTrayData tray  = spool(0);
+    tray.has_filament = false;
+    tray.bed_temp     = 60;
+    CHECK(reported_spool(tray) == empty_tray("255"));
+}
+
+TEST_CASE("A spool without a preset names none", "[MoonrakerOpcp]")
+{
+    AmsTrayData tray   = spool(0);
+    tray.tray_info_idx = GENERATE("", "__unknown__");
+
+    const json reported = reported_spool(tray);
+    CHECK(reported["tray_info_idx"] == "");
+    CHECK(reported["tray_type"] == "PLA");
+    CHECK(reported["tray_color"] == "FF0000FF");
+    CHECK_FALSE(reported.contains("tray_slot_placeholder"));
+}
+
+TEST_CASE("Units by source", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+
+    SECTION("boxes of four")
+    {
+        state.slots = units_of_four(2, 6, {spool(1), spool(4)}, {"", "Second"}, "CFS");
+        REQUIRE(state.slots->units.size() == 2);
+        CHECK(state.slots->units[0].model == "CFS");
+        CHECK(state.slots->units[0].name.empty());
+        CHECK(state.slots->units[1].name == "Second");
+        CHECK(state.slots->units[0].feeds == std::vector<int>{0});
+
+        const json units = report(state)["ams"]["ams"];
+        REQUIRE(units.size() == 2);
+        CHECK(units[0]["id"] == "0");
+        CHECK(units[1]["id"] == "1");
+        REQUIRE(units[0]["tray"].size() == 4);
+        REQUIRE(units[1]["tray"].size() == 3);
+        CHECK(units[0]["tray"][0] == empty_tray("0"));
+        CHECK(units[0]["tray"][1]["tray_type"] == "PLA");
+        CHECK(units[1]["tray"][0]["tray_type"] == "PLA");
+    }
+    SECTION("lanes without an extruder")
+    {
+        state.slots = units_by_extruder({spool(1), spool(0)}, "AFC");
+        REQUIRE(state.slots->units.size() == 1);
+        CHECK(state.slots->units[0].model == "AFC");
+        CHECK(state.slots->units[0].feeds == std::vector<int>{0});
+        CHECK(state.slots->units[0].trays[0].slot_index == 0);
+        CHECK(state.slots->units[0].trays[1].slot_index == 1);
+    }
+    SECTION("lanes of two extruders")
+    {
+        state.slots = units_by_extruder({spool(0, 0), spool(1, 4), spool(2, 0)}, "Happy Hare");
+        REQUIRE(state.slots->units.size() == 2);
+        CHECK(state.slots->units[0].feeds == std::vector<int>{0});
+        CHECK(state.slots->units[1].feeds == std::vector<int>{4});
+
+        const json units = report(state)["ams"]["ams"];
+        REQUIRE(units.size() == 2);
+        REQUIRE(units[0]["tray"].size() == 2);
+        REQUIRE(units[1]["tray"].size() == 1);
+        CHECK(units[0]["tray"][1]["id"] == "1");
+        CHECK(units[1]["tray"][0]["id"] == "0");
+    }
+
+    const json print = report(state);
+    for (const char* key : {"ams_exist_bits", "tray_exist_bits"})
+        CHECK_FALSE(print["ams"].contains(key));
+    for (const json& unit : print["ams"]["ams"]) {
+        CHECK_FALSE(unit.contains("info"));
+        CHECK_FALSE(unit.contains("display_name"));
+    }
+}
+
+TEST_CASE("Direct spools", "[MoonrakerOpcp]")
+{
+    AmsTrayData empty = spool(1, 1);
+    empty.has_filament = false;
+    PrinterState state = printer(4);
+    // The third tool's holder is not spoken of, and an extruder the printer does not have gets none.
+    state.slots = direct_spools({spool(0, 0), empty, spool(3, 3), spool(4, 9), spool(5, -1)});
+    CHECK(state.slots->units.empty());
+
+    json print = report(state);
+    CHECK(print["ams"] == json({{"ams", json::array()}}));
+    REQUIRE(print["vir_slot"].size() == 4);
+    CHECK(print["vir_slot"][0]["id"] == "255");
+    CHECK(print["vir_slot"][0]["tray_type"] == "PLA");
+    CHECK(print["vir_slot"][1] == empty_tray("254"));
+    CHECK(print["vir_slot"][2] == json({{"id", "253"}}));
+    CHECK(print["vir_slot"][3]["id"] == "252");
+    for (const json& tool : print["device"]["extruder"]["info"])
+        CHECK(tool["info"] == 8);
+
+    state.slots->tells_filament_present = true;
+    const json tools = report(state)["device"]["extruder"]["info"];
+    CHECK(tools[0]["info"] == 65546);
+    CHECK(tools[1]["info"] == 65544);
+    CHECK(tools[2]["info"] == 8);
+    CHECK(tools[3]["info"] == 65546);
+
+    // While the tools are held back, tool 0's holder alone is sent.
+    state.config.tools[2].nozzle_diameter.reset();
+    print = report(state);
+    REQUIRE(print["vir_slot"].size() == 1);
+    CHECK(print["vir_slot"][0]["tray_type"] == "PLA");
+}
+
+TEST_CASE("A box and an external spool", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer();
+    state.slots        = units_of_four(1, 3, {spool(0)}, {"Qidi Box 1"}, "QIDI Box");
+    state.slots->holders = {spool(0)};
+
+    const json print = report(state);
+    CHECK(print["ams"]["ams"].size() == 1);
+    CHECK(print["vir_slot"][0]["id"] == "255");
+    CHECK(print["vir_slot"][0]["tray_type"] == "PLA");
+}
+
+TEST_CASE("At most 64 slots", "[MoonrakerOpcp]")
+{
+    std::vector<AmsTrayData> lanes;
+    for (int i = 0; i < 70; ++i)
+        lanes.push_back(spool(i, i < 62 ? 0 : i < 68 ? 1 : 2));
+
+    // The cut is over all units, and one with nothing left is left out.
+    const Slots grouped = units_by_extruder(lanes, "AFC");
+    REQUIRE(grouped.units.size() == 2);
+    CHECK(grouped.units[0].trays.size() == 62);
+    CHECK(grouped.units[1].trays.size() == 2);
+
+    const Slots boxes = units_of_four(18, 69, lanes, {}, "CFS");
+    REQUIRE(boxes.units.size() == 16);
+    CHECK(boxes.units.back().trays.size() == 4);
+    CHECK(units_of_four(3, 3, lanes, {}, "CFS").units.size() == 1);
+}
+
+TEST_CASE("A printer with more than 15 tools reports the units of tool 0", "[MoonrakerOpcp]")
+{
+    PrinterState state = printer(16);
+    state.slots        = units_by_extruder({spool(0, 0), spool(1, 1)}, "AFC");
+    state.slots->holders = {spool(0, 0), spool(1, 1)};
+
+    const json print = report(state);
+    REQUIRE(print["ams"]["ams"].size() == 1);
+    CHECK(print["ams"]["ams"][0]["id"] == "0");
+    CHECK(print["vir_slot"].size() == 1);
+}

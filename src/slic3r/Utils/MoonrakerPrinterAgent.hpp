@@ -2,6 +2,7 @@
 #define __MOONRAKER_PRINTER_AGENT_HPP__
 
 #include "IPrinterAgent.hpp"
+#include "MoonrakerOpcp.hpp"
 #include "bambu_networking.hpp"
 
 #include <functional>
@@ -191,22 +192,7 @@ protected:
         std::chrono::milliseconds storage_check{std::chrono::seconds(30)};  // How often the free space of the gcodes root is re-read
     } ws_timings;
 
-    // Tray data for AMS payload building
-    struct AmsTrayData {
-        int         slot_index = 0;      // 0-based slot index
-        int         extruder_id = 0;     // Extruder this lane feeds (AFC extruder_index); 0 when unknown
-        bool        has_filament = false;
-        std::string tray_type;           // Material type (e.g., "PLA", "ASA")
-        std::string tray_color;          // Raw color (#RRGGBB, 0xRRGGBB, or RRGGBBAA)
-        std::vector<std::string> tray_colors; // Optional: every color of a multi-color spool, in order (same formats).
-                                              // Used when it holds two or more; otherwise tray_color is the only one.
-        bool        colors_gradient = false;  // With tray_colors: blend them as a gradient instead of drawing segments
-        std::string tray_info_idx;       // Filament ID (optional)
-        std::string filament_vendor;     // Optional: vendor reported with the spool, for preset matching
-        std::string filament_sub_type;   // Optional: raw sub type reported with the spool
-        int         bed_temp = 0;        // Optional
-        int         nozzle_temp = 0;     // Optional
-    };
+    using AmsTrayData = MoonrakerOpcp::AmsTrayData;
 
     // Build ams JSON and call parser.
     // apply_inline: when true the MachineObject mutation runs on the calling thread, which
@@ -464,7 +450,6 @@ private:
 
     // Accepts either a JSON number or a numeric string (AFC reports some fields as strings).
     static int safe_json_int_flexible(const nlohmann::json& obj, const char* key, int default_value);
-    static std::string normalize_color_value(const std::string& color);
 
     std::string                        ssdp_announced_host;
     std::string                        ssdp_announced_id;
