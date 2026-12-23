@@ -1623,12 +1623,20 @@ static constexpr const char *rack_flush_gcode = "; FLUSH [next_filament_id] {flu
 
 TEST_CASE("A hotend rack printer flushes from the filament the start G-code loaded", "[GCode][Rack]")
 {
-    // Filaments 0 and 2 share one hotend, and 1 has the other: their flush volumes are lowest from 0 to 2. Printed
-    // one object at a time, 0 is loaded by the start G-code, so the change from 1 to 2 flushes 0 out of that hotend.
+    // A manual nozzle map puts filaments 0 and 2 on one hotend and 1 on the other. Printed one object at a time, 0 is
+    // loaded by the start G-code, so the change from 1 to 2 flushes 0 out of that hotend.
     DynamicPrintConfig config = Test::multifilament_config(3, {
         { "enable_prime_tower", 0 },
         { "print_sequence", "by object" },
         { "extruder_max_nozzle_count", "2" },
+        { "extruder_nozzle_count", "2" },
+        { "extruder_nozzle_slot", "0,1" },
+        { "extruder_nozzle_diameter", "0.4,0.4" },
+        { "extruder_nozzle_volume_type", "Standard,Standard" },
+        { "filament_map_mode", "Nozzle Manual" },
+        { "filament_map", "1,1,1" },
+        { "filament_volume_map", "0,0,0" },
+        { "filament_nozzle_map", "0,1,0" },
         { "flush_volumes_matrix", "0,500,100, 500,0,500, 100,500,0" },
         { "flush_multiplier", "1" },
         { "grab_length", "0" },
@@ -1644,7 +1652,6 @@ TEST_CASE("A hotend rack printer flushes from the filament the start G-code load
     const auto flushes = rack_flushes(print);
     REQUIRE(print.get_layered_nozzle_group_result());
     REQUIRE(print.get_layered_nozzle_group_result()->are_filaments_same_nozzle(0, 2, 0));
-    CAPTURE(flushes);
     REQUIRE(flushes.size() == 2);
     const double area = M_PI / 4. * 1.75 * 1.75;
     CHECK(flushes[0].first == 1);
@@ -1683,7 +1690,6 @@ TEST_CASE("A printer with a hotend rack on one of two toolheads flushes from the
     REQUIRE(print.topology()->has_nozzle_rack());
     REQUIRE(print.get_layered_nozzle_group_result());
     REQUIRE_FALSE(print.get_layered_nozzle_group_result()->are_filaments_same_nozzle(1, 2, 0));
-    CAPTURE(flushes);
     REQUIRE(flushes.size() == 4);
     const double area = M_PI / 4. * 1.75 * 1.75;
     // A swap on the rack to the empty hotend of 2.
