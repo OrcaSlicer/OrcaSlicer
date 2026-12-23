@@ -3013,7 +3013,7 @@ std::vector<std::vector<ExPolygons>> fuzzy_skin_segmentation_by_painting(const P
         max_external_perimeter_width = std::max<float>(max_external_perimeter_width, region.flow(print_object, frExternalPerimeter, print_object.config().layer_height).width());
     }
 
-    const SegmentationDepthParams depth_params{max_external_perimeter_width, 0.f, 100.f, 6, false};
+    const SegmentationDepthParams depth_params{max_external_perimeter_width, 0.f, 100.f, 2, false};
     return segmentation_by_painting(print_object, extract_facets_info, num_facets_states, depth_params, false, IncludeTopAndBottomLayers::No, throw_on_cancel_callback);
 }
 

@@ -6144,28 +6144,28 @@ void PrintConfigDef::init_fff_params()
     def->min      = 0;
     def->max      = 100;
     def->category = L("Advanced");
-    def->mode     = comAdvanced;
+    def->mode     = comSimple;
     def->set_default_value(new ConfigOptionPercent(100.));
 
     def           = this->add("mmu_segmented_region_min_walls", coInt);
     def->label    = L("Paint minimum wall lines");
     // xgettext:no-c-format, no-boost-format
     def->tooltip  = L("Minimum number of wall lines across the thickness of a painted side strip. "
-                      "Must be an even integer of at least 2 (each closed perimeter loop contributes 2 lines, so 6 equals 3 closed wall loops). "
+                      "Must be an even integer of at least 2 (each closed perimeter loop contributes 2 lines, so 2 equals 1 closed wall loop and 6 equals 3 closed wall loops). "
                       "Protects painted regions from becoming too thin to print cleanly, even when paint depth is set to 0%.");
     def->min      = 2;
     def->max      = 100;
     def->step     = 2;
     def->category = L("Advanced");
-    def->mode     = comAdvanced;
-    def->set_default_value(new ConfigOptionInt(6));
+    def->mode     = comSimple;
+    def->set_default_value(new ConfigOptionInt(2));
 
     def           = this->add("mmu_segmented_region_smooth_transition", coBool);
     def->label    = L("Smooth paint depth transition");
     def->tooltip  = L("Smoothly transitions the internal boundary between side-painted regions and the base-filament core across layers using a variable-slope dome profile. "
                       "Prevents abrupt horizontal steps at color edges or geometry changes, and gradually tapers the core inside fully painted layers until it disappears to avoid extra filament changes.");
     def->category = L("Advanced");
-    def->mode     = comAdvanced;
+    def->mode     = comSimple;
     def->set_default_value(new ConfigOptionBool(true));
 
     def           = this->add("mmu_segmented_region_interlocking_depth", coFloat);

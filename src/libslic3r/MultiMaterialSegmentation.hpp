@@ -55,7 +55,7 @@ struct SegmentationDepthParams {
     // Percentage of each island's maximum inscribed radius (0..100). 100 reaches the center.
     float depth_percent      = 100.f;
     // Minimum number of wall lines across a painted side strip (normalized to an even integer >= 2).
-    int   min_walls          = 6;
+    int   min_walls          = 2;
     // Enable variable-slope dome Z-axis smoothing between adjacent layers.
     bool  smooth_transition  = true;
 };
