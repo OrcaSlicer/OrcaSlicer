@@ -1788,7 +1788,7 @@ static void smooth_top_bottom_penetration_bevels(
                     const float width_scaled = 2.f * r_jump;
                     const float width_mm     = float(unscale<double>(width_scaled));
                     const float dz_ref       = std::max(0.05f, float(layers[size_t(z_next)]->height));
-                    const float dome_h       = std::clamp(0.40f * width_mm, 3.f * dz_ref, 10.f);
+                    const float dome_h       = std::clamp(0.60f * width_mm, 4.f * dz_ref, 6.f);
                     const float z0_mm        = float(layers[z0]->slice_z);
 
                     for (int z = z_next; z >= 0 && z < int(num_layers); z += dir) {
@@ -1803,8 +1803,10 @@ static void smooth_top_bottom_penetration_bevels(
                         if (painted_islands_z.empty())
                             break;
 
-                        const float u        = 1.f - (h_mm / dome_h); // strictly in (0, 1)
-                        const float erosion  = width_scaled * std::sqrt(std::max(0.f, 1.f - u * u));
+                        // C1-smooth cosine S-curve: vertical tangent at both ends (zero cliff leaving the
+                        // penetration slab and zero kink merging back into the vertical side-paint wall).
+                        const float t        = h_mm / dome_h; // strictly in (0, 1)
+                        const float erosion  = width_scaled * 0.5f * (1.f - std::cos(float(PI) * t));
                         ExPolygons  exp_core = (erosion > float(SCALED_EPSILON)) ? offset_ex(inner_core_z0, erosion) : inner_core_z0;
 
                         ExPolygons bevel = intersection_ex(closed_z0, intersection_ex(base_available[size_t(z)], painted_islands_z));

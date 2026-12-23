@@ -733,7 +733,7 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
             {"gcode_comments", "1"},
         });
 
-        TriangleMesh lower = make_cube(20., 20., 6.);
+        TriangleMesh lower = make_cube(20., 20., 8.);
         TriangleMesh upper = make_cube(10., 20., 4.);
         const auto   lbb   = lower.bounding_box();
         const auto   ubb   = upper.bounding_box();
@@ -767,28 +767,28 @@ TEST_CASE("Smooth paint depth transition bevels below top penetration layers at 
         REQUIRE(print.objects().size() == 1);
         PrintObject &object = *print.get_object(0);
         object.slice();
-        REQUIRE(object.layers().size() == 50);
-        // Layer 29 = Z 6.0 (top of 3 penetration layers), Layer 27 = Z 5.6 (bottom of 3 penetration layers),
-        // Layer 26 = Z 5.4 (first layer right below top penetration), Layer 24 = Z 5.0 (mid bevel), Layer 5 = Z 1.2 (far below).
+        REQUIRE(object.layers().size() == 60);
+        // Layer 37 = bottom of 3 top penetration layers, Layer 36 = first layer below top penetration,
+        // Layer 26 = mid S-curve bevel, Layer 5 = far below bevel.
         return std::array<double, 4>{
-            layer_filament_x_span_mm(object, 27, 2),
+            layer_filament_x_span_mm(object, 37, 2),
+            layer_filament_x_span_mm(object, 36, 2),
             layer_filament_x_span_mm(object, 26, 2),
-            layer_filament_x_span_mm(object, 24, 2),
             layer_filament_x_span_mm(object, 5, 2)
         };
     };
 
     const auto off = slice_step(false);
     const auto on  = slice_step(true);
-    // Top penetration layer (layer 27) stays intact in both modes (>= 9.5 mm ledge width).
+    // Top penetration layer (layer 37) stays intact in both modes (>= 9.5 mm ledge width).
     CHECK(off[0] >= 9.5);
     CHECK(on[0]  >= 9.5);
-    // Right below the 3 penetration layers (layer 26): OFF snaps to thin wall (< 1.2 mm), ON smoothly bevels (> 3.0 mm, < ledge).
+    // Right below the 3 penetration layers (layer 36): OFF snaps to thin wall (< 1.2 mm), ON departs smoothly (no cliff!).
     CHECK(off[1] < 1.2);
-    CHECK(on[1]  > 3.0);
-    CHECK(on[1]  < on[0]);
-    // Monotonic taper downward back to the thin outer wall.
+    CHECK(on[1]  > 8.0);
+    // Mid-bevel (layer 26) narrows smoothly between full ledge and thin wall, and layer 5 returns to thin wall.
     CHECK(on[2]  < on[1]);
+    CHECK(on[2]  > 2.5);
     CHECK(on[3]  < 1.2);
 
     // Part B: Flat top-painted cube with NO side paint below must NOT inject Extruder 2 below top penetration layers.
