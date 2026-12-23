@@ -145,8 +145,8 @@ itself. A model can complete the points before they are validated (`complete_poi
 overhang speed model adds the point at 0% that its saved text leaves out. A file that does not
 parse, breaks validation or has more points than the limit is rejected as a whole with the number
 of the offending line, and the current points stay. Paste (the button, or Ctrl/Cmd+V with the graph
-focused) reads the clipboard through the same parser. A click anywhere on the graph gives it the
-focus.
+focused) reads the clipboard through the same parser, and says so when the clipboard's text cannot be
+read, as while another program holds the clipboard. A click anywhere on the graph gives it the focus.
 
 Export writes a complete temporary file and replaces the target with it, so a failed write does not
 damage an existing file.

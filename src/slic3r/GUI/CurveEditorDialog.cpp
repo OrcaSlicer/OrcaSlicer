@@ -13,7 +13,6 @@
 #include <vector>
 #include <wx/colour.h>
 #include <wx/clipbrd.h>
-#include <wx/dataobj.h>
 #include <wx/dc.h>
 #include <wx/dcclient.h>
 #include <wx/defs.h>
@@ -897,15 +896,15 @@ void CurveEditorDialog::export_csv()
 
 void CurveEditorDialog::paste_points()
 {
-    wxTextDataObject data;
-    {
-        wxClipboardLocker clipboard;
-        // The format wxTextDataObject reads. On GTK this check also accepts a source offering only a plain STRING.
-        if (!clipboard || !wxTheClipboard->IsSupported(wxDF_UNICODETEXT) || !wxTheClipboard->GetData(data)) return;
-    }
+    using CurveEditorUtils::ClipboardText;
+    std::string text;
+    const ClipboardText clipboard = CurveEditorUtils::read_clipboard_text(*wxTheClipboard, text);
+    if (clipboard == ClipboardText::Failed)
+        show_error(this, _L("Could not read the clipboard. Another program may be using it. Please try again."));
+    if (clipboard != ClipboardText::Read) return;
     Rows rows;
     int line = 0;
-    if (const char* message = m_model->read_csv(into_u8(data.GetText()), rows, line)) {
+    if (const char* message = m_model->read_csv(text, rows, line)) {
         const wxString error = line > 0 ? wxString::Format(_L("CSV line %d: %s"), line, _L(message)) : _L(message);
         show_error(this, error);
         return;

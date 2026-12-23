@@ -39909,6 +39909,10 @@ msgid "Could not write the CSV file."
 msgstr "Không ghi được tệp CSV."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Không đọc được clipboard. Có thể chương trình khác đang sử dụng nó. Vui lòng thử lại."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"

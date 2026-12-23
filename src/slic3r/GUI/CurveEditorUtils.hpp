@@ -1,6 +1,9 @@
 #pragma once
 
 #include <string>
+#include <wx/clipbrd.h>
+#include <wx/dataobj.h>
+#include <wx/defs.h>
 #include <wx/event.h>
 #include <wx/file.h>
 #include <wx/grid.h>
@@ -48,6 +51,23 @@ inline bool write_csv_file(const wxString& path, const std::string& text)
 {
     wxTempFile file(path);
     return file.IsOpened() && file.Write(wxString::FromUTF8(text), wxConvUTF8) && file.Commit();
+}
+
+enum class ClipboardText { Read, None, Failed };
+
+// The text to paste. None when the clipboard has no text; Failed when its text cannot be read, as while another
+// program holds the clipboard. wxClipboard opens even then, on Windows; only reading its data tells.
+inline ClipboardText read_clipboard_text(wxClipboard& clipboard, std::string& text)
+{
+    const wxClipboardLocker lock(&clipboard);
+    if (!lock) return ClipboardText::Failed;
+    // The format wxTextDataObject reads. On GTK this check also accepts a source offering only a plain STRING.
+    if (!clipboard.IsSupported(wxDF_UNICODETEXT)) return ClipboardText::None;
+    wxTextDataObject data;
+    if (!clipboard.GetData(data)) return ClipboardText::Failed;
+    // Up to the null character that some programs put after their text.
+    text = data.GetText().utf8_str().data();
+    return ClipboardText::Read;
 }
 
 } // namespace Slic3r::GUI::CurveEditorUtils

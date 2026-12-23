@@ -38727,6 +38727,10 @@ msgid "Could not write the CSV file."
 msgstr "CSV-Datei nicht schreibbar."
 
 # AI Translated
+msgid "Could not read the clipboard. Another program may be using it. Please try again."
+msgstr "Die Zwischenablage konnte nicht gelesen werden. Möglicherweise wird sie von einem anderen Programm verwendet. Bitte versuchen Sie es erneut."
+
+# AI Translated
 #. TRN %d is a one-based table row number, %s is the validation message for that row.
 #, c-format, boost-format
 msgid "Table row %d: %s"
