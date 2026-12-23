@@ -497,6 +497,19 @@ static std::vector<NozzleVolumeType> nozzle_volume_types_per_nozzle(const Dynami
     return result;
 }
 
+// One extruder type per nozzle: the config's own types when it has any, else direct drive, the option's own
+// default. A nozzle the list leaves out takes its first entry, as a short list is read elsewhere, and extra
+// entries are dropped.
+static std::vector<ExtruderType> extruder_types_per_nozzle(const DynamicPrintConfig &config, int nozzle_count)
+{
+    const auto *types = config.option<ConfigOptionEnumsGeneric>("extruder_type");
+    std::vector<ExtruderType> result(nozzle_count, etDirectDrive);
+    if (types != nullptr && !types->values.empty())
+        for (int index = 0; index < nozzle_count; index++)
+            result[index] = static_cast<ExtruderType>(types->get_at(index));
+    return result;
+}
+
 //BBS: add flush and exit
 #if defined(__linux__) || defined(__LINUX__)
 #define flush_and_exit(ret)     { boost::nowide::cout << __FUNCTION__ << " found error, return "<<ret<<", exit..." << std::endl;\
@@ -1857,17 +1870,16 @@ int CLI::run(int argc, char **argv)
                     current_print_variant_count = config.option<ConfigOptionStrings>("print_extruder_variant", true)->values.size();
                     current_is_multi_extruder = current_extruder_count > 1;
                     //if (current_is_multi_extruder || (current_printer_variant_count > 1)) {
-                        auto opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(config.option("extruder_type"));
                         auto opt_nozzle_volume_type = dynamic_cast<const ConfigOptionEnumsGeneric*>(config.option("nozzle_volume_type"));
                         // Sized by the rule the new types follow, so types the project keeps compare equal.
                         current_nozzle_volume_type = nozzle_volume_types_per_nozzle(config, current_extruder_count);
+                        const std::vector<ExtruderType> current_extruder_types = extruder_types_per_nozzle(config, current_extruder_count);
 
                         current_extruder_variants.resize(current_extruder_count, "");
                         for (int e_index = 0; e_index < current_extruder_count; e_index++)
                         {
-                            ExtruderType extruder_type = opt_extruder_type ? (ExtruderType)(opt_extruder_type->get_at(e_index)):etDirectDrive;
                             NozzleVolumeType nozzle_volume_type = opt_nozzle_volume_type?(NozzleVolumeType)(opt_nozzle_volume_type->get_at(e_index)) : nvtStandard;
-                            current_extruder_variants[e_index] = get_extruder_variant_string(extruder_type, nozzle_volume_type);
+                            current_extruder_variants[e_index] = get_extruder_variant_string(current_extruder_types[e_index], nozzle_volume_type);
                         }
                     //}
 
@@ -3475,10 +3487,9 @@ int CLI::run(int argc, char **argv)
     if (cli_nozzle_volume_type != nullptr)
         cli_nozzle_volume_type->values = project_nozzle_volume_type;
     new_extruder_variants.resize(new_extruder_count, "");
-    const ConfigOptionEnumsGeneric *opt_extruder_type = dynamic_cast<const ConfigOptionEnumsGeneric *>(m_print_config.option("extruder_type"));
+    const std::vector<ExtruderType> new_extruder_types = extruder_types_per_nozzle(m_print_config, new_extruder_count);
     for (int e_index = 0; e_index < new_extruder_count; e_index++) {
-        ExtruderType extruder_type     = opt_extruder_type ? (ExtruderType) (opt_extruder_type->get_at(e_index)) : etDirectDrive;
-        new_extruder_variants[e_index] = get_extruder_variant_string(extruder_type, new_nozzle_volume_type[e_index]);
+        new_extruder_variants[e_index] = get_extruder_variant_string(new_extruder_types[e_index], new_nozzle_volume_type[e_index]);
     }
 
     if (current_nozzle_volume_type.empty())
@@ -3999,22 +4010,20 @@ int CLI::run(int argc, char **argv)
             std::vector<int> nozzle_flush_dataset(new_extruder_count, 0);
             {
                 std::vector<int> nozzle_flush_dataset_full = m_print_config.option<ConfigOptionIntsNullable>("nozzle_flush_dataset",true)->values;
+                // The loop below clamps its index into this vector, so it must never be empty.
                 if (m_print_config.has("printer_extruder_variant"))
-                    nozzle_flush_dataset_full.resize(new_printer_variant_count, 0);
+                    nozzle_flush_dataset_full.resize(std::max(new_printer_variant_count, 1), 0);
                 else
                     nozzle_flush_dataset_full.resize(1, 0);
-
-                std::vector<int> extruders;
-                if (m_print_config.has("extruder_type"))
-                    extruders = m_print_config.option<ConfigOptionEnumsGeneric>("extruder_type")->values;
-                else
-                    extruders.resize(1,int(ExtruderType::etDirectDrive));
 
                 // new_nozzle_volume_type holds one type per nozzle, the command-line value included.
                 for (int eidx = 0; eidx < new_extruder_count; ++eidx) {
                     int index = 0;
                     if (m_print_config.has("printer_extruder_id") && m_print_config.has("printer_extruder_variant"))
-                        index = m_print_config.get_index_for_extruder(eidx + 1, "printer_extruder_id", ExtruderType(extruders[eidx]), new_nozzle_volume_type[eidx], "printer_extruder_variant");
+                        index = m_print_config.get_index_for_extruder(eidx + 1, "printer_extruder_id", new_extruder_types[eidx], new_nozzle_volume_type[eidx], "printer_extruder_variant");
+                    // get_index_for_extruder gives -1 for a nozzle whose variant the printer does not list.
+                    if (index < 0 || index >= int(nozzle_flush_dataset_full.size()))
+                        index = 0;
                     nozzle_flush_dataset[eidx] = nozzle_flush_dataset_full[index];
                 }
             }
