@@ -1043,8 +1043,8 @@ json status(const PrinterState& state)
     if (!failure.message.empty())
         print["message"] = failure.message;
 
-    // While Klipper is away no axis is homed; the other readings stay as last read.
-    if (state.klippy != Klippy::ready)
+    // Klipper tells the homed axes while it is ready or shut down. Otherwise none is homed; the other readings stay as last read.
+    if (state.klippy != Klippy::ready && state.klippy != Klippy::shutdown)
         print["homed_axes"] = "";
     else if (const auto homed = text(member(&state.objects, "toolhead"), "homed_axes"))
         print["homed_axes"] = *homed;

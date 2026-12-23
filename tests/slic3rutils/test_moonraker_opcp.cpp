@@ -295,10 +295,21 @@ TEST_CASE("A dismissed error stays away until it changes", "[MoonrakerOpcp]")
 TEST_CASE("While Klipper is away the last readings stay", "[MoonrakerOpcp]")
 {
     PrinterState state = printer();
-    state.objects["toolhead"]["homed_axes"] = "xyz";
     state.klippy = GENERATE(Klippy::startup, Klippy::disconnected);
     CHECK(report(state)["nozzle_temper"] == 25.0);
-    CHECK(report(state)["homed_axes"] == "");
+}
+
+TEST_CASE("The homed axes are Klipper's while it is ready or shut down", "[MoonrakerOpcp]")
+{
+    const auto [klippy, homed] = GENERATE(table<Klippy, const char*>({{Klippy::ready, "xyz"},
+                                                                      {Klippy::shutdown, "xyz"},
+                                                                      {Klippy::startup, ""},
+                                                                      {Klippy::error, ""},
+                                                                      {Klippy::disconnected, ""}}));
+    PrinterState state = printer();
+    state.objects["toolhead"]["homed_axes"] = "xyz";
+    state.klippy                            = klippy;
+    CHECK(report(state)["homed_axes"] == homed);
 }
 
 TEST_CASE("Temperature limits come from the config", "[MoonrakerOpcp]")
