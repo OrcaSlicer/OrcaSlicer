@@ -3303,6 +3303,37 @@ TEST_CASE("A command is answered although its agent is gone", "[MoonrakerPrinter
     CHECK(delivered == std::vector<nlohmann::json>{reply_to(1, "system", "ledctrl", 0)});
 }
 
+TEST_CASE("A print action the agent has no time left for is answered as not sent", "[MoonrakerPrinterAgent][Command]")
+{
+    FakePrinter printer(Behavior::AnswersPings);
+    HeldQueue queue;
+    std::vector<nlohmann::json> delivered;
+    auto agent             = std::make_unique<DeviceAgent<MoonrakerPrinterAgent>>();
+    agent->command_timings = {1s, 1s};
+    queue.attach(*agent);
+    agent->set_on_local_message_fn([&delivered](std::string, std::string payload) { delivered.push_back(nlohmann::json::parse(payload)); });
+    agent->set_printer(printer.base_url());
+    const auto send = [&agent](int sequence_id, const char* command) {
+        const nlohmann::json request = {{"print", {{"command", command}, {"sequence_id", std::to_string(sequence_id)}}}};
+        return agent->send_message_to_printer("printer", request.dump(), 0, 0);
+    };
+
+    printer.stall(PAUSE_PRINT);
+    REQUIRE(send(1, "pause") == BAMBU_NETWORK_SUCCESS);
+    REQUIRE(printer.wait_for_stalled_request());
+    REQUIRE(send(2, "stop") == BAMBU_NETWORK_SUCCESS);
+    std::atomic<bool> other_work_ran{false};
+    agent->enqueue_command([&other_work_ran] { other_work_ran = true; });
+    agent.reset();
+
+    queue.run_pending();
+    CHECK(delivered == std::vector<nlohmann::json>{reply_to(1, "print", "pause", 0),
+                                                   refusal_of(2, "print", "stop", -1, "cannot reach the printer")});
+    CHECK(count_of(printer.requests(), CANCEL_PRINT) == 0);
+    CHECK_FALSE(other_work_ran);
+    printer.release();
+}
+
 TEST_CASE("A .gcode.3mf goes to the printer as the printed plate's G-code unless the printer takes 3MF", "[MoonrakerPrinterAgent][Upload]")
 {
     const bool takes_3mf = GENERATE(false, true);

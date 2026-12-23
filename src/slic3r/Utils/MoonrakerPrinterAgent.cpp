@@ -112,6 +112,9 @@ constexpr int OPCP_UNAVAILABLE   = -1;
 constexpr int OPCP_REJECTED      = -19;
 constexpr int OPCP_NOT_CONNECTED = -6020;
 
+// The reason in the reply to a command that did not reach the printer.
+constexpr const char* NOT_REACHED = "cannot reach the printer";
+
 constexpr const char* GCODE_SCRIPT_PATH = "/printer/gcode/script";
 
 // How often the stream doubles reconnect_delay between its tries.
@@ -754,8 +757,7 @@ void MoonrakerPrinterAgent::shutdown()
     stop_status_stream();
     {
         std::lock_guard<std::mutex> lock(cmd_mutex);
-        cmd_stop = true;
-        cmd_queue.clear();
+        cmd_stop = true; // The worker then sends nothing more, and only answers what is still queued
     }
     cmd_cv.notify_one();
     if (cmd_thread.joinable()) {
@@ -774,7 +776,7 @@ void MoonrakerPrinterAgent::shutdown()
     }
 }
 
-void MoonrakerPrinterAgent::enqueue_command(std::function<void()> fn, bool outlives_connection)
+void MoonrakerPrinterAgent::enqueue_command(std::function<void()> fn, std::function<void()> on_shutdown)
 {
     {
         std::lock_guard<std::mutex> lock(cmd_mutex);
@@ -784,7 +786,7 @@ void MoonrakerPrinterAgent::enqueue_command(std::function<void()> fn, bool outli
         if (!cmd_thread.joinable()) {
             cmd_thread = std::thread(&MoonrakerPrinterAgent::run_command_worker, this);
         }
-        cmd_queue.push_back({std::move(fn), outlives_connection});
+        cmd_queue.push_back({std::move(fn), std::move(on_shutdown)});
     }
     cmd_cv.notify_one();
 }
@@ -793,7 +795,7 @@ void MoonrakerPrinterAgent::drop_queued_commands()
 {
     std::lock_guard<std::mutex> lock(cmd_mutex);
     cmd_queue.erase(std::remove_if(cmd_queue.begin(), cmd_queue.end(),
-                                   [](const QueuedCommand& command) { return !command.outlives_connection; }),
+                                   [](const QueuedCommand& command) { return !command.on_shutdown; }),
                     cmd_queue.end());
 }
 
@@ -807,8 +809,11 @@ void MoonrakerPrinterAgent::run_command_worker()
             if (cmd_stop && cmd_queue.empty()) {
                 return;
             }
-            command = std::move(cmd_queue.front().run);
+            command = std::move(cmd_stop ? cmd_queue.front().on_shutdown : cmd_queue.front().run);
             cmd_queue.pop_front();
+        }
+        if (!command) {
+            continue;
         }
         // why: an exception escaping a worker thread is std::terminate; the old synchronous
         // path at least ran under wx's unhandled-exception hook. nlohmann dump() can throw
@@ -2385,7 +2390,7 @@ int MoonrakerPrinterAgent::handle_request(const std::string& dev_id, const std::
         // The app was told that it is accepted, so it goes to this printer also once the agent has turned to another one
         enqueue_command([this, respond, script = action.script,
                          connection = get_connection_settings()] { respond(post_print_action(script, connection)); },
-                        true);
+                        [respond] { respond({Outcome::unreachable, NOT_REACHED}); });
         break;
     case Kind::emergency_stop:
         // Not in the queue, where it would wait for the command that is running
@@ -2842,7 +2847,7 @@ Http MoonrakerPrinterAgent::command_request(const ConnectionSettings& connection
                 if (*sent >= size) {
                     outcome.kind = Outcome::accepted;
                 } else {
-                    outcome.reason = "cannot reach the printer";
+                    outcome.reason = NOT_REACHED;
                 }
             } else {
                 const nlohmann::json                parsed = nlohmann::json::parse(answer, nullptr, false);

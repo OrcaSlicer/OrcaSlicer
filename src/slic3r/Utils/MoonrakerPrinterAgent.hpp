@@ -356,8 +356,9 @@ protected:
 
     // Queue work that may use agent state. The command worker is joined during
     // destruction, so queued commands cannot outlive the agent. A disconnect and a new
-    // connection drop what is still queued, except what `outlives_connection`.
-    void enqueue_command(std::function<void()> fn, bool outlives_connection = false);
+    // connection drop what is still queued, except a command with `on_shutdown`, which runs in
+    // its place when the agent shuts down first.
+    void enqueue_command(std::function<void()> fn, std::function<void()> on_shutdown = {});
     // Also read by the const get_printer_web_url().
     mutable std::recursive_mutex connect_mutex;
 
@@ -566,7 +567,7 @@ private:
     struct QueuedCommand
     {
         std::function<void()> run;
-        bool                  outlives_connection = false;
+        std::function<void()> on_shutdown; // Only a command that outlives its connection has it
     };
     void run_command_worker();
     void drop_queued_commands();
