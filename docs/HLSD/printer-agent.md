@@ -9,14 +9,24 @@ same application workflow without making the GUI understand every printer protoc
 The current boundary is an adapter boundary around the existing application contract. In particular,
 some request fields and message payloads still use the Bambu-shaped representation that existing
 `MachineObject` and `DeviceManager` code consumes. The printer agent is responsible for translating
-that representation into the protocol spoken by its printer. This is an intentional compatibility
-constraint of the current design; the interface is not yet a neutral printer protocol.
+that representation into the protocol spoken by its printer. `BBLPrinterAgent` accepts both the
+existing Bambu-shaped outbound payloads and supported OPCP-shaped commands. Its outgoing preparation
+translates deterministic fields (AMS load/unload and slot edit fields, calibration table rows and the
+top-level flow calibration slot, and Orca filament ids) to Bambu wire form, and resolves BBL
+calibration tray ids from the addressed printer's session topology where a canonical command omits
+them. Explicit wire values, including -1 sentinels, are preserved; a calibration payload whose
+required context or topology is missing is rejected rather than sent partially translated. Stateless
+translation still removes negative table-row `cali_idx` values and rewrites filament ids even when
+tray resolution is deferred; only required tray resolution is skipped there or rejected on the send
+path. This is an intentional compatibility constraint of the current design; the interface is not yet
+a neutral printer protocol.
 
 The v1 dialect migration path is deliberately narrow. `DeviceManager` currently speaks the Bambu JSON
 dialect because that is the payload shape already used throughout the command and state workflow. The
-v1 `OrcaPrinterAgent` also accepts that Bambu dialect. Its transport path places the small translation
-needed for the target printer at `deliver_to_sink`, keeping the compatibility code at the edge rather
-than spreading it through `DeviceManager` or the agent interface.
+v1 `OrcaPrinterAgent` also accepts that Bambu dialect: its outgoing preparation keeps the payload
+unchanged after gating, its report path reads camera and manifest state but forwards the original
+report payload, and it adapts only the few typed commands OPCP needs, keeping the compatibility code in
+the agent rather than spreading it through `DeviceManager` or the agent interface.
 
 On the wire, `OrcaPrinterAgent` speaks the Orca Printing Communication Protocol (OPCP), the protocol
 OrcaSlicer, printers and the OrcaCloud gateway use with each other. The agent speaks it with a printer
@@ -29,10 +39,12 @@ to move it to the latest specification. How the Orca agent speaks OPCP, from the
 own and the payloads it rewrites to where it departs from the specification, is in
 [The Orca printer agent](orca-printer-agent.md).
 
-The eventual direction is for `DeviceManager` to produce an Orca JSON dialect. The Bambu agent will then
-own the translation from Orca JSON to Bambu's protocol, while `OrcaPrinterAgent` can forward the Orca
-payload directly to its sink. The v1 translation at `deliver_to_sink` can then be removed without
-changing `DeviceManager`, the command callers, or the rest of the agent workflow.
+The eventual direction is for `DeviceManager` to produce an Orca JSON dialect. The Bambu agent already
+owns the deterministic outgoing OPCP field translation and the session-topology calibration tray
+resolution, and will own the full translation from Orca JSON to Bambu's protocol once the remaining
+fields move to the agent boundary. `OrcaPrinterAgent` already forwards most payloads unchanged; the
+remaining Bambu-shaped compatibility handling can then be removed without changing the command callers
+or the rest of the agent workflow.
 
 ## Components
 
@@ -731,7 +743,9 @@ account services device-scoped while preserving the current one-LAN-agent/one-pr
 
 The printer-agent boundary intentionally preserves several existing application contracts:
 
-- Bambu-shaped JSON is still the shared command representation;
+- Bambu-shaped JSON is still the shared command representation, with `BBLPrinterAgent` translating the
+  deterministic outgoing OPCP fields to Bambu wire form and resolving calibration tray ids from the
+  addressed printer's session topology;
 - existing network status codes are reused, with Orca-specific unsupported/capability errors added
   in the Orca-reserved range;
 - `MachineObject` remains the shared device-state model;
@@ -741,7 +755,8 @@ The printer-agent boundary intentionally preserves several existing application 
 The agent abstraction is therefore responsible for containing vendor differences, not for pretending
 that all vendor protocols are identical. The planned Orca JSON dialect is the protocol-neutral command
 model for the `DeviceManager`/agent boundary. Once it is introduced, Bambu-specific translation remains
-inside the Bambu agent and the Orca agent's v1 sink adapter can be removed as a self-contained cleanup.
+inside the Bambu agent and the Orca agent's compatibility handling for the Bambu-shaped contract can be
+removed as a self-contained cleanup.
 
 ## Main implementation locations
 

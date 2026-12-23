@@ -107,36 +107,52 @@ const BambuFilamentIdMap& bambu_filament_id_map()
 // auto nozzle mapping request and the rack status in the push message.
 constexpr std::array<std::string_view, 5> filament_id_keys{"tray_info_idx", "filament_id", "filamentId", "cate", "fila_id"};
 
-// Rewrites every string under a filament id key, at any depth, in place.
-void rewrite_filament_ids(json& j, const std::unordered_map<std::string, std::string>& map)
+bool mentions_filament_id_key(std::string_view text)
 {
+    return std::any_of(filament_id_keys.begin(), filament_id_keys.end(),
+                       [text](std::string_view key) { return text.find(key) != std::string_view::npos; });
+}
+
+// Rewrites every string under a filament id key, at any depth, in place. Returns whether an id changed.
+bool rewrite_filament_ids(json& j, const std::unordered_map<std::string, std::string>& map)
+{
+    bool changed = false;
     if (j.is_object()) {
         for (auto& [key, value] : j.items()) {
             if (value.is_string() && std::find(filament_id_keys.begin(), filament_id_keys.end(), key) != filament_id_keys.end()) {
                 auto it = map.find(value.get_ref<const std::string&>());
-                if (it != map.end())
+                if (it != map.end() && it->second != value.get_ref<const std::string&>()) {
                     value = it->second;
-            } else
-                rewrite_filament_ids(value, map);
+                    changed = true;
+                }
+            } else if (rewrite_filament_ids(value, map))
+                changed = true;
         }
     } else if (j.is_array())
         for (auto& element : j)
-            rewrite_filament_ids(element, map);
+            if (rewrite_filament_ids(element, map))
+                changed = true;
+    return changed;
 }
 
 // Text that does not parse as JSON, or that mentions none of the id keys, comes back byte-identical.
 std::string rewrite_filament_ids(std::string text, const std::unordered_map<std::string, std::string>& map)
 {
-    if (map.empty() || std::none_of(filament_id_keys.begin(), filament_id_keys.end(),
-                                    [&text](std::string_view key) { return text.find(key) != std::string::npos; }))
+    if (map.empty() || !mentions_filament_id_key(text))
         return text;                                        // nothing to map, skip the parse (moved, not copied)
-    try {
-        json j = json::parse(text);
-        rewrite_filament_ids(j, map);
-        return j.dump();
-    } catch (const std::exception&) {
+    json j = json::parse(text, nullptr, false);
+    if (j.is_discarded())
         return text;                                        // not JSON: forward as received
-    }
+    return rewrite_filament_ids(j, map) ? j.dump() : text;
+}
+
+constexpr std::array<std::string_view, 6> outgoing_print_commands{
+    "ams_change_filament", "ams_filament_setting", "extrusion_cali", "extrusion_cali_set", "extrusion_cali_sel", "flowrate_cali"};
+
+bool mentions_outgoing_print_command(std::string_view text)
+{
+    return std::any_of(outgoing_print_commands.begin(), outgoing_print_commands.end(),
+                       [text](std::string_view command) { return text.find(command) != std::string_view::npos; });
 }
 
 // Retypes a plug-in entry point for an older plug-in generation. The detour through the
@@ -804,6 +820,320 @@ std::optional<long long> read_int_field(const json& object, const char* key, lon
         return std::nullopt;
     const auto it = object.find(key);
     return it == object.end() ? std::nullopt : read_int_json(*it, min_value, max_value);
+}
+
+struct OutgoingTranslationResult
+{
+    bool changed         = false;
+    bool missing_context = false;
+};
+
+std::string outgoing_print_command(const json& doc)
+{
+    if (!doc.is_object())
+        return {};
+    const auto print_it = doc.find("print");
+    if (print_it == doc.end() || !print_it->is_object())
+        return {};
+    const auto command_it = print_it->find("command");
+    return command_it != print_it->end() && command_it->is_string() ? command_it->get<std::string>() : std::string();
+}
+
+std::optional<std::pair<int, int>> read_calibration_pair(const json& object)
+{
+    const auto ams_id = read_int_field(object, "ams_id", std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+    const auto slot_id = read_int_field(object, "slot_id", std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+    if (!ams_id || !slot_id)
+        return std::nullopt;
+    return std::make_pair(static_cast<int>(*ams_id), static_cast<int>(*slot_id));
+}
+
+std::optional<int> resolve_calibration_tray_id(int ams_id, int slot_id, const BambuToOpcpAdapter::OutgoingContext& ctx)
+{
+    if (slot_id < 0 || slot_id > 63)
+        return std::nullopt;
+    if (ams_id == 254 || ams_id == 255) {
+        if (!ctx.per_tool_known)
+            return std::nullopt;
+        if (ams_id == 254)
+            return 254;
+        return ctx.per_tool_commands ? 255 : 254;
+    }
+    if (ams_id < 0 || ams_id > 239)
+        return std::nullopt;
+    if (!ctx.has_topology)
+        return std::nullopt;
+    const auto unit_it = ctx.unit_models.find(ams_id);
+    const auto lanes_it = ctx.unit_lane_counts.find(ams_id);
+    if (unit_it == ctx.unit_models.end() || lanes_it == ctx.unit_lane_counts.end())
+        return std::nullopt;
+    if (lanes_it->second < 1 || slot_id >= lanes_it->second)
+        return std::nullopt;
+
+    std::string model = unit_it->second;
+    std::transform(model.begin(), model.end(), model.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const auto has = [&model](const char* text) { return model.find(text) != std::string::npos; };
+    if (has("ams ht") || has("ams-ht") || has("amsht") || has("n3s"))
+        return ams_id;
+    if (has("ams-3h") || has("ams 3h") || has("zmulti_a"))
+        return 28 + slot_id;
+    if (has("ams-3p") || has("ams 3p") || has("zmulti_b"))
+        return 37 + slot_id;
+    if (has("ams lite") || has("ams-lite") || has("amslite") || has("ams_f1"))
+        return ams_id == 16 ? 24 + slot_id : 4 * ams_id + slot_id;
+    if (has("ams 2 pro") || has("ams 2pro") || has("ams2 pro") || has("ams2pro") || has("n3f"))
+        return 4 * ams_id + slot_id;
+    if (model.empty()) {
+        if (ams_id == 16)
+            return 24 + slot_id;
+        if (ams_id >= 128 && ams_id < 153)
+            return ams_id;
+    }
+    return 4 * ams_id + slot_id;
+}
+
+bool resolve_missing_tray_id(json& object, const BambuToOpcpAdapter::OutgoingContext* ctx, bool strict,
+                             OutgoingTranslationResult& result)
+{
+    const auto tray_it = object.find("tray_id");
+    if (tray_it != object.end()) {
+        if (read_int_json(*tray_it, std::numeric_limits<long long>::min(), std::numeric_limits<long long>::max()))
+            return true;
+        if (strict) {
+            result.missing_context = true;
+            return false;
+        }
+        return true;
+    }
+    const bool has_ams  = object.find("ams_id") != object.end();
+    const bool has_slot = object.find("slot_id") != object.end();
+    if (!has_ams && !has_slot)
+        return true;
+    if (strict && (has_ams != has_slot)) {
+        result.missing_context = true;
+        return false;
+    }
+    const auto pair = read_calibration_pair(object);
+    if (!pair) {
+        if (strict) {
+            result.missing_context = true;
+            return false;
+        }
+        return true;
+    }
+    if (!ctx) {
+        if (strict) {
+            result.missing_context = true;
+            return false;
+        }
+        return true;
+    }
+    const auto tray_id = resolve_calibration_tray_id(pair->first, pair->second, *ctx);
+    if (!tray_id) {
+        if (strict) {
+            result.missing_context = true;
+            return false;
+        }
+        return true;
+    }
+    object["tray_id"] = *tray_id;
+    result.changed = true;
+    return true;
+}
+
+// Translates the deterministic OPCP fields of an outgoing print command to Bambu wire form.
+// Calibration rows with a slot pair but no tray_id use the printer's session topology when ctx
+// is provided; stateless callers skip those additions. In strict mode, a pair that cannot be
+// resolved marks the result missing_context so the caller withholds the payload.
+OutgoingTranslationResult translate_outgoing_print(json& print, const BambuToOpcpAdapter::OutgoingContext* ctx, bool strict)
+{
+    OutgoingTranslationResult result;
+    if (!print.is_object())
+        return result;
+    const auto command_it = print.find("command");
+    if (command_it == print.end() || !command_it->is_string())
+        return result;
+    const std::string command = command_it->get<std::string>();
+
+    if (command == "ams_change_filament") {
+        if (print.find("target") == print.end()) {
+            const auto ams_id  = read_int_field(print, "ams_id", 0, 255);
+            const auto slot_id = read_int_field(print, "slot_id", 0, 255);
+            if (ams_id && slot_id && (*slot_id <= 63 || *slot_id == 255)) {
+                const long long normalized_ams = *ams_id == 254 ? 255 : *ams_id;
+                const long long target = *slot_id == 255 ? 255 : (normalized_ams < 16 ? normalized_ams * 4 + *slot_id : normalized_ams);
+                if (normalized_ams != *ams_id) {
+                    print["ams_id"] = normalized_ams;
+                    result.changed  = true;
+                }
+                print["target"] = target;
+                result.changed  = true;
+            }
+        }
+    } else if (command == "ams_filament_setting") {
+        if (print.find("tray_id") == print.end()) {
+            const auto ams_id  = read_int_field(print, "ams_id", 0, 255);
+            const auto slot_id = read_int_field(print, "slot_id", 0, 63);
+            if (ams_id && slot_id) {
+                const bool is_virtual = *ams_id == 254 || *ams_id == 255;
+                print["tray_id"] = is_virtual ? 254 : *slot_id;
+                result.changed   = true;
+            }
+        }
+    } else if (command == "extrusion_cali" || command == "extrusion_cali_set") {
+        const bool strip_negative_cali = command == "extrusion_cali_set";
+        const auto filaments_it = print.find("filaments");
+        if (filaments_it != print.end() && filaments_it->is_array()) {
+            for (json& row : *filaments_it) {
+                if (!row.is_object())
+                    continue;
+                if (strip_negative_cali) {
+                    const auto cali_idx_it = row.find("cali_idx");
+                    if (cali_idx_it != row.end() &&
+                        read_int_json(*cali_idx_it, std::numeric_limits<long long>::min(), -1)) {
+                        row.erase(cali_idx_it);
+                        result.changed = true;
+                    }
+                }
+                if (!resolve_missing_tray_id(row, ctx, strict, result))
+                    return result;
+            }
+        }
+    } else if (command == "extrusion_cali_sel") {
+        if (!resolve_missing_tray_id(print, ctx, strict, result))
+            return result;
+    } else if (command == "flowrate_cali") {
+        const auto filaments_it = print.find("filaments");
+        if (filaments_it != print.end() && filaments_it->is_array()) {
+            for (json& row : *filaments_it) {
+                if (!row.is_object())
+                    continue;
+                if (!resolve_missing_tray_id(row, ctx, strict, result))
+                    return result;
+            }
+        }
+
+        const auto missing_context = [&result]() {
+            result.missing_context = true;
+            return result;
+        };
+
+        const bool has_top_tray = print.find("tray_id") != print.end();
+        const bool has_first = filaments_it != print.end() && filaments_it->is_array() && !filaments_it->empty() &&
+                               filaments_it->front().is_object();
+        const json* first = has_first ? &filaments_it->front() : nullptr;
+        std::optional<int> first_tray;
+        std::optional<std::pair<int, int>> first_pair;
+        if (first) {
+            first_tray = read_int_field(*first, "tray_id", std::numeric_limits<int>::min(),
+                                        std::numeric_limits<int>::max());
+            first_pair = read_calibration_pair(*first);
+        }
+
+        if (has_top_tray) {
+            const auto top_tray = read_int_field(print, "tray_id", std::numeric_limits<long long>::min(),
+                                                 std::numeric_limits<long long>::max());
+            if (!top_tray) {
+                if (strict)
+                    return missing_context();
+                return result;
+            }
+            if (strict && first_tray && *top_tray != *first_tray)
+                return missing_context();
+            return result;
+        }
+
+        const bool top_has_ams  = print.find("ams_id") != print.end();
+        const bool top_has_slot = print.find("slot_id") != print.end();
+        const bool top_has_pair_keys = top_has_ams || top_has_slot;
+        if (strict && (top_has_ams != top_has_slot))
+            return missing_context();
+        const auto top_pair = read_calibration_pair(print);
+        if (top_has_pair_keys && !top_pair) {
+            if (strict)
+                return missing_context();
+            return result;
+        }
+
+        if (first && first_pair) {
+            if (top_pair) {
+                if (*top_pair != *first_pair) {
+                    if (strict)
+                        return missing_context();
+                    return result;
+                }
+            }
+            if (first_tray) {
+                print["tray_id"] = *first_tray;
+                if (top_pair) {
+                    print.erase("ams_id");
+                    print.erase("slot_id");
+                }
+                result.changed = true;
+                return result;
+            }
+            if (strict)
+                return missing_context();
+            return result;
+        }
+
+        if (first && first_tray) {
+            if (top_pair) {
+                if (!strict)
+                    return result;
+                if (!ctx)
+                    return missing_context();
+                const auto resolved = resolve_calibration_tray_id(top_pair->first, top_pair->second, *ctx);
+                if (!resolved || *resolved != *first_tray)
+                    return missing_context();
+            }
+            print["tray_id"] = *first_tray;
+            if (top_pair) {
+                print.erase("ams_id");
+                print.erase("slot_id");
+            }
+            result.changed = true;
+            return result;
+        }
+
+        if (top_pair) {
+            if (!ctx) {
+                if (strict)
+                    return missing_context();
+                return result;
+            }
+            const auto resolved = resolve_calibration_tray_id(top_pair->first, top_pair->second, *ctx);
+            if (!resolved) {
+                if (strict)
+                    return missing_context();
+                return result;
+            }
+            print["tray_id"] = *resolved;
+            print.erase("ams_id");
+            print.erase("slot_id");
+            result.changed = true;
+            return result;
+        }
+    }
+    return result;
+}
+
+OutgoingTranslationResult translate_outgoing_document(json& doc, const BambuToOpcpAdapter::OutgoingContext* ctx, bool strict,
+                                                      const std::unordered_map<std::string, std::string>& filament_map)
+{
+    OutgoingTranslationResult result;
+    if (doc.is_object()) {
+        const auto print_it = doc.find("print");
+        if (print_it != doc.end() && print_it->is_object()) {
+            result = translate_outgoing_print(*print_it, ctx, strict);
+            if (result.missing_context)
+                return result;
+        }
+    }
+    if (!filament_map.empty() && rewrite_filament_ids(doc, filament_map))
+        result.changed = true;
+    return result;
 }
 
 std::optional<int> read_digit_string(const json& value, long long max_value)
@@ -5528,7 +5858,7 @@ struct BblRequestPushall
         if (!agent)
             return;
         json j = OPCP::pushing::pushall(MachineObject::m_sequence_id++);
-        const std::string payload = j.dump();
+        const std::string payload = BBLPrinterAgent::from_orca_payload(j.dump());
         if (transport == "lan") {
             auto func = plugin.get_send_message_to_printer();
             if (!func)
@@ -5933,6 +6263,48 @@ std::optional<json> BambuToOpcpAdapter::manifest(const std::string& dev_id) cons
     if (it == m_state->devices.end() || !it->second.manifest_initialized)
         return std::nullopt;
     return it->second.last_manifest_info;
+}
+
+BambuToOpcpAdapter::OutgoingContext BambuToOpcpAdapter::outgoing_context(const std::string& dev_id) const
+{
+    OutgoingContext out;
+    std::lock_guard<std::mutex> lock(m_state->mutex);
+    const auto it = m_state->devices.find(dev_id);
+    if (it == m_state->devices.end())
+        return out;
+    const State::Device& device = it->second;
+    if (device.has_raw_base) {
+        out.per_tool_known = true;
+        if (device.raw_print.is_object())
+            out.per_tool_commands = device.raw_print.contains("cfg") && device.raw_print.contains("fun") &&
+                                    device.raw_print.contains("aux") && device.raw_print.contains("stat");
+    }
+    if (!device.manifest_initialized)
+        return out;
+    const auto capabilities_it = device.last_manifest_info.find("capabilities");
+    if (capabilities_it == device.last_manifest_info.end() || !capabilities_it->is_object())
+        return out;
+    const auto topology_it = capabilities_it->find("topology");
+    if (topology_it == capabilities_it->end() || !topology_it->is_object())
+        return out;
+    const auto units_it = topology_it->find("material_units");
+    if (units_it == topology_it->end() || !units_it->is_array())
+        return out;
+    out.has_topology = true;
+    for (const json& unit : *units_it) {
+        if (!unit.is_object())
+            continue;
+        const auto ams_id     = read_int_field(unit, "ams_id", 0, 239);
+        const auto model      = raw_string_field(unit, "model");
+        const auto lane_count = read_int_field(unit, "lane_count", 1, 64);
+        if (ams_id && model) {
+            const int id = static_cast<int>(*ams_id);
+            out.unit_models.emplace(id, *model);
+            if (lane_count)
+                out.unit_lane_counts.emplace(id, static_cast<int>(*lane_count));
+        }
+    }
+    return out;
 }
 
 BambuToOpcpAdapter::IngestResult BambuToOpcpAdapter::ingest(const std::string& dev_id, const std::string& transport,
@@ -6389,7 +6761,52 @@ std::string BBLPrinterAgent::to_orca_payload(std::string json_text)
 
 std::string BBLPrinterAgent::from_orca_payload(std::string json_text)
 {
-    return rewrite_filament_ids(std::move(json_text), bambu_filament_id_map().to_bambu);
+    const bool has_command = mentions_outgoing_print_command(json_text);
+    const bool has_id_key  = mentions_filament_id_key(json_text);
+    if (!has_command && !has_id_key)
+        return json_text;                                   // unrelated payload: skip the parse (moved, not copied)
+
+    const auto& map = bambu_filament_id_map().to_bambu;
+    if (!has_command) {
+        if (map.empty())
+            return json_text;
+        return rewrite_filament_ids(std::move(json_text), map);
+    }
+
+    json j = json::parse(json_text, nullptr, false);
+    if (j.is_discarded())
+        return json_text;                                   // not JSON: forward as received
+
+    const OutgoingTranslationResult result = translate_outgoing_document(j, nullptr, false, map);
+    return result.changed ? j.dump() : json_text;
+}
+
+int BBLPrinterAgent::prepare_outgoing_payload(const std::string& dev_id, std::string& json_text) const
+{
+    json j = json::parse(json_text, nullptr, false);
+    if (j.is_discarded())
+        return 0;
+
+    const std::string command = outgoing_print_command(j);
+    const bool calibration = command == "extrusion_cali" || command == "extrusion_cali_set" ||
+                             command == "extrusion_cali_sel" || command == "flowrate_cali";
+    OutgoingTranslationResult result;
+    if (calibration) {
+        BambuToOpcpAdapter::OutgoingContext ctx;
+        if (m_opcp_adapter)
+            ctx = m_opcp_adapter->outgoing_context(dev_id);
+        result = translate_outgoing_document(j, &ctx, true, bambu_filament_id_map().to_bambu);
+        if (result.missing_context) {
+            BOOST_LOG_TRIVIAL(warning) << "BBLPrinterAgent: cannot prepare outgoing " << command
+                                       << " payload for dev_id=" << dev_id << ": missing calibration topology";
+            return -1;
+        }
+    } else {
+        result = translate_outgoing_document(j, nullptr, false, bambu_filament_id_map().to_bambu);
+    }
+    if (result.changed)
+        json_text = j.dump();
+    return 0;
 }
 
 namespace {
@@ -7033,7 +7450,8 @@ int BBLPrinterAgent::publish(const std::string& dev_id, const nlohmann::json& j,
 
 int BBLPrinterAgent::send_message(std::string dev_id, std::string json_str, int qos, int flag)
 {
-    json_str = from_orca_payload(std::move(json_str));
+    if (const int prepare_rc = prepare_outgoing_payload(dev_id, json_str); prepare_rc != 0)
+        return prepare_rc;
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message();
@@ -7180,7 +7598,8 @@ int BBLPrinterAgent::disconnect_printer()
 
 int BBLPrinterAgent::send_message_to_printer(std::string dev_id, std::string json_str, int qos, int flag)
 {
-    json_str = from_orca_payload(std::move(json_str));
+    if (const int prepare_rc = prepare_outgoing_payload(dev_id, json_str); prepare_rc != 0)
+        return prepare_rc;
     auto& plugin = BBLNetworkPlugin::instance();
     auto agent = plugin.get_agent();
     auto func = plugin.get_send_message_to_printer();
